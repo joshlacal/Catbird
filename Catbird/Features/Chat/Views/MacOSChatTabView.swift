@@ -23,7 +23,6 @@ struct MacOSChatContentView: View {
   @State private var selectedConvoId: String?
   @State private var searchText = ""
   @State private var coordinator = UnifiedChatCoordinator()
-  @State private var mlsSummaryCache = MLSConversationSummaryCache()
   @State private var inFlightMLSListTask: Task<Void, Never>?
   @State private var needsTrailingMLSListLoad = false
   @State private var mlsPollingTask: Task<Void, Never>?
@@ -126,7 +125,7 @@ struct MacOSChatContentView: View {
       if let noteDID = note.userInfo?["userDID"] as? String, noteDID != appState.userDID {
         return
       }
-      mlsSummaryCache.invalidate(conversationID: convoID)
+      appState.mlsSummaryCache.invalidate(conversationID: convoID)
       var updatedState = coordinator.mlsState
       updatedState.conversations.removeAll { $0.conversationID == convoID }
       updatedState.participants.removeValue(forKey: convoID)
@@ -339,27 +338,13 @@ struct MacOSChatContentView: View {
         canonicalIDs.contains($0.conversationID) && $0.requestState != .pendingInbound
       }
 
-      if let lastEvent = mlsCoordinator.lastChangeEvent {
-        switch lastEvent {
-        case .messagesUpdated(let changedID), .groupMetadataUpdated(let changedID):
-          mlsSummaryCache.invalidate(conversationID: changedID)
-        default:
-          break
-        }
-      }
-
-      let hydrated = await mlsSummaryCache.hydrate(
+      let hydrated = await appState.mlsSummaryCache.hydrate(
         acceptedConversations: acceptedConversations,
         rawUpdatedAtMsByConvoID: rawUpdatedAtMsByConvoID,
         rawLastSeqByConvoID: rawLastSeqByConvoID,
         userDID: userDID,
         deletedForMe: deletedForMe,
-        listMessages: { convoID, beforeSeq, limit in
-          try await mlsCoordinator.listMessages(conversationId: convoID, beforeSeq: beforeSeq, limit: limit)
-        },
-        listMembers: { convoID in
-          try await mlsCoordinator.listMembers(conversationId: convoID)
-        }
+        coordinator: mlsCoordinator
       )
 
       guard coordinatorAccountDID == userDID else {

@@ -73,7 +73,6 @@ struct ChatTabView: View {
   @State private var showingNewMessageSheet = false
   @State private var dismissedSpacesNoticeKey: String?
   @State private var coordinator = UnifiedChatCoordinator()
-  @State private var mlsSummaryCache = MLSConversationSummaryCache()
   @State private var inFlightMLSListTask: Task<Void, Never>?
   @State private var needsTrailingMLSListLoad = false
   @State private var mlsPollingTask: Task<Void, Never>?
@@ -180,7 +179,7 @@ struct ChatTabView: View {
       if let noteDID = note.userInfo?["userDID"] as? String {
         guard noteDID == appState.userDID else { return }
       }
-      mlsSummaryCache.invalidate(conversationID: convoID)
+      appState.mlsSummaryCache.invalidate(conversationID: convoID)
       var updatedState = coordinator.mlsState
       updatedState.conversations.removeAll { $0.conversationID == convoID }
       updatedState.participants.removeValue(forKey: convoID)
@@ -1124,27 +1123,13 @@ struct ChatTabView: View {
         canonicalIDs.contains($0.conversationID)
       }
 
-      if let lastEvent = mlsCoordinator.lastChangeEvent {
-        switch lastEvent {
-        case .messagesUpdated(let changedID), .groupMetadataUpdated(let changedID):
-          mlsSummaryCache.invalidate(conversationID: changedID)
-        default:
-          break
-        }
-      }
-
-      let hydrated = await mlsSummaryCache.hydrate(
+      let hydrated = await appState.mlsSummaryCache.hydrate(
         acceptedConversations: acceptedConversations,
         rawUpdatedAtMsByConvoID: rawUpdatedAtMsByConvoID,
         rawLastSeqByConvoID: rawLastSeqByConvoID,
         userDID: userDID,
         deletedForMe: deletedForMe,
-        listMessages: { convoID, beforeSeq, limit in
-          try await mlsCoordinator.listMessages(conversationId: convoID, beforeSeq: beforeSeq, limit: limit)
-        },
-        listMembers: { convoID in
-          try await mlsCoordinator.listMembers(conversationId: convoID)
-        }
+        coordinator: mlsCoordinator
       )
 
       guard coordinatorAccountDID == userDID else {
@@ -1281,7 +1266,7 @@ struct ChatTabView: View {
     }
     MLSDeletedForMe(accountDID: targetDID).hide(convoID)
     Task { await MLSImageCache.shared.purge(for: targetDID) }
-    mlsSummaryCache.invalidate(conversationID: convoID)
+    appState.mlsSummaryCache.invalidate(conversationID: convoID)
 
     var updatedState = coordinator.mlsState
     updatedState.conversations.removeAll { $0.conversationID == convoID }
