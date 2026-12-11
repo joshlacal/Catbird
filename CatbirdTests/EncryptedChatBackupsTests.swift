@@ -467,6 +467,7 @@ struct EncryptedChatBackupsTests {
     var assertCalls = 0
     var lastDisplayName: String?
     var lastRegisterSalt: Data?
+    var lastRegisterUserHandle: Data?
     var lastAssertAllowedCredentialIDs: [Data]?
     var registrationOutput: BackupPasskeyRegistrationOutput!
     var assertionOutput: BackupPasskeyAssertionOutput!
@@ -474,10 +475,12 @@ struct EncryptedChatBackupsTests {
     func register(
       accountDid: String,
       displayName: String,
+      userHandle: Data,
       salt: Data
     ) async throws -> BackupPasskeyRegistrationOutput {
       registerCalls += 1
       lastDisplayName = displayName
+      lastRegisterUserHandle = userHandle
       lastRegisterSalt = salt
       return registrationOutput
     }
@@ -574,6 +577,7 @@ struct EncryptedChatBackupsTests {
       #expect(confirmationPrompted)
       #expect(driver.lastDisplayName == "@josh.uno")
       #expect(driver.lastRegisterSalt == expectedSalt)
+      #expect(driver.lastRegisterUserHandle == LabyrinthPasskeyPolicy.userHandle(forAccountDid: accountDid))
       #expect(driver.lastAssertAllowedCredentialIDs == [credId])
       #expect(archive.registerPasskeyCalls == 1)
       #expect(archive.lastRegisteredCredentialId == credId)

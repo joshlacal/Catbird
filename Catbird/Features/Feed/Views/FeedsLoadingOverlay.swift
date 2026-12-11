@@ -21,7 +21,9 @@ struct FeedsLoadingOverlay: View {
   }
 }
 
+#if DEBUG
 #Preview("FeedsLoadingOverlay") {
   FeedsLoadingOverlay(isLoading: true)
     .previewWithAuthenticatedState()
 }
+#endif

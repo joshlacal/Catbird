@@ -22,7 +22,9 @@ struct FeedsInitializationOverlay: View {
   }
 }
 
+#if DEBUG
 #Preview("FeedsInitializationOverlay") {
   FeedsInitializationOverlay(isInitialized: false)
     .previewWithAuthenticatedState()
 }
+#endif

@@ -282,7 +282,7 @@ struct RepositoryBrowserView: View {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
                         Text("Loading repositories...")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding()
                 }
@@ -299,7 +299,7 @@ struct RepositoryBrowserView: View {
         VStack(spacing: 20) {
             Image(systemName: "archivebox")
                 .appFont(size: 64)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
             Text("No Repository Data")
                 .appFont(AppTextRole.title2)
@@ -307,7 +307,7 @@ struct RepositoryBrowserView: View {
 
             Text("No repository data found. Create backup CAR files from your account in Settings, or parse existing backup files to explore your data.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
             if let docsURL = URL(string: "https://atproto.com/guides/data-repos") {
                 Link("Learn About Repositories", destination: docsURL)
@@ -331,22 +331,22 @@ private struct RepositoryRowView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: repository.userHandle)
                             .appFont(AppTextRole.headline)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
 
                         Text(verbatim: repository.userDID)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     Spacer()
 
                     VStack(alignment: .trailing, spacing: 4) {
-                        StatusBadge(status: repository.parsingStatus)
+                        RepositoryStatusBadge(status: repository.parsingStatus)
 
                         Text(repository.parsingAgeDescription)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -360,7 +360,7 @@ private struct RepositoryRowView: View {
 
                     if repository.hasMediaReferences {
                         Image(systemName: "photo")
-                            .foregroundColor(Color.accentColor)
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
                 .appFont(AppTextRole.caption)
@@ -384,22 +384,22 @@ private struct BackupRowView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: backup.userHandle)
                             .appFont(AppTextRole.headline)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
 
                         Text(verbatim: backup.userDID)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     Spacer()
 
                     VStack(alignment: .trailing, spacing: 4) {
-                        StatusBadge(status: .notStarted)
+                        RepositoryStatusBadge(status: .notStarted)
 
                         Text(formatBackupAge(backup.createdDate))
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -411,7 +411,7 @@ private struct BackupRowView: View {
                     Spacer()
 
                     Image(systemName: "archivebox")
-                        .foregroundColor(.orange)
+                        .foregroundStyle(.orange)
                 }
                 .appFont(AppTextRole.caption)
             }
@@ -429,14 +429,6 @@ private struct BackupRowView: View {
 
 // MARK: - Supporting Views
 
-private struct StatusBadge: View {
-    let status: RepositoryParsingStatus
-
-    var body: some View {
-        CatbirdBadge(Text(status.displayName), systemImage: status.systemImage, tone: status.badgeTone)
-    }
-}
-
 private struct StatisticView: View {
     let label: LocalizedStringResource
     let value: String
@@ -448,7 +440,7 @@ private struct StatisticView: View {
                 .fontWeight(.semibold)
             Text(label)
                 .appFont(AppTextRole.caption2)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -460,7 +452,7 @@ private struct FilterSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Form {
                 Section("Date Range") {
                     DatePicker("Start Date", selection: Binding(
@@ -523,7 +515,7 @@ private struct ExportSheetView: View {
     @State private var isExporting = false
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             exportFormContent
                 .navigationTitle("Export Data")
                 #if os(iOS)
@@ -561,7 +553,7 @@ private struct ExportSheetView: View {
             comment: "Summary of repository contents in export sheet. First placeholder is post count, second is connection count."
         )
             .appFont(AppTextRole.caption)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
@@ -581,14 +573,14 @@ private struct ExportSheetView: View {
                     .fontWeight(.medium)
                 Text(format.description)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
 
             if selectedFormat == format {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(Color.accentColor)
+                    .foregroundStyle(Color.accentColor)
             }
         }
         .contentShape(Rectangle())
@@ -605,7 +597,7 @@ private struct ExportSheetView: View {
                     ProgressView(value: viewModel.exportProgress)
                     Text("Exporting data...")
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
