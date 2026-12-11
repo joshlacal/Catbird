@@ -519,8 +519,17 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   /// Any confirmed message, from any sender, can be erased for this account only.
+  /// Locally failed or waiting pending sends (`pending:` prefix) can also be discarded.
   var canDeleteForMe: Bool {
-    !isSystemMessage && !isTombstone && isServerConfirmed
+    guard !isSystemMessage, !isTombstone else { return false }
+    if isServerConfirmed { return true }
+    guard id.hasPrefix(PendingMLSSend.idPrefix) else { return false }
+    switch sendState {
+    case .failed, .waitingForPeer:
+      return true
+    case .sending, .retrying, .sent, .delivered, .read:
+      return false
+    }
   }
 
   private var isServerConfirmed: Bool {

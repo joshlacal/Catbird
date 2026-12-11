@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import OSLog
 import SwiftUI
 
 /// Coordinates safe account sign-out preflight checks across Settings and Profile:
@@ -151,13 +152,20 @@ final class SignOutPreflightCoordinator {
       do {
         try await coordinator.approveDevice(targetDeviceId: device.deviceId)
       } catch {
-        alert = AlertMessage(
-          title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
-          message: String(
-            localized: "Couldn’t approve \(device.displayName), so you’re still signed in. \(error.localizedDescription)",
-            comment: "Error when approving a waiting device before sign-out fails."
+        Logger(subsystem: "blue.catbird", category: "SignOutPreflight")
+          .error("Failed to approve waiting device before sign-out: \(error.localizedDescription, privacy: .public)")
+        if let reason = UserFacingError.message(
+          for: error,
+          action: String(localized: "approve \(device.displayName)", comment: "Action phrase when approving a waiting device before sign-out fails")
+        ) {
+          alert = AlertMessage(
+            title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
+            message: String(
+              localized: "\(reason) You’re still signed in.",
+              comment: "Error when approving a waiting device before sign-out fails — variable is the plain-language failure sentence."
+            )
           )
-        )
+        }
         return
       }
       confirmSignOut(using: appState, erasingChats: false, fallbackCompletion: fallbackCompletion)
@@ -221,11 +229,17 @@ final class SignOutPreflightCoordinator {
 }
 
 /// Attaches the shared sign-out preflight confirmation dialogs, waiting-device management sheet,
-/// unsaved-settings dialog, and error alert to any view (e.g. `AccountSecuritySettingsView`, `UnifiedProfileView`).
+/// unsaved-settings dialog, and error alert to any view (e.g. `AccountSecuritySettingsView`,
+/// `UnifiedProfileView`, `AccountSwitcherView`).
 struct SignOutPreflightModifier: ViewModifier {
-  @Environment(AppState.self) private var appState
+  @Environment(AppState.self) private var environmentAppState: AppState?
   @Bindable var coordinator: SignOutPreflightCoordinator
+  let explicitAppState: AppState?
   let onSignedOut: (@MainActor () -> Void)?
+
+  private var resolvedAppState: AppState? {
+    explicitAppState ?? environmentAppState
+  }
 
   func body(content: Content) -> some View {
     content
@@ -239,22 +253,27 @@ struct SignOutPreflightModifier: ViewModifier {
            case .approved(let waiting, _) = approval {
           if waiting.count == 1, let device = waiting.first {
             Button("Approve \(device.displayName), Then Sign Out") {
+              guard let appState = resolvedAppState else { return }
               coordinator.approveThenSignOut(device, using: appState, fallbackCompletion: onSignedOut)
             }
           } else {
             Button("Review Waiting Devices") {
+              guard resolvedAppState != nil else { return }
               coordinator.isShowingDevices = true
             }
           }
           Button("Sign Out") {
+            guard let appState = resolvedAppState else { return }
             coordinator.confirmSignOut(using: appState, erasingChats: false, fallbackCompletion: onSignedOut)
           }
         } else {
           Button("Sign Out") {
+            guard let appState = resolvedAppState else { return }
             coordinator.confirmSignOut(using: appState, erasingChats: false, fallbackCompletion: onSignedOut)
           }
         }
         Button(SignOutPreflightCoordinator.eraseButtonTitle, role: .destructive) {
+          guard let appState = resolvedAppState else { return }
           coordinator.confirmSignOut(using: appState, erasingChats: true, fallbackCompletion: onSignedOut)
         }
         Button("Stay", role: .cancel) {}
@@ -265,16 +284,17 @@ struct SignOutPreflightModifier: ViewModifier {
         ))
       }
       .sheet(isPresented: $coordinator.isShowingDevices, onDismiss: {
+        guard let appState = resolvedAppState else { return }
         Task { @MainActor in
           await coordinator.refreshApprovalState(using: appState)
         }
       }) {
-        NavigationStack {
-          if #available(iOS 18.0, macOS 13.0, *) {
+        if let appState = resolvedAppState {
+          NavigationStack {
             DeviceManagementView(showsModalDoneButton: true)
           }
+          .environment(appState)
         }
-        .environment(appState)
       }
       .confirmationDialog(
         "Unsaved Settings",
@@ -282,9 +302,17 @@ struct SignOutPreflightModifier: ViewModifier {
         titleVisibility: .visible
       ) {
         Button("Save & Sign Out") {
+          guard let appState = resolvedAppState else {
+            coordinator.cancelPendingSettings()
+            return
+          }
           coordinator.resolvePendingSettingsAndSignOut(save: true, using: appState, fallbackCompletion: onSignedOut)
         }
         Button("Discard & Sign Out", role: .destructive) {
+          guard let appState = resolvedAppState else {
+            coordinator.cancelPendingSettings()
+            return
+          }
           coordinator.resolvePendingSettingsAndSignOut(save: false, using: appState, fallbackCompletion: onSignedOut)
         }
         Button("Stay", role: .cancel) {
@@ -314,8 +342,15 @@ extension View {
   /// `coordinator.beginSignOut(using: appState)`.
   func signOutPreflight(
     coordinator: SignOutPreflightCoordinator,
+    appState: AppState? = nil,
     onSignedOut: (@MainActor () -> Void)? = nil
   ) -> some View {
-    modifier(SignOutPreflightModifier(coordinator: coordinator, onSignedOut: onSignedOut))
+    modifier(
+      SignOutPreflightModifier(
+        coordinator: coordinator,
+        explicitAppState: appState,
+        onSignedOut: onSignedOut
+      )
+    )
   }
 }

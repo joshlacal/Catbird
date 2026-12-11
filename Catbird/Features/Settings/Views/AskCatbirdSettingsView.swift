@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 struct AskCatbirdSettingsView: View {
@@ -216,7 +217,12 @@ struct AskCatbirdSettingsView: View {
       }
     } catch {
       guard appState.userDID == expectedAccountDID else { return }
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "AskCatbirdSettings")
+        .error("Failed to open Ask Catbird conversation: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "open this conversation", comment: "Action phrase when opening an Ask Catbird conversation fails")
+      )
     }
   }
 }

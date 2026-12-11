@@ -15,7 +15,6 @@ import os
 
 #if os(iOS)
 /// SwiftUI wrapper for the integrated feed collection view controller
-@available(iOS 16.0, *)
 struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
@@ -72,7 +71,6 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
 
 #else
 /// macOS stub for FeedCollectionViewIntegrated
-@available(macOS 13.0, *)
 struct FeedCollectionViewIntegrated: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
@@ -100,11 +98,10 @@ struct FeedControllerConfiguration {
     /// Whether UIUpdateLink optimizations are available (iOS 18+ native, not Mac Catalyst)
     static var hasUIUpdateLinkSupport: Bool {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        if #available(iOS 18.0, *) {
-            return true
-        }
-        #endif
+        return true
+        #else
         return false
+        #endif
     }
 }
 
@@ -114,7 +111,6 @@ struct FeedControllerConfiguration {
 // MARK: - Drop-in Replacement
 
 /// Drop-in replacement for existing FeedCollectionView usage
-@available(iOS 16.0, *)
 struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
@@ -147,17 +143,21 @@ struct FeedCollectionViewWrapper: View {
 // MARK: - macOS Implementation
 
 /// macOS implementation using native SwiftUI List with themed canvas and menu-bar refresh support.
-@available(macOS 13.0, *)
 struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: NavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     var headerView: AnyView? = nil
 
     @State private var isManualRefreshing = false
+
+    private var showsNewPostsIndicator: Bool {
+        stateManager.hasNewPosts && stateManager.newPostsCount > 0 && stateManager.isScrolledAwayFromTop
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -205,60 +205,95 @@ struct FeedCollectionViewWrapper: View {
                     }
                 }
             } else {
-                // Content list - use explicit ForEach to avoid generic confusion
-                List {
-                    if let headerView {
-                        headerView
+                // Content list wrapped in ScrollViewReader so NewPostsIndicator can jump to the first post.
+                ScrollViewReader { proxy in
+                    List {
+                        if let headerView {
+                            headerView
+                                .catbirdMeasure(.feed)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                        }
+
+                        ForEach(stateManager.posts, id: \.id) { cachedPost in
+                            let isFirstPost = cachedPost.id == stateManager.posts.first?.id
+                            FeedPostRow(
+                                viewModel: stateManager.viewModel(for: cachedPost),
+                                navigationPath: $navigationPath,
+                                feedTypeIdentifier: stateManager.currentFeedType.identifier
+                            )
+                            .environment(\.feedInteractionTarget, stateManager.feedInteractionTarget)
                             .catbirdMeasure(.feed)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
-                    }
-
-                    ForEach(stateManager.posts, id: \.id) { cachedPost in
-                        FeedPostRow(
-                            viewModel: stateManager.viewModel(for: cachedPost),
-                            navigationPath: $navigationPath,
-                            feedTypeIdentifier: stateManager.currentFeedType.identifier
-                        )
-                        .environment(\.feedInteractionTarget, stateManager.feedInteractionTarget)
-                        .catbirdMeasure(.feed)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .onAppear {
-                            // Trigger load more when nearing end (last 5 items)
-                            if let lastIndex = stateManager.posts.lastIndex(where: { $0.id == cachedPost.id }),
-                               lastIndex >= stateManager.posts.count - 5,
-                               !stateManager.isLoading {
-                                Task {
-                                    await stateManager.loadMore()
+                            .onAppear {
+                                if isFirstPost {
+                                    stateManager.updateScrollPosition(distanceFromTop: 0)
+                                }
+                                // Trigger load more when nearing end (last 5 items)
+                                if let lastIndex = stateManager.posts.lastIndex(where: { $0.id == cachedPost.id }),
+                                   lastIndex >= stateManager.posts.count - 5,
+                                   !stateManager.isLoading {
+                                    Task {
+                                        await stateManager.loadMore()
+                                    }
+                                }
+                            }
+                            .onDisappear {
+                                if isFirstPost && stateManager.posts.count > 1 {
+                                    stateManager.updateScrollPosition(
+                                        distanceFromTop: FeedStateManager.minScrollOffsetForNewPosts + 1
+                                    )
                                 }
                             }
                         }
-                    }
 
-                    if stateManager.isLoading {
-                        HStack(spacing: Space.sm) {
-                            Spacer()
-                            ProgressView("Loading more…")
-                                .appFont(AppTextRole.footnote)
-                                .foregroundStyle(theme.text(.secondary))
-                            Spacer()
+                        if stateManager.isLoading {
+                            HStack(spacing: Space.sm) {
+                                Spacer()
+                                ProgressView("Loading more…")
+                                    .appFont(AppTextRole.footnote)
+                                    .foregroundStyle(theme.text(.secondary))
+                                Spacer()
+                            }
+                            .catbirdMeasure(.feed)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .padding(.vertical, Space.sm)
                         }
-                        .catbirdMeasure(.feed)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .padding(.vertical, Space.sm)
                     }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(theme.surface(.canvas))
-                .contentMargins(.top, Space.sm, for: .scrollContent)
-                .refreshable {
-                    await stateManager.refreshUserInitiated(displayScale: displayScale)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(theme.surface(.canvas))
+                    .contentMargins(.top, Space.sm, for: .scrollContent)
+                    .refreshable {
+                        stateManager.clearNewPostsIndicator()
+                        await stateManager.refreshUserInitiated(displayScale: displayScale)
+                    }
+                    .overlay(alignment: .top) {
+                        if showsNewPostsIndicator {
+                            NewPostsIndicator(
+                                newPostsCount: stateManager.newPostsCount,
+                                authorAvatars: stateManager.newPostsAuthorAvatars,
+                                onActivate: {
+                                    stateManager.clearNewPostsIndicator()
+                                    if let firstID = stateManager.posts.first?.id {
+                                        Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+                                            proxy.scrollTo(firstID, anchor: .top)
+                                        }
+                                    }
+                                    Task { await performManualRefresh() }
+                                },
+                                onDismiss: {
+                                    stateManager.dismissNewPostsIndicator()
+                                }
+                            )
+                            .padding(.top, Space.sm)
+                        }
+                    }
                 }
             }
         }
@@ -282,6 +317,7 @@ struct FeedCollectionViewWrapper: View {
         guard !isManualRefreshing else { return }
         isManualRefreshing = true
         defer { isManualRefreshing = false }
+        stateManager.clearNewPostsIndicator()
         await stateManager.refreshUserInitiated(displayScale: displayScale)
     }
 }
@@ -291,7 +327,6 @@ struct FeedCollectionViewWrapper: View {
 
 #if os(iOS)
 /// Legacy fallback - uses the integrated controller for all iOS versions
-@available(iOS 16.0, *)
 struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
@@ -320,7 +355,6 @@ struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
 }
 #else
 /// macOS stub for FeedCollectionViewLegacy
-@available(macOS 13.0, *)
 struct FeedCollectionViewLegacy: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme

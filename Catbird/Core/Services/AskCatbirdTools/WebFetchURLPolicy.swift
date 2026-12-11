@@ -88,11 +88,8 @@ enum WebFetchURLPolicy {
     guard let host = url.host(percentEncoded: false) else { throw Rejection.invalidURL }
     let addresses = try await resolver(host)
     guard !addresses.isEmpty else { throw Rejection.unresolvableHost }
-    for address in addresses {
-      switch address {
-      case .v4(let value): if isBlocked(ipv4: value) { throw Rejection.blockedHost }
-      case .v6(let value): if isBlocked(ipv6: value) { throw Rejection.blockedHost }
-      }
+    for address in addresses where isBlocked(address) {
+      throw Rejection.blockedHost
     }
   }
 
@@ -143,6 +140,13 @@ enum WebFetchURLPolicy {
     case v6(IPv6Address)
   }
 
+  static func isBlocked(_ address: ResolvedAddress) -> Bool {
+    switch address {
+    case .v4(let value): return isBlocked(ipv4: value)
+    case .v6(let value): return isBlocked(ipv6: value)
+    }
+  }
+
   static func isBlocked(ipv4 address: IPv4Address) -> Bool {
     let b = address.bytes
     guard b.count == 4 else { return true }
@@ -190,7 +194,112 @@ enum WebFetchURLPolicy {
 
   // MARK: - Resolution
 
+  /// Bounded, short-TTL positive-only DNS cache with in-flight coalescing.
+  /// Only caches non-empty resolutions where every returned address is public;
+  /// blocked, private, loopback, empty, or failed lookups are never cached.
+  actor DNSResolutionCache {
+    static let defaultTTL: Duration = .seconds(20)
+    static let defaultMaxEntries: Int = 256
+
+    private struct CacheEntry {
+      let addresses: [ResolvedAddress]
+      let expiresAt: ContinuousClock.Instant
+    }
+
+    private let ttl: Duration
+    private let maxEntries: Int
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var entries: [String: CacheEntry] = [:]
+    private var accessOrder: [String] = []
+    private var inFlight: [String: Task<[ResolvedAddress], Error>] = [:]
+
+    init(
+      ttl: Duration = DNSResolutionCache.defaultTTL,
+      maxEntries: Int = DNSResolutionCache.defaultMaxEntries,
+      now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+      self.ttl = ttl
+      self.maxEntries = max(1, maxEntries)
+      self.now = now
+    }
+
+    func resolve(
+      _ host: String,
+      using underlying: @escaping AddressResolver
+    ) async throws -> [ResolvedAddress] {
+      let key = Self.normalizeHost(host)
+      let currentTime = now()
+
+      if let cached = entries[key] {
+        if currentTime < cached.expiresAt {
+          touchKey(key)
+          return cached.addresses
+        }
+        removeEntry(forKey: key)
+      }
+
+      if let existingTask = inFlight[key] {
+        return try await existingTask.value
+      }
+
+      let lookupTask = Self.startLookup(host: host, using: underlying)
+      inFlight[key] = lookupTask
+      defer { inFlight.removeValue(forKey: key) }
+
+      let addresses = try await lookupTask.value
+      if !addresses.isEmpty, addresses.allSatisfy({ !WebFetchURLPolicy.isBlocked($0) }) {
+        storeEntry(addresses, forKey: key, now: now())
+      }
+      return addresses
+    }
+
+    func clear() {
+      entries.removeAll()
+      accessOrder.removeAll()
+    }
+
+    private nonisolated static func startLookup(
+      host: String,
+      using underlying: @escaping AddressResolver
+    ) -> Task<[ResolvedAddress], Error> {
+      Task {
+        try await underlying(host)
+      }
+    }
+
+    private static func normalizeHost(_ rawHost: String) -> String {
+      var host = rawHost.lowercased()
+      while host.hasSuffix(".") { host.removeLast() }
+      return host
+    }
+
+    private func storeEntry(_ addresses: [ResolvedAddress], forKey key: String, now: ContinuousClock.Instant) {
+      entries[key] = CacheEntry(addresses: addresses, expiresAt: now + ttl)
+      touchKey(key)
+      while accessOrder.count > maxEntries {
+        let oldest = accessOrder.removeFirst()
+        entries.removeValue(forKey: oldest)
+      }
+    }
+
+    private func touchKey(_ key: String) {
+      accessOrder.removeAll { $0 == key }
+      accessOrder.append(key)
+    }
+
+    private func removeEntry(forKey key: String) {
+      entries.removeValue(forKey: key)
+      accessOrder.removeAll { $0 == key }
+    }
+  }
+
+  static let sharedDNSCache = DNSResolutionCache()
+
   static func systemResolve(_ host: String) async throws -> [ResolvedAddress] {
+    try await sharedDNSCache.resolve(host, using: rawSystemResolve)
+  }
+
+  static func rawSystemResolve(_ host: String) async throws -> [ResolvedAddress] {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
         var hints = addrinfo()

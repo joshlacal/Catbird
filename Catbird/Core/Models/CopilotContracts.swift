@@ -827,6 +827,16 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     var researchSteps: [CopilotToolActivity]?
     var entities: [CopilotEntity]?
     var proposalTargetInfo: CopilotProposalTargetInfo?
+    var allowedLinkKeys: [String]?
+
+    /// Normalized external link keys permitted for rendering and tapping in this turn.
+    /// Legacy persisted turns without `allowedLinkKeys` default to verified `sources` URLs.
+    var effectiveAllowedLinkKeys: Set<String> {
+        AskCatbirdLinkRegistry.effectiveAllowedKeys(
+            explicitKeys: allowedLinkKeys.map(Set.init),
+            sources: sources ?? []
+        )
+    }
 
     var effectiveRouteFallbackReason: CopilotRouteFallbackReason? {
         if let routeFallbackReason { return routeFallbackReason }
@@ -867,7 +877,8 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         localImageCount: Int? = nil,
         researchSteps: [CopilotToolActivity]? = nil,
         entities: [CopilotEntity]? = nil,
-        proposalTargetInfo: CopilotProposalTargetInfo? = nil
+        proposalTargetInfo: CopilotProposalTargetInfo? = nil,
+        allowedLinkKeys: [String]? = nil
     ) {
         let normalizedIDs = selectedImageIDs.flatMap { ids in
             let cleaned = ids.filter { !$0.isEmpty }
@@ -890,6 +901,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         self.researchSteps = researchSteps
         self.entities = entities
         self.proposalTargetInfo = proposalTargetInfo
+        self.allowedLinkKeys = allowedLinkKeys
     }
 }
 
@@ -904,6 +916,7 @@ enum CopilotTurnEvent: Sendable {
     case contextTrimmed(CopilotContextTrim)
     case toolActivity(CopilotToolActivity)
     case entity(CopilotEntity)
+    case allowedLinks(Set<String>)
     case completed
     case failed(String)
 }

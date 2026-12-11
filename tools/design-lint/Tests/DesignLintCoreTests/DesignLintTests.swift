@@ -494,4 +494,157 @@ struct DesignLintTests {
         #expect(parsed[0].rule == "swiftlint.no_hardcoded_blue")
         #expect(parsed[0].line == 42)
     }
+
+    // MARK: - j) obsolete_availability
+
+    @Test("Rejects obsolete #available and @available below iOS 18.0 / macOS 15.6 while accepting future-OS and non-OS attributes")
+    func obsoleteAvailabilityRules() {
+        let src = """
+        import Foundation
+
+        @available(iOS 18.0, *)
+        struct ObsoleteIOS18 {}
+
+        @available(macOS 15.0, *)
+        struct ObsoleteMacOS15 {}
+
+        @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+        struct ObsoleteNonCatalystTarget {}
+
+        @available(iOS 26.0, macOS 26.0, *)
+        struct FutureOS26 {}
+
+        @available(*, deprecated, message: "Use replacement")
+        struct DeprecatedAPI {}
+
+        @available(*, unavailable)
+        struct UnavailableAPI {}
+
+        func checkAvailability() {
+            if #available(iOS 18.0, *) {
+                _ = 1
+            }
+            if #available(iOS 17.4, macOS 14.4, *) {
+                _ = 2
+            }
+            guard #available(iOS 18.0, macOS 15.6, *) else {
+                return
+            }
+            if #available(iOS 26.0, *) {
+                _ = 3
+            }
+            if #available(iOS 18.1, *) {
+                _ = 4
+            }
+            if #available(anyAppleOS 26.0, *) {
+                _ = 5
+            }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/AvailabilitySample.swift")
+        let availViolations = violations.filter { $0.rule == LintRuleID.obsoleteAvailability.rawValue }
+        // Obsolete: @available(iOS 18.0, *), @available(macOS 15.0, *), @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *),
+        // #available(iOS 18.0, *), #available(iOS 17.4, macOS 14.4, *), guard #available(iOS 18.0, macOS 15.6, *)
+        #expect(availViolations.count == 6)
+
+        // On Catalyst-enabled widget targets, macCatalyst 26.0 is a valid future-OS guard.
+        let catalystSrc = """
+        @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+        struct WidgetCatalystFuture {}
+        """
+        let widgetViolations = linter.lint(source: catalystSrc, relativePath: "CatbirdFeedWidget/Sample.swift")
+        #expect(widgetViolations.filter { $0.rule == LintRuleID.obsoleteAvailability.rawValue }.isEmpty)
+    }
+
+
+    // MARK: - j) raw_error_copy
+
+    @Test("Flags UI-facing localizedDescription leaks in state assignments, SwiftUI views, and String(localized:)")
+    func rawErrorCopyFlagsUILeaks() {
+        let src = """
+        import SwiftUI
+        struct S: View {
+          @State var errorMessage: String?
+          @State var draftSyncIssue: String?
+          @State var loadState: LoadState = .idle
+          enum LoadState { case idle, failed(String) }
+
+          var body: some View {
+            VStack {
+              Text(error.localizedDescription)
+              Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+              CatbirdNotice(tone: .error, message: Text(error.localizedDescription))
+            }
+          }
+
+          func handle(_ error: Error) {
+            errorMessage = error.localizedDescription
+            draftSyncIssue = error.localizedDescription
+            loadState = .failed(error.localizedDescription)
+            _ = ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
+            errorMessage = String(localized: "Failed to save: \\(error.localizedDescription)", comment: "test")
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Feed/Views/Sample.swift")
+        let errorCopyViolations = violations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }
+        #expect(errorCopyViolations.count == 8)
+        #expect(errorCopyViolations.allSatisfy { $0.message.contains("UserFacingError") })
+    }
+
+    @Test("Allows os.Logger calls, #Preview blocks, unit tests, control-flow checks, UserFacingError, and approved UserFacingLocalizedError domain errors")
+    func rawErrorCopyAllowsSafePatterns() {
+        let src = """
+        import OSLog
+        import SwiftUI
+
+        enum ApprovedDomainError: Error, UserFacingLocalizedError {
+          case invalid
+          var errorDescription: String? { "Invalid input." }
+        }
+
+        struct S: View {
+          private let logger = Logger(subsystem: "blue.catbird", category: "Test")
+          @State var errorMessage: String?
+
+          var body: some View {
+            Text(errorMessage ?? "")
+          }
+
+          func handle(_ error: Error, chatError: ChatManager.ChatError?, domainError: ApprovedDomainError) {
+            logger.error("Request failed: \\(error.localizedDescription, privacy: .public)")
+            Self.logger.warning("Retry failed: \\(error.localizedDescription)")
+            print("Debug: \\(error.localizedDescription)")
+
+            if error.localizedDescription.contains("cancelled") {
+              return
+            }
+
+            errorMessage = UserFacingError.message(for: error, action: "load items")
+            errorMessage = domainError.localizedDescription
+            errorMessage = ApprovedDomainError.invalid.localizedDescription
+            if let chatErr = chatError {
+              errorMessage = chatErr.localizedDescription
+            }
+            if let domain = error as? ApprovedDomainError {
+              errorMessage = domain.localizedDescription
+            }
+          }
+        }
+
+        #Preview {
+          Text(NSError(domain: "test", code: 1).localizedDescription)
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Feed/Views/SafeSample.swift")
+        let errorCopyViolations = violations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }
+        #expect(errorCopyViolations.isEmpty)
+
+        // Unit test files are exempt
+        let testSrc = """
+        let errorMessage = error.localizedDescription
+        """
+        let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/SampleTests.swift")
+        #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
+    }
 }

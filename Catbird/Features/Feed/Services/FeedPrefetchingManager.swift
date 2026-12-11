@@ -37,7 +37,7 @@ actor FeedPrefetchingManager {
   /// Cache expiration time (5 minutes)
   private let cacheExpirationTime: TimeInterval = 300
   
-  /// Avatar size used by feed rows (48pt, DesignTokens.Size.avatarLG)
+  /// Avatar size used by feed rows (48pt, AvatarSize.lg)
   private static let feedRowAvatarSize: CGFloat = 48.0
 
   /// Cached display scale for image request building

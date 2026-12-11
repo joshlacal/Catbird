@@ -5,6 +5,7 @@
 //  Removes draft photo files once nothing names them.
 //
 
+import CatbirdShared
 import Foundation
 import OSLog
 
@@ -199,7 +200,7 @@ extension DraftImageFileJanitor {
   static func standard(
     persistence: DraftPersistence?,
     recoveryDefaults: UserDefaults,
-    handoffDefaults: UserDefaults? = UserDefaults(suiteName: "group.blue.catbird.shared"),
+    handoffDefaults: UserDefaults? = UserDefaults(suiteName: AppGroupConstants.suiteName),
     outboxQueueURL: URL? = ComposerOutbox.queueFileURL,
     legacyDraftsDirectory: URL? = ComposerDraftManager.legacyDraftsDirectoryURL,
     directory: URL? = CodableMediaItem.draftImagesDirectory

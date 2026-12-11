@@ -104,7 +104,17 @@ final class SceneNavigationContext {
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
   var showingAccountSwitcher = false
+  /// Tracks locally presented `AccountSwitcherView` sheets in this scene so
+  /// `isAccountSwitcherPresented` stays accurate regardless of which view presented it.
+  private(set) var presentedAccountSwitcherIDs: Set<UUID> = []
   var pendingCopilotRoute: ScenePendingCopilotRoute?
+
+  var isAccountSwitcherPresented: Bool {
+    showingAccountSwitcher || !presentedAccountSwitcherIDs.isEmpty
+  }
+
+  /// Preserves multi-window ownership of an active starter pack join flow after the launch URL is routed.
+  var ownedStarterPackFlowID: UUID?
   /// Non-destructive context offer published by the main pane when Ask Catbird is open
   /// in a trailing inspector on macOS or wide iPadOS.
   var inspectorOfferedContext: (context: CopilotContext, preview: AskCatbirdContextPreview?)?
@@ -143,6 +153,15 @@ final class SceneNavigationContext {
   func presentAccountSwitcher() {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
     showingAccountSwitcher = true
+  }
+
+  func registerPresentedAccountSwitcher(_ id: UUID) {
+    guard !isInvalidated else { return }
+    presentedAccountSwitcherIDs.insert(id)
+  }
+
+  func unregisterPresentedAccountSwitcher(_ id: UUID) {
+    presentedAccountSwitcherIDs.remove(id)
   }
 
   func presentPostComposer(
@@ -209,6 +228,7 @@ final class SceneNavigationContext {
     settingsRequest = nil
     copilotRequest = nil
     showingAccountSwitcher = false
+    presentedAccountSwitcherIDs.removeAll()
     pendingCopilotRoute = nil
     inspectorOfferedContext = nil
     pendingSearchRequest = nil

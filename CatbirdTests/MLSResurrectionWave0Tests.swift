@@ -1814,12 +1814,13 @@ struct MLSResurrectionWave0Tests {
         detail: "The actual coordinator reports recovery attention and both recovery readiness rows render Not Ready."
       )
 
-      _ = try #require(
+      let initialAcknowledge = try #require(
         await revealSecurityElement(
           identifier: "labyrinth-acknowledge-generated-recovery-code",
           in: surface
         )
       )
+      #expect(initialAcknowledge.traits.contains(.notEnabled))
       #expect(
         securityLabels(in: surface).contains {
           $0.localizedCaseInsensitiveContains("Save this 40-character recovery code")
@@ -1827,8 +1828,58 @@ struct MLSResurrectionWave0Tests {
       )
       try captureSecuritySurface(
         surface,
+        name: "recovery-code-display-ack-disabled",
+        detail: "The synthetic one-shot code is rendered by the production recovery view and acknowledgement stays disabled until two-group spot-check verification completes."
+      )
+
+      let continueToVerify = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-continue-to-verify-recovery-code",
+          in: surface
+        )
+      )
+      #expect(continueToVerify.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+
+      #expect(
+        !securityElements(in: surface).contains {
+          $0.identifier == "labyrinth-generated-recovery-code"
+        }
+      )
+
+      _ = await revealSecurityElement(
+        identifier: "labyrinth-verify-recovery-code-first",
+        in: surface
+      )
+      _ = await revealSecurityElement(
+        identifier: "labyrinth-verify-recovery-code-second",
+        in: surface
+      )
+      let fieldsReady = await waitForSecuritySurface(in: surface) {
+        self.spotCheckVerificationFields(in: surface).count == 2
+      }
+      #expect(fieldsReady)
+
+      let codeGroups = RecoveryCodeFormatting.format10x4Groups(recoveryCode.code)
+      let verificationFields = spotCheckVerificationFields(in: surface)
+      #expect(verificationFields.count == 2)
+      for (field, groupNumber) in verificationFields {
+        #expect(codeGroups.indices.contains(groupNumber - 1))
+        field.text = codeGroups[groupNumber - 1].lowercased()
+        field.sendActions(for: .editingChanged)
+      }
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          in: surface
+        )
+      )
+      try captureSecuritySurface(
+        surface,
         name: "recovery-code-saved-acknowledgement-ready",
-        detail: "The synthetic one-shot code is rendered by the production recovery view and the explicit save acknowledgement is enabled."
+        detail: "After matching both spot-check groups, the explicit save acknowledgement is enabled."
       )
       let acknowledge = try #require(
         await waitForSecurityElement(
@@ -1909,6 +1960,35 @@ struct MLSResurrectionWave0Tests {
     let fields = securityDescendants(of: host.window).compactMap { $0 as? UITextField }
     return fields.first { $0.accessibilityIdentifier == identifier }
       ?? fields.first { $0.placeholder == placeholder }
+  }
+
+  @MainActor
+  private func parseSpotCheckGroupNumber(from textField: UITextField) -> Int? {
+    let candidates = [
+      textField.placeholder,
+      textField.attributedPlaceholder?.string,
+      textField.accessibilityLabel,
+    ].compactMap { $0 }
+    for candidate in candidates {
+      guard let range = candidate.range(of: "Group ") else { continue }
+      let digits = candidate[range.upperBound...].prefix { $0.isNumber }
+      if let number = Int(digits), (1...10).contains(number) {
+        return number
+      }
+    }
+    return nil
+  }
+
+  @MainActor
+  private func spotCheckVerificationFields(
+    in host: SecuritySurfaceHost
+  ) -> [(UITextField, Int)] {
+    securityDescendants(of: host.window)
+      .compactMap { $0 as? UITextField }
+      .compactMap { field in
+        guard let groupNumber = parseSpotCheckGroupNumber(from: field) else { return nil }
+        return (field, groupNumber)
+      }
   }
 
   @MainActor
@@ -2219,10 +2299,14 @@ struct MLSResurrectionWave0Tests {
       self.entries = Set(entries)
     }
 
-    func contains(service: String, account: String) -> Bool {
+    func contains(service: String, account: String, dataProtection: Bool? = nil) -> Bool {
       lock.lock()
       defer { lock.unlock() }
-      return entries.contains { $0.service == service && $0.account == account }
+      return entries.contains {
+        $0.service == service
+          && $0.account == account
+          && (dataProtection == nil || $0.dataProtection == dataProtection)
+      }
     }
 
     func add(_ attributes: [String: Any]) -> OSStatus {
@@ -2292,7 +2376,7 @@ struct MLSResurrectionWave0Tests {
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let aliceDID = "did:plc:alice"
-    let aliceBobSiblingDID = "did:plc:alice_bob"
+    let aliceBobSiblingDID = "did:plc:alicebob"
     let aliceExtraSiblingDID = "did:plc:aliceextra"
     let aliceHash = try MLSAppGroupStorage.accountDidHash(for: aliceDID)
     let siblingHash = try MLSAppGroupStorage.accountDidHash(for: aliceBobSiblingDID)
@@ -2306,8 +2390,9 @@ struct MLSResurrectionWave0Tests {
       mlsSubdir.appendingPathComponent("epoch-checkpoints-did_plc_alice.db"),
     ]
     let siblingFiles = [
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite"),
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite-wal"),
       tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite"),
-      tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite-wal"),
       tempRoot.appendingPathComponent("MLS-did:plc:aliceextra.db"),
     ]
 
@@ -2327,7 +2412,9 @@ struct MLSResurrectionWave0Tests {
       .init(service: "MLS-did:plc:alice", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "MLS-did:plc:aliceextra", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "mls-state-did_plc_alice", account: "ratchet", accessGroup: nil, dataProtection: true),
+      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil, dataProtection: false),
+      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil, dataProtection: false),
       .init(service: "blue.catbird.circles.keys", account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
@@ -2358,7 +2445,8 @@ struct MLSResurrectionWave0Tests {
     #expect(!mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice"))
     #expect(!mockKeychain.contains(service: "MLS-did:plc:alice", account: "signing-key"))
     #expect(!mockKeychain.contains(service: "mls-state-did_plc_alice", account: "ratchet"))
-    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)"))
+    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: true))
+    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: false))
     #expect(mockKeychain.contains(
       service: "blue.catbird.circles.keys",
       account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"
@@ -2366,11 +2454,110 @@ struct MLSResurrectionWave0Tests {
 
     #expect(mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob"))
     #expect(mockKeychain.contains(service: "MLS-did:plc:aliceextra", account: "signing-key"))
-    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)"))
+    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: true))
+    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: false))
     #expect(mockKeychain.contains(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends"))
 
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(aliceHash).pid") == nil)
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(siblingHash).pid") == "owner-sibling")
+  }
+
+  @Test("clearErasedMLSDeviceID removes device-id from both Data Protection and legacy partitions")
+  func clearErasedMLSDeviceIDRemovesBothDataProtectionAndLegacyPartitions() throws {
+    final class DualPartitionDataKeychainBackend: KeychainBackend, @unchecked Sendable {
+      struct Key: Hashable {
+        let service: String
+        let account: String
+        let dataProtection: Bool
+      }
+
+      private let lock = NSLock()
+      private var storage: [Key: Data] = [:]
+
+      private func makeKey(_ dict: [String: Any]) -> Key? {
+        guard let service = dict[kSecAttrService as String] as? String,
+              let account = dict[kSecAttrAccount as String] as? String
+        else { return nil }
+        let dp = (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+        return Key(service: service, account: account, dataProtection: dp)
+      }
+
+      func seed(service: String, account: String, data: Data, dataProtection: Bool) {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] = data
+        }
+      }
+
+      func contains(service: String, account: String, dataProtection: Bool) -> Bool {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] != nil
+        }
+      }
+
+      func add(_ attributes: [String: Any]) -> OSStatus {
+        guard let key = makeKey(attributes),
+              let data = attributes[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          if storage[key] != nil { return errSecDuplicateItem }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) {
+        lock.withLock {
+          guard let key = makeKey(query), let data = storage[key] else {
+            return (errSecItemNotFound, nil)
+          }
+          return (errSecSuccess, data as NSData)
+        }
+      }
+
+      func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query),
+              let data = attributesToUpdate[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          guard storage[key] != nil else { return errSecItemNotFound }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func delete(_ query: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query) else { return errSecParam }
+        return lock.withLock {
+          storage.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
+        }
+      }
+    }
+
+    let suiteName = "blue.catbird.tests.clear-device-id.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let accountDid = "did:plc:aliceeraseddevice000000"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+    let deviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let service = "blue.catbird.mls.test.clear-device-id.\(UUID().uuidString)"
+    let account = KeychainPlatformKeyStore.deviceIdAccount(for: didHash)
+
+    let backend = DualPartitionDataKeychainBackend()
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: true)
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: false)
+
+    let keystore = KeychainPlatformKeyStore(service: service, accessGroup: nil, backend: backend)
+    AppState.clearErasedMLSDeviceID(
+      for: accountDid,
+      expected: deviceId,
+      in: defaults,
+      keystore: keystore,
+      keychainBackend: backend
+    )
+
+    #expect(!backend.contains(service: service, account: account, dataProtection: true))
+    #expect(!backend.contains(service: service, account: account, dataProtection: false))
   }
 }
 

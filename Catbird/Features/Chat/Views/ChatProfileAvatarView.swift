@@ -1,79 +1,54 @@
-import SwiftUI
-import NukeUI
 import Petrel
+import SwiftUI
 
-
-// MARK: - Profile Avatar View (Using NukeUI LazyImage)
+// MARK: - Profile Avatar View
 
 struct ChatProfileAvatarView: View {
   let profile: ChatBskyActorDefs.ProfileViewBasic?
   let size: CGFloat
 
-  // No need for @State imageLoaded, LazyImage handles its state
+  @Environment(\.catbirdTheme) private var theme
+
+  /// Resolves the avatar source through `CatbirdAvatar.source` before any image
+  /// request is built so moderated or concealed chat profiles make zero network requests.
+  static func source(
+    for profile: ChatBskyActorDefs.ProfileViewBasic?,
+    sizeInPoints: CGFloat,
+    displayScale: CGFloat,
+    policy: ModerationPolicy
+  ) -> CatbirdAvatar.Source {
+    CatbirdAvatar.source(
+      url: profile?.finalAvatarURL(),
+      sizeInPoints: sizeInPoints,
+      displayScale: displayScale,
+      did: profile?.moderationDID,
+      labels: profile?.moderationLabels,
+      policy: policy
+    )
+  }
 
   var body: some View {
     let avatarURL = profile?.finalAvatarURL()
-    let profileKey = "\(profile?.did.didString() ?? "nil"):\(avatarURL?.absoluteString ?? "nil")"
+    let profileKey = "\(profile?.moderationDID ?? "nil"):\(avatarURL?.absoluteString ?? "nil")"
 
-    Group {
-      if let avatarURL {
-        LazyImage(url: avatarURL) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .scaledToFill()
-          } else {
-            // Shown while loading and when the image fails to load
-            placeholder
-          }
-        }
-      } else {
-        placeholder
-      }
-    }
-    .frame(width: size, height: size)
-    .clipShape(Circle())
+    CatbirdAvatar(
+      url: avatarURL,
+      displayName: profile?.displayName,
+      handle: profile?.handle.description,
+      size: size,
+      shape: .circle,
+      did: profile?.moderationDID,
+      labels: profile?.moderationLabels
+    )
     .id(profileKey)
-    // Add a subtle border/overlay if desired
-    .overlay(Circle().stroke(Color.gray.opacity(0.1), lineWidth: 1))
-  }
-
-  private var placeholder: some View {
-    ZStack {
-      Circle().fill(Color.gray.opacity(0.2))
-      Text(verbatim: initials)
-        .appFont(size: size * 0.4)
-        .foregroundColor(.secondary)
-    }
-  }
-
-  // Helper to generate initials from profile display name or handle
-  private var initials: String {
-    guard let profile = profile else { return "?" }
-
-    if let displayName = profile.displayName,
-      !displayName.trimmingCharacters(in: .whitespaces).isEmpty {
-      let components = displayName.components(separatedBy: .whitespacesAndNewlines).filter {
-        !$0.isEmpty
-      }
-      if components.count > 1, let first = components.first?.first,
-        let last = components.last?.first {
-        return String(first).localizedUppercase + String(last).localizedUppercase
-      } else if let first = displayName.trimmingCharacters(in: .whitespaces).first {
-        return String(first).localizedUppercase
-      }
-    }
-
-    // Fallback to the handle's first character
-    return profile.handle.description.first.map { String($0).localizedUppercase } ?? "?"
+    .overlay(Circle().stroke(theme.border(.subtle), lineWidth: 1))
   }
 }
 
-
 #Preview("ChatProfileAvatarView") {
-  HStack(spacing: 16) {
-    ChatProfileAvatarView(profile: nil, size: 40)
-    ChatProfileAvatarView(profile: nil, size: 60)
+  HStack(spacing: Space.lg) {
+    ChatProfileAvatarView(profile: nil, size: AvatarSize.md)
+    ChatProfileAvatarView(profile: nil, size: AvatarSize.xl)
   }
-  .padding()
+  .padding(Space.screenMargin)
 }

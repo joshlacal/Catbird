@@ -8,17 +8,23 @@ private struct AppStateThemeEnvironmentModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let themeManager: ThemeManager
+    let appSettings: AppSettings
 
     func body(content: Content) -> some View {
+        let accessibilityPolicy = appSettings.accessibilityPolicy
         let effectiveScheme = themeManager.effectiveColorScheme(for: colorScheme)
+        let effectiveContrast = accessibilityPolicy.effectiveColorSchemeContrast(
+            systemContrast: colorSchemeContrast
+        )
         let resolvedTheme = themeManager.resolvedTheme(
             for: effectiveScheme,
-            contrast: colorSchemeContrast
+            contrast: effectiveContrast
         )
         content
             .environment(\.colorScheme, effectiveScheme)
             .environment(\.themeManager, themeManager)
             .environment(\.catbirdTheme, resolvedTheme)
+            .environment(\.catbirdAccessibilityPolicy, accessibilityPolicy)
     }
 }
 
@@ -29,6 +35,11 @@ extension View {
             .environment(\.appSettings, appState.appSettings)
             .environment(\.moderationPolicy, appState.moderationPolicy)
             .environment(\.adultContentEnabled, appState.moderationPolicy.adultContentEnabled)
-            .modifier(AppStateThemeEnvironmentModifier(themeManager: appState.themeManager))
+            .modifier(
+                AppStateThemeEnvironmentModifier(
+                    themeManager: appState.themeManager,
+                    appSettings: appState.appSettings
+                )
+            )
     }
 }

@@ -13,9 +13,7 @@ import SwiftUI
 struct CatbirdFeedWidgetBundle: WidgetBundle {
   var body: some Widget {
     CatbirdFeedWidget()
-    if #available(iOS 17.0, *) {
-      ComposeWidget()
-    }
+    ComposeWidget()
     FeedRectangularWidget()
   }
 }

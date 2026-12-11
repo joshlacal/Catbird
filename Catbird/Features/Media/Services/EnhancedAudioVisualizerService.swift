@@ -11,7 +11,6 @@ import Foundation
 import SwiftUI
 import os.log
 
-@available(iOS 16.0, macOS 13.0, *)
 @Observable
 final class EnhancedAudioVisualizerService {
   private let logger = Logger(subsystem: "blue.catbird", category: "EnhancedAudioVisualizerService")
@@ -209,7 +208,6 @@ final class EnhancedAudioVisualizerService {
 
 // MARK: - Audio Visualizer Video Generator
 
-@available(iOS 16.0, macOS 13.0, *)
 private actor AudioVisualizerVideoGenerator {
   
   func generateVideo(

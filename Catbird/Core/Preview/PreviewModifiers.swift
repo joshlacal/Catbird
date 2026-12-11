@@ -30,7 +30,6 @@ extension EnvironmentValues {
 ///   MyView()
 /// }
 /// ```
-@available(iOS 18.0, macOS 15.0, *)
 struct CatbirdPreviewEnvironment: PreviewModifier {
   let networkMode: PreviewNetworkMode
 
@@ -48,7 +47,6 @@ struct CatbirdPreviewEnvironment: PreviewModifier {
   }
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 extension PreviewTrait where T == Preview.ViewTraits {
   /// Injects Catbird's offline fixture-backed preview environment (`CatbirdPreviewEnvironment`).
   @MainActor

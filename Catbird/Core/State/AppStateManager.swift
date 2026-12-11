@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -200,6 +201,10 @@ final class AppStateManager {
 
   func writeAccountsToAppGroupForTesting(in defaults: UserDefaults?) {
     writeAccountsToAppGroup(in: defaults)
+  }
+
+  func retireSessionEndedAccountForTesting(_ did: String) async {
+    await retireSessionEndedAccount(did)
   }
   #endif
 
@@ -517,6 +522,11 @@ final class AppStateManager {
     await authManager.initialize()
     await CatbirdLexiconRegistration.ensureRegistered()
 
+    // Retry any post-deletion Labyrinth backup erasure receipts persisted in Keychain.
+    Task { @MainActor in
+      await AccountDeletionCoordinator.retryPendingRemoteErasures()
+    }
+
     // Check if we have an authenticated session
     if case .authenticated(let userDID) = authManager.state {
       logger.info("✅ Found authenticated session for: \(userDID)")
@@ -585,14 +595,8 @@ final class AppStateManager {
             SignedOutPushSuppression.recordSessionEndedAccount(endedDID, in: self.pushPresenceDefaults)
           }
           self.composerSwitchQueue.invalidate()
-          if #available(iOS 17.0, macOS 14.0, *) {
-            withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-              self.lifecycle = .unauthenticated
-            }
-          } else {
-            withAnimation(.easeInOut(duration: 0.25)) {
-              self.lifecycle = .unauthenticated
-            }
+          withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+            self.lifecycle = .unauthenticated
           }
 
         default:
@@ -925,6 +929,7 @@ final class AppStateManager {
     }
     composerSwitchQueue.invalidate()
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     lifecycle = .unauthenticated
     // An older switch/rollback must settle before its retained source is retired.
     await accountSwitchOperationBarrier.waitUntilIdle()
@@ -955,6 +960,7 @@ final class AppStateManager {
       accessOrder.removeAll { $0 == currentUserDID }
       await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
+      ChatPendingSendStore.shared.removeAll(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
@@ -962,6 +968,7 @@ final class AppStateManager {
         userInfo: ["did": currentUserDID]
       )
     }
+    SensitiveTempFileStore.purgeAll()
     await authManager.logout(isManual: isManual)
     lifecycle = .unauthenticated
 
@@ -974,6 +981,8 @@ final class AppStateManager {
       LabelerDefinitionsDiskCache.remove(accountDID: loggingOutDID)
       TrendingTopicsDiskCache.remove(accountDID: loggingOutDID)
       FeedWidgetDataProvider.shared.clearWidgetData(for: loggingOutDID)
+      IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
+      await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
 
@@ -999,7 +1008,10 @@ final class AppStateManager {
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: did)
+    await IntentClientProvider.shared.invalidateClient(for: did)
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     await SpotlightEntityDonator.shared.removeAll()
   }
 
@@ -1185,14 +1197,8 @@ final class AppStateManager {
 
   /// Updates lifecycle state directly for testing or explicit restriction handling
   func setLifecycle(_ newLifecycle: AppLifecycle) {
-    if #available(iOS 17.0, macOS 14.0, *) {
-      withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-        self.lifecycle = newLifecycle
-      }
-    } else {
-      withAnimation(.easeInOut(duration: 0.25)) {
-        self.lifecycle = newLifecycle
-      }
+    withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+      self.lifecycle = newLifecycle
     }
   }
 
@@ -1209,6 +1215,7 @@ final class AppStateManager {
     try await previousState.retireAfterAccountSwitch()
     authenticatedStates.removeValue(forKey: previousDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: previousDID)
+    ChatPendingSendStore.shared.removeAll(accountDID: previousDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: previousDID)
     accessOrder.removeAll { $0 == previousDID }
   }
@@ -1591,7 +1598,9 @@ final class AppStateManager {
     }
 
     await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
+    SensitiveTempFileStore.purgeAll()
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
+    ChatPendingSendStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
     TrendingTopicsDiskCache.remove(accountDID: userDID)
@@ -1611,6 +1620,8 @@ final class AppStateManager {
     publishPushPresence()
     // Stop showing the removed account's posts in widgets and Spotlight
     FeedWidgetDataProvider.shared.clearWidgetData(for: userDID)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: userDID)
+    await IntentClientProvider.shared.invalidateClient(for: userDID)
     await SpotlightEntityDonator.shared.removeAll()
   }
 
@@ -1767,18 +1778,10 @@ final class AppStateManager {
 
   /// Write current account list to App Group for widget extension
   private func writeAccountsToAppGroup(
-    in defaults: UserDefaults? = UserDefaults(suiteName: "group.blue.catbird.shared")
+    in defaults: UserDefaults? = AppGroupConstants.sharedDefaults
   ) {
-
-    struct WidgetAccountDTO: Codable {
-      let did: String
-      let handle: String
-      let displayName: String
-      let avatarURL: String?
-    }
-
     let accounts = authManager.availableAccounts.map { info in
-      WidgetAccountDTO(
+      WidgetAccount(
         did: info.did,
         handle: info.cachedHandle ?? info.handle ?? info.did,
         displayName: info.cachedDisplayName ?? info.cachedHandle ?? info.handle ?? info.did,
@@ -1786,20 +1789,20 @@ final class AppStateManager {
       )
     }
 
-    if let data = try? JSONEncoder().encode(accounts) {
-      defaults?.set(data, forKey: "widgetAccounts")
+    if let data = SharedIPCSerialization.encode(accounts, context: "AppStateManager.writeAccountsToAppGroup") {
+      defaults?.set(data, forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts)
     }
 
     // Published for the Notification Service Extension: it matches the
     // `recipient_account` push-payload hash against these DIDs to target the
     // right account on notification tap (covers accounts without an MLS DB).
-    defaults?.set(accounts.map { $0.did }, forKey: "knownAccountDIDs")
+    defaults?.set(accounts.map { $0.did }, forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs)
 
     // The widgets and App Intents read this as "an account is signed in".
     if let activeDID = lifecycle.userDID {
-      defaults?.set(activeDID, forKey: "activeAccountDID")
+      defaults?.set(activeDID, forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     } else {
-      defaults?.removeObject(forKey: "activeAccountDID")
+      defaults?.removeObject(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     }
   }
 

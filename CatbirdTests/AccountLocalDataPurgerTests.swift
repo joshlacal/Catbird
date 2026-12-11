@@ -11,6 +11,13 @@ struct AccountLocalDataPurgerTests {
   private let accountB = "did:plc:purge-account-b"
   private let contact = "did:plc:shared-contact"
 
+  private final class SiriDeletionSpy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var deletedGroups: [String] = []
+    var groups: [String] { lock.withLock { deletedGroups } }
+    func record(_ groupIdentifier: String) { lock.withLock { deletedGroups.append(groupIdentifier) } }
+  }
+
   private final class Fixture {
     let directory: URL
     let suiteName: String
@@ -19,6 +26,11 @@ struct AccountLocalDataPurgerTests {
     let profiles: Catbird.ProfileCacheDatabase
     let profileURL: URL
     let images: MLSImageCache
+    let avatars: ChatAvatarStore
+    let siriSpy = SiriDeletionSpy()
+
+    private static let samplePNG = Data(base64Encoded:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
 
     init() throws {
       directory = FileManager.default.temporaryDirectory
@@ -33,15 +45,22 @@ struct AccountLocalDataPurgerTests {
       profileURL = directory.appendingPathComponent("profile_cache.db")
       profiles = Catbird.ProfileCacheDatabase(databaseURL: profileURL)
       images = MLSImageCache(baseCacheDir: directory.appendingPathComponent("mls-images", isDirectory: true))
+      let samplePNG = Self.samplePNG
+      avatars = ChatAvatarStore(container: directory) { _ in samplePNG }
     }
 
     func purge(_ accountDID: String, scope: AccountLocalDataPurgeScope) async {
+      let spy = siriSpy
       await AccountLocalDataPurger.purge(
         accountDID: accountDID,
         scope: scope,
         copilotHistory: copilot,
         profileCache: profiles,
-        imageCache: images
+        imageCache: images,
+        chatAvatars: avatars,
+        deleteSiriInteractions: { groupID in
+          spy.record(groupID)
+        }
       )
     }
 
@@ -146,28 +165,78 @@ struct AccountLocalDataPurgerTests {
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) != nil)
 
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountB)
+    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let avatarFileB = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountB, container: fixture.directory))
+    #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
+
     await fixture.purge(accountA, scope: .rebuildableCachesOnly)
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) == nil)
     #expect(await fixture.images.revision(for: accountA) != imageRevision)
+    #expect(!FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
+    #expect(fixture.siriSpy.groups == [try #require(ChatAvatarFiles.accountDidHash(for: accountA))])
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
     let copilotFile = await fixture.copilot.databaseURL(for: accountA)
     #expect(FileManager.default.fileExists(atPath: copilotFile.path))
   }
 
-  @Test("A full purge clears rebuildable caches and Ask Catbird history")
+  @Test("A full purge clears rebuildable caches, chat avatars, Siri interactions, and Ask Catbird history")
   func fullPurgeClearsCopilotHistory() async throws {
     let fixture = try Fixture()
     try await fixture.copilot.save(conversation(for: accountA))
     await fixture.profiles.write(accountDID: accountA, did: contact, handle: "a.test", displayName: nil, avatarURL: nil)
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
+    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
     let imageRevision = await fixture.images.revision(for: accountA)
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
+    #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
 
     await fixture.purge(accountA, scope: .allLocalData)
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) == nil)
     #expect(await fixture.images.revision(for: accountA) != imageRevision)
+    #expect(!FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(fixture.siriSpy.groups == [try #require(ChatAvatarFiles.accountDidHash(for: accountA))])
     #expect(try await fixture.copilot.conversations(for: accountA).isEmpty)
+  }
+
+  @Test("One-time upgrade migration deletes legacy unscoped chat-avatars and clears ungrouped Siri donations once")
+  func upgradeMigrationRunsOnce() async throws {
+    let fixture = try Fixture()
+    let legacyDir = ChatAvatarFiles.legacyDirectory(in: fixture.directory)
+    try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+    let legacyFile = legacyDir.appendingPathComponent("legacy.jpg")
+    try Data("legacy".utf8).write(to: legacyFile)
+
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
+    let scopedFile = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+
+    let deleteAllSpy = SiriDeletionSpy()
+    await ChatAvatarPrivacyMigration.runIfNeeded(
+      container: fixture.directory,
+      defaults: fixture.defaults,
+      deleteAllInteractions: { deleteAllSpy.record("all") }
+    )
+
+    #expect(!FileManager.default.fileExists(atPath: legacyDir.path))
+    #expect(FileManager.default.fileExists(atPath: scopedFile.path))
+    #expect(deleteAllSpy.groups.count == 1)
+    #expect(fixture.defaults.bool(forKey: ChatAvatarPrivacyMigration.completedDefaultsKey))
+
+    // Running again on later launches is a no-op.
+    await ChatAvatarPrivacyMigration.runIfNeeded(
+      container: fixture.directory,
+      defaults: fixture.defaults,
+      deleteAllInteractions: { deleteAllSpy.record("all") }
+    )
+    #expect(deleteAllSpy.groups.count == 1)
   }
 
   @Test("A profile write that started before a purge does not re-create the purged rows")

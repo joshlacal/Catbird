@@ -2,9 +2,9 @@
 // Source: app.bsky.graph.block
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnblockProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Unblock Profile"
     static let description = IntentDescription("Unblock a Bluesky account.")

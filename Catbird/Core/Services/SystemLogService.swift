@@ -71,6 +71,39 @@ final class SystemLogService {
     logger.info("Cleared all log entries")
   }
   
+  /// Collect recent OSLog entries off the main actor as formatted lines for diagnostic bundles.
+  nonisolated static func collectRecentLogLines(
+    timeRange: LogTimeRange = .lastHour,
+    maxEntries: Int = 400
+  ) async throws -> [String] {
+    try await Task.detached(priority: .userInitiated) {
+      let store = try OSLogStore(scope: .currentProcessIdentifier)
+      let startDate = Date().addingTimeInterval(-timeRange.timeInterval)
+      let predicate = NSPredicate(format: "date >= %@", startDate as NSDate)
+      let position = store.position(timeIntervalSinceLatestBoot: 0)
+      let enumerator = try store.getEntries(with: [], at: position, matching: predicate)
+
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+      var lines: [String] = []
+      lines.reserveCapacity(min(maxEntries, 256))
+
+      for rawEntry in enumerator.reversed() {
+        if lines.count >= maxEntries { break }
+        guard let logEntry = rawEntry as? OSLogEntryLog else { continue }
+        let timestamp = formatter.string(from: logEntry.date)
+        let level = LogLevel(from: logEntry.level).rawValue.uppercased()
+        let subsystem = logEntry.subsystem.isEmpty ? "app" : logEntry.subsystem
+        let category = logEntry.category.isEmpty ? "general" : logEntry.category
+        let message = logEntry.composedMessage
+        lines.append("[\(timestamp)] [\(level)] [\(subsystem)/\(category)] \(message)")
+      }
+
+      return lines.reversed()
+    }.value
+  }
+
   /// Export logs as text
   func exportLogsAsText() -> String {
     let formatter = DateFormatter()
@@ -177,7 +210,7 @@ final class SystemLogService {
 // MARK: - Supporting Types
 
 /// Represents a single log entry
-struct LogEntry: Identifiable, Hashable {
+struct LogEntry: Identifiable, Hashable, Sendable {
   let id: UUID
   let timestamp: Date
   let level: LogLevel
@@ -199,7 +232,7 @@ struct LogEntry: Identifiable, Hashable {
 }
 
 /// Log level enumeration
-enum LogLevel: String, CaseIterable, Hashable {
+enum LogLevel: String, CaseIterable, Hashable, Sendable {
   case debug = "debug"
   case info = "info"
   case notice = "notice"
@@ -255,7 +288,7 @@ enum LogLevel: String, CaseIterable, Hashable {
 }
 
 /// Time range options for log filtering
-enum LogTimeRange: String, CaseIterable {
+enum LogTimeRange: String, CaseIterable, Sendable {
   case last5Minutes = "last5min"
   case last15Minutes = "last15min"
   case lastHour = "lasthour"
@@ -284,7 +317,7 @@ enum LogTimeRange: String, CaseIterable {
 }
 
 /// Filter settings for log display
-struct LogFilterSettings {
+struct LogFilterSettings: Sendable {
   var logLevels: Set<LogLevel> = Set(LogLevel.allCases)
   var subsystems: Set<String> = []
   var timeRange: LogTimeRange = .lastHour

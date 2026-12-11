@@ -1,19 +1,43 @@
 import SwiftUI
 
-/// The provider choices on the create-account step: each named provider and
-/// "Another Account Host" as its own row on one glass card. The chosen row carries
+/// The provider choices on the sign-in and create-account steps: each named provider
+/// and "Another Account Host" as its own row on one glass card. The chosen row carries
 /// an accent highlight that slides to the next choice.
 struct AccountProviderPicker: View {
+  enum Mode: Equatable, Sendable {
+    case signIn
+    case signUp
+  }
+
   @Binding var selection: AccountProviderChoice
+  var mode: Mode = .signUp
   var isDisabled = false
 
   @Namespace private var highlight
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+  private var headerText: Text {
+    switch mode {
+    case .signIn:
+      Text("Choose your account provider", comment: "Heading above the list of account providers on the sign-in step.")
+    case .signUp:
+      Text("Choose where your account lives", comment: "Heading above the list of account providers on the create-account step.")
+    }
+  }
+
+  private var customHostDetailText: Text {
+    switch mode {
+    case .signIn:
+      Text("Sign in with the address of any personal data server", comment: "Explains the Another Account Host choice when signing in.")
+    case .signUp:
+      Text("Enter the address of any personal data server", comment: "Explains the Another Account Host choice when creating an account.")
+    }
+  }
+
   var body: some View {
     VStack(spacing: Space.xs) {
-      Text("Choose where your account lives", comment: "Heading above the list of account providers on the create-account step.")
+      headerText
         .appFont(AppTextRole.subheadline.weight(.semibold))
         .foregroundStyle(theme.providerCardLabel(.secondary, onOpaqueCard: reduceTransparency || theme.isTrueBlack))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,7 +60,7 @@ struct AccountProviderPicker: View {
 
       AccountProviderRow(
         title: Text("Another Account Host", comment: "Create-account choice for typing the address of any AT Protocol account host."),
-        detail: Text("Enter the address of any personal data server", comment: "Explains the Another Account Host choice when creating an account."),
+        detail: customHostDetailText,
         isSelected: selection == .custom,
         highlight: highlight
       ) {

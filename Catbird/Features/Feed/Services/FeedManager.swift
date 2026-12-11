@@ -6,13 +6,19 @@ final class FeedManager {
     // MARK: - Properties
     
     private let client: ATProtoClient?
+    private let fetchOverride: (@Sendable (FetchType, String?) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?))?
     var fetchType: FetchType
     
     // MARK: - Initialization
     
-    init(client: ATProtoClient?, fetchType: FetchType = .timeline) {
+    init(
+        client: ATProtoClient?,
+        fetchType: FetchType = .timeline,
+        fetchOverride: (@Sendable (FetchType, String?) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?))? = nil
+    ) {
         self.client = client
         self.fetchType = fetchType
+        self.fetchOverride = fetchOverride
     }
     
     // MARK: - Feed Fetching
@@ -21,6 +27,10 @@ final class FeedManager {
         fetchType: FetchType,
         cursor: String?
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
+        if let fetchOverride {
+            return try await fetchOverride(fetchType, cursor)
+        }
+
         guard let client = client else {
             throw FeedError.clientNotAvailable
         }
@@ -59,15 +69,42 @@ final class FeedManager {
         }
     }
     
+    /// Lightweight head peek that fetches up to `limit` newest posts without mutating `FeedModel.posts`.
+    func peekFeedHead(
+        fetchType: FetchType,
+        limit: Int = 15
+    ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
+        guard let client = client else {
+            throw FeedError.clientNotAvailable
+        }
+
+        let clampedLimit = max(1, min(limit, 50))
+        let result: ([AppBskyFeedDefs.FeedViewPost], String?)
+        switch fetchType {
+        case .timeline:
+            result = try await fetchTimeline(client: client, cursor: nil, limit: clampedLimit)
+        case .list(let listUri):
+            result = try await fetchListFeed(client: client, listUri: listUri, cursor: nil, limit: clampedLimit)
+        case .feed(let generatorUri):
+            result = try await fetchCustomFeed(client: client, generatorUri: generatorUri, cursor: nil, limit: clampedLimit)
+        case .author(let did):
+            result = try await fetchAuthorFeed(client: client, did: did, cursor: nil, limit: clampedLimit)
+        case .likes(let did):
+            result = try await fetchAuthorLikes(client: client, did: did, cursor: nil, limit: clampedLimit)
+        }
+        return result.0
+    }
+    
     // MARK: - Specific Feed Fetchers
     
     private func fetchTimeline(
         client: ATProtoClient,
-        cursor: String?
+        cursor: String?,
+        limit: Int = 50
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
         let params = AppBskyFeedGetTimeline.Parameters(
             algorithm: nil,
-            limit: 50,
+            limit: limit,
             cursor: cursor
         )
         
@@ -83,11 +120,12 @@ final class FeedManager {
     private func fetchListFeed(
         client: ATProtoClient,
         listUri: ATProtocolURI,
-        cursor: String?
+        cursor: String?,
+        limit: Int = 50
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
         let params = AppBskyFeedGetListFeed.Parameters(
             list: listUri,
-            limit: 50,
+            limit: limit,
             cursor: cursor
         )
         
@@ -143,11 +181,12 @@ final class FeedManager {
     private func fetchAuthorFeed(
         client: ATProtoClient,
         did: String,
-        cursor: String?
+        cursor: String?,
+        limit: Int = 50
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
         let params = AppBskyFeedGetAuthorFeed.Parameters(
             actor: try ATIdentifier(string: did),
-            limit: 50,
+            limit: limit,
             cursor: cursor
         )
         
@@ -163,7 +202,8 @@ final class FeedManager {
     private func fetchAuthorLikes(
         client: ATProtoClient,
         did: String,
-        cursor: String?
+        cursor: String?,
+        limit: Int = 50
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
         let currentUserDID = try? await client.getDid()
         guard currentUserDID == did else {
@@ -171,7 +211,7 @@ final class FeedManager {
                 client: client,
                 actorDID: did,
                 cursor: cursor,
-                limit: 50
+                limit: limit
             )
             let feedPosts = result.posts.map {
                 AppBskyFeedDefs.FeedViewPost(
@@ -187,7 +227,7 @@ final class FeedManager {
 
         let params = AppBskyFeedGetActorLikes.Parameters(
             actor: try ATIdentifier(string: did),
-            limit: 50,
+            limit: limit,
             cursor: cursor
         )
         

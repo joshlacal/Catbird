@@ -217,7 +217,9 @@ struct AppIconSettingsView: View {
             } catch {
                 logger.error("Failed to change alternate app icon: \(error.localizedDescription)")
                 currentIconChoice = previousChoice
-                errorMessage = String(localized: "iOS didn’t switch the icon (\(error.localizedDescription)). Your current icon is unchanged. Try again.", comment: "Error when changing the alternate app icon fails; the variable is the system reason.")
+                if UserFacingError.kind(of: error) != .cancelled {
+                    errorMessage = String(localized: "Couldn’t change the app icon. Your current icon is unchanged. Try again.", comment: "Error when changing the alternate app icon fails.")
+                }
             }
         }
         #endif

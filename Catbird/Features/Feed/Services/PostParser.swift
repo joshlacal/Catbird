@@ -8,7 +8,7 @@
 import Foundation
 import Petrel
 
-struct URLCardResponse: Codable, Identifiable, Hashable {
+struct URLCardResponse: Codable, Identifiable, Hashable, Sendable {
   var id: String { url }
   let error: String
   let likelyType: String

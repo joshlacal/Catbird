@@ -1,0 +1,242 @@
+name: Release Build
+
+# Verifies unsigned Release builds for both iOS and macOS with whole-module
+# compilation, product validation, and dwarf-with-dsym generation preserved
+# from Catbird.xcodeproj/project.pbxproj.
+
+on:
+  pull_request:
+    paths:
+      - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
+      - "Catbird.xcodeproj/**"
+      - "Packages/**"
+      - "Package.resolved"
+      - "Telemetry.xcconfig"
+      - ".github/workflows/release-build.yml"
+      - ".github/ci/ios-dependencies.json"
+      - "scripts/verify_ios_ci_dependencies.py"
+  push:
+    branches: [main]
+    paths:
+      - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
+      - "Catbird.xcodeproj/**"
+      - "Packages/**"
+      - "Package.resolved"
+      - "Telemetry.xcconfig"
+      - ".github/workflows/release-build.yml"
+      - ".github/ci/ios-dependencies.json"
+      - "scripts/verify_ios_ci_dependencies.py"
+  workflow_dispatch:
+
+concurrency:
+  group: release-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-build:
+    name: Release Build (${{ matrix.label }})
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            label: iOS
+            destination: "generic/platform=iOS"
+            products_dir: Release-iphoneos
+            binary_rel: Catbird.app/Catbird
+          - platform: macos
+            label: macOS
+            destination: "generic/platform=macOS"
+            products_dir: Release
+            binary_rel: Catbird.app/Contents/MacOS/Catbird
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+      VALIDATION_DIR: ${{ github.workspace }}/release-${{ matrix.platform }}-validation
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Read immutable sibling revisions
+        id: dependencies
+        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned Petrel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ steps.dependencies.outputs.petrel_revision }}
+          path: Petrel
+          persist-credentials: false
+
+      - name: Checkout pinned PetrelCatbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
+          path: PetrelCatbird
+          persist-credentials: false
+
+      - name: Checkout pinned CatbirdMLSCore
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/CatbirdMLSCore
+          ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
+          path: CatbirdMLSCore
+          persist-credentials: false
+
+      - name: Verify Xcode and pinned source provenance
+        run: |
+          set -euo pipefail
+          mkdir -p "$VALIDATION_DIR"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | tee "$VALIDATION_DIR/xcode-version.txt"
+          xcrun swift --version > "$VALIDATION_DIR/swift-version.txt"
+          sw_vers > "$VALIDATION_DIR/macos-version.txt"
+          uname -m > "$VALIDATION_DIR/architecture.txt"
+          python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VALIDATION_DIR"
+
+      - name: Install the Xcode Metal compiler component
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Resolve and verify Swift packages
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$VALIDATION_DIR/resolve.log"
+          python3 scripts/verify_ios_ci_dependencies.py resolved \
+            --reports "$VALIDATION_DIR" --source-packages "$RUNNER_TEMP/SourcePackages"
+
+      - name: Verify Release build settings are preserved
+        run: |
+          set -euo pipefail
+          settings_file="$RUNNER_TEMP/release-settings.txt"
+          xcodebuild -showBuildSettings \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Release \
+            -destination "${{ matrix.destination }}" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" > "$settings_file"
+
+          python3 - "$settings_file" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          expected = {
+              "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
+              "SWIFT_COMPILATION_MODE": "wholemodule",
+              "VALIDATE_PRODUCT": "YES",
+          }
+          for key, want in expected.items():
+              m = re.search(rf"^\s*{re.escape(key)}\s*=\s*(.+?)\s*$", text, re.MULTILINE)
+              if not m or m.group(1) != want:
+                  got = m.group(1) if m else "<unset>"
+                  raise SystemExit(f"Release setting {key} mismatch: expected {want!r}, got {got!r}")
+          print("Verified Release build settings:", ", ".join(f"{k}={v}" for k, v in expected.items()))
+          PY
+
+      - name: Build Catbird Release (${{ matrix.label }}, unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Release \
+            -destination "${{ matrix.destination }}" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$VALIDATION_DIR/release-${{ matrix.platform }}-build.log"
+
+      - name: Verify dSYM bundles and UUID parity
+        run: |
+          set -euo pipefail
+          products_dir="$RUNNER_TEMP/DerivedData/Build/Products/${{ matrix.products_dir }}"
+          binary="$products_dir/${{ matrix.binary_rel }}"
+          catbird_dwarf="$products_dir/Catbird.app.dSYM/Contents/Resources/DWARF/Catbird"
+
+          test -f "$binary"
+          test -f "$catbird_dwarf"
+
+          xcrun dwarfdump --uuid "$binary" | tee "$VALIDATION_DIR/binary-uuids.txt"
+          xcrun dwarfdump --uuid "$catbird_dwarf" | tee "$VALIDATION_DIR/dsym-uuids.txt"
+
+          python3 - "$VALIDATION_DIR/binary-uuids.txt" "$VALIDATION_DIR/dsym-uuids.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          def identities(path):
+              return {
+                  (u.lower(), a)
+                  for u, a in re.findall(r"UUID: ([0-9A-Fa-f-]+) \(([^)]+)\)", Path(path).read_text())
+              }
+
+          binary_ids, dsym_ids = map(identities, sys.argv[1:])
+          if not binary_ids or binary_ids != dsym_ids:
+              raise SystemExit(f"Catbird binary/dSYM UUID mismatch: binary={binary_ids} dsym={dsym_ids}")
+          print("Verified Catbird dSYM UUID parity:", sorted(dsym_ids))
+          PY
+
+          giphy_fw="$products_dir/GiphyUISDK.framework"
+          if [[ -d "$giphy_fw" ]]; then
+            giphy_dwarf="$products_dir/GiphyUISDK.framework.dSYM/Contents/Resources/DWARF/GiphyUISDK"
+            test -f "$giphy_dwarf"
+            xcrun dwarfdump --uuid "$giphy_fw/GiphyUISDK" > "$VALIDATION_DIR/giphy-binary-uuids.txt"
+            xcrun dwarfdump --uuid "$giphy_dwarf" > "$VALIDATION_DIR/giphy-dsym-uuids.txt"
+            python3 - "$VALIDATION_DIR/giphy-binary-uuids.txt" "$VALIDATION_DIR/giphy-dsym-uuids.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          def identities(path):
+              return {
+                  (u.lower(), a)
+                  for u, a in re.findall(r"UUID: ([0-9A-Fa-f-]+) \(([^)]+)\)", Path(path).read_text())
+              }
+
+          binary_ids, dsym_ids = map(identities, sys.argv[1:])
+          if not binary_ids or binary_ids != dsym_ids:
+              raise SystemExit(f"GiphyUISDK binary/dSYM UUID mismatch: binary={binary_ids} dsym={dsym_ids}")
+          print("Verified GiphyUISDK dSYM UUID parity:", sorted(dsym_ids))
+          PY
+          fi
+
+      - name: Preserve validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ matrix.platform }}-validation
+          path: ${{ github.workspace }}/release-${{ matrix.platform }}-validation/
+          if-no-files-found: warn
