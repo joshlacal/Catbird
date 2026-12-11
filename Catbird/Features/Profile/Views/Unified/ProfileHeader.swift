@@ -658,14 +658,6 @@ struct ProfileHeader: View {
                             .foregroundStyle(.secondary)
                             .opacity(0.9)
                             .textScale(.secondary)
-                            .padding(1)
-                            .padding(.horizontal, 4)
-                            .padding(.bottom, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: Radius.md.value, style: .continuous)
-                                    .fill(Color.secondary.opacity(0.1))
-                            )
-
                     }
 
                 }

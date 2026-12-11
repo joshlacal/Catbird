@@ -144,12 +144,6 @@ struct ProfileRowView: View {
                     .appFont(AppTextRole.caption)
                     .foregroundColor(.secondary)
                     .textScale(.secondary)
-                    .padding(.vertical, 1)
-                    .padding(.horizontal, 5)
-                    .background(
-                        Capsule()
-                            .fill(Color.secondary.opacity(0.12))
-                    )
                     .lineLimit(1)
             }
         }

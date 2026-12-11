@@ -693,14 +693,6 @@ private struct ThreadMainPostHeader: View {
             .lineLimit(1)
             .opacity(0.9)
             .textScale(.secondary)
-            .padding(1)
-            .padding(.horizontal, 4)
-            .padding(.bottom, 2)
-            .background(
-              RoundedRectangle(cornerRadius: 12)
-                .fill(Color.secondary.opacity(0.1))
-            )
-
         }
 
       }

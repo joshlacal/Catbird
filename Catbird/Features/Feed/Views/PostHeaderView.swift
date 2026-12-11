@@ -117,14 +117,6 @@ struct PostHeaderView: View {
                         
                         if let pronouns, !pronouns.isEmpty {
                             PostPronounsText(pronouns: pronouns, color: metaColor)
-                                .padding(1)
-                                .padding(.horizontal, 4)
-                                .padding(.bottom, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color.secondary.opacity(0.1))
-                                )
-
                         }
 
                     }

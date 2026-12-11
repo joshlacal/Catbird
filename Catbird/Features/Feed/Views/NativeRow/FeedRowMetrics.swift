@@ -18,11 +18,8 @@ enum FeedRowMetrics {
   static let headerHorizontal: CGFloat = 3  // postHeader .padding(.horizontal, baseUnit)
   static let headerSpacing: CGFloat = 8     // PostHeaderView.spacing
   static let minimumTruncatedHandleWidth: CGFloat = 56
-  /// Pronouns pill inside `PostHeaderView`'s name HStack (`spacing: 4`, `padding(1)` + `.horizontal, 4`, `.bottom, 2`).
+  /// Gap before the plain pronouns text inside `PostHeaderView`'s name HStack (`spacing: 4`).
   static let pronounsSpacing: CGFloat = 4
-  static let pronounsHorizontalPadding: CGFloat = 5
-  static let pronounsTopPadding: CGFloat = 1
-  static let pronounsBottomPadding: CGFloat = 3
   /// "In reply to @handle" indicator below `postHeader` (`PostView.baseUnit = 3`).
   static let replyIndicatorTop: CGFloat = 3
   static let replyIndicatorLeading: CGFloat = 3

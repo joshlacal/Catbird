@@ -143,7 +143,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     }
   }
 
-  /// Optional author pronouns pill shown beside the display name in the header.
+  /// Optional author pronouns shown as plain text beside the display name in the header.
   let pronounSize: CGSize?
   /// Whether the main post shows an "In reply to @handle" indicator below its header.
   let hasReplyIndicator: Bool
@@ -502,8 +502,8 @@ enum FeedRowLayoutEngine {
       width: optionsWidth, height: optionsHeight)
     let lineHeight = max(
       t.nameLine?.height(lines: 1) ?? t.name.lineHeight, t.metadataLine?.height(lines: 1) ?? t.metadata.lineHeight)
-    let pillHeight = pronounSize.map { ceil($0.height) + m.pronounsTopPadding + m.pronounsBottomPadding } ?? 0
-    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight, pillHeight), scale: scale)
+    let pronounsHeight = pronounSize.map { ceil($0.height) } ?? 0
+    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight, pronounsHeight), scale: scale)
     let headerHeight = max(headerLineHeight, optionsHeight)
     let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + timeText)
     let timeGap = m.headerSpacing
@@ -517,17 +517,16 @@ enum FeedRowLayoutEngine {
     let leadingAutomationSpace = (!displayName.isEmpty && automationSide > 0) ? (automationSide + 4) : 0
     let trailingAutomationSpace = (displayName.isEmpty && automationSide > 0) ? (automationSide + m.headerSpacing) : 0
 
-    // Mirrors PostHeaderView: pronouns pill renders inside the name HStack only when displayName
-    // is non-empty.
-    let pronounsPillWidth: CGFloat
+    // Mirrors PostHeaderView: the pronouns text renders inside the name HStack only when
+    // displayName is non-empty.
+    let pronounsWidth: CGFloat
     let pronounsSpace: CGFloat
     if let pronounSize, !displayName.isEmpty {
-      let rawPillW = ceil(pronounSize.width) + m.pronounsHorizontalPadding * 2
-      let maxPillW = max(0, (available - badgeSpace - leadingAutomationSpace) * 0.45)
-      pronounsPillWidth = min(rawPillW, maxPillW)
-      pronounsSpace = pronounsPillWidth > 0 ? pronounsPillWidth + m.pronounsSpacing : 0
+      let maxPronounsW = max(0, (available - badgeSpace - leadingAutomationSpace) * 0.45)
+      pronounsWidth = min(ceil(pronounSize.width), maxPronounsW)
+      pronounsSpace = pronounsWidth > 0 ? pronounsWidth + m.pronounsSpacing : 0
     } else {
-      pronounsPillWidth = 0
+      pronounsWidth = 0
       pronounsSpace = 0
     }
 
@@ -551,15 +550,15 @@ enum FeedRowLayoutEngine {
       cursor = badge.maxX
     }
     var pronounsFrame: CGRect?
-    if let pronounSize, pronounsPillWidth > 0 {
-      let pillH = ceil(pronounSize.height) + m.pronounsTopPadding + m.pronounsBottomPadding
-      let pill = CGRect(
+    if let pronounSize, pronounsWidth > 0 {
+      let pronounsH = ceil(pronounSize.height)
+      let frame = CGRect(
         x: cursor + m.pronounsSpacing,
-        y: contentTop + (max(lineHeight, pillH) - pillH) / 2,
-        width: pronounsPillWidth,
-        height: pillH)
-      pronounsFrame = pill
-      cursor = pill.maxX
+        y: contentTop + (max(lineHeight, pronounsH) - pronounsH) / 2,
+        width: pronounsWidth,
+        height: pronounsH)
+      pronounsFrame = frame
+      cursor = frame.maxX
     }
     // HandleFitLayout rule: full width if it fits, truncated if >= minimum, else hidden.
     let handleIdeal = t.singleLineHandleWidth(handle)
