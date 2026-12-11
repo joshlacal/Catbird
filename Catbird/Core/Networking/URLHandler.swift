@@ -776,7 +776,8 @@ extension URLHandler: LinkPreviewBrowsing {
     /// A live page for a long-pressed web link. It is the system browser view, so the preview
     /// shares Safari's privacy and content-blocking behavior.
     func makeLinkPreview(for url: URL) -> UIViewController? {
-        guard !isInvalidated, URLSchemePolicy.isWeb(url) else { return nil }
+        guard !isInvalidated, URLSchemePolicy.isWeb(url),
+              ExternalURLIntent.parse(from: url) == nil else { return nil }
         return Self.makeBrowser(for: url)
     }
 

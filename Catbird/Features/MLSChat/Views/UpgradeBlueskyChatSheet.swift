@@ -422,7 +422,7 @@ struct UpgradeBlueskyChatSheet: View {
 
         HStack(spacing: Space.sm) {
           Button {
-            PlatformApplication.copyToClipboard(inviteURL)
+            PlatformApplication.copySensitiveToClipboard(inviteURL)
             didCopyLink = true
           } label: {
             Label(

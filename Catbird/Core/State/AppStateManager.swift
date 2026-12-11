@@ -201,6 +201,10 @@ final class AppStateManager {
   func writeAccountsToAppGroupForTesting(in defaults: UserDefaults?) {
     writeAccountsToAppGroup(in: defaults)
   }
+
+  func retireSessionEndedAccountForTesting(_ did: String) async {
+    await retireSessionEndedAccount(did)
+  }
   #endif
 
   /// Observes auth state changes and keeps lifecycle in sync (e.g. session expiry → login/reauth)
@@ -920,6 +924,7 @@ final class AppStateManager {
     }
     composerSwitchQueue.invalidate()
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     lifecycle = .unauthenticated
     // An older switch/rollback must settle before its retained source is retired.
     await accountSwitchOperationBarrier.waitUntilIdle()
@@ -991,6 +996,7 @@ final class AppStateManager {
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     await SpotlightEntityDonator.shared.removeAll()
   }
 

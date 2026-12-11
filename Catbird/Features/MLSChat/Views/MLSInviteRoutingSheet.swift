@@ -495,7 +495,7 @@ struct MLSInviteRoutingSheet: View {
   @MainActor
   private func copyInviteLink(forMemberID memberID: String? = nil) {
     isMessageFieldFocused = false
-    PlatformApplication.copyToClipboard(inviteURLString)
+    PlatformApplication.copySensitiveToClipboard(inviteURLString)
     didCopyLink = true
     if let memberID {
       copiedMemberIDs.insert(memberID)
@@ -514,7 +514,7 @@ struct MLSInviteRoutingSheet: View {
     isMessageFieldFocused = false
     let trimmed = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
     let payload = trimmed.isEmpty ? inviteURLString : trimmed
-    PlatformApplication.copyToClipboard(payload)
+    PlatformApplication.copySensitiveToClipboard(payload)
     didCopyMessage = true
     appState.toastManager.show(
       ToastItem(
