@@ -378,12 +378,6 @@
       "swiftlint.no_raw_system_font_size" : 2,
       "swiftlint.no_raw_text_style_font" : 15
     },
-    "Catbird/Features/Feed/Views/AdvancedTextEffects.swift" : {
-      "raw_animation" : 8,
-      "raw_color" : 3,
-      "raw_font" : 1,
-      "raw_spacing" : 3
-    },
     "Catbird/Features/Feed/Views/BluemojiVisualTestView.swift" : {
       "raw_font" : 7,
       "raw_spacing" : 1,
@@ -416,15 +410,6 @@
       "raw_spacing" : 3,
       "swiftlint.no_raw_text_style_font" : 6
     },
-    "Catbird/Features/Feed/Views/Components/FeedContinuityIndicators.swift" : {
-      "raw_animation" : 2,
-      "raw_color" : 15,
-      "raw_corner_radius" : 2,
-      "raw_font" : 9,
-      "raw_spacing" : 12,
-      "swiftlint.no_cornerradius_modifier" : 2,
-      "swiftlint.no_raw_system_font_size" : 9
-    },
     "Catbird/Features/Feed/Views/Components/GalleryEmbedView.swift" : {
       "raw_color" : 5
     },
@@ -435,17 +420,6 @@
       "raw_color" : 2,
       "raw_spacing" : 21
     },
-    "Catbird/Features/Feed/Views/Components/NewPostsIndicator.swift" : {
-      "off_grid_spacing" : 2,
-      "raw_animation" : 3,
-      "raw_color" : 8,
-      "raw_font" : 3,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_text_style_font" : 3
-    },
-    "Catbird/Features/Feed/Views/Components/NewPostsIndicatorController.swift" : {
-      "raw_animation" : 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/AudioVisualizerPreview.swift" : {
       "raw_animation" : 1,
       "raw_color" : 19,
@@ -454,15 +428,6 @@
       "raw_spacing" : 20,
       "swiftlint.no_raw_corner_radius" : 6,
       "swiftlint.no_raw_text_style_font" : 12
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Audio/MetalWaveformView.swift" : {
-      "raw_color" : 11,
-      "raw_corner_radius" : 3,
-      "raw_font" : 2,
-      "raw_spacing" : 1,
-      "swiftlint.no_cornerradius_modifier" : 3,
-      "swiftlint.no_raw_corner_radius" : 3,
-      "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/PostComposerAudioRecordingView.swift" : {
       "off_grid_spacing" : 3,
@@ -524,14 +489,6 @@
       "raw_spacing" : 5,
       "swiftlint.no_cornerradius_modifier" : 1
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/ReplyingToView.swift" : {
-      "raw_font" : 1,
-      "raw_spacing" : 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/ThreadPostEditorView.swift" : {
-      "raw_color" : 1,
-      "raw_spacing" : 5
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/UserMentionSuggestionView.swift" : {
       "raw_color" : 4,
       "raw_corner_radius" : 5,
@@ -591,14 +548,6 @@
       "swiftlint.no_cornerradius_modifier" : 1,
       "swiftlint.no_raw_system_text_style_font" : 1,
       "swiftlint.no_raw_text_style_font" : 5
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Media/VideoPickerView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 8,
-      "raw_corner_radius" : 3,
-      "raw_spacing" : 8,
-      "swiftlint.no_cornerradius_modifier" : 2,
-      "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerCore.swift" : {
       "raw_font" : 3
@@ -682,23 +631,6 @@
       "raw_spacing" : 1,
       "swiftlint.no_cornerradius_modifier" : 2,
       "swiftlint.no_raw_corner_radius" : 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/TabViewBottomAccessoryWrapper.swift" : {
-      "raw_font" : 12,
-      "raw_spacing" : 8,
-      "swiftlint.no_raw_system_font_size" : 11,
-      "swiftlint.no_raw_text_style_font" : 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkAnimationEnhancer.swift" : {
-      "legacy_material" : 2,
-      "raw_animation" : 15,
-      "raw_color" : 10,
-      "raw_corner_radius" : 7,
-      "raw_font" : 3,
-      "raw_spacing" : 2,
-      "swiftlint.no_legacy_material" : 2,
-      "swiftlint.no_raw_corner_radius" : 7,
-      "swiftlint.no_raw_text_style_font" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkCreationIntegration.swift" : {
       "raw_animation" : 5
@@ -895,9 +827,6 @@
       "raw_color" : 4,
       "swiftlint.no_legacy_design_tokens" : 4
     },
-    "Catbird/Features/Feed/Views/ReplyHeaderView.swift" : {
-      "raw_color" : 3
-    },
     "Catbird/Features/Feed/Views/RepostHeaderView.swift" : {
       "off_grid_spacing" : 1,
       "raw_font" : 1,
@@ -916,10 +845,6 @@
     },
     "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift" : {
       "raw_spacing" : 2
-    },
-    "Catbird/Features/Feed/Views/Thread/PostQuoteRowView.swift" : {
-      "raw_color" : 1,
-      "raw_spacing" : 3
     },
     "Catbird/Features/Feed/Views/Thread/PostStatsView.swift" : {
       "off_grid_spacing" : 1,
@@ -1619,24 +1544,24 @@
   },
   "ruleTotals" : {
     "legacy_design_tokens" : 265,
-    "legacy_material" : 36,
-    "off_grid_spacing" : 207,
-    "raw_animation" : 173,
-    "raw_color" : 896,
-    "raw_corner_radius" : 219,
-    "raw_font" : 387,
-    "raw_spacing" : 1441,
+    "legacy_material" : 34,
+    "off_grid_spacing" : 204,
+    "raw_animation" : 144,
+    "raw_color" : 836,
+    "raw_corner_radius" : 204,
+    "raw_font" : 356,
+    "raw_spacing" : 1394,
     "small_tap_target" : 1,
-    "swiftlint.no_cornerradius_modifier" : 49,
+    "swiftlint.no_cornerradius_modifier" : 42,
     "swiftlint.no_hardcoded_blue" : 9,
     "swiftlint.no_legacy_design_tokens" : 171,
-    "swiftlint.no_legacy_material" : 34,
-    "swiftlint.no_raw_corner_radius" : 139,
-    "swiftlint.no_raw_system_font_size" : 95,
+    "swiftlint.no_legacy_material" : 32,
+    "swiftlint.no_raw_corner_radius" : 128,
+    "swiftlint.no_raw_system_font_size" : 75,
     "swiftlint.no_raw_system_text_style_font" : 9,
-    "swiftlint.no_raw_text_style_font" : 152,
+    "swiftlint.no_raw_text_style_font" : 145,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4050
 }

@@ -117,7 +117,7 @@ struct DraftImageFileCleanupTests {
       #expect(editor.minimizeEditingDraft())
     }
 
-    // TabViewBottomAccessoryWrapper's dismiss button and ContentView's clearDraftAction.
+    // Minimized draft dismiss button and ContentView's clearDraftAction.
     let claim = try #require(session.activeClaim)
     #expect(session.discard(claim: claim))
 

@@ -1,0 +1,183 @@
+name: Dead Code Lint
+
+# Enforces Catbird's dead-code guardrail on every PR and push touching Catbird:
+#   1. Builds the Catbird scheme with compiler index store enabled
+#   2. Runs Periphery against the Catbird scheme scoped to `Catbird/Features/**`
+#   3. Enforces a monotonic baseline ratchet (`.dead-code-baseline.json`) so newly
+#      unreferenced Swift files/declarations fail CI while pre-existing debt outside
+#      cleaned features does not block unrelated pull requests.
+#   4. PR debt gate: increasing ANY baselined dead-code entry requires the
+#      `DEAD_CODE_DEBT_APPROVED` PR label.
+
+on:
+  pull_request:
+    paths:
+      - "Catbird/**"
+      - "Catbird.xcodeproj/**"
+      - ".periphery.yml"
+      - ".dead-code-baseline.json"
+      - "scripts/dead_code_lint.sh"
+      - ".github/workflows/dead-code-lint.yml"
+      - ".github/ci/ios-dependencies.json"
+      - "scripts/verify_ios_ci_dependencies.py"
+  push:
+    branches: [main, staging]
+    paths:
+      - "Catbird/**"
+      - "Catbird.xcodeproj/**"
+      - ".periphery.yml"
+      - ".dead-code-baseline.json"
+      - "scripts/dead_code_lint.sh"
+      - ".github/workflows/dead-code-lint.yml"
+      - ".github/ci/ios-dependencies.json"
+      - "scripts/verify_ios_ci_dependencies.py"
+  workflow_dispatch:
+
+concurrency:
+  group: dead-code-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dead-code-lint:
+    # Same GitHub-hosted arm64 runner budget as macos-build.yml and design-lint.yml.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+      VALIDATION_DIR: ${{ github.workspace }}/dead-code-validation
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read immutable sibling revisions
+        id: dependencies
+        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned Petrel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ steps.dependencies.outputs.petrel_revision }}
+          path: Petrel
+          persist-credentials: false
+
+      - name: Checkout pinned PetrelCatbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
+          path: PetrelCatbird
+          persist-credentials: false
+
+      - name: Checkout pinned CatbirdMLSCore
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/CatbirdMLSCore
+          ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
+          path: CatbirdMLSCore
+          persist-credentials: false
+
+      - name: Ensure Periphery is installed
+        run: |
+          if ! command -v periphery >/dev/null 2>&1; then
+            brew install peripheryapp/periphery/periphery
+          fi
+          periphery version
+
+      - name: Verify Xcode and pinned source provenance
+        run: |
+          set -euo pipefail
+          mkdir -p "$VALIDATION_DIR"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | tee "$VALIDATION_DIR/xcode-version.txt"
+          python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VALIDATION_DIR"
+
+      - name: Install the Xcode Metal compiler component
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Resolve and verify Swift packages
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$VALIDATION_DIR/resolve.log"
+          python3 scripts/verify_ios_ci_dependencies.py resolved \
+            --reports "$VALIDATION_DIR" --source-packages "$RUNNER_TEMP/SourcePackages"
+
+      - name: Build Catbird with index store for Periphery
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Debug \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=YES \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/build.log"
+
+      - name: Run Periphery dead-code lint & monotonic ratchet check
+        run: |
+          set -euo pipefail
+          INDEX_STORE_PATH="$RUNNER_TEMP/DerivedData/Index.noindex/DataStore"
+          if [[ ! -d "$INDEX_STORE_PATH" ]]; then
+            INDEX_STORE_PATH="$RUNNER_TEMP/DerivedData/Index/DataStore"
+          fi
+          test -d "$INDEX_STORE_PATH"
+          ./scripts/dead_code_lint.sh --check-ratchet --index-store-path "$INDEX_STORE_PATH" \
+            2>&1 | tee "$VALIDATION_DIR/dead-code-lint.log"
+
+      - name: Enforce DEAD_CODE_DEBT_APPROVED gate on baseline increases
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}:.dead-code-baseline.json" 2>/dev/null; then
+            echo "Base commit has no .dead-code-baseline.json (initial introduction); skipping diff gate."
+            exit 0
+          fi
+
+          git show "${BASE_SHA}:.dead-code-baseline.json" > /tmp/base-dead-code-baseline.json
+          if ./scripts/dead_code_lint.sh --diff-baselines /tmp/base-dead-code-baseline.json .dead-code-baseline.json; then
+            echo "No dead-code baseline increases ✓"
+            exit 0
+          fi
+
+          echo "::warning::This PR adds one or more entries to .dead-code-baseline.json."
+
+          has_label="$(printf '%s' "$PR_LABELS_JSON" | jq -r 'index("DEAD_CODE_DEBT_APPROVED") != null')"
+          if [[ "$has_label" != "true" ]]; then
+            echo "::error::Dead-code baseline increased without required PR label 'DEAD_CODE_DEBT_APPROVED'. Delete the unreferenced declarations or obtain explicit approval."
+            exit 1
+          fi
+
+          echo "Dead-code baseline increase explicitly approved via DEAD_CODE_DEBT_APPROVED."
+
+      - name: Preserve dead-code validation logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dead-code-validation
+          path: dead-code-validation/
+          if-no-files-found: warn
