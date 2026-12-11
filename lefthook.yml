@@ -1,0 +1,38 @@
+# Local Git hooks for Catbird (https://github.com/evilmartians/lefthook)
+#
+# Install once:
+#   brew install lefthook swiftlint
+#   lefthook install
+#
+# Note for Jujutsu (jj) users: jj does not invoke git hooks automatically.
+# Run `lefthook run pre-commit` manually before pushing or opening a PR.
+
+pre-commit:
+  parallel: true
+  commands:
+    swift-format:
+      glob: "*.swift"
+      exclude: "(^|/)(\\.build|DerivedData|Pods|build|_trash)/"
+      run: xcrun swift format lint --strict --configuration .swift-format {staged_files}
+      fail_text: "Swift formatting check failed. Fix with: xcrun swift format --in-place --configuration .swift-format <file.swift>"
+
+    design-lint:
+      glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter}/**.swift"
+      run: |
+        args=()
+        for f in {staged_files}; do
+          args+=(--file "$f")
+        done
+        ./scripts/design_lint.sh "${args[@]}"
+      fail_text: "Design-system lint failed. Fix violations or review .design-lint-budget.json."
+
+    swiftlint:
+      glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests}/**.swift"
+      run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
+      fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
+
+pre-push:
+  commands:
+    design-lint-diff:
+      run: ./scripts/design_lint.sh --diff
+      fail_text: "Design-system diff check failed. Run ./scripts/design_lint.sh --diff to inspect violations."
