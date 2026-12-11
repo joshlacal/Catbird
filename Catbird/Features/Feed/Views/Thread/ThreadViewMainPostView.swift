@@ -1128,6 +1128,7 @@ extension String {
   }
 }
 
+#if DEBUG
 #Preview("ThreadViewMainPostView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -1142,3 +1143,4 @@ extension String {
     }
   }
 }
+#endif

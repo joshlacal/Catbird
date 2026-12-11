@@ -210,6 +210,7 @@ private extension View {
   }
 }
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
     HStack {
         MediaItemView(
@@ -239,3 +240,4 @@ private extension View {
     }
     .padding()
 }
+#endif

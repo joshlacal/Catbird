@@ -1,5 +1,7 @@
 # MLS Key Package Management
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Overview
 
 MLS (Messaging Layer Security) requires clients to maintain a **pool of pre-generated key packages** on the server. These are single-use cryptographic credentials that enable other users to add you to encrypted group conversations.

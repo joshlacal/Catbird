@@ -100,6 +100,9 @@ struct ChatSettingsView: View {
       encryptedChatSection
       privacySection
       encryptedChatLinksSection
+      if isOptedIn && !isLoadingOptInStatus {
+        EncryptedChatSmartReplySection()
+      }
 
         Section {
           Button {
@@ -848,9 +851,11 @@ struct ChatDataExportView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ChatSettingsView()
         .environment(AppStateManager.shared)
   }
 }
+#endif

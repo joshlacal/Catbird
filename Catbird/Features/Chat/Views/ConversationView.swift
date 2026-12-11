@@ -443,11 +443,13 @@ struct ConversationView: View {
   }
 }
 
+#if DEBUG
 #Preview("ConversationView") {
   NavigationStack {
     ConversationView(convoId: "preview-conversation-id")
   }
   .previewWithAuthenticatedState()
 }
+#endif
 
 #endif

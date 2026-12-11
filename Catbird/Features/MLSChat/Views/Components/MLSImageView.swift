@@ -22,6 +22,9 @@ struct MLSImageView: View {
   @State private var showFullscreen = false
   @Namespace private var imageTransition
   @Environment(\.mlsChatImageViewerPresenter) private var viewerPresenter
+  #if os(iOS)
+  @State private var zoomAnchorBox = MLSChatZoomAnchorBox()
+  #endif
 
   /// Whether the user is allowed to reveal sensitive content.
   /// Controlled by whether adult content is enabled in moderation preferences.
@@ -141,9 +144,7 @@ struct MLSImageView: View {
     Button {
       openViewer(platformImg)
     } label: {
-      platformSwiftUIImage(platformImg)
-        .resizable()
-        .scaledToFill()
+      tappableImageContent(platformImg)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
@@ -175,16 +176,47 @@ struct MLSImageView: View {
     return Text("Image", comment: "Accessibility label for an image in a chat message that has no alt text.")
   }
 
+  @ViewBuilder
+  private func tappableImageContent(_ platformImg: PlatformImage) -> some View {
+    #if os(iOS)
+    if viewerPresenter != nil {
+      MLSChatZoomAnchorImageView(
+        image: platformImg,
+        blobId: imageEmbed.blobId,
+        anchorBox: zoomAnchorBox
+      )
+    } else {
+      platformSwiftUIImage(platformImg)
+        .resizable()
+        .scaledToFill()
+    }
+    #else
+    platformSwiftUIImage(platformImg)
+      .resizable()
+      .scaledToFill()
+    #endif
+  }
+
   /// Hands the image to the transcript's presenter when there is one, and
   /// otherwise presents the viewer from this view.
   private func openViewer(_ platformImg: PlatformImage) {
     guard MLSChatImageTapPolicy.opensViewer(display: tapDisplay, cover: tapCover) else { return }
     if let viewerPresenter {
+      #if os(iOS)
+      let zoomSource = zoomAnchorBox.makeZoomSource(expectedBlobId: imageEmbed.blobId)
+      viewerPresenter(MLSChatImageViewerRequest(
+        thumbnail: platformImg,
+        imageEmbed: imageEmbed,
+        conversationID: conversationID,
+        zoomSource: zoomSource
+      ))
+      #else
       viewerPresenter(MLSChatImageViewerRequest(
         thumbnail: platformImg,
         imageEmbed: imageEmbed,
         conversationID: conversationID
       ))
+      #endif
     } else {
       showFullscreen = true
     }
@@ -497,6 +529,52 @@ struct MLSImageView: View {
     }
   }
 }
+
+#if os(iOS)
+@MainActor
+private final class MLSChatZoomAnchorBox {
+  weak var imageView: MLSChatTaggedZoomImageView?
+
+  func makeZoomSource(expectedBlobId: String) -> NativeRowMediaZoomSource {
+    NativeRowMediaZoomSource { [weak self] _ in
+      guard let view = self?.imageView, view.blobId == expectedBlobId else { return nil }
+      return view
+    }
+  }
+}
+
+private final class MLSChatTaggedZoomImageView: UIImageView {
+  var blobId: String = ""
+}
+
+private struct MLSChatZoomAnchorImageView: UIViewRepresentable {
+  let image: UIImage
+  let blobId: String
+  let anchorBox: MLSChatZoomAnchorBox
+
+  func makeUIView(context: Context) -> MLSChatTaggedZoomImageView {
+    let view = MLSChatTaggedZoomImageView()
+    view.contentMode = .scaleAspectFill
+    view.clipsToBounds = true
+    view.isUserInteractionEnabled = false
+    view.applyCatbirdCornerRadius(.lg)
+    view.blobId = blobId
+    view.image = image
+    anchorBox.imageView = view
+    return view
+  }
+
+  func updateUIView(_ uiView: MLSChatTaggedZoomImageView, context: Context) {
+    if uiView.image !== image {
+      uiView.image = image
+    }
+    if uiView.blobId != blobId {
+      uiView.blobId = blobId
+    }
+    anchorBox.imageView = uiView
+  }
+}
+#endif
 
 // MARK: - Fallback Presentation
 

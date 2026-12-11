@@ -1050,13 +1050,9 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     let open = Task.detached(priority: .userInitiated) {
       let state = CatbirdSwiftDataStore.openWithRecovery()
       if let container = state.container {
-        // Instantiate SwiftData @ModelActors off the main thread so DefaultSerialModelExecutor
-        // binds to a background serial queue rather than pinning feed/DB I/O to the main thread.
+        // Instantiate SwiftData @ModelActor off the main thread so DefaultSerialModelExecutor
+        // binds to a background serial queue rather than pinning feed I/O to the main thread.
         PersistentFeedStateManager.initializeOffMain(with: container)
-        let dbActor = DatabaseModelActor(modelContainer: container)
-        await MainActor.run {
-          DatabaseActorProvider.register(dbActor)
-        }
       }
       return state
     }
