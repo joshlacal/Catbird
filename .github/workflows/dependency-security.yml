@@ -1,0 +1,189 @@
+name: Dependency Security
+
+# Scans every committed SwiftPM Package.resolved lockfile with osv-scanner on
+# Linux (ubuntu-24.04), uploads SARIF results to GitHub Code Scanning, and fails
+# the check on high or critical advisories.
+
+on:
+  pull_request:
+    paths:
+      - "**/Package.swift"
+      - "**/Package.resolved"
+      - "**/*.pbxproj"
+      - ".github/workflows/dependency-security.yml"
+  push:
+    branches: [main, staging]
+  schedule:
+    - cron: "15 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: dependency-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  osv-scan:
+    name: OSV Scanner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      has_sarif: ${{ steps.scan.outputs.has_sarif }}
+    env:
+      OSV_SCANNER_VERSION: "v2.7.1"
+      OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install verified osv-scanner
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      - name: Scan committed Package.resolved files
+        id: scan
+        run: |
+          set -euo pipefail
+          mapfile -d '' lockfiles < <(
+            find . -name 'Package.resolved' \
+              -not -path './.git/*' \
+              -not -path '*/.build/*' \
+              -not -path '*/DerivedData/*' \
+              -not -path '*/SourcePackages/*' \
+              -print0 | sort -z
+          )
+          args=()
+          if [[ ${#lockfiles[@]} -gt 0 ]]; then
+            echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
+            for lf in "${lockfiles[@]}"; do
+              rel="${lf#./}"
+              echo "  - $rel"
+              args+=("--lockfile=$rel")
+            done
+          else
+            echo "No committed Package.resolved files found; running recursive fallback scan."
+            args+=("-r" "." "--allow-no-lockfiles")
+          fi
+
+          set +e
+          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
+            --format=sarif --output-file="$RUNNER_TEMP/osv-results.sarif"
+          sarif_status=$?
+          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
+            --format=json --output-file="$RUNNER_TEMP/osv-results.json"
+          json_status=$?
+          set -e
+
+          if [[ "$sarif_status" -ne 0 && "$sarif_status" -ne 1 ]]; then
+            echo "osv-scanner SARIF scan failed with exit code $sarif_status" >&2
+            exit "$sarif_status"
+          fi
+          if [[ "$json_status" -ne 0 && "$json_status" -ne 1 ]]; then
+            echo "osv-scanner JSON scan failed with exit code $json_status" >&2
+            exit "$json_status"
+          fi
+          if [[ -s "$RUNNER_TEMP/osv-results.sarif" ]]; then
+            echo "has_sarif=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_sarif=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload SARIF artifact for Code Scanning
+        if: steps.scan.outputs.has_sarif == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: osv-scanner-sarif
+          path: ${{ runner.temp }}/osv-results.sarif
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Enforce high/critical vulnerability gate
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import pathlib
+          import sys
+
+          json_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "osv-results.json"
+          if not json_path.is_file():
+              print("No OSV JSON report generated.")
+              sys.exit(0)
+
+          report = json.loads(json_path.read_text())
+          high_or_critical = []
+          all_findings = []
+
+          for result in report.get("results", []):
+              source = result.get("source", {}).get("path", "unknown")
+              for pkg_entry in result.get("packages", []):
+                  pkg = pkg_entry.get("package", {})
+                  pkg_name = pkg.get("name", "unknown")
+                  pkg_ver = pkg.get("version", "unknown")
+                  group_max = {}
+                  for group in pkg_entry.get("groups", []):
+                      max_sev = group.get("max_severity", "")
+                      for gid in group.get("ids", []):
+                          group_max[gid] = max_sev
+                  for vuln in pkg_entry.get("vulnerabilities", []):
+                      vid = vuln.get("id", "unknown")
+                      db_sev = str(vuln.get("database_specific", {}).get("severity", "")).upper()
+                      score_str = str(group_max.get(vid, "")).strip()
+                      score = None
+                      try:
+                          score = float(score_str) if score_str else None
+                      except ValueError:
+                          score = None
+                      is_high = db_sev in {"HIGH", "CRITICAL"} or (score is not None and score >= 7.0)
+                      finding = f"{source}: {pkg_name}@{pkg_ver} -> {vid} (severity={db_sev or 'N/A'}, cvss={score_str or 'N/A'})"
+                      all_findings.append(finding)
+                      if is_high:
+                          high_or_critical.append(finding)
+
+          if not all_findings:
+              print("No known vulnerabilities detected by osv-scanner.")
+              sys.exit(0)
+
+          print(f"Found {len(all_findings)} vulnerability finding(s):")
+          for item in all_findings:
+              print(f"  - {item}")
+
+          if high_or_critical:
+              for item in high_or_critical:
+                  print(f"::error::High/Critical advisory: {item}")
+              sys.exit(1)
+
+          print("No High or Critical advisories found.")
+
+  upload-sarif:
+    name: Upload SARIF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [osv-scan]
+    if: >-
+      ${{ !cancelled() && needs.osv-scan.outputs.has_sarif == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Download SARIF artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: osv-scanner-sarif
+          path: ${{ runner.temp }}/sarif
+
+      - name: Upload SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        with:
+          sarif_file: ${{ runner.temp }}/sarif/osv-results.sarif
+          category: osv-scanner-swiftpm

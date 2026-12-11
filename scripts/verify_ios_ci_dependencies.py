@@ -18,6 +18,7 @@ MANIFEST = ROOT / ".github/ci/ios-dependencies.json"
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
 LOCAL_PACKAGES = {
+    "catbirddependencies": Path("Packages/CatbirdDependencies"),
     "catbirdmacros": Path("Packages/CatbirdMacros"),
     "catbirdshared": Path("Packages/CatbirdShared"),
 }
