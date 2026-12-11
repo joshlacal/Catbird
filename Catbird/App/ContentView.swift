@@ -466,6 +466,7 @@ struct MainContentView: View {
       NetworkStatusIndicator()
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
+    .modifier(StarterPackJoinStatusBannerModifier())
     .modifier(CrossPlatformExternalIntentsModifier(
       showingVerifyEmailCode: $showingVerifyEmailCode,
       showingGroupChatCode: $showingGroupChatCode,

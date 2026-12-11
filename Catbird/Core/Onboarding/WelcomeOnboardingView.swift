@@ -23,12 +23,6 @@ public struct WelcomeOnboardingView: View {
   @State private var boundUserDID: String?
   @State private var didFailToLoadInterests = false
 
-  // Starter Pack Finalization (when user joined via a Bluesky Starter Pack link)
-  @State private var isFinalizingStarterPack: Bool = false
-  @State private var starterPackResult: StarterPackFinalizationResult?
-  @State private var starterPackContext: StarterPackPendingContext?
-  @State private var starterPackError: String?
-
   private let isReplay: Bool
   private let initialStep: Int?
   private let injectedService: (any CatbirdIntelligenceServicing)?
@@ -81,6 +75,12 @@ public struct WelcomeOnboardingView: View {
             .padding(.top, Space.sm)
             .padding(.bottom, Space.sm)
 
+          if let starterPackNoticeView {
+            starterPackNoticeView
+              .padding(.horizontal, Space.screenMargin)
+              .padding(.bottom, Space.sm)
+          }
+
           activeStepContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -115,12 +115,12 @@ public struct WelcomeOnboardingView: View {
           }
         }
         .task(id: appState.userDID) {
+          finalizeStarterPackIfNeeded()
           if let client = appState.atProtoClient, preconfiguredSceneViewModel == nil, injectedService == nil {
             _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
           }
           restoreSavedState()
           await ensureSceneViewModelPrepared()
-          await finalizeStarterPackIfNeeded()
         }
         .onChange(of: sceneViewModel?.exportExplorerSnapshot()) { _, snapshot in
           if currentStep == 2, boundUserDID == appState.userDID, let snapshot {
@@ -215,7 +215,6 @@ public struct WelcomeOnboardingView: View {
       } else {
         StartingLineupBeatView(
           viewModel: vm,
-          starterPackBanner: starterPackNoticeView,
           onCommitAndLaunch: {
             Task { await commitSetupAndFinish(vm: vm) }
           },
@@ -251,22 +250,27 @@ public struct WelcomeOnboardingView: View {
   }
 
   private var starterPackNoticeView: AnyView? {
-    guard let context = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext else {
-      return nil
-    }
-    let packTitle = context.name ?? String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
-    if let error = starterPackError ?? StarterPackOnboardingManager.shared.storedError {
+    let manager = StarterPackOnboardingManager.shared
+    let ownedFlowID = sceneContext.ownedStarterPackFlowID
+
+    switch manager.status {
+    case .finalizing(let flowID, let accountDID, let packTitle):
+      guard accountDID == appState.userDID,
+            ownedFlowID == nil || ownedFlowID == flowID else {
+        return nil
+      }
       return AnyView(
         CatbirdNotice(
-          tone: .warning,
+          tone: .info,
           title: Text(packTitle),
-          message: Text(error),
-          actionTitle: Text("Try Again"),
-          action: { Task { await finalizeStarterPackIfNeeded() } }
+          message: Text("Joining your starter pack in the background…")
         )
       )
-    }
-    if let result = starterPackResult ?? StarterPackOnboardingManager.shared.storedResult {
+    case .succeeded(let flowID, let accountDID, let packTitle, let result):
+      guard accountDID == appState.userDID,
+            ownedFlowID == nil || ownedFlowID == flowID else {
+        return nil
+      }
       return AnyView(
         CatbirdNotice(
           tone: .success,
@@ -277,14 +281,33 @@ public struct WelcomeOnboardingView: View {
           )
         )
       )
-    }
-    return AnyView(
-      CatbirdNotice(
-        tone: .info,
-        title: Text(packTitle),
-        message: Text("Joining your starter pack in the background…")
+    case .failed(let flowID, let accountDID, let packTitle, let message, let retryContext):
+      guard accountDID == appState.userDID,
+            ownedFlowID == nil || ownedFlowID == flowID else {
+        return nil
+      }
+      return AnyView(
+        CatbirdNotice(
+          tone: .warning,
+          title: Text(packTitle),
+          message: Text(message),
+          actionTitle: Text("Try Again"),
+          action: { retryStarterPackFinalization(context: retryContext) }
+        )
       )
-    )
+    case .idle:
+      guard let pending = manager.pendingContext,
+            ownedFlowID == nil || ownedFlowID == pending.flowID else {
+        return nil
+      }
+      return AnyView(
+        CatbirdNotice(
+          tone: .info,
+          title: Text(pending.displayTitle),
+          message: Text("Joining your starter pack in the background…")
+        )
+      )
+    }
   }
 
   // MARK: - ViewModel Preparation & Step Navigation
@@ -403,34 +426,30 @@ public struct WelcomeOnboardingView: View {
     }
   }
 
-  private func finalizeStarterPackIfNeeded() async {
-    guard let pendingContext = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext,
+  private func finalizeStarterPackIfNeeded() {
+    guard let pendingContext = StarterPackOnboardingManager.shared.pendingContext,
           let client = appState.atProtoClient else { return }
-
-    if starterPackContext == nil {
-      starterPackContext = pendingContext
+    if sceneContext.ownedStarterPackFlowID == nil {
+      sceneContext.ownedStarterPackFlowID = pendingContext.flowID
     }
+    guard sceneContext.ownedStarterPackFlowID == pendingContext.flowID else { return }
+    StarterPackOnboardingManager.shared.startCoordinatedFinalization(
+      client: client,
+      appState: appState,
+      context: pendingContext
+    )
+  }
 
-    let alreadyFinalizing = isFinalizingStarterPack || StarterPackOnboardingManager.shared.isFinalizing
-    guard !alreadyFinalizing else { return }
-    isFinalizingStarterPack = true
-    starterPackError = nil
-    do {
-      let result = try await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
-        client: client,
-        appState: appState,
-        context: pendingContext
-      )
-      self.starterPackResult = result
-      self.isFinalizingStarterPack = false
-    } catch {
-      self.isFinalizingStarterPack = false
-      self.starterPackError = UserFacingError.message(
-        for: error,
-        action: String(localized: "follow everyone in this starter pack", comment: "Action phrase in error message when starter pack finalization fails.")
-      ) ?? String(localized: "Couldn’t follow everyone in this starter pack. Try again.", comment: "Fallback error message when starter pack finalization fails.")
-      logger.error("Failed starter pack finalization: \(error)")
+  private func retryStarterPackFinalization(context: StarterPackPendingContext) {
+    guard let client = appState.atProtoClient else { return }
+    if sceneContext.ownedStarterPackFlowID == nil {
+      sceneContext.ownedStarterPackFlowID = context.flowID
     }
+    StarterPackOnboardingManager.shared.startCoordinatedFinalization(
+      client: client,
+      appState: appState,
+      context: context
+    )
   }
 
   private func finishOnboarding() {

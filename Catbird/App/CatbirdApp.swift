@@ -1890,20 +1890,22 @@ private extension CatbirdApp {
           let url = scene.pendingLaunchURL else { return }
     logger.info("Routing receiving-window launch URL after authentication: \(url.absoluteString, privacy: .private)")
     let starterPackFlowID = scene.starterPackFlowID
+    if let starterPackFlowID {
+      context.ownedStarterPackFlowID = starterPackFlowID
+    }
     scene.clearPendingLaunchURL()
     handleSceneURL(url, in: scene)
     // Only the window that owns this onboarding flow may finalize its pending context.
-    if appState.onboardingManager.hasCompletedWelcome(for: appState.userDID),
-       let pending = StarterPackOnboardingManager.shared.pendingContext,
+    if let pending = StarterPackOnboardingManager.shared.pendingContext,
        pending.flowID == starterPackFlowID,
+       pending.entryIntent == .existingAccountLogin
+         || appState.onboardingManager.hasCompletedWelcome(for: appState.userDID),
        let client = appState.atProtoClient {
-      Task {
-        _ = try? await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
-          client: client,
-          appState: appState,
-          context: pending
-        )
-      }
+      StarterPackOnboardingManager.shared.startCoordinatedFinalization(
+        client: client,
+        appState: appState,
+        context: pending
+      )
     }
   }
 

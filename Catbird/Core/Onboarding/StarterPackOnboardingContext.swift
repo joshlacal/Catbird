@@ -3,7 +3,14 @@ import OSLog
 import Petrel
 import SwiftUI
 
-/// Represents a pending starter pack join context captured before or during sign-up
+/// Captures whether the user entered a starter pack link to create a new account
+/// or to sign in with an existing Bluesky account.
+enum StarterPackEntryIntent: String, Codable, Sendable, Equatable {
+    case signup
+    case existingAccountLogin
+}
+
+/// Represents a pending starter pack join context captured before or during sign-up or sign-in.
 struct StarterPackPendingContext: Codable, Sendable, Equatable {
     let flowID: UUID
     let uri: String
@@ -12,7 +19,15 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     let creatorDID: String?
     let listUri: String?
     let feedUris: [String]?
-    
+    let entryIntent: StarterPackEntryIntent
+
+    var displayTitle: String {
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return name
+        }
+        return String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
+    }
+
     init(
         flowID: UUID = UUID(),
         uri: String,
@@ -20,7 +35,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         name: String? = nil,
         creatorDID: String? = nil,
         listUri: String? = nil,
-        feedUris: [String]? = nil
+        feedUris: [String]? = nil,
+        entryIntent: StarterPackEntryIntent = .signup
     ) {
         self.flowID = flowID
         self.uri = uri
@@ -29,8 +45,9 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.creatorDID = creatorDID
         self.listUri = listUri
         self.feedUris = feedUris
+        self.entryIntent = entryIntent
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case flowID
         case uri
@@ -39,8 +56,9 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         case creatorDID
         case listUri
         case feedUris
+        case entryIntent
     }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.flowID = try container.decodeIfPresent(UUID.self, forKey: .flowID) ?? UUID()
@@ -50,6 +68,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.creatorDID = try container.decodeIfPresent(String.self, forKey: .creatorDID)
         self.listUri = try container.decodeIfPresent(String.self, forKey: .listUri)
         self.feedUris = try container.decodeIfPresent([String].self, forKey: .feedUris)
+        self.entryIntent = try container.decodeIfPresent(StarterPackEntryIntent.self, forKey: .entryIntent) ?? .signup
     }
 }
 
@@ -58,11 +77,63 @@ struct StarterPackFinalizationResult: Sendable, Equatable {
     let followedCount: Int
     let pinnedFeedsCount: Int
     let updatedProfile: Bool
-    
+
     init(followedCount: Int, pinnedFeedsCount: Int, updatedProfile: Bool) {
         self.followedCount = followedCount
         self.pinnedFeedsCount = pinnedFeedsCount
         self.updatedProfile = updatedProfile
+    }
+}
+
+/// Observable lifecycle state for an active starter pack join flow scoped to a flow ID and account DID.
+enum StarterPackJoinStatus: Sendable, Equatable {
+    case idle
+    case finalizing(flowID: UUID, accountDID: String, packTitle: String)
+    case succeeded(
+        flowID: UUID,
+        accountDID: String,
+        packTitle: String,
+        result: StarterPackFinalizationResult
+    )
+    case failed(
+        flowID: UUID,
+        accountDID: String,
+        packTitle: String,
+        message: String,
+        retryContext: StarterPackPendingContext
+    )
+
+    var flowID: UUID? {
+        switch self {
+        case .idle:
+            return nil
+        case .finalizing(let flowID, _, _),
+             .succeeded(let flowID, _, _, _),
+             .failed(let flowID, _, _, _, _):
+            return flowID
+        }
+    }
+
+    var accountDID: String? {
+        switch self {
+        case .idle:
+            return nil
+        case .finalizing(_, let accountDID, _),
+             .succeeded(_, let accountDID, _, _),
+             .failed(_, let accountDID, _, _, _):
+            return accountDID
+        }
+    }
+
+    var packTitle: String? {
+        switch self {
+        case .idle:
+            return nil
+        case .finalizing(_, _, let packTitle),
+             .succeeded(_, _, let packTitle, _),
+             .failed(_, _, let packTitle, _, _):
+            return packTitle
+        }
     }
 }
 
@@ -72,34 +143,37 @@ struct StarterPackFinalizationResult: Sendable, Equatable {
 @Observable
 final class StarterPackOnboardingManager {
     static let shared = StarterPackOnboardingManager()
-    
+
     private let logger = Logger(subsystem: "blue.catbird", category: "StarterPackOnboarding")
     private let storageKey = "blue.catbird.pendingStarterPackContext"
     private let defaults: UserDefaults
-    
+
     private(set) var activeFlowID: UUID?
     private(set) var isFinalizing: Bool = false
     private(set) var activeFinalizationTask: Task<StarterPackFinalizationResult, Error>?
     private(set) var storedResult: StarterPackFinalizationResult?
     private(set) var storedError: String?
+    private(set) var status: StarterPackJoinStatus = .idle
     var pendingContext: StarterPackPendingContext? {
         didSet {
             saveToStorage()
         }
     }
-    
+
     @ObservationIgnored private var authObserverTask: Task<Void, Never>?
-    
-    init(defaults: UserDefaults = .standard) {
+
+    init(defaults: UserDefaults = .standard, observeAuthChanges: Bool = true) {
         self.defaults = defaults
         loadFromStorage()
-        startAuthObservation()
+        if observeAuthChanges {
+            startAuthObservation()
+        }
     }
-    
+
     deinit {
         authObserverTask?.cancel()
     }
-    
+
     private func loadFromStorage() {
         guard let data = defaults.data(forKey: storageKey) else { return }
         do {
@@ -113,7 +187,7 @@ final class StarterPackOnboardingManager {
             defaults.removeObject(forKey: storageKey)
         }
     }
-    
+
     private func saveToStorage() {
         if let pendingContext {
             do {
@@ -129,30 +203,72 @@ final class StarterPackOnboardingManager {
             logger.debug("Cleared pending starter pack context from storage")
         }
     }
-    
+
     func setActiveFlowID(_ flowID: UUID?) {
         self.activeFlowID = flowID
     }
-    
+
     func setPendingContext(_ context: StarterPackPendingContext) {
         self.activeFlowID = context.flowID
         self.pendingContext = context
         resetStoredState()
     }
-    
+
     func clearPendingContext() {
         self.activeFlowID = nil
         self.pendingContext = nil
         resetStoredState()
     }
-    
+
     func resetStoredState() {
         self.storedResult = nil
         self.storedError = nil
+        self.status = .idle
         self.activeFinalizationTask?.cancel()
         self.activeFinalizationTask = nil
     }
-    
+
+    /// Dismisses a visible status banner. When dismissing a failed status, clears its matching
+    /// pending context so the declined retry does not linger across launches.
+    func dismissStatus(forFlowID flowID: UUID? = nil) {
+        guard flowID == nil || status.flowID == flowID else { return }
+        if case .failed(_, _, _, _, let retryContext) = status,
+           pendingContext?.flowID == retryContext.flowID {
+            clearPendingContext()
+            return
+        }
+        status = .idle
+        storedError = nil
+    }
+
+    /// Cancels any in-flight finalization and clears status banners when the signed-in account changes.
+    func handleAccountChange(to accountDID: String?) {
+        resetStoredState()
+    }
+
+    static func completionToastMessage(
+        packTitle: String,
+        result: StarterPackFinalizationResult
+    ) -> String {
+        String(
+            localized: "Joined \(packTitle) · Followed \(result.followedCount) accounts, pinned \(result.pinnedFeedsCount) feeds.",
+            comment: "Toast confirmation shown when a starter pack join completes."
+        )
+    }
+
+    static func userFacingFailureMessage(for error: Error) -> String {
+        UserFacingError.message(
+            for: error,
+            action: String(
+                localized: "follow everyone in this starter pack",
+                comment: "Action phrase in error message when starter pack finalization fails."
+            )
+        ) ?? String(
+            localized: "Couldn’t follow everyone in this starter pack. Try again.",
+            comment: "Fallback error message when starter pack finalization fails."
+        )
+    }
+
     /// Resets the stored result and cancels a running finalization whenever the signed-in
     /// account changes. `.shared` is often first used after launch has signed in, so the
     /// observer starts from the account signed in now, not from nil: otherwise the first
@@ -170,12 +286,29 @@ final class StarterPackOnboardingManager {
                 let currentDID = state.userDID
                 if currentDID != lastDID {
                     lastDID = currentDID
-                    self.resetStoredState()
+                    self.handleAccountChange(to: currentDID)
                 }
             }
         }
     }
-    
+
+    /// Starts coordinated finalization in the background, updating `status` and posting a
+    /// confirmation toast via `appState.toastManager` when completion occurs outside `WelcomeOnboardingView`.
+    func startCoordinatedFinalization(
+        client: ATProtoClient,
+        appState: AppState,
+        context: StarterPackPendingContext
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = try? await self.finalizeStarterPackOnboarding(
+                client: client,
+                appState: appState,
+                context: context
+            )
+        }
+    }
+
     /// Finalizes starter pack join post-authentication by bulk following members and pinning feeds.
     /// Idempotent and recoverable: pendingContext is cleared only after every required mutation succeeds.
     @MainActor
@@ -184,21 +317,87 @@ final class StarterPackOnboardingManager {
         appState: AppState,
         context: StarterPackPendingContext
     ) async throws -> StarterPackFinalizationResult {
-        // Reuse in-flight finalization task if one is already running for this flow
+        let accountDID = appState.userDID
+        return try await coordinateFinalization(
+            accountDID: accountDID,
+            context: context,
+            shouldEmitToast: {
+                !appState.onboardingManager.showWelcomeSheet && appState.userDID == accountDID
+            },
+            emitToast: { message in
+                appState.toastManager.show(
+                    ToastItem(
+                        message: message,
+                        icon: "checkmark.circle.fill",
+                        duration: 4.0
+                    )
+                )
+            },
+            execute: {
+                try await self.performFinalization(client: client, appState: appState, context: context)
+            }
+        )
+    }
+
+    @MainActor
+    func coordinateFinalization(
+        accountDID: String,
+        context: StarterPackPendingContext,
+        shouldEmitToast: @escaping @MainActor () -> Bool,
+        emitToast: @escaping @MainActor (String) -> Void,
+        execute: @escaping @MainActor () async throws -> StarterPackFinalizationResult
+    ) async throws -> StarterPackFinalizationResult {
+        // Reuse in-flight finalization task if one is already running for this flow.
         if let existingTask = activeFinalizationTask, activeFlowID == context.flowID {
             return try await existingTask.value
         }
-        
+
+        let packTitle = context.displayTitle
+        self.activeFlowID = context.flowID
+        self.storedError = nil
+        self.status = .finalizing(
+            flowID: context.flowID,
+            accountDID: accountDID,
+            packTitle: packTitle
+        )
+
         let task = Task<StarterPackFinalizationResult, Error> { @MainActor in
             do {
-                let result = try await self.performFinalization(client: client, appState: appState, context: context)
+                let result = try await execute()
+                guard !Task.isCancelled else {
+                    throw CancellationError()
+                }
+                if self.pendingContext?.flowID == context.flowID {
+                    self.pendingContext = nil
+                }
                 self.storedResult = result
                 self.storedError = nil
+                self.status = .succeeded(
+                    flowID: context.flowID,
+                    accountDID: accountDID,
+                    packTitle: packTitle,
+                    result: result
+                )
                 self.activeFinalizationTask = nil
+                if shouldEmitToast() {
+                    emitToast(Self.completionToastMessage(packTitle: packTitle, result: result))
+                }
                 return result
             } catch {
-                self.storedError = error.localizedDescription
                 self.activeFinalizationTask = nil
+                if error is CancellationError || Task.isCancelled {
+                    throw error
+                }
+                let message = Self.userFacingFailureMessage(for: error)
+                self.storedError = message
+                self.status = .failed(
+                    flowID: context.flowID,
+                    accountDID: accountDID,
+                    packTitle: packTitle,
+                    message: message,
+                    retryContext: context
+                )
+                self.logger.error("Failed starter pack finalization for flow \(context.flowID.uuidString): \(error)")
                 throw error
             }
         }
@@ -317,95 +516,99 @@ final class StarterPackOnboardingManager {
                 )
             }
         }
-        // 5. Update profile with joinedViaStarterPack
+        // 5. Update profile with joinedViaStarterPack (new sign-ups only)
         var updatedProfile = false
-        let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
-            repo: try ATIdentifier(string: appState.userDID),
-            collection: AppBskyActorProfile.typeNSID,
-            rkey: RecordKey.selfKey
-        )
-        let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
-        
-        if getRecordCode == 200, let existingRecord = getRecordOutput,
-           let profile = existingRecord.value.decoded(AppBskyActorProfile.self) {
-            // Attribution is public, so only stamp profiles created in this sign-up, never
-            // an existing account that signed in from a starter pack link.
-            let isNewProfile = profile.createdAt.map { Date().timeIntervalSince($0.date) < 24 * 60 * 60 } ?? false
-            if profile.joinedViaStarterPack == nil, isNewProfile {
-                let updated = AppBskyActorProfile(
-                    displayName: profile.displayName,
-                    description: profile.description,
-                    pronouns: profile.pronouns,
-                    website: profile.website,
-                    avatar: profile.avatar,
-                    banner: profile.banner,
-                    labels: profile.labels,
+        if context.entryIntent == .signup {
+            let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
+                repo: try ATIdentifier(string: appState.userDID),
+                collection: AppBskyActorProfile.typeNSID,
+                rkey: RecordKey.selfKey
+            )
+            let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
+
+            if getRecordCode == 200, let existingRecord = getRecordOutput,
+               let profile = existingRecord.value.decoded(AppBskyActorProfile.self) {
+                // Attribution is public, so only stamp profiles created in this sign-up, never
+                // an existing account that signed in from a starter pack link.
+                let isNewProfile = profile.createdAt.map { Date().timeIntervalSince($0.date) < 24 * 60 * 60 } ?? false
+                if profile.joinedViaStarterPack == nil, isNewProfile {
+                    let updated = AppBskyActorProfile(
+                        displayName: profile.displayName,
+                        description: profile.description,
+                        pronouns: profile.pronouns,
+                        website: profile.website,
+                        avatar: profile.avatar,
+                        banner: profile.banner,
+                        labels: profile.labels,
+                        joinedViaStarterPack: strongRef,
+                        pinnedPost: profile.pinnedPost,
+                        createdAt: profile.createdAt
+                    )
+                    let putRecordInput = ComAtprotoRepoPutRecord.Input(
+                        repo: try ATIdentifier(string: appState.userDID),
+                        collection: AppBskyActorProfile.typeNSID,
+                        rkey: RecordKey.selfKey,
+                        record: ATProtocolUnknown.record(updated),
+                        swapRecord: existingRecord.cid.map { .value($0) }
+                    )
+                    let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
+                    guard putCode >= 200 && putCode < 300 else {
+                        logger.error("Failed to update profile joinedViaStarterPack: HTTP \(putCode)")
+                        throw NSError(
+                            domain: "StarterPackOnboarding",
+                            code: putCode,
+                            userInfo: [NSLocalizedDescriptionKey: "Failed to update profile with starter pack attribution (HTTP \(putCode))"]
+                        )
+                    }
+                    updatedProfile = true
+                }
+            } else if getRecordCode == 404 || getRecordOutput == nil {
+                // Profile record does not exist yet (e.g. brand new account). Create it.
+                let newProfile = AppBskyActorProfile(
+                    displayName: nil,
+                    description: nil,
+                    pronouns: nil,
+                    website: nil,
+                    avatar: nil,
+                    banner: nil,
+                    labels: nil,
                     joinedViaStarterPack: strongRef,
-                    pinnedPost: profile.pinnedPost,
-                    createdAt: profile.createdAt
+                    pinnedPost: nil,
+                    createdAt: ATProtocolDate(date: Date())
                 )
                 let putRecordInput = ComAtprotoRepoPutRecord.Input(
                     repo: try ATIdentifier(string: appState.userDID),
                     collection: AppBskyActorProfile.typeNSID,
                     rkey: RecordKey.selfKey,
-                    record: ATProtocolUnknown.record(updated),
-                    swapRecord: existingRecord.cid.map { .value($0) }
+                    record: ATProtocolUnknown.record(newProfile)
                 )
                 let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
                 guard putCode >= 200 && putCode < 300 else {
-                    logger.error("Failed to update profile joinedViaStarterPack: HTTP \(putCode)")
+                    logger.error("Failed to create profile with joinedViaStarterPack: HTTP \(putCode)")
                     throw NSError(
                         domain: "StarterPackOnboarding",
                         code: putCode,
-                        userInfo: [NSLocalizedDescriptionKey: "Failed to update profile with starter pack attribution (HTTP \(putCode))"]
+                        userInfo: [NSLocalizedDescriptionKey: "Failed to create profile with starter pack attribution (HTTP \(putCode))"]
                     )
                 }
-            }
-            updatedProfile = true
-        } else if getRecordCode == 404 || getRecordOutput == nil {
-            // Profile record does not exist yet (e.g. brand new account). Create it.
-            let newProfile = AppBskyActorProfile(
-                displayName: nil,
-                description: nil,
-                pronouns: nil,
-                website: nil,
-                avatar: nil,
-                banner: nil,
-                labels: nil,
-                joinedViaStarterPack: strongRef,
-                pinnedPost: nil,
-                createdAt: ATProtocolDate(date: Date())
-            )
-            let putRecordInput = ComAtprotoRepoPutRecord.Input(
-                repo: try ATIdentifier(string: appState.userDID),
-                collection: AppBskyActorProfile.typeNSID,
-                rkey: RecordKey.selfKey,
-                record: ATProtocolUnknown.record(newProfile)
-            )
-            let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
-            guard putCode >= 200 && putCode < 300 else {
-                logger.error("Failed to create profile with joinedViaStarterPack: HTTP \(putCode)")
+                updatedProfile = true
+            } else {
+                logger.error("Failed to fetch profile for starter pack update: HTTP \(getRecordCode)")
                 throw NSError(
                     domain: "StarterPackOnboarding",
-                    code: putCode,
-                    userInfo: [NSLocalizedDescriptionKey: "Failed to create profile with starter pack attribution (HTTP \(putCode))"]
+                    code: getRecordCode,
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to fetch profile record (HTTP \(getRecordCode))"]
                 )
             }
-            updatedProfile = true
-        } else {
-            logger.error("Failed to fetch profile for starter pack update: HTTP \(getRecordCode)")
-            throw NSError(
-                domain: "StarterPackOnboarding",
-                code: getRecordCode,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to fetch profile record (HTTP \(getRecordCode))"]
-            )
         }
-        
+
         // 6. Wait for feed pinning before clearing pending context
         let pinnedFeedsCount = try await pinFeedsTask
-        
+
         // 7. Clear pending context ONLY after every required step has succeeded
-        clearPendingContext()
+        if pendingContext?.flowID == context.flowID {
+            pendingContext = nil
+        }
         logger.info("Starter pack onboarding finalization completed: followed \(followedCount) members, pinned \(pinnedFeedsCount) feeds")
         return StarterPackFinalizationResult(
             followedCount: followedCount,

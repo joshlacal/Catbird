@@ -251,6 +251,13 @@ final class StartupPresentationCoordinator {
     }
   }
 
+  static func shouldPresentWelcomeOnboarding(
+    isNewAccount: Bool,
+    pendingContext: StarterPackPendingContext?
+  ) -> Bool {
+    isNewAccount || pendingContext?.entryIntent == .signup
+  }
+
   private func evaluateWelcomeOnboarding(for appState: AppState) async {
     let did = appState.userDID
     let onboarding = appState.onboardingManager
@@ -260,7 +267,10 @@ final class StartupPresentationCoordinator {
     if pendingReplay {
       onboarding.isManualWelcomeReplay = true
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did, isFirstLogin: true)
-    } else if isNewAccount || StarterPackOnboardingManager.shared.pendingContext != nil {
+    } else if Self.shouldPresentWelcomeOnboarding(
+      isNewAccount: isNewAccount,
+      pendingContext: StarterPackOnboardingManager.shared.pendingContext
+    ) {
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did)
     } else {
       onboarding.completeWelcomeOnboarding(for: did)
