@@ -420,6 +420,7 @@ struct FlowLayoutMetrics {
     }
 }
 
+#if DEBUG
 #Preview("PostStatsView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -428,3 +429,4 @@ struct FlowLayoutMetrics {
       .padding()
   }
 }
+#endif

@@ -661,6 +661,7 @@ extension EnvironmentValues {
   @Entry var feedHeaderView: AnyView? = nil
 }
 
+#if DEBUG
 #Preview("FeedScreen") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -671,3 +672,4 @@ extension EnvironmentValues {
   }
   .previewWithAuthenticatedState()
 }
+#endif

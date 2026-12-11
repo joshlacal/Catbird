@@ -212,9 +212,11 @@ extension View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     SearchLoadingSkeletonView()
   }
 }
+#endif
 

@@ -9,6 +9,7 @@ struct HelpSettingsView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -16,3 +17,4 @@ struct HelpSettingsView: View {
     }
   }
 }
+#endif

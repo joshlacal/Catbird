@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 import Petrel
 
@@ -188,3 +189,4 @@ private struct PreviewUnconfiguredView: View {
     .background(platformBackgroundColor)
   }
 }
+#endif
