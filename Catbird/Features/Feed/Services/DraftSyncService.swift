@@ -516,7 +516,7 @@ enum DraftWireEnvelope {
   }
 }
 
-enum DraftSyncFailure: LocalizedError, Equatable {
+enum DraftSyncFailure: UserFacingLocalizedError, Equatable {
   case accountChanged, incompleteListing, draftLimitReached, http(Int), malformedResponse
   var errorDescription: String? {
     switch self {
@@ -714,7 +714,13 @@ final class DraftSyncService {
       do {
         try await self.persistence.updateDraft(id: draftId, draft: draft, accountDID: accountDID)
         await self.syncDrafts(accountDID: accountDID)
-      } catch { self.lastIssue = error.localizedDescription }
+      } catch {
+        Self.logger.warning("Scheduled working draft push failed: \(String(describing: error), privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "sync your draft", comment: "Action phrase when pushing a working draft fails")
+        )
+      }
     }
   }
 
@@ -869,7 +875,12 @@ final class DraftSyncService {
       // Local content and durable operations remain available for the next run.
     } catch {
       Self.logger.warning("Draft sync failed: \(String(describing: error), privacy: .public)")
-      if accountProvider() == accountDID { lastIssue = error.localizedDescription }
+      if accountProvider() == accountDID {
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "sync your drafts", comment: "Action phrase when syncing drafts with Bluesky fails")
+        )
+      }
     }
   }
 
@@ -962,7 +973,7 @@ final class DraftSyncService {
       state.pendingCreate = nil
       state.pendingCreateExcludedIDs = nil
       state.createRejectedAtRemoteCount = knownRemoteIDs.count
-      state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
+      state.issue = UserFacingError.message(for: DraftSyncFailure.draftLimitReached)
       try persistence.saveSyncState(state, for: local)
       return nil
     } catch {

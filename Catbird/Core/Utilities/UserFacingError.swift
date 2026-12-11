@@ -14,6 +14,15 @@ extension ATProtoError: HTTPStatusCarrying {
   var httpStatusCode: Int { statusCode }
 }
 
+/// Domain error types whose `errorDescription` already produces curated, localized
+/// user-facing copy (for example via `String(localized:comment:)` or
+/// `UserFacingError.message(for:action:)`).
+///
+/// Conforming to this protocol opts the error type into safe use with
+/// `UserFacingError.message(for:)` and signals to `tools/design-lint` (`raw_error_copy`)
+/// that its localized description does not expose raw technical errors.
+protocol UserFacingLocalizedError: LocalizedError {}
+
 /// Short, friendly copy for failures shown in alerts, toasts and empty states.
 ///
 /// Never show `error.localizedDescription`, HTTP status codes, lexicon error names or Swift type
@@ -57,9 +66,17 @@ enum UserFacingError {
   /// A complete sentence for `action`, phrased to follow "Couldn't", e.g. `"load this post"`.
   /// Returns `nil` for cancellations, which should not be reported to the user.
   static func message(for error: Error, action: String) -> String? {
-    switch kind(of: error) {
-    case .cancelled:
+    let errorKind = kind(of: error)
+    if errorKind == .cancelled {
       return nil
+    }
+    if let userFacing = error as? any UserFacingLocalizedError,
+       let description = userFacing.errorDescription,
+       !description.isEmpty
+    {
+      return description
+    }
+    switch errorKind {
     case .offline:
       return String(
         localized: "Couldn’t \(action). Check your connection and try again.",
@@ -95,12 +112,32 @@ enum UserFacingError {
         localized: "Couldn’t \(action) because of a server problem. Try again later.",
         comment: "Server error sentence — variable is the attempted action."
       )
+    case .cancelled:
+      return nil
     case .other:
       return String(
         localized: "Couldn’t \(action). Try again.",
         comment: "Generic failure sentence — variable is the attempted action."
       )
     }
+  }
+
+  /// Returns curated user-facing copy for a domain error conforming to `UserFacingLocalizedError`.
+  /// Returns `nil` for cancellations, which should not be reported to the user.
+  static func message(for error: any UserFacingLocalizedError, action: String? = nil) -> String? {
+    if kind(of: error) == .cancelled {
+      return nil
+    }
+    if let description = error.errorDescription, !description.isEmpty {
+      return description
+    }
+    if let action {
+      return message(for: error as Error, action: action)
+    }
+    return String(
+      localized: "Something went wrong. Try again.",
+      comment: "Generic fallback failure sentence when a user-facing error has no description."
+    )
   }
 
   private static func kind(ofURLErrorCode code: Int) -> Kind {

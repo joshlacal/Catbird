@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -596,7 +597,16 @@ struct CircleManagementView: View {
                 // Keep the existing Space available for another authorization attempt.
               } catch {
                 if !startedRetry {
-                  vm.state = .activationFailed(message: error.localizedDescription)
+                  Logger(subsystem: "blue.catbird", category: "CircleManagement")
+                    .error("Failed to authorize Circle activation retry: \(error.localizedDescription, privacy: .public)")
+                  if let message = (error as? CircleError)?.userFacingMessage(
+                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+                  ) ?? UserFacingError.message(
+                    for: error,
+                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+                  ) {
+                    vm.state = .activationFailed(message: message)
+                  }
                 }
               }
             }
@@ -693,7 +703,16 @@ struct CircleManagementView: View {
         // Once started, the view model's state already reports the failure
         // (.failed / .upgradeIncomplete); consent failures are reported here.
         if !started {
-          vm.state = .failed(message: error.localizedDescription)
+          Logger(subsystem: "blue.catbird", category: "CircleManagement")
+            .error("Failed to authorize Circle encryption upgrade: \(error.localizedDescription, privacy: .public)")
+          if let message = (error as? CircleError)?.userFacingMessage(
+            action: String(localized: "upgrade this Circle", comment: "Action phrase when authorizing Circle encryption upgrade fails")
+          ) ?? UserFacingError.message(
+            for: error,
+            action: String(localized: "upgrade this Circle", comment: "Action phrase when authorizing Circle encryption upgrade fails")
+          ) {
+            vm.state = .failed(message: message)
+          }
         }
       }
     }

@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import OSLog
 import SwiftUI
 
 /// Coordinates safe account sign-out preflight checks across Settings and Profile:
@@ -114,13 +115,20 @@ final class SignOutPreflightCoordinator {
       do {
         try await coordinator.approveDevice(targetDeviceId: device.deviceId)
       } catch {
-        alert = AlertMessage(
-          title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
-          message: String(
-            localized: "Couldn’t approve \(device.displayName), so you’re still signed in. \(error.localizedDescription)",
-            comment: "Error when approving a waiting device before sign-out fails."
+        Logger(subsystem: "blue.catbird", category: "SignOutPreflight")
+          .error("Failed to approve waiting device before sign-out: \(error.localizedDescription, privacy: .public)")
+        if let reason = UserFacingError.message(
+          for: error,
+          action: String(localized: "approve \(device.displayName)", comment: "Action phrase when approving a waiting device before sign-out fails")
+        ) {
+          alert = AlertMessage(
+            title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
+            message: String(
+              localized: "\(reason) You’re still signed in.",
+              comment: "Error when approving a waiting device before sign-out fails — variable is the plain-language failure sentence."
+            )
           )
-        )
+        }
         return
       }
       confirmSignOut(using: appState, fallbackCompletion: fallbackCompletion)

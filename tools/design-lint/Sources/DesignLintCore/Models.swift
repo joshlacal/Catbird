@@ -13,6 +13,7 @@ public enum LintRuleID: String, CaseIterable, Codable, Sendable, Comparable {
     case smallTapTarget = "small_tap_target"
     case unreasonedLintDisable = "unreasoned_lint_disable"
     case obsoleteAvailability = "obsolete_availability"
+    case rawErrorCopy = "raw_error_copy"
 
     public static func < (lhs: LintRuleID, rhs: LintRuleID) -> Bool {
         lhs.rawValue < rhs.rawValue

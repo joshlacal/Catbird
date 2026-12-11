@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -146,7 +147,14 @@ struct CircleDetailView: View {
               self.errorMessage = nil
             }
           } else {
-            self.errorMessage = error.localizedDescription
+            Logger(subsystem: "blue.catbird", category: "CircleDetail")
+              .error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
+            self.errorMessage = typed?.userFacingMessage(
+              action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+            ) ?? UserFacingError.message(
+              for: error,
+              action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+            )
           }
         }
       }
@@ -392,7 +400,7 @@ struct CircleDetailView: View {
 
   @ViewBuilder
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
-    errorBanner(message: error.localizedDescription, model: model)
+    errorBanner(message: error.userFacingMessage(), model: model)
   }
 
   @ViewBuilder
@@ -461,7 +469,14 @@ struct CircleDetailView: View {
         encryptedGroupPrefill = prefill
       }
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "CircleDetail")
+        .error("Failed to prepare encrypted group from Circle: \(error.localizedDescription, privacy: .public)")
+      errorMessage = (error as? CircleError)?.userFacingMessage(
+        action: String(localized: "prepare an encrypted group", comment: "Action phrase when preparing an encrypted group from a Circle fails")
+      ) ?? UserFacingError.message(
+        for: error,
+        action: String(localized: "prepare an encrypted group", comment: "Action phrase when preparing an encrypted group from a Circle fails")
+      )
     }
   }
 }

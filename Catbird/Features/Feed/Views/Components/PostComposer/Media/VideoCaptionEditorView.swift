@@ -7,6 +7,7 @@
 
 import Foundation
 import Petrel
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -229,11 +230,21 @@ public struct VideoCaptionEditorView: View {
         self.characterCount = text.count
         self.errorMessage = nil
       } catch {
-        self.errorMessage = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "VideoCaptionEditor")
+          .error("Failed to import video caption file: \(error.localizedDescription, privacy: .public)")
+        self.errorMessage = UserFacingError.message(
+          for: error,
+          action: String(localized: "import this caption file", comment: "Action phrase when importing a video caption file fails")
+        )
       }
 
     case .failure(let error):
-      self.errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "VideoCaptionEditor")
+        .error("File importer failed for video captions: \(error.localizedDescription, privacy: .public)")
+      self.errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "import this caption file", comment: "Action phrase when selecting a video caption file fails")
+      )
     }
   }
 
@@ -248,7 +259,12 @@ public struct VideoCaptionEditorView: View {
       onSave(caption)
       dismiss()
     } catch {
-      self.errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "VideoCaptionEditor")
+        .error("Failed to validate video caption: \(error.localizedDescription, privacy: .public)")
+      self.errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "save these captions", comment: "Action phrase when saving video captions fails")
+      )
     }
   }
 }

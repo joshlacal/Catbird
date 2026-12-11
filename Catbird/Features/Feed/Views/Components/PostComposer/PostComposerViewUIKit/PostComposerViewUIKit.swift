@@ -203,7 +203,11 @@ struct PostComposerViewUIKit: View {
       do {
         try vm.startEditing(restoring: restoringDraftParam, claim: initialEditingClaim)
       } catch {
-        initializationError = error.localizedDescription
+        pcUIKitLogger.error("Failed to start composer editing session: \(error.localizedDescription, privacy: .public)")
+        initializationError = UserFacingError.message(
+          for: error,
+          action: String(localized: "open the composer", comment: "Action phrase when initializing the post composer fails")
+        )
         return
       }
       #if DEBUG

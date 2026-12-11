@@ -197,9 +197,15 @@ extension PostComposerViewUIKit {
             activeEditorFocusID = UUID()
             startAutoSave()
           } catch {
-            appState.toastManager.show(ToastItem(
-              message: error.localizedDescription, icon: "exclamationmark.triangle.fill"
-            ))
+            pcSheetsLogger.error("Failed to load selected draft: \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+              for: error,
+              action: String(localized: "open this draft", comment: "Action phrase when opening a saved draft in the composer fails")
+            ) {
+              appState.toastManager.show(ToastItem(
+                message: message, icon: "exclamationmark.triangle.fill"
+              ))
+            }
           }
           showingDrafts = false
         }

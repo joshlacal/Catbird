@@ -14,7 +14,7 @@ enum ComposerWritingResult: Equatable, Sendable {
     case thread([String], route: CopilotModelRoute)
 }
 
-enum AskCatbirdAmbientError: LocalizedError, Equatable, Sendable {
+enum AskCatbirdAmbientError: UserFacingLocalizedError, Equatable, Sendable {
     case privateContentExcluded
     case emptyDraft
     case exceededCharacterLimit(limit: Int)

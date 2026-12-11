@@ -172,8 +172,12 @@ struct SettingsUIFixture: View {
       print("SETTINGS_FIXTURE_CATEGORY \(UIApplication.shared.preferredContentSizeCategory.rawValue)")
       #endif
     } catch {
+      logger.error("[SettingsFixture] setup failed: \(error.localizedDescription, privacy: .public)")
       SettingsFixtureRefusalProtocol.uninstall()
-      failure = error.localizedDescription
+      failure = UserFacingError.message(
+        for: error,
+        action: String(localized: "prepare settings preview", comment: "Action phrase when settings fixture setup fails")
+      ) ?? String(localized: "Couldn’t prepare settings preview. Try again.", comment: "Fallback error when settings fixture setup fails")
     }
   }
 

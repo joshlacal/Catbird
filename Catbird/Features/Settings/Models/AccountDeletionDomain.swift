@@ -131,7 +131,7 @@ struct AccountDeletionFlow {
   }
 }
 
-enum PDSDirectDeletionError: Error, LocalizedError, Equatable, Sendable {
+enum PDSDirectDeletionError: Error, UserFacingLocalizedError, Equatable, Sendable {
   case invalidPDSEndpoint
   case missingPassword
   case missingConfirmationToken

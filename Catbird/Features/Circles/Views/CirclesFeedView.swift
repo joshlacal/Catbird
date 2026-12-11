@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import Petrel
 import PetrelCatbird
 import SwiftUI
@@ -136,7 +137,14 @@ struct CirclesFeedView: View {
               errorMessage = nil
             }
           } else {
-            errorMessage = error.localizedDescription
+            Logger(subsystem: "blue.catbird", category: "CirclesFeed")
+              .error("Failed to load Circles feed: \(error.localizedDescription, privacy: .public)")
+            errorMessage = typed?.userFacingMessage(
+              action: String(localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+            ) ?? UserFacingError.message(
+              for: error,
+              action: String(localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+            )
           }
         }
       }
@@ -489,7 +497,14 @@ struct CirclesFeedView: View {
       await resolveOwnerHandles(for: circles, expectedDID: currentDID)
     } catch {
       guard appState.userDID == currentDID else { return }
-      circlesErrorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "CirclesFeed")
+        .error("Failed to list Circles: \(error.localizedDescription, privacy: .public)")
+      circlesErrorMessage = (error as? CircleError)?.userFacingMessage(
+        action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+      ) ?? UserFacingError.message(
+        for: error,
+        action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+      )
     }
   }
 
@@ -655,7 +670,7 @@ struct CirclesFeedView: View {
 
   @ViewBuilder
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
-    errorBanner(message: error.localizedDescription, model: model)
+    errorBanner(message: error.userFacingMessage(), model: model)
   }
 
   @ViewBuilder

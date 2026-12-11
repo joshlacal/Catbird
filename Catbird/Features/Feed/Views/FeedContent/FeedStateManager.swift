@@ -567,7 +567,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("Initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -623,7 +626,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("System initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when system initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -772,7 +778,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             // Check if feed load encountered an error
             if let error = feedModel.error {
                 logger.error("Feed refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "refresh this feed", comment: "Action phrase when refreshing a feed fails")
+                )
                 loadingState = .error(error)
                 return
             }
@@ -908,7 +917,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 if self.reconnectRetryToken == token {
                     // Cancellation preserves the failed state and its manual retry action.
                     if self.loadingState == .loading || self.loadingState == .refreshing {
-                        self.errorMessage = originalError.localizedDescription
+                        self.errorMessage = UserFacingError.message(
+                            for: originalError,
+                            action: String(localized: "load this feed", comment: "Action phrase when restoring a failed feed load after cancelled reconnect retry")
+                        )
                         self.loadingState = .error(originalError)
                     }
                     self.reconnectRetryToken = nil
@@ -932,7 +944,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 self.cleanupViewModels()
             }
             if let error = self.feedModel.error {
-                self.errorMessage = error.localizedDescription
+                self.logger.error("Reconnect retry feed load failed: \(error.localizedDescription)")
+                self.errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "load this feed", comment: "Action phrase when retrying feed load after reconnect fails")
+                )
                 self.loadingState = .error(error)
                 return
             }
@@ -1439,7 +1455,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             // Check if feed load encountered an error
             if let error = feedModel.error {
                 logger.error("Smart refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "refresh this feed", comment: "Action phrase when smart feed refresh fails")
+                )
                 loadingState = .error(error)
                 return
             }
