@@ -51,9 +51,11 @@ struct ReplyHeaderView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ReplyHeaderView(displayName: "Josh", handle: "josh.uno", timeAgo: "2m")
   }
 }
+#endif
 

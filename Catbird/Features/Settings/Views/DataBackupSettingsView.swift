@@ -350,6 +350,7 @@ struct DataBackupSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -357,3 +358,4 @@ struct DataBackupSettingsView: View {
     }
   }
 }
+#endif

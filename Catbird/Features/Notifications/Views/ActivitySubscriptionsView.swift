@@ -318,9 +318,11 @@ private struct ActivitySubscriptionRow: View {
   }
 }
 
+#if DEBUG
 #Preview("ActivitySubscriptionsView") {
   NavigationStack {
     ActivitySubscriptionsView()
   }
   .previewWithAuthenticatedState()
 }
+#endif
