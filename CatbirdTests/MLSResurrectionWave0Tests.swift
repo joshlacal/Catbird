@@ -2299,10 +2299,14 @@ struct MLSResurrectionWave0Tests {
       self.entries = Set(entries)
     }
 
-    func contains(service: String, account: String) -> Bool {
+    func contains(service: String, account: String, dataProtection: Bool? = nil) -> Bool {
       lock.lock()
       defer { lock.unlock() }
-      return entries.contains { $0.service == service && $0.account == account }
+      return entries.contains {
+        $0.service == service
+          && $0.account == account
+          && (dataProtection == nil || $0.dataProtection == dataProtection)
+      }
     }
 
     func add(_ attributes: [String: Any]) -> OSStatus {
@@ -2407,7 +2411,9 @@ struct MLSResurrectionWave0Tests {
       .init(service: "MLS-did:plc:alice", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "MLS-did:plc:aliceextra", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "mls-state-did_plc_alice", account: "ratchet", accessGroup: nil, dataProtection: true),
+      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil, dataProtection: false),
+      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil, dataProtection: false),
       .init(service: "blue.catbird.circles.keys", account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
       .init(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
@@ -2438,7 +2444,8 @@ struct MLSResurrectionWave0Tests {
     #expect(!mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice"))
     #expect(!mockKeychain.contains(service: "MLS-did:plc:alice", account: "signing-key"))
     #expect(!mockKeychain.contains(service: "mls-state-did_plc_alice", account: "ratchet"))
-    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)"))
+    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: true))
+    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: false))
     #expect(mockKeychain.contains(
       service: "blue.catbird.circles.keys",
       account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"
@@ -2446,11 +2453,110 @@ struct MLSResurrectionWave0Tests {
 
     #expect(mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob"))
     #expect(mockKeychain.contains(service: "MLS-did:plc:aliceextra", account: "signing-key"))
-    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)"))
+    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: true))
+    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: false))
     #expect(mockKeychain.contains(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends"))
 
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(aliceHash).pid") == nil)
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(siblingHash).pid") == "owner-sibling")
+  }
+
+  @Test("clearErasedMLSDeviceID removes device-id from both Data Protection and legacy partitions")
+  func clearErasedMLSDeviceIDRemovesBothDataProtectionAndLegacyPartitions() throws {
+    final class DualPartitionDataKeychainBackend: KeychainBackend, @unchecked Sendable {
+      struct Key: Hashable {
+        let service: String
+        let account: String
+        let dataProtection: Bool
+      }
+
+      private let lock = NSLock()
+      private var storage: [Key: Data] = [:]
+
+      private func makeKey(_ dict: [String: Any]) -> Key? {
+        guard let service = dict[kSecAttrService as String] as? String,
+              let account = dict[kSecAttrAccount as String] as? String
+        else { return nil }
+        let dp = (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+        return Key(service: service, account: account, dataProtection: dp)
+      }
+
+      func seed(service: String, account: String, data: Data, dataProtection: Bool) {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] = data
+        }
+      }
+
+      func contains(service: String, account: String, dataProtection: Bool) -> Bool {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] != nil
+        }
+      }
+
+      func add(_ attributes: [String: Any]) -> OSStatus {
+        guard let key = makeKey(attributes),
+              let data = attributes[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          if storage[key] != nil { return errSecDuplicateItem }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) {
+        lock.withLock {
+          guard let key = makeKey(query), let data = storage[key] else {
+            return (errSecItemNotFound, nil)
+          }
+          return (errSecSuccess, data as NSData)
+        }
+      }
+
+      func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query),
+              let data = attributesToUpdate[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          guard storage[key] != nil else { return errSecItemNotFound }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func delete(_ query: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query) else { return errSecParam }
+        return lock.withLock {
+          storage.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
+        }
+      }
+    }
+
+    let suiteName = "blue.catbird.tests.clear-device-id.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let accountDid = "did:plc:aliceeraseddevice000000"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+    let deviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let service = "blue.catbird.mls.test.clear-device-id.\(UUID().uuidString)"
+    let account = KeychainPlatformKeyStore.deviceIdAccount(for: didHash)
+
+    let backend = DualPartitionDataKeychainBackend()
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: true)
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: false)
+
+    let keystore = KeychainPlatformKeyStore(service: service, accessGroup: nil, backend: backend)
+    AppState.clearErasedMLSDeviceID(
+      for: accountDid,
+      expected: deviceId,
+      in: defaults,
+      keystore: keystore,
+      keychainBackend: backend
+    )
+
+    #expect(!backend.contains(service: service, account: account, dataProtection: true))
+    #expect(!backend.contains(service: service, account: account, dataProtection: false))
   }
 }
 

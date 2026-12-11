@@ -2162,15 +2162,21 @@ final class AppState {
         if let stored = try? keystore.loadDeviceId(accountDidHash: hash),
            stored.caseInsensitiveCompare(expected) == .orderedSame
         {
-            var deleteQuery: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: keystore.service,
-                kSecAttrAccount as String: KeychainPlatformKeyStore.deviceIdAccount(for: hash),
-            ]
-            if let accessGroup = keystore.accessGroup, !accessGroup.isEmpty {
-                deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+            for dataProtection in [true, false] {
+                var deleteQuery: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: keystore.service,
+                    kSecAttrAccount as String: KeychainPlatformKeyStore.deviceIdAccount(for: hash),
+                ]
+                if let accessGroup = keystore.accessGroup, !accessGroup.isEmpty {
+                    deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+                }
+                if dataProtection {
+                    deleteQuery[kSecUseDataProtectionKeychain as String] = true
+                    deleteQuery[kSecAttrSynchronizable as String] = kCFBooleanFalse as Any
+                }
+                _ = keychainBackend.delete(deleteQuery)
             }
-            _ = keychainBackend.delete(deleteQuery)
         }
         for key in [mlsDeviceIDDefaultsKey(for: canonical), mlsDeviceIDDefaultsKey(for: accountDid), "mlsDeviceId_\(hash)"] {
             guard let raw = defaults.string(forKey: key) else { continue }
@@ -2854,21 +2860,35 @@ final class AppState {
             _ = backend.delete(deleteQuery)
         }
 
-        let mlsAccounts = listAccounts(service: mlsService, accessGroup: accessGroup, dataProtection: false)
+        for dataProtection in [true, false] {
+            let mlsAccounts = listAccounts(service: mlsService, accessGroup: accessGroup, dataProtection: dataProtection)
+            let (sigKeysToDelete, _) = filterAccountScopedKeychainAccounts(
+                mlsAccounts: mlsAccounts,
+                circleAccounts: [],
+                accountDid: accountDid,
+                didHash: didHash,
+                previousDeviceId: previousDeviceId
+            )
+            for sigAccount in sigKeysToDelete {
+                deleteAccountItem(
+                    service: mlsService,
+                    account: sigAccount,
+                    accessGroup: accessGroup,
+                    dataProtection: dataProtection
+                )
+            }
+        }
+
         let circleAccounts = preservingCircleKeys
             ? []
             : listAccounts(service: circlesService, accessGroup: nil, dataProtection: true)
-        let (sigKeysToDelete, circleKeysToDelete) = filterAccountScopedKeychainAccounts(
-            mlsAccounts: mlsAccounts,
+        let (_, circleKeysToDelete) = filterAccountScopedKeychainAccounts(
+            mlsAccounts: [],
             circleAccounts: circleAccounts,
             accountDid: accountDid,
             didHash: didHash,
             previousDeviceId: previousDeviceId
         )
-
-        for sigAccount in sigKeysToDelete {
-            deleteAccountItem(service: mlsService, account: sigAccount, accessGroup: accessGroup, dataProtection: false)
-        }
 
         for circleAccount in circleKeysToDelete {
             deleteAccountItem(service: circlesService, account: circleAccount, accessGroup: nil, dataProtection: true)
