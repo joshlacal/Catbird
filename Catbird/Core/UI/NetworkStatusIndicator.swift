@@ -80,7 +80,9 @@ extension View {
     }
 }
 
+#if DEBUG
 #Preview("NetworkStatusIndicator") {
   NetworkStatusIndicator()
     .previewWithAuthenticatedState()
 }
+#endif

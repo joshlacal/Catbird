@@ -175,6 +175,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   /// Mounts the composer or state bar; created with the view.
   private var composerHost: ChatComposerHost?
+  /// Hands the keyboard this chat's recent messages for reply suggestions.
+  private let smartReply = ChatSmartReplyCoordinator()
   /// Top edge of the mounted composer or state bar, for the new-messages pill.
   private var composerTopAnchor: NSLayoutYAxisAnchor?
   private var lastComposerLayoutWidth: CGFloat = 0
@@ -762,6 +764,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   @MainActor
   private func processObservationCycle() async {
+    refreshSmartReply()
     warmNewestEmbeds()
     if !hasPerformedInitialScroll, !dataSource.messages.isEmpty {
       await awaitNewestEmbedWarmup()
@@ -1146,6 +1149,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     loadViewIfNeeded()
     let host = composerHost ?? makeComposerHost()
     host.update(config: config, fontManager: appState?.fontManager ?? FontManager())
+    if smartReply.update(conversation: config?.smartReply, textView: composerView?.textView) {
+      // Read the transcript after this update, outside the SwiftUI pass that called it.
+      Task { @MainActor [weak self] in self?.refreshSmartReply() }
+    }
+  }
+
+  private func refreshSmartReply() {
+    smartReply.refresh(messages: dataSource.messages, textView: composerView?.textView)
   }
 
   /// The mounted composer, if any (state bar and pending requests have none).
@@ -1597,7 +1608,22 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     .environment(sceneContext)
     let host = UIHostingController(rootView: viewer)
     host.modalPresentationStyle = .fullScreen
-    host.modalTransitionStyle = .crossDissolve
+    host.overrideUserInterfaceStyle = .dark
+    if #available(iOS 18.0, *),
+       !UIAccessibility.isReduceMotionEnabled,
+       let zoomSource = request.zoomSource,
+       zoomSource.sourceView(forIndex: 0) != nil {
+      let thumbnailSize = request.thumbnail.size
+      let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
+        zoomedViewProvider: { [weak host] in host?.view },
+        mediaSizeProvider: { thumbnailSize.width > 0 && thumbnailSize.height > 0 ? thumbnailSize : nil }
+      )
+      host.preferredTransition = .zoom(options: options) { _ in
+        zoomSource.sourceView(forIndex: 0)
+      }
+    } else {
+      host.modalTransitionStyle = .crossDissolve
+    }
     imageViewerController = host
     present(host, animated: true)
   }

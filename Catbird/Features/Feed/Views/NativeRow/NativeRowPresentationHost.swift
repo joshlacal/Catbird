@@ -276,7 +276,7 @@ struct NativeRowPresentationHost: View {
               }
             }
           ),
-          namespace: imageViewerNamespace
+          namespace: nil
         )
       }
       .ignoresSafeArea()
