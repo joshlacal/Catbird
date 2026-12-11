@@ -510,7 +510,7 @@ private struct LogExportView: View {
     NavigationStack {
       ScrollView {
         Text(exportText)
-          .font(.system(.caption, design: .monospaced))
+          .appFont(AppTextRole.caption.monospaced())
           .textSelection(.enabled)
           .padding()
       }

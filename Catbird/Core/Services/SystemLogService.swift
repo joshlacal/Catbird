@@ -71,19 +71,57 @@ final class SystemLogService {
     logger.info("Cleared all log entries")
   }
   
-  /// Export logs as text
+  /// Export logs as redacted text
   func exportLogsAsText() -> String {
     let formatter = DateFormatter()
     formatter.dateStyle = .short
     formatter.timeStyle = .medium
     
-    return logEntries.map { entry in
+    let raw = logEntries.map { entry in
       let timestamp = formatter.string(from: entry.timestamp)
       let level = entry.level.displayName
       let category = entry.category
       let message = entry.message
       return "[\(timestamp)] [\(level)] [\(category)] \(message)"
     }.joined(separator: "\n")
+    return DiagnosticsRedactor.redact(raw)
+  }
+
+  /// Collects recent process log lines directly from `OSLogStore` off the main actor.
+  nonisolated static func fetchRecentLogLines(
+    timeInterval: TimeInterval = LogTimeRange.lastHour.timeInterval,
+    maxEntries: Int = 500
+  ) async throws -> [String] {
+    try await Task.detached(priority: .userInitiated) {
+      let logStore = try OSLogStore(scope: .currentProcessIdentifier)
+      let startDate = Date().addingTimeInterval(-timeInterval)
+      let predicate = NSPredicate(format: "date >= %@", startDate as NSDate)
+      let enumerator = try logStore.getEntries(
+        with: [],
+        at: logStore.position(timeIntervalSinceLatestBoot: 0),
+        matching: predicate
+      )
+
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime]
+      formatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+      var lines: [String] = []
+      lines.reserveCapacity(min(maxEntries, 500))
+
+      for entry in enumerator.reversed() {
+        if lines.count >= maxEntries { break }
+        guard let logEntry = entry as? OSLogEntryLog else { continue }
+        let timestamp = formatter.string(from: logEntry.date)
+        let level = LogLevel(from: logEntry.level).rawValue.uppercased()
+        let subsystem = logEntry.subsystem
+        let category = logEntry.category
+        let message = logEntry.composedMessage
+        lines.append("[\(timestamp)] [\(level)] [\(subsystem)/\(category)] \(message)")
+      }
+
+      return Array(lines.reversed())
+    }.value
   }
   
   // MARK: - Private Methods
@@ -199,7 +237,7 @@ struct LogEntry: Identifiable, Hashable {
 }
 
 /// Log level enumeration
-enum LogLevel: String, CaseIterable, Hashable {
+enum LogLevel: String, CaseIterable, Hashable, Sendable {
   case debug = "debug"
   case info = "info"
   case notice = "notice"
@@ -255,7 +293,7 @@ enum LogLevel: String, CaseIterable, Hashable {
 }
 
 /// Time range options for log filtering
-enum LogTimeRange: String, CaseIterable {
+enum LogTimeRange: String, CaseIterable, Sendable {
   case last5Minutes = "last5min"
   case last15Minutes = "last15min"
   case lastHour = "lasthour"

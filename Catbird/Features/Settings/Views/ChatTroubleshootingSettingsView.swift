@@ -9,6 +9,7 @@ struct ChatTroubleshootingSettingsView: View {
   @State private var isResetting = false
   @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
   @State private var showsResetRefused = false
+  @State private var isShowingSupportReport = false
 
   init(initialFocus: SettingsControlID? = nil) {
     self.initialFocus = initialFocus
@@ -16,6 +17,33 @@ struct ChatTroubleshootingSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
+      Section {
+        SettingsLink(
+          screen: .systemLogs,
+          summary: "View and export recent app logs",
+          systemImage: "doc.text.magnifyingglass",
+          family: .advanced
+        )
+        .settingsControl(.init(rawValue: "troubleshooting.systemLogs"))
+
+        Button {
+          isShowingSupportReport = true
+        } label: {
+          SettingsNavigationRow(
+            title: "Report a Problem",
+            summary: "Bundle redacted logs and device details for support",
+            systemImage: "exclamationmark.bubble",
+            family: .advanced
+          )
+        }
+        .accessibilityIdentifier("troubleshooting.reportProblem")
+        .settingsControl(.init(rawValue: "troubleshooting.reportProblem"))
+      } header: {
+        Text("App Diagnostics")
+      } footer: {
+        Text("Diagnostics are prepared on this device with account identifiers and tokens redacted.")
+      }
+
       if appState.isMLSRuntimeAllowed {
         Section {
           NavigationLink(destination: ChatCheckupView()) {
@@ -80,6 +108,9 @@ struct ChatTroubleshootingSettingsView: View {
       Button("OK", role: .cancel) {}
     } message: {
       Text("Nothing was erased. A recovery code on this device has not been saved yet. Save it in Encrypted Chat Backups, then try again.")
+    }
+    .sheet(isPresented: $isShowingSupportReport) {
+      SupportReportSheet(mlsRuntimeAllowed: appState.isMLSRuntimeAllowed)
     }
   }
 

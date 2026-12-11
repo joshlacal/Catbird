@@ -20,19 +20,19 @@ struct AdvancedSettingsHubView: View {
         )
         SettingsLink(
           screen: .troubleshooting,
-          summary: "Chat problem details and encrypted chat reset",
+          summary: "App diagnostics, chat checkup, and encrypted chat reset",
           systemImage: "stethoscope",
           family: .advanced
         )
-      }
-      #if DEBUG
-      Section("Developer") {
         SettingsLink(
           screen: .systemLogs,
           summary: "View and export diagnostic logs",
           systemImage: "doc.text.magnifyingglass",
           family: .advanced
         )
+      }
+      #if DEBUG
+      Section("Developer") {
         if CatbirdFeatures.repositoryTools {
           NavigationLink(destination: DataBackupSettingsView()) {
             SettingsNavigationRow(

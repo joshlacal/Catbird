@@ -28,6 +28,7 @@ struct MLSChatDiagnosticsView: View {
   @State private var isLoading = false
   @State private var showingCopiedToast = false
   @State private var showingClearConfirmation = false
+  @State private var isShowingSupportReport = false
   @State private var loadTask: Task<Void, Never>?
   @State private var toastDismissTask: Task<Void, Never>?
 
@@ -50,6 +51,14 @@ struct MLSChatDiagnosticsView: View {
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Menu {
+          Button {
+            isShowingSupportReport = true
+          } label: {
+            Label("Report a Problem", systemImage: "exclamationmark.bubble")
+          }
+
+          Divider()
+
           ShareLink(item: cachedExportText) {
             Label("Share Diagnostics", systemImage: "square.and.arrow.up")
           }
@@ -105,6 +114,13 @@ struct MLSChatDiagnosticsView: View {
     .onDisappear {
       loadTask?.cancel()
       toastDismissTask?.cancel()
+    }
+    .sheet(isPresented: $isShowingSupportReport) {
+      SupportReportSheet(
+        mlsRuntimeAllowed: appState.isMLSRuntimeAllowed,
+        initialCategory: .encryptedChat,
+        defaultIncludeMLSDiagnostics: true
+      )
     }
   }
 

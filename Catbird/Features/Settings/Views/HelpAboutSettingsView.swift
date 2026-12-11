@@ -8,6 +8,7 @@ struct HelpAboutSettingsView: View {
     @State private var supportStore: SupportTipStore
     @State private var confirmingWelcomeAgain = false
     @State private var isShowingWelcomeReplay = false
+    @State private var isShowingSupportReport = false
 
     @MainActor init(initialFocus: SettingsControlID? = nil, supportStore: SupportTipStore? = nil) {
         self.initialFocus = initialFocus
@@ -32,6 +33,9 @@ struct HelpAboutSettingsView: View {
                 .applyAppStateEnvironment(appState)
                 .environment(sceneContext)
         }
+        .sheet(isPresented: $isShowingSupportReport) {
+            SupportReportSheet(mlsRuntimeAllowed: appState.isMLSRuntimeAllowed)
+        }
         .confirmationDialog("Show Welcome Again", isPresented: $confirmingWelcomeAgain, titleVisibility: .visible) {
             Button("Show Welcome Now") { isShowingWelcomeReplay = true }
             Button("Show Welcome Next Time I Open Catbird") {
@@ -51,6 +55,18 @@ struct HelpAboutSettingsView: View {
 
     private var helpSection: some View {
         Section("Get Help") {
+            Button {
+                isShowingSupportReport = true
+            } label: {
+                SettingsNavigationRow(
+                    title: "Report a Problem",
+                    summary: "Export redacted logs and device details for support",
+                    systemImage: "exclamationmark.bubble",
+                    family: .support
+                )
+            }
+            .accessibilityIdentifier("support.reportProblem")
+            .settingsControl(.init(rawValue: "support.reportProblem"))
             if let contactURL {
                 externalLinkRow("Contact Catbird Support", summary: "Questions or problems with Catbird", systemImage: "envelope", destination: contactURL)
                     .settingsControl(.init(rawValue: "support.contactSupport"))

@@ -1505,9 +1505,7 @@
     },
     "Catbird/Features/Settings/Views/SystemLogView.swift" : {
       "raw_color" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 10,
-      "swiftlint.no_raw_system_text_style_font" : 1
+      "raw_spacing" : 10
     },
     "Catbird/Features/StarterPack/Views/StarterPackFeedsStep.swift" : {
       "off_grid_spacing" : 1,

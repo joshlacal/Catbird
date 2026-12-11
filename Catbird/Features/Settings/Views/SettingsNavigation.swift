@@ -56,11 +56,7 @@ struct SettingsDestinationView: View {
         case .providers: AdvancedSettingsView(initialFocus: target.control)
         case .troubleshooting: ChatTroubleshootingSettingsView(initialFocus: target.control)
         case .systemLogs:
-            #if DEBUG
             SystemLogView()
-            #else
-            AdvancedSettingsHubView(initialFocus: nil)
-            #endif
         case .cache: SettingsCacheView(initialFocus: target.control)
         }
     }
