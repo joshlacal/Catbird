@@ -1227,12 +1227,9 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift" : {
-      "raw_color" : 11,
-      "raw_corner_radius" : 1,
-      "raw_font" : 5,
-      "raw_spacing" : 26,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_text_style_font" : 1
+      "raw_color" : 5,
+      "raw_font" : 4,
+      "raw_spacing" : 16
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryBrowserView.swift" : {
       "raw_color" : 1,
@@ -1250,25 +1247,19 @@
       "raw_spacing" : 14
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryMediaGalleryView.swift" : {
-      "raw_color" : 13,
-      "raw_corner_radius" : 1,
-      "raw_font" : 6,
-      "raw_spacing" : 34,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_text_style_font" : 1
+      "raw_color" : 7,
+      "raw_font" : 5,
+      "raw_spacing" : 24
     },
     "Catbird/Features/RepositoryBrowser/Views/TimelineView.swift" : {
-      "raw_color" : 10,
-      "raw_corner_radius" : 1,
-      "raw_font" : 6,
-      "raw_spacing" : 24,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_text_style_font" : 3
+      "raw_color" : 5,
+      "raw_font" : 3,
+      "raw_spacing" : 13
     },
     "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift" : {
-      "raw_color" : 4,
+      "raw_color" : 2,
       "raw_font" : 1,
-      "raw_spacing" : 27
+      "raw_spacing" : 24
     },
     "Catbird/Features/Search/Views/Components/DetectedQueryLanguagesAdmonition.swift" : {
       "legacy_design_tokens" : 5,
