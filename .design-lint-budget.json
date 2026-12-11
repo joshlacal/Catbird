@@ -484,15 +484,6 @@
       "swiftlint.no_raw_corner_radius" : 2,
       "swiftlint.no_raw_text_style_font" : 3
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/CharacterLimitIndicator.swift" : {
-      "legacy_material" : 1,
-      "raw_animation" : 3,
-      "raw_color" : 3,
-      "raw_font" : 4,
-      "raw_spacing" : 5,
-      "swiftlint.no_legacy_material" : 1,
-      "swiftlint.no_raw_system_font_size" : 4
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerChipsStrip.swift" : {
       "legacy_material" : 1,
       "off_grid_spacing" : 4,
@@ -618,33 +609,21 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Metadata.swift" : {
-      "off_grid_spacing" : 6,
-      "raw_color" : 7,
-      "raw_corner_radius" : 5,
-      "raw_font" : 8,
-      "raw_spacing" : 18,
-      "swiftlint.no_cornerradius_modifier" : 2,
-      "swiftlint.no_raw_corner_radius" : 3,
-      "swiftlint.no_raw_system_font_size" : 8
+      "off_grid_spacing" : 2,
+      "raw_color" : 5,
+      "raw_corner_radius" : 3,
+      "raw_spacing" : 7,
+      "swiftlint.no_raw_corner_radius" : 3
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift" : {
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Thread.swift" : {
-      "off_grid_spacing" : 7,
+      "off_grid_spacing" : 1,
       "raw_animation" : 2,
-      "raw_color" : 5,
-      "raw_corner_radius" : 7,
-      "raw_font" : 12,
-      "raw_spacing" : 31,
-      "swiftlint.no_cornerradius_modifier" : 6,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_font_size" : 12
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Toolbar.swift" : {
-      "raw_color" : 1,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 5,
+      "raw_corner_radius" : 3,
+      "raw_spacing" : 6,
+      "swiftlint.no_cornerradius_modifier" : 2,
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift" : {
@@ -682,12 +661,6 @@
       "raw_spacing" : 1,
       "swiftlint.no_cornerradius_modifier" : 2,
       "swiftlint.no_raw_corner_radius" : 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/TabViewBottomAccessoryWrapper.swift" : {
-      "raw_font" : 12,
-      "raw_spacing" : 8,
-      "swiftlint.no_raw_system_font_size" : 11,
-      "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkAnimationEnhancer.swift" : {
       "legacy_material" : 2,

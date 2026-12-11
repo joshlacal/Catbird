@@ -86,34 +86,114 @@ struct ComposerAccessoryBar: View {
   let actions: ComposerBarActions
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private var showsQuickMediaButtons: Bool {
+    !dynamicTypeSize.isAccessibilitySize
+  }
+
+  private var isPhotosDisabled: Bool {
+    arePhotosDisabled || photosDisabledReason != nil
+  }
 
   var body: some View {
     ComposerGlassBarContainer {
       HStack(spacing: Space.sm) {
-        attachmentsMenu
+        leadingControls
 
-        Spacer()
+        Spacer(minLength: Space.xs)
 
         trailingControls
           .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+          .layoutPriority(1)
+          .fixedSize(horizontal: true, vertical: false)
       }
     }
   }
 
   @ViewBuilder
-  private var attachmentsMenu: some View {
+  private var leadingControls: some View {
     #if os(iOS)
     if ExperimentalSettings.shared.composerKeyboardMenuEnabled {
-      ComposerKeyboardMenuButton(sections: keyboardMenuSections)
+      if showsQuickMediaButtons {
+        HStack(spacing: Space.sm) {
+          HStack(spacing: 0) {
+            quickMediaButtons
+          }
+          .padding(.horizontal, Space.xs)
+          .padding(.vertical, Space.hairline)
+          .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+
+          ComposerKeyboardMenuButton(sections: keyboardMenuSections)
+        }
+      } else {
+        ComposerKeyboardMenuButton(sections: keyboardMenuSections)
+      }
     } else {
-      systemAttachmentsMenu
+      systemLeadingControls
     }
     #else
-    systemAttachmentsMenu
+    systemLeadingControls
     #endif
   }
 
-  private var systemAttachmentsMenu: some View {
+  @ViewBuilder
+  private var systemLeadingControls: some View {
+    if showsQuickMediaButtons {
+      HStack(spacing: 0) {
+        quickMediaButtons
+        systemAttachmentsMenu(inCapsule: true)
+      }
+      .padding(.horizontal, Space.xs)
+      .padding(.vertical, Space.hairline)
+      .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+    } else {
+      systemAttachmentsMenu(inCapsule: false)
+    }
+  }
+
+  @ViewBuilder
+  private var quickMediaButtons: some View {
+    CatbirdIconButton(
+      systemImage: "photo",
+      label: Text("Photos", comment: "Composer quick action button to attach photos"),
+      size: .md,
+      style: .quiet,
+      action: actions.onPhotos
+    )
+    .disabled(isPhotosDisabled)
+    .accessibilityHint(photosDisabledReason.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+    .accessibilityIdentifier("composer-quick-photos")
+    .help(Text(verbatim: photosDisabledReason ?? String(localized: "Photos", comment: "Tooltip for composer Photos button")))
+
+    CatbirdIconButton(
+      systemImage: "video",
+      label: Text("Video", comment: "Composer quick action button to attach a video"),
+      size: .md,
+      style: .quiet,
+      action: actions.onVideo
+    )
+    .disabled(isVideoDisabled)
+    .accessibilityHint(videoDisabledReason.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+    .accessibilityIdentifier("composer-quick-video")
+    .help(Text(verbatim: videoDisabledReason ?? String(localized: "Video", comment: "Tooltip for composer Video button")))
+
+    if allowTenor {
+      CatbirdIconButton(
+        systemImage: "play.rectangle",
+        label: Text("GIF", comment: "Composer quick action button to attach a GIF"),
+        size: .md,
+        style: .quiet,
+        action: actions.onGif
+      )
+      .disabled(isGifDisabled)
+      .accessibilityHint(gifDisabledReason.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+      .accessibilityIdentifier("composer-quick-gif")
+      .help(Text(verbatim: gifDisabledReason ?? String(localized: "GIF", comment: "Tooltip for composer GIF button")))
+    }
+  }
+
+  private func systemAttachmentsMenu(inCapsule: Bool) -> some View {
     Menu {
       attachmentMenuItems
       Divider()
@@ -125,12 +205,16 @@ struct ComposerAccessoryBar: View {
         }
       }
     } label: {
-      CatbirdIconCircleLabel(systemImage: "paperclip", kind: .glass, size: .lg)
+      CatbirdIconCircleLabel(
+        systemImage: "ellipsis",
+        kind: inCapsule ? .quiet : .glass,
+        size: inCapsule ? .md : .lg
+      )
     }
     .accessibilityLabel(
       Text(
-        "Attachments and Post Settings",
-        comment: "Accessibility label to open composer attachments and post settings menu"
+        "More Attachments and Post Settings",
+        comment: "Accessibility label to open composer overflow attachments and post settings menu"
       )
     )
     .accessibilityIdentifier("composer-attachments-menu")
@@ -214,11 +298,13 @@ struct ComposerAccessoryBar: View {
 
   @ViewBuilder
   private var attachmentMenuItems: some View {
-    Button(action: actions.onPhotos) {
-      Label("Photos", systemImage: "photo")
-      if let reason = photosDisabledReason { Text(reason) }
+    if !showsQuickMediaButtons {
+      Button(action: actions.onPhotos) {
+        Label("Photos", systemImage: "photo")
+        if let reason = photosDisabledReason { Text(reason) }
+      }
+      .disabled(isPhotosDisabled)
     }
-    .disabled(arePhotosDisabled || photosDisabledReason != nil)
 
     if let onTakePhoto = actions.onTakePhoto {
       Button(action: onTakePhoto) {
@@ -236,18 +322,20 @@ struct ComposerAccessoryBar: View {
       .disabled(isRecordVideoDisabled)
     }
 
-    Button(action: actions.onVideo) {
-      Label("Video", systemImage: "video")
-      if let reason = videoDisabledReason { Text(reason) }
-    }
-    .disabled(isVideoDisabled)
-
-    if allowTenor {
-      Button(action: actions.onGif) {
-        Label("GIF", systemImage: "play.rectangle")
-        if let reason = gifDisabledReason { Text(reason) }
+    if !showsQuickMediaButtons {
+      Button(action: actions.onVideo) {
+        Label("Video", systemImage: "video")
+        if let reason = videoDisabledReason { Text(reason) }
       }
-      .disabled(isGifDisabled)
+      .disabled(isVideoDisabled)
+
+      if allowTenor {
+        Button(action: actions.onGif) {
+          Label("GIF", systemImage: "play.rectangle")
+          if let reason = gifDisabledReason { Text(reason) }
+        }
+        .disabled(isGifDisabled)
+      }
     }
 
     Button(action: actions.onAudio) {
@@ -391,30 +479,32 @@ struct ComposerAccessoryBar: View {
         action: actions.onAudio
       ),
     ]
-    if allowTenor {
+    if !showsQuickMediaButtons {
+      if allowTenor {
+        attachments.append(
+          KeyboardMenuEntry(
+            id: "gif",
+            title: "GIF",
+            systemImage: "play.rectangle",
+            tint: .lavender,
+            detail: gifDisabledReason,
+            isDisabled: isGifDisabled,
+            action: actions.onGif
+          )
+        )
+      }
       attachments.append(
         KeyboardMenuEntry(
-          id: "gif",
-          title: "GIF",
-          systemImage: "play.rectangle",
-          tint: .lavender,
-          detail: gifDisabledReason,
-          isDisabled: isGifDisabled,
-          action: actions.onGif
+          id: "video",
+          title: "Video",
+          systemImage: "video",
+          tint: .twilight,
+          detail: videoDisabledReason,
+          isDisabled: isVideoDisabled,
+          action: actions.onVideo
         )
       )
     }
-    attachments.append(
-      KeyboardMenuEntry(
-        id: "video",
-        title: "Video",
-        systemImage: "video",
-        tint: .twilight,
-        detail: videoDisabledReason,
-        isDisabled: isVideoDisabled,
-        action: actions.onVideo
-      )
-    )
     if let onCamera = actions.onCamera {
       let mode = cameraRowMode
       attachments.append(
@@ -429,17 +519,19 @@ struct ComposerAccessoryBar: View {
         )
       )
     }
-    attachments.append(
-      KeyboardMenuEntry(
-        id: "photos",
-        title: "Photos",
-        systemImage: "photo",
-        tint: .catbird,
-        detail: photosDisabledReason,
-        isDisabled: arePhotosDisabled || photosDisabledReason != nil,
-        action: actions.onPhotos
+    if !showsQuickMediaButtons {
+      attachments.append(
+        KeyboardMenuEntry(
+          id: "photos",
+          title: "Photos",
+          systemImage: "photo",
+          tint: .catbird,
+          detail: photosDisabledReason,
+          isDisabled: isPhotosDisabled,
+          action: actions.onPhotos
+        )
       )
-    )
+    }
     sections.append(KeyboardMenuSection(id: "attachments", iconStyle: .filled, entries: attachments))
 
     return sections
