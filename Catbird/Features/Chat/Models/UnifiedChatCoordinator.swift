@@ -7,8 +7,41 @@ import Petrel
 /// order (ChatManager keeps that order and moves a conversation to the top after a
 /// send); MLS conversations are interleaved by their latest activity. Does not own
 /// either data source — ChatTabView feeds it from `appState.chatManager` and MLS polling.
+@MainActor
 @Observable
 final class UnifiedChatCoordinator {
+  /// Derived status for the unified inbox across Bluesky DMs and (when enabled) MLS chats.
+  enum InboxLoadStatus: Equatable, Sendable {
+    /// No conversations are visible yet and at least one enabled source is still loading
+    /// or has not completed its initial load attempt.
+    case loading
+    /// No conversations exist and every enabled source has loaded without error.
+    case empty
+    /// No conversations exist and at least one enabled source failed to load.
+    case failed(message: String)
+    /// Conversations are visible, but MLS is enabled and failed to load or initialize.
+    case partialMLSFailure(message: String)
+    /// Conversations are visible and no enabled source has a load failure.
+    case ready
+  }
+
+  /// Snapshot of Bluesky DM load state used to sync `ChatManager` flags with minimal view churn.
+  struct BlueskyLoadSnapshot: Equatable, Sendable {
+    let isLoading: Bool
+    let hasAttemptedLoad: Bool
+    let lastLoadFailed: Bool
+  }
+
+  static let defaultBlueskyLoadErrorMessage = String(
+    localized: "Check your connection and try again.",
+    comment: "Error message when loading messages fails due to connectivity or server error"
+  )
+
+  static let defaultMLSLoadErrorMessage = String(
+    localized: "Couldn’t load encrypted chats. Try again.",
+    comment: "Fallback error message when encrypted chats fail to load"
+  )
+
   private(set) var conversations: [UnifiedConversation] = []
 
   /// Set by ChatTabView from `appState.chatManager.acceptedConversations`
@@ -18,6 +51,11 @@ final class UnifiedChatCoordinator {
       recompute()
     }
   }
+
+  /// Bluesky DM load flags mirrored from `ChatManager`.
+  var blueskyIsLoading: Bool = false
+  var blueskyHasAttemptedLoad: Bool = false
+  var blueskyLastLoadFailed: Bool = false
 
   /// Set by ChatTabView after MLS polling builds a complete state struct
   var mlsState: MLSConversationListState = .init() {
@@ -35,8 +73,64 @@ final class UnifiedChatCoordinator {
     }
   }
 
+  /// Unified loading/error/empty state for inbox overlays and inline banners.
+  var inboxLoadStatus: InboxLoadStatus {
+    if !conversations.isEmpty {
+      if mlsEnabled, mlsState.lastLoadFailed {
+        return .partialMLSFailure(
+          message: mlsState.loadErrorMessage ?? Self.defaultMLSLoadErrorMessage
+        )
+      }
+      return .ready
+    }
+
+    let blueskyPending = blueskyIsLoading || !blueskyHasAttemptedLoad
+    let mlsPending = mlsEnabled && (mlsState.isLoading || !mlsState.hasAttemptedLoad)
+    if blueskyPending || mlsPending {
+      return .loading
+    }
+
+    let blueskyFailed = blueskyHasAttemptedLoad && blueskyLastLoadFailed
+    let mlsFailed = mlsEnabled && mlsState.hasAttemptedLoad && mlsState.lastLoadFailed
+    if blueskyFailed || mlsFailed {
+      if mlsFailed && !blueskyFailed {
+        return .failed(message: mlsState.loadErrorMessage ?? Self.defaultMLSLoadErrorMessage)
+      }
+      return .failed(message: Self.defaultBlueskyLoadErrorMessage)
+    }
+
+    return .empty
+  }
+
+  func updateBlueskyLoadState(
+    isLoading: Bool,
+    hasAttemptedLoad: Bool,
+    lastLoadFailed: Bool
+  ) {
+    if blueskyIsLoading != isLoading {
+      blueskyIsLoading = isLoading
+    }
+    if blueskyHasAttemptedLoad != hasAttemptedLoad {
+      blueskyHasAttemptedLoad = hasAttemptedLoad
+    }
+    if blueskyLastLoadFailed != lastLoadFailed {
+      blueskyLastLoadFailed = lastLoadFailed
+    }
+  }
+
+  func updateBlueskyLoadState(_ snapshot: BlueskyLoadSnapshot) {
+    updateBlueskyLoadState(
+      isLoading: snapshot.isLoading,
+      hasAttemptedLoad: snapshot.hasAttemptedLoad,
+      lastLoadFailed: snapshot.lastLoadFailed
+    )
+  }
+
   func reset() {
     blueskyConversations = []
+    blueskyIsLoading = false
+    blueskyHasAttemptedLoad = false
+    blueskyLastLoadFailed = false
     mlsState = .init()
     mlsEnabled = false
     conversations = []

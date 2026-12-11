@@ -32,6 +32,9 @@ struct MLSConversationListState: Equatable {
   var memberChanges: [String: MemberChangeInfo] = [:]
   var pendingChatRequestCount: Int = 0
   var isLoading: Bool = false
+  var hasAttemptedLoad: Bool = false
+  var lastLoadFailed: Bool = false
+  var loadErrorMessage: String?
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     guard lhs.conversations.count == rhs.conversations.count,
@@ -41,7 +44,10 @@ struct MLSConversationListState: Equatable {
           lhs.participants == rhs.participants,
           lhs.memberChanges == rhs.memberChanges,
           lhs.pendingChatRequestCount == rhs.pendingChatRequestCount,
-          lhs.isLoading == rhs.isLoading
+          lhs.isLoading == rhs.isLoading,
+          lhs.hasAttemptedLoad == rhs.hasAttemptedLoad,
+          lhs.lastLoadFailed == rhs.lastLoadFailed,
+          lhs.loadErrorMessage == rhs.loadErrorMessage
     else {
       return false
     }

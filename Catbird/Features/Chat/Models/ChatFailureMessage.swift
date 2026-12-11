@@ -12,7 +12,9 @@ enum ChatFailureContext: Sendable {
   case removeMember
   case addMembers
   case updateHistoryBackup
+  case loadEncryptedChats
   case loadMessages
+  case markAsRead
   case sendMessage
   case turnOnEncryptedChat
   case turnOffEncryptedChat
@@ -114,10 +116,20 @@ enum ChatFailureMessage {
         localized: "Couldn’t change group history backup. Try again.",
         comment: "Generic error when turning encrypted group history backup on or off fails"
       )
+    case .loadEncryptedChats:
+      return String(
+        localized: "Couldn’t load encrypted chats. Try again.",
+        comment: "Generic error when loading the encrypted chat list fails"
+      )
     case .loadMessages:
       return String(
         localized: "Couldn’t load messages. Try again.",
         comment: "Generic error when loading a chat's messages fails"
+      )
+    case .markAsRead:
+      return String(
+        localized: "Couldn’t mark this chat as read. Try again.",
+        comment: "Generic error when marking an encrypted chat as read fails"
       )
     case .sendMessage:
       return String(

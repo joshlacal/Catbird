@@ -14,11 +14,14 @@ struct MacOSChatSidebar: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
   @Bindable var coordinator: UnifiedChatCoordinator
+  let mlsController: MLSUnifiedListController
   @Binding var selectedConvoId: String?
   @Binding var searchText: String
 
   var onNewConversation: () -> Void = {}
   var onRefresh: () -> Void = {}
+  var onRetryMLS: () -> Void = {}
+  var onPresentError: (String) -> Void = { _ in }
   @State private var deviceApproval = DeviceApprovalModel()
   @State private var preselectedRecipient: NewConversationRecipient?
   @State private var pendingLeaveConfirmation: LeaveConfirmation?
@@ -27,11 +30,13 @@ struct MacOSChatSidebar: View {
   private enum LeaveConfirmation: Identifiable {
     case bluesky(ChatBskyConvoDefs.ConvoView, isOwnedGroup: Bool)
     case mls(MLSConversationModel)
+    case mlsDeleteForMe(MLSConversationModel, targetDID: String)
 
     var id: String {
       switch self {
       case .bluesky(let convo, _): return "bsky:\(convo.id)"
       case .mls(let convo): return "mls:\(convo.conversationID)"
+      case .mlsDeleteForMe(let convo, _): return "mls-delete:\(convo.conversationID)"
       }
     }
 
@@ -43,6 +48,8 @@ struct MacOSChatSidebar: View {
           : String(localized: "Leave Conversation?", comment: "Confirmation alert title for leaving a Bluesky DM on macOS")
       case .mls:
         return String(localized: "Leave Encrypted Chat?", comment: "Confirmation alert title for leaving an encrypted chat on macOS")
+      case .mlsDeleteForMe:
+        return String(localized: "Delete Conversation for Me?", comment: "Confirmation alert title for local deletion of an encrypted conversation on macOS")
       }
     }
 
@@ -54,6 +61,8 @@ struct MacOSChatSidebar: View {
           : String(localized: "Leave", comment: "Destructive action leaving a Bluesky conversation on macOS")
       case .mls:
         return String(localized: "Leave", comment: "Destructive action leaving an encrypted conversation on macOS")
+      case .mlsDeleteForMe:
+        return String(localized: "Delete for Me", comment: "Destructive action deleting an encrypted conversation locally on macOS")
       }
     }
 
@@ -65,11 +74,11 @@ struct MacOSChatSidebar: View {
           : String(localized: "The conversation will be removed from your list. Your messages will be deleted for you, but not for the other participants.", comment: "Confirmation message for leaving a Bluesky DM on macOS")
       case .mls:
         return String(localized: "You will stop receiving new encrypted messages in this conversation on this account.", comment: "Confirmation message for leaving an encrypted conversation on macOS")
+      case .mlsDeleteForMe:
+        return String(localized: "This will remove the conversation and its message history from this device only. You will not leave the conversation, and other participants will not be affected. This cannot be undone.", comment: "Confirmation message explaining local-only deletion of an encrypted conversation on macOS")
       }
     }
   }
-
-  private let logger = Logger(subsystem: "blue.catbird", category: "MacOSChatSidebar")
 
   private var filteredUnifiedConversations: [UnifiedConversation] {
     coordinator.conversations.filter {
@@ -119,6 +128,25 @@ struct MacOSChatSidebar: View {
                 .listRowBackground(Color.clear)
             }
           }
+          if case .partialMLSFailure(let message) = coordinator.inboxLoadStatus {
+            Section {
+              CatbirdNotice(
+                tone: .error,
+                title: Text(
+                  "Encrypted Chats Unavailable",
+                  comment: "Inline banner title when encrypted chats fail to load while Bluesky DMs are visible on macOS"
+                ),
+                message: Text(message),
+                actionTitle: Text(
+                  "Retry",
+                  comment: "Button title to retry loading encrypted chats on macOS"
+                ),
+                action: onRetryMLS
+              )
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+            }
+          }
           conversationListContent
         }
       }
@@ -130,16 +158,34 @@ struct MacOSChatSidebar: View {
         appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
       }
       .overlay {
-        if coordinator.conversations.isEmpty && !appState.chatManager.loadingConversations && searchText.isEmpty {
-          ContentUnavailableView {
-            Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
-          } description: {
-            Text("Start a conversation to see it here.")
-          } actions: {
-            Button("New Conversation") {
-              onNewConversation()
+        if searchText.isEmpty {
+          switch coordinator.inboxLoadStatus {
+          case .loading:
+            ProgressView()
+          case .failed(let message):
+            ContentUnavailableView {
+              Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
+            } description: {
+              Text(message)
+            } actions: {
+              Button("Retry") {
+                onRefresh()
+              }
+              .buttonStyle(.catbird(.primary, size: .sm))
             }
-            .buttonStyle(.catbird(.primary, size: .sm))
+          case .empty:
+            ContentUnavailableView {
+              Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
+            } description: {
+              Text("Start a conversation to see it here.")
+            } actions: {
+              Button("New Conversation") {
+                onNewConversation()
+              }
+              .buttonStyle(.catbird(.primary, size: .sm))
+            }
+          case .partialMLSFailure, .ready:
+            EmptyView()
           }
         }
       }
@@ -385,7 +431,19 @@ struct MacOSChatSidebar: View {
           toggleMLSMute(convo)
         }
       }
+
       Divider()
+
+      Button("Chat Info") {
+        openMLSConversationInfo(convo.conversationID)
+      }
+
+      Divider()
+
+      Button("Delete for Me…", role: .destructive) {
+        pendingLeaveConfirmation = .mlsDeleteForMe(convo, targetDID: appState.userDID)
+      }
+
       Button("Leave Conversation…", role: .destructive) {
         pendingLeaveConfirmation = .mls(convo)
       }
@@ -457,6 +515,8 @@ struct MacOSChatSidebar: View {
       }
     case .mls(let convo):
       leaveMLSConversation(convo)
+    case .mlsDeleteForMe(let convo, let targetDID):
+      deleteMLSConversationForMe(convo, targetDID: targetDID)
     }
   }
 
@@ -481,75 +541,55 @@ struct MacOSChatSidebar: View {
     UserDefaults.standard.set(true, forKey: key)
   }
 
+  private func openMLSConversationInfo(_ convoID: String) {
+    selectedConvoId = convoID
+    MLSUnifiedListController.requestOpenConversationInfo(convoID)
+  }
+
+  private func deleteMLSConversationForMe(_ conversation: MLSConversationModel, targetDID: String) {
+    let deleted = mlsController.deleteForMe(
+      conversation,
+      targetDID: targetDID,
+      appState: appState,
+      coordinator: coordinator
+    )
+    if deleted, selectedConvoId == conversation.conversationID {
+      selectedConvoId = nil
+    }
+  }
+
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
-    let expectedUserDID = appState.userDID
     Task {
-      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
-      do {
-        var targetSeq: Int64 = 0
-        if let row = try await mlsCoordinator.listConversations(limit: 200)
-          .first(where: { $0.conversationId == convoID }) {
-          targetSeq = row.lastSeq
-        }
-        if targetSeq <= 0,
-           let latest = try? await mlsCoordinator.listMessages(
-             conversationId: convoID,
-             beforeSeq: nil,
-             limit: 1
-           ).first {
-          targetSeq = latest.seq
-        }
-        guard targetSeq > 0 else { return }
-        try await mlsCoordinator.markConversationRead(conversationId: convoID, readThroughSeq: targetSeq)
-        try await mlsCoordinator.acknowledgeEntriesUpTo(conversationId: convoID, upToSeq: targetSeq)
-        _ = try? await mlsCoordinator.advanceReadState(conversationId: convoID, candidateSeq: UInt64(targetSeq))
-        await MainActor.run {
-          guard appState.userDID == expectedUserDID else { return }
-          appState.updateMLSUnreadCount()
-        }
-        appState.stateInvalidationBus.notify(.mlsConversationListChanged)
-      } catch {
-        logger.error("Failed to mark MLS conversation read on macOS: \(error.localizedDescription)")
+      if let errorMessage = await mlsController.markAsRead(
+        conversation,
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        onPresentError(errorMessage)
       }
     }
   }
 
   private func leaveMLSConversation(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
     Task {
-      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
-      do {
-        _ = try await mlsCoordinator.leaveConversation(conversationId: convoID)
-        await MLSImageCache.shared.purge(for: mlsCoordinator.accountDid)
-        await MainActor.run {
-          var updatedState = coordinator.mlsState
-          updatedState.conversations.removeAll { $0.conversationID == convoID }
-          updatedState.participants.removeValue(forKey: convoID)
-          updatedState.unreadCounts.removeValue(forKey: convoID)
-          updatedState.lastMessages.removeValue(forKey: convoID)
-          updatedState.memberChanges.removeValue(forKey: convoID)
-          coordinator.mlsState = updatedState
-          if selectedConvoId == convoID { selectedConvoId = nil }
-          NotificationCenter.default.post(name: Notification.Name("MLSConversationLeft"), object: convoID)
+      let result = await mlsController.leave(
+        conversation,
+        appState: appState,
+        coordinator: coordinator,
+        postLeftNotification: true
+      )
+      if result.succeeded {
+        if selectedConvoId == conversation.conversationID {
+          selectedConvoId = nil
         }
-        appState.updateMLSUnreadCount()
-      } catch {
-        // Keep conversation visible locally if server/SDK leave fails.
+      } else if let errorMessage = result.errorMessage {
+        onPresentError(errorMessage)
       }
     }
   }
 
   private func toggleMLSMute(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
-    let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-    let muteKey = "mls.mutedUntil.\(appState.userDID.lowercased()).\(convoID)"
-    if conversation.isMuted {
-      defaults.removeObject(forKey: muteKey)
-    } else {
-      defaults.set(Date.distantFuture.timeIntervalSince1970, forKey: muteKey)
-    }
-    appState.stateInvalidationBus.notify(.mlsConversationListChanged)
+    mlsController.toggleMute(conversation, appState: appState, coordinator: coordinator)
   }
 }
 #endif

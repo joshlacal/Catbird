@@ -316,6 +316,17 @@ struct MacOSMLSOrdinaryConversationView: View {
     .task(id: "\(appState.userDID):\(conversationId)") {
       await initializeConversation()
     }
+    .onAppear {
+      if MLSUnifiedListController.consumePendingOpenInfo(for: conversationId) {
+        showingGroupInfo = true
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
+      if let targetID = note.object as? String, targetID == conversationId {
+        _ = MLSUnifiedListController.consumePendingOpenInfo(for: conversationId)
+        showingGroupInfo = true
+      }
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         Task { await dataSource?.loadMessages() }
