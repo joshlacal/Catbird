@@ -46,6 +46,48 @@ final class FeedLibraryPendingStore {
     write(entries, accountDID: accountDID)
   }
 
+  /// Records a batch of URI intents in a single UserDefaults write.
+  @discardableResult
+  func recordBatch(_ uris: [String], intent: Intent, accountDID: String) -> [Entry] {
+    guard !uris.isEmpty else { return [] }
+    var existing = entries(accountDID: accountDID)
+    var seen = Set<String>()
+    var uniqueURIs: [String] = []
+    uniqueURIs.reserveCapacity(uris.count)
+    for uri in uris where seen.insert(uri).inserted {
+      uniqueURIs.append(uri)
+    }
+    let uriSet = Set(uniqueURIs)
+    existing.removeAll { uriSet.contains($0.uri) }
+    let created = uniqueURIs.map { Entry(uri: $0, intent: intent, revision: UUID()) }
+    existing.append(contentsOf: created)
+    write(existing, accountDID: accountDID)
+    return created
+  }
+
+  /// Conditional batch completion never erases a newer operation for the same URI,
+  /// and writes UserDefaults at most once.
+  func completeBatch(
+    _ entriesToComplete: [Entry],
+    accountDID: String,
+    restoring previousByURI: [String: Entry] = [:]
+  ) {
+    guard !entriesToComplete.isEmpty else { return }
+    var existing = entries(accountDID: accountDID)
+    var modified = false
+    for entry in entriesToComplete {
+      guard existing.contains(entry) else { continue }
+      existing.removeAll { $0 == entry }
+      if let previous = previousByURI[entry.uri] {
+        existing.append(previous)
+      }
+      modified = true
+    }
+    if modified {
+      write(existing, accountDID: accountDID)
+    }
+  }
+
   func reconcile(accountDID: String, pinned: inout [String], saved: inout [String]) {
     for entry in entries(accountDID: accountDID) {
       switch entry.intent {

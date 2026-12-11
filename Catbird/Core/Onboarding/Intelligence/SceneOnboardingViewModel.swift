@@ -83,6 +83,7 @@ public final class SceneOnboardingViewModel {
   // MARK: - Constants & Dependencies
 
   public static let maxSelectedCommunities = 24
+  public static let maxConcurrentCommunityRestoreFetches = 6
   public static let maxPinnedAuthors = 200
   public static let maxExcludedAuthors = 500
   public static let maxSeedFollows = 100
@@ -1017,13 +1018,57 @@ public final class SceneOnboardingViewModel {
       explicitlyDeselectedFeedURIs = Set(choices.deselectedURIs)
       introducedDefaultFeedURIs = Set(choices.introducedDefaultURIs)
     }
-    for pick in snapshot.communities.prefix(Self.maxSelectedCommunities) {
+    let snapshotPicks = Array(snapshot.communities.prefix(Self.maxSelectedCommunities))
+    var missingCommunityIDs: [Int] = []
+    var seenMissing = Set<Int>()
+    for pick in snapshotPicks {
+      let cid = pick.communityId
+      guard cid > 0, knownCommunitiesById[cid] == nil, seenMissing.insert(cid).inserted else {
+        continue
+      }
+      missingCommunityIDs.append(cid)
+    }
+
+    if !missingCommunityIDs.isEmpty {
+      let service = self.service
+      let idsToFetch = missingCommunityIDs
+      let concurrencyLimit = min(Self.maxConcurrentCommunityRestoreFetches, idsToFetch.count)
+      let fetchedCommunities = await withTaskGroup(
+        of: BlueCatbirdIntelDefs.CommunitySummary?.self
+      ) { group in
+        var nextIndex = 0
+        while nextIndex < concurrencyLimit {
+          let cid = idsToFetch[nextIndex]
+          nextIndex += 1
+          group.addTask {
+            try? await service.getCommunity(communityId: cid).community
+          }
+        }
+
+        var collected: [BlueCatbirdIntelDefs.CommunitySummary] = []
+        for await community in group {
+          if let community {
+            collected.append(community)
+          }
+          if nextIndex < idsToFetch.count {
+            let cid = idsToFetch[nextIndex]
+            nextIndex += 1
+            group.addTask {
+              try? await service.getCommunity(communityId: cid).community
+            }
+          }
+        }
+        return collected
+      }
+
+      for community in fetchedCommunities {
+        rememberCommunity(community)
+      }
+    }
+
+    for pick in snapshotPicks {
       let cid = pick.communityId
       guard cid > 0 else { continue }
-      if knownCommunitiesById[cid] == nil,
-         let fetched = try? await service.getCommunity(communityId: cid).community {
-        rememberCommunity(fetched)
-      }
       let clampedWeight = max(1, min(2, pick.weight))
       selectionWeights[cid] = clampedWeight
       if !orderedSelectedCommunityIds.contains(cid) {

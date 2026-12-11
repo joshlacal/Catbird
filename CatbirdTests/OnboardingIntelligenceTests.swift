@@ -1,7 +1,10 @@
+import CoreFoundation
+import CryptoKit
 import Foundation
 import Observation
 import Petrel
 import PetrelCatbird
+import SwiftData
 import Synchronization
 import Testing
 @testable import Catbird
@@ -1840,5 +1843,543 @@ struct OnboardingIntelligenceTests {
 
     onboardingManager.completeWelcomeOnboarding(for: did)
     #expect(onboardingManager.savedExplorerSnapshot(for: did) == nil)
+  }
+
+  // MARK: - Bounded TaskGroup Hydration, Cache Hops, Restore Concurrency & Batch Pinning
+
+  @Test("hydratePostsWithClient executes 25-item chunks concurrently (<= 4 in-flight), preserves order, and uses <= 2 cache hops")
+  func hydratePostsConcurrentChunksOrderAndCacheHops() async throws {
+    let server = OnboardingHydrationStubProtocol.makeServer(delayMs: 40)
+    defer { OnboardingHydrationStubProtocol.release(server) }
+
+    let client = try await ModerationStateNetworkHook.withProtocol(OnboardingHydrationStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let cache = OnboardingHydrationCache()
+    let uris = try (0..<125).map { idx in
+      try ATProtocolURI(uriString: "at://did:plc:postauthor\(idx)/app.bsky.feed.post/3lpost\(idx)")
+    }
+
+    let hydrated = await LiveCatbirdIntelligenceService.hydratePostsWithClient(
+      client: client,
+      cache: cache,
+      currentUserDID: "did:plc:viewer",
+      uris: uris,
+      attributionByURI: [:],
+      interBatchDelayMs: 0
+    )
+
+    #expect(hydrated.count == 125)
+    #expect(hydrated.map(\.uri) == uris.map { $0.uriString() })
+    #expect(server.requestCount(for: "/xrpc/app.bsky.feed.getPosts") == 5)
+    #expect(server.maxInFlight > 1)
+    #expect(server.maxInFlight <= LiveCatbirdIntelligenceService.maxConcurrentHydrationChunks)
+    #expect(await cache.actorCallCount <= 2)
+
+    // Second invocation hits batch cache in 1 actor hop and 0 network requests
+    await cache.resetActorCallCount()
+    let cachedAgain = await LiveCatbirdIntelligenceService.hydratePostsWithClient(
+      client: client,
+      cache: cache,
+      currentUserDID: "did:plc:viewer",
+      uris: uris,
+      attributionByURI: [:],
+      interBatchDelayMs: 0
+    )
+    #expect(cachedAgain.map(\.uri) == uris.map { $0.uriString() })
+    #expect(server.requestCount(for: "/xrpc/app.bsky.feed.getPosts") == 5)
+    #expect(await cache.actorCallCount == 1)
+  }
+
+  @Test("hydrateProfilesWithClient executes 25-item chunks concurrently (<= 4 in-flight) and uses <= 2 cache hops")
+  func hydrateProfilesConcurrentChunksAndCacheHops() async throws {
+    let server = OnboardingHydrationStubProtocol.makeServer(delayMs: 40)
+    defer { OnboardingHydrationStubProtocol.release(server) }
+
+    let client = try await ModerationStateNetworkHook.withProtocol(OnboardingHydrationStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let cache = OnboardingHydrationCache()
+    let dids = try (0..<125).map { idx in
+      try DID(didString: "did:plc:profile\(idx)")
+    }
+
+    let hydrated = await LiveCatbirdIntelligenceService.hydrateProfilesWithClient(
+      client: client,
+      cache: cache,
+      currentUserDID: "did:plc:viewer",
+      dids: dids,
+      interBatchDelayMs: 0
+    )
+
+    #expect(hydrated.count == 125)
+    for did in dids {
+      #expect(hydrated[did.didString()] != nil)
+    }
+    #expect(server.requestCount(for: "/xrpc/app.bsky.actor.getProfiles") == 5)
+    #expect(server.maxInFlight > 1)
+    #expect(server.maxInFlight <= LiveCatbirdIntelligenceService.maxConcurrentHydrationChunks)
+    #expect(await cache.actorCallCount <= 2)
+  }
+
+  @Test("hydrateFeedsWithClient executes 25-item chunks concurrently (<= 4 in-flight), preserves order, and uses <= 2 cache hops")
+  func hydrateFeedsConcurrentChunksOrderAndCacheHops() async throws {
+    let server = OnboardingHydrationStubProtocol.makeServer(delayMs: 40)
+    defer { OnboardingHydrationStubProtocol.release(server) }
+
+    let client = try await ModerationStateNetworkHook.withProtocol(OnboardingHydrationStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let cache = OnboardingHydrationCache()
+    let recommended = try (0..<125).map { idx in
+      BlueCatbirdOnboardingDefs.RecommendedFeed(
+        uri: try ATProtocolURI(uriString: "at://did:plc:feedcreator/app.bsky.feed.generator/feed\(idx)"),
+        communityId: idx + 1,
+        communityTitle: "Community \(idx)"
+      )
+    }
+
+    let hydrated = await LiveCatbirdIntelligenceService.hydrateFeedsWithClient(
+      client: client,
+      cache: cache,
+      recommended: recommended,
+      interBatchDelayMs: 0
+    )
+
+    #expect(hydrated.count == 125)
+    #expect(hydrated.map(\.uri) == recommended.map { $0.uri.uriString() })
+    #expect(server.requestCount(for: "/xrpc/app.bsky.feed.getFeedGenerators") == 5)
+    #expect(server.maxInFlight > 1)
+    #expect(server.maxInFlight <= LiveCatbirdIntelligenceService.maxConcurrentHydrationChunks)
+    #expect(await cache.actorCallCount <= 2)
+  }
+
+  @Test("hydrateStarterPacksWithClient executes 25-item chunks concurrently (<= 4 in-flight), preserves order, and uses <= 2 cache hops")
+  func hydrateStarterPacksConcurrentChunksOrderAndCacheHops() async throws {
+    let server = OnboardingHydrationStubProtocol.makeServer(delayMs: 40)
+    defer { OnboardingHydrationStubProtocol.release(server) }
+
+    let client = try await ModerationStateNetworkHook.withProtocol(OnboardingHydrationStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let cache = OnboardingHydrationCache()
+    let recommended = try (0..<125).map { idx in
+      BlueCatbirdOnboardingDefs.RecommendedStarterPack(
+        uri: try ATProtocolURI(uriString: "at://did:plc:packcreator/app.bsky.graph.starterpack/pack\(idx)"),
+        communityId: idx + 1,
+        communityTitle: "Community \(idx)"
+      )
+    }
+
+    let hydrated = await LiveCatbirdIntelligenceService.hydrateStarterPacksWithClient(
+      client: client,
+      cache: cache,
+      recommended: recommended,
+      interBatchDelayMs: 0
+    )
+
+    #expect(hydrated.count == 125)
+    #expect(hydrated.map(\.uri) == recommended.map { $0.uri.uriString() })
+    #expect(server.requestCount(for: "/xrpc/app.bsky.graph.getStarterPacks") == 5)
+    #expect(server.maxInFlight > 1)
+    #expect(server.maxInFlight <= LiveCatbirdIntelligenceService.maxConcurrentHydrationChunks)
+    #expect(await cache.actorCallCount <= 2)
+  }
+
+  @Test("commitLineup pins N feeds using exactly 1 getPreferences and 1 putPreferences round-trip", .isolatesSharedAccountState)
+  @MainActor
+  func commitLineupPinsFeedsInSinglePreferencesRoundTrip() async throws {
+    let server = OnboardingHydrationStubProtocol.makeServer(delayMs: 0)
+    defer { OnboardingHydrationStubProtocol.release(server) }
+
+    let viewerDID = "did:plc:commitlineup\(UUID().uuidString.prefix(8).lowercased())"
+    let namespace = "blue.catbird.test.commitlineup.\(UUID().uuidString)"
+    let storage = KeychainStorage(namespace: namespace)
+    let account = Account(did: viewerDID, handle: "commit.test", pdsURL: server.baseURL)
+    let session = Session(
+      accessToken: "fixture-commit-token",
+      refreshToken: "fixture-commit-refresh",
+      createdAt: Date(),
+      expiresIn: 7200,
+      tokenType: .dpop,
+      did: viewerDID
+    )
+    try await storage.saveDPoPKey(P256.Signing.PrivateKey(), for: viewerDID)
+    try await storage.saveAccount(account, for: viewerDID)
+    try await storage.saveSession(session, for: viewerDID)
+    try await storage.saveCurrentDID(viewerDID)
+    defer {
+      FeedLibraryPendingStore().clear(accountDID: viewerDID)
+      Task {
+        try? await storage.deleteSession(for: viewerDID)
+        try? await storage.deleteAccount(for: viewerDID)
+        try? await storage.deleteDPoPKey(for: viewerDID)
+      }
+    }
+
+    let clientResult = try await ModerationStateNetworkHook.withProtocol(OnboardingHydrationStubProtocol.self) {
+      do {
+        let client = try await ATProtoClient(
+          baseURL: server.baseURL,
+          oauthConfig: OAuthConfig(
+            clientId: "test-client",
+            redirectUri: "http://127.0.0.1/callback",
+            scope: "atproto"
+          ),
+          namespace: namespace,
+          authMode: .publicOAuth
+        )
+        return Result<ATProtoClient, Error>.success(client)
+      } catch {
+        return .failure(error)
+      }
+    }
+    let client = try clientResult.get()
+    let container = try CatbirdSwiftDataStore.makeInMemoryContainer()
+    let modelContext = ModelContext(container)
+    let appState = AppState(userDID: viewerDID, client: client)
+    defer { appState.cleanup() }
+    appState.preferencesManager.configure(accountDID: viewerDID)
+    appState.preferencesManager.setModelContext(modelContext)
+    appState.preferencesManager.updateClient(client)
+
+    let service = LiveCatbirdIntelligenceService(appState: appState, client: client)
+    let feedURIs = [
+      "at://did:plc:feedcreator/app.bsky.feed.generator/alpha",
+      "at://did:plc:feedcreator/app.bsky.feed.generator/beta",
+      "at://did:plc:feedcreator/app.bsky.feed.generator/gamma",
+      "at://did:plc:feedcreator/app.bsky.feed.generator/delta"
+    ]
+
+    let receipt = try await service.commitLineup(
+      followDIDs: [],
+      originalsOnlyDIDs: [],
+      pinnedFeedURIs: feedURIs
+    )
+
+    #expect(receipt.pinnedFeedsCount == 4)
+    #expect(server.requestCount(for: "/xrpc/app.bsky.actor.getPreferences") == 1)
+    #expect(server.requestCount(for: "/xrpc/app.bsky.actor.putPreferences") == 1)
+    for uri in feedURIs {
+      #expect(appState.feedLibraryActions.pinnedFeeds.contains(uri))
+    }
+  }
+
+  @Test("restoreExplorerSnapshot fetches uncached communities concurrently (<= 6 in-flight), tolerates failures, and preserves order")
+  @MainActor
+  func restoreExplorerSnapshotConcurrentBoundedAndOrdered() async throws {
+    let trackingService = ConcurrencyTrackingCommunityService(failingIDs: [1004, 1011])
+    let vm = SceneOnboardingViewModel(service: trackingService, mode: .newAccountOnboarding)
+    await vm.loadInitialCatalog()
+
+    // 497 and 2421 are already cached from loadInitialCatalog(); 1001...1014 are uncached
+    let snapshotIDs = [497, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 2421]
+    let snapshot = OnboardingManager.ExplorerSelectionSnapshot(
+      communities: snapshotIDs.enumerated().map { idx, cid in
+        .init(communityId: cid, weight: idx.isMultiple(of: 2) ? 2 : 1)
+      },
+      topicLensSlugs: [],
+      customTopics: [],
+      pinnedDIDs: []
+    )
+
+    await vm.restoreExplorerSnapshot(snapshot)
+
+    #expect(vm.orderedSelectedCommunityIds == snapshotIDs)
+    #expect(vm.selectionWeight(for: 497) == 2)
+    #expect(vm.selectionWeight(for: 1001) == 1)
+    #expect(vm.selectionWeight(for: 1004) == 2)
+
+    let stats = trackingService.snapshotStats()
+    #expect(stats.maxInFlight > 1)
+    #expect(stats.maxInFlight <= SceneOnboardingViewModel.maxConcurrentCommunityRestoreFetches)
+    #expect(!stats.requestedIDs.contains(497))
+    #expect(!stats.requestedIDs.contains(2421))
+    #expect(stats.requestedIDs.count == 14)
+
+    for cid in snapshotIDs where cid != 1004 && cid != 1011 {
+      #expect(vm.knownCommunitiesById[cid] != nil)
+    }
+    #expect(vm.knownCommunitiesById[1004] == nil)
+    #expect(vm.knownCommunitiesById[1011] == nil)
+  }
+}
+
+// MARK: - Concurrency & Loopback Stub Helpers
+
+private final class ConcurrencyTrackingCommunityService: CatbirdIntelligenceServicing, Sendable {
+  struct Stats: Sendable {
+    var inFlight = 0
+    var maxInFlight = 0
+    var requestedIDs: Set<Int> = []
+  }
+
+  private let failingIDs: Set<Int>
+  private let stats = Mutex(Stats())
+
+  init(failingIDs: Set<Int>) {
+    self.failingIDs = failingIDs
+  }
+
+  func snapshotStats() -> Stats {
+    stats.withLock { $0 }
+  }
+
+  func fetchSeedFollowDIDs(limit: Int) async -> [String] { [] }
+
+  func getCatalog(
+    seedFollowDIDs: [String],
+    query: String?,
+    macroCategory: String?,
+    limit: Int
+  ) async throws -> BlueCatbirdOnboardingGetCatalog.Output {
+    let c1 = try OnboardingIntelligenceTests.makeCommunity(id: 497, title: "iOS & SwiftUI Builders")
+    let c2 = try OnboardingIntelligenceTests.makeCommunity(id: 2421, title: "Indie Game Makers")
+    return BlueCatbirdOnboardingGetCatalog.Output(
+      catalogVersion: "s17_rev6_synth",
+      totalCommunities: 1016,
+      scenes: [],
+      featuredCommunities: [c1, c2],
+      warmStartCommunities: []
+    )
+  }
+
+  func listCommunities(
+    query: String?,
+    macroCategory: String?,
+    sceneSlug: String?,
+    limit: Int,
+    cursor: String?
+  ) async throws -> BlueCatbirdIntelListCommunities.Output {
+    BlueCatbirdIntelListCommunities.Output(
+      catalogVersion: "s17_rev6_synth",
+      totalCount: 0,
+      cursor: nil,
+      scenes: [],
+      communities: []
+    )
+  }
+
+  func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {
+    stats.withLock { state in
+      state.requestedIDs.insert(communityId)
+      state.inFlight += 1
+      if state.inFlight > state.maxInFlight {
+        state.maxInFlight = state.inFlight
+      }
+    }
+    defer {
+      stats.withLock { state in
+        state.inFlight -= 1
+      }
+    }
+    let delayMs = UInt64(25 + ((15 - (communityId % 15)) * 2))
+    try? await Task.sleep(for: .milliseconds(delayMs))
+    if failingIDs.contains(communityId) {
+      throw CatbirdIntelligenceError.serviceUnavailable
+    }
+    let comm = try OnboardingIntelligenceTests.makeCommunity(id: communityId, title: "Community \(communityId)")
+    return BlueCatbirdIntelGetCommunity.Output(
+      catalogVersion: "s17_rev6_synth",
+      community: comm,
+      members: [],
+      samplePosts: [],
+      neighborCommunities: []
+    )
+  }
+
+  func getCalibrationSwipes(
+    selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
+    seedFollowDIDs: [String],
+    maxSwipes: Int
+  ) async throws -> BlueCatbirdOnboardingGetCalibrationSwipes.Output {
+    throw CatbirdIntelligenceError.serviceUnavailable
+  }
+
+  func previewTimeline(
+    selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
+    swipes: [BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer],
+    controls: BlueCatbirdOnboardingDefs.BundleControls,
+    limit: Int
+  ) async throws -> BlueCatbirdOnboardingPreviewTimeline.Output {
+    throw CatbirdIntelligenceError.serviceUnavailable
+  }
+
+  func solveBundle(
+    input: BlueCatbirdOnboardingSolveBundle.Input
+  ) async throws -> BlueCatbirdOnboardingSolveBundle.Output {
+    throw CatbirdIntelligenceError.serviceUnavailable
+  }
+
+  func hydratePosts(
+    uris: [ATProtocolURI],
+    attributionByURI: [String: PostAttributionMetadata]
+  ) async -> [HydratedSamplePost] { [] }
+
+  func hydrateProfiles(dids: [DID]) async -> [String: HydratedRecommendedProfile] { [:] }
+
+  func hydrateFeeds(
+    recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
+  ) async -> [HydratedFeedOption] { [] }
+
+  func hydrateStarterPacks(
+    recommended: [BlueCatbirdOnboardingDefs.RecommendedStarterPack]
+  ) async -> [HydratedStarterPackOption] { [] }
+
+  @MainActor
+  func commitLineup(
+    followDIDs: [String],
+    originalsOnlyDIDs: Set<String>,
+    pinnedFeedURIs: [String]
+  ) async throws -> OnboardingCommitReceipt {
+    OnboardingCommitReceipt(followedCount: 0, batchCount: 0, originalsOnlyCount: 0, pinnedFeedsCount: 0)
+  }
+}
+
+private final class OnboardingHydrationStubServer: @unchecked Sendable {
+  private static let cid = "bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a"
+  private static let indexedAt = "2026-10-15T00:00:00.000Z"
+
+  let port: Int
+  let delayMs: Int
+  private let lock = NSLock()
+  private var countsByPath: [String: Int] = [:]
+  private var inFlight = 0
+  private var peakInFlight = 0
+
+  init(port: Int, delayMs: Int) {
+    self.port = port
+    self.delayMs = delayMs
+  }
+
+  var baseURL: URL { URL(string: "https://127.0.0.1:\(port)")! }
+  var maxInFlight: Int { lock.withLock { peakInFlight } }
+
+  func requestCount(for path: String) -> Int {
+    lock.withLock { countsByPath[path, default: 0] }
+  }
+
+  func beginRequest(for path: String) -> Int {
+    lock.withLock {
+      let seq = countsByPath[path, default: 0]
+      countsByPath[path] = seq + 1
+      inFlight += 1
+      if inFlight > peakInFlight {
+        peakInFlight = inFlight
+      }
+      return seq
+    }
+  }
+
+  func endRequest() {
+    lock.withLock { inFlight -= 1 }
+  }
+
+  func responseBody(for url: URL) -> (Int, Data) {
+    let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    switch url.path {
+    case "/xrpc/app.bsky.feed.getPosts":
+      let uris = queryItems.filter { $0.name == "uris" }.compactMap(\.value)
+      let items = uris.enumerated().map { idx, uri in
+        #"{"uri":"\#(uri)","cid":"\#(Self.cid)","author":{"did":"did:plc:author\#(idx)","handle":"author\#(idx).test","displayName":"Author \#(idx)"},"record":{"$type":"app.bsky.feed.post","text":"Post \#(idx)","createdAt":"\#(Self.indexedAt)"},"indexedAt":"\#(Self.indexedAt)"}"#
+      }.joined(separator: ",")
+      return (200, Data(#"{"posts":[\#(items)]}"#.utf8))
+
+    case "/xrpc/app.bsky.actor.getProfiles":
+      let actors = queryItems.filter { $0.name == "actors" }.compactMap(\.value)
+      let items = actors.enumerated().map { idx, did in
+        #"{"did":"\#(did)","handle":"profile\#(idx).test","displayName":"Profile \#(idx)","description":"Bio \#(idx)"}"#
+      }.joined(separator: ",")
+      return (200, Data(#"{"profiles":[\#(items)]}"#.utf8))
+
+    case "/xrpc/app.bsky.feed.getFeedGenerators":
+      let feeds = queryItems.filter { $0.name == "feeds" }.compactMap(\.value)
+      let items = feeds.enumerated().map { idx, uri in
+        #"{"uri":"\#(uri)","cid":"\#(Self.cid)","did":"did:web:feed.test","creator":{"did":"did:plc:feedcreator","handle":"creator.test"},"displayName":"Feed \#(idx)","description":"Desc \#(idx)","likeCount":\#(idx + 1),"indexedAt":"\#(Self.indexedAt)"}"#
+      }.joined(separator: ",")
+      return (200, Data(#"{"feeds":[\#(items)]}"#.utf8))
+
+    case "/xrpc/app.bsky.graph.getStarterPacks":
+      let uris = queryItems.filter { $0.name == "uris" }.compactMap(\.value)
+      let items = uris.enumerated().map { idx, uri in
+        #"{"uri":"\#(uri)","cid":"\#(Self.cid)","record":{"$type":"app.bsky.graph.starterpack","name":"Pack \#(idx)","list":"at://did:plc:packcreator/app.bsky.graph.list/l1","createdAt":"\#(Self.indexedAt)"},"creator":{"did":"did:plc:packcreator","handle":"packcreator.test"},"joinedAllTimeCount":\#(idx + 1),"indexedAt":"\#(Self.indexedAt)"}"#
+      }.joined(separator: ",")
+      return (200, Data(#"{"starterPacks":[\#(items)]}"#.utf8))
+
+    case "/xrpc/app.bsky.actor.getPreferences":
+      let body = #"{"preferences":[{"$type":"app.bsky.actor.defs#savedFeedsPrefV2","items":[{"id":"timeline-id","type":"timeline","value":"following","pinned":true}]}]}"#
+      return (200, Data(body.utf8))
+
+    case "/xrpc/app.bsky.actor.putPreferences":
+      return (200, Data("{}".utf8))
+
+    default:
+      return (404, Data(#"{"error":"NotFound"}"#.utf8))
+    }
+  }
+}
+
+private final class OnboardingHydrationStubProtocol: URLProtocol, @unchecked Sendable {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var servers: [Int: OnboardingHydrationStubServer] = [:]
+  nonisolated(unsafe) private static var nextPort = 46_000
+
+  static func makeServer(delayMs: Int) -> OnboardingHydrationStubServer {
+    lock.withLock {
+      nextPort += 1
+      let server = OnboardingHydrationStubServer(port: nextPort, delayMs: delayMs)
+      servers[nextPort] = server
+      return server
+    }
+  }
+
+  static func release(_ server: OnboardingHydrationStubServer) {
+    lock.withLock { _ = servers.removeValue(forKey: server.port) }
+  }
+
+  override static func canInit(with request: URLRequest) -> Bool {
+    ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
+  }
+
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url, url.host == "127.0.0.1", let port = url.port,
+          let server = Self.lock.withLock({ Self.servers[port] }) else {
+      client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+      return
+    }
+    let seq = server.beginRequest(for: url.path)
+    let (status, body) = server.responseBody(for: url)
+    if server.delayMs <= 0 {
+      server.endRequest()
+      answer(url: url, status: status, body: body)
+      return
+    }
+    // Stagger response times inversely so later chunks finish before earlier ones,
+    // verifying deterministic input-order reassembly.
+    let delay = max(10, server.delayMs + (seq == 0 ? 30 : 0))
+    nonisolated(unsafe) let runLoop = CFRunLoopGetCurrent()
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(delay)) { [self] in
+      CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+        server.endRequest()
+        self.answer(url: url, status: status, body: body)
+      }
+      CFRunLoopWakeUp(runLoop)
+    }
+  }
+
+  override func stopLoading() {}
+
+  private func answer(url: URL, status: Int, body: Data) {
+    guard let response = HTTPURLResponse(
+      url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
+    ) else {
+      client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+      return
+    }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: body)
+    client?.urlProtocolDidFinishLoading(self)
   }
 }

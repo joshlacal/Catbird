@@ -497,6 +497,156 @@ struct FeedLibraryActionsTests {
     do { _ = try await actions.add(try uri()); Issue.record("Wrong account accepted") } catch {}
     #expect(writes == 0)
   }
+
+  @Test func batchAddPinsMultipleURIsInSingleReadPersistAndInvalidate() async throws {
+    let suite = "FeedLibraryBatchTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let prefs = Preferences(accountDID: did)
+    prefs.pinnedFeeds = ["following"]
+    prefs.savedFeeds = ["existing-saved"]
+
+    let f1 = try uri("one")
+    let f2 = try uri("two")
+    let f3 = try uri("three")
+    let f4 = try uri("four")
+    prefs.savedFeeds.append(f2.uriString())
+
+    var reads = 0
+    var writes = 0
+    var invalidations = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: { reads += 1; return prefs },
+      persist: { _ in writes += 1; return .synced },
+      invalidate: { invalidations += 1 }
+    )
+
+    let count = try await actions.add([f1, f2, f3, f4, f2], to: .pinned)
+    #expect(count == 4)
+    #expect(reads == 1)
+    #expect(writes == 1)
+    #expect(invalidations == 1)
+    #expect(prefs.pinnedFeeds == ["following", f1.uriString(), f2.uriString(), f3.uriString(), f4.uriString()])
+    #expect(prefs.savedFeeds == ["existing-saved"])
+    #expect(store.entries(accountDID: did).isEmpty)
+    for feed in [f1, f2, f3, f4] {
+      #expect(actions.membership(for: feed) == .pinned)
+      #expect(actions.state(for: feed) == .success(.pinned))
+    }
+  }
+
+  @Test func batchAddRollsBackPreferencesAndPendingStoreOnLocalError() async throws {
+    let suite = "FeedLibraryBatchRollbackTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let f1 = try uri("first")
+    let f2 = try uri("second")
+    let f3 = try uri("third")
+    let previous = store.record(uri: f1.uriString(), intent: .saved, accountDID: did)
+
+    let prefs = Preferences(accountDID: did)
+    prefs.pinnedFeeds = ["following"]
+    prefs.savedFeeds = [f1.uriString(), "keep-saved"]
+
+    var invalidations = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: { prefs },
+      persist: { _ in throw NSError(domain: "LocalBatchWrite", code: 1) },
+      invalidate: { invalidations += 1 }
+    )
+
+    do {
+      _ = try await actions.add([f1, f2, f3], to: .pinned)
+      Issue.record("Local batch failure returned success")
+    } catch {}
+
+    #expect(invalidations == 0)
+    #expect(prefs.pinnedFeeds == ["following"])
+    #expect(prefs.savedFeeds == [f1.uriString(), "keep-saved"])
+    #expect(store.entries(accountDID: did) == [previous])
+    #expect(actions.membership(for: f1) == .saved)
+    #expect(actions.membership(for: f2) == .absent)
+    #expect(actions.membership(for: f3) == .absent)
+    for feed in [f1, f2, f3] {
+      guard case .failed = actions.state(for: feed) else {
+        Issue.record("Expected failed state for \(feed.uriString())")
+        return
+      }
+    }
+  }
+
+  @Test func batchAddPendingSyncMarksChangedURIsAndKeepsLocalState() async throws {
+    let suite = "FeedLibraryBatchPendingSyncTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let alreadyPinned = try uri("already")
+    let f2 = try uri("new-two")
+    let f3 = try uri("new-three")
+
+    let prefs = Preferences(accountDID: did)
+    prefs.pinnedFeeds = ["following", alreadyPinned.uriString()]
+
+    var reads = 0
+    var writes = 0
+    var invalidations = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: { reads += 1; return prefs },
+      persist: { _ in writes += 1; return .pendingSync("Offline") },
+      invalidate: { invalidations += 1 }
+    )
+
+    do {
+      _ = try await actions.add([alreadyPinned, f2, f3], to: .pinned)
+      Issue.record("Pending sync batch returned success")
+    } catch FeedLibraryActionError.pendingSync {}
+
+    #expect(reads == 1)
+    #expect(writes == 1)
+    #expect(invalidations == 1)
+    #expect(prefs.pinnedFeeds == ["following", alreadyPinned.uriString(), f2.uriString(), f3.uriString()])
+    #expect(actions.membership(for: f2) == .pinned)
+    #expect(actions.membership(for: f3) == .pinned)
+    #expect(actions.state(for: alreadyPinned) == .success(.pinned))
+    #expect(actions.state(for: f2) == .pendingSync(FeedLibraryActions.pendingSyncMessage))
+    #expect(actions.state(for: f3) == .pendingSync(FeedLibraryActions.pendingSyncMessage))
+    #expect(store.entries(accountDID: did).map(\.uri) == [f2.uriString(), f3.uriString()])
+  }
+
+  @Test func pendingStoreBatchRecordAndCompleteRespectsRevisions() throws {
+    let suite = "FeedLibraryPendingBatchTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let u1 = try uri("b1").uriString()
+    let u2 = try uri("b2").uriString()
+    let u3 = try uri("b3").uriString()
+
+    let priorU1 = store.record(uri: u1, intent: .saved, accountDID: did)
+    let recorded = store.recordBatch([u1, u2, u3, u2], intent: .pinned, accountDID: did)
+    #expect(recorded.count == 3)
+    #expect(store.entries(accountDID: did).map(\.uri) == [u1, u2, u3])
+
+    let newerU2 = store.record(uri: u2, intent: .removed, accountDID: did)
+    store.completeBatch(recorded, accountDID: did, restoring: [u1: priorU1])
+
+    let remaining = store.entries(accountDID: did)
+    #expect(remaining.count == 2)
+    #expect(remaining.contains(priorU1))
+    #expect(remaining.contains(newerU2))
+  }
 }
 
 @MainActor

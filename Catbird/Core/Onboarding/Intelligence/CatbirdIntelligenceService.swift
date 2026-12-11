@@ -440,6 +440,11 @@ actor OnboardingHydrationCache {
   private var feeds: [String: HydratedFeedOption] = [:]
   private var starterPacks: [String: HydratedStarterPackOption] = [:]
   private var hasRegisteredServiceDIDs = false
+  private(set) var actorCallCount = 0
+
+  func resetActorCallCount() {
+    actorCallCount = 0
+  }
 
   func markServiceDIDsRegistered() -> Bool {
     let wasRegistered = hasRegisteredServiceDIDs
@@ -447,23 +452,83 @@ actor OnboardingHydrationCache {
     return wasRegistered
   }
 
-  func cachedPost(for uri: String) -> HydratedSamplePost? { posts[uri] }
+  func cachedPost(for uri: String) -> HydratedSamplePost? {
+    actorCallCount += 1
+    return posts[uri]
+  }
+  func cachedPosts(for uris: [String]) -> [String: HydratedSamplePost] {
+    actorCallCount += 1
+    var found: [String: HydratedSamplePost] = [:]
+    found.reserveCapacity(uris.count)
+    for uri in uris {
+      if let post = posts[uri] {
+        found[uri] = post
+      }
+    }
+    return found
+  }
   func storePosts(_ items: [HydratedSamplePost]) {
+    actorCallCount += 1
     for item in items { posts[item.uri] = item }
   }
 
-  func cachedProfile(for did: String) -> HydratedRecommendedProfile? { profiles[did] }
+  func cachedProfile(for did: String) -> HydratedRecommendedProfile? {
+    actorCallCount += 1
+    return profiles[did]
+  }
+  func cachedProfiles(for dids: [String]) -> [String: HydratedRecommendedProfile] {
+    actorCallCount += 1
+    var found: [String: HydratedRecommendedProfile] = [:]
+    found.reserveCapacity(dids.count)
+    for did in dids {
+      if let profile = profiles[did] {
+        found[did] = profile
+      }
+    }
+    return found
+  }
   func storeProfiles(_ items: [HydratedRecommendedProfile]) {
+    actorCallCount += 1
     for item in items { profiles[item.did] = item }
   }
 
-  func cachedFeed(for uri: String) -> HydratedFeedOption? { feeds[uri] }
+  func cachedFeed(for uri: String) -> HydratedFeedOption? {
+    actorCallCount += 1
+    return feeds[uri]
+  }
+  func cachedFeeds(for uris: [String]) -> [String: HydratedFeedOption] {
+    actorCallCount += 1
+    var found: [String: HydratedFeedOption] = [:]
+    found.reserveCapacity(uris.count)
+    for uri in uris {
+      if let feed = feeds[uri] {
+        found[uri] = feed
+      }
+    }
+    return found
+  }
   func storeFeeds(_ items: [HydratedFeedOption]) {
+    actorCallCount += 1
     for item in items { feeds[item.uri] = item }
   }
 
-  func cachedStarterPack(for uri: String) -> HydratedStarterPackOption? { starterPacks[uri] }
+  func cachedStarterPack(for uri: String) -> HydratedStarterPackOption? {
+    actorCallCount += 1
+    return starterPacks[uri]
+  }
+  func cachedStarterPacks(for uris: [String]) -> [String: HydratedStarterPackOption] {
+    actorCallCount += 1
+    var found: [String: HydratedStarterPackOption] = [:]
+    found.reserveCapacity(uris.count)
+    for uri in uris {
+      if let pack = starterPacks[uri] {
+        found[uri] = pack
+      }
+    }
+    return found
+  }
   func storeStarterPacks(_ items: [HydratedStarterPackOption]) {
+    actorCallCount += 1
     for item in items { starterPacks[item.uri] = item }
   }
 }
@@ -566,6 +631,7 @@ enum OnboardingHydrationMapper {
 
 public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing {
   public static let maxBatchSize = 25
+  public static let maxConcurrentHydrationChunks = 4
 
   private let client: ATProtoClient
   private let currentUserDID: String
@@ -1098,16 +1164,13 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     }
 
     var pinnedCount = 0
-    for uriString in pinnedFeedURIs {
-      guard !postFollowAppState.isAccountSwitchSuspended,
-            postFollowAppState.userDID == currentUserDID,
-            postFollowAppState.atProtoClient === client,
-            let uri = try? ATProtocolURI(uriString: uriString)
-      else {
-        break
-      }
-      if (try? await postFollowAppState.feedLibraryActions.add(uri, to: .pinned)) != nil {
-        pinnedCount += 1
+    if !postFollowAppState.isAccountSwitchSuspended,
+       postFollowAppState.userDID == currentUserDID,
+       postFollowAppState.atProtoClient === client {
+      let parsedFeedURIs = pinnedFeedURIs.compactMap { try? ATProtocolURI(uriString: $0) }
+      if !parsedFeedURIs.isEmpty,
+         let count = try? await postFollowAppState.feedLibraryActions.add(parsedFeedURIs, to: .pinned) {
+        pinnedCount = count
       }
     }
 
@@ -1120,6 +1183,73 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
   }
 
   // MARK: - Shared Chunked Hydration Helpers (<= 25 per batch)
+
+  /// Executes 25-item hydration chunks sequentially when `interBatchDelayMs > 0`
+  /// or concurrently with a bounded sliding-window `TaskGroup` (max 4 active tasks)
+  /// when `interBatchDelayMs == 0`. Returns `nil` if `validateViewerContext` fails.
+  private static func fetchChunks<Chunk: Sendable, Item: Sendable>(
+    _ chunks: [Chunk],
+    interBatchDelayMs: UInt64,
+    maxConcurrent: Int = maxConcurrentHydrationChunks,
+    validateViewerContext: (@Sendable () async -> Bool)? = nil,
+    fetch: @escaping @Sendable (Chunk) async -> [Item]
+  ) async -> [Item]? {
+    guard !chunks.isEmpty else { return [] }
+
+    if interBatchDelayMs > 0 {
+      var collected: [Item] = []
+      for (index, chunk) in chunks.enumerated() {
+        if index > 0 {
+          try? await Task.sleep(for: .milliseconds(interBatchDelayMs))
+        }
+        if let validateViewerContext, await !validateViewerContext() {
+          return nil
+        }
+        let items = await fetch(chunk)
+        if let validateViewerContext, await !validateViewerContext() {
+          return nil
+        }
+        collected.append(contentsOf: items)
+      }
+      return collected
+    }
+
+    let runChunk: @Sendable (Chunk) async -> [Item]? = { chunk in
+      if let validateViewerContext, await !validateViewerContext() {
+        return nil
+      }
+      let items = await fetch(chunk)
+      if let validateViewerContext, await !validateViewerContext() {
+        return nil
+      }
+      return items
+    }
+
+    let concurrencyLimit = max(1, min(maxConcurrent, chunks.count))
+    return await withTaskGroup(of: [Item]?.self) { group in
+      var nextIndex = 0
+      while nextIndex < concurrencyLimit {
+        let chunk = chunks[nextIndex]
+        nextIndex += 1
+        group.addTask { await runChunk(chunk) }
+      }
+
+      var collected: [Item] = []
+      for await chunkResult in group {
+        guard let items = chunkResult else {
+          group.cancelAll()
+          return nil
+        }
+        collected.append(contentsOf: items)
+        if nextIndex < chunks.count {
+          let chunk = chunks[nextIndex]
+          nextIndex += 1
+          group.addTask { await runChunk(chunk) }
+        }
+      }
+      return collected
+    }
+  }
 
   static func hydratePostsWithClient(
     client: ATProtoClient,
@@ -1134,45 +1264,57 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       return []
     }
     var orderedUnique: [ATProtocolURI] = []
+    var orderedKeys: [String] = []
     var seen = Set<String>()
+    orderedUnique.reserveCapacity(uris.count)
+    orderedKeys.reserveCapacity(uris.count)
     for uri in uris {
       let key = uri.uriString()
       if seen.insert(key).inserted {
         orderedUnique.append(uri)
+        orderedKeys.append(key)
       }
     }
 
-    var missing: [ATProtocolURI] = []
-    for uri in orderedUnique {
-      if await cache.cachedPost(for: uri.uriString()) == nil {
-        missing.append(uri)
-      }
+    var cachedByURI = await cache.cachedPosts(for: orderedKeys)
+    let missing = orderedUnique.filter { cachedByURI[$0.uriString()] == nil }
+
+    let chunks: [[ATProtocolURI]] = stride(from: 0, to: missing.count, by: maxBatchSize).map { start in
+      Array(missing[start..<min(start + maxBatchSize, missing.count)])
     }
 
-    for start in stride(from: 0, to: missing.count, by: maxBatchSize) {
-      if start > 0 && interBatchDelayMs > 0 {
-        try? await Task.sleep(for: .milliseconds(interBatchDelayMs))
+    if !chunks.isEmpty {
+      guard let newlyFetched = await fetchChunks(
+        chunks,
+        interBatchDelayMs: interBatchDelayMs,
+        validateViewerContext: validateViewerContext,
+        fetch: { batch in
+          guard let (code, output) = try? await client.app.bsky.feed.getPosts(input: .init(uris: batch)),
+                (200..<300).contains(code),
+                let posts = output?.posts else {
+            return []
+          }
+          return posts.compactMap { OnboardingHydrationMapper.mapPostView($0, currentUserDID: currentUserDID) }
+        }
+      ) else {
+        return []
       }
+
       if let validateViewerContext, await !validateViewerContext() {
         return []
       }
-      let batch = Array(missing[start..<min(start + maxBatchSize, missing.count)])
-      guard let (code, output) = try? await client.app.bsky.feed.getPosts(input: .init(uris: batch)),
-            (200..<300).contains(code),
-            let posts = output?.posts else {
-        continue
+      if !newlyFetched.isEmpty {
+        await cache.storePosts(newlyFetched)
+        for post in newlyFetched {
+          cachedByURI[post.uri] = post
+        }
       }
-      if let validateViewerContext, await !validateViewerContext() {
-        return []
-      }
-      let mapped = posts.compactMap { OnboardingHydrationMapper.mapPostView($0, currentUserDID: currentUserDID) }
-      await cache.storePosts(mapped)
     }
 
     var result: [HydratedSamplePost] = []
-    for uri in orderedUnique {
-      let key = uri.uriString()
-      if let post = await cache.cachedPost(for: key) {
+    result.reserveCapacity(orderedKeys.count)
+    for key in orderedKeys {
+      if let post = cachedByURI[key] {
         if let attr = attributionByURI[key] {
           result.append(post.withAttribution(
             communityId: attr.communityId,
@@ -1199,49 +1341,61 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       return [:]
     }
     var uniqueDIDs: [DID] = []
+    var uniqueKeys: [String] = []
     var seen = Set<String>()
+    uniqueDIDs.reserveCapacity(dids.count)
+    uniqueKeys.reserveCapacity(dids.count)
     for did in dids {
       let key = did.didString()
       if seen.insert(key).inserted {
         uniqueDIDs.append(did)
+        uniqueKeys.append(key)
       }
     }
 
-    var missing: [DID] = []
-    for did in uniqueDIDs {
-      if await cache.cachedProfile(for: did.didString()) == nil {
-        missing.append(did)
-      }
+    var cachedByDID = await cache.cachedProfiles(for: uniqueKeys)
+    let missing = uniqueDIDs.filter { cachedByDID[$0.didString()] == nil }
+
+    let chunks: [[DID]] = stride(from: 0, to: missing.count, by: maxBatchSize).map { start in
+      Array(missing[start..<min(start + maxBatchSize, missing.count)])
     }
 
-    for start in stride(from: 0, to: missing.count, by: maxBatchSize) {
-      if start > 0 && interBatchDelayMs > 0 {
-        try? await Task.sleep(for: .milliseconds(interBatchDelayMs))
+    if !chunks.isEmpty {
+      guard let newlyFetched = await fetchChunks(
+        chunks,
+        interBatchDelayMs: interBatchDelayMs,
+        validateViewerContext: validateViewerContext,
+        fetch: { batch in
+          let actors = batch.compactMap { try? ATIdentifier(string: $0.didString()) }
+          guard !actors.isEmpty,
+                let (code, output) = try? await client.app.bsky.actor.getProfiles(input: .init(actors: actors)),
+                (200..<300).contains(code),
+                let profiles = output?.profiles else {
+            return []
+          }
+          return profiles.compactMap { OnboardingHydrationMapper.mapProfileDetailed($0, currentUserDID: currentUserDID) }
+        }
+      ) else {
+        return [:]
       }
+
       if let validateViewerContext, await !validateViewerContext() {
         return [:]
       }
-      let batch = Array(missing[start..<min(start + maxBatchSize, missing.count)])
-      let actors = batch.compactMap { try? ATIdentifier(string: $0.didString()) }
-      guard !actors.isEmpty,
-            let (code, output) = try? await client.app.bsky.actor.getProfiles(input: .init(actors: actors)),
-            (200..<300).contains(code),
-            let profiles = output?.profiles else {
-        continue
+      if !newlyFetched.isEmpty {
+        await cache.storeProfiles(newlyFetched)
+        for profile in newlyFetched {
+          cachedByDID[profile.did] = profile
+        }
       }
-      if let validateViewerContext, await !validateViewerContext() {
-        return [:]
-      }
-      let mapped = profiles.compactMap { OnboardingHydrationMapper.mapProfileDetailed($0, currentUserDID: currentUserDID) }
-      await cache.storeProfiles(mapped)
     }
 
     var map: [String: HydratedRecommendedProfile] = [:]
-    for did in uniqueDIDs {
-      let key = did.didString()
+    map.reserveCapacity(uniqueKeys.count)
+    for key in uniqueKeys {
       // Blocked and muted accounts stay in the result with their flag set, so every caller can
       // tell them apart from accounts that were not found and leave them out.
-      if let prof = await cache.cachedProfile(for: key) {
+      if let prof = cachedByDID[key] {
         map[key] = prof
       }
     }
@@ -1256,59 +1410,74 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
   ) async -> [HydratedFeedOption] {
     var titleByURI: [String: String] = [:]
     var uniqueURIs: [ATProtocolURI] = []
+    var uniqueKeys: [String] = []
+    uniqueURIs.reserveCapacity(recommended.count)
+    uniqueKeys.reserveCapacity(recommended.count)
     for item in recommended {
       let key = item.uri.uriString()
       if titleByURI[key] == nil {
         titleByURI[key] = item.communityTitle
         uniqueURIs.append(item.uri)
+        uniqueKeys.append(key)
       }
     }
 
-    var missing: [ATProtocolURI] = []
-    for uri in uniqueURIs {
-      if await cache.cachedFeed(for: uri.uriString()) == nil {
-        missing.append(uri)
-      }
+    var cachedByURI = await cache.cachedFeeds(for: uniqueKeys)
+    let missing = uniqueURIs.filter { cachedByURI[$0.uriString()] == nil }
+
+    let chunks: [[ATProtocolURI]] = stride(from: 0, to: missing.count, by: maxBatchSize).map { start in
+      Array(missing[start..<min(start + maxBatchSize, missing.count)])
     }
 
-    for start in stride(from: 0, to: missing.count, by: maxBatchSize) {
-      if start > 0 && interBatchDelayMs > 0 {
-        try? await Task.sleep(for: .milliseconds(interBatchDelayMs))
+    let immutableTitleByURI = titleByURI
+    var toStore: [HydratedFeedOption] = []
+    if !chunks.isEmpty,
+       let newlyFetched = await fetchChunks(
+        chunks,
+        interBatchDelayMs: interBatchDelayMs,
+        fetch: { batch in
+          guard let (code, output) = try? await client.app.bsky.feed.getFeedGenerators(input: .init(feeds: batch)),
+                (200..<300).contains(code),
+                let feeds = output?.feeds else {
+            return []
+          }
+          return feeds.compactMap { gen in
+            if OnboardingHydrationMapper.hasBlockedLabels(gen.labels) { return nil }
+            let key = gen.uri.uriString()
+            return HydratedFeedOption(
+              uri: key,
+              displayName: gen.displayName,
+              creatorHandle: gen.creator.handle.value,
+              description: (gen.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+              avatarURL: gen.avatar.flatMap { URL(string: $0.uriString()) },
+              likeCount: gen.likeCount ?? 0,
+              communityTitle: immutableTitleByURI[key] ?? "Scene Feed"
+            )
+          }
+        }
+       ) {
+      toStore.append(contentsOf: newlyFetched)
+      for feed in newlyFetched {
+        cachedByURI[feed.uri] = feed
       }
-      let batch = Array(missing[start..<min(start + maxBatchSize, missing.count)])
-      guard let (code, output) = try? await client.app.bsky.feed.getFeedGenerators(input: .init(feeds: batch)),
-            (200..<300).contains(code),
-            let feeds = output?.feeds else {
-        continue
-      }
-      let mapped: [HydratedFeedOption] = feeds.compactMap { gen in
-        if OnboardingHydrationMapper.hasBlockedLabels(gen.labels) { return nil }
-        let key = gen.uri.uriString()
-        return HydratedFeedOption(
-          uri: key,
-          displayName: gen.displayName,
-          creatorHandle: gen.creator.handle.value,
-          description: (gen.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-          avatarURL: gen.avatar.flatMap { URL(string: $0.uriString()) },
-          likeCount: gen.likeCount ?? 0,
-          communityTitle: titleByURI[key] ?? "Scene Feed"
-        )
-      }
-      await cache.storeFeeds(mapped)
     }
 
     var out: [HydratedFeedOption] = []
-    for uri in uniqueURIs {
-      let key = uri.uriString()
-      if let item = await cache.cachedFeed(for: key) {
+    out.reserveCapacity(uniqueKeys.count)
+    for key in uniqueKeys {
+      if let item = cachedByURI[key] {
         out.append(item)
       } else if let fallback = OnboardingFirstPartyFeeds.builtInHydratedFeed(
         for: key,
-        preferredCommunityTitle: titleByURI[key]
+        preferredCommunityTitle: immutableTitleByURI[key]
       ) {
-        await cache.storeFeeds([fallback])
+        toStore.append(fallback)
+        cachedByURI[key] = fallback
         out.append(fallback)
       }
+    }
+    if !toStore.isEmpty {
+      await cache.storeFeeds(toStore)
     }
     return out
   }
@@ -1321,53 +1490,65 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
   ) async -> [HydratedStarterPackOption] {
     var titleByURI: [String: String] = [:]
     var uniqueURIs: [ATProtocolURI] = []
+    var uniqueKeys: [String] = []
+    uniqueURIs.reserveCapacity(recommended.count)
+    uniqueKeys.reserveCapacity(recommended.count)
     for item in recommended {
       let key = item.uri.uriString()
       if titleByURI[key] == nil {
         titleByURI[key] = item.communityTitle
         uniqueURIs.append(item.uri)
+        uniqueKeys.append(key)
       }
     }
 
-    var missing: [ATProtocolURI] = []
-    for uri in uniqueURIs {
-      if await cache.cachedStarterPack(for: uri.uriString()) == nil {
-        missing.append(uri)
-      }
+    var cachedByURI = await cache.cachedStarterPacks(for: uniqueKeys)
+    let missing = uniqueURIs.filter { cachedByURI[$0.uriString()] == nil }
+
+    let chunks: [[ATProtocolURI]] = stride(from: 0, to: missing.count, by: maxBatchSize).map { start in
+      Array(missing[start..<min(start + maxBatchSize, missing.count)])
     }
 
-    for start in stride(from: 0, to: missing.count, by: maxBatchSize) {
-      if start > 0 && interBatchDelayMs > 0 {
-        try? await Task.sleep(for: .milliseconds(interBatchDelayMs))
-      }
-      let batch = Array(missing[start..<min(start + maxBatchSize, missing.count)])
-      guard let (code, output) = try? await client.app.bsky.graph.getStarterPacks(input: .init(uris: batch)),
-            (200..<300).contains(code),
-            let packs = output?.starterPacks else {
-        continue
-      }
-      let mapped: [HydratedStarterPackOption] = packs.compactMap { (pack) -> HydratedStarterPackOption? in
-        if OnboardingHydrationMapper.hasBlockedLabels(pack.labels) { return nil }
-        let key = pack.uri.uriString()
-        var packName = "Starter Pack"
-        if let spRec = pack.record.decoded(AppBskyGraphStarterpack.self) {
-          let trimmed = spRec.name.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !trimmed.isEmpty { packName = trimmed }
+    let immutableTitleByURI = titleByURI
+    if !chunks.isEmpty,
+       let newlyFetched = await fetchChunks(
+        chunks,
+        interBatchDelayMs: interBatchDelayMs,
+        fetch: { batch in
+          guard let (code, output) = try? await client.app.bsky.graph.getStarterPacks(input: .init(uris: batch)),
+                (200..<300).contains(code),
+                let packs = output?.starterPacks else {
+            return []
+          }
+          return packs.compactMap { (pack) -> HydratedStarterPackOption? in
+            if OnboardingHydrationMapper.hasBlockedLabels(pack.labels) { return nil }
+            let key = pack.uri.uriString()
+            var packName = "Starter Pack"
+            if let spRec = pack.record.decoded(AppBskyGraphStarterpack.self) {
+              let trimmed = spRec.name.trimmingCharacters(in: .whitespacesAndNewlines)
+              if !trimmed.isEmpty { packName = trimmed }
+            }
+            return HydratedStarterPackOption(
+              uri: key,
+              name: packName,
+              creatorHandle: pack.creator.handle.value,
+              joinedAllTimeCount: pack.joinedAllTimeCount ?? 0,
+              communityTitle: immutableTitleByURI[key] ?? "Community Pack"
+            )
+          }
         }
-        return HydratedStarterPackOption(
-          uri: key,
-          name: packName,
-          creatorHandle: pack.creator.handle.value,
-          joinedAllTimeCount: pack.joinedAllTimeCount ?? 0,
-          communityTitle: titleByURI[key] ?? "Community Pack"
-        )
+       ),
+       !newlyFetched.isEmpty {
+      await cache.storeStarterPacks(newlyFetched)
+      for pack in newlyFetched {
+        cachedByURI[pack.uri] = pack
       }
-      await cache.storeStarterPacks(mapped)
     }
 
     var out: [HydratedStarterPackOption] = []
-    for uri in uniqueURIs {
-      if let item = await cache.cachedStarterPack(for: uri.uriString()) {
+    out.reserveCapacity(uniqueKeys.count)
+    for key in uniqueKeys {
+      if let item = cachedByURI[key] {
         out.append(item)
       }
     }

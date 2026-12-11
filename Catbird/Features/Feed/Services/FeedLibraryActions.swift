@@ -127,6 +127,146 @@ final class FeedLibraryActions {
     try await perform(uri, destination: destination)
   }
 
+  /// Adds multiple feeds in one serialized read/persist/invalidation cycle.
+  func add(_ uris: [ATProtocolURI], to destination: FeedLibraryDestination = .saved) async throws
+    -> Int {
+    var seen = Set<String>()
+    var uniqueKeys: [String] = []
+    uniqueKeys.reserveCapacity(uris.count)
+    for uri in uris {
+      let key = uri.uriString()
+      if seen.insert(key).inserted {
+        uniqueKeys.append(key)
+      }
+    }
+    guard !uniqueKeys.isEmpty else { return 0 }
+
+    var needsSyncKeys = Set<String>()
+    for key in uniqueKeys {
+      intents[key] = .add(destination)
+      if case .pendingSync = states[key] {
+        needsSyncKeys.insert(key)
+      }
+      states[key] = .saving
+    }
+
+    let predecessor = tail
+    let capturedUniqueKeys = uniqueKeys
+    let capturedNeedsSyncKeys = needsSyncKeys
+    let task = Task<FeedLibraryMembership, Error> { @MainActor in
+      if let predecessor { _ = try? await predecessor.value }
+      do {
+        let preferences = try await self.read()
+        try self.checkAccount(preferences)
+        let oldSaved = preferences.savedFeeds
+        let oldPinned = preferences.pinnedFeeds
+
+        var changedKeys: [String] = []
+        for key in capturedUniqueKeys {
+          let beforeSaved = preferences.savedFeeds
+          let beforePinned = preferences.pinnedFeeds
+          switch destination {
+          case .saved:
+            if !preferences.pinnedFeeds.contains(key) && !preferences.savedFeeds.contains(key) {
+              preferences.savedFeeds.append(key)
+            }
+          case .unpinned:
+            preferences.pinnedFeeds.removeAll { $0 == key }
+            if !preferences.savedFeeds.contains(key) { preferences.savedFeeds.append(key) }
+          case .pinned:
+            preferences.savedFeeds.removeAll { $0 == key }
+            if !preferences.pinnedFeeds.contains(key) { preferences.pinnedFeeds.append(key) }
+          }
+          if beforeSaved != preferences.savedFeeds
+            || beforePinned != preferences.pinnedFeeds
+            || capturedNeedsSyncKeys.contains(key) {
+            changedKeys.append(key)
+          }
+        }
+
+        if !changedKeys.isEmpty {
+          let changedSet = Set(changedKeys)
+          let existingPending = self.pendingStore?.entries(accountDID: self.accountDID) ?? []
+          var previousByURI: [String: FeedLibraryPendingStore.Entry] = [:]
+          for entry in existingPending where changedSet.contains(entry.uri) {
+            previousByURI[entry.uri] = entry
+          }
+          let durableIntent: FeedLibraryPendingStore.Intent = switch destination {
+          case .saved: .saved
+          case .pinned: .pinned
+          case .unpinned: .unpinned
+          }
+          let recordedEntries = self.pendingStore?.recordBatch(
+            changedKeys,
+            intent: durableIntent,
+            accountDID: self.accountDID
+          ) ?? []
+
+          let outcome: FeedLibraryPersistence
+          do {
+            outcome = try await self.persist(preferences)
+          } catch {
+            if !recordedEntries.isEmpty {
+              self.pendingStore?.completeBatch(
+                recordedEntries,
+                accountDID: self.accountDID,
+                restoring: previousByURI
+              )
+            }
+            // Only these two fields belong to this operation. Do not restore a whole snapshot.
+            preferences.savedFeeds = oldSaved
+            preferences.pinnedFeeds = oldPinned
+            self.snapshot(preferences)
+            throw error
+          }
+
+          self.snapshot(preferences)
+          // Invalidation publishes the durable local library, not a server confirmation.
+          await self.invalidate()
+
+          switch outcome {
+          case .synced:
+            if !recordedEntries.isEmpty {
+              self.pendingStore?.completeBatch(recordedEntries, accountDID: self.accountDID)
+            }
+          case .pendingSync(let message):
+            self.logger.error("Feed library batch change kept locally pending sync: \(message)")
+            for key in capturedUniqueKeys {
+              if changedSet.contains(key) {
+                self.states[key] = .pendingSync(Self.pendingSyncMessage)
+              } else {
+                self.states[key] = .success(self.membership(for: key))
+              }
+            }
+            throw FeedLibraryActionError.pendingSync(message)
+          }
+        } else {
+          self.snapshot(preferences)
+        }
+
+        for key in capturedUniqueKeys {
+          self.states[key] = .success(self.membership(for: key))
+        }
+        return destination == .pinned ? .pinned : .saved
+      } catch {
+        if case FeedLibraryActionError.pendingSync = error {
+          throw error
+        }
+        let message = Self.failureMessage(for: error)
+        self.logger.error("Saving feed library batch change failed: \(error.localizedDescription)")
+        for key in capturedUniqueKeys {
+          if case .pendingSync = self.states[key] {} else {
+            self.states[key] = .failed(message)
+          }
+        }
+        throw error
+      }
+    }
+    tail = task
+    _ = try await task.value
+    return uniqueKeys.count
+  }
+
   /// Call only from an explicit Remove action in a manage menu.
   func remove(_ uri: ATProtocolURI) async throws {
     _ = try await perform(uri, destination: nil)
