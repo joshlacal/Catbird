@@ -1207,6 +1207,7 @@ final class AppState {
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1384,6 +1385,7 @@ final class AppState {
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1748,6 +1750,40 @@ final class AppState {
         set {
             _circleNotificationsModel = newValue
         }
+    }
+
+    @ObservationIgnored private var _moderationInboxModel: ModerationInboxModel?
+
+    /// Incremented whenever the cached moderation inbox model is reset or replaced so
+    /// mounted SwiftUI views re-evaluate even when `userDID` stays the same.
+    private(set) var moderationInboxGeneration: Int = 0
+
+    /// Model owning the Moderation Inbox state for this active account.
+    /// Created lazily on first access; reset on cleanup, account switch refresh, and client replacement.
+    @MainActor
+    var moderationInboxModel: ModerationInboxModel? {
+        get {
+            _ = moderationInboxGeneration
+            if let model = _moderationInboxModel {
+                return model
+            }
+            guard let model = ModerationInboxModel.live(client: atProtoClient) else {
+                return nil
+            }
+            _moderationInboxModel = model
+            return model
+        }
+        set {
+            _moderationInboxModel = newValue
+            moderationInboxGeneration &+= 1
+        }
+    }
+
+    /// Discards the cached Moderation Inbox model and notifies observers to re-evaluate.
+    @MainActor
+    func resetModerationInboxModel() {
+        _moderationInboxModel = nil
+        moderationInboxGeneration &+= 1
     }
 
 #if DEBUG
@@ -5385,6 +5421,7 @@ final class AppState {
         _circleNotificationService = nil
         _circleNotificationsModel = nil
         client = newClient
+        resetModerationInboxModel()
         ageAccess.startPreflight()
         #if DEBUG
         if let transport = e2eCircleTransport { installE2ECircleFixture(transport: transport) }
