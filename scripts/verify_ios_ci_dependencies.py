@@ -17,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / ".github/ci/ios-dependencies.json"
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
-LOCAL_PACKAGES = {"catbirdmacros": Path("Packages/CatbirdMacros")}
+LOCAL_PACKAGES = {
+    "catbirddependencies": Path("Packages/CatbirdDependencies"),
+    "catbirdmacros": Path("Packages/CatbirdMacros"),
+}
 
 
 def require(condition, message):

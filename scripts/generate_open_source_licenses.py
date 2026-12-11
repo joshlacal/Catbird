@@ -29,6 +29,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+UMBRELLA_RESOLVED = ROOT / "Packages/CatbirdDependencies/Package.resolved"
 OUTPUT = ROOT / "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
 PETREL = ROOT.parent / "Petrel"
 
@@ -106,8 +107,8 @@ def display_url(location):
     return location.removesuffix(".git")
 
 
-def load_pins():
-    return json.loads(RESOLVED.read_text())["pins"]
+def load_pins(path=RESOLVED):
+    return json.loads(path.read_text())["pins"]
 
 
 def build_entries(pins, checkouts, petrel):
@@ -208,6 +209,43 @@ def check_metadata(pins, catalog_text):
     return problems
 
 
+def check_umbrella_lockfile(umbrella_pins, xcode_pins, catalog_text):
+    """Return problems when Packages/CatbirdDependencies/Package.resolved drifts from Xcode or the catalog."""
+    problems = []
+    xcode_by_id = {pin["identity"]: pin for pin in xcode_pins}
+    catalogued = {m["name"]: m for m in ENTRY_PATTERN.finditer(catalog_text)}
+    for pin in umbrella_pins:
+        identity = pin["identity"]
+        if identity not in PACKAGES and identity not in NOT_SHIPPED:
+            problems.append(
+                f"{identity}: pin in Packages/CatbirdDependencies/Package.resolved is neither in "
+                "PACKAGES nor NOT_SHIPPED in scripts/generate_open_source_licenses.py"
+            )
+            continue
+        xcode_pin = xcode_by_id.get(identity)
+        if xcode_pin is not None and xcode_pin.get("state") != pin.get("state"):
+            problems.append(
+                f"{identity}: Packages/CatbirdDependencies/Package.resolved state {pin.get('state')} "
+                f"!= Catbird.xcodeproj Package.resolved state {xcode_pin.get('state')}"
+            )
+        if identity in PACKAGES:
+            name = PACKAGES[identity][0]
+            entry = catalogued.get(name)
+            version = pin["state"].get("version")
+            if entry is None:
+                problems.append(f"{identity}: no catalog entry named {name!r}")
+            else:
+                if entry["version"] != version:
+                    problems.append(
+                        f"{identity}: catalog version {entry['version']} != umbrella resolved {version}"
+                    )
+                if entry["url"] != display_url(pin["location"]):
+                    problems.append(
+                        f"{identity}: catalog URL {entry['url']} != umbrella resolved {display_url(pin['location'])}"
+                    )
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source-packages", type=pathlib.Path,
@@ -223,12 +261,24 @@ def main():
     pins = load_pins()
 
     if args.check_metadata:
-        problems = check_metadata(pins, OUTPUT.read_text())
+        catalog_text = OUTPUT.read_text()
+        problems = check_metadata(pins, catalog_text)
+        umbrella_count = 0
+        if UMBRELLA_RESOLVED.is_file():
+            umbrella_pins = load_pins(UMBRELLA_RESOLVED)
+            umbrella_count = len(umbrella_pins)
+            problems.extend(check_umbrella_lockfile(umbrella_pins, pins, catalog_text))
         for problem in problems:
             print(f"::error file={OUTPUT.relative_to(ROOT)}::{problem}")
         if problems:
             sys.exit(f"{len(problems)} license catalog problem(s); rerun this script with --source-packages")
-        print(f"License catalog metadata matches {len(pins)} pins in Package.resolved")
+        if umbrella_count:
+            print(
+                f"License catalog metadata matches {len(pins)} pins in Package.resolved "
+                f"and {umbrella_count} pins in Packages/CatbirdDependencies/Package.resolved"
+            )
+        else:
+            print(f"License catalog metadata matches {len(pins)} pins in Package.resolved")
         return
 
     if args.source_packages is None:
