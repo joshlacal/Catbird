@@ -1608,8 +1608,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let host = UIHostingController(rootView: viewer)
     host.modalPresentationStyle = .fullScreen
     host.overrideUserInterfaceStyle = .dark
-    if #available(iOS 18.0, *),
-       !UIAccessibility.isReduceMotionEnabled,
+    if !UIAccessibility.isReduceMotionEnabled,
        let zoomSource = request.zoomSource,
        zoomSource.sourceView(forIndex: 0) != nil {
       let thumbnailSize = request.thumbnail.size
