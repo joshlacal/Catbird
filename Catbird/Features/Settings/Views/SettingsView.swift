@@ -117,7 +117,9 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingAccounts) {
-            AccountSwitcherView().environment(AppStateManager.shared)
+            AccountSwitcherView()
+                .environment(AppStateManager.shared)
+                .environment(sceneContext)
         }
         .confirmationDialog("Unsaved Settings", isPresented: $showingDeparture, titleVisibility: .visible) {
             Button("Save") { resolveDeparture(save: true) }

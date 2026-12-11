@@ -140,20 +140,18 @@ final class StartupPresentationCoordinator {
     // Never stack or replace an active startup sheet.
     guard activeSheet == nil else { return }
 
-    // Never fire over a composer (from any host), Settings, external intent, or account transition.
+    // Never fire over a composer (from any host), Settings, account switcher, external intent, or account transition.
     guard !isBlockedByOtherModal,
           sceneContext.postComposerRequest == nil,
           sceneContext.settingsRequest == nil,
+          !sceneContext.isAccountSwitcherPresented,
           !appState.isTransitioningAccounts,
           !sceneContext.isInvalidated else {
       return
     }
 
     // 1. Community Standards Gate (highest priority).
-    if CommunityStandards.consumeAcceptanceBeforeSignIn() {
-      CommunityStandards.recordAcceptance(for: did)
-    }
-    if !CommunityStandards.hasAcceptedCurrentVersion(for: did) {
+    if !CommunityStandards.applyPendingAcceptanceIfNeeded(for: did) {
       activeSheet = .communityStandards(accountDID: did)
       return
     }
@@ -165,7 +163,8 @@ final class StartupPresentationCoordinator {
       guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
             activeSheet == nil, !isBlockedByOtherModal,
             sceneContext.postComposerRequest == nil,
-            sceneContext.settingsRequest == nil else {
+            sceneContext.settingsRequest == nil,
+            !sceneContext.isAccountSwitcherPresented else {
         return
       }
     }
@@ -181,35 +180,44 @@ final class StartupPresentationCoordinator {
     if !FirstInstallSetupPolicy.isAutomatedLaunch() {
       let accountHash = ExperimentalSettings.shared.accountHash(for: did)
       if !FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash) {
-        try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
-              activeSheet == nil, !isBlockedByOtherModal,
-              sceneContext.postComposerRequest == nil,
-              sceneContext.settingsRequest == nil else {
-          return
-        }
-
-        if appState.circleCapabilityProbeState != .finished {
-          try? await Task.sleep(for: .milliseconds(900))
+        let completedOnDevice = FirstInstallSetupPolicy.hasCompletedOnDevice()
+        if !completedOnDevice {
+          try? await Task.sleep(for: .milliseconds(350))
           guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
                 activeSheet == nil, !isBlockedByOtherModal,
                 sceneContext.postComposerRequest == nil,
-                sceneContext.settingsRequest == nil else {
+                sceneContext.settingsRequest == nil,
+                !sceneContext.isAccountSwitcherPresented else {
             return
+          }
+
+          if appState.circleCapabilityProbeState != .finished {
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
+                  activeSheet == nil, !isBlockedByOtherModal,
+                  sceneContext.postComposerRequest == nil,
+                  sceneContext.settingsRequest == nil,
+                  !sceneContext.isAccountSwitcherPresented else {
+              return
+            }
           }
         }
 
-        let notificationStatus = await currentNotificationAuthorizationStatus()
+        let notificationStatus = completedOnDevice
+          ? .notDetermined
+          : await currentNotificationAuthorizationStatus()
         guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
               activeSheet == nil, !isBlockedByOtherModal,
               sceneContext.postComposerRequest == nil,
-              sceneContext.settingsRequest == nil else {
+              sceneContext.settingsRequest == nil,
+              !sceneContext.isAccountSwitcherPresented else {
           return
         }
 
         let input = FirstInstallSetupEligibilityInput(
           accountDID: did,
           alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash),
+          hasCompletedOnDevice: completedOnDevice,
           isWelcomeOnboardingShowing: appState.onboardingManager.showWelcomeSheet,
           hasCompletedWelcomeOnboarding: appState.onboardingManager.hasCompletedWelcome(for: did),
           hasAcceptedCommunityStandards: CommunityStandards.hasAcceptedCurrentVersion(for: did),
@@ -303,6 +311,7 @@ struct StartupPresentationQueueModifier: ViewModifier {
     let activeNuxAnnouncement: NuxID?
     let hasActiveComposer: Bool
     let hasActiveSettings: Bool
+    let isAccountSwitcherPresented: Bool
     let isBlockedByOtherModal: Bool
     let evaluationRevision: UInt64
   }
@@ -320,6 +329,7 @@ struct StartupPresentationQueueModifier: ViewModifier {
       activeNuxAnnouncement: appState.nuxPresenter.activeAnnouncement,
       hasActiveComposer: sceneContext.postComposerRequest != nil,
       hasActiveSettings: sceneContext.settingsRequest != nil,
+      isAccountSwitcherPresented: sceneContext.isAccountSwitcherPresented,
       isBlockedByOtherModal: isBlockedByOtherModal,
       evaluationRevision: coordinator.evaluationRevision
     )
@@ -336,6 +346,11 @@ struct StartupPresentationQueueModifier: ViewModifier {
         }
       }
       .onChange(of: sceneContext.settingsRequest != nil) { wasShowing, isShowing in
+        if wasShowing && !isShowing {
+          coordinator.scheduleReevaluation(delayMilliseconds: 300)
+        }
+      }
+      .onChange(of: sceneContext.isAccountSwitcherPresented) { wasShowing, isShowing in
         if wasShowing && !isShowing {
           coordinator.scheduleReevaluation(delayMilliseconds: 300)
         }
