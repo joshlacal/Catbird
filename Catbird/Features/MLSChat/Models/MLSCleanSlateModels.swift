@@ -936,16 +936,76 @@ final class MLSBlockCoordinator {
 
   func affectedConversations(for did: String) async -> [MLSConversationModel] {
     guard let rows = try? await coordinator.listConversations(limit: 100) else { return [] }
-    let selfDID = coordinator.accountDid
-    var matched: [MLSConversationModel] = []
+    return await Self.resolveAffectedConversations(
+      for: did,
+      selfDID: coordinator.accountDid,
+      rows: rows,
+      memberCache: coordinator.memberCache,
+      fetchMessagesBatch: { ids, limit in
+        await coordinator.listMessagesBatch(conversationIds: ids, limit: limit)
+      }
+    )
+  }
+
+  /// Scans `rows` for conversations with recent messages sent by `did`, reusing valid
+  /// cached recent senders from `memberCache` and batch-fetching uncached or shallowly
+  /// cached conversations concurrently.
+  static func resolveAffectedConversations(
+    for did: String,
+    selfDID: String,
+    rows: [MLSConversationRow],
+    memberCache: MLSConversationMemberCache,
+    fetchMessagesBatch: ([String], UInt32) async -> [String: [MLSMessageRow]]
+  ) async -> [MLSConversationModel] {
+    memberCache.resetIfNeeded(for: selfDID)
+    guard !rows.isEmpty, !Task.isCancelled else { return [] }
+
+    let scanLimit: UInt32 = 50
+    let normalizedTarget = MLSConversationMemberCache.normalizedRootDID(did)
+    var matchedIDs = Set<String>()
+    var rowsToFetch: [MLSConversationRow] = []
+
     for row in rows {
-      if let messages = try? await coordinator.listMessages(conversationId: row.conversationId, limit: 50),
-         messages.contains(where: { $0.senderDid == did })
-      {
-        matched.append(MLSConversationModel(row: row, currentUserDID: selfDID))
+      let version = MLSConversationMemberCache.RecentSendersVersion(row: row)
+      if let cached = memberCache.recentSenders(for: row.conversationId, version: version) {
+        if cached.containsSender(did) {
+          matchedIDs.insert(row.conversationId)
+          continue
+        }
+        if cached.covers(limit: scanLimit) {
+          continue
+        }
+      }
+      rowsToFetch.append(row)
+    }
+
+    if !rowsToFetch.isEmpty && !Task.isCancelled {
+      let fetchedByID = await fetchMessagesBatch(rowsToFetch.map(\.conversationId), scanLimit)
+      if !Task.isCancelled {
+        for row in rowsToFetch {
+          guard let messages = fetchedByID[row.conversationId] else { continue }
+          let senders = messages.map(\.senderDid)
+          memberCache.setRecentSenders(
+            senders,
+            for: row.conversationId,
+            version: MLSConversationMemberCache.RecentSendersVersion(row: row),
+            coveredLimit: scanLimit,
+            isComplete: messages.count < Int(scanLimit)
+          )
+          if messages.contains(where: {
+            MLSConversationMemberCache.normalizedRootDID($0.senderDid) == normalizedTarget
+          }) {
+            matchedIDs.insert(row.conversationId)
+          }
+        }
       }
     }
-    return matched
+
+    return rows.compactMap { row in
+      matchedIDs.contains(row.conversationId)
+        ? MLSConversationModel(row: row, currentUserDID: selfDID)
+        : nil
+    }
   }
 }
 

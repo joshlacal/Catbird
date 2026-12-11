@@ -653,6 +653,11 @@ final class AppState {
     @ObservationIgnored
     @MainActor private var mlsBlockCoordinatorStorage: MLSBlockCoordinator?
 
+    /// Shared per-account MLS conversation summary & member cache used across iOS/macOS
+    /// chat views, direct-chat lookups, conflict recovery, and block scanning.
+    @ObservationIgnored
+    @MainActor lazy var mlsSummaryCache = MLSConversationSummaryCache(accountDID: userDID)
+
     /// Bridges Bluesky social blocks and MLS group membership.
     @MainActor var mlsBlockCoordinator: MLSBlockCoordinator? {
         if let existing = mlsBlockCoordinatorStorage { return existing }
@@ -1203,6 +1208,7 @@ final class AppState {
         let coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsAPIClientStorage = nil
         _circleNotificationsModel = nil
         _circleNotificationService = nil
@@ -2358,7 +2364,15 @@ final class AppState {
                     await coordinator.close()
                     return nil
                 }
+                self.mlsSummaryCache.attach(
+                    memberCache: coordinator.memberCache,
+                    accountDID: coordinator.accountDid
+                )
+                coordinator.onCloseCallback = { [weak self] in
+                    self?.mlsSummaryCache.clear()
+                }
                 coordinator.onChangeCallback = { [weak self] event in
+                    self?.mlsSummaryCache.handlePlatformChange(event)
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         switch event {
@@ -2421,6 +2435,7 @@ final class AppState {
         let coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsSyncIncompleteConversationIDs = []
         // I5: the key manager and opener belong to the coordinator being closed.
         circleEncryptionCache.reset()
@@ -3987,6 +4002,7 @@ final class AppState {
         var coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsConversations = []
         mlsConversationsDidChange += 1
         mlsSyncIncompleteConversationIDs = []
