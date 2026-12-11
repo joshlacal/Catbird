@@ -258,28 +258,7 @@ private final class SettingsTipFixtureClient: SupportTipClient {
     if ProcessInfo.processInfo.arguments.contains("--settings-support-retry"), loadCount == 1 {
       return []
     }
-    return [
-      SupportTipProduct(
-        id: SupportTipStore.monthlySubscriptionProductID,
-        displayName: "Support Catbird Monthly",
-        displayPrice: "$3.99",
-        price: 3.99,
-        kind: .recurringSubscription,
-        billingPeriod: .monthly
-      ),
-      SupportTipProduct(
-        id: SupportTipStore.yearlySubscriptionProductID,
-        displayName: "Support Catbird Yearly",
-        displayPrice: "$39.99",
-        price: 39.99,
-        kind: .recurringSubscription,
-        billingPeriod: .yearly
-      ),
-      SupportTipProduct(id: "blue.catbird.support.onetime.small", displayName: "Small Support", displayPrice: "$4.99", price: 4.99),
-      SupportTipProduct(id: "blue.catbird.support.onetime.medium", displayName: "Medium Support", displayPrice: "$9.99", price: 9.99),
-      SupportTipProduct(id: "blue.catbird.support.onetime.large", displayName: "Large Support", displayPrice: "$19.99", price: 19.99),
-      SupportTipProduct(id: "blue.catbird.support.onetime.extralarge", displayName: "Extra Large Support", displayPrice: "$49.99", price: 49.99)
-    ].filter { identifiers.contains($0.id) }
+    return SupportTipStore.fixtureCatalog.filter { identifiers.contains($0.id) }
   }
 
   func purchase(productID: String) async throws -> SupportTipPurchaseResult {
