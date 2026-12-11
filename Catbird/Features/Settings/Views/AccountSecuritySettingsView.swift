@@ -418,20 +418,11 @@ struct AccountSecuritySettingsView: View {
         let expectedDID = appState.userDID
         let expectedRevision = AppStateManager.shared.settingsAccountContextRevision
         try await appStateManager.authentication.ensureGatewayPermission(permission) { authURL in
-            if #available(iOS 17.4, macOS 14.4, *) {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-                    preferredBrowserSession: .shared,
-                    additionalHeaderFields: [:]
-                )
-            } else {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callbackURLScheme: "catbird",
-                    preferredBrowserSession: .shared
-                )
-            }
+            try await webAuthenticationSession.authenticateCatbird(
+                using: authURL,
+                callbackRoute: .permissionCallback,
+                preferredBrowserSession: .shared
+            )
         }
         guard appState.userDID == expectedDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else {
             throw GatewayPermissionError.stateChanged
