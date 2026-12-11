@@ -517,6 +517,11 @@ final class AppStateManager {
     await authManager.initialize()
     await CatbirdLexiconRegistration.ensureRegistered()
 
+    // Retry any pending post-deletion encrypted backup erasures persisted in Keychain.
+    Task { @MainActor in
+      await AccountDeletionCoordinator.retryPendingPostDeletionErasures()
+    }
+
     // Check if we have an authenticated session
     if case .authenticated(let userDID) = authManager.state {
       logger.info("✅ Found authenticated session for: \(userDID)")

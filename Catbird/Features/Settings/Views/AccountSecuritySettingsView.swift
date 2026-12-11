@@ -4,7 +4,7 @@ import Petrel
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct CARFileDocument: FileDocument {
+struct CARFileDocument: FileDocument {
     static var readableContentTypes: [UTType] {
         if let carType = UTType(filenameExtension: "car") {
             return [carType, .data]
@@ -64,10 +64,13 @@ struct AccountSecuritySettingsView: View {
     @State private var draftSyncOn = ExperimentalSettings.shared.draftSyncEnabled
     @State private var changingDraftSync = false
 
-    // Security and sign out
+    // Security, deactivation, and sign out
     @State private var changingAppLock = false
     @State private var signOutPreflight = SignOutPreflightCoordinator()
     @State private var accountDeletionTarget: AccountDeletionTarget?
+    @State private var confirmingDeactivation = false
+    @State private var isDeactivating = false
+    @State private var deactivationTask: Task<Void, Never>?
 
     // Alerts
     @State private var alert: AccountAlert?
@@ -138,14 +141,26 @@ struct AccountSecuritySettingsView: View {
         } message: { item in
             Text(item.message)
         }
-        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData)
+        .confirmationDialog("Deactivate Account?", isPresented: $confirmingDeactivation, titleVisibility: .visible) {
+            Button("Deactivate Account", role: .destructive) {
+                deactivateAccount()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your profile, posts, feeds, and lists will be hidden until you sign back in and reactivate your account. Your handle, social graph, and encrypted chat backups stay intact.")
+        }
+        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData || isDeactivating)
         .onChange(of: appStateManager.lifecycle.userDID) { _, _ in
             cancelCircleSetup()
+            deactivationTask?.cancel()
+            deactivationTask = nil
         }
         .onDisappear {
             cancelCircleSetup()
             exportTask?.cancel()
             exportTask = nil
+            deactivationTask?.cancel()
+            deactivationTask = nil
         }
     }
 
@@ -328,17 +343,25 @@ struct AccountSecuritySettingsView: View {
             Button("Erase Catbird Data", role: .destructive) {
                 showAccountSheet(purpose: .eraseCatbirdData)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivating || appState.userDID.isEmpty)
             .settingsControl(.init(rawValue: "account.erase"))
+
+            Button("Deactivate Account", role: .destructive) {
+                confirmingDeactivation = true
+            }
+            .disabled(signOutPreflight.isSigningOut || isDeactivating || appState.userDID.isEmpty)
+            .accessibilityIdentifier("AccountSettings.Deactivate")
+            .settingsControl(.init(rawValue: "account.deactivate"))
+            if isDeactivating { ProgressView("Deactivating account…") }
 
             Button("Delete Account", role: .destructive) {
                 showAccountSheet(purpose: .deletionOptions)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivating || appState.userDID.isEmpty)
             .accessibilityIdentifier("AccountDeletion.Delete")
             .settingsControl(.init(rawValue: "account.delete"))
         } footer: {
-            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Your Bluesky account and posts stay. Delete Account permanently deletes your Bluesky account.")
+            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Your Bluesky account and posts stay. Deactivate Account temporarily hides your profile and posts until you sign back in. Delete Account permanently deletes your Bluesky account.")
         }
     }
 
@@ -510,6 +533,55 @@ struct AccountSecuritySettingsView: View {
         }
     }
 
+    // MARK: - Account deactivation
+
+    @MainActor
+    private func deactivateAccount() {
+        guard mountedAccountDID == appState.userDID,
+              mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true,
+              let client = appState.atProtoClient else {
+            handleAPIError(AuthError.clientNotInitialized, operation: "deactivate your account")
+            return
+        }
+        let targetDID = appState.userDID
+        let targetRevision = AppStateManager.shared.settingsAccountContextRevision
+        let originatingAppState = appState
+        isDeactivating = true
+
+        deactivationTask?.cancel()
+        deactivationTask = Task { @MainActor in
+            defer { isDeactivating = false }
+            do {
+                let responseCode = try await AccountDeletionCoordinator.deactivateHostedAccount(
+                    forDID: targetDID,
+                    revision: targetRevision,
+                    appState: originatingAppState,
+                    client: client,
+                    ensurePermission: {
+                        try await ensurePermission(.accountStatusManage)
+                    }
+                )
+                if !(200...299).contains(responseCode), !Task.isCancelled {
+                    logger.error("deactivateAccount returned status \(responseCode)")
+                    alert = AccountAlert(
+                        title: "Couldn’t Deactivate Account",
+                        message: "Your account wasn’t deactivated. Try again."
+                    )
+                }
+            } catch is CancellationError {
+                // User cancelled permission upgrade or account changed.
+            } catch GatewayPermissionError.cancelled {
+                // User cancelled permission upgrade.
+            } catch GatewayPermissionError.stateChanged {
+                // Discard results from a superseded authentication session.
+            } catch {
+                guard !Task.isCancelled,
+                      mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true else { return }
+                handleAPIError(error, operation: "deactivate your account")
+            }
+        }
+    }
+
     // MARK: - Data export
 
     @MainActor
@@ -519,9 +591,7 @@ struct AccountSecuritySettingsView: View {
               let client = appState.atProtoClient else { return }
         let userDID = appState.userDID
         let operationRevision = AppStateManager.shared.settingsAccountContextRevision
-        let handle = profile?.handle.description ?? userDID
-        let sanitizedHandle = handle.replacingOccurrences(of: "/", with: "-")
-        exportFilename = "\(sanitizedHandle)-repository.car"
+        let handle = profile?.handle.description
         isExportingData = true
 
         exportTask?.cancel()
@@ -529,19 +599,18 @@ struct AccountSecuritySettingsView: View {
             defer { isExportingData = false }
             do {
                 let originatingAppState = appState
-                try await originatingAppState.performSettingsAccountOperation {
-                    try Task.checkCancellation()
-                    let (code, output) = try await client.com.atproto.sync.getRepo(
-                        input: .init(did: try DID(didString: userDID))
-                    )
-                    guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }
-                    if code == 200, let output = output, !output.data.isEmpty {
-                        self.exportDocument = CARFileDocument(data: output.data)
-                        self.isShowingFileExporter = true
-                    } else {
-                        logger.error("Repository export returned status \(code)")
-                        alert = AccountAlert(title: "Couldn’t Download Your Data", message: "Couldn’t get your data from Bluesky. Try again.")
-                    }
+                if let exported = try await AccountDeletionCoordinator.exportRepositoryCAR(
+                    forDID: userDID,
+                    handle: handle,
+                    revision: operationRevision,
+                    appState: originatingAppState,
+                    client: client
+                ) {
+                    self.exportFilename = exported.filename
+                    self.exportDocument = CARFileDocument(data: exported.data)
+                    self.isShowingFileExporter = true
+                } else {
+                    alert = AccountAlert(title: "Couldn’t Download Your Data", message: "Couldn’t get your data from Bluesky. Try again.")
                 }
             } catch {
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }

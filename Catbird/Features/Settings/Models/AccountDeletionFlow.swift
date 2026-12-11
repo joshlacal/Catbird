@@ -141,8 +141,8 @@ struct PDSDirectDeletionClient: Sendable {
     guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
       throw PDSDirectDeletionError.invalidPDSEndpoint
     }
-    let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedToken.isEmpty else {
+    let normalizedToken = AccountDeletionConfirmationCode.normalize(token)
+    guard !normalizedToken.isEmpty else {
       throw PDSDirectDeletionError.missingConfirmationToken
     }
     guard !password.isEmpty else {
@@ -153,7 +153,7 @@ struct PDSDirectDeletionClient: Sendable {
     let payload: [String: String] = [
       "did": did,
       "password": password,
-      "token": trimmedToken,
+      "token": normalizedToken,
     ]
     var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
     request.httpMethod = "POST"
@@ -221,6 +221,122 @@ enum HostedPeerErasureError: LocalizedError {
   }
 }
 
+/// Keychain-only store for pending post-deletion Labyrinth erasure capabilities.
+///
+/// If `com.atproto.server.deleteAccount` succeeds (HTTP 2xx) but the device loses connectivity
+/// before redeeming the pre-authorized erasure capability, the receipt is stored here with
+/// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and purged immediately after every
+/// delivery service confirms erasure. Capabilities are never logged in `OSLog`.
+final class PendingPostDeletionErasureStore: Sendable {
+  static let shared = PendingPostDeletionErasureStore()
+
+  private let backend: any KeychainBackend
+  private let service: String
+  private let account: String
+  private let accessGroup: String?
+  private let useDataProtectionKeychain: Bool
+  private let lock = OSAllocatedUnfairLock()
+
+  init(
+    backend: any KeychainBackend = SystemKeychainBackend(),
+    service: String = "blue.catbird.accountDeletion.pendingErasure",
+    account: String = "pending-capabilities",
+    accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared"),
+    useDataProtectionKeychain: Bool = true
+  ) {
+    self.backend = backend
+    self.service = service
+    self.account = account
+    self.accessGroup = accessGroup
+    self.useDataProtectionKeychain = useDataProtectionKeychain
+  }
+
+  func all() -> [MLSHostedAccountErasureCapability] {
+    lock.withLock {
+      loadUnlocked()
+    }
+  }
+
+  func save(_ capability: MLSHostedAccountErasureCapability) throws {
+    try lock.withLock {
+      var items = loadUnlocked()
+      items.removeAll { $0.id == capability.id }
+      items.append(capability)
+      try persistUnlocked(items)
+    }
+  }
+
+  func remove(id: UUID) {
+    lock.withLock {
+      var items = loadUnlocked()
+      let before = items.count
+      items.removeAll { $0.id == id }
+      guard items.count != before else { return }
+      if items.isEmpty {
+        _ = backend.delete(baseQuery())
+      } else {
+        try? persistUnlocked(items)
+      }
+    }
+  }
+
+  func clearAll() {
+    lock.withLock {
+      _ = backend.delete(baseQuery())
+    }
+  }
+
+  private func baseQuery() -> [String: Any] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+    ]
+    if let accessGroup, !accessGroup.isEmpty {
+      query[kSecAttrAccessGroup as String] = accessGroup
+    }
+    #if os(macOS)
+    if useDataProtectionKeychain {
+      query[kSecUseDataProtectionKeychain as String] = true
+    }
+    #endif
+    return query
+  }
+
+  private func loadUnlocked() -> [MLSHostedAccountErasureCapability] {
+    var query = baseQuery()
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    let (status, item) = backend.copyMatching(query)
+    guard status == errSecSuccess,
+          let data = item as? Data,
+          let decoded = try? JSONDecoder().decode([MLSHostedAccountErasureCapability].self, from: data)
+    else {
+      return []
+    }
+    return decoded
+  }
+
+  private func persistUnlocked(_ items: [MLSHostedAccountErasureCapability]) throws {
+    let encoded = try JSONEncoder().encode(items)
+    let updateStatus = backend.update(baseQuery(), [kSecValueData as String: encoded])
+    if updateStatus == errSecSuccess {
+      return
+    }
+    if updateStatus == errSecItemNotFound {
+      var addQuery = baseQuery()
+      addQuery[kSecValueData as String] = encoded
+      addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      let addStatus = backend.add(addQuery)
+      guard addStatus == errSecSuccess else {
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(addStatus))
+      }
+      return
+    }
+    throw NSError(domain: NSOSStatusErrorDomain, code: Int(updateStatus))
+  }
+}
+
 /// Coordinates the deletion and erasure of Catbird-held account data to satisfy
 /// App Store Review Guideline 5.1.1(v).
 @MainActor
@@ -245,24 +361,23 @@ struct AccountDeletionCoordinator {
     try await directClient.requestAccountDelete(pdsURL: pdsURL, accessJwt: accessJwt)
   }
 
-  /// Executes permanent hosted PDS account deletion in the only fail-safe order available to the
-  /// current APIs, after a separate UI warning explicitly accepts the non-atomic boundary:
-  /// 1. Pre-validates `(did, password)` via ephemeral `com.atproto.server.createSession` BEFORE
-  ///    running any irreversible Labyrinth/MLS server backup erasure.
-  /// 1a. Best effort, removes the account's Circles from its PDS (`CircleAccountErasure`): deletes
-  ///    the Circles it owns and clears its records from other owners' Circles. Never blocks deletion.
-  /// 2. Runs fail-closed `eraseServerSideLabyrinthDataIfAuthenticated` while OAuth/Spaces credentials
-  ///    are still live. All participating delivery services must confirm erasure. AT Protocol cannot
-  ///    validate `confirmationToken` without consuming it through `deleteAccount`, so a rejected or
-  ///    expired token can leave the hosted account without that encrypted history.
-  /// 3. Calls `com.atproto.server.deleteAccount` directly on `pdsURL`.
-  /// 4. Wipes the remaining local Catbird SwiftData, caches, Keychain items, and OAuth session.
+  /// Executes permanent hosted PDS account deletion with deferred post-deletion backup erasure:
+  /// 1. Pre-validates `(did, password)` via ephemeral `com.atproto.server.createSession`.
+  /// 2. Obtains a short-lived, single-use Labyrinth erasure capability while the OAuth session
+  ///    is live, without modifying any remote or local encrypted chat data.
+  /// 2a. Best effort, removes the account's Circles from its PDS (`CircleAccountErasure`).
+  /// 3. Calls `com.atproto.server.deleteAccount` directly on `pdsURL`. If the PDS rejects the
+  ///    code (`InvalidToken` / `ExpiredToken`) or fails, revokes/discards the unused capability
+  ///    leaving all encrypted chat backups and local state intact.
+  /// 4. Only after HTTP 2xx from `deleteAccount`, persists the capability in Keychain, redeems
+  ///    it so every participating delivery service confirms erasure, purges the Keychain receipt
+  ///    on confirmation (or retains it for next-launch retry), and wipes remaining local data.
   static func performHostedAccountDeletion(
     forDID did: String,
     password: String,
     confirmationToken: String,
     authFactorToken: String? = nil,
-    remoteErasureConsent: HostedAccountDeletionRemoteErasureConsent,
+    remoteErasureConsent: HostedAccountDeletionRemoteErasureConsent = .explicitlyConfirmed,
     pdsURL: URL,
     storageRoot: URL? = nil,
     keystore: any PlatformKeyStore = KeychainPlatformKeyStore(),
@@ -274,8 +389,17 @@ struct AccountDeletionCoordinator {
     remoteMLSErasure: (@MainActor @Sendable (String) async throws -> Void)? = nil,
     localErasureOverride: (@MainActor @Sendable (String) async throws -> Void)? = nil,
     circleErasureTransport: (any CircleAccountErasureTransport)? = nil,
-    directClient: PDSDirectDeletionClient = PDSDirectDeletionClient()
+    directClient: PDSDirectDeletionClient = PDSDirectDeletionClient(),
+    pendingErasureStore: PendingPostDeletionErasureStore = .shared
   ) async throws {
+    var preparedCoordinator: MLSClientCoordinator?
+    var openedTransientCoordinator = false
+    defer {
+      if openedTransientCoordinator, let transient = preparedCoordinator {
+        Task { await transient.close() }
+      }
+    }
+
     try await HostedAccountDeletionSequence.run(
       password: password,
       confirmationToken: confirmationToken,
@@ -288,6 +412,39 @@ struct AccountDeletionCoordinator {
           authFactorToken: authFactorToken
         )
       },
+      prepareRemoteErasureCapability: {
+        if remoteMLSErasure != nil {
+          let now = Date()
+          return MLSHostedAccountErasureCapability(
+            accountDid: did,
+            homeDsEndpoint: MLSEnvironment.production.endpointURL,
+            homeDsDid: MLSEnvironment.production.bareServiceDID,
+            authorizationToken: "",
+            issuedAt: now,
+            expiresAt: now.addingTimeInterval(300)
+          )
+        }
+        let resolved = try await resolveCoordinatorForHostedErasure(
+          forDID: did,
+          storageRoot: storageRoot,
+          keystore: keystore,
+          appStateOverride: appStateOverride,
+          clientOverride: clientOverride,
+          coordinatorOverride: coordinatorOverride
+        )
+        preparedCoordinator = resolved.coordinator
+        openedTransientCoordinator = resolved.openedTransient
+        do {
+          return try await resolved.coordinator.obtainHostedAccountErasureCapability()
+        } catch CatbirdMLS.MlsError.PendingDeviceAccess {
+          throw AccountErasureRecoveryRequired()
+        } catch CatbirdMLS.MlsError.InvalidState(let message) where message.localizedCaseInsensitiveContains("enroll") {
+          throw AccountErasureRecoveryRequired()
+        }
+      },
+      revokeRemoteErasureCapability: { capability in
+        preparedCoordinator?.revokeHostedAccountErasureCapability(capability)
+      },
       eraseCircles: {
         await eraseCirclesIfAuthenticated(
           forDID: did,
@@ -296,32 +453,38 @@ struct AccountDeletionCoordinator {
           transportOverride: circleErasureTransport
         )
       },
-      eraseRemoteEncryptedData: {
-        try await eraseServerSideLabyrinthDataIfAuthenticated(
-          forDID: did,
-          storageRoot: storageRoot,
-          keystore: keystore,
-          appStateOverride: appStateOverride,
-          clientOverride: clientOverride,
-          coordinatorOverride: coordinatorOverride,
-          requirePeerErasureConfirmation: true,
-          remoteMLSErasure: remoteMLSErasure
-        )
-      },
-      deleteHostedAccount: { accessJwt, trimmedToken in
+      deleteHostedAccount: { accessJwt, normalizedToken in
         try await directClient.deleteAccount(
           pdsURL: pdsURL,
           did: did,
           password: password,
-          token: trimmedToken,
+          token: normalizedToken,
           accessJwt: accessJwt
         )
       },
+      persistPendingErasureCapability: { capability in
+        try pendingErasureStore.save(capability)
+      },
+      eraseRemoteEncryptedData: { capability in
+        if let remoteMLSErasure {
+          try await remoteMLSErasure(did)
+          return
+        }
+        if let coordinator = preparedCoordinator {
+          try await redeemCapabilityWithApprovedDevice(coordinator, capability: capability)
+        } else {
+          try await redeemPendingCapability(capability)
+        }
+      },
+      clearPendingErasureCapability: { capability in
+        pendingErasureStore.remove(id: capability.id)
+      },
       eraseRemainingLocalData: {
         let state = erasureAppState(for: did, override: appStateOverride)
-        if let coordinator = coordinatorOverride ?? state?.mlsCoordinator {
+        if let coordinator = preparedCoordinator ?? coordinatorOverride ?? state?.mlsCoordinator {
           await coordinator.close()
         }
+        openedTransientCoordinator = false
         if let localErasureOverride {
           try await localErasureOverride(did)
         } else {
@@ -336,6 +499,95 @@ struct AccountDeletionCoordinator {
         }
       }
     )
+  }
+
+  /// Retries redemption of any pending post-deletion Labyrinth erasure capabilities persisted in
+  /// Keychain from an earlier deletion whose remote confirmation was interrupted (e.g., offline).
+  /// Purges each receipt from Keychain immediately upon confirmation.
+  @discardableResult
+  static func retryPendingPostDeletionErasures(
+    store: PendingPostDeletionErasureStore = .shared,
+    redeem: (@Sendable (MLSHostedAccountErasureCapability) async throws -> Void)? = nil
+  ) async -> Int {
+    let pending = store.all()
+    guard !pending.isEmpty else { return 0 }
+    var confirmedCount = 0
+    for capability in pending {
+      do {
+        if let redeem {
+          try await redeem(capability)
+        } else {
+          try await redeemPendingCapability(capability)
+        }
+        store.remove(id: capability.id)
+        confirmedCount += 1
+        logger.info("✅ Confirmed and cleared pending post-deletion backup erasure")
+      } catch {
+        logger.warning("⚠️ Pending post-deletion backup erasure retry deferred: \(error.localizedDescription)")
+      }
+    }
+    return confirmedCount
+  }
+
+  /// Exports the account's public repository as a `.car` archive while enforcing
+  /// `SettingsAccountBoundary` checks before and after the network call.
+  static func exportRepositoryCAR(
+    forDID did: String,
+    handle: String?,
+    revision: UInt64,
+    appState: AppState,
+    client: ATProtoClient
+  ) async throws -> (filename: String, data: Data)? {
+    let sanitizedHandle = (handle ?? did).replacingOccurrences(of: "/", with: "-")
+    let filename = "\(sanitizedHandle)-repository.car"
+    return try await appState.performSettingsAccountOperation {
+      try Task.checkCancellation()
+      guard SettingsAccountBoundary.isCurrent(did, revision: revision) else {
+        throw CancellationError()
+      }
+      let (code, output) = try await client.com.atproto.sync.getRepo(
+        input: .init(did: try DID(didString: did))
+      )
+      guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(did, revision: revision) else {
+        throw CancellationError()
+      }
+      if code == 200, let output, !output.data.isEmpty {
+        return (filename: filename, data: output.data)
+      }
+      logger.error("Repository export returned status \(code)")
+      return nil
+    }
+  }
+
+  /// Temporarily deactivates the hosted account via `com.atproto.server.deactivateAccount` after
+  /// upgrading OAuth scope (`GatewayPermission.accountStatusManage`) and enforcing
+  /// `SettingsAccountBoundary` checks on every async step, then signs out cleanly on 2xx.
+  static func deactivateHostedAccount(
+    forDID did: String,
+    revision: UInt64,
+    appState: AppState,
+    client: ATProtoClient,
+    ensurePermission: @MainActor () async throws -> Void
+  ) async throws -> Int {
+    let responseCode = try await appState.performSettingsAccountOperation {
+      try Task.checkCancellation()
+      guard appState.userDID == did, SettingsAccountBoundary.isCurrent(did, revision: revision) else {
+        throw GatewayPermissionError.stateChanged
+      }
+      try await ensurePermission()
+      guard !Task.isCancelled,
+            appState.userDID == did,
+            SettingsAccountBoundary.isCurrent(did, revision: revision) else {
+        throw GatewayPermissionError.stateChanged
+      }
+      return try await client.com.atproto.server.deactivateAccount(
+        input: .init(deleteAfter: nil)
+      )
+    }
+    if (200...299).contains(responseCode) {
+      try? await appState.handleLogout()
+    }
+    return responseCode
   }
 
   /// Erases all account data held by Catbird:
@@ -506,6 +758,79 @@ struct AccountDeletionCoordinator {
     }
 
     throw AccountErasureRecoveryRequired()
+  }
+
+  private static func resolveCoordinatorForHostedErasure(
+    forDID did: String,
+    storageRoot: URL?,
+    keystore: any PlatformKeyStore,
+    appStateOverride: AppState?,
+    clientOverride: ATProtoClient?,
+    coordinatorOverride: MLSClientCoordinator?
+  ) async throws -> (coordinator: MLSClientCoordinator, openedTransient: Bool) {
+    if let coordinatorOverride {
+      return (coordinatorOverride, false)
+    }
+
+    let resolvedAppState = erasureAppState(for: did, override: appStateOverride)
+    let resolvedClient = clientOverride ?? resolvedAppState?.atProtoClient ?? AppStateManager.shared.authentication.client
+    guard let client = resolvedClient,
+          (await client.getCurrentAccount())?.did == did
+    else {
+      throw AccountErasureRecoveryRequired()
+    }
+
+    var coordinator = resolvedAppState?.mlsCoordinator
+    if coordinator?.isClosedForSession == true { coordinator = nil }
+    if coordinator == nil, let appState = resolvedAppState {
+      coordinator = await appState.getOrOpenMLSCoordinator()
+    }
+    if let coordinator {
+      return (coordinator, false)
+    }
+
+    if hasLocalMLSArtifacts(forDID: did, storageRoot: storageRoot) {
+      let transient = try await openTransientCoordinatorForErasure(
+        forDID: did,
+        client: client,
+        appState: resolvedAppState,
+        storageRoot: storageRoot,
+        keystore: keystore
+      )
+      return (transient, true)
+    }
+
+    throw AccountErasureRecoveryRequired()
+  }
+
+  private static func redeemCapabilityWithApprovedDevice(
+    _ coordinator: MLSClientCoordinator,
+    capability: MLSHostedAccountErasureCapability
+  ) async throws {
+    if coordinator.isHandleClosed {
+      try await coordinator.resumeFromBackground()
+    }
+    do {
+      try await coordinator.redeemHostedAccountErasureCapability(capability)
+    } catch CatbirdMLS.MlsError.InvalidState(let message) where message.contains("PeerErasurePending") {
+      throw HostedPeerErasureError.pending
+    } catch CatbirdMLS.MlsError.InvalidState(let message) where message.contains("PeerErasureUnverified") {
+      throw HostedPeerErasureError.unverified
+    } catch CatbirdMLS.MlsError.InvalidState(let message) where message.localizedCaseInsensitiveContains("enroll") {
+      throw AccountErasureRecoveryRequired()
+    }
+  }
+
+  private static func redeemPendingCapability(
+    _ capability: MLSHostedAccountErasureCapability
+  ) async throws {
+    do {
+      try await MLSClientCoordinator.redeemPendingHostedAccountErasureCapability(capability)
+    } catch CatbirdMLS.MlsError.InvalidState(let message) where message.contains("PeerErasurePending") {
+      throw HostedPeerErasureError.pending
+    } catch CatbirdMLS.MlsError.InvalidState(let message) where message.contains("PeerErasureUnverified") {
+      throw HostedPeerErasureError.unverified
+    }
   }
 
   private static func erasureAppState(for did: String, override: AppState?) -> AppState? {

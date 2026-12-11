@@ -169,37 +169,112 @@ enum PDSDirectDeletionError: Error, LocalizedError, Equatable, Sendable {
   }
 }
 
-/// Proof that the app showed the dedicated remote-backup erasure warning before hosted deletion.
+/// Normalization and format validation for Bluesky / AT Protocol email deletion confirmation codes.
 ///
-/// AT Protocol exposes no non-consuming deletion-code validation endpoint. Catbird must erase its
-/// remote encrypted data while the account session still exists. A rejected code can leave the
-/// hosted account intact after the cloud backups are gone. Device credentials and the erasure
-/// journal survive until the provider confirms deletion. Keeping this as a required argument prevents
-/// a caller from silently folding that irreversible tradeoff into a generic account-deletion prompt.
+/// Bluesky PDS instances issue 10-character alphanumeric confirmation codes formatted as `XXXXX-XXXXX`.
+enum AccountDeletionConfirmationCode {
+  enum ValidationResult: Equatable, Sendable {
+    case valid(normalized: String, compact: String)
+    case empty
+    case malformed
+  }
+
+  private static let dashCharacters: Set<Unicode.Scalar> = [
+    Unicode.Scalar(0x2D),   // '-' HYPHEN-MINUS
+    Unicode.Scalar(0x2013), // '–' EN DASH
+    Unicode.Scalar(0x2014), // '—' EM DASH
+  ]
+
+  /// Removes all leading, trailing, and internal whitespace characters.
+  static func stripWhitespace(_ raw: String) -> String {
+    String(raw.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+  }
+
+  /// Removes all whitespace and dash characters (`-`, `–`, `—`) from a confirmation code.
+  static func stripWhitespaceAndDashes(_ raw: String) -> String {
+    String(
+      raw.unicodeScalars.filter { scalar in
+        !CharacterSet.whitespacesAndNewlines.contains(scalar) && !dashCharacters.contains(scalar)
+      }
+    )
+  }
+
+  /// Normalizes a confirmation code by stripping all internal and outer whitespace and,
+  /// when the stripped alphanumeric core matches the 10-character Bluesky format,
+  /// formatting it canonically as `XXXXX-XXXXX`.
+  static func normalize(_ raw: String) -> String {
+    let compact = stripWhitespaceAndDashes(raw)
+    guard !compact.isEmpty else { return "" }
+    if compact.count == 10 && compact.unicodeScalars.allSatisfy(isASCIIAlphanumeric) {
+      let splitIndex = compact.index(compact.startIndex, offsetBy: 5)
+      return "\(compact[..<splitIndex])-\(compact[splitIndex...])"
+    }
+    return stripWhitespace(raw)
+  }
+
+  /// Validates that the confirmation code matches Bluesky's expected 10-character alphanumeric
+  /// (`XXXXX-XXXXX`) format after stripping spaces and dashes.
+  static func validate(_ raw: String) -> ValidationResult {
+    let compact = stripWhitespaceAndDashes(raw)
+    guard !compact.isEmpty else { return .empty }
+    guard compact.count == 10, compact.unicodeScalars.allSatisfy(isASCIIAlphanumeric) else {
+      return .malformed
+    }
+    let splitIndex = compact.index(compact.startIndex, offsetBy: 5)
+    let normalized = "\(compact[..<splitIndex])-\(compact[splitIndex...])"
+    return .valid(normalized: normalized, compact: compact)
+  }
+
+  /// Returns `true` when `raw` is a valid Bluesky deletion confirmation code.
+  static func isValid(_ raw: String) -> Bool {
+    if case .valid = validate(raw) {
+      return true
+    }
+    return false
+  }
+
+  private static func isASCIIAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {
+    let v = scalar.value
+    return (v >= 0x30 && v <= 0x39)
+      || (v >= 0x41 && v <= 0x5A)
+      || (v >= 0x61 && v <= 0x7A)
+  }
+}
+
+/// Retained for source compatibility with callers that explicitly pass consent.
 enum HostedAccountDeletionRemoteErasureConsent: Sendable {
   case explicitlyConfirmed
 }
 
-/// Fail-closed sequencing for the hosted account deletion boundary.
+/// Safe destructive sequencing for hosted account deletion.
 ///
-/// AT Protocol has no non-consuming endpoint for validating an email deletion code. After password
-/// authentication succeeds, remote encrypted history must be erased while its authenticated session
-/// still exists, before the PDS consumes the email code. If the PDS rejects that code, local account
-/// state remains available so the user can obtain a replacement code and retry.
+/// 1. Validates credentials and obtains a short-lived, single-use erasure capability while the
+///    account's OAuth session is still live, without modifying any remote or local chat data.
+/// 2. Best-effort clears Circles while the session is live.
+/// 3. Calls `com.atproto.server.deleteAccount` on the PDS first. If the PDS rejects the code
+///    (`InvalidToken`, `ExpiredToken`) or fails with a network error, the unused erasure
+///    capability is revoked/discarded and all encrypted chat backups remain intact.
+/// 4. Only after HTTP 2xx from `deleteHostedAccount`, persists the erasure capability receipt,
+///    redeems it to erase remote encrypted backups, clears the receipt on confirmation (or
+///    leaves it persisted in Keychain for next-launch retry), and wipes remaining local data.
 @MainActor
 enum HostedAccountDeletionSequence {
-  static func run<Session>(
+  static func run<Session, Capability>(
     password: String,
     confirmationToken: String,
-    remoteErasureConsent: HostedAccountDeletionRemoteErasureConsent,
+    remoteErasureConsent: HostedAccountDeletionRemoteErasureConsent = .explicitlyConfirmed,
     authenticateHostedAccount: () async throws -> Session,
+    prepareRemoteErasureCapability: () async throws -> Capability,
+    revokeRemoteErasureCapability: (Capability) async -> Void = { _ in },
     eraseCircles: () async -> Void = {},
-    eraseRemoteEncryptedData: () async throws -> Void,
     deleteHostedAccount: (Session, String) async throws -> Void,
+    persistPendingErasureCapability: (Capability) async throws -> Void = { _ in },
+    eraseRemoteEncryptedData: (Capability) async throws -> Void,
+    clearPendingErasureCapability: (Capability) async -> Void = { _ in },
     eraseRemainingLocalData: () async throws -> Void
   ) async throws {
-    let trimmedToken = confirmationToken.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedToken.isEmpty else {
+    let normalizedToken = AccountDeletionConfirmationCode.normalize(confirmationToken)
+    guard !normalizedToken.isEmpty else {
       throw PDSDirectDeletionError.missingConfirmationToken
     }
     guard !password.isEmpty else {
@@ -211,11 +286,54 @@ enum HostedAccountDeletionSequence {
     }
 
     let session = try await authenticateHostedAccount()
+    let capability = try await prepareRemoteErasureCapability()
     // Best effort: the PDS deletion below removes the same data.
     await eraseCircles()
-    try await eraseRemoteEncryptedData()
-    try await deleteHostedAccount(session, trimmedToken)
+
+    do {
+      try await deleteHostedAccount(session, normalizedToken)
+    } catch {
+      await revokeRemoteErasureCapability(capability)
+      throw error
+    }
+
+    // PDS confirmed permanent deletion (HTTP 2xx). Persist the capability before redeeming so
+    // any connectivity loss or pending peer confirmation is safely retried on next launch.
+    try await persistPendingErasureCapability(capability)
+    do {
+      try await eraseRemoteEncryptedData(capability)
+      await clearPendingErasureCapability(capability)
+    } catch {
+      // Leave capability persisted in Keychain for next-launch retry.
+    }
     try await eraseRemainingLocalData()
+  }
+
+  /// Convenience overload for callers that do not pass an explicit capability object.
+  static func run<Session>(
+    password: String,
+    confirmationToken: String,
+    remoteErasureConsent: HostedAccountDeletionRemoteErasureConsent = .explicitlyConfirmed,
+    authenticateHostedAccount: () async throws -> Session,
+    eraseCircles: () async -> Void = {},
+    eraseRemoteEncryptedData: () async throws -> Void,
+    deleteHostedAccount: (Session, String) async throws -> Void,
+    eraseRemainingLocalData: () async throws -> Void
+  ) async throws {
+    try await run(
+      password: password,
+      confirmationToken: confirmationToken,
+      remoteErasureConsent: remoteErasureConsent,
+      authenticateHostedAccount: authenticateHostedAccount,
+      prepareRemoteErasureCapability: { () },
+      revokeRemoteErasureCapability: { _ in },
+      eraseCircles: eraseCircles,
+      deleteHostedAccount: deleteHostedAccount,
+      persistPendingErasureCapability: { _ in },
+      eraseRemoteEncryptedData: { _ in try await eraseRemoteEncryptedData() },
+      clearPendingErasureCapability: { _ in },
+      eraseRemainingLocalData: eraseRemainingLocalData
+    )
   }
 }
 

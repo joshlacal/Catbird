@@ -2,6 +2,7 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 #if canImport(SafariServices)
 import SafariServices
 #endif
@@ -13,15 +14,28 @@ struct IdentifiableURL: Identifiable {
 
 struct AccountDeletionSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.modelContext) private var modelContext
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var flow: AccountDeletionFlow
   @State private var inAppBrowserURL: IdentifiableURL?
   @State private var confirmingDataErasure = false
   @State private var confirmingLocalOnlyErasure = false
   @State private var isErasingData = false
   @State private var erasureError: String?
+
+  // Step 1 guardrails: reversible deactivation & repository CAR export
+  @State private var confirmingDeactivation = false
+  @State private var isDeactivatingAccount = false
+  @State private var deactivationTask: Task<Void, Never>?
+  @State private var isExportingData = false
+  @State private var exportDocument: CARFileDocument?
+  @State private var isShowingFileExporter = false
+  @State private var exportFilename = "repository.car"
+  @State private var exportTask: Task<Void, Never>?
+  @State private var guardrailError: String?
 
   // Native 2-step PDS permanent account deletion (Guideline 5.1.1(v))
   @State private var isRequestingDeletionCode = false
@@ -31,7 +45,6 @@ struct AccountDeletionSheet: View {
   @State private var requiresAuthFactorToken = false
   @State private var deletionAuthFactorToken = ""
   @State private var deletionConfirmationToken = ""
-  @State private var confirmingRemoteBackupErasure = false
   @State private var confirmingPermanentDeletion = false
   @State private var isDeletingHostedAccount = false
   @State private var permanentDeletionNotice: String?
@@ -71,18 +84,54 @@ struct AccountDeletionSheet: View {
 
         if flow.target.purpose == .deletionOptions {
           Section {
+            CatbirdNotice(
+              tone: .info,
+              title: Text("Want a temporary break instead?"),
+              message: Text("Deactivating your account hides your profile and posts until you sign back in, while keeping your handle, social graph, and encrypted chats intact."),
+              actionTitle: Text(isDeactivatingAccount ? "Deactivating…" : "Deactivate Account")
+            ) {
+              confirmingDeactivation = true
+            }
+            .disabled(!isCurrentAccount || isDeactivatingAccount || isDeletingHostedAccount)
+            .accessibilityIdentifier("AccountDeletion.DeactivateNotice")
+
+            Button {
+              exportRepositoryData()
+            } label: {
+              if isExportingData {
+                HStack(spacing: Space.sm) {
+                  Text("Preparing Your Download…")
+                  Spacer()
+                  ProgressView()
+                }
+              } else {
+                Label("Download Your Posts and Data", systemImage: "arrow.down.doc")
+              }
+            }
+            .disabled(!isCurrentAccount || isExportingData || isDeletingHostedAccount || isDeactivatingAccount)
+            .accessibilityIdentifier("AccountDeletion.ExportData")
+
+            if let guardrailError {
+              CatbirdNotice(tone: .danger, message: Text(guardrailError))
+                .accessibilityIdentifier("AccountDeletion.GuardrailError")
+            }
+          } header: {
+            Text("Before You Delete")
+          } footer: {
+            Text("Download a .car archive of your public posts, likes, follows, and profile before permanent deletion. Chats and drafts aren’t included.")
+          }
+
+          Section {
             Text("Permanently delete your hosted Bluesky / AT Protocol account and all Catbird data directly in the app. Enter your account password first so your hosting provider can email a one-time confirmation code.")
               .foregroundStyle(.secondary)
 
             SecureField("Account password", text: $deletionPassword)
+              .modifier(AccountDeletionTextInputModifier(kind: .password))
               .accessibilityIdentifier("AccountDeletion.Password")
 
             if requiresAuthFactorToken {
               TextField("2FA sign-in code (from email)", text: $deletionAuthFactorToken)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
+                .modifier(AccountDeletionTextInputModifier(kind: .oneTimeCode))
                 .accessibilityIdentifier("AccountDeletion.AuthFactorToken")
             }
 
@@ -117,14 +166,18 @@ struct AccountDeletionSheet: View {
 
             if hasRequestedDeletionCode || showManualCodeEntry {
               TextField("Email confirmation code", text: $deletionConfirmationToken)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
+                .modifier(AccountDeletionTextInputModifier(kind: .oneTimeCode))
                 .accessibilityIdentifier("AccountDeletion.ConfirmationToken")
 
+              if showMalformedCodeHint {
+                Text("Enter the 10-character confirmation code from your email (for example, XXXXX-XXXXX).")
+                  .appFont(AppTextRole.footnote)
+                  .foregroundStyle(catbirdTheme.text(.secondary))
+                  .accessibilityIdentifier("AccountDeletion.CodeFormatHint")
+              }
+
               Button(role: .destructive) {
-                confirmingRemoteBackupErasure = true
+                confirmingPermanentDeletion = true
               } label: {
                 HStack {
                   Text("Permanently Delete Account")
@@ -141,14 +194,14 @@ struct AccountDeletionSheet: View {
             if let permanentDeletionError {
               Text(permanentDeletionError)
                 .appFont(AppTextRole.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(catbirdTheme.semantic(.danger))
                 .accessibilityIdentifier("AccountDeletion.PermanentDeleteError")
             }
           } header: {
             Text("Delete Account Permanently")
           } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-              Text("Your password is verified directly with your hosting provider in memory and is never saved. Deleting your hosted account permanently removes your profile, posts, social graph, and all Catbird encrypted chat data.")
+            VStack(alignment: .leading, spacing: Space.sm) {
+              Text("Your password is verified directly with your hosting provider in memory and is never saved. Your encrypted chat backups are only erased after your hosting provider confirms account deletion.")
               Text("Circles you own are deleted for everyone in them, and your posts and likes are removed from other people's Circles.")
                 .accessibilityIdentifier("AccountDeletion.CirclesWarning")
             }
@@ -213,7 +266,7 @@ struct AccountDeletionSheet: View {
             if let erasureError {
               Text(erasureError)
                 .appFont(AppTextRole.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(catbirdTheme.semantic(.danger))
                 .accessibilityIdentifier("AccountDeletion.ErasureError")
 
               Button(role: .destructive) {
@@ -244,9 +297,7 @@ struct AccountDeletionSheet: View {
         }
       }
       .navigationTitle(navigationTitleText)
-      #if os(iOS)
-      .toolbarTitleDisplayMode(.inline)
-      #endif
+      .modifier(InlineNavigationTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Done", role: .cancel) {
@@ -258,11 +309,26 @@ struct AccountDeletionSheet: View {
           .accessibilityIdentifier("AccountDeletion.Cancel")
         }
       }
-      #if os(iOS)
-      .sheet(item: $inAppBrowserURL) { item in
-        SafariView(url: item.url)
+      .modifier(InAppBrowserSheetModifier(url: $inAppBrowserURL))
+      .fileExporter(
+        isPresented: $isShowingFileExporter,
+        document: exportDocument,
+        contentType: UTType(filenameExtension: "car") ?? .data,
+        defaultFilename: exportFilename
+      ) { result in
+        if case .failure = result {
+          guardrailError = String(localized: "Your data wasn’t saved. Try exporting again.", comment: "Export save failure in account deletion sheet.")
+        }
+        exportDocument = nil
       }
-      #endif
+      .confirmationDialog("Deactivate Account?", isPresented: $confirmingDeactivation, titleVisibility: .visible) {
+        Button("Deactivate Account", role: .destructive) {
+          deactivateAccount()
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Your profile, posts, feeds, and lists will be hidden until you sign back in and reactivate your account. Your handle, social graph, and encrypted chat backups stay intact.")
+      }
       .confirmationDialog("Erase Catbird Cloud & Local Data?", isPresented: $confirmingDataErasure, titleVisibility: .visible) {
         Button("Erase Catbird Cloud & Local Data", role: .destructive) {
           eraseAccountData(skipRemoteMLSErasure: false)
@@ -279,26 +345,13 @@ struct AccountDeletionSheet: View {
       } message: {
         Text("Catbird's encrypted chat servers could not be reached. Continuing will immediately sign out and erase all keys, chat databases, drafts, settings and Circle keys on this device, while server-side ciphertext or backups may remain until deleted later.")
       }
-      .alert(
-        "Allow Encrypted Backup Erasure Before Account Deletion?",
-        isPresented: $confirmingRemoteBackupErasure
-      ) {
-        Button("Cancel", role: .cancel) {}
-        Button("I Understand the Risk", role: .destructive) {
-          confirmingPermanentDeletion = true
-        }
-      } message: {
-        Text(
-          "Your hosting provider cannot validate the email code without deleting the account. Catbird must erase encrypted cloud backups first while you are still signed in and wait for every participating chat service to confirm. If the provider then rejects the code, your account remains active and the encrypted cloud backups are gone. Keep this device signed in and retry with a new code."
-        )
-      }
-      .confirmationDialog("Permanently Delete Hosted Account?", isPresented: $confirmingPermanentDeletion, titleVisibility: .visible) {
+      .confirmationDialog("Permanently Delete Account?", isPresented: $confirmingPermanentDeletion, titleVisibility: .visible) {
         Button("Permanently Delete Account", role: .destructive) {
           performPermanentAccountDeletion()
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("Catbird will erase your encrypted cloud backups and wait for confirmation from every participating chat service. Catbird will then ask your hosting provider to permanently delete the account. Once the provider confirms deletion, Catbird will erase this device’s chat store and other local account data.")
+        Text("This permanently deletes your hosted account, posts, social graph, Circles you own, and your Circle activity. After your hosting provider confirms deletion, Catbird will erase your encrypted chat backups and all local account data on this device. This cannot be undone.")
       }
       .task {
         if flow.target.purpose != .eraseCatbirdData {
@@ -307,6 +360,10 @@ struct AccountDeletionSheet: View {
       }
       .onChange(of: appState.userDID) { _, did in
         flow.accountDidChange(to: did, revision: accountRevision)
+        deactivationTask?.cancel()
+        deactivationTask = nil
+        exportTask?.cancel()
+        exportTask = nil
       }
       .onChange(of: accountRevision) { _, revision in
         flow.accountDidChange(to: appState.userDID, revision: revision)
@@ -314,6 +371,10 @@ struct AccountDeletionSheet: View {
       .onDisappear {
         deletionPassword = ""
         deletionAuthFactorToken = ""
+        deactivationTask?.cancel()
+        deactivationTask = nil
+        exportTask?.cancel()
+        exportTask = nil
         flow.cancel()
       }
     }
@@ -368,17 +429,26 @@ struct AccountDeletionSheet: View {
     return "Manage your handle, email, and sign-in options on your hosting provider’s website."
   }
 
+  private var showMalformedCodeHint: Bool {
+    if case .malformed = AccountDeletionConfirmationCode.validate(deletionConfirmationToken) {
+      return true
+    }
+    return false
+  }
+
   private var canRequestDeletionCode: Bool {
     isCurrentAccount
       && !isRequestingDeletionCode
       && !isDeletingHostedAccount
+      && !isDeactivatingAccount
       && !deletionPassword.isEmpty
   }
 
   private var canSubmitPermanentDeletion: Bool {
     isCurrentAccount
       && !isDeletingHostedAccount
-      && !deletionConfirmationToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !isDeactivatingAccount
+      && AccountDeletionConfirmationCode.isValid(deletionConfirmationToken)
       && !deletionPassword.isEmpty
   }
 
@@ -493,7 +563,7 @@ struct AccountDeletionSheet: View {
 
   private func performPermanentAccountDeletion() {
     guard canSubmitPermanentDeletion, let client = appState.atProtoClient else { return }
-    let trimmedToken = deletionConfirmationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedToken = AccountDeletionConfirmationCode.normalize(deletionConfirmationToken)
     let password = deletionPassword
     let factor = deletionAuthFactorToken
     let target = flow.target
@@ -517,9 +587,8 @@ struct AccountDeletionSheet: View {
           try await AccountDeletionCoordinator.performHostedAccountDeletion(
             forDID: target.did,
             password: password,
-            confirmationToken: trimmedToken,
+            confirmationToken: normalizedToken,
             authFactorToken: factor,
-            remoteErasureConsent: .explicitlyConfirmed,
             pdsURL: pdsURL,
             modelContext: modelContext,
             appStateOverride: originatingAppState,
@@ -559,6 +628,103 @@ struct AccountDeletionSheet: View {
     return error.localizedDescription
   }
 
+  private func ensurePermission(_ permission: GatewayPermission) async throws {
+    let target = flow.target
+    try await AppStateManager.shared.authentication.ensureGatewayPermission(permission) { authURL in
+      if #available(iOS 17.4, macOS 14.4, *) {
+        return try await webAuthenticationSession.authenticate(
+          using: authURL,
+          callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
+          preferredBrowserSession: .shared,
+          additionalHeaderFields: [:]
+        )
+      } else {
+        return try await webAuthenticationSession.authenticate(
+          using: authURL,
+          callbackURLScheme: "catbird",
+          preferredBrowserSession: .shared
+        )
+      }
+    }
+    guard appState.userDID == target.did,
+          SettingsAccountBoundary.isCurrent(target.did, revision: target.accountRevision) else {
+      throw GatewayPermissionError.stateChanged
+    }
+  }
+
+  private func deactivateAccount() {
+    guard isCurrentAccount, !isDeactivatingAccount, let client = appState.atProtoClient else { return }
+    let target = flow.target
+    let originatingAppState = appState
+    isDeactivatingAccount = true
+    guardrailError = nil
+
+    deactivationTask?.cancel()
+    deactivationTask = Task { @MainActor in
+      defer { isDeactivatingAccount = false }
+      do {
+        let responseCode = try await AccountDeletionCoordinator.deactivateHostedAccount(
+          forDID: target.did,
+          revision: target.accountRevision,
+          appState: originatingAppState,
+          client: client,
+          ensurePermission: {
+            try await ensurePermission(.accountStatusManage)
+          }
+        )
+        if (200...299).contains(responseCode) {
+          dismiss()
+        } else if !Task.isCancelled {
+          guardrailError = String(localized: "Couldn’t deactivate your account. Try again.", comment: "Account deactivation error in deletion sheet.")
+        }
+      } catch is CancellationError {
+        return
+      } catch GatewayPermissionError.cancelled {
+        return
+      } catch GatewayPermissionError.stateChanged {
+        return
+      } catch {
+        guard !Task.isCancelled, isCurrentAccount else { return }
+        guardrailError = UserFacingError.message(for: error, action: "deactivate your account")
+          ?? error.localizedDescription
+      }
+    }
+  }
+
+  private func exportRepositoryData() {
+    guard isCurrentAccount, !isExportingData, let client = appState.atProtoClient else { return }
+    let target = flow.target
+    let originatingAppState = appState
+    isExportingData = true
+    guardrailError = nil
+
+    exportTask?.cancel()
+    exportTask = Task { @MainActor in
+      defer { isExportingData = false }
+      do {
+        if let exported = try await AccountDeletionCoordinator.exportRepositoryCAR(
+          forDID: target.did,
+          handle: target.handle,
+          revision: target.accountRevision,
+          appState: originatingAppState,
+          client: client
+        ) {
+          exportFilename = exported.filename
+          exportDocument = CARFileDocument(data: exported.data)
+          isShowingFileExporter = true
+        } else {
+          guardrailError = String(localized: "Couldn’t get your data from Bluesky. Try again.", comment: "Export failure in account deletion sheet.")
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !Task.isCancelled, isCurrentAccount else { return }
+        guardrailError = UserFacingError.message(for: error, action: "download your data")
+          ?? error.localizedDescription
+      }
+    }
+  }
+
   private func eraseAccountData(skipRemoteMLSErasure: Bool) {
     guard isCurrentAccount, !isErasingData else { return }
     isErasingData = true
@@ -577,6 +743,70 @@ struct AccountDeletionSheet: View {
         isErasingData = false
       }
     }
+  }
+}
+
+private enum AccountDeletionInputKind {
+  case password
+  case oneTimeCode
+}
+
+private struct AccountDeletionTextInputModifier: ViewModifier {
+  let kind: AccountDeletionInputKind
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    switch kind {
+    case .password:
+      content
+        .textContentType(.password)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+    case .oneTimeCode:
+      content
+        .textContentType(.oneTimeCode)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+    }
+    #elseif os(macOS)
+    switch kind {
+    case .password:
+      content
+        .textContentType(.password)
+        .autocorrectionDisabled()
+    case .oneTimeCode:
+      content
+        .textContentType(.oneTimeCode)
+        .autocorrectionDisabled()
+    }
+    #else
+    content
+      .autocorrectionDisabled()
+    #endif
+  }
+}
+
+private struct InlineNavigationTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+private struct InAppBrowserSheetModifier: ViewModifier {
+  @Binding var url: IdentifiableURL?
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.sheet(item: $url) { item in
+      SafariView(url: item.url)
+    }
+    #else
+    content
+    #endif
   }
 }
 

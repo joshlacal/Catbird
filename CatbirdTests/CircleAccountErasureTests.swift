@@ -169,7 +169,7 @@ struct HostedAccountDeletionCirclesTests {
         events.append("erase-local")
       }
     )
-    #expect(events == ["authenticate", "erase-circles", "erase-remote", "delete-account", "erase-local"])
+    #expect(events == ["authenticate", "erase-circles", "delete-account", "erase-remote", "erase-local"])
   }
 
   @Test("Failed authentication never touches Circles")

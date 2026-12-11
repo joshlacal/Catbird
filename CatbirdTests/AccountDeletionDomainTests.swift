@@ -428,7 +428,7 @@ struct HostedAccountDeletionSequenceTests {
     #expect(events == ["authenticate"])
   }
 
-  @Test("Rejected email code preserves local state and replacement-code retry completes")
+  @Test("Rejected email code preserves encrypted backups and local state; replacement-code retry completes")
   func replacementCodeRetry() async throws {
     var events: [String] = []
 
@@ -441,12 +441,25 @@ struct HostedAccountDeletionSequenceTests {
           events.append("authenticate")
           return "jwt"
         },
-        eraseRemoteEncryptedData: {
-          events.append("erase-remote")
+        prepareRemoteErasureCapability: {
+          events.append("prepare-capability")
+          return "cap-1"
+        },
+        revokeRemoteErasureCapability: { cap in
+          events.append("revoke-\(cap)")
         },
         deleteHostedAccount: { _, token in
           events.append("delete-\(token)")
           throw PDSDirectDeletionError.invalidToken(message: "expired")
+        },
+        persistPendingErasureCapability: { cap in
+          events.append("persist-\(cap)")
+        },
+        eraseRemoteEncryptedData: { cap in
+          events.append("erase-remote-\(cap)")
+        },
+        clearPendingErasureCapability: { cap in
+          events.append("clear-\(cap)")
         },
         eraseRemainingLocalData: {
           events.append("erase-local")
@@ -457,7 +470,7 @@ struct HostedAccountDeletionSequenceTests {
       #expect(error as? PDSDirectDeletionError == .invalidToken(message: "expired"))
     }
 
-    #expect(events == ["authenticate", "erase-remote", "delete-bad-code"])
+    #expect(events == ["authenticate", "prepare-capability", "delete-bad-code", "revoke-cap-1"])
 
     try await HostedAccountDeletionSequence.run(
       password: "password",
@@ -467,12 +480,25 @@ struct HostedAccountDeletionSequenceTests {
         events.append("retry-authenticate")
         return "replacement-jwt"
       },
-      eraseRemoteEncryptedData: {
-        events.append("retry-erase-remote")
+      prepareRemoteErasureCapability: {
+        events.append("retry-prepare-capability")
+        return "cap-2"
+      },
+      revokeRemoteErasureCapability: { cap in
+        events.append("retry-revoke-\(cap)")
       },
       deleteHostedAccount: { session, token in
         #expect(session == "replacement-jwt")
         events.append("retry-delete-\(token)")
+      },
+      persistPendingErasureCapability: { cap in
+        events.append("retry-persist-\(cap)")
+      },
+      eraseRemoteEncryptedData: { cap in
+        events.append("retry-erase-remote-\(cap)")
+      },
+      clearPendingErasureCapability: { cap in
+        events.append("retry-clear-\(cap)")
       },
       eraseRemainingLocalData: {
         events.append("retry-erase-local")
@@ -481,13 +507,62 @@ struct HostedAccountDeletionSequenceTests {
 
     #expect(events == [
       "authenticate",
-      "erase-remote",
+      "prepare-capability",
       "delete-bad-code",
+      "revoke-cap-1",
       "retry-authenticate",
-      "retry-erase-remote",
+      "retry-prepare-capability",
       "retry-delete-replacement-code",
+      "retry-persist-cap-2",
+      "retry-erase-remote-cap-2",
+      "retry-clear-cap-2",
       "retry-erase-local",
     ])
+  }
+
+  @Test("Post-deletion remote erasure failure retains persisted capability for next-launch retry")
+  func postDeletionErasureFailureRetainsCapability() async throws {
+    var events: [String] = []
+    var persisted: [String] = []
+
+    try await HostedAccountDeletionSequence.run(
+      password: "password",
+      confirmationToken: "AB12C-3D4EF",
+      remoteErasureConsent: .explicitlyConfirmed,
+      authenticateHostedAccount: {
+        events.append("authenticate")
+        return "jwt"
+      },
+      prepareRemoteErasureCapability: {
+        events.append("prepare")
+        return "cap-offline"
+      },
+      revokeRemoteErasureCapability: { _ in
+        events.append("revoke")
+      },
+      deleteHostedAccount: { _, token in
+        #expect(token == "AB12C-3D4EF")
+        events.append("delete")
+      },
+      persistPendingErasureCapability: { cap in
+        persisted.append(cap)
+        events.append("persist")
+      },
+      eraseRemoteEncryptedData: { _ in
+        events.append("erase-remote-failed")
+        throw URLError(.notConnectedToInternet)
+      },
+      clearPendingErasureCapability: { cap in
+        persisted.removeAll { $0 == cap }
+        events.append("clear")
+      },
+      eraseRemainingLocalData: {
+        events.append("erase-local")
+      }
+    )
+
+    #expect(events == ["authenticate", "prepare", "delete", "persist", "erase-remote-failed", "erase-local"])
+    #expect(persisted == ["cap-offline"])
   }
 
   @Test("Missing password or email code stops before authentication")
@@ -518,5 +593,51 @@ struct HostedAccountDeletionSequenceTests {
       }
       #expect(!authenticated)
     }
+  }
+}
+
+@Suite("Account deletion confirmation code validation")
+struct AccountDeletionConfirmationCodeTests {
+  @Test("Valid Bluesky 10-character alphanumeric codes normalize to XXXXX-XXXXX",
+        arguments: [
+          ("AB12C-3D4EF", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("AB12C3D4EF", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("  AB12C - 3D4EF  ", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("AB12C 3D4EF", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("AB12C\u{2013}3D4EF", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("AB12C\u{2014}3D4EF", "AB12C-3D4EF", "AB12C3D4EF"),
+          ("a1b2c-d3e4f", "a1b2c-d3e4f", "a1b2cd3e4f"),
+          ("  12 34 5 - 67 89 0 \n", "12345-67890", "1234567890"),
+        ])
+  func validCodes(raw: String, expectedNormalized: String, expectedCompact: String) {
+    #expect(AccountDeletionConfirmationCode.isValid(raw))
+    #expect(AccountDeletionConfirmationCode.normalize(raw) == expectedNormalized)
+    #expect(AccountDeletionConfirmationCode.stripWhitespaceAndDashes(raw) == expectedCompact)
+    #expect(
+      AccountDeletionConfirmationCode.validate(raw)
+        == .valid(normalized: expectedNormalized, compact: expectedCompact)
+    )
+  }
+
+  @Test("Empty or dash-only confirmation codes are rejected as empty",
+        arguments: ["", "   ", "\n\t", "---", " - – — "])
+  func emptyCodes(raw: String) {
+    #expect(!AccountDeletionConfirmationCode.isValid(raw))
+    #expect(AccountDeletionConfirmationCode.validate(raw) == .empty)
+    #expect(AccountDeletionConfirmationCode.normalize(raw).isEmpty)
+  }
+
+  @Test("Short, long, or non-alphanumeric confirmation codes are rejected as malformed",
+        arguments: [
+          "AB12C-3D4E",
+          "AB12C-3D4EFG",
+          "AB12C-3D4E!",
+          "AB12C_3D4EF",
+          "12345",
+          "email-code-too-long",
+        ])
+  func malformedCodes(raw: String) {
+    #expect(!AccountDeletionConfirmationCode.isValid(raw))
+    #expect(AccountDeletionConfirmationCode.validate(raw) == .malformed)
   }
 }
