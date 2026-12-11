@@ -173,8 +173,10 @@ enum AskCatbirdMarkdown {
   }
 
   /// Inline Markdown (bold, italics, strikethrough, code, links) with bare web
-  /// links detected. Unparseable input falls back to plain text.
-  static func inline(_ text: String) -> AttributedString {
+  /// links detected. Only links whose normalized key appears in `allowedLinkKeys`
+  /// (and whose visible label does not disguise a different host or handle) remain
+  /// tappable; all other links render as plain text. Unparseable input falls back to plain text.
+  static func inline(_ text: String, allowedLinkKeys: Set<String> = []) -> AttributedString {
     guard !text.isEmpty else { return AttributedString() }
     let options = AttributedString.MarkdownParsingOptions(
       interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -183,10 +185,20 @@ enum AskCatbirdMarkdown {
     guard var attributed = try? AttributedString(markdown: text, options: options) else {
       return ChatTextRenderer.attributedString(for: text)
     }
-    // Only web links are followed from answers; other schemes stay plain text.
+    // Strip non-web links, blocked internal URLs, unallowlisted destinations, and
+    // disguised anchor labels whose visible text looks like a different URL/domain/@handle.
+    var strippedLinkRanges: [Range<AttributedString.Index>] = []
     for run in attributed.runs {
-      if let url = run.link, !["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+      guard let url = run.link else { continue }
+      let label = String(attributed[run.range].characters)
+      let isPermitted =
+        AskCatbirdLinkRouter.isAllowedExternalURL(url)
+        && !AskCatbirdLinkRouter.isBlockedInternalURL(url)
+        && allowedLinkKeys.contains(AskCatbirdLinkRegistry.key(for: url))
+        && !isDisguisedAnchorLabel(label: label, destination: url)
+      if !isPermitted {
         attributed[run.range].link = nil
+        strippedLinkRanges.append(run.range)
       }
     }
     // Models wrap domains, URLs and @handles in backticks. In code style they read
@@ -207,27 +219,130 @@ enum AskCatbirdMarkdown {
     for match in handlePattern?.matches(in: plain, range: whole) ?? [] {
       guard let range = Range(match.range, in: plain),
             let destination = profileURL(forHandle: String(plain[range].dropFirst())) else { continue }
-      link(range, to: destination, in: &attributed, plain: plain)
+      link(range, to: destination, in: &attributed, plain: plain, blockedRanges: strippedLinkRanges)
     }
     guard let detector = linkDetector else { return attributed }
     for match in detector.matches(in: plain, range: whole) {
-      guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+      guard let url = match.url,
+            AskCatbirdLinkRouter.isAllowedExternalURL(url),
+            !AskCatbirdLinkRouter.isBlockedInternalURL(url),
+            allowedLinkKeys.contains(AskCatbirdLinkRegistry.key(for: url)),
             let range = Range(match.range, in: plain),
             !isTruncated(plain, range: range),
             range.lowerBound == plain.startIndex || plain[plain.index(before: range.lowerBound)] != "@" else { continue }
-      link(range, to: url, in: &attributed, plain: plain)
+      link(range, to: url, in: &attributed, plain: plain, blockedRanges: strippedLinkRanges)
     }
     return attributed
   }
 
-  /// Links a range of the plain text unless part of it is already a link.
+  /// Links a range of the plain text unless part of it is already a link or was stripped.
   private static func link(
-    _ range: Range<String.Index>, to destination: URL, in attributed: inout AttributedString, plain: String
+    _ range: Range<String.Index>,
+    to destination: URL,
+    in attributed: inout AttributedString,
+    plain: String,
+    blockedRanges: [Range<AttributedString.Index>] = []
   ) {
     guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
           let upper = AttributedString.Index(range.upperBound, within: attributed),
+          !blockedRanges.contains(where: { $0.overlaps(lower..<upper) }),
           attributed[lower..<upper].runs.allSatisfy({ $0.link == nil }) else { return }
     attributed[lower..<upper].link = destination
+  }
+
+  /// Returns true when a Markdown anchor's visible label looks like a URL, domain, or `@handle`
+  /// that does not match `destination`'s host or handle (preventing disguised phishing anchors).
+  static func isDisguisedAnchorLabel(label: String, destination: URL) -> Bool {
+    let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+
+    // Reject labels that mimic machine identifiers or explicit non-matching schemes.
+    let lowered = trimmed.lowercased()
+    if lowered.hasPrefix("at://") || lowered.hasPrefix("did:") {
+      return true
+    }
+
+    // Check @handle mentions inside the visible label.
+    let whole = NSRange(trimmed.startIndex..., in: trimmed)
+    if let handleMatches = handlePattern?.matches(in: trimmed, range: whole), !handleMatches.isEmpty {
+      let destHost = normalizedHost(destination.host)
+      guard destHost == "bsky.app" else { return true }
+      let segments = destination.path
+        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        .split(separator: "/")
+        .map { ($0.removingPercentEncoding ?? String($0)).lowercased() }
+      let destinationHandle: String?
+      if segments.count >= 2 && segments[0] == "profile" {
+        destinationHandle = segments[1]
+      } else if segments.count >= 3 && (segments[0] == "starter-pack" || segments[0] == "start") {
+        destinationHandle = segments[1]
+      } else {
+        destinationHandle = nil
+      }
+      for match in handleMatches {
+        guard let range = Range(match.range, in: trimmed) else { continue }
+        let labelHandle = String(trimmed[range].dropFirst()).lowercased()
+        guard let destinationHandle, destinationHandle == labelHandle else {
+          return true
+        }
+      }
+    }
+
+    // Check URL or domain-shaped text inside the visible label.
+    guard let destHost = normalizedHost(destination.host) else { return true }
+    if let detector = linkDetector {
+      let matches = detector.matches(in: trimmed, range: whole)
+      for match in matches {
+        guard let matchedURL = match.url,
+              let scheme = matchedURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+          continue
+        }
+        // Skip email/handle substrings immediately preceded by '@'.
+        if let range = Range(match.range, in: trimmed),
+           range.lowerBound > trimmed.startIndex,
+           trimmed[trimmed.index(before: range.lowerBound)] == "@" {
+          continue
+        }
+        guard let labelHost = normalizedHost(matchedURL.host), labelHost == destHost else {
+          return true
+        }
+      }
+    }
+
+    // Also catch truncated link-like labels such as `bsky.app/profile/...`.
+    if isLinkLike(trimmed), !trimmed.hasPrefix("@") {
+      var candidate = trimmed
+      for ellipsis in ["...", "…"] where candidate.hasSuffix(ellipsis) {
+        candidate.removeLast(ellipsis.count)
+      }
+      if let detector = linkDetector {
+        let candidateRange = NSRange(candidate.startIndex..., in: candidate)
+        if let match = detector.matches(in: candidate, range: candidateRange).first,
+           let matchedURL = match.url {
+          guard let labelHost = normalizedHost(matchedURL.host), labelHost == destHost else {
+            return true
+          }
+        }
+      }
+    }
+
+    return false
+  }
+
+  private static func normalizedHost(_ host: String?) -> String? {
+    guard var value = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          !value.isEmpty else {
+      return nil
+    }
+    while value.hasSuffix(".") { value.removeLast() }
+    if value.hasPrefix("www.") {
+      let stripped = String(value.dropFirst(4))
+      if stripped.contains(".") {
+        value = stripped
+      }
+    }
+    return value.isEmpty ? nil : value
   }
 
   /// Whether inline code holds only a web address, domain or @handle, optionally
@@ -402,17 +517,20 @@ enum AskCatbirdMarkdown {
 struct AskCatbirdMarkdownText<EntityCard: View>: View {
   let text: String
   let sources: [CopilotSource]
+  let allowedLinkKeys: Set<String>?
   let entities: [CopilotEntity]
   @ViewBuilder let entityCard: (CopilotEntity) -> EntityCard
 
   init(
     text: String,
     sources: [CopilotSource],
+    allowedLinkKeys: Set<String>? = nil,
     entities: [CopilotEntity] = [],
     @ViewBuilder entityCard: @escaping (CopilotEntity) -> EntityCard
   ) {
     self.text = text
     self.sources = sources
+    self.allowedLinkKeys = allowedLinkKeys
     self.entities = entities
     self.entityCard = entityCard
   }
@@ -437,7 +555,7 @@ struct AskCatbirdMarkdownText<EntityCard: View>: View {
   }
 
   private func inline(_ text: String) -> AttributedString {
-    CopilotReferencePresentation.render(text, sources: sources)
+    CopilotReferencePresentation.render(text, sources: sources, allowedLinkKeys: allowedLinkKeys)
   }
 
   @ViewBuilder
@@ -507,8 +625,8 @@ struct AskCatbirdMarkdownText<EntityCard: View>: View {
 }
 
 extension AskCatbirdMarkdownText where EntityCard == EmptyView {
-  init(text: String, sources: [CopilotSource]) {
-    self.init(text: text, sources: sources, entities: []) { _ in
+  init(text: String, sources: [CopilotSource], allowedLinkKeys: Set<String>? = nil) {
+    self.init(text: text, sources: sources, allowedLinkKeys: allowedLinkKeys, entities: []) { _ in
       EmptyView()
     }
   }

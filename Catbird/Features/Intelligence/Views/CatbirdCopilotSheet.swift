@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import PhotosUI
 import Petrel
@@ -488,7 +489,7 @@ struct CatbirdCopilotSheet: View {
         .modifier(AskCatbirdEdgeBar(edge: .bottom) {
             floatingBottomChrome
         })
-        .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))
+        .modifier(AskCatbirdURLRouting(onOpenURL: handleCopilotURL))
         .navigationTitle("Ask Catbird")
         .platformInlineNavigationTitle()
         .navigationDestination(for: NavigationDestination.self) { destination in
@@ -1369,6 +1370,7 @@ struct CatbirdCopilotSheet: View {
                             turns[turnIndex].entities = nil
                             turns[turnIndex].proposalTargetInfo = nil
                             turns[turnIndex].routeFallbackReason = nil
+                            turns[turnIndex].allowedLinkKeys = nil
                             activeToolActivities = []
 
                         case .source(let source):
@@ -1439,6 +1441,11 @@ struct CatbirdCopilotSheet: View {
 
                         case .proposalTargetInfo(let info):
                             turns[turnIndex].proposalTargetInfo = info
+
+                        case .allowedLinks(let keys):
+                            var merged = Set(turns[turnIndex].allowedLinkKeys ?? [])
+                            merged.formUnion(keys)
+                            turns[turnIndex].allowedLinkKeys = merged.isEmpty ? nil : Array(merged).sorted()
 
                         case .completed:
                             if !deltaBuffer.isEmpty {
@@ -1858,42 +1865,68 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
+    private var conversationAllowedLinkKeys: Set<String> {
+        var keys = Set<String>()
+        for turn in turns {
+            keys.formUnion(turn.effectiveAllowedLinkKeys)
+            if turn.role == .user {
+                for url in AskCatbirdLinkRegistry.links(in: turn.text) {
+                    keys.insert(AskCatbirdLinkRegistry.key(for: url))
+                }
+            }
+        }
+        for url in AskCatbirdLinkRegistry.links(in: activeContext.promptDescription) {
+            keys.insert(AskCatbirdLinkRegistry.key(for: url))
+        }
+        return keys
+    }
+
+    @MainActor
+    private func handleCopilotURL(_ url: URL) -> OpenURLAction.Result {
+        AskCatbirdLinkRouter.open(
+            url,
+            allowedLinkKeys: conversationAllowedLinkKeys,
+            navigate: { destination in
+                navigationPath.append(destination)
+            }
+        )
+    }
+
+    @MainActor
     private func routeSource(_ source: CopilotSource) {
         guard let uriString = source.uri?.trimmingCharacters(in: .whitespacesAndNewlines), !uriString.isEmpty else {
             errorMessage = String(localized: "This source does not have a valid link.", comment: "Error when an Ask Catbird citation has no link.")
             return
         }
 
-        if uriString.hasPrefix("did:") {
-            navigationPath.append(NavigationDestination.profile(uriString))
+        if let destination = AskCatbirdLinkRouter.navigationDestination(forRawURI: uriString) {
+            navigationPath.append(destination)
             return
         }
 
         if uriString.hasPrefix("at://") {
-            guard let atURI = try? ATProtocolURI(uriString: uriString) else {
+            if (try? ATProtocolURI(uriString: uriString)) == nil {
                 errorMessage = String(localized: "This source link is invalid.", comment: "Error when an Ask Catbird citation URI cannot be parsed.")
-                return
-            }
-            switch atURI.collection {
-            case "app.bsky.feed.post":
-                navigationPath.append(NavigationDestination.post(atURI))
-            case "app.bsky.feed.generator":
-                navigationPath.append(NavigationDestination.feed(atURI))
-            case "app.bsky.graph.list":
-                navigationPath.append(NavigationDestination.list(atURI))
-            case "app.bsky.graph.starterpack":
-                navigationPath.append(NavigationDestination.starterPack(atURI))
-            default:
+            } else {
                 errorMessage = String(localized: "This type of source cannot be opened yet.", comment: "Error when an Ask Catbird citation points to an unsupported ATProto collection.")
             }
             return
         }
 
         if uriString.hasPrefix("http://") || uriString.hasPrefix("https://") {
-            if let url = URL(string: uriString) {
-                _ = sceneContext.urlHandler.handle(url)
-            } else {
+            guard let url = URL(string: uriString) else {
                 errorMessage = String(localized: "This source link is invalid.", comment: "Error when an Ask Catbird citation URI cannot be parsed.")
+                return
+            }
+            switch AskCatbirdLinkRouter.route(for: url, allowedLinkKeys: AskCatbirdLinkRegistry.keys(from: [source])) {
+            case .native(let destination):
+                navigationPath.append(destination)
+            case .systemBrowser(let externalURL):
+                Task { @MainActor in
+                    _ = await TileExternalLinkOpener.openInSystemBrowser(externalURL)
+                }
+            case .rejected:
+                errorMessage = String(localized: "This source link cannot be opened.", comment: "Error when an Ask Catbird citation has an unknown URL scheme.")
             }
             return
         }
@@ -2273,7 +2306,7 @@ enum CopilotReferencePresentation {
         let identifier = #"(?:at://[^\s\[\]()<>\"`]+|did:[a-z]+:[^\s\[\]()<>\"`]+)"#
         return try? NSRegularExpression(
             pattern: #"\[([^\]\n]*)\]\(("# + identifier + #")\)|\[("# + identifier
-                + #")\]\((https?://[^\s()<>]+)\)|("# + identifier + ")"
+                + #")\]\(([^\s()\n<>]+)\)|("# + identifier + ")"
         )
     }()
 
@@ -2283,10 +2316,35 @@ enum CopilotReferencePresentation {
     }
     private static let renderCache = NSCache<NSString, AttributedStringBox>()
 
-    static func render(_ text: String, sources: [CopilotSource], markdown: Bool = true) -> AttributedString {
-        let cacheKey = "\(text.hashValue)_\(sources.count)_\(markdown)" as NSString
+    static func allowlistDigest(for allowedLinkKeys: Set<String>) -> String {
+        guard !allowedLinkKeys.isEmpty else { return "empty" }
+        let payload = allowedLinkKeys.sorted().joined(separator: "\u{1E}")
+        let digest = SHA256.hash(data: Data(payload.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func sourcesDigest(for sources: [CopilotSource]) -> String {
+        guard !sources.isEmpty else { return "empty" }
+        let payload = sources.map { "\($0.label)\u{1F}\($0.uri ?? "")" }.joined(separator: "\u{1E}")
+        let digest = SHA256.hash(data: Data(payload.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func render(
+        _ text: String,
+        sources: [CopilotSource],
+        allowedLinkKeys: Set<String>? = nil,
+        markdown: Bool = true
+    ) -> AttributedString {
+        let effectiveAllowed = AskCatbirdLinkRegistry.effectiveAllowedKeys(
+            explicitKeys: allowedLinkKeys,
+            sources: sources
+        )
+        let cacheKey = "\(text.hashValue)_\(sourcesDigest(for: sources))_\(allowlistDigest(for: effectiveAllowed))_\(markdown)" as NSString
         // Answers carry inline Markdown; labels built from post text stay literal.
-        let plain: (String) -> AttributedString = markdown ? AskCatbirdMarkdown.inline : ChatTextRenderer.attributedString(for:)
+        let plain: (String) -> AttributedString = markdown
+            ? { AskCatbirdMarkdown.inline($0, allowedLinkKeys: effectiveAllowed) }
+            : ChatTextRenderer.attributedString(for:)
         if let cached = renderCache.object(forKey: cacheKey) {
             return cached.value
         }
@@ -2303,21 +2361,20 @@ enum CopilotReferencePresentation {
         for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range, in: text) else { continue }
             let markdownURI = Range(match.range(at: 2), in: text)
-            let webLabel = Range(match.range(at: 3), in: text)
-            let webDestination = Range(match.range(at: 4), in: text).map { String(text[$0]) }
-            let identifierRange = markdownURI ?? webLabel ?? range
-            let raw = (markdownURI ?? webLabel).map { String(text[$0]) }
+            let wrappedIdentifier = Range(match.range(at: 3), in: text)
+            let identifierRange = markdownURI ?? wrappedIdentifier ?? range
+            let raw = (markdownURI ?? wrappedIdentifier).map { String(text[$0]) }
                 ?? String(text[identifierRange]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
             guard !raw.isEmpty else { continue }
-            let referenceEnd = markdownURI != nil || webLabel != nil ? range.upperBound
+            let referenceEnd = markdownURI != nil || wrappedIdentifier != nil ? range.upperBound
                 : text.index(range.lowerBound, offsetBy: raw.count)
             result.append(plain(String(text[cursor..<range.lowerBound])))
             let markdownLabel = Range(match.range(at: 1), in: text).map { String(text[$0]) } ?? ""
             let source = sources.first { $0.uri == raw } ?? CopilotSource(label: markdownLabel, uri: raw)
             var reference = AttributedString(inlineLabel(for: source))
-            if let webDestination {
-                reference.link = URL(string: webDestination)
-            } else if raw.hasPrefix("at://") {
+            // Always resolve at:// and did: references to their canonical Bluesky route,
+            // ignoring any model-supplied web destination paired with the identifier.
+            if raw.hasPrefix("at://") {
                 let components = raw.dropFirst(5).split(separator: "/", omittingEmptySubsequences: false)
                 if components.count == 3 {
                     if components[1] == "app.bsky.graph.starterpack" {

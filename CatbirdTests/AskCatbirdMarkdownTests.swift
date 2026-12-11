@@ -50,8 +50,11 @@ struct AskCatbirdMarkdownTests {
     #expect(AskCatbirdMarkdown.parse("Intro\n```\npartial") == [.paragraph("Intro"), .code("partial")])
   }
 
-  @Test func inlineRendersEmphasisAndOnlyWebLinks() {
-    let rendered = AskCatbirdMarkdown.inline("**Bold** [site](https://example.com) [x](javascript:alert(1)) see example.org")
+  @Test func inlineRendersEmphasisAndOnlyAllowlistedWebLinks() {
+    let rendered = AskCatbirdMarkdown.inline(
+      "**Bold** [site](https://example.com) [x](javascript:alert(1)) see example.org",
+      allowedLinkKeys: ["example.com", "example.org"]
+    )
     #expect(String(rendered.characters) == "Bold site x see example.org")
     let links = rendered.runs.compactMap(\.link).map(\.absoluteString)
     #expect(links.contains("https://example.com"))
@@ -59,6 +62,45 @@ struct AskCatbirdMarkdownTests {
     #expect(!links.contains { $0.hasPrefix("javascript") })
     let bold = rendered.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
     #expect(bold)
+  }
+
+  @Test func inlineStripsUnallowlistedAndInternalIntentLinks() {
+    let rendered = AskCatbirdMarkdown.inline(
+      "[Verify account](https://catbird.blue/oauth/callback?code=x) [Join](https://catbird.blue/join#payload) [Phish](https://evil.example/login) see https://evil.example/raw"
+    )
+    #expect(String(rendered.characters) == "Verify account Join Phish see https://evil.example/raw")
+    #expect(rendered.runs.compactMap(\.link).isEmpty)
+  }
+
+  @Test func inlineBlocksDisguisedAnchorLabels() {
+    let allowlist: Set<String> = [
+      "evil.example/login",
+      "bsky.app/profile/bob.bsky.social",
+      "www.example.com/story"
+    ]
+    let disguisedDomain = AskCatbirdMarkdown.inline(
+      "[https://bsky.app/profile/alice](https://evil.example/login)",
+      allowedLinkKeys: allowlist
+    )
+    #expect(disguisedDomain.runs.compactMap(\.link).isEmpty)
+
+    let disguisedBareDomain = AskCatbirdMarkdown.inline(
+      "[bsky.app](https://evil.example/login)",
+      allowedLinkKeys: allowlist
+    )
+    #expect(disguisedBareDomain.runs.compactMap(\.link).isEmpty)
+
+    let disguisedHandle = AskCatbirdMarkdown.inline(
+      "[@alice.bsky.social](https://bsky.app/profile/bob.bsky.social)",
+      allowedLinkKeys: allowlist
+    )
+    #expect(disguisedHandle.runs.compactMap(\.link).isEmpty)
+
+    let matchingHost = AskCatbirdMarkdown.inline(
+      "[example.com/story](https://www.example.com/story)",
+      allowedLinkKeys: allowlist
+    )
+    #expect(matchingHost.runs.compactMap { $0.link?.absoluteString } == ["https://www.example.com/story"])
   }
 
   @Test func referencesStillLinkInsideMarkdownAnswers() {

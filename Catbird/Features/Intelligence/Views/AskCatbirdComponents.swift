@@ -1661,6 +1661,7 @@ struct AskCatbirdTurnView: View {
         AskCatbirdMarkdownText(
           text: turn.text,
           sources: turn.sources ?? [],
+          allowedLinkKeys: turn.effectiveAllowedLinkKeys,
           entities: turnEntities
         ) { entity in
           AskCatbirdEntityCardView(
@@ -1701,7 +1702,13 @@ struct AskCatbirdTurnView: View {
       }
 
       if turn.proposal == nil, let outcome = turn.proposalOutcome {
-        Text(CopilotReferencePresentation.render(outcome, sources: turn.sources ?? []))
+        Text(
+          CopilotReferencePresentation.render(
+            outcome,
+            sources: turn.sources ?? [],
+            allowedLinkKeys: turn.effectiveAllowedLinkKeys
+          )
+        )
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
       }
