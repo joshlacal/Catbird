@@ -6,7 +6,7 @@ let package = Package(
   name: "CatbirdDependencies",
   platforms: [
     .iOS(.v18),
-    .macOS(.v15),
+    .macOS(.v15)
   ],
   products: [
     .library(
@@ -27,7 +27,7 @@ let package = Package(
     .package(url: "https://github.com/gh123man/LazyPager", from: "1.1.7"),
     .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.4"),
     .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "2.2.1"),
-    .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.11.0"),
+    .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.11.0")
   ],
   targets: [
     .target(
@@ -44,7 +44,7 @@ let package = Package(
         .product(name: "LazyPager", package: "LazyPager", condition: .when(platforms: [.iOS])),
         .product(name: "OrderedCollections", package: "swift-collections"),
         .product(name: "EmojiKit", package: "EmojiKit"),
-        .product(name: "SQLCipher", package: "SQLCipher.swift"),
+        .product(name: "SQLCipher", package: "SQLCipher.swift")
       ]
     )
   ]
