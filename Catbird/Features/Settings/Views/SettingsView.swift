@@ -23,10 +23,12 @@ struct SettingsView: View {
     private enum Departure { case close, accounts, profile }
     /// True when pushed onto an existing navigation stack (a settings link opened in a tab) rather than presented as its own sheet.
     let isEmbedded: Bool
+    private let supportStore: SupportTipStore
 
     /// Opens Settings at `initialTarget` (used by bsky.app/settings links); `nil` opens the home list.
-    init(initialTarget: SettingsTarget? = nil, isEmbedded: Bool = false) {
+    @MainActor init(initialTarget: SettingsTarget? = nil, isEmbedded: Bool = false, supportStore: SupportTipStore? = nil) {
         self.isEmbedded = isEmbedded
+        self.supportStore = supportStore ?? .shared
         _path = State(initialValue: initialTarget.map { $0.screen == .home ? [] : [$0] } ?? [])
     }
 
@@ -299,6 +301,15 @@ struct SettingsView: View {
                     SettingsNavigationRow(title: screen.title, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
                     Spacer(minLength: 0)
                     ModerationInboxUnreadBadge()
+                }
+            }
+        } else if screen == .helpAbout && supportStore.isSupporter {
+            NavigationLink(value: SettingsTarget(screen: screen)) {
+                HStack(spacing: Space.sm) {
+                    SettingsNavigationRow(title: screen.title, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+                    Spacer(minLength: 0)
+                    CatbirdBadge("Supporter", systemImage: "heart.fill", tone: .accent)
+                        .accessibilityIdentifier("settings.supporterBadge")
                 }
             }
         } else {

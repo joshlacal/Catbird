@@ -1462,11 +1462,6 @@
       "swiftlint.no_raw_corner_radius" : 2,
       "swiftlint.no_raw_system_font_size" : 1
     },
-    "Catbird/Features/Settings/Views/AboutSettingsView.swift" : {
-      "off_grid_spacing" : 2,
-      "raw_color" : 1,
-      "raw_spacing" : 3
-    },
     "Catbird/Features/Settings/Views/AccountDeletionSheet.swift" : {
       "raw_color" : 2,
       "raw_spacing" : 1
@@ -1620,12 +1615,12 @@
   "ruleTotals" : {
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
-    "off_grid_spacing" : 207,
+    "off_grid_spacing" : 205,
     "raw_animation" : 173,
-    "raw_color" : 896,
+    "raw_color" : 895,
     "raw_corner_radius" : 219,
     "raw_font" : 387,
-    "raw_spacing" : 1441,
+    "raw_spacing" : 1438,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 49,
     "swiftlint.no_hardcoded_blue" : 9,
@@ -1638,5 +1633,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4278
 }
