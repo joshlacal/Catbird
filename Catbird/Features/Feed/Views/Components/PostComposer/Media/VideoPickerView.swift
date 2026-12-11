@@ -234,6 +234,7 @@ struct VideoPickerView: View {
     }
 }
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
     VideoPickerView(
         videoItem: .constant({
@@ -249,3 +250,4 @@ struct VideoPickerView: View {
     )
     .padding()
 }
+#endif

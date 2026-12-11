@@ -1122,6 +1122,7 @@ extension URL {
     }
 }
 
+#if DEBUG
 #Preview("External Embed") {
   AsyncPreviewContent { appState in
     ExternalEmbedPreviewLoader(appState: appState)
@@ -1150,3 +1151,4 @@ private struct ExternalEmbedPreviewLoader: View {
     }
   }
 }
+#endif

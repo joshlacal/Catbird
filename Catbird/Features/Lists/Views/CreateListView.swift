@@ -377,7 +377,9 @@ private struct CreateListTitleDisplayModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("CreateListView") {
   CreateListView(isPresentedAsSheet: true)
     .previewWithAuthenticatedState()
 }
+#endif
