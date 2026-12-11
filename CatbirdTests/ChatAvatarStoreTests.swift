@@ -153,6 +153,9 @@ struct ChatAvatarStoreTests {
         (did: "did:plc:andrew00000000000000000000", handle: "andrew.test", displayName: "andrew",
          avatarURL: "https://cdn.bsky.app/img/avatar/plain/did:plc:andrew/c@jpeg"),
         (did: "did:plc:nopicture000000000000000", handle: "plain.test", displayName: nil, avatarURL: nil),
+        // The same member in a second conversation is listed once.
+        (did: "did:plc:andrew00000000000000000000", handle: "andrew.test", displayName: "andrew",
+         avatarURL: "https://cdn.bsky.app/img/avatar/plain/did:plc:andrew/c@jpeg"),
       ],
       accountDID: account.uppercased()
     )
@@ -160,6 +163,33 @@ struct ChatAvatarStoreTests {
     #expect(avatars[0].avatarURL?.host == "cdn.bsky.app")
     // A member without a picture is listed so a picture they removed is removed here too.
     #expect(avatars[1].avatarURL == nil)
+  }
+
+  @Test("A picture whose download failed is tried again on the next save")
+  func failedDownloadIsRetried() async throws {
+    let container = try scratchContainer()
+    defer { try? FileManager.default.removeItem(at: container) }
+    let downloads = Downloads()
+    let image = try pngData(width: 200, height: 200)
+    let store = ChatAvatarStore(container: container) { url in
+      downloads.record(url)
+      if downloads.count == 1 { throw URLError(.timedOut) }
+      return image
+    }
+    let did = "did:plc:andrew00000000000000000000"
+    let avatarURL = URL(string: "https://cdn.example.com/avatar/andrew.jpg")!
+    let file = ChatAvatarFiles.fileURL(forDID: did, container: container)
+
+    await store.save([(did: did, avatarURL: avatarURL)])
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+
+    await store.save([(did: did, avatarURL: avatarURL)])
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(downloads.count == 2)
+
+    // Saved now: the same member again downloads nothing.
+    await store.save([(did: did, avatarURL: avatarURL)])
+    #expect(downloads.count == 2)
   }
 
   @Test("A Bluesky direct message is shown from its sender, by cached profile or the push's own title")
