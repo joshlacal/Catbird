@@ -1806,7 +1806,7 @@ final class AppState {
         let result: CircleCapabilityState
         var supportsImages = false
         do {
-            let caps = try await circleService.capabilities()
+            let caps = try await circleService.capabilities(forceRefresh: true)
             result = caps.isCompatible ? .supported : .unsupported
             supportsImages = caps.isCompatible && caps.supportsImages
         } catch {
