@@ -17,25 +17,20 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - name: Verify published package references
-        run: |
-          mkdir -p validation
-          xcodebuild -version | tee validation/xcode-version.txt
-          sw_vers > validation/macos-version.txt
-          uname -m > validation/architecture.txt
-          python3 scripts/verify_mls_published_dependencies.py before
-      - name: Install the Xcode Metal compiler component
-        run: xcodebuild -downloadComponent MetalToolchain
-      - name: Resolve exact published dependencies
-        run: |
-          set -o pipefail
-          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile | tee validation/resolve.log
-          python3 scripts/verify_mls_published_dependencies.py resolved
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Xcode workspace
+        uses: ./.github/actions/setup-xcode-workspace
+        with:
+          dependency_mode: published
+          working_directory: .
+          reports_dir: ${{ github.workspace }}/validation
+          cache_derived_data: "false"
       - name: Build and test MLS lifecycle against published packages
         run: |
           set -o pipefail
@@ -81,7 +76,7 @@ jobs:
           python3 scripts/verify_mls_published_dependencies.py resolved
       - name: Preserve validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mls-published-dependency-validation
           path: validation/

@@ -385,8 +385,10 @@ extension Bundle {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     SettingsView()
   }
 }
+#endif

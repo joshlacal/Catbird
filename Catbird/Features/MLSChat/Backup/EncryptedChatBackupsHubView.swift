@@ -20,6 +20,8 @@ struct BackupCodeTextField: View {
   var label: String?
   var leadingSystemImage: String?
   var isNumeric: Bool = false
+  /// Lets AutoFill offer a recovery code saved in Apple Passwords.
+  var isPassword: Bool = false
   var uppercase: Bool = false
   var isDisabled: Bool = false
   var submitLabel: SubmitLabel = .done
@@ -35,6 +37,7 @@ struct BackupCodeTextField: View {
       isDisabled: isDisabled,
       autocorrectionDisabled: true,
       keyboardType: isNumeric ? .numberPad : .asciiCapable,
+      textContentType: isPassword ? .password : nil,
       autocapitalization: uppercase ? .characters : .never,
       submitLabel: submitLabel,
       onSubmit: onSubmit
@@ -571,6 +574,14 @@ struct EncryptedChatBackupsHubView: View {
       RecoveryCodeGridView(
         code: receipt.recoveryCode,
         accessibilityIdentifier: "labyrinth-generated-recovery-code"
+      )
+
+      SaveRecoveryCodeToPasswordsButton(
+        recoveryCode: receipt.recoveryCode,
+        handle: handle,
+        accountDid: accountDid,
+        size: .sm,
+        onError: { viewModel.errorMessage = $0 }
       )
 
       if dynamicTypeSize.isAccessibilitySize {

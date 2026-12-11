@@ -284,15 +284,25 @@ final class FeedFeedbackManager {
     }
   }
 
-  /// Immediately flush all queued interactions, one request per account and feed.
+  /// Immediately flush queued interactions, one request per account and feed.
+  /// When `forFeedURI` is provided, only destinations matching that feed URI are flushed;
+  /// otherwise all queued destinations are flushed.
   /// Sends only while this account admits work and its client is still signed in as it.
-  func flushInteractions() async {
-    sendTimer?.invalidate()
-    sendTimer = nil
+  func flushInteractions(forFeedURI feedURI: String? = nil) async {
+    let destinations: [FeedFeedbackDestination]
+    if let feedURI {
+      destinations = outbox.queuedDestinations.filter { $0.target.feedURI == feedURI }
+      guard !destinations.isEmpty else { return }
+    } else {
+      sendTimer?.invalidate()
+      sendTimer = nil
+      destinations = outbox.queuedDestinations
+    }
+
     guard let operation = accountServiceWork.beginOperation() else { return }
     defer { accountServiceWork.endOperation(operation) }
 
-    for destination in outbox.queuedDestinations {
+    for destination in destinations {
       guard accountServiceWork.isCurrent(operation) else { break }
       await outbox.flush(destination) { [weak self] destination, interactions in
         guard let self else { throw DeliveryError.accountUnavailable }
@@ -315,7 +325,13 @@ final class FeedFeedbackManager {
         }
       }
     }
-    // A feed with more than one request's worth of events sends the rest in the next batch.
-    if !outbox.queuedDestinations.isEmpty, !accountServiceWork.isSuspended { scheduleThrottledSend() }
+
+    // Keep or reschedule the timer when other destinations (or overflow batches) remain queued.
+    if outbox.queuedDestinations.isEmpty {
+      sendTimer?.invalidate()
+      sendTimer = nil
+    } else if !accountServiceWork.isSuspended {
+      scheduleThrottledSend()
+    }
   }
 }

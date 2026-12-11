@@ -98,22 +98,6 @@ struct ThreadView: View {
             updateInspectorOffer()
         }
         .toolbar {
-            if canUseAskCatbird {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        sceneContext?.presentCopilot(
-                            context: threadCopilotContext,
-                            contextPreview: threadCopilotPreview,
-                            imageModerationSource: threadImageModerationSource
-                        )
-                    } label: {
-                        Image(systemName: "sparkles")
-                            .accessibilityLabel("Ask Catbird about thread")
-                    }
-                    .accessibilityIdentifier("thread.toolbar.askCatbird")
-                }
-            }
-
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker(selection: sortSelection) {
@@ -133,19 +117,11 @@ struct ThreadView: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    Image(systemName: "line.3.horizontal.decrease")
                         .accessibilityLabel("Thread options")
                 }
             }
         }
-    }
-
-    private var canUseAskCatbird: Bool {
-        visibilityContext == .public
-            && !circleUnavailable
-            && CopilotAvailability.isAvailable
-            && !appState.userDID.isEmpty
-            && appState.ageAccess.allows(.generalContent)
     }
 
     private var threadCopilotContext: CopilotContext {
@@ -177,30 +153,6 @@ struct ThreadView: View {
             excerpt: postText.isEmpty ? nil : postText,
             countLabel: post.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
         )
-    }
-
-    @MainActor
-    private var threadImageModerationSource: CopilotImageModerationSource? {
-        guard let post = anchorPost, post.uri.uriString() == postURI.uriString() else { return nil }
-        let capturedAppState = appState
-        let ageRevision = capturedAppState.ageAccess.revision
-        return CopilotImageModerationSource { context, accountDID in
-            let manager = AppStateManager.shared
-            guard manager.lifecycle.appState === capturedAppState,
-                  !capturedAppState.isTransitioningAccounts,
-                  accountDID == capturedAppState.userDID,
-                  capturedAppState.ageAccess.revision == ageRevision,
-                  capturedAppState.ageAccess.allows(.generalContent) else { return nil }
-            return CopilotImageModerationSnapshot.make(
-                context: context,
-                accountDID: accountDID,
-                accountRevision: manager.settingsAccountContextRevision,
-                clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
-                post: post,
-                policy: capturedAppState.moderationPolicy,
-                revealedFilter: nil
-            )
-        }
     }
 
     private var supportsInspectorOffer: Bool {
@@ -717,6 +669,7 @@ extension ThreadView {
   }
 }
 
+#if DEBUG
 #Preview("ThreadView") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -727,3 +680,4 @@ extension ThreadView {
   }
   .previewWithAuthenticatedState()
 }
+#endif

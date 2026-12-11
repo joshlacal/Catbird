@@ -41,7 +41,13 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
 
   private lazy var nestedImageSelectHandler: (Int) -> Void = { [weak self] index in
     guard let self, let images = self.currentQuotedImages else { return }
-    self.onSelectQuotedImage?(images, index)
+    if let onSelectQuotedImageWithZoom = self.onSelectQuotedImageWithZoom {
+      let zoomSource = self.imagesView?.makeZoomSource(for: images)
+      let placeholders = self.imagesView?.displayedImagesByID() ?? [:]
+      onSelectQuotedImageWithZoom(images, index, zoomSource, placeholders)
+    } else {
+      self.onSelectQuotedImage?(images, index)
+    }
   }
   private lazy var nestedAltTextHandler: (String) -> Void = { [weak self] alt in
     self?.onShowAltText?(alt)
@@ -50,14 +56,22 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     self?.onOpenLink?(url)
   }
   private lazy var nestedFullscreenVideoHandler: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
-    self?.onOpenFullscreenVideo?(player, model)
+    guard let self else { return }
+    if let onOpenFullscreenVideoWithZoom = self.onOpenFullscreenVideoWithZoom {
+      let zoomSource = self.videoView?.makeZoomSource(for: model.id)
+      onOpenFullscreenVideoWithZoom(player, model, zoomSource)
+    } else {
+      self.onOpenFullscreenVideo?(player, model)
+    }
   }
 
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
+  var onSelectQuotedImageWithZoom: (([AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]) -> Void)?
   var onShowAltText: ((String) -> Void)?
   var onOpenLink: ((URL) -> Void)?
   var onOpenFullscreenVideo: ((AVPlayer, VideoModel) -> Void)?
+  var onOpenFullscreenVideoWithZoom: ((AVPlayer, VideoModel, NativeRowMediaZoomSource?) -> Void)?
   /// Where the nested link card's long-press preview comes from.
   weak var linkPreviewBrowser: LinkPreviewBrowsing? {
     didSet { externalView?.linkPreviewBrowser = linkPreviewBrowser }
@@ -390,9 +404,11 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     currentQuotedImages = nil
     onOpenQuotedPost = nil
     onSelectQuotedImage = nil
+    onSelectQuotedImageWithZoom = nil
     onShowAltText = nil
     onOpenLink = nil
     onOpenFullscreenVideo = nil
+    onOpenFullscreenVideoWithZoom = nil
     avatarView.prepareForCellReuse()
     if let imagesView, !imagesView.isHidden {
       imagesView.prepareForReuse()

@@ -11,6 +11,7 @@ struct RepositoryDiagnosticsView: View {
     let repository: RepositoryRecord
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var theme
     @State private var diagnosticsResult: DiagnosticsResult?
     @State private var isRunning = false
     @State private var logs: [String] = []
@@ -19,14 +20,14 @@ struct RepositoryDiagnosticsView: View {
     private let logger = Logger(subsystem: "blue.catbird", category: "RepositoryDiagnostics")
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Header
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Image(systemName: "stethoscope")
-                                .foregroundColor(Color.accentColor)
+                                .foregroundStyle(Color.accentColor)
                             Text("Repository Diagnostics")
                                 .appFont(AppTextRole.title2)
                                 .fontWeight(.bold)
@@ -34,7 +35,7 @@ struct RepositoryDiagnosticsView: View {
                         
                         Text("Diagnosing parsing and data access for: \(repository.userHandle)")
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding()
                     .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
@@ -77,16 +78,16 @@ struct RepositoryDiagnosticsView: View {
                             
                             Text("Logs captured: \(logs.count) entries", comment: "Count of diagnostic log entries captured.")
                                 .appFont(AppTextRole.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                             
                             HStack {
                                 Text("Log source:")
                                     .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                 Text(verbatim: logSource)
                                     .appFont(AppTextRole.caption)
                                     .fontWeight(.medium)
-                                    .foregroundColor(.primary)
+                                    .foregroundStyle(.primary)
                             }
                             
                             if repository.parsingLogFileURL != nil {
@@ -178,7 +179,7 @@ struct RepositoryDiagnosticsView: View {
                 
                 HStack {
                     Image(systemName: result.modelContextWorking ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundColor(result.modelContextWorking ? .green : .red)
+                        .foregroundStyle(theme.semantic(result.modelContextWorking ? .success : .danger))
                     Text(result.modelContextWorking ? "ModelContext Working" : "ModelContext Issues")
                 }
                 
@@ -204,13 +205,13 @@ struct RepositoryDiagnosticsView: View {
                                 
                                 Text(post.createdAt, style: .date)
                                     .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                 
                                 Spacer()
                                 
                                 Text(post.parseConfidence, format: .percent.precision(.fractionLength(0)))
                                     .appFont(AppTextRole.caption)
-                                    .foregroundColor(post.parseConfidence > 0.8 ? .green : .orange)
+                                    .foregroundStyle(theme.semantic(post.parseConfidence > 0.8 ? .success : .warning))
                             }
                             
                             // Use model's sanitized text preview
@@ -235,7 +236,7 @@ struct RepositoryDiagnosticsView: View {
                     if !result.connectionTypeBreakdown.isEmpty {
                         Text("Connection Types:")
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         
                         ForEach(result.connectionTypeBreakdown.sorted(by: { $0.key < $1.key }), id: \.key) { type, count in
                             HStack {
@@ -253,7 +254,7 @@ struct RepositoryDiagnosticsView: View {
                     if !result.atProtocolTypeBreakdown.isEmpty {
                         Text("AT Protocol Record Types:")
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .padding(.top, 4)
                         
                         ForEach(result.atProtocolTypeBreakdown.sorted(by: { $0.key < $1.key }), id: \.key) { type, count in
@@ -604,7 +605,7 @@ private struct DiagnosticItem: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: label)
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             Text(verbatim: cleanValue)
                 .appFont(AppTextRole.body)
                 .fontWeight(.medium)
@@ -635,13 +636,13 @@ private struct ResultItem: View {
         VStack(spacing: 8) {
             HStack {
                 Image(systemName: icon)
-                    .foregroundColor(color)
+                    .foregroundStyle(color)
                 Text(label)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Image(systemName: isMatch ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundColor(color)
+                    .foregroundStyle(color)
             }
             
             HStack {
@@ -649,10 +650,10 @@ private struct ResultItem: View {
                     Text(actual, format: .number)
                         .appFont(AppTextRole.title2)
                         .fontWeight(.bold)
-                        .foregroundColor(color)
+                        .foregroundStyle(color)
                     Text("Found", comment: "Diagnostic count label for records actually found in storage.")
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
                 
                 Spacer()
@@ -661,10 +662,10 @@ private struct ResultItem: View {
                     Text(expected, format: .number)
                         .appFont(AppTextRole.title2)
                         .fontWeight(.bold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     Text("Expected", comment: "Diagnostic count label for records expected from repository metadata.")
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
