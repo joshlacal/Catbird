@@ -77,7 +77,11 @@ struct MacOSUnifiedConversationRow: View {
         }
 
         HStack(spacing: Space.sm) {
-          if let lastMessage = convo.lastMessage {
+          if ChatPendingSendStore.shared.hasFailedSend(
+            for: ChatPendingSendKey(accountDID: currentUserDID, conversationID: convo.id)
+          ) {
+            notDeliveredLabel
+          } else if let lastMessage = convo.lastMessage {
             Text(lastMessageText(lastMessage))
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.text(.secondary))
@@ -149,7 +153,11 @@ struct MacOSUnifiedConversationRow: View {
         }
 
         HStack(spacing: Space.sm) {
-          if let memberChange {
+          if ChatPendingSendStore.shared.hasFailedSend(
+            for: ChatPendingSendKey(accountDID: currentUserDID, conversationID: convo.conversationID)
+          ) {
+            notDeliveredLabel
+          } else if let memberChange {
             Text(memberChange.text)
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.semantic(.warning))
@@ -178,6 +186,22 @@ struct MacOSUnifiedConversationRow: View {
     }
     .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
+  }
+
+  // MARK: - Not Delivered Label
+
+  private var notDeliveredLabel: some View {
+    HStack(spacing: Space.xs) {
+      Image(systemName: "exclamationmark.circle.fill")
+        .accessibilityHidden(true)
+      Text(
+        "Not Delivered",
+        comment: "Conversation row alert when one or more outgoing messages failed to send"
+      )
+    }
+    .appFont(AppTextRole.subheadline)
+    .foregroundStyle(theme.semantic(.danger))
+    .lineLimit(1)
   }
 
   // MARK: - Unread Pill

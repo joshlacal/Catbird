@@ -27,6 +27,24 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
   static let idPrefix = "pending:"
 
   init(
+    id: String,
+    clientMessageID: String,
+    text: String,
+    embed: MLSEmbedData?,
+    createdAt: Date,
+    state: MessageSendState,
+    confirmedMessageID: String? = nil
+  ) {
+    self.id = id
+    self.clientMessageID = clientMessageID
+    self.text = text
+    self.embed = embed
+    self.createdAt = createdAt
+    self.state = state
+    self.confirmedMessageID = confirmedMessageID
+  }
+
+  init(
     text: String,
     embed: MLSEmbedData?,
     clientMessageID: String = UUID().uuidString.lowercased(),
@@ -141,6 +159,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private weak var appState: AppState?
   private weak var injectedCoordinator: MLSClientCoordinator?
   private let actionPerformer: MLSMessageActionPerformer?
+  @ObservationIgnored private let pendingSendStore: ChatPendingSendStore?
+
+  private var pendingSendKey: ChatPendingSendKey {
+    ChatPendingSendKey(accountDID: currentUserDID, conversationID: conversationId)
+  }
 
   private var profileCache: [String: MLSProfileEnricher.ProfileData] = [:]
   private var hasLoadedInitialProfiles = false
@@ -294,7 +317,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     currentUserDID: String,
     appState: AppState?,
     mlsCoordinator: MLSClientCoordinator? = nil,
-    actionPerformer: MLSMessageActionPerformer? = nil
+    actionPerformer: MLSMessageActionPerformer? = nil,
+    pendingSendStore: ChatPendingSendStore? = nil
   ) {
     self.conversationId = conversationId
     let canonicalAccount = (try? MLSAppGroupStorage.canonicalizeAccountDid(currentUserDID)) ?? currentUserDID
@@ -303,8 +327,18 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     self.appState = appState
     self.injectedCoordinator = mlsCoordinator
     self.actionPerformer = actionPerformer
+    let resolvedStore = pendingSendStore ?? (appState != nil ? .shared : nil)
+    self.pendingSendStore = resolvedStore
     self.isGroupConversation = appState?.mlsConversations
       .first { $0.id == conversationId }?.isGroupChat ?? false
+    if let resolvedStore {
+      let key = ChatPendingSendKey(accountDID: canonicalAccount, conversationID: conversationId)
+      let restored = resolvedStore.mlsPendingSends(for: key).map { $0.toPendingMLSSend() }
+      if !restored.isEmpty {
+        self.pendingSends = restored
+        rebuildVisibleMessages()
+      }
+    }
   }
 
   /// Returns `true` when an authoritative, non-empty member roster excludes the local account.
@@ -458,7 +492,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     confirmedMessages.append(adapter)
 
     if !pendingSends.isEmpty {
-      pendingSends.removeAll { $0.confirmedMessageID == adapter.id }
+      let before = pendingSends.count
+      pendingSends.removeAll { $0.confirmedMessageID == adapter.id || $0.clientMessageID == adapter.id }
+      if pendingSends.count != before {
+        syncPendingSendsToStore()
+      }
     }
 
     if pendingSends.isEmpty {
@@ -521,6 +559,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   ) -> String {
     let pending = PendingMLSSend(text: text, embed: embed, clientMessageID: clientMessageID)
     pendingSends.append(pending)
+    syncPendingSendsToStore()
     let adapter = makePendingAdapter(for: pending)
     let visibleIdx = messages.count
     messagesIndexByID[adapter.diffableID] = visibleIdx
@@ -533,12 +572,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     guard let index = pendingSends.firstIndex(where: { $0.id == id }) else { return }
     if confirmedIndexByID[realMessageID] != nil {
       pendingSends.remove(at: index)
+      syncPendingSendsToStore()
       rebuildVisibleMessages()
       return
     }
     pendingIDAliases[realMessageID] = id
     pendingSends[index].confirmedMessageID = realMessageID
     pendingSends[index].state = .sent
+    syncPendingSendsToStore()
     rebuildVisibleMessages()
   }
 
@@ -547,10 +588,22 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     guard !pendingSends.isEmpty else { return false }
     let before = pendingSends.count
     pendingSends.removeAll { entry in
-      guard let real = entry.confirmedMessageID else { return false }
-      return confirmedIndexByID[real] != nil
+      if let real = entry.confirmedMessageID, confirmedIndexByID[real] != nil {
+        return true
+      }
+      return confirmedIndexByID[entry.clientMessageID] != nil
     }
-    return pendingSends.count != before
+    let changed = pendingSends.count != before
+    if changed {
+      syncPendingSendsToStore()
+    }
+    return changed
+  }
+
+  private func syncPendingSendsToStore() {
+    guard let pendingSendStore else { return }
+    let persisted = pendingSends.compactMap(PersistedMLSPendingSend.init(from:))
+    pendingSendStore.replaceMLSPendingSends(persisted, for: pendingSendKey)
   }
 
   #if DEBUG
@@ -716,18 +769,21 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   func updatePendingSendRetrying(id: String, attempt: Int, nextAttemptAt: Date, reason: String) {
     guard let index = pendingSends.firstIndex(where: { $0.id == id }) else { return }
     pendingSends[index].state = .retrying(attempt: attempt, nextAttemptAt: nextAttemptAt, reason: reason)
+    syncPendingSendsToStore()
     rebuildVisibleMessages()
   }
 
   func setPendingSendWaiting(id: String, reason: String) {
     guard let index = pendingSends.firstIndex(where: { $0.id == id }) else { return }
     pendingSends[index].state = .waitingForPeer(reason: reason)
+    syncPendingSendsToStore()
     rebuildVisibleMessages()
   }
 
   func failPendingSend(id: String, reason: String) {
     guard let index = pendingSends.firstIndex(where: { $0.id == id }) else { return }
     pendingSends[index].state = .failed(reason)
+    syncPendingSendsToStore()
     rebuildVisibleMessages()
   }
 
@@ -736,6 +792,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     switch pendingSends[index].state {
     case .failed, .waitingForPeer:
       let removed = pendingSends.remove(at: index)
+      syncPendingSendsToStore()
       rebuildVisibleMessages()
       return removed
     default:
@@ -1823,6 +1880,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
       pendingIDAliases[sentRow.messageId] = pendingID
       pendingSends.removeAll { $0.id == pendingID }
+      syncPendingSendsToStore()
 
       let profile = profileCache[MLSProfileEnricher.canonicalDID(currentUserDID)]
       let adapter = MLSMessageAdapter(
@@ -2111,6 +2169,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func deleteMessage(messageID: String) async {
+    if takeFailedPendingSend(id: messageID) != nil {
+      return
+    }
     _ = await unsendMessage(messageID: messageID)
   }
 
@@ -2119,6 +2180,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   /// account's other devices erase it too; other members keep their copies. Unlike sending,
   /// this works while the conversation cannot send (a pending request, a blocked recovery).
   func deleteMessageForMe(messageID: String) async {
+    if takeFailedPendingSend(id: messageID) != nil {
+      return
+    }
     guard let target = message(for: messageID), target.canDeleteForMe else { return }
     let resolvedMessageID = target.id
     let blobIDs = Self.attachmentBlobIDs(for: target.mlsEmbed)

@@ -590,7 +590,8 @@ struct MacOSMLSOrdinaryConversationView: View {
     let source = MLSConversationDataSource(
       conversationId: conversationId,
       currentUserDID: appState.userDID,
-      appState: appState
+      appState: appState,
+      pendingSendStore: .shared
     )
     if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
        !cachedTitle.isEmpty {
