@@ -15,6 +15,10 @@ actor ChatAvatarStore {
   private let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarStore")
   private let container: URL?
   private let download: @Sendable (URL) async throws -> Data
+  /// The source each saved file (by path) is known to match, or "" for a file known to be
+  /// absent, so a repeated save of the same members touches neither the disk nor the network.
+  /// A failed download records nothing, so the next save tries it again.
+  private var knownSources: [String: String] = [:]
 
   init(
     container: URL? = FileManager.default.containerURL(
@@ -34,21 +38,26 @@ actor ChatAvatarStore {
     for (did, avatarURL) in avatars {
       let file = ChatAvatarFiles.fileURL(forDID: did, container: container)
       let sourceRecord = ChatAvatarFiles.sourceRecordURL(for: file)
+      let source = avatarURL?.absoluteString ?? ""
+      if knownSources[file.path] == source { continue }
       guard let avatarURL else {
         try? FileManager.default.removeItem(at: file)
         try? FileManager.default.removeItem(at: sourceRecord)
+        knownSources[file.path] = ""
         continue
       }
-      let source = avatarURL.absoluteString
       if FileManager.default.fileExists(atPath: file.path),
          (try? String(contentsOf: sourceRecord, encoding: .utf8)) == source
       {
+        knownSources[file.path] = source
         continue
       }
       do {
         let data = try await download(avatarURL)
         guard let jpeg = Self.thumbnailJPEG(from: data) else {
           logger.debug("Chat member picture could not be decoded; not saved")
+          // Not an image at this address: wait for the member's picture to change.
+          knownSources[file.path] = source
           continue
         }
         try FileManager.default.createDirectory(
@@ -57,6 +66,7 @@ actor ChatAvatarStore {
         try jpeg.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         try Data(source.utf8).write(
           to: sourceRecord, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        knownSources[file.path] = source
       } catch {
         logger.debug("Chat member picture not saved: \(error.localizedDescription)")
       }

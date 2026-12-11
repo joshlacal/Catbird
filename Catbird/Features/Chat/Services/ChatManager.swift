@@ -2725,6 +2725,7 @@ final class ChatManager: StateInvalidationSubscriber {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
     defer { pollingBarrier.finish(ticket) }
 
+    var members: [(did: String, handle: String, displayName: String?, avatarURL: String?)] = []
     var profilesToWrite: [(did: String, handle: String, displayName: String?, avatarURL: String?)] = []
 
     for convo in convos {
@@ -2733,20 +2734,48 @@ final class ChatManager: StateInvalidationSubscriber {
         let handle = member.handle.description
         let displayName = member.displayName
         let avatarURL = member.avatar?.uriString()
+        let profile = (did: did, handle: handle, displayName: displayName, avatarURL: avatarURL)
+        members.append(profile)
         let signature = "\(handle)|\(displayName ?? "")|\(avatarURL ?? "")"
 
         if profileSignatureCache[did] != signature {
           profileSignatureCache[did] = signature
-          profilesToWrite.append((did: did, handle: handle, displayName: displayName, avatarURL: avatarURL))
+          profilesToWrite.append(profile)
         }
       }
     }
 
-    guard !profilesToWrite.isEmpty else { return }
     guard let client = self.client else { return }
     guard isCurrentPollingOperation(ticket, client: client) else { return }
     guard let accountDID = pollingAccountDID else { return }
+
+    // Keep a copy of each member's picture where the notification extension can read it, so a
+    // direct message shows who sent it without the extension fetching anything. Every member
+    // goes to the store, not only changed profiles, so a picture whose download failed is
+    // tried again on the next load; the store skips pictures it already holds.
+    let avatars = Self.notificationAvatars(for: members, accountDID: accountDID)
+    if !avatars.isEmpty {
+      Task.detached(priority: .utility) {
+        await ChatAvatarStore.shared.save(avatars)
+      }
+    }
+
+    guard !profilesToWrite.isEmpty else { return }
     await ProfileCacheDatabase.shared.write(accountDID: accountDID, profiles: profilesToWrite)
+  }
+
+  /// The pictures to save for the notification extension from conversation members: every
+  /// member but the signed-in account, once each, with a member who has no picture listed so a
+  /// picture they removed is removed here too.
+  nonisolated static func notificationAvatars(
+    for profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)],
+    accountDID: String
+  ) -> [(did: String, avatarURL: URL?)] {
+    let ownDID = accountDID.lowercased()
+    var seen: Set<String> = []
+    return profiles
+      .filter { $0.did.lowercased() != ownDID && seen.insert($0.did.lowercased()).inserted }
+      .map { (did: $0.did, avatarURL: $0.avatarURL.flatMap(URL.init(string:))) }
   }
 
   // MARK: - Message Conversion (Legacy ExyteChat methods removed)
@@ -3048,6 +3077,10 @@ final class ChatManager: StateInvalidationSubscriber {
       }
 
       logger.debug("Loaded \(convosData.convos.count) message requests")
+
+      // A request is often the first message from someone, so cache who they are for its push.
+      guard isCurrentPollingOperation(ticket, client: client) else { return }
+      await syncConversationMemberProfiles(from: convosData.convos)
 
     } catch {
       guard isCurrentPollingOperation(ticket, client: client) else { return }
