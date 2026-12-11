@@ -194,7 +194,7 @@ struct AccountLocalDataPurgerTests {
   func teardownPathsCallPurgerWithScope() throws {
     let manager = try sourceFile("Catbird/Core/State/AppStateManager.swift")
     for (signature, scope) in [
-      ("func logout(isManual: Bool = true) async", ".allLocalData"),
+      ("func logout(isManual: Bool = true, erasingChats: Bool = false) async", ".allLocalData"),
       ("private func retireSessionEndedAccount(_ did: String) async", ".rebuildableCachesOnly"),
       ("func removeAccount(_ userDID: String) async throws", ".allLocalData")
     ] {

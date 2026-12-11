@@ -209,7 +209,7 @@ struct ComposerAccountSwitchQueueTests {
     #expect(capture.lowerBound < launching.lowerBound)
     #expect(switchBody.contains("if admittedSwitchSource?.attemptID == attempt.id { admittedSwitchSource = nil }"))
 
-    let logoutStart = try #require(source.range(of: "func logout(isManual: Bool = true) async {"))
+    let logoutStart = try #require(source.range(of: "func logout(isManual: Bool = true, erasingChats: Bool = false) async {"))
     let logoutEnd = try #require(source.range(of: "// MARK: - Account Restriction", range: logoutStart.upperBound..<source.endIndex))
     let logout = String(source[logoutStart.lowerBound..<logoutEnd.lowerBound])
     let retainedSource = try #require(logout.range(of: "let interruptedSwitchSource = admittedSwitchSource?.state"))

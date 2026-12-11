@@ -469,7 +469,7 @@ struct TrendingTopicCacheCleanupWiringTests {
   func removalPathsDeleteStoredTrends() throws {
     let manager = try sourceFile("Catbird/Core/State/AppStateManager.swift")
     for signature in [
-      "func logout(isManual: Bool = true) async",
+      "func logout(isManual: Bool = true, erasingChats: Bool = false) async",
       "private func retireSessionEndedAccount(_ did: String) async",
       "func removeAccount(_ userDID: String) async throws"
     ] {
