@@ -301,6 +301,17 @@ struct SettingsView: View {
                     ModerationInboxUnreadBadge()
                 }
             }
+        } else if screen == .helpAbout {
+            NavigationLink(value: SettingsTarget(screen: screen)) {
+                HStack(spacing: Space.sm) {
+                    SettingsNavigationRow(title: screen.title, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+                    Spacer(minLength: 0)
+                    if SupportTipStore.shared.isSupporter {
+                        CatbirdBadge("Supporter", systemImage: "heart.fill", tone: .accent)
+                            .accessibilityIdentifier("settings.supporterBadge")
+                    }
+                }
+            }
         } else {
             SettingsLink(screen: screen, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
         }

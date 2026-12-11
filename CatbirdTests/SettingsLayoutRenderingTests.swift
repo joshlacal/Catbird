@@ -314,6 +314,22 @@ final class SettingsLayoutRenderingTests: XCTestCase {
     func products(for identifiers: Set<String>) async throws -> [SupportTipProduct] {
       guard !unavailable else { return [] }
       return [
+        SupportTipProduct(
+          id: SupportTipStore.monthlySubscriptionID,
+          displayName: "Support Catbird Monthly",
+          displayPrice: "$3.99",
+          price: 3.99,
+          kind: .recurringSubscription,
+          subscriptionPeriod: .monthly
+        ),
+        SupportTipProduct(
+          id: SupportTipStore.yearlySubscriptionID,
+          displayName: "Support Catbird Yearly",
+          displayPrice: "$39.99",
+          price: 39.99,
+          kind: .recurringSubscription,
+          subscriptionPeriod: .yearly
+        ),
         SupportTipProduct(id: "blue.catbird.support.onetime.small", displayName: "Small Support", displayPrice: "$4.99", price: 4.99),
         SupportTipProduct(id: "blue.catbird.support.onetime.medium", displayName: "Medium Support", displayPrice: "$9.99", price: 9.99),
         SupportTipProduct(id: "blue.catbird.support.onetime.large", displayName: "Large Support", displayPrice: "$19.99", price: 19.99),
@@ -327,7 +343,9 @@ final class SettingsLayoutRenderingTests: XCTestCase {
     }
     func transactionUpdates() -> AsyncStream<SupportTipVerification> { AsyncStream { $0.finish() } }
     func unfinishedTransactions() -> AsyncStream<SupportTipVerification> { AsyncStream { $0.finish() } }
+    func currentEntitlements() -> AsyncStream<SupportTipVerification> { AsyncStream { $0.finish() } }
     func storefrontUpdates() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+    func syncAppStore() async throws {}
   }
 }
 

@@ -40,6 +40,8 @@ struct SupportTipStoreKitTests {
 
     // The dedicated launch flag defers only startup; keep the same app-owned singleton and listener.
     let store = SupportTipStore.shared
+    store.resetRecognitionForTesting()
+    defer { store.resetRecognitionForTesting() }
 
     // Verify that the local session intercepts StoreKit before exercising any purchase.
     try await configureInterception(store: store, session: session)
@@ -59,13 +61,17 @@ struct SupportTipStoreKitTests {
       "blue.catbird.support.onetime.small",
       "blue.catbird.support.onetime.medium",
       "blue.catbird.support.onetime.large",
-      "blue.catbird.support.onetime.extralarge"
+      "blue.catbird.support.onetime.extralarge",
+      SupportTipStore.monthlySubscriptionID,
+      SupportTipStore.yearlySubscriptionID
     ]
     let expectedPricesByID: [String: Decimal] = [
       "blue.catbird.support.onetime.small": Decimal(string: "4.99")!,
       "blue.catbird.support.onetime.medium": Decimal(string: "9.99")!,
       "blue.catbird.support.onetime.large": Decimal(string: "19.99")!,
-      "blue.catbird.support.onetime.extralarge": Decimal(string: "49.99")!
+      "blue.catbird.support.onetime.extralarge": Decimal(string: "49.99")!,
+      SupportTipStore.monthlySubscriptionID: Decimal(string: "3.99")!,
+      SupportTipStore.yearlySubscriptionID: Decimal(string: "39.99")!
     ]
     let displayedProducts = store.products
     let displayedCountMatches = displayedProducts.count == expectedIDs.count
@@ -75,31 +81,49 @@ struct SupportTipStoreKitTests {
     let displayedPricesByID = Dictionary(uniqueKeysWithValues: displayedProducts.map { ($0.id, $0.price) })
     let displayedPricesMatch = displayedPricesByID == expectedPricesByID
     try #require(displayedPricesMatch)
+    try #require(store.subscriptionProducts.map(\.id) == [
+      SupportTipStore.monthlySubscriptionID,
+      SupportTipStore.yearlySubscriptionID
+    ])
+    try #require(store.tipProducts.count == 4)
 
-    // Inspect StoreKit's unfiltered products; the app adapter hides non-consumable types.
+    // Inspect StoreKit's unfiltered products; consumables and recurring subscriptions must match.
     var rawProducts: [Product] = []
     try await recordAction("catalog.rawProducts", store: store, session: session) {
       rawProducts = try await Product.products(for: expectedIDs)
     }
     let rawCountMatches = rawProducts.count == expectedIDs.count
     let rawIDsMatch = Set(rawProducts.map(\.id)) == expectedIDs
-    let rawTypesMatch = rawProducts.allSatisfy { $0.type == .consumable }
+    let rawTypesMatch = rawProducts.allSatisfy {
+      if SupportTipStore.subscriptionProductIDs.contains($0.id) {
+        return $0.type == .autoRenewable
+      }
+      return $0.type == .consumable
+    }
     try #require(rawCountMatches)
     try #require(rawIDsMatch)
     try #require(rawTypesMatch)
     let rawPricesByID = Dictionary(uniqueKeysWithValues: rawProducts.map { ($0.id, $0.price) })
     let rawPricesMatch = rawPricesByID == expectedPricesByID
     try #require(rawPricesMatch)
-    let tip = try #require(store.products.first)
+    let tip = try #require(store.tipProducts.first)
+    let monthlyPlan = try #require(store.subscriptionProducts.first { $0.id == SupportTipStore.monthlySubscriptionID })
 
     try await purchase(
       tip, phase: "purchase.first", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
     )
     try await requireSuccess(phase: "purchase.first", store: store, session: session)
+    try #require(store.celebrationCount == 1)
+    try #require(store.totalTipCount == 1)
+    try #require(store.isSupporter)
+
     try await purchase(
       tip, phase: "purchase.repeat", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
     )
     try await requireSuccess(phase: "purchase.repeat", store: store, session: session)
+    try #require(store.celebrationCount == 2)
+    try #require(store.totalTipCount == 2)
+
     let completed = session.allTransactions().filter { $0.productIdentifier == tip.id && $0.state == .purchased }
     try #require(completed.count == 2)
     let distinctCompletedCount = Set(completed.map(\.identifier)).count
@@ -107,6 +131,30 @@ struct SupportTipStoreKitTests {
     // Both purchases were finished and acknowledged once, so neither can return as a new tip.
     let completedAcknowledged = completed.allSatisfy { store.handledTransactionIDs.contains(UInt64($0.identifier)) }
     try #require(completedAcknowledged)
+
+    // Subscribe to monthly supporter plan, verify active entitlement, restore, and expire.
+    try await purchase(
+      monthlyPlan, phase: "subscription.monthly", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
+    )
+    try await requireSuccess(phase: "subscription.monthly", store: store, session: session)
+    try #require(store.isActiveSubscriber)
+    try #require(store.activeSubscription?.productID == SupportTipStore.monthlySubscriptionID)
+    try #require(store.celebrationCount == 3)
+
+    try await recordAction("subscription.restore", store: store, session: session) {
+      await store.restorePurchases()
+    }
+    try #require(store.isActiveSubscriber)
+    try #require(store.activeSubscription?.productID == SupportTipStore.monthlySubscriptionID)
+
+    try await recordAction("subscription.expire", store: store, session: session) {
+      try session.expireSubscription(productIdentifier: SupportTipStore.monthlySubscriptionID)
+      await store.refreshEntitlements()
+    }
+    try #require(!store.isActiveSubscriber)
+    try #require(store.isSupporter)
+    try #require(store.supporterStatus == .pastSupporter)
+    try #require(store.totalTipCount == 2)
 
     try await setError(.generic(.userCancelled), forAPI: .purchase, phase: "cancel.override", store: store, session: session)
     try await purchase(
