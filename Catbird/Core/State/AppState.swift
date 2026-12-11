@@ -686,7 +686,7 @@ final class AppState {
 
     /// Profile enricher for MLS participants
     @ObservationIgnored
-    let mlsProfileEnricher = MLSProfileEnricher()
+    let mlsProfileEnricher: MLSProfileEnricher
 
     /// MLS service state for retry logic and status tracking
     @ObservationIgnored var mlsServiceState = MLSServiceState()
@@ -789,6 +789,7 @@ final class AppState {
     ) {
         self.stateInvalidationBus = StateInvalidationBus()
         self.userDID = userDID
+        self.mlsProfileEnricher = MLSProfileEnricher(accountDID: userDID)
         self.client = client
         self.regulatoryChecker = regulatoryChecker
         self.ageAccess = PlatformAgeAccess(checker: regulatoryChecker)

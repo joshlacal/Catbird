@@ -43,16 +43,8 @@
       "raw_spacing" : 2,
       "swiftlint.no_raw_text_style_font" : 2
     },
-    "Catbird/Core/CatalystToolbar/BadgedSegmentedControl.swift" : {
-      "raw_color" : 2,
-      "raw_font" : 1
-    },
     "Catbird/Core/Extensions/Bundle+Language.swift" : {
       "raw_animation" : 1
-    },
-    "Catbird/Core/Extensions/CrossPlatformUI.swift" : {
-      "raw_corner_radius" : 1,
-      "raw_font" : 3
     },
     "Catbird/Core/Extensions/PlatformColors.swift" : {
       "swiftlint.no_hardcoded_blue" : 1
@@ -94,9 +86,6 @@
       "legacy_material" : 2,
       "raw_color" : 1,
       "swiftlint.no_legacy_material" : 2
-    },
-    "Catbird/Core/UI/Drag/BigDefaultButtonDropDelegate.swift" : {
-      "raw_animation" : 2
     },
     "Catbird/Core/UI/Drag/DefaultFeedDropDelegate.swift" : {
       "raw_animation" : 2
@@ -143,11 +132,6 @@
       "raw_color" : 1,
       "raw_font" : 1,
       "swiftlint.no_raw_text_style_font" : 1
-    },
-    "Catbird/Core/UI/SearchBar.swift" : {
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 1,
-      "swiftlint.no_cornerradius_modifier" : 1
     },
     "Catbird/Core/UI/ThemedViewModifiers.swift" : {
       "legacy_material" : 4,
@@ -936,9 +920,6 @@
     "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift" : {
       "raw_spacing" : 2
     },
-    "Catbird/Features/Feed/Views/Thread/OptimizedScrollPreservationSystem.swift" : {
-      "raw_animation" : 1
-    },
     "Catbird/Features/Feed/Views/Thread/PostQuoteRowView.swift" : {
       "raw_color" : 1,
       "raw_spacing" : 3
@@ -1550,7 +1531,7 @@
     },
     "Catbird/Features/Settings/Views/SideDrawer.swift" : {
       "legacy_material" : 1,
-      "raw_animation" : 6,
+      "raw_animation" : 3,
       "raw_color" : 3,
       "raw_spacing" : 3
     },
@@ -1646,13 +1627,13 @@
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 213,
-    "raw_animation" : 179,
-    "raw_color" : 907,
-    "raw_corner_radius" : 224,
-    "raw_font" : 395,
-    "raw_spacing" : 1448,
+    "raw_animation" : 173,
+    "raw_color" : 905,
+    "raw_corner_radius" : 222,
+    "raw_font" : 391,
+    "raw_spacing" : 1447,
     "small_tap_target" : 1,
-    "swiftlint.no_cornerradius_modifier" : 51,
+    "swiftlint.no_cornerradius_modifier" : 50,
     "swiftlint.no_hardcoded_blue" : 10,
     "swiftlint.no_legacy_design_tokens" : 171,
     "swiftlint.no_legacy_material" : 34,
@@ -1663,5 +1644,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4335
+  "totalViolations" : 4319
 }

@@ -414,7 +414,12 @@ actor CopilotHistoryStore {
         try pool.write { db in
             try Self.createSchema(in: db)
         }
-        applyFileProtection(to: dbURL)
+        for suffix in ["", "-wal", "-shm"] {
+            let fileURL = URL(fileURLWithPath: dbURL.path + suffix)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                applyFileProtection(to: fileURL)
+            }
+        }
         return pool
     }
 
@@ -751,7 +756,7 @@ actor CopilotHistoryStore {
 
     // MARK: - Path & Keys
 
-    private func databaseURL(for accountDID: String) -> URL {
+    func databaseURL(for accountDID: String) -> URL {
         baseDirectory.appendingPathComponent("\(Self.sha256Prefix16(accountDID)).sqlite")
     }
 
@@ -760,17 +765,9 @@ actor CopilotHistoryStore {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Excludes the file from backups and protects it until first unlock.
     private func applyFileProtection(to url: URL) {
-        #if os(iOS)
-        do {
-            try FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                ofItemAtPath: url.path
-            )
-        } catch {
-            logger.debug("Could not apply file protection to \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
-        #endif
+        LocalCacheFileProtection.protect(url, logger: logger)
     }
 
     private func legacyKey(_ accountDID: String) -> String {

@@ -14,6 +14,12 @@ import SwiftUI
 import OSLog
 import Foundation
 
+#if os(iOS)
+public typealias PlatformView = UIView
+#elseif os(macOS)
+public typealias PlatformView = NSView
+#endif
+
 private let platformSystemLogger = Logger(subsystem: "blue.catbird", category: "PlatformSystem")
 
 // MARK: - Platform Application

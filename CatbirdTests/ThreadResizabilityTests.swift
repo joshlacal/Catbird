@@ -41,39 +41,6 @@ struct ThreadResizabilityTests {
     #expect(!calculator.updateLayout(containerWidth: 500, traitCollection: traits(regular: true)))
   }
 
-  #if !targetEnvironment(macCatalyst)
-  @Test func scrollRestorationUsesTheReceivingViewsCurrentScale() throws {
-    let view = AnchorCollectionView(frame: CGRect(x: 0, y: 0, width: 300, height: 500), collectionViewLayout: UICollectionViewFlowLayout())
-    view.contentSize = CGSize(width: 300, height: 2000)
-    let system = OptimizedScrollPreservationSystem()
-    let anchor = OptimizedScrollPreservationSystem.PreciseScrollAnchor(
-      indexPath: IndexPath(item: 0, section: 0), postId: "post", contentOffset: .zero,
-      viewportRelativeY: 0, itemFrameY: 100.26, itemHeight: 80, visibleHeightInViewport: 80,
-      timestamp: 0, displayScale: 3
-    )
-    view.testDisplayScale = 2
-    let atTwo = try #require(system.calculateTargetOffset(for: anchor, newPostIds: ["post"], in: view))
-    #expect(abs(atTwo.y - 100.5) < 0.0001)
-    view.testDisplayScale = 3
-    let atThree = try #require(system.calculateTargetOffset(for: anchor, newPostIds: ["post"], in: view))
-    #expect(abs(atThree.y - (301.0 / 3)) < 0.0001)
-  }
-
-  private final class AnchorCollectionView: UICollectionView {
-    var testDisplayScale: CGFloat = 3
-
-    override var traitCollection: UITraitCollection {
-      super.traitCollection.modifyingTraits { $0.displayScale = testDisplayScale }
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-      let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
-      attributes.frame = CGRect(x: 0, y: 100.26, width: 300, height: 80)
-      return attributes
-    }
-  }
-  #endif
-
   private func makePost() throws -> AppBskyFeedDefs.PostView {
     let author = AppBskyActorDefs.ProfileViewBasic(
       did: try DID(didString: "did:plc:resizability"),

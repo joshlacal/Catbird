@@ -1666,7 +1666,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     }
     
     // Capture precise anchor BEFORE mutating data/applying snapshot to avoid anchoring to load-more
-    var preUpdatePreciseAnchor: OptimizedScrollPreservationSystem.PreciseScrollAnchor?
+    var preUpdatePreciseAnchor: PreciseScrollAnchor?
     if #available(iOS 18.0, *) {
       preUpdatePreciseAnchor = captureThreadPreciseAnchor(from: collectionView)
     }
@@ -1720,7 +1720,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private func applyParentPostsWithPrecisePreservation(
     newParentsCount: Int,
     oldParentCount: Int,
-    preciseAnchor: OptimizedScrollPreservationSystem.PreciseScrollAnchor?,
+    preciseAnchor: PreciseScrollAnchor?,
     coarseAnchor: ThreadScrollPositionTracker.ScrollAnchor?
   ) async {
     // Use provided pre-update anchor if available, otherwise attempt a fresh capture
@@ -1779,7 +1779,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   @available(iOS 18.0, *)
   @MainActor
   private func applyAtomicParentUpdateWithPreservation(
-    anchor: OptimizedScrollPreservationSystem.PreciseScrollAnchor,
+    anchor: PreciseScrollAnchor,
     newParentsCount: Int,
     currentPostIds: [String]
   ) async {
@@ -1924,7 +1924,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   @available(iOS 18.0, *)
   @MainActor
-  private func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> OptimizedScrollPreservationSystem.PreciseScrollAnchor? {
+  private func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> PreciseScrollAnchor? {
     // Prefer the first visible CONTENT item (skip load-more trigger)
     let sortedVisible = collectionView.indexPathsForVisibleItems.sorted()
     var candidateIndexPath = sortedVisible.first(where: { $0.section != Section.loadMoreParents.rawValue }) ?? sortedVisible.first
@@ -1998,7 +1998,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     let currentContentOffset = collectionView.contentOffset.y
     let viewportRelativeY = attributes.frame.origin.y - (currentContentOffset + safeAreaTop)
     
-    let anchor = OptimizedScrollPreservationSystem.PreciseScrollAnchor(
+    let anchor = PreciseScrollAnchor(
       indexPath: firstVisibleIndexPath,
       postId: postId,
       contentOffset: collectionView.contentOffset,
@@ -2019,7 +2019,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   @available(iOS 18.0, *)
   @MainActor
   private func calculateThreadTargetOffset(
-    for anchor: OptimizedScrollPreservationSystem.PreciseScrollAnchor,
+    for anchor: PreciseScrollAnchor,
     newPostIds: [String],
     in collectionView: UICollectionView
   ) -> CGPoint? {
