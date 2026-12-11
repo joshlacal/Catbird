@@ -284,7 +284,7 @@ final class ChatDraftHandoff {
 
   /// Erases every MLS draft kept for `accountDID`: the Keychain item, any
   /// plaintext copy an older build left in defaults, and the in-memory copy.
-  /// Runs wherever the account's local chat data is wiped (sign-out, account
+  /// Runs wherever the account's local chat data is wiped (erasing chats at sign-out, account
   /// removal, account deletion), from any thread.
   nonisolated static func purgeStoredDrafts(accountDID: String) {
     ChatDraftVault().purge(accountDID: accountDID)

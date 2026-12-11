@@ -4013,24 +4013,52 @@ final class AppState {
         )
     }
 
-    /// Wipe local SQLCipher DB + Keychain items on sign-out (`I8`), retiring only this device first (`D-5`, `A6`).
+    /// Detaches this account's chat runtime from the app: cancels coordinator start-up, takes the
+    /// open coordinator out of `mlsCoordinator` and clears every in-memory chat value. Persistent
+    /// state is untouched; the caller decides whether to close or erase it.
     @MainActor
-    func wipeMLSOnSignOut() async {
-        let accountDid = userDID
+    private func detachMLSRuntime() -> MLSClientCoordinator? {
         pendingMLSDeviceRevocationReceipt = nil
         pendingMLSRecoveryCodeReceipt = nil
         pendingMLSPasskeyRekeyReceipt = nil
         mlsDeviceIdentityMismatch = false
-        let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
         mlsCoordinatorInitTask?.cancel()
         mlsCoordinatorInitTask = nil
-        var coordinator = mlsCoordinator
+        let coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
         mlsConversations = []
         mlsConversationsDidChange += 1
         mlsSyncIncompleteConversationIDs = []
         mlsUnreadCount = 0
+        circleEncryptionCache.reset()
+        circleOpenerCache.reset()
+        return coordinator
+    }
+
+    /// Sign-out keeps this device's encrypted chat identity: the coordinator is closed and the
+    /// in-memory chat state dropped, while the SQLCipher database, its Keychain items, the
+    /// Circle keys and this device's enrolment stay. Signing back in on this device reopens the
+    /// same client, and messages sent meanwhile are still addressed to it. The database is
+    /// protected by the Keychain and the device passcode. Erasing is a separate choice:
+    /// `eraseMLSFromThisDevice()`.
+    @MainActor
+    func closeMLSForSignOut() async {
+        guard let coordinator = detachMLSRuntime() else { return }
+        _ = await Self.runBoundedAsync(timeoutSeconds: 1.5) {
+            await coordinator.close()
+        }
+    }
+
+    /// Erases this account's encrypted chat from this device: retires only this device on the
+    /// delivery service first (`D-5`, `A6`), then wipes the local SQLCipher database and its
+    /// Keychain items. Runs when the user chooses to erase chats while signing out, and when the
+    /// account is removed from this device.
+    @MainActor
+    func eraseMLSFromThisDevice() async {
+        let accountDid = userDID
+        let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
+        var coordinator = detachMLSRuntime()
 
         let activeClientDid = (await client.getActiveAccountInfo()).did
         if activeClientDid == accountDid {
@@ -4081,14 +4109,12 @@ final class AppState {
             await Self.retireSecondaryAccountDeviceIfPossible(did: accountDid)
         }
 
-        circleEncryptionCache.reset()
-        circleOpenerCache.reset()
         // Encrypted Circle keys and the pending re-wrap list live in the
-        // Keychain, not the Rust DB; wipe them with it (I8).
+        // Keychain, not the Rust DB; erase them with it.
         do {
             try CircleKeyStore.wipe(accountDID: accountDid, keychain: SystemCircleKeychain())
         } catch {
-            logger.error("Circles: key wipe on sign-out failed: \(error.localizedDescription)")
+            logger.error("Circles: key wipe while erasing chats failed: \(error.localizedDescription)")
         }
         Self.wipeLocalMLSArtifacts(for: accountDid)
         await MLSImageCache.shared.purge(for: accountDid)
@@ -5425,19 +5451,6 @@ final class AppState {
 
     // MARK: - Authentication Methods (for backward compatibility)
 
-    /// Logs out the current user (delegates to AppStateManager's authentication manager)
-    @MainActor
-    func handleLogout() async throws {
-        logger.info("Logout requested - delegating to AppStateManager")
-
-        await wipeMLSOnSignOut()
-
-        await preferencesManager.clearAllPreferences()
-        logger.info("User preferences cleared during logout")
-
-        await AppStateManager.shared.logout()
-    }
-
     /// Add a new account (delegates to AppStateManager's authentication manager)
     @MainActor
     func addAccount(handle: String) async throws -> URL {
@@ -5451,7 +5464,7 @@ final class AppState {
         logger.info("Removing account: \(did)")
 
         if did == userDID {
-            await wipeMLSOnSignOut()
+            await eraseMLSFromThisDevice()
         }
 
         // Secondary accounts are retired + wiped inside AppStateManager.removeAccount(_:)

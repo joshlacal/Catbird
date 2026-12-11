@@ -901,12 +901,17 @@ final class AppStateManager {
     logger.info("✅ Transitioned to authenticated state")
   }
 
-  /// Log out the current user and transition to unauthenticated state
-  func logout(isManual: Bool = true) async {
+  /// Log out the current user and transition to unauthenticated state.
+  ///
+  /// A sign-out keeps this device's encrypted chat identity, so signing back in here resumes the
+  /// same chats. `erasingChats` retires this device from encrypted chat and erases its chat
+  /// database and keys instead: the user's choice when handing off the device, and the path
+  /// account removal takes.
+  func logout(isManual: Bool = true, erasingChats: Bool = false) async {
     guard !isLoggingOut else { return }
     isLoggingOut = true
     defer { isLoggingOut = false }
-    logger.info("🚪 Logging out (isManual: \(isManual))")
+    logger.info("🚪 Logging out (isManual: \(isManual), erasingChats: \(erasingChats))")
     let interruptedSwitchSource = admittedSwitchSource?.state
     let loggingOutState = lifecycle.appState ?? interruptedSwitchSource
     let loggingOutDID = loggingOutState?.userDID
@@ -930,7 +935,11 @@ final class AppStateManager {
     )
     if let currentUserDID = loggingOutDID {
       if let currentState = loggingOutState ?? authenticatedStates[currentUserDID] {
-        await currentState.wipeMLSOnSignOut()
+        if erasingChats {
+          await currentState.eraseMLSFromThisDevice()
+        } else {
+          await currentState.closeMLSForSignOut()
+        }
         if currentState === interruptedSwitchSource {
           do {
             try await currentState.retireAfterAccountSwitch()
@@ -977,12 +986,12 @@ final class AppStateManager {
   /// index and App Intents stores, which would otherwise show it under the next account. Nest stops
   /// delivery when it rejects the session, and SignedOutPushSuppression hides its pushes until then.
   /// The account stays listed and can sign back in, so only rebuildable caches are purged: its
-  /// Ask Catbird history stays on the device.
+  /// Ask Catbird history and its encrypted chats stay on the device.
   private func retireSessionEndedAccount(_ did: String) async {
     logger.info("Retiring an account whose session ended, before another account signs in")
     SignedOutPushSuppression.recordSessionEndedAccount(did, in: pushPresenceDefaults)
     if let endedState = authenticatedStates.removeValue(forKey: did) {
-      await endedState.wipeMLSOnSignOut()
+      await endedState.closeMLSForSignOut()
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
@@ -1575,7 +1584,7 @@ final class AppStateManager {
     logger.info("🗑️ Removing account state and completely destroying MLS data: \(userDID)")
 
     if let appState = authenticatedStates[userDID] {
-      await appState.wipeMLSOnSignOut()
+      await appState.eraseMLSFromThisDevice()
       appState.cleanup()
     } else {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)

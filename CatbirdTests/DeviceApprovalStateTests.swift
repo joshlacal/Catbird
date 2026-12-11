@@ -22,12 +22,12 @@ struct DeviceApprovalStateTests {
       now: now
     ))
     #expect(state == .approved(waiting: [], otherApprovedCount: 0))
-    #expect(!state.signOutStrandsWaitingDevices)
+    #expect(!state.erasingChatsStrandsWaitingDevices)
     #expect(DeviceApprovalCopy.make(for: state, restoreQueued: false, now: now) == nil)
     #expect(AccountSecuritySettingsView.signOutMessage(for: state).contains("only approved device"))
   }
 
-  @Test("The only approved device with a waiting sibling warns before sign-out")
+  @Test("The only approved device with a waiting sibling warns before erasing its chats")
   func soleApproverWithWaitingSibling() throws {
     let state = try #require(DeviceApprovalState.evaluate(
       currentDeviceId: me,
@@ -37,7 +37,7 @@ struct DeviceApprovalStateTests {
       ],
       now: now
     ))
-    #expect(state.signOutStrandsWaitingDevices)
+    #expect(state.erasingChatsStrandsWaitingDevices)
     let copy = try #require(DeviceApprovalCopy.make(for: state, restoreQueued: false, now: now))
     #expect(copy.title == "iPhone is waiting for approval")
     #expect(copy.message.contains("only approved device"))
@@ -49,7 +49,7 @@ struct DeviceApprovalStateTests {
     #expect(AccountSecuritySettingsView.signOutMessage(for: state).contains("backup passkey"))
   }
 
-  @Test("A second approved device means signing out strands nobody")
+  @Test("A second approved device means erasing chats strands nobody")
   func waitingSiblingWithAnotherApprover() throws {
     let state = try #require(DeviceApprovalState.evaluate(
       currentDeviceId: me,
@@ -68,7 +68,7 @@ struct DeviceApprovalStateTests {
     #expect(waiting.first?.name == nil)
     #expect(waiting.first?.addedAt == hoursAgo(2))
     #expect(otherApprovedCount == 1)
-    #expect(!state.signOutStrandsWaitingDevices)
+    #expect(!state.erasingChatsStrandsWaitingDevices)
   }
 
   @Test("A recently used sibling is asked to approve, and the passkey is the fallback")

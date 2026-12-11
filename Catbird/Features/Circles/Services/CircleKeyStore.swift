@@ -273,7 +273,7 @@ actor CircleKeyStore {
     return accounts.contains { $0.lowercased().hasPrefix(lowerPrefix) }
   }
 
-  /// Deletes every Circle key item belonging to `accountDID` (sign-out, I8).
+  /// Deletes every Circle key item belonging to `accountDID` (erasing chats, account removal).
   /// A DID never contains `|`, so the account prefix is unambiguous.
   static func wipe(accountDID: String, keychain: any CircleKeychain) throws {
     let prefix = accountDID + "|"

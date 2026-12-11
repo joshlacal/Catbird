@@ -2819,9 +2819,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     logger.info(.accountRemovalStarted)
 
     // Removing the signed-in account signs it out first, so no screen keeps using its suspended
-    // services and the shared client never silently continues as another stored account.
+    // services and the shared client never silently continues as another stored account. Its
+    // chats are erased during that sign-out, while its session can still retire this device.
     if case .authenticated(let currentDID) = state, currentDID == did {
-      await AppStateManager.shared.logout(isManual: true)
+      await AppStateManager.shared.logout(isManual: true, erasingChats: true)
       await ensureClientInitializedForAccountOperations()
     }
 

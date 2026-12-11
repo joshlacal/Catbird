@@ -645,7 +645,7 @@ struct MLSResurrectionWave0Tests {
     #expect(additional != bound)
   }
 
-  @Test("Sign-out wipe rotates per-account deviceId and prefix-safely filters MLS sigkey and CircleKeyStore Keychain items")
+  @Test("Erasing chats rotates per-account deviceId and prefix-safely filters MLS sigkey and CircleKeyStore Keychain items")
   func wipeLocalMLSArtifactsRotatesDeviceIdAndFiltersScopedKeychainResiduals() throws {
     let tempRoot = try makeTempStorageRoot()
     defer { archiveTempDir(tempRoot) }
@@ -696,7 +696,7 @@ struct MLSResurrectionWave0Tests {
 
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: aliceDID, backend: receipts) == nil)
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bobDID, backend: receipts) != nil)
-    // Subsequent sign-in for Alice mints a brand-new deviceId UUIDv4 while Bob stays untouched
+    // The next sign-in for Alice after erasing mints a brand-new deviceId UUIDv4 while Bob stays untouched
     let postReSignInAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(
       for: aliceDID, in: defaults, keystore: keystore, storageRoot: tempRoot
     )

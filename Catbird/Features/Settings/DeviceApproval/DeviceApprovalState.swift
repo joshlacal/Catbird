@@ -58,9 +58,9 @@ enum DeviceApprovalState: Equatable, Sendable {
     }
   }
 
-  /// True when this device is the only approved one and others wait on it, so signing out
-  /// here would leave them with no approver.
-  var signOutStrandsWaitingDevices: Bool {
+  /// True when this device is the only approved one and others wait on it, so erasing its
+  /// chats would leave them with no approver. A plain sign-out keeps this device approved.
+  var erasingChatsStrandsWaitingDevices: Bool {
     if case .approved(let waiting, let otherApproved) = self {
       return otherApproved == 0 && !waiting.isEmpty
     }
