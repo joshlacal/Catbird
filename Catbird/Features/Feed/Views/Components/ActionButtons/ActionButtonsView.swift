@@ -592,6 +592,7 @@ struct InteractionButton: View {
   }
 }
 
+#if DEBUG
 #Preview("ActionButtonsView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -603,6 +604,7 @@ struct InteractionButton: View {
     )
   }
 }
+#endif
 
 /// Shared feed, thread and video entry point. Sheets belong to the originating
 /// view rather than whichever application window happens to be first.

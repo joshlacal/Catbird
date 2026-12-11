@@ -669,6 +669,7 @@ extension ThreadView {
   }
 }
 
+#if DEBUG
 #Preview("ThreadView") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -679,3 +680,4 @@ extension ThreadView {
   }
   .previewWithAuthenticatedState()
 }
+#endif

@@ -268,6 +268,7 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     settingsObservers.append(rulesToken)
 
+    #if INTENT_CONTROLS_ENABLED
     // Subscribe to intent control feature flag changes
     let flagToken = NotificationCenter.default.addObserver(
       forName: .intentControlsFeatureFlagDidChange,
@@ -279,6 +280,7 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
     settingsObservers.append(flagToken)
+    #endif
   }
   
   deinit {
@@ -1076,6 +1078,7 @@ final class FeedModel: StateInvalidationSubscriber {
       visibleSlices, publication: publication, smartFilterDecisions: smartFilterDecisions
     )
 
+    #if INTENT_CONTROLS_ENABLED
     if feedType == .timeline {
       let result = await IntentControlCoordinator.shared.applyIntentControls(
         to: newCachedPosts,
@@ -1084,6 +1087,7 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
       return result
     }
+    #endif
     return newCachedPosts
   }
 
@@ -1406,13 +1410,19 @@ final class FeedModel: StateInvalidationSubscriber {
       let tunedSlices = await feedTuner.tune(validFeedViewPosts, filterSettings: filterSettings)
       guard let reprocessedPosts = try? await prepareCachedPosts(tunedSlices, publication: publication) else { return }
 
-      var finalReprocessed = reprocessedPosts
+      #if INTENT_CONTROLS_ENABLED
+      let finalReprocessed: [CachedFeedViewPost]
       if lastFeedType == .timeline {
         finalReprocessed = await IntentControlCoordinator.shared.applyIntentControls(
           to: reprocessedPosts,
           accountDID: appState.userDID
         )
+      } else {
+        finalReprocessed = reprocessedPosts
       }
+      #else
+      let finalReprocessed = reprocessedPosts
+      #endif
       guard (try? checkPublication(publication)) != nil else { return }
       // Pagination and optimistic insertions keep the generation. Retry from
       // the latest posts if either changed the content while filtering awaited.

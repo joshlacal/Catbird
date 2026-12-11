@@ -520,10 +520,12 @@ struct FilteredEmptyFeedStateView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     QuickFilterSheet()
         .environment(AppStateManager.shared)
   }
 }
+#endif
 

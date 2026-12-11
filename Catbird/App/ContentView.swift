@@ -1819,8 +1819,10 @@ private struct IPadSidebarFeedTabView: View {
 }
 #endif
 
+#if DEBUG
 #Preview("ContentView") {
   AsyncPreviewContent { _ in
     MainContentView(selectedTab: .constant(0))
   }
 }
+#endif
