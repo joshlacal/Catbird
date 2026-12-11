@@ -246,6 +246,7 @@ final class CircleFeedModel {
       self.error = typedError
       switch typedError {
       case .accessExpired:
+        _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .expired
       case .accessRemoved:
         self.accessState = .removed
@@ -310,6 +311,7 @@ final class CircleFeedModel {
       let typedError = circleError(from: error)
       switch typedError {
       case .accessExpired:
+        _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .expired
       case .accessRemoved:
         self.accessState = .removed
