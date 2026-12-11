@@ -3,8 +3,6 @@ name: iOS Nightly Full & UI Tests
 on:
   schedule:
     - cron: "0 7 * * *"
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -98,7 +96,7 @@ jobs:
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
             --dedicated-shard "mls-lifecycle:MLSSendBlockingTests,MLSConversationIdentityBoundaryTests,MLSSystemMessageAdapterTests" \
-            --general-shards 4 \
+            --general-shards 2 \
             --general-prefix unit \
             --output "$VALIDATION_DIR/unit-shards.json"
 
@@ -106,7 +104,7 @@ jobs:
             --target CatbirdUITests \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdUITests \
-            --general-shards 4 \
+            --general-shards 2 \
             --general-prefix ui \
             --output "$VALIDATION_DIR/ui-shards.json"
 
@@ -142,8 +140,9 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        shard: [mls-lifecycle, unit-1, unit-2, unit-3, unit-4]
+        shard: [mls-lifecycle, unit-1, unit-2]
     env:
       SHARD_NAME: ${{ matrix.shard }}
       VALIDATION_DIR: ${{ github.workspace }}/nightly-${{ matrix.shard }}
@@ -250,8 +249,9 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        shard: [ui-1, ui-2, ui-3, ui-4]
+        shard: [ui-1, ui-2]
     env:
       SHARD_NAME: ${{ matrix.shard }}
       VALIDATION_DIR: ${{ github.workspace }}/nightly-${{ matrix.shard }}
@@ -362,7 +362,7 @@ jobs:
 
     steps:
       - name: Checkout Catbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: Catbird
           persist-credentials: false
