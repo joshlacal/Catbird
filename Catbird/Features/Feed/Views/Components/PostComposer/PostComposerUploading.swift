@@ -12,16 +12,49 @@ import AppKit
 // MARK: - Upload and Image Processing Extension
 
 extension PostComposerViewModel {
-    
+    static let maxConcurrentImageUploads = 4
+
+    struct ImageUploadInput: Sendable {
+        let index: Int
+        let rawData: Data
+        let altText: String
+        let aspectRatio: CGSize?
+    }
+
+    private enum VideoUploadPiece: Sendable {
+        case video(Blob)
+        case caption(AppBskyEmbedVideo.Caption)
+    }
+
     // MARK: - Image Processing and Uploading
-    
+
+    /// Validates and snapshots image attachment inputs on `@MainActor` before spawning upload tasks.
+    func snapshotImageUploadInputs(from items: [MediaItem]) throws -> [ImageUploadInput] {
+        var inputs: [ImageUploadInput] = []
+        inputs.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            guard let rawData = item.rawData, item.image != nil, !item.isGifConversion else {
+                throw NSError(domain: "ComposerMedia", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: String(localized: "An attachment couldn’t be loaded. Retry it or remove it before posting.", comment: "Error when a photo attachment could not be loaded before uploading")
+                ])
+            }
+            inputs.append(ImageUploadInput(
+                index: index,
+                rawData: rawData,
+                altText: item.altText,
+                aspectRatio: item.aspectRatio
+            ))
+        }
+        return inputs
+    }
+
     /// Uploads `items`, or the active post's photos when nil. Thread entries pass their own
     /// items so the visible attachments are never swapped out during submit.
     func createImagesEmbed(items: [MediaItem]? = nil) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
         let items = items ?? mediaItems
-        guard !items.isEmpty, let client = appState.atProtoClient else { 
+        guard !items.isEmpty, let client = appState.atProtoClient else {
             logger.trace("PostComposerUploading: createImagesEmbed - no media items or client")
-            return nil 
+            return nil
         }
 
         if case .circle(let circle) = destination {
@@ -32,83 +65,132 @@ extension PostComposerViewModel {
             try await appState.circleService.requireImages()
         }
 
-        logger.info("PostComposerUploading: Creating images embed with \(items.count) items")
-        var sources: [Data] = []
-        for item in items {
-            guard let rawData = item.rawData, item.image != nil, !item.isGifConversion else {
-                throw NSError(domain: "ComposerMedia", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: String(localized: "An attachment couldn’t be loaded. Retry it or remove it before posting.", comment: "Error when a photo attachment could not be loaded before uploading")
-                ]) 
-            }
-            sources.append(rawData)
+        let inputs = try snapshotImageUploadInputs(from: items)
+        return try await uploadImagesEmbed(inputs: inputs, client: client)
+    }
+
+    /// Uploads pre-validated `Sendable` image snapshots (used by `createThread()` so `MediaItem`
+    /// never crosses concurrency boundaries).
+    func createImagesEmbed(inputs: [ImageUploadInput]) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+        guard !inputs.isEmpty, let client = appState.atProtoClient else {
+            logger.trace("PostComposerUploading: createImagesEmbed(inputs:) - no media items or client")
+            return nil
         }
 
-        // Decode and encode off the main actor, preparing the next photo while this one uploads.
-        var imageEmbeds: [AppBskyEmbedImages.Image] = []
-        var nextPreparation: Task<ComposerImagePreparation.PreparedUpload, Error>? = Self.startImagePreparation(sources[0])
-        defer { nextPreparation?.cancel() }
-        for (index, item) in items.enumerated() {
-            guard let preparation = nextPreparation else { break }
-            let prepared = try await preparation.value
-            nextPreparation = index + 1 < sources.count ? Self.startImagePreparation(sources[index + 1]) : nil
-            logger.debug("PostComposerUploading: Image \(index + 1)/\(items.count) prepared - \(sources[index].count) -> \(prepared.data.count) bytes")
+        if case .circle(let circle) = destination {
+            guard !circle.isEncrypted else {
+                throw CircleError.invalidParameter("Images for encrypted Circles must be encrypted first.")
+            }
+            try await appState.circleService.requireImages()
+        }
 
-            let blob: Blob
-            #if DEBUG
-            if let transport = appState.e2eCircleTransport {
-                blob = try await transport.uploadImage(prepared.data)
-            } else {
-                let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
-                    data: prepared.data,
-                    mimeType: "image/jpeg",
-                    stripMetadata: true
-                )
-                guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
-                    logger.error("PostComposerUploading: Blob upload failed - response code: \(responseCode)")
-                    throw PostComposerUploadError.badResponse(responseCode)
+        return try await uploadImagesEmbed(inputs: inputs, client: client)
+    }
+
+    private func uploadImagesEmbed(
+        inputs: [ImageUploadInput],
+        client: ATProtoClient
+    ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+        logger.info("PostComposerUploading: Creating images embed with \(inputs.count) items")
+
+        #if DEBUG
+        let e2eTransport = appState.e2eCircleTransport
+        let testUpload = imageBlobUploadForTesting
+        #endif
+        let totalCount = inputs.count
+        let log = logger
+
+        var indexedResults: [AppBskyEmbedImages.Image?] = Array(repeating: nil, count: totalCount)
+        try await withThrowingTaskGroup(of: (Int, AppBskyEmbedImages.Image).self) { group in
+            var nextIndex = 0
+
+            func enqueueNext() {
+                guard nextIndex < inputs.count else { return }
+                let input = inputs[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    let prepared = try ComposerImagePreparation.prepareForUploadSynchronously(input.rawData)
+                    try Task.checkCancellation()
+                    log.debug("PostComposerUploading: Image \(input.index + 1)/\(totalCount) prepared - \(input.rawData.count) -> \(prepared.data.count) bytes")
+
+                    let blob: Blob
+                    #if DEBUG
+                    if let testUpload {
+                        blob = try await testUpload(prepared.data, "image/jpeg")
+                    } else if let e2eTransport {
+                        blob = try await e2eTransport.uploadImage(prepared.data)
+                    } else {
+                        let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
+                            data: prepared.data,
+                            mimeType: "image/jpeg",
+                            stripMetadata: true
+                        )
+                        guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
+                            log.error("PostComposerUploading: Blob upload failed - response code: \(responseCode)")
+                            throw PostComposerUploadError.badResponse(responseCode)
+                        }
+                        blob = uploadedBlob
+                    }
+                    #else
+                    let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
+                        data: prepared.data,
+                        mimeType: "image/jpeg",
+                        stripMetadata: true
+                    )
+                    guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
+                        log.error("PostComposerUploading: Blob upload failed - response code: \(responseCode)")
+                        throw PostComposerUploadError.badResponse(responseCode)
+                    }
+                    blob = uploadedBlob
+                    #endif
+
+                    try Task.checkCancellation()
+                    log.info("PostComposerUploading: Image \(input.index + 1) uploaded successfully")
+
+                    // The uploaded pixel size is exact; the attachment's size is a fallback.
+                    let aspectRatio: AppBskyEmbedDefs.AspectRatio?
+                    if prepared.pixelSize.width > 0, prepared.pixelSize.height > 0 {
+                        aspectRatio = AppBskyEmbedDefs.AspectRatio(
+                            width: Int(prepared.pixelSize.width),
+                            height: Int(prepared.pixelSize.height)
+                        )
+                    } else if let ratio = input.aspectRatio, ratio.width > 0, ratio.height > 0 {
+                        aspectRatio = AppBskyEmbedDefs.AspectRatio(
+                            width: Int(ratio.width),
+                            height: Int(ratio.height)
+                        )
+                    } else {
+                        aspectRatio = nil
+                    }
+
+                    let imageEmbed = AppBskyEmbedImages.Image(
+                        image: blob,
+                        alt: input.altText,
+                        aspectRatio: aspectRatio
+                    )
+                    return (input.index, imageEmbed)
                 }
-                blob = uploadedBlob
-            }
-            #else
-            let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
-                data: prepared.data,
-                mimeType: "image/jpeg",
-                stripMetadata: true
-            )
-            guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
-                logger.error("PostComposerUploading: Blob upload failed - response code: \(responseCode)")
-                throw PostComposerUploadError.badResponse(responseCode)
-            }
-            blob = uploadedBlob
-            #endif
-            
-            logger.info("PostComposerUploading: Image \(index + 1) uploaded successfully")
-
-            // The uploaded pixel size is exact; the attachment's size is a fallback.
-            let aspectRatio: AppBskyEmbedDefs.AspectRatio?
-            if prepared.pixelSize.width > 0, prepared.pixelSize.height > 0 {
-                aspectRatio = AppBskyEmbedDefs.AspectRatio(
-                    width: Int(prepared.pixelSize.width),
-                    height: Int(prepared.pixelSize.height)
-                )
-            } else if let ratio = item.aspectRatio, ratio.width > 0, ratio.height > 0 {
-                aspectRatio = AppBskyEmbedDefs.AspectRatio(
-                    width: Int(ratio.width),
-                    height: Int(ratio.height)
-                )
-            } else {
-                aspectRatio = nil
             }
 
-            let altText = item.altText
-            let imageEmbed = AppBskyEmbedImages.Image(
-                image: blob,
-                alt: altText,
-                aspectRatio: aspectRatio
-            )
+            let initialBatch = min(Self.maxConcurrentImageUploads, inputs.count)
+            for _ in 0..<initialBatch {
+                enqueueNext()
+            }
 
-            imageEmbeds.append(imageEmbed)
+            do {
+                while let (index, imageEmbed) = try await group.next() {
+                    indexedResults[index] = imageEmbed
+                    try Task.checkCancellation()
+                    enqueueNext()
+                }
+            } catch {
+                group.cancelAll()
+                throw error
+            }
         }
+
+        let imageEmbeds = indexedResults.compactMap { $0 }
 
         // More than legacyImagesEmbedMax images promotes to app.bsky.embed.gallery
         // (matching the official client); otherwise keep the legacy images embed
@@ -149,60 +231,88 @@ extension PostComposerViewModel {
         }
         try await (circleService ?? appState.circleService).requireImages()
 
-        var sources: [Data] = []
-        for item in items {
-            guard let rawData = item.rawData, item.image != nil, !item.isGifConversion else {
-                throw NSError(domain: "ComposerMedia", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: String(localized: "An attachment couldn’t be loaded. Retry it or remove it before posting.", comment: "Error when a photo attachment could not be loaded before uploading")
-                ])
-            }
-            sources.append(rawData)
-        }
+        let inputs = try snapshotImageUploadInputs(from: items)
+        let hasTestUpload = encryptedBlobUploadForTesting != nil
+        #if DEBUG
+        let e2eTransport = appState.e2eCircleTransport
+        #endif
+        let totalCount = inputs.count
+        let log = logger
 
-        var media: [CircleEncryptedMedia] = []
-        var nextPreparation: Task<ComposerImagePreparation.PreparedUpload, Error>? = Self.startImagePreparation(sources[0])
-        defer { nextPreparation?.cancel() }
-        for (index, item) in items.enumerated() {
-            guard let preparation = nextPreparation else { break }
-            let prepared = try await preparation.value
-            nextPreparation = index + 1 < sources.count ? Self.startImagePreparation(sources[index + 1]) : nil
+        var indexedMedia: [CircleEncryptedMedia?] = Array(repeating: nil, count: totalCount)
+        try await withThrowingTaskGroup(of: (Int, CircleEncryptedMedia).self) { group in
+            var nextIndex = 0
 
-            var width = Int(prepared.pixelSize.width)
-            var height = Int(prepared.pixelSize.height)
-            if width <= 0 || height <= 0, let ratio = item.aspectRatio, ratio.width > 0, ratio.height > 0 {
-                width = Int(ratio.width)
-                height = Int(ratio.height)
+            func enqueueNext() {
+                guard nextIndex < inputs.count else { return }
+                let input = inputs[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .userInitiated) { [self] in
+                    try Task.checkCancellation()
+                    let prepared = try ComposerImagePreparation.prepareForUploadSynchronously(input.rawData)
+                    try Task.checkCancellation()
+
+                    var width = Int(prepared.pixelSize.width)
+                    var height = Int(prepared.pixelSize.height)
+                    if width <= 0 || height <= 0, let ratio = input.aspectRatio, ratio.width > 0, ratio.height > 0 {
+                        width = Int(ratio.width)
+                        height = Int(ratio.height)
+                    }
+                    let alt = input.altText.isEmpty ? nil : input.altText
+                    let encrypted = try await CircleMediaSealer.encryptAndUpload(
+                        jpeg: prepared.data,
+                        alt: alt,
+                        width: width > 0 ? width : nil,
+                        height: height > 0 ? height : nil
+                    ) { ciphertext, mimeType in
+                        try Task.checkCancellation()
+                        if hasTestUpload, let blob = try await self.runEncryptedBlobUploadForTesting(ciphertext: ciphertext, mimeType: mimeType) {
+                            return blob
+                        }
+                        #if DEBUG
+                        if let e2eTransport {
+                            return try await e2eTransport.uploadImage(ciphertext)
+                        }
+                        #endif
+                        let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
+                            data: ciphertext,
+                            mimeType: mimeType,
+                            stripMetadata: false
+                        )
+                        guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
+                            log.error("PostComposerUploading: Encrypted blob upload failed - response code: \(responseCode)")
+                            throw PostComposerUploadError.badResponse(responseCode)
+                        }
+                        return uploadedBlob
+                    }
+                    try Task.checkCancellation()
+                    log.info("PostComposerUploading: Encrypted image \(input.index + 1)/\(totalCount) uploaded")
+                    return (input.index, encrypted)
+                }
             }
-            let alt = item.altText.isEmpty ? nil : item.altText
-            let encrypted = try await CircleMediaSealer.encryptAndUpload(
-                jpeg: prepared.data,
-                alt: alt,
-                width: width > 0 ? width : nil,
-                height: height > 0 ? height : nil
-            ) { ciphertext, mimeType in
-                if let upload = self.encryptedBlobUploadForTesting {
-                    return try await upload(ciphertext, mimeType)
-                }
-                #if DEBUG
-                if let transport = self.appState.e2eCircleTransport {
-                    return try await transport.uploadImage(ciphertext)
-                }
-                #endif
-                let (responseCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
-                    data: ciphertext,
-                    mimeType: mimeType,
-                    stripMetadata: false
-                )
-                guard responseCode == 200, let uploadedBlob = blobOutput?.blob else {
-                    logger.error("PostComposerUploading: Encrypted blob upload failed - response code: \(responseCode)")
-                    throw PostComposerUploadError.badResponse(responseCode)
-                }
-                return uploadedBlob
+
+            let initialBatch = min(Self.maxConcurrentImageUploads, inputs.count)
+            for _ in 0..<initialBatch {
+                enqueueNext()
             }
-            logger.info("PostComposerUploading: Encrypted image \(index + 1)/\(items.count) uploaded")
-            media.append(encrypted)
+
+            do {
+                while let (index, encrypted) = try await group.next() {
+                    indexedMedia[index] = encrypted
+                    try Task.checkCancellation()
+                    enqueueNext()
+                }
+            } catch {
+                group.cancelAll()
+                throw error
+            }
         }
-        return media
+        return indexedMedia.compactMap { $0 }
+    }
+
+    private func runEncryptedBlobUploadForTesting(ciphertext: Data, mimeType: String) async throws -> Blob? {
+        guard let upload = encryptedBlobUploadForTesting else { return nil }
+        return try await upload(ciphertext, mimeType)
     }
 
     func createVideoEmbed(
@@ -244,56 +354,101 @@ extension PostComposerViewModel {
         }
         guard isCurrent() else { throw CancellationError() }
 
+        let altText = videoItem.altText
+        let aspectRatio = videoItem.aspectRatio
+        let presentation = videoItem.isGifConversion ? "gif" : nil
+        let caption = videoItem.caption
+        let log = logger
+
         isVideoUploading = true
         defer { if isCurrent() { isVideoUploading = false } }
         logger.debug("DEBUG: Creating video embed, starting upload process")
 
         do {
-            var uploadedCaptions: [AppBskyEmbedVideo.Caption]? = nil
-            if let caption = videoItem.caption {
-                logger.info("PostComposerUploading: Uploading video caption (.vtt) for language \(caption.lang.lang.minimalIdentifier)")
-                let uploadedCaption = try await mediaUploadManager.uploadCaptionBlob(caption)
-                guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
-                uploadedCaptions = [uploadedCaption]
-                logger.info("PostComposerUploading: Video caption uploaded successfully")
-            }
-
-            let blob: Blob
-
+            let uploadURL: URL
+            let tempFileURL: URL?
             if let videoURL = videoItem.rawVideoURL {
                 logger.debug("DEBUG: Using URL for video upload: \(videoURL)")
-                blob = try await mediaUploadManager.uploadVideo(
-                    url: videoURL, alt: videoItem.altText, owner: owner,
-                    isOwnerCurrent: isCurrent, isAccountCurrent: isAccountCurrent
-                )
+                uploadURL = videoURL
+                tempFileURL = nil
             } else if let videoData = videoItem.videoData {
                 logger.debug("DEBUG: Using Data for video upload, size: \(videoData.count) bytes")
-
                 let tempDir = FileManager.default.temporaryDirectory
                 let tempFileName = "data_video_\(UUID().uuidString).mp4"
-                let tempFileURL = tempDir.appendingPathComponent(tempFileName)
+                let fileURL = tempDir.appendingPathComponent(tempFileName)
 
-                logger.debug("DEBUG: Writing video data to temporary file: \(tempFileURL.path)")
-                try videoData.write(to: tempFileURL)
-                // uploadVideo returns only after its upload stopped reading this file.
-                defer { try? FileManager.default.removeItem(at: tempFileURL) }
-
-                logger.debug("DEBUG: Uploading from temporary file: \(tempFileURL.path)")
-                blob = try await mediaUploadManager.uploadVideo(
-                    url: tempFileURL, alt: videoItem.altText, owner: owner,
-                    isOwnerCurrent: isCurrent, isAccountCurrent: isAccountCurrent
-                )
+                logger.debug("DEBUG: Writing video data to temporary file: \(fileURL.path)")
+                try videoData.write(to: fileURL)
+                uploadURL = fileURL
+                tempFileURL = fileURL
             } else {
                 logger.error("ERROR: No video source available for upload")
                 throw VideoUploadError.uploadFailed
+            }
+            // The task group awaits all child tasks before exiting, so removal runs only after uploadVideo stops reading.
+            defer {
+                if let tempFileURL {
+                    try? FileManager.default.removeItem(at: tempFileURL)
+                }
+            }
+
+            let (blob, uploadedCaptions): (Blob, [AppBskyEmbedVideo.Caption]?) = try await withThrowingTaskGroup(of: VideoUploadPiece.self) { group in
+                group.addTask {
+                    try Task.checkCancellation()
+                    guard await isCurrent() else { throw CancellationError() }
+                    let uploadedBlob = try await mediaUploadManager.uploadVideo(
+                        url: uploadURL, alt: altText, owner: owner,
+                        isOwnerCurrent: isCurrent, isAccountCurrent: isAccountCurrent
+                    )
+                    guard await isCurrent(), !Task.isCancelled else { throw CancellationError() }
+                    return .video(uploadedBlob)
+                }
+
+                if let caption {
+                    group.addTask {
+                        try Task.checkCancellation()
+                        guard await isCurrent() else { throw CancellationError() }
+                        log.info("PostComposerUploading: Uploading video caption (.vtt) for language \(caption.lang.lang.minimalIdentifier)")
+                        let uploadedCaption = try await mediaUploadManager.uploadCaptionBlob(caption)
+                        guard await isCurrent(), !Task.isCancelled else { throw CancellationError() }
+                        log.info("PostComposerUploading: Video caption uploaded successfully")
+                        return .caption(uploadedCaption)
+                    }
+                }
+
+                var videoBlob: Blob?
+                var captionResult: AppBskyEmbedVideo.Caption?
+                do {
+                    for try await piece in group {
+                        guard isCurrent(), !Task.isCancelled else {
+                            group.cancelAll()
+                            throw CancellationError()
+                        }
+                        switch piece {
+                        case .video(let uploaded):
+                            videoBlob = uploaded
+                        case .caption(let uploaded):
+                            captionResult = uploaded
+                        }
+                    }
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
+
+                guard let videoBlob else {
+                    throw VideoUploadError.uploadFailed
+                }
+                return (videoBlob, captionResult.map { [$0] })
             }
 
             guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
             logger.debug("DEBUG: Video upload successful, creating embed")
             let embed = mediaUploadManager.createVideoEmbed(
-                aspectRatio: videoItem.aspectRatio,
-                alt: videoItem.altText,
-                presentation: videoItem.isGifConversion ? "gif" : nil,
+                blob: blob,
+                aspectRatio: aspectRatio,
+                alt: altText,
+                presentation: presentation,
                 captions: uploadedCaptions
             )
 
@@ -317,13 +472,5 @@ extension PostComposerViewModel {
             entryID: entryNamespace,
             mediaID: videoID.uuidString
         )
-    }
-
-    private static func startImagePreparation(
-        _ data: Data
-    ) -> Task<ComposerImagePreparation.PreparedUpload, Error> {
-        Task.detached(priority: .userInitiated) {
-            try ComposerImagePreparation.prepareForUploadSynchronously(data)
-        }
     }
 }

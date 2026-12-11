@@ -36,7 +36,7 @@ enum CircleMediaSealer {
     alt: String?,
     width: Int?,
     height: Int?,
-    upload: (_ ciphertext: Data, _ mimeType: String) async throws -> Blob
+    upload: @Sendable (_ ciphertext: Data, _ mimeType: String) async throws -> Blob
   ) async throws -> CircleEncryptedMedia {
     let clean = try withoutIdentifyingMetadata(jpeg)
     let sealed = try BlobCrypto.encrypt(plaintext: clean)

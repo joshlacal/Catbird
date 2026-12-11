@@ -52,6 +52,13 @@ final class MediaUploadManager {
   @MainActor private var currentUploadTask: Task<Blob, Error>?
   @MainActor private var activeUploadID: UUID?
 
+  #if DEBUG
+  @ObservationIgnored
+  var captionBlobUploadForTesting: (@Sendable (VideoCaption) async throws -> AppBskyEmbedVideo.Caption)?
+  @ObservationIgnored
+  var videoUploadForTesting: (@Sendable (URL, VideoUploadOwner) async throws -> Blob)?
+  #endif
+
   // Video upload status enum
   enum VideoUploadStatus {
     case notStarted
@@ -88,6 +95,12 @@ final class MediaUploadManager {
 
   /// Upload a video caption (.vtt) blob to the repository with metadata stripping disabled
   func uploadCaptionBlob(_ caption: VideoCaption) async throws -> AppBskyEmbedVideo.Caption {
+    try Task.checkCancellation()
+    #if DEBUG
+    if let testUpload = captionBlobUploadForTesting {
+      return try await testUpload(caption)
+    }
+    #endif
     guard let data = caption.content.data(using: .utf8) else {
       logger.error("MediaUploadManager: Failed to encode caption text as UTF-8")
       throw VideoUploadError.uploadFailed
@@ -360,6 +373,11 @@ final class MediaUploadManager {
 
     // Own the complete operation so explicit cancellation also reaches URLSession and polling.
     let task = Task { @MainActor in
+      #if DEBUG
+      if let testUpload = self.videoUploadForTesting {
+        return try await testUpload(url, owner)
+      }
+      #endif
       switch transportMode {
       case .multipart:
         return try await self.performMultipartVideoUpload(
@@ -822,14 +840,15 @@ final class MediaUploadManager {
     isVideoUploading = false
   }
 
-  /// Creates a video embed from the uploaded blob
+  /// Creates a video embed from an explicit uploaded blob, falling back to `uploadedBlob` when omitted.
   func createVideoEmbed(
+    blob: Blob? = nil,
     aspectRatio: CGSize?,
     alt: String,
     presentation: String? = nil,
     captions: [AppBskyEmbedVideo.Caption]? = nil
   ) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-    guard let blob = uploadedBlob else {
+    guard let blob = blob ?? uploadedBlob else {
       return nil
     }
 
