@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.getActorLikes
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct LikedPostsIntent: AppIntent {

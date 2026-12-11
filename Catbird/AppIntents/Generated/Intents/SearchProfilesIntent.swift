@@ -2,6 +2,7 @@
 // Source: app.bsky.actor.searchActors
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct SearchProfilesIntent: AppIntent {

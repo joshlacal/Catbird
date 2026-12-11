@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import CryptoKit
 import Foundation
 import Intents
@@ -16,9 +17,9 @@ class NotificationService: UNNotificationServiceExtension {
   private static let appGroupSuite = MLSAppGroupStorage.appGroupIdentifier
 
   /// App Group keys the main app publishes for push presence (`SignedOutPushSuppression`).
-  static let signedOutKey = "signedOutForPush"
-  static let pushActiveAccountDIDKey = "pushActiveAccountDID"
-  static let sessionEndedAccountDIDsKey = "sessionEndedPushAccountDIDs"
+  static let signedOutKey = SignedOutPushSuppressionKeys.signedOut
+  static let pushActiveAccountDIDKey = SignedOutPushSuppressionKeys.pushActiveAccountDID
+  static let sessionEndedAccountDIDsKey = SignedOutPushSuppressionKeys.sessionEndedAccountDIDs
 
   private let appGroupDefaults: UserDefaults?
   private var contentHandler: ((UNNotificationContent) -> Void)?
@@ -285,7 +286,7 @@ class NotificationService: UNNotificationServiceExtension {
     let convoId = userInfo["convoId"] as? String
     let messageText = userInfo["messageText"] as? String
 
-    let cached: CachedProfile?
+    let cached: CachedProfileRow?
     if let senderDid {
       cached = await ProfileCacheDatabase.shared.read(accountDID: resolvedRecipientDID, did: senderDid)
     } else {

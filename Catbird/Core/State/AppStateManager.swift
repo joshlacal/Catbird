@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -1746,18 +1747,10 @@ final class AppStateManager {
 
   /// Write current account list to App Group for widget extension
   private func writeAccountsToAppGroup(
-    in defaults: UserDefaults? = UserDefaults(suiteName: "group.blue.catbird.shared")
+    in defaults: UserDefaults? = AppGroupConstants.sharedDefaults
   ) {
-
-    struct WidgetAccountDTO: Codable {
-      let did: String
-      let handle: String
-      let displayName: String
-      let avatarURL: String?
-    }
-
     let accounts = authManager.availableAccounts.map { info in
-      WidgetAccountDTO(
+      WidgetAccount(
         did: info.did,
         handle: info.cachedHandle ?? info.handle ?? info.did,
         displayName: info.cachedDisplayName ?? info.cachedHandle ?? info.handle ?? info.did,
@@ -1765,20 +1758,20 @@ final class AppStateManager {
       )
     }
 
-    if let data = try? JSONEncoder().encode(accounts) {
-      defaults?.set(data, forKey: "widgetAccounts")
+    if let data = SharedIPCSerialization.encode(accounts, context: "AppStateManager.writeAccountsToAppGroup") {
+      defaults?.set(data, forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts)
     }
 
     // Published for the Notification Service Extension: it matches the
     // `recipient_account` push-payload hash against these DIDs to target the
     // right account on notification tap (covers accounts without an MLS DB).
-    defaults?.set(accounts.map { $0.did }, forKey: "knownAccountDIDs")
+    defaults?.set(accounts.map { $0.did }, forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs)
 
     // The widgets and App Intents read this as "an account is signed in".
     if let activeDID = lifecycle.userDID {
-      defaults?.set(activeDID, forKey: "activeAccountDID")
+      defaults?.set(activeDID, forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     } else {
-      defaults?.removeObject(forKey: "activeAccountDID")
+      defaults?.removeObject(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     }
   }
 

@@ -6,6 +6,7 @@
 //
 
 #if os(iOS)
+import CatbirdShared
 import WidgetKit
 import SwiftUI
 import os
@@ -101,7 +102,7 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
     }
 
     do {
-      let decoder = JSONDecoder()
+      let decoder = SharedIPCSerialization.makeDecoder()
       let feedGenerators = try decoder.decode([String: String].self, from: data)
       return feedGenerators[feedURI]
     } catch {

@@ -2,6 +2,7 @@
 // Source: app.bsky.actor.getSuggestions
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct SuggestedProfilesIntent: AppIntent {

@@ -4,6 +4,8 @@
 //
 
 #if os(iOS)
+import CatbirdShared
+import CatbirdSharedIntents
 import WidgetKit
 import SwiftUI
 import AppIntents

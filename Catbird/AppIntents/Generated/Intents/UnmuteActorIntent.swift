@@ -2,6 +2,7 @@
 // Source: app.bsky.graph.unmuteActor
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct UnmuteActorIntent: AppIntent {

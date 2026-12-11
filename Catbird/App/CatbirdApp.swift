@@ -1,3 +1,4 @@
+import CatbirdShared
 import AVFoundation
 #if os(iOS)
 import BackgroundTasks
@@ -275,7 +276,7 @@ enum CatbirdSwiftDataStore {
   ]
 
   static let currentSchemaVersion = 4
-  static let appGroupIdentifier = "group.blue.catbird.shared"
+  static let appGroupIdentifier = AppGroupConstants.suiteName
   static let launchAttemptCountKey = "CatbirdLaunchAttemptCount"
   static let lastLaunchTimeKey = "CatbirdLastLaunchTime"
   static let crashLoopThreshold = 3
@@ -1861,7 +1862,7 @@ private extension CatbirdApp {
     }
 
     Task { @MainActor in
-      let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+      let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
       if let appLanguage = defaults?.string(forKey: "appLanguage") {
         AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
         logger.info("Applied saved language preference: \(appLanguage)")
@@ -3165,7 +3166,7 @@ private extension CatbirdApp {
     let fixtureContainer: URL? = nil
     #endif
     guard let containerURL = fixtureContainer
-      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared") else {
+      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName) else {
       e2eLogger.error("[E2E] Cannot access app group container")
       return
     }

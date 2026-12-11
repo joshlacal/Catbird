@@ -2,6 +2,7 @@
 // Source: app.bsky.graph.muteActor
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct MuteActorIntent: AppIntent {

@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.like
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct UnlikePostIntent: AppIntent {

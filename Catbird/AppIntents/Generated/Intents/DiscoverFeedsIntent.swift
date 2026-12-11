@@ -2,6 +2,7 @@
 // Source: app.bsky.unspecced.getPopularFeedGenerators
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct DiscoverFeedsIntent: AppIntent {

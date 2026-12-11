@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 11/2/24.
 //
 
+import CatbirdShared
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -380,7 +381,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
           }
         }
 
-        let defaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? UserDefaults.standard
+        let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName) ?? UserDefaults.standard
         defaults.set(newValue, forKey: "drawer_was_open")
       }
       .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, _ in

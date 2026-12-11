@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.getTimeline
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct GetTimelineIntent: AppIntent {

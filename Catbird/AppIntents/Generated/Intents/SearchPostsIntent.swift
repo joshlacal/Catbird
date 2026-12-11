@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.searchPosts
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct SearchPostsIntent: AppIntent {

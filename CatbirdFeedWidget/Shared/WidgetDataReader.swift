@@ -4,17 +4,13 @@
 //
 
 #if os(iOS)
+import CatbirdShared
 import Foundation
 import os
 
 struct WidgetDataReader {
   private static let logger = Logger(subsystem: "blue.catbird", category: "WidgetDataReader")
-  private static let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
-  private static let decoder: JSONDecoder = {
-    let d = JSONDecoder()
-    d.dateDecodingStrategy = .iso8601
-    return d
-  }()
+  private static let defaults = AppGroupConstants.sharedDefaults
 
   /// Returns the posts the app saved for `configKey` under `accountDID`, or nil
   /// when that feed hasn't been loaded in the app for this account. There is
@@ -25,7 +21,7 @@ struct WidgetDataReader {
 
     let scopedKey = "\(configKey).\(accountDID)"
     guard let data = defaults?.data(forKey: scopedKey),
-          let decoded = decodeFeedData(data) else {
+          let decoded = decodeFeedData(data, key: scopedKey) else {
       return nil
     }
     logger.debug("Loaded from scoped key: \(scopedKey)")
@@ -33,25 +29,36 @@ struct WidgetDataReader {
   }
 
   static func activeAccountDID() -> String? {
-    defaults?.string(forKey: "activeAccountDID")
+    defaults?.string(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
   }
 
   static func allAccounts() -> [WidgetAccount] {
-    guard let data = defaults?.data(forKey: "widgetAccounts"),
-          let accounts = try? decoder.decode([WidgetAccount].self, from: data) else {
+    guard let data = defaults?.data(forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts) else {
       return []
     }
-    return accounts
+    return SharedIPCSerialization.decode(
+      [WidgetAccount].self,
+      from: data,
+      context: "WidgetDataReader.allAccounts"
+    ) ?? []
   }
 
-  private static func decodeFeedData(_ data: Data) -> WidgetFeedSnapshot? {
-    if let enhanced = try? decoder.decode(FeedWidgetDataEnhanced.self, from: data) {
+  private static func decodeFeedData(_ data: Data, key: String) -> WidgetFeedSnapshot? {
+    let decoder = SharedIPCSerialization.makeDecoder()
+    do {
+      let enhanced = try decoder.decode(FeedWidgetDataEnhanced.self, from: data)
       return WidgetFeedSnapshot(posts: enhanced.posts, lastUpdated: enhanced.lastUpdated)
+    } catch {
+      do {
+        let basic = try decoder.decode(FeedWidgetData.self, from: data)
+        return WidgetFeedSnapshot(posts: basic.posts, lastUpdated: basic.lastUpdated)
+      } catch let basicError {
+        logger.error(
+          "Failed to decode widget feed data for key \(key, privacy: .public): enhanced=\(error.localizedDescription, privacy: .public), basic=\(basicError.localizedDescription, privacy: .public)"
+        )
+        return nil
+      }
     }
-    if let basic = try? decoder.decode(FeedWidgetData.self, from: data) {
-      return WidgetFeedSnapshot(posts: basic.posts, lastUpdated: basic.lastUpdated)
-    }
-    return nil
   }
 }
 #endif

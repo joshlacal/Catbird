@@ -2,6 +2,7 @@
 // Source: app.bsky.actor.getProfile
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct GetProfileIntent: AppIntent {

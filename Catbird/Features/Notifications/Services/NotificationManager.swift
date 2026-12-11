@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import CryptoKit
 import Foundation
 import Nuke
@@ -15,12 +16,6 @@ import WidgetKit
 #elseif os(macOS)
   import AppKit
 #endif
-
-/// Data structure for sharing notification count with the widget
-struct NotificationWidgetData: Codable {
-  let count: Int
-  let lastUpdated: Date
-}
 
 /// Remembers what this process last wrote to the notification widget. Every
 /// account's NotificationManager writes the same App Group key, so this is
@@ -683,7 +678,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   init(
     notificationServiceDIDString: String = CatbirdGatewayConfiguration.current.serviceDID,
-    notificationDefaults: UserDefaults? = UserDefaults(suiteName: "group.blue.catbird.shared"),
+    notificationDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
     preferencesService: NotificationPreferencesService = .live,
     accountDIDProvider: (() -> String?)? = nil,
     seedsDebugWidgetData: Bool = true
@@ -2220,9 +2215,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // Set a default test value of 42 to ensure widget has data
     let testData = NotificationWidgetData(count: 42, lastUpdated: Date())
 
-    if let encoded = try? JSONEncoder().encode(testData) {
-      let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
-      defaults?.set(encoded, forKey: "notificationWidgetData")
+    if let encoded = SharedIPCSerialization.encode(testData, context: "NotificationManager.setupTestWidgetData") {
+      let defaults = AppGroupConstants.sharedDefaults
+      defaults?.set(encoded, forKey: AppGroupConstants.UserDefaultsKeys.notificationWidgetData)
       defaults?.synchronize()  // Force an immediate write
       notificationLogger.info("🔧 DEBUG: Set initial widget test data with count=42")
     }
@@ -2245,20 +2240,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let widgetData = NotificationWidgetData(count: count, lastUpdated: now)
 
     // Encode to JSON
-    guard let data = try? JSONEncoder().encode(widgetData) else {
+    guard let data = SharedIPCSerialization.encode(widgetData, context: "NotificationManager.updateWidgetUnreadCount") else {
       notificationLogger.error("Failed to encode widget data")
       return
     }
 
     // Save to App Group shared UserDefaults
-    let sharedDefaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+    let sharedDefaults = AppGroupConstants.sharedDefaults
     if let sharedDefaults = sharedDefaults {
-      sharedDefaults.set(data, forKey: "notificationWidgetData")
+      sharedDefaults.set(data, forKey: AppGroupConstants.UserDefaultsKeys.notificationWidgetData)
       notificationLogger.info(
         "📲 Widget data saved to UserDefaults: count=\(count), lastUpdated=\(now)")
     } else {
       notificationLogger.error(
-        "❌ Failed to access shared UserDefaults with suite name 'group.blue.catbird'")
+        "❌ Failed to access shared UserDefaults with suite name '\(AppGroupConstants.suiteName)'")
     }
 
     // Trigger widget refresh

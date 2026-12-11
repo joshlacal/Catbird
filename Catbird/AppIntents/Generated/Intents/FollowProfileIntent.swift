@@ -2,6 +2,7 @@
 // Source: app.bsky.graph.follow
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct FollowProfileIntent: AppIntent {

@@ -5,6 +5,7 @@
 //  Created on 6/7/25.
 //
 
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -16,7 +17,7 @@ import UIKit
 @MainActor
 final class FeedWidgetDataProvider {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedWidgetDataProvider")
-  private let sharedDefaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+  private let sharedDefaults = AppGroupConstants.sharedDefaults
 
   static let shared = FeedWidgetDataProvider()
 
@@ -67,7 +68,7 @@ final class FeedWidgetDataProvider {
     }
     self.accountDID = accountDID
     // Write active DID so widget knows which account is current
-    sharedDefaults?.set(accountDID, forKey: "activeAccountDID")
+    sharedDefaults?.set(accountDID, forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     clearExportedPostsIfRequired()
   }
 
@@ -97,21 +98,21 @@ final class FeedWidgetDataProvider {
     }
 
     do {
-      let encoder = JSONEncoder()
+      let encoder = SharedIPCSerialization.makeEncoder()
 
       let didSuffix = accountDID.isEmpty ? "" : ".\(accountDID)"
 
       // Store pinned feeds (DID-scoped)
       let pinnedData = try encoder.encode(pinnedFeeds)
-      sharedDefaults.set(pinnedData, forKey: "pinnedFeeds\(didSuffix)")
+      sharedDefaults.set(pinnedData, forKey: "\(AppGroupConstants.UserDefaultsKeys.pinnedFeedsPrefix)\(didSuffix)")
 
       // Store saved feeds (DID-scoped)
       let savedData = try encoder.encode(savedFeeds)
-      sharedDefaults.set(savedData, forKey: "savedFeeds\(didSuffix)")
+      sharedDefaults.set(savedData, forKey: "\(AppGroupConstants.UserDefaultsKeys.savedFeedsPrefix)\(didSuffix)")
 
       // Store feed generator info (URI -> display name mapping, DID-scoped)
       let generatorData = try encoder.encode(feedGenerators)
-      sharedDefaults.set(generatorData, forKey: "feedGenerators\(didSuffix)")
+      sharedDefaults.set(generatorData, forKey: "\(AppGroupConstants.UserDefaultsKeys.feedGeneratorsPrefix)\(didSuffix)")
 
       logger.info(
         "Updated shared feed preferences: \(pinnedFeeds.count) pinned, \(savedFeeds.count) saved")
@@ -127,25 +128,24 @@ final class FeedWidgetDataProvider {
       return ([], [], [:])
     }
 
-    let decoder = JSONDecoder()
     let didSuffix = accountDID.isEmpty ? "" : ".\(accountDID)"
 
     // Load pinned feeds (DID-scoped)
     let pinnedFeeds: [String] = {
-      guard let data = sharedDefaults.data(forKey: "pinnedFeeds\(didSuffix)") else { return [] }
-      return (try? decoder.decode([String].self, from: data)) ?? []
+      guard let data = sharedDefaults.data(forKey: "\(AppGroupConstants.UserDefaultsKeys.pinnedFeedsPrefix)\(didSuffix)") else { return [] }
+      return SharedIPCSerialization.decode([String].self, from: data, context: "FeedWidgetDataProvider.pinnedFeeds") ?? []
     }()
 
     // Load saved feeds (DID-scoped)
     let savedFeeds: [String] = {
-      guard let data = sharedDefaults.data(forKey: "savedFeeds\(didSuffix)") else { return [] }
-      return (try? decoder.decode([String].self, from: data)) ?? []
+      guard let data = sharedDefaults.data(forKey: "\(AppGroupConstants.UserDefaultsKeys.savedFeedsPrefix)\(didSuffix)") else { return [] }
+      return SharedIPCSerialization.decode([String].self, from: data, context: "FeedWidgetDataProvider.savedFeeds") ?? []
     }()
 
     // Load feed generators (DID-scoped)
     let feedGenerators: [String: String] = {
-      guard let data = sharedDefaults.data(forKey: "feedGenerators\(didSuffix)") else { return [:] }
-      return (try? decoder.decode([String: String].self, from: data)) ?? [:]
+      guard let data = sharedDefaults.data(forKey: "\(AppGroupConstants.UserDefaultsKeys.feedGeneratorsPrefix)\(didSuffix)") else { return [:] }
+      return SharedIPCSerialization.decode([String: String].self, from: data, context: "FeedWidgetDataProvider.feedGenerators") ?? [:]
     }()
 
     return (pinnedFeeds, savedFeeds, feedGenerators)
@@ -269,8 +269,7 @@ final class FeedWidgetDataProvider {
     )
 
     do {
-      let encoder = JSONEncoder()
-      encoder.dateEncodingStrategy = .iso8601
+      let encoder = SharedIPCSerialization.makeEncoder()
       let data = try encoder.encode(feedWidgetData)
 
       // Save to the configuration-specific key the widget reads (DID-scoped)
@@ -468,67 +467,5 @@ enum FeedWidgetPosts {
   private static func repostAuthorName(from reason: AppBskyFeedDefs.FeedViewPostReasonUnion?) -> String? {
     guard case .appBskyFeedDefsReasonRepost(let repostReason) = reason else { return nil }
     return repostReason.by.displayName ?? repostReason.by.handle.description
-  }
-}
-
-// MARK: - Widget Models (shared with widget extension)
-
-struct WidgetPost: Codable {
-  let id: String
-  let authorName: String
-  let authorHandle: String
-  let authorAvatarURL: String?
-  let text: String
-  let timestamp: Date
-  let likeCount: Int
-  let repostCount: Int
-  let replyCount: Int
-  let imageURLs: [String]
-  let isRepost: Bool
-  let repostAuthorName: String?
-}
-
-struct FeedWidgetData: Codable {
-  let posts: [WidgetPost]
-  let feedType: String
-  let lastUpdated: Date
-}
-
-/// Enhanced widget data with additional metadata
-struct FeedWidgetDataEnhanced: Codable {
-  let posts: [WidgetPost]
-  let feedType: String
-  let lastUpdated: Date
-  let profileHandle: String?
-  let totalPostCount: Int
-
-  init(
-    posts: [WidgetPost], feedType: String, lastUpdated: Date, profileHandle: String? = nil,
-    totalPostCount: Int = 0
-  ) {
-    self.posts = posts
-    self.feedType = feedType
-    self.lastUpdated = lastUpdated
-    self.profileHandle = profileHandle
-    self.totalPostCount = totalPostCount
-  }
-}
-
-struct FeedWidgetConstants {
-  static let sharedSuiteName = "group.blue.catbird.shared"
-  static let feedDataKey = "feedWidgetData"
-  static let updateInterval: TimeInterval = 15 * 60  // 15 minutes
-
-  /// Storage key for the Following timeline's posts. Must match the widget's
-  /// FeedWidgetConstants in CatbirdFeedWidget/FeedWidgetModels.swift.
-  static let timelineConfigKey = "widgetData_timeline"
-
-  /// Storage key for one feed generator's posts. Must match the widget's
-  /// FeedWidgetConstants.configKey(forFeedURI:) in CatbirdFeedWidget/FeedWidgetModels.swift.
-  static func configKey(forFeedURI uri: String) -> String {
-    let sanitized = uri
-      .replacingOccurrences(of: "at://", with: "")
-      .replacingOccurrences(of: "/", with: "_")
-    return "widgetData_feed_\(sanitized)"
   }
 }

@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.repost
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 struct UnrepostPostIntent: AppIntent {

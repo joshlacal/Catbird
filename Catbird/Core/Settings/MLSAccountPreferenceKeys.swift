@@ -1,3 +1,4 @@
+import CatbirdShared
 import CryptoKit
 import Foundation
 
@@ -8,7 +9,7 @@ import Foundation
 /// the same value a push wake carries, so the extension can look a value up without
 /// resolving or storing the raw DID.
 enum MLSAccountPreferenceKeys {
-  static let appGroupSuiteName = "group.blue.catbird.shared"
+  static let appGroupSuiteName = AppGroupConstants.suiteName
 
   /// `true` once the user has turned encrypted chat off for the account.
   /// Only an explicit user choice writes it; failures never do.
