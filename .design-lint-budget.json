@@ -435,17 +435,6 @@
       "raw_color" : 2,
       "raw_spacing" : 21
     },
-    "Catbird/Features/Feed/Views/Components/NewPostsIndicator.swift" : {
-      "off_grid_spacing" : 2,
-      "raw_animation" : 3,
-      "raw_color" : 8,
-      "raw_font" : 3,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_text_style_font" : 3
-    },
-    "Catbird/Features/Feed/Views/Components/NewPostsIndicatorController.swift" : {
-      "raw_animation" : 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/AudioVisualizerPreview.swift" : {
       "raw_animation" : 1,
       "raw_color" : 19,
