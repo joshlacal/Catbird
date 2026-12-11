@@ -683,7 +683,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   ) {
     guard let configuration else { return }
     let navigationManager = configuration.sceneContext.navigationManager
-    if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled {
+    if !UIAccessibility.isReduceMotionEnabled {
       let sectionID = sectionID
       let postURI = post?.uri.uriString()
       guard let parent = owningViewController else { return }

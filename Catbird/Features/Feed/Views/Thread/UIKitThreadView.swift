@@ -1666,10 +1666,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     }
     
     // Capture precise anchor BEFORE mutating data/applying snapshot to avoid anchoring to load-more
-    var preUpdatePreciseAnchor: PreciseScrollAnchor?
-    if #available(iOS 18.0, *) {
-      preUpdatePreciseAnchor = captureThreadPreciseAnchor(from: collectionView)
-    }
+    let preUpdatePreciseAnchor: PreciseScrollAnchor? = captureThreadPreciseAnchor(from: collectionView)
     
     // Update model data
     let oldParentCount = parentPosts.count

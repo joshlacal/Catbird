@@ -1407,29 +1407,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     lastRegisteredDeviceToken = nil
 
     // Clear app badge
-    #if os(iOS)
-      if #available(iOS 17.0, *) {
-        UNUserNotificationCenter.current().setBadgeCount(0) { error in
-          if let error = error {
-            self.notificationLogger.error(
-              "Failed to clear badge count: \(error.localizedDescription)")
-          }
-        }
-      } else {
-        UIApplication.shared.applicationIconBadgeNumber = 0
+    UNUserNotificationCenter.current().setBadgeCount(0) { error in
+      if let error = error {
+        self.notificationLogger.error(
+          "Failed to clear badge count: \(error.localizedDescription)")
       }
-    #elseif os(macOS)
-      if #available(macOS 14.0, *) {
-        UNUserNotificationCenter.current().setBadgeCount(0) { error in
-          if let error = error {
-            self.notificationLogger.error(
-              "Failed to clear badge count: \(error.localizedDescription)")
-          }
-        }
-      } else {
-        NSApplication.shared.dockTile.badgeLabel = nil
-      }
-    #endif
+    }
 
     // Update widget to clear count; always write, since the account is changing
     NotificationWidgetPublication.shared.reset()
@@ -1468,31 +1451,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         unreadCount = count
 
         // Update app badge
-        #if os(iOS)
-          if #available(iOS 17.0, *) {
-            UNUserNotificationCenter.current().setBadgeCount(self.unreadCount) { error in
-              if let error = error {
-                self.notificationLogger.error(
-                  "Failed to update badge count: \(error.localizedDescription)")
-              }
-            }
-          } else {
-            UIApplication.shared.applicationIconBadgeNumber = self.unreadCount
+        UNUserNotificationCenter.current().setBadgeCount(self.unreadCount) { error in
+          if let error = error {
+            self.notificationLogger.error(
+              "Failed to update badge count: \(error.localizedDescription)")
           }
-        #elseif os(macOS)
-          // macOS badge support
-          if #available(macOS 14.0, *) {
-            UNUserNotificationCenter.current().setBadgeCount(self.unreadCount) { error in
-              if let error = error {
-                self.notificationLogger.error(
-                  "Failed to update badge count: \(error.localizedDescription)")
-              }
-            }
-          } else {
-            NSApplication.shared.dockTile.badgeLabel =
-              self.unreadCount > 0 ? "\(self.unreadCount)" : nil
-          }
-        #endif
+        }
 
         // Share data with widget
         updateWidgetUnreadCount(self.unreadCount)
@@ -1523,30 +1487,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       if unreadCount != 0 { unreadCount = 0 }
 
       // Update app badge
-      #if os(iOS)
-        if #available(iOS 17.0, *) {
-          UNUserNotificationCenter.current().setBadgeCount(0) { error in
-            if let error = error {
-              self.notificationLogger.error(
-                "Failed to reset badge count: \(error.localizedDescription)")
-            }
-          }
-        } else {
-          UIApplication.shared.applicationIconBadgeNumber = 0
+      UNUserNotificationCenter.current().setBadgeCount(0) { error in
+        if let error = error {
+          self.notificationLogger.error(
+            "Failed to reset badge count: \(error.localizedDescription)")
         }
-      #elseif os(macOS)
-        // macOS badge reset
-        if #available(macOS 14.0, *) {
-          UNUserNotificationCenter.current().setBadgeCount(0) { error in
-            if let error = error {
-              self.notificationLogger.error(
-                "Failed to reset badge count: \(error.localizedDescription)")
-            }
-          }
-        } else {
-          NSApplication.shared.dockTile.badgeLabel = nil
-        }
-      #endif
+      }
 
       // Share data with widget
       updateWidgetUnreadCount(0)

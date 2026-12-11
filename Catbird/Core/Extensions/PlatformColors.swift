@@ -249,17 +249,9 @@ public extension PlatformColor {
     /// System mint color (cross-platform)
     static var platformSystemMint: PlatformColor {
         #if os(iOS)
-        if #available(iOS 15.0, *) {
-            return UIColor.systemMint
-        } else {
-            return UIColor.systemTeal
-        }
+        return UIColor.systemMint
         #elseif os(macOS)
-        if #available(macOS 12.0, *) {
-            return NSColor.systemMint
-        } else {
-            return NSColor.systemTeal
-        }
+        return NSColor.systemMint
         #endif
     }
     

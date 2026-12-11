@@ -82,7 +82,7 @@ public struct InviteScannerView: View {
     private var activeScannerView: some View {
         ZStack {
             #if os(iOS) && canImport(VisionKit)
-            if #available(iOS 16.0, *), DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
                 DataScannerRepresentable(session: scanSession) { recognizedString in
                     handleScannedString(recognizedString)
                 }
@@ -279,11 +279,7 @@ public struct InviteScannerView: View {
         self.cameraPermission = status
         
         #if os(iOS) && canImport(VisionKit)
-        if #available(iOS 16.0, *) {
-            self.isScannerAvailable = DataScannerViewController.isSupported && DataScannerViewController.isAvailable
-        } else {
-            self.isScannerAvailable = false
-        }
+        self.isScannerAvailable = DataScannerViewController.isSupported && DataScannerViewController.isAvailable
         #else
         self.isScannerAvailable = false
         #endif
@@ -294,9 +290,7 @@ public struct InviteScannerView: View {
                     self.cameraPermission = granted ? .authorized : .denied
                     // VisionKit reports the scanner as unavailable until camera access is granted.
                     #if os(iOS) && canImport(VisionKit)
-                    if #available(iOS 16.0, *) {
-                        self.isScannerAvailable = DataScannerViewController.isSupported && DataScannerViewController.isAvailable
-                    }
+                    self.isScannerAvailable = DataScannerViewController.isSupported && DataScannerViewController.isAvailable
                     #endif
                 }
             }

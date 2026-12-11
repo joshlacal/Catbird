@@ -100,11 +100,10 @@ struct FeedControllerConfiguration {
     /// Whether UIUpdateLink optimizations are available (iOS 18+ native, not Mac Catalyst)
     static var hasUIUpdateLinkSupport: Bool {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        if #available(iOS 18.0, *) {
-            return true
-        }
-        #endif
+        return true
+        #else
         return false
+        #endif
     }
 }
 

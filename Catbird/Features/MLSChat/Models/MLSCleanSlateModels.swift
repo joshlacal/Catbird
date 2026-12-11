@@ -1668,27 +1668,15 @@ final class MLSVoiceSender {
   }
 
   private static func requestMicrophonePermission() async -> Bool {
-    if #available(iOS 17.0, macOS 14.0, *) {
-      switch AVAudioApplication.shared.recordPermission {
-      case .granted:
-        return true
-      case .denied:
-        return false
-      case .undetermined:
-        return await AVAudioApplication.requestRecordPermission()
-      @unknown default:
-        return false
-      }
-    } else {
-      #if os(iOS)
-      return await withCheckedContinuation { continuation in
-        AVAudioSession.sharedInstance().requestRecordPermission { granted in
-          continuation.resume(returning: granted)
-        }
-      }
-      #else
-      return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-      #endif
+    switch AVAudioApplication.shared.recordPermission {
+    case .granted:
+      return true
+    case .denied:
+      return false
+    case .undetermined:
+      return await AVAudioApplication.requestRecordPermission()
+    @unknown default:
+      return false
     }
   }
 }

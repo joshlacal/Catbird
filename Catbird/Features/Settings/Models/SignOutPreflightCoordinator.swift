@@ -218,9 +218,7 @@ struct SignOutPreflightModifier: ViewModifier {
         }
       }) {
         NavigationStack {
-          if #available(iOS 18.0, macOS 13.0, *) {
-            DeviceManagementView(showsModalDoneButton: true)
-          }
+          DeviceManagementView(showsModalDoneButton: true)
         }
         .environment(appState)
       }

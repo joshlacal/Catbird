@@ -718,21 +718,17 @@ struct CatbirdApp: App {
       UNUserNotificationCenter.current().delegate = self
 
       // BGTask handlers MUST be registered before didFinishLaunchingWithOptions returns
-      if #available(iOS 13.0, *) {
-        BGTaskSchedulerManager.registerIfNeeded()
-        ChatBackgroundRefreshManager.registerIfNeeded()
-        BackgroundCacheRefreshManager.registerIfNeeded()
-      }
+      BGTaskSchedulerManager.registerIfNeeded()
+      ChatBackgroundRefreshManager.registerIfNeeded()
+      BackgroundCacheRefreshManager.registerIfNeeded()
 
       // Request widget updates and submit BGTask schedules after initial launch settles
       // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
-        if #available(iOS 13.0, *) {
-          BGTaskSchedulerManager.schedule()
-          ChatBackgroundRefreshManager.schedule()
-          BackgroundCacheRefreshManager.schedule()
-        }
+        BGTaskSchedulerManager.schedule()
+        ChatBackgroundRefreshManager.schedule()
+        BackgroundCacheRefreshManager.schedule()
         guard AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
@@ -1089,13 +1085,11 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
   @MainActor
   private func registerBackgroundTasks() async {
     #if os(iOS)
-    if #available(iOS 13.0, *) {
-      logger.debug("📋 Registering background tasks")
-      BGTaskSchedulerManager.registerIfNeeded()
-      ChatBackgroundRefreshManager.registerIfNeeded()
-      BackgroundCacheRefreshManager.registerIfNeeded()
-      logger.debug("✅ Background tasks registered")
-    }
+    logger.debug("📋 Registering background tasks")
+    BGTaskSchedulerManager.registerIfNeeded()
+    ChatBackgroundRefreshManager.registerIfNeeded()
+    BackgroundCacheRefreshManager.registerIfNeeded()
+    logger.debug("✅ Background tasks registered")
     #endif
   }
 
@@ -1772,10 +1766,8 @@ private extension CatbirdApp {
         }
         #if os(iOS)
         if !otherScenesActive {
-          if #available(iOS 13.0, *) {
-            ChatBackgroundRefreshManager.schedule()
-            BackgroundCacheRefreshManager.schedule()
-          }
+          ChatBackgroundRefreshManager.schedule()
+          BackgroundCacheRefreshManager.schedule()
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }
         #endif

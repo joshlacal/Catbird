@@ -300,14 +300,12 @@ struct ChatSettingsView: View {
           Label("Chat Backup & Recovery", systemImage: "key.icloud")
         }
         .settingsControl(.init(rawValue: "messages.chatBackup"))
-        if #available(iOS 18.0, macOS 13.0, *) {
-          NavigationLink {
-            DeviceManagementView()
-          } label: {
-            Label("Devices", systemImage: "laptopcomputer.and.iphone")
-          }
-          .settingsControl(.init(rawValue: "messages.devices"))
+        NavigationLink {
+          DeviceManagementView()
+        } label: {
+          Label("Devices", systemImage: "laptopcomputer.and.iphone")
         }
+        .settingsControl(.init(rawValue: "messages.devices"))
       } footer: {
         Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
       }

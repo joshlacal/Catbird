@@ -908,9 +908,7 @@ final class AppState {
 
         // Export observers must exist before the first derived-access invalidation.
         _ = FeedWidgetDataProvider.shared
-        if #available(iOS 18.0, macOS 15.0, *) {
-            _ = SpotlightEntityDonator.shared
-        }
+        _ = SpotlightEntityDonator.shared
         // This passive task is owned and fenced by the account's age-access coordinator.
         // A visible scene supplies a presenter only after an affirmative requirement.
         ageAccess.startPreflight()

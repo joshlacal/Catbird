@@ -474,7 +474,7 @@ struct PostView: View, Identifiable {
     // notifications, quotes), not only feeds and threads. Deferred until after
     // the refresh cycle so cells flying past during a fast scroll do not spawn
     // unstructured background tasks.
-    if #available(iOS 18.0, *), visibilityContext == .public {
+    if visibilityContext == .public {
       let seed = SpotlightDonationModeration.rowSeed(post, policy: appState.moderationPolicy)
       if seed.storesPost || seed.storesAuthor {
         Task(priority: .utility) {

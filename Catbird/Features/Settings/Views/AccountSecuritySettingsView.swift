@@ -272,39 +272,37 @@ struct AccountSecuritySettingsView: View {
                 .settingsControl(.init(rawValue: "account.appLock"))
                 if changingAppLock { ProgressView("Updating app unlock…") }
             }
-            if #available(iOS 18.0, macOS 13.0, *) {
-                let localDeviceId = appState.resolvedMLSDeviceID()
-                HStack(spacing: Space.xs) {
-                    Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
-                        .appFont(AppTextRole.subheadline.weight(.medium))
-                    CatbirdBadge("This Device", tone: .accent)
-                    if signOutPreflight.approvalState?.isPending == true {
-                        CatbirdBadge("Waiting for Approval", tone: .warning)
-                    }
-                    Spacer()
+            let localDeviceId = appState.resolvedMLSDeviceID()
+            HStack(spacing: Space.xs) {
+                Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
+                    .appFont(AppTextRole.subheadline.weight(.medium))
+                CatbirdBadge("This Device", tone: .accent)
+                if signOutPreflight.approvalState?.isPending == true {
+                    CatbirdBadge("Waiting for Approval", tone: .warning)
                 }
-                .contextMenu {
-                    Button("Copy Device ID", systemImage: "doc.on.doc") {
-                        PlatformApplication.copyToClipboard(localDeviceId)
-                    }
-                }
-                NavigationLink(destination: DeviceManagementView()) {
-                    Label("Devices", systemImage: "ipad.landscape.and.iphone")
-                }
-                .settingsControl(.init(rawValue: "account.mlsDevices"))
-
-                NavigationLink(
-                    destination: LabyrinthSettingsAndRestoreView(
-                        coordinator: appState.mlsCoordinator,
-                        currentDeviceId: localDeviceId
-                    )
-                    .id(appState.mlsCoordinator?.accountDidHash)
-                ) {
-                    Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
-                }
-                .accessibilityIdentifier("settings.encryptedChatBackups")
-                .settingsControl(.init(rawValue: "account.labyrinthBackup"))
+                Spacer()
             }
+            .contextMenu {
+                Button("Copy Device ID", systemImage: "doc.on.doc") {
+                    PlatformApplication.copyToClipboard(localDeviceId)
+                }
+            }
+            NavigationLink(destination: DeviceManagementView()) {
+                Label("Devices", systemImage: "ipad.landscape.and.iphone")
+            }
+            .settingsControl(.init(rawValue: "account.mlsDevices"))
+
+            NavigationLink(
+                destination: LabyrinthSettingsAndRestoreView(
+                    coordinator: appState.mlsCoordinator,
+                    currentDeviceId: localDeviceId
+                )
+                .id(appState.mlsCoordinator?.accountDidHash)
+            ) {
+                Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
+            }
+            .accessibilityIdentifier("settings.encryptedChatBackups")
+            .settingsControl(.init(rawValue: "account.labyrinthBackup"))
         } header: {
             Text("Security")
         } footer: {

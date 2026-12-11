@@ -223,32 +223,30 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     textView.returnKeyType = .default
     textView.textContentType = nil  // No specific content type for social posts
     
-    // iOS 18+: Enable Writing Tools for AI-powered text editing
-    if #available(iOS 18.0, *) {
-      textView.writingToolsBehavior = .complete
-      textView.allowedWritingToolsResultOptions = [
-        .plainText, // Plain text formatting
-        .richText,  // Rich text with links (important for Bluesky posts!)
-        .list       // Bullet/numbered lists
-      ]
-      
-      // Enable Genmoji support
-      textView.supportsAdaptiveImageGlyph = true
-      
-      // Configure paste behavior for social media posts
-      let pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
-        "public.plain-text",
-        "public.html",
-        "public.url",
-        UTType.image.identifier,
-        UTType.movie.identifier,
-        UTType.rtfd.identifier,
-        UTType.flatRTFD.identifier,
-        ComposerImageInput.adaptiveGlyphIdentifier
-      ])
-      textView.pasteConfiguration = pasteConfiguration
-      textView.pasteDelegate = context.coordinator
-    }
+    // Enable Writing Tools for AI-powered text editing
+    textView.writingToolsBehavior = .complete
+    textView.allowedWritingToolsResultOptions = [
+      .plainText, // Plain text formatting
+      .richText,  // Rich text with links (important for Bluesky posts!)
+      .list       // Bullet/numbered lists
+    ]
+    
+    // Enable Genmoji support
+    textView.supportsAdaptiveImageGlyph = true
+    
+    // Configure paste behavior for social media posts
+    let pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
+      "public.plain-text",
+      "public.html",
+      "public.url",
+      UTType.image.identifier,
+      UTType.movie.identifier,
+      UTType.rtfd.identifier,
+      UTType.flatRTFD.identifier,
+      ComposerImageInput.adaptiveGlyphIdentifier
+    ])
+    textView.pasteConfiguration = pasteConfiguration
+    textView.pasteDelegate = context.coordinator
     
     // The composer owns its accessory controls through a SwiftUI safe-area
     // inset so the same chips, counter, and menu stay visible with or without

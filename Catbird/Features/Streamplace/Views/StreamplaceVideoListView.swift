@@ -57,9 +57,7 @@ struct StreamplaceVideoListView: View {
     #if os(iOS)
     .fullScreenCover(item: $selectedVideo) { video in
       StreamplaceVideoPlayerView(video: video)
-        .if_iOS18 { view in
-          view.navigationTransition(.zoom(sourceID: video.id, in: videoTransition))
-        }
+        .navigationTransition(.zoom(sourceID: video.id, in: videoTransition))
     }
     #else
     .sheet(item: $selectedVideo) { video in
@@ -77,9 +75,7 @@ struct StreamplaceVideoListView: View {
           .onTapGesture {
             selectedVideo = video
           }
-          .if_iOS18 { view in
-            view.matchedTransitionSource(id: video.id, in: videoTransition)
-          }
+          .matchedTransitionSource(id: video.id, in: videoTransition)
           .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
           .listRowBackground(Color.clear)
           .onAppear {
@@ -117,18 +113,5 @@ struct StreamplaceVideoListView: View {
       Spacer()
     }
     .frame(maxWidth: .infinity, minHeight: 300)
-  }
-}
-
-// MARK: - iOS 18 conditional modifier
-
-private extension View {
-  @ViewBuilder
-  func if_iOS18<Content: View>(@ViewBuilder transform: (Self) -> Content) -> some View {
-    if #available(iOS 18.0, *) {
-      transform(self)
-    } else {
-      self
-    }
   }
 }
