@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '**/*.entitlements'
+      - 'Catbird.xcodeproj/project.pbxproj'
+      - '**/*.xcconfig'
       - 'scripts/audit_entitlements.sh'
       - '.github/workflows/entitlement-audit.yml'
   push:
@@ -12,6 +14,8 @@ on:
       - staging
     paths:
       - '**/*.entitlements'
+      - 'Catbird.xcodeproj/project.pbxproj'
+      - '**/*.xcconfig'
       - 'scripts/audit_entitlements.sh'
       - '.github/workflows/entitlement-audit.yml'
   workflow_dispatch:
