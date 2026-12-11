@@ -4,7 +4,7 @@ import Petrel
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct CARFileDocument: FileDocument {
+struct CARFileDocument: FileDocument {
     static var readableContentTypes: [UTType] {
         if let carType = UTType(filenameExtension: "car") {
             return [carType, .data]
@@ -68,6 +68,8 @@ struct AccountSecuritySettingsView: View {
     @State private var changingAppLock = false
     @State private var signOutPreflight = SignOutPreflightCoordinator()
     @State private var accountDeletionTarget: AccountDeletionTarget?
+    @State private var confirmingDeactivation = false
+    @State private var isDeactivatingAccount = false
 
     // Alerts
     @State private var alert: AccountAlert?
@@ -129,6 +131,14 @@ struct AccountSecuritySettingsView: View {
         .signOutPreflight(coordinator: signOutPreflight) {
             dismiss()
         }
+        .confirmationDialog("Deactivate Account?", isPresented: $confirmingDeactivation, titleVisibility: .visible) {
+            Button("Deactivate Account", role: .destructive) {
+                deactivateAccount()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your profile, posts, and feeds will be temporarily hidden. Your handle, social graph, and encrypted chat backups stay intact, and you can reactivate anytime by signing back in.")
+        }
         .alert(
             alert?.title ?? "",
             isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } }),
@@ -138,7 +148,7 @@ struct AccountSecuritySettingsView: View {
         } message: { item in
             Text(item.message)
         }
-        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData)
+        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData || isDeactivatingAccount)
         .onChange(of: appStateManager.lifecycle.userDID) { _, _ in
             cancelCircleSetup()
         }
@@ -326,17 +336,27 @@ struct AccountSecuritySettingsView: View {
             Button("Erase Catbird Data", role: .destructive) {
                 showAccountSheet(purpose: .eraseCatbirdData)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
             .settingsControl(.init(rawValue: "account.erase"))
+
+            Button("Deactivate Account") {
+                confirmingDeactivation = true
+            }
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
+            .accessibilityIdentifier("AccountSettings.Deactivate")
+            .settingsControl(.init(rawValue: "account.deactivate"))
+            if isDeactivatingAccount {
+                ProgressView("Deactivating account…")
+            }
 
             Button("Delete Account", role: .destructive) {
                 showAccountSheet(purpose: .deletionOptions)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
             .accessibilityIdentifier("AccountDeletion.Delete")
             .settingsControl(.init(rawValue: "account.delete"))
         } footer: {
-            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Your Bluesky account and posts stay. Delete Account permanently deletes your Bluesky account.")
+            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Deactivate Account temporarily hides your profile and posts until you sign back in. Delete Account permanently deletes your Bluesky account.")
         }
     }
 
@@ -407,6 +427,48 @@ struct AccountSecuritySettingsView: View {
             accountRevision: revision,
             purpose: purpose
         )
+    }
+
+    @MainActor
+    private func deactivateAccount() {
+        guard !isDeactivatingAccount,
+              mountedAccountDID == appState.userDID,
+              mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true,
+              !appState.userDID.isEmpty else { return }
+
+        let targetDID = appState.userDID
+        let targetRevision = AppStateManager.shared.settingsAccountContextRevision
+        let originatingAppState = appState
+        isDeactivatingAccount = true
+
+        Task { @MainActor in
+            defer { isDeactivatingAccount = false }
+            do {
+                try await ensurePermission(.accountStatusManage)
+                guard !Task.isCancelled,
+                      originatingAppState.userDID == targetDID,
+                      SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision),
+                      let client = originatingAppState.atProtoClient else {
+                    return
+                }
+                try await AccountDeletionCoordinator.deactivateHostedAccount(
+                    forDID: targetDID,
+                    accountRevision: targetRevision,
+                    client: client,
+                    appState: originatingAppState
+                )
+                guard SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision) else { return }
+                await appStateManager.logout(isManual: true)
+                dismiss()
+            } catch is CancellationError {
+                return
+            } catch GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
+                return
+            } catch {
+                guard SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision) else { return }
+                handleAPIError(error, operation: "deactivate your account")
+            }
+        }
     }
 
     // MARK: - Progressive permission and errors
