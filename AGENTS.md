@@ -47,17 +47,27 @@ swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk iphonesimulator) \
 swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk macosx) \
   -target arm64-apple-macos13.0 <file.swift>
 
+# Install local git hooks once (runs swift format lint, design_lint.sh --file, and swiftlint in parallel)
+lefthook install
+
+# Manual pre-review hook check (required for jj users since jj does not trigger git hooks automatically)
+lefthook run pre-commit
+
+# Format check & auto-format using Apple's built-in swift format (.swift-format, 2-space indentation)
+xcrun swift format lint --strict --configuration .swift-format <file.swift>
+xcrun swift format --in-place --configuration .swift-format <file.swift>
+
 # Lint (strict design-system gate: SwiftLint design rules + SwiftSyntax AST + monotonic budget ratchet)
 ./scripts/design_lint.sh
 
-# Fast lint on changed files only (vs main)
+# Fast design lint on changed files only (vs main; also run on pre-push via lefthook)
 ./scripts/design_lint.sh --diff
 
-# Single-file lint (used by editor/agent hooks)
+# Single-file design lint (used by editor/agent/pre-commit hooks)
 ./scripts/design_lint.sh --file Catbird/Features/<Path>/<File>.swift
 
-# Legacy full style lint (informational)
-swiftlint lint --baseline .swiftlint-baseline.json
+# Enforced general SwiftLint (all 7 Swift targets against grandfathered baseline; gated in CI)
+swiftlint lint --strict --baseline .swiftlint-baseline.json
 ```
 
 ## Design System Contract (Mandatory for All UI Work)

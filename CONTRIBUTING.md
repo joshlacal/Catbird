@@ -14,16 +14,35 @@ Thank you for your interest in contributing to Catbird! We welcome contributions
 
 ## Development Setup
 
-1. Ensure you have Xcode 16+ installed
-2. Clone the repository
-3. Open `Catbird.xcodeproj` in Xcode
-4. Build and run the project
+1. Ensure you have Xcode 26+ installed
+2. Install local lint/hook tooling:
+   ```bash
+   brew install lefthook swiftlint
+   ```
+3. Clone the repository and install git hooks:
+   ```bash
+   lefthook install
+   ```
+   > **Jujutsu (`jj`) users:** `jj` does not invoke git hooks automatically. Run `lefthook run pre-commit` manually before pushing or opening a pull request.
+4. Open `Catbird.xcodeproj` in Xcode
+5. Build and run the project
 
 ## Code Style
 
 - Follow Swift API Design Guidelines
-- Use SwiftLint (configuration included in the project)
-- Use 2 spaces for indentation
+- Use 2 spaces for indentation, enforced via Apple's built-in `swift format` (`.swift-format`):
+  ```bash
+  # Check formatting on specific files
+  xcrun swift format lint --strict --configuration .swift-format <file.swift>
+
+  # Auto-format files in place
+  xcrun swift format --in-place --configuration .swift-format <file.swift>
+  ```
+- Pass general SwiftLint against the baseline (`.swiftlint.yml` + `.swiftlint-baseline.json`):
+  ```bash
+  swiftlint lint --strict --baseline .swiftlint-baseline.json
+  ```
+- Pass design-system lint checks (`./scripts/design_lint.sh` or `./scripts/design_lint.sh --diff`)
 - Add MARK comments to organize code sections
 - Write clear, self-documenting code with minimal comments
 
