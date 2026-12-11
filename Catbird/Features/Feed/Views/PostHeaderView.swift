@@ -183,6 +183,7 @@ struct PostPronounsText: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     PostHeaderView(
@@ -193,6 +194,7 @@ struct PostPronounsText: View {
         .environment(AppStateManager.shared)
   }
 }
+#endif
 
 /// Sizes the handle beside a display name in one measurement: its full width when
 /// that fits, the offered width when at least `minimumWidth` fits (the text

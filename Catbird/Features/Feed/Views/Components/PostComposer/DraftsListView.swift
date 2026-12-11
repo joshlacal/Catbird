@@ -883,7 +883,9 @@ private struct DraftThumbnail: View {
   }
 }
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
   @Previewable @Environment(AppState.self) var appState
   DraftsListView(appState: appState)
 }
+#endif

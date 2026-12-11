@@ -100,6 +100,7 @@ struct LoadMoreTrigger: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     // Preview with a simple loading action
@@ -111,4 +112,5 @@ struct LoadMoreTrigger: View {
         .border(.gray)
   }
 }
+#endif
 

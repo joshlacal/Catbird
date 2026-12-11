@@ -381,9 +381,11 @@ private struct InlineTitleModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("Chat Checkup") {
   NavigationStack {
     ChatCheckupView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

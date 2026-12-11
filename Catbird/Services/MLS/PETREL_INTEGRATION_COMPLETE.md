@@ -1,5 +1,7 @@
 # Petrel MLS Integration Complete ✅
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Summary
 
 Successfully integrated Petrel-MLS models and ATProtoClient into the Catbird MLS API implementation. The MLSAPIClient now uses:

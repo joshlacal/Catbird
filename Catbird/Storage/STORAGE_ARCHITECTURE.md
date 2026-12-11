@@ -1,5 +1,7 @@
 # MLS Storage Architecture
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../Features/MLSChat/MLS_README.md).
+
 ## Overview
 
 The MLS (Messaging Layer Security) storage layer provides a comprehensive, secure, and efficient data persistence solution for end-to-end encrypted group messaging in Catbird. This architecture leverages Core Data for structured data storage and iOS Keychain for cryptographic material protection.

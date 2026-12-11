@@ -358,9 +358,11 @@ actor ImageProcessor {
   }
 }
 
+#if DEBUG
 #Preview("EditListView") {
   NavigationStack {
     EditListView(listURI: "at://did:plc:example/app.bsky.graph.list/example")
   }
   .previewWithAuthenticatedState()
 }
+#endif

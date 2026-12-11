@@ -1343,9 +1343,11 @@ struct DeviceVerificationError: LocalizedError {
     }
 }
 
+#if DEBUG
 #Preview("DeviceManagementView") {
   NavigationStack {
     DeviceManagementView()
   }
   .previewWithAuthenticatedState()
 }
+#endif
