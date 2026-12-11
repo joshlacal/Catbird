@@ -12,6 +12,7 @@ import Foundation
 import Petrel
 import PetrelCatbird
 import Testing
+
 @testable import Catbird
 
 private func likeCount(_ item: CircleOpenedItem) -> Int? {
@@ -35,24 +36,25 @@ extension CirclePostOpenerTests {
   func liveResolverPassesRawRecordBytes() throws {
     let head = Data(repeating: 0x5A, count: 32).base64EncodedString()
     let raw = """
-    {"$type":"blue.catbird.labyrinth.mailboxKeys", "current":{"epochNumber":3,\
-    "epochHead":{"$bytes":"\(head)"},"futureField":1},"attestation":{"sig":{"$bytes":"AAEC"}},\
-    "futureTop":"x"}
-    """
-    let body = Data("""
-    {"uri":"at://did:plc:bob/blue.catbird.labyrinth.mailboxKeys/self",\
-    "cid":"\(CID.fromDAGCBOR(Data("mk".utf8)).string)","value":\(raw)}
-    """.utf8)
+      {"$type":"blue.catbird.labyrinth.mailboxKeys", "current":{"epochNumber":3,\
+      "epochHead":{"$bytes":"\(head)"},"futureField":1},"attestation":{"sig":{"$bytes":"AAEC"}},\
+      "futureTop":"x"}
+      """
+    let body = Data(
+      """
+      {"uri":"at://did:plc:bob/blue.catbird.labyrinth.mailboxKeys/self",\
+      "cid":"\(CID.fromDAGCBOR(Data("mk".utf8)).string)","value":\(raw)}
+      """.utf8)
 
     let value = try RepoAuthorEpochResolver.recordValueJSON(statusCode: 200, body: body)
 
     #expect(value == raw)
-    #expect(value?.components(separatedBy: "\"$type\"").count == 2) // the top-level one only
+    #expect(value?.components(separatedBy: "\"$type\"").count == 2)  // the top-level one only
     #expect(value?.contains("futureTop") == true)
     #expect(value?.contains("futureField") == true)
     // Positive control: the typed Petrel round trip this replaces did not preserve the bytes.
-    if let typed = try? JSONDecoder().decode(ComAtprotoRepoGetRecord.Output.self, from: body),
-       let reencoded = try? JSONEncoder().encode(typed.value) {
+    let typed = try? JSONDecoder().decode(ComAtprotoRepoGetRecord.Output.self, from: body)
+    if let reencoded = typed.flatMap({ try? JSONEncoder().encode($0.value) }) {
       #expect(String(decoding: reencoded, as: UTF8.self) != raw)
     }
     // A missing record is nil; a server error is transient (thrown, not "missing").
@@ -90,10 +92,11 @@ extension CirclePostOpenerTests {
   func negativeCacheTTLAndTransientErrors() async throws {
     let clock = TestClock()
     let fetched = FetchLog()
-    let resolver = RepoAuthorEpochResolver(fetch: { _, rkey in
-      await fetched.append(rkey)
-      return nil
-    }, now: { clock.now })
+    let resolver = RepoAuthorEpochResolver(
+      fetch: { _, rkey in
+        await fetched.append(rkey)
+        return nil
+      }, now: { clock.now })
     let head = Data(repeating: 0x77, count: 32)
     for _ in 0..<2 {
       await #expect(throws: AuthorEpochResolverError.recordUnavailable) {
@@ -108,10 +111,11 @@ extension CirclePostOpenerTests {
     // A network failure is replayed for transientTTL (one dead author PDS
     // costs one wait per page, not one per post), then asked again.
     let transientFetches = FetchLog()
-    let flaky = RepoAuthorEpochResolver(fetch: { _, rkey in
-      await transientFetches.append(rkey)
-      throw URLError(.cannotConnectToHost)
-    }, now: { clock.now })
+    let flaky = RepoAuthorEpochResolver(
+      fetch: { _, rkey in
+        await transientFetches.append(rkey)
+        throw URLError(.cannotConnectToHost)
+      }, now: { clock.now })
     for _ in 0..<3 { _ = try? await flaky.epochJSON(did: CircleOpenFixtures.author, epochHead: head) }
     #expect(await transientFetches.rkeys.count == 1)
     clock.advance(RepoAuthorEpochResolver.transientTTL + 1)
@@ -133,12 +137,34 @@ extension CirclePostOpenerTests {
     #expect(await harness.keyTransport.getKeysCalls == afterFirst)
   }
 
+  @Test("Epoch reads for many authors stay under the resolver-wide concurrency bound")
+  func epochFetchConcurrencyIsBounded() async throws {
+    let gauge = ConcurrencyGauge()
+    let resolver = RepoAuthorEpochResolver(fetch: { _, _ in
+      await gauge.enter()
+      try await Task.sleep(for: .milliseconds(20))
+      await gauge.leave()
+      return nil
+    })
+    await withTaskGroup(of: Void.self) { group in
+      for index in 0..<40 {
+        group.addTask {
+          guard let did = try? DID(didString: "did:web:author\(index).example.com") else { return }
+          _ = try? await resolver.epochJSON(did: did, epochHead: Data(repeating: 0x42, count: 32))
+        }
+      }
+    }
+    #expect(await gauge.peak <= RepoAuthorEpochResolver.maxConcurrentFetches)
+    #expect(await gauge.peak > 1)
+  }
+
   @Test("A hung author PDS is abandoned after the fetch timeout")
   func hungFetchTimesOut() async throws {
-    let resolver = RepoAuthorEpochResolver(fetch: { _, _ in
-      try await Task.sleep(for: .seconds(600))
-      return nil
-    }, fetchTimeout: .milliseconds(50))
+    let resolver = RepoAuthorEpochResolver(
+      fetch: { _, _ in
+        try await Task.sleep(for: .seconds(600))
+        return nil
+      }, fetchTimeout: .milliseconds(50))
     let started = ContinuousClock.now
     await #expect(throws: URLError.self) {
       _ = try await resolver.epochJSON(did: CircleOpenFixtures.author, epochHead: Data(repeating: 0x42, count: 32))
@@ -209,7 +235,8 @@ extension CirclePostOpenerTests {
     try await harness.holdKeys([1])
     let item = CircleOpenFixtures.encryptedItem(0)
     guard case .post(_, let media) = await harness.opener.open(item, circle: CircleOpenFixtures.circle),
-          let cid = media.first?.cid else {
+      let cid = media.first?.cid
+    else {
       Issue.record("expected the post to open in Circle A")
       return
     }
@@ -233,9 +260,10 @@ extension CirclePostOpenerTests {
     let underImpostor = await harness.opener.open(item, circle: impostor)
     #expect(underImpostor.feedViewPost == nil)
 
-    #expect(await harness.mediaLoader.registeredKey(
-      accountDID: CircleOpenFixtures.accountDID, space: otherSpace, authorDID: CircleOpenFixtures.author, cid: cid
-    ) == nil)
+    #expect(
+      await harness.mediaLoader.registeredKey(
+        accountDID: CircleOpenFixtures.accountDID, space: otherSpace, authorDID: CircleOpenFixtures.author, cid: cid
+      ) == nil)
     #expect(await harness.crypto.openCalls.count == 1)
   }
 }
@@ -280,4 +308,14 @@ extension CircleFeedModelTests {
     #expect(model.opened[CircleOpenFixtures.postURI(0)].flatMap(likeCount) == 11)
     #expect(await harness.crypto.openCalls.count == 1)
   }
+}
+
+private actor ConcurrencyGauge {
+  private var current = 0
+  private(set) var peak = 0
+  func enter() {
+    current += 1
+    peak = max(peak, current)
+  }
+  func leave() { current -= 1 }
 }

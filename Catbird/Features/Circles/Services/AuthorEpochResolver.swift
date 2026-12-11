@@ -48,6 +48,9 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   static let transientTTL: TimeInterval = 30
   static let defaultFetchTimeout: Duration = .seconds(8)
   static let walkWidth = 8
+  /// Epoch reads in flight at once across every walk this resolver runs, so a
+  /// page naming many authors cannot open batch × `walkWidth` requests.
+  static let maxConcurrentFetches = 8
 
   private struct CacheKey: Hashable {
     let did: String
@@ -58,6 +61,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   private let now: @Sendable () -> Date
   private var cache: [CacheKey: String] = [:]
   private let fetchTimeout: Duration
+  private let fetchLimiter = CircleOpenLimiter(limit: RepoAuthorEpochResolver.maxConcurrentFetches)
   private var failures: [CacheKey: (error: AuthorEpochResolverError, at: Date)] = [:]
   private var transientFailures: [CacheKey: (error: any Error, at: Date)] = [:]
   private var inFlight: [CacheKey: Task<String, Error>] = [:]
@@ -91,7 +95,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
         queryItems: [
           URLQueryItem(name: "repo", value: did),
           URLQueryItem(name: "collection", value: collection),
-          URLQueryItem(name: "rkey", value: rkey),
+          URLQueryItem(name: "rkey", value: rkey)
         ]
       )
       let (data, response) = try await network.performRequestReturningHTTPErrorResponses(
@@ -150,19 +154,29 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
     }
   }
 
-  /// `fetch`, abandoned after `fetchTimeout` with `URLError(.timedOut)`.
+  /// `fetch` under the resolver-wide concurrency bound, abandoned after
+  /// `fetchTimeout` with `URLError(.timedOut)`.
   private func boundedFetch(did: String, rkey: String) async throws -> String? {
     let fetch = self.fetch
     let timeout = fetchTimeout
-    return try await withThrowingTaskGroup(of: String?.self) { group in
-      group.addTask { try await fetch(did, rkey) }
-      group.addTask {
-        try await Task.sleep(for: timeout)
-        throw URLError(.timedOut)
+    let limiter = fetchLimiter
+    await limiter.acquire()
+    do {
+      let result = try await withThrowingTaskGroup(of: String?.self) { group in
+        group.addTask { try await fetch(did, rkey) }
+        group.addTask {
+          try await Task.sleep(for: timeout)
+          throw URLError(.timedOut)
+        }
+        defer { group.cancelAll() }
+        guard let first = try await group.next() else { throw URLError(.timedOut) }
+        return first
       }
-      defer { group.cancelAll() }
-      guard let first = try await group.next() else { throw URLError(.timedOut) }
-      return first
+      await limiter.release()
+      return result
+    } catch {
+      await limiter.release()
+      throw error
     }
   }
 
@@ -255,7 +269,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
       fields = try? decoder.decode(EpochFields.self, from: data)
     }
     guard let fields, (0...maxEpochNumber).contains(fields.epochNumber),
-          let head = decodeBase64(fields.epochHead.bytes)
+      let head = decodeBase64(fields.epochHead.bytes)
     else { return nil }
     return (fields.epochNumber, head)
   }
