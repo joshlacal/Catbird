@@ -73,12 +73,7 @@ struct ChatTabView: View {
   @State private var showingNewMessageSheet = false
   @State private var dismissedSpacesNoticeKey: String?
   @State private var coordinator = UnifiedChatCoordinator()
-  @State private var mlsSummaryCache = MLSConversationSummaryCache()
-  @State private var inFlightMLSListTask: Task<Void, Never>?
-  @State private var needsTrailingMLSListLoad = false
-  @State private var mlsPollingTask: Task<Void, Never>?
-  @State private var mlsPollCycleCount: Int = 0
-  @State private var coordinatorAccountDID: String?
+  @State private var mlsController = MLSUnifiedListController()
   @State private var isTabVisible = false
   @State private var hasAppearedInSession = false
   fileprivate let logger = Logger(subsystem: "blue.catbird", category: "ChatUI")
@@ -147,7 +142,7 @@ struct ChatTabView: View {
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
       guard isTabVisible else { return }
       resetUnifiedListForCurrentAccountIfNeeded()
-      guard coordinatorAccountDID == appState.userDID else { return }
+      guard mlsController.accountDID == appState.userDID else { return }
       coordinator.blueskyConversations = newValue
     }
     .onChange(of: appState.userDID) { _, _ in
@@ -180,14 +175,7 @@ struct ChatTabView: View {
       if let noteDID = note.userInfo?["userDID"] as? String {
         guard noteDID == appState.userDID else { return }
       }
-      mlsSummaryCache.invalidate(conversationID: convoID)
-      var updatedState = coordinator.mlsState
-      updatedState.conversations.removeAll { $0.conversationID == convoID }
-      updatedState.participants.removeValue(forKey: convoID)
-      updatedState.unreadCounts.removeValue(forKey: convoID)
-      updatedState.lastMessages.removeValue(forKey: convoID)
-      updatedState.memberChanges.removeValue(forKey: convoID)
-      coordinator.mlsState = updatedState
+      mlsController.removeConversationLocally(convoID, from: coordinator)
       if convoID == selectedConvoId {
         selectedConvoId = nil
       }
@@ -338,6 +326,28 @@ struct ChatTabView: View {
         }
       }
 
+      if case .partialFailure(let message) = coordinator.inboxLoadStatus {
+        Section {
+          CatbirdNotice(
+            tone: .warning,
+            title: Text(
+              "Encrypted Chats Unavailable",
+              comment: "Inline banner title when encrypted chats failed to load while Bluesky DMs remain visible"
+            ),
+            message: Text(verbatim: message),
+            actionTitle: Text(
+              "Retry",
+              comment: "Retry button on inline encrypted chat load failure banner"
+            )
+          ) {
+            Task { await retryAllConversations() }
+          }
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+          .listRowSeparator(.hidden)
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
+
       Section {
         MessageRequestsInboxRow()
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -378,13 +388,12 @@ struct ChatTabView: View {
     .onChange(of: searchText) { _, newValue in
       appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
     }
+    .onChange(of: blueskyLoadSnapshot) { _, newValue in
+      guard isTabVisible else { return }
+      coordinator.syncBlueskyLoadState(newValue)
+    }
     .refreshable {
-      async let bsky: Void = appState.chatManager.loadConversations(refresh: true, userInitiated: true)
-      async let mls: Void = {
-        await appState.reloadMLSConversations()
-        await loadMLSConversations()
-      }()
-      _ = await (bsky, mls)
+      await retryAllConversations()
     }
     .overlay {
       listOverlay
@@ -422,6 +431,26 @@ struct ChatTabView: View {
 
   // MARK: - Empty, Loading and Error States
 
+  private var blueskyLoadSnapshot: UnifiedChatCoordinator.BlueskyLoadSnapshot {
+    UnifiedChatCoordinator.BlueskyLoadSnapshot(
+      isLoading: appState.chatManager.loadingConversations,
+      hasAttemptedLoad: appState.chatManager.hasAttemptedConversationsLoad,
+      lastLoadFailed: appState.chatManager.lastConversationsLoadFailed
+    )
+  }
+
+  @MainActor
+  private func retryAllConversations() async {
+    async let bsky: Void = appState.chatManager.loadConversations(refresh: true, userInitiated: true)
+    async let mls: Void = {
+      if mlsChatEnabledForCurrentAccount {
+        await appState.reloadMLSConversations()
+        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
+      }
+    }()
+    _ = await (bsky, mls)
+  }
+
   @ViewBuilder
   private var listOverlay: some View {
     let chatManager = appState.chatManager
@@ -429,21 +458,23 @@ struct ChatTabView: View {
       if chatManager.filteredProfiles.isEmpty && filteredUnifiedConversations.isEmpty {
         ContentUnavailableView.search(text: searchText)
       }
-    } else if coordinator.conversations.isEmpty {
-      if chatManager.loadingConversations || !chatManager.hasAttemptedConversationsLoad {
+    } else {
+      switch coordinator.inboxLoadStatus {
+      case .loading:
         ProgressView()
-      } else if chatManager.lastConversationsLoadFailed {
+      case .fullFailure(let message):
         ContentUnavailableView {
           Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
         } description: {
-          Text("Check your connection and try again.")
+          Text(verbatim: message)
             .enhancedAppBody()
         } actions: {
           Button("Try Again") {
-            Task { await chatManager.loadConversations(refresh: true, userInitiated: true) }
+            Task { await retryAllConversations() }
           }
+          .buttonStyle(.catbird(.primary, size: .md))
         }
-      } else {
+      case .empty:
         CatbirdEmptyState(
           "It’s Quiet in Here",
           message: "Start a chat and it will show up here."
@@ -453,6 +484,8 @@ struct ChatTabView: View {
           }
           .buttonStyle(.catbird(.primary, size: .md))
         }
+      case .partialFailure, .ready:
+        EmptyView()
       }
     }
   }
@@ -735,27 +768,25 @@ struct ChatTabView: View {
     }
     appState.chatManager.startConversationsPolling()
     coordinator.blueskyConversations = appState.chatManager.acceptedConversations
+    coordinator.syncBlueskyLoadState(blueskyLoadSnapshot)
 
     // MLS
     coordinator.mlsEnabled = mlsChatEnabledForCurrentAccount
     if mlsChatEnabledForCurrentAccount {
-      let needsMLSInit = appState.spacesEligibility == nil
-        || appState.mlsCoordinator == nil
-        || (appState.spacesEligibility?.eligible == true
-          && !ExperimentalSettings.shared.hasRecordedMLSEnrollment(for: appState.userDID))
+      Task {
+        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
+      }
+      mlsController.startPolling(appState: appState, coordinator: coordinator)
 
       Task {
-        await loadMLSConversations()
-      }
-      startMLSPolling()
-
-      if needsMLSInit {
-        Task {
-          do {
-            try await appState.initializeMLS()
-          } catch {
-            logger.error("MLS init failed from ChatTabView.onAppear: \(error.localizedDescription)")
-          }
+        if let errorMessage = await mlsController.initializeMLSIfNeeded(
+          appState: appState,
+          coordinator: coordinator
+        ) {
+          mlsConversationPrompt = .status(
+            title: String(localized: "Encrypted Chat", comment: "Alert title when encrypted chat setup fails"),
+            message: errorMessage
+          )
         }
       }
     }
@@ -766,7 +797,7 @@ struct ChatTabView: View {
     isTabVisible = false
     appState.chatManager.setChatTabVisible(false)
     publishOpenConversation()
-    stopMLSPolling()
+    mlsController.stopPolling()
   }
 
   /// Tells ChatManager which Bluesky conversation this tab shows. Its polling follows this
@@ -795,19 +826,14 @@ struct ChatTabView: View {
 
   @MainActor
   private func resetUnifiedListForCurrentAccountIfNeeded() {
-    let currentUserDID = appState.userDID
-    guard coordinatorAccountDID != currentUserDID else { return }
-
-    coordinatorAccountDID = currentUserDID
-    selectedConvoId = nil
-    searchText = ""
-    coordinator.reset()
-    coordinator.mlsEnabled = mlsChatEnabledForCurrentAccount
-    coordinator.blueskyConversations = appState.chatManager.acceptedConversations
+    if mlsController.resetForAccountIfNeeded(appState: appState, coordinator: coordinator) {
+      selectedConvoId = nil
+      searchText = ""
+    }
   }
 
   private func handleAccountContextChanged() {
-    stopMLSPolling()
+    mlsController.stopPolling()
     Task { @MainActor in
       resetUnifiedListForCurrentAccountIfNeeded()
       if let convoId = selectedConvoId {
@@ -822,9 +848,9 @@ struct ChatTabView: View {
       await appState.chatManager.loadConversations(refresh: true)
       guard isTabVisible else { return }
       if mlsChatEnabledForCurrentAccount {
-        await loadMLSConversations()
+        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
         guard isTabVisible else { return }
-        startMLSPolling()
+        mlsController.startPolling(appState: appState, coordinator: coordinator)
       }
     }
   }
@@ -837,7 +863,7 @@ struct ChatTabView: View {
     Task {
       // The notification extension can update the local projection while the app is backgrounded.
       // AppState owns foreground network reconciliation for the account.
-      await loadMLSConversations()
+      await mlsController.loadConversations(appState: appState, coordinator: coordinator)
     }
   }
 
@@ -989,355 +1015,65 @@ struct ChatTabView: View {
     )
   }
 
+  // MARK: - MLS Actions
+
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
-    let expectedUserDID = appState.userDID
     Task {
-      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
-      do {
-        var targetSeq: Int64 = 0
-        if let row = try await mlsCoordinator.listConversations(limit: 200)
-          .first(where: { $0.conversationId == convoID }) {
-          targetSeq = row.lastSeq
-        }
-        if targetSeq <= 0,
-           let latest = try? await mlsCoordinator.listMessages(
-             conversationId: convoID,
-             beforeSeq: nil,
-             limit: 1
-           ).first {
-          targetSeq = latest.seq
-        }
-        guard targetSeq > 0 else { return }
-        try await mlsCoordinator.markConversationRead(conversationId: convoID, readThroughSeq: targetSeq)
-        try await mlsCoordinator.acknowledgeEntriesUpTo(conversationId: convoID, upToSeq: targetSeq)
-        _ = try? await mlsCoordinator.advanceReadState(conversationId: convoID, candidateSeq: UInt64(targetSeq))
-        await MainActor.run {
-          guard appState.userDID == expectedUserDID else { return }
-          appState.updateMLSUnreadCount()
-        }
-        await loadMLSConversations()
-      } catch {
-        logger.error("Failed to mark MLS conversation read: \(error.localizedDescription)")
-      }
-    }
-  }
-
-  // MARK: - MLS Data Loading
-
-  @MainActor
-  private func loadMLSConversations() async {
-    if let existingTask = inFlightMLSListTask {
-      needsTrailingMLSListLoad = true
-      await existingTask.value
-      return
-    }
-    let task = Task { @MainActor in
-      repeat {
-        needsTrailingMLSListLoad = false
-        await performLoadMLSConversations()
-      } while needsTrailingMLSListLoad && !Task.isCancelled
-    }
-    inFlightMLSListTask = task
-    await task.value
-    inFlightMLSListTask = nil
-  }
-
-  @MainActor
-  private func performLoadMLSConversations() async {
-    resetUnifiedListForCurrentAccountIfNeeded()
-
-    guard mlsChatEnabledForCurrentAccount else {
-      coordinator.mlsEnabled = false
-      return
-    }
-    coordinator.mlsEnabled = true
-
-    let userDID = appState.userDID
-    guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else {
-      var idleState = coordinator.mlsState
-      idleState.isLoading = false
-      coordinator.mlsState = idleState
-      return
-    }
-
-    do {
-      let rows = try await mlsCoordinator.listConversations(limit: 100)
-      let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-      let deletedForMe = MLSDeletedForMe(accountDID: userDID, defaults: defaults)
-
-      var rawUpdatedAtMsByConvoID: [String: Int64] = [:]
-      rawUpdatedAtMsByConvoID.reserveCapacity(rows.count)
-      var rawLastSeqByConvoID: [String: Int64] = [:]
-      rawLastSeqByConvoID.reserveCapacity(rows.count)
-
-      let loadedConversations: [MLSConversationModel] = rows.compactMap { row in
-        rawUpdatedAtMsByConvoID[row.conversationId] = row.updatedAtMs
-        rawLastSeqByConvoID[row.conversationId] = row.lastSeq
-        let muteKey = "mls.mutedUntil.\(userDID.lowercased()).\(row.conversationId)"
-        let mutedSeconds = defaults.double(forKey: muteKey)
-        let mutedUntil = mutedSeconds > 0 ? Date(timeIntervalSince1970: mutedSeconds) : nil
-        let base = MLSConversationModel(row: row, currentUserDID: userDID)
-        return MLSConversationModel(
-          conversationID: base.conversationID,
-          currentUserDID: base.currentUserDID,
-          groupID: base.groupID,
-          epoch: base.epoch,
-          generation: base.generation,
-          sequencerDID: base.sequencerDID,
-          spaceURI: base.spaceURI,
-          joinMethod: base.joinMethod,
-          joinEpoch: base.joinEpoch,
-          title: base.title,
-          description: base.description,
-          createdAt: base.createdAt,
-          updatedAt: base.updatedAt,
-          lastMessageAt: base.lastMessageAt,
-          unreadCount: base.unreadCount,
-          mutedUntil: mutedUntil
-        )
-      }
-
-      let identityRecords = loadedConversations.map {
-        MLSConversationIdentityBoundary.Record(
-          conversationID: $0.conversationID,
-          groupID: $0.groupID.hexEncodedString()
-        )
-      }
-      guard let canonicalRecords = try? MLSConversationIdentityBoundary.canonicalize(identityRecords) else {
-        logger.warning("Refusing live MLS conversations with ambiguous identity rows")
-        return
-      }
-      let canonicalIDs = Set(canonicalRecords.map(\.conversationID))
-
-      for conversation in loadedConversations {
-        if !canonicalIDs.contains(conversation.conversationID) {
-          let reason = !MLSConversationIdentityBoundary.isCanonicalStableID(conversation.conversationID)
-            ? "non-canonical conversation ID"
-            : "unresolved or ambiguous identity mapping"
-          logger.warning("Excluding non-canonical MLS conversation row from live list: conversationID=\(conversation.conversationID, privacy: .public), groupID=\(conversation.groupID.hexEncodedString(), privacy: .public), reason=\(reason, privacy: .public)")
-        }
-      }
-
-      guard appState.userDID == userDID else { return }
-      let acceptedConversations = loadedConversations.filter {
-        canonicalIDs.contains($0.conversationID)
-      }
-
-      if let lastEvent = mlsCoordinator.lastChangeEvent {
-        switch lastEvent {
-        case .messagesUpdated(let changedID), .groupMetadataUpdated(let changedID):
-          mlsSummaryCache.invalidate(conversationID: changedID)
-        default:
-          break
-        }
-      }
-
-      let hydrated = await mlsSummaryCache.hydrate(
-        acceptedConversations: acceptedConversations,
-        rawUpdatedAtMsByConvoID: rawUpdatedAtMsByConvoID,
-        rawLastSeqByConvoID: rawLastSeqByConvoID,
-        userDID: userDID,
-        deletedForMe: deletedForMe,
-        listMessages: { convoID, beforeSeq, limit in
-          try await mlsCoordinator.listMessages(conversationId: convoID, beforeSeq: beforeSeq, limit: limit)
-        },
-        listMembers: { convoID in
-          try await mlsCoordinator.listMembers(conversationId: convoID)
-        }
-      )
-
-      guard coordinatorAccountDID == userDID else {
-        logger.debug("Discarding MLS list load for stale account \(userDID)")
-        return
-      }
-
-      var allDIDs = Set<String>()
-      for (_, members) in hydrated.membersByConvoID {
-        for member in members { allDIDs.insert(member.did) }
-      }
-      let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
-      // Cached names go stale when someone renames on Bluesky, so refetch old entries too.
-      let staleDIDs = await appState.mlsProfileEnricher.didsNeedingRefresh(Array(allDIDs))
-
-      var participants: [String: [MLSParticipantViewModel]] = [:]
-      participants.reserveCapacity(hydrated.membersByConvoID.count)
-      var needsNetworkEnrichment = !staleDIDs.isEmpty
-      for (convoID, members) in hydrated.membersByConvoID {
-        participants[convoID] = members.map { member in
-          let canonicalDID = MLSProfileEnricher.canonicalDID(member.did)
-          let cachedProfile = cachedProfiles[canonicalDID]
-          if cachedProfile == nil {
-            needsNetworkEnrichment = true
-          }
-          return MLSParticipantViewModel(
-            id: member.did,
-            handle: cachedProfile?.handle ?? member.handle ?? member.did.split(separator: ":").last.map(String.init) ?? member.did,
-            displayName: cachedProfile?.displayName ?? member.displayName,
-            avatarURL: cachedProfile?.avatarURL
-          )
-        }
-      }
-
-      // Single state assignment to avoid flicker
-      var newState = MLSConversationListState()
-      newState.conversations = hydrated.conversations
-      newState.participants = participants
-      newState.unreadCounts = hydrated.unreadCounts
-      newState.lastMessages = hydrated.lastMessages
-      newState.latestActivity = hydrated.latestActivity
-      newState.isLoading = false
-      coordinator.mlsState = newState
-
-      // Background: enrich any uncached/stale profiles from network
-      if needsNetworkEnrichment {
-        let membersSnapshot = hydrated.membersByConvoID
-        Task {
-          await enrichMLSParticipantsFromNetwork(membersByConvoID: membersSnapshot, userDID: userDID)
-        }
-      }
-    } catch {
-      logger.error("Failed to load MLS conversations: \(error)")
-    }
-  }
-
-  private func enrichMLSParticipantsFromNetwork(membersByConvoID: [String: [MLSMemberModel]], userDID: String) async {
-    guard coordinatorAccountDID == userDID else { return }
-
-    var allDIDs = Set<String>()
-    for (_, members) in membersByConvoID {
-      for member in members { allDIDs.insert(member.did) }
-    }
-
-    guard let client = appState.atProtoClient else { return }
-    let profilesByDID = await appState.mlsProfileEnricher.ensureProfiles(
-      for: Array(allDIDs), using: client, currentUserDID: userDID
-    )
-    guard !profilesByDID.isEmpty else { return }
-    guard coordinatorAccountDID == userDID else { return }
-
-    var enrichedParticipants: [String: [MLSParticipantViewModel]] = [:]
-    for (convoID, members) in membersByConvoID {
-      enrichedParticipants[convoID] = members.map { member in
-        let canonicalDID = MLSProfileEnricher.canonicalDID(member.did)
-        let profile = profilesByDID[canonicalDID] ?? profilesByDID[member.did]
-        return MLSParticipantViewModel(
-          id: member.did,
-          handle: profile?.handle ?? member.handle ?? member.did.split(separator: ":").last.map(String.init) ?? member.did,
-          displayName: profile?.displayName ?? member.displayName,
-          avatarURL: profile?.avatarURL
+      if let errorMessage = await mlsController.markAsRead(
+        conversation,
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        mlsConversationPrompt = .status(
+          title: String(
+            localized: "Couldn’t Mark as Read",
+            comment: "Alert title when marking an encrypted conversation as read fails"
+          ),
+          message: errorMessage
         )
       }
     }
-
-    let existingParticipants = coordinator.mlsState.participants
-    let changed = enrichedParticipants.contains { key, val in
-      guard let existing = existingParticipants[key] else { return true }
-      return existing != val
-    }
-    if changed {
-      var updatedState = coordinator.mlsState
-      updatedState.participants = enrichedParticipants
-      coordinator.mlsState = updatedState
-    }
-  }
-
-  // MARK: - MLS Polling & Actions
-
-  private func startMLSPolling() {
-    mlsPollingTask?.cancel()
-    mlsPollingTask = Task {
-      await appState.stateInvalidationBus.withMLSConversationListChanges { changes in
-        // Run event-driven refresh and slow fallback poll concurrently
-        await withTaskGroup(of: Void.self) { group in
-          group.addTask {
-            for await _ in changes {
-              guard !Task.isCancelled else { break }
-              await self.loadMLSConversations()
-            }
-          }
-          group.addTask {
-            while !Task.isCancelled {
-              try? await Task.sleep(for: .seconds(120))
-              guard !Task.isCancelled else { break }
-              await self.loadMLSConversations()
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private func stopMLSPolling() {
-    mlsPollingTask?.cancel()
-    mlsPollingTask = nil
   }
 
   private func deleteMLSConversationForMe(_ conversation: MLSConversationModel, targetDID: String) {
-    let convoID = conversation.conversationID
-    guard appState.userDID == targetDID else {
-      logger.warning("Account switched before deleteMLSConversationForMe confirmed; dropping mutation")
-      return
+    if mlsController.deleteForMe(
+      conversation,
+      targetDID: targetDID,
+      appState: appState,
+      coordinator: coordinator
+    ), selectedConvoId == conversation.conversationID {
+      selectedConvoId = nil
     }
-    MLSDeletedForMe(accountDID: targetDID).hide(convoID)
-    Task { await MLSImageCache.shared.purge(for: targetDID) }
-    mlsSummaryCache.invalidate(conversationID: convoID)
-
-    var updatedState = coordinator.mlsState
-    updatedState.conversations.removeAll { $0.conversationID == convoID }
-    updatedState.participants.removeValue(forKey: convoID)
-    updatedState.unreadCounts.removeValue(forKey: convoID)
-    updatedState.lastMessages.removeValue(forKey: convoID)
-    updatedState.memberChanges.removeValue(forKey: convoID)
-    coordinator.mlsState = updatedState
-    if selectedConvoId == convoID { selectedConvoId = nil }
-
-    NotificationCenter.default.post(
-      name: Notification.Name("MLSConversationDeleted"),
-      object: convoID,
-      userInfo: ["userDID": targetDID]
-    )
-    appState.updateMLSUnreadCount()
   }
 
   private func leaveMLSConversation(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
-    let expectedUserDID = appState.userDID
     Task {
-      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
-      do {
-        _ = try await mlsCoordinator.leaveConversation(conversationId: convoID)
-        await MLSImageCache.shared.purge(for: mlsCoordinator.accountDid)
-        await MainActor.run {
-          guard appState.userDID == expectedUserDID else { return }
-          var updatedState = coordinator.mlsState
-          updatedState.conversations.removeAll { $0.conversationID == convoID }
-          updatedState.participants.removeValue(forKey: convoID)
-          updatedState.unreadCounts.removeValue(forKey: convoID)
-          updatedState.lastMessages.removeValue(forKey: convoID)
-          updatedState.memberChanges.removeValue(forKey: convoID)
-          coordinator.mlsState = updatedState
-          if selectedConvoId == convoID { selectedConvoId = nil }
+      let outcome = await mlsController.leave(
+        conversation,
+        appState: appState,
+        coordinator: coordinator
+      )
+      switch outcome {
+      case .succeeded:
+        if selectedConvoId == conversation.conversationID {
+          selectedConvoId = nil
         }
-        if await MainActor.run(body: { appState.userDID == expectedUserDID }) {
-          appState.updateMLSUnreadCount()
-        }
-      } catch {
-        logger.error("Failed to leave MLS conversation: \(error.localizedDescription)")
+      case .ignoredAccountSwitch:
+        break
+      case .failed(let errorMessage):
+        mlsConversationPrompt = .status(
+          title: String(
+            localized: "Couldn’t Leave Conversation",
+            comment: "Alert title when leaving an encrypted conversation fails"
+          ),
+          message: errorMessage
+        )
       }
     }
   }
 
   private func toggleMLSMute(_ conversation: MLSConversationModel) {
-    MLSConversationMuteStore.setMuted(
-      until: conversation.isMuted ? nil : .distantFuture,
-      accountDID: appState.userDID,
-      conversationID: conversation.conversationID
-    )
-    appState.updateMLSUnreadCount()
-    Task {
-      await loadMLSConversations()
-    }
+    mlsController.toggleMute(conversation, appState: appState, coordinator: coordinator)
   }
 }
 

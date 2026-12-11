@@ -14,6 +14,7 @@ struct MacOSChatDetailRouter: View {
   let coordinator: UnifiedChatCoordinator
   let selectedConvoId: String?
   @Binding var selectedTab: Int
+  @Binding var pendingInspectorConvoId: String?
 
   private var chatNavigationPath: Binding<NavigationPath> {
     sceneContext.navigationManager.pathBinding(for: 4)
@@ -43,8 +44,11 @@ struct MacOSChatDetailRouter: View {
           .id(convoId)
       case .mls:
         if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-          MacOSMLSConversationView(conversationId: convoId)
-            .id(convoId)
+          MacOSMLSConversationView(
+            conversationId: convoId,
+            pendingInspectorConvoId: $pendingInspectorConvoId
+          )
+          .id(convoId)
         } else {
           ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
         }
@@ -52,8 +56,11 @@ struct MacOSChatDetailRouter: View {
     } else if let convoId = selectedConvoId {
       if UnifiedConversation.idLooksLikeMLSConversation(convoId) {
         if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-          MacOSMLSConversationView(conversationId: convoId)
-            .id(convoId)
+          MacOSMLSConversationView(
+            conversationId: convoId,
+            pendingInspectorConvoId: $pendingInspectorConvoId
+          )
+          .id(convoId)
         } else {
           ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
         }
