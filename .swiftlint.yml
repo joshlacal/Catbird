@@ -28,4 +28,12 @@ disabled_rules:
   - trailing_whitespace
   - line_length
 
+# `.swift-format` (enforced on changed files by swift-lint-format.yml) puts the
+# opening brace of a multi-line condition, signature or type header on its own
+# line. Let SwiftLint accept that placement so the two gates never disagree.
+opening_brace:
+  ignore_multiline_statement_conditions: true
+  ignore_multiline_function_signatures: true
+  ignore_multiline_type_headers: true
+
 reporter: "xcode"

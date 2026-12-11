@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import Testing
+
 @testable import Catbird
 
 /// Private Ask Catbird transcripts and cached chat contacts must leave the
@@ -29,8 +30,9 @@ struct AccountLocalDataPurgerTests {
     let avatars: ChatAvatarStore
     let siriSpy = SiriDeletionSpy()
 
-    private static let samplePNG = Data(base64Encoded:
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+    private static let samplePNG = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
 
     init() throws {
       directory = FileManager.default.temporaryDirectory
@@ -83,8 +85,10 @@ struct AccountLocalDataPurgerTests {
   @Test("Two accounts caching the same contact stay isolated, and clearing one keeps the other")
   func profileCacheIsAccountScoped() async throws {
     let fixture = try Fixture()
-    await fixture.profiles.write(accountDID: accountA, did: contact, handle: "a-view.test", displayName: "From A", avatarURL: nil)
-    await fixture.profiles.write(accountDID: accountB, did: contact, handle: "b-view.test", displayName: "From B", avatarURL: nil)
+    await fixture.profiles.write(
+      accountDID: accountA, did: contact, handle: "a-view.test", displayName: "From A", avatarURL: nil)
+    await fixture.profiles.write(
+      accountDID: accountB, did: contact, handle: "b-view.test", displayName: "From B", avatarURL: nil)
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact)?.displayName == "From A")
     #expect(await fixture.profiles.read(accountDID: accountB, did: contact)?.displayName == "From B")
@@ -100,23 +104,28 @@ struct AccountLocalDataPurgerTests {
     let fixture = try Fixture()
     let legacy = try DatabaseQueue(path: fixture.profileURL.path)
     try await legacy.write { db in
-      try db.execute(sql: """
-        CREATE TABLE cached_profiles (did TEXT PRIMARY KEY, handle TEXT NOT NULL, displayName TEXT,
-          avatarURL TEXT, updatedAt DATETIME NOT NULL);
-        INSERT INTO cached_profiles VALUES ('did:plc:orphan', 'orphan.test', NULL, NULL, '2024-01-01 00:00:00');
-        """)
+      try db.execute(
+        sql: """
+          CREATE TABLE cached_profiles (did TEXT PRIMARY KEY, handle TEXT NOT NULL, displayName TEXT,
+            avatarURL TEXT, updatedAt DATETIME NOT NULL);
+          INSERT INTO cached_profiles VALUES ('did:plc:orphan', 'orphan.test', NULL, NULL, '2024-01-01 00:00:00');
+          """)
     }
     try legacy.close()
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: "did:plc:orphan") == nil)
     let pool = try await fixture.profiles.getPool()
     let (columns, rowCount) = try await pool.read { db in
-      (try db.columns(in: "cached_profiles").map(\.name), try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM cached_profiles") ?? -1)
+      (
+        try db.columns(in: "cached_profiles").map(\.name),
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM cached_profiles") ?? -1
+      )
     }
     #expect(columns.contains("accountDID"))
     #expect(rowCount == 0)
 
-    await fixture.profiles.write(accountDID: accountA, did: contact, handle: "after.test", displayName: nil, avatarURL: nil)
+    await fixture.profiles.write(
+      accountDID: accountA, did: contact, handle: "after.test", displayName: nil, avatarURL: nil)
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact)?.handle == "after.test")
   }
 
@@ -168,8 +177,10 @@ struct AccountLocalDataPurgerTests {
     let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
     await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
     await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountB)
-    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
-    let avatarFileB = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountB, container: fixture.directory))
+    let avatarFileA = try #require(
+      ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let avatarFileB = try #require(
+      ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountB, container: fixture.directory))
     #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
     #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
 
@@ -192,7 +203,8 @@ struct AccountLocalDataPurgerTests {
     await fixture.profiles.write(accountDID: accountA, did: contact, handle: "a.test", displayName: nil, avatarURL: nil)
     let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
     await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
-    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let avatarFileA = try #require(
+      ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
     let imageRevision = await fixture.images.revision(for: accountA)
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
     #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
@@ -216,7 +228,8 @@ struct AccountLocalDataPurgerTests {
 
     let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
     await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
-    let scopedFile = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let scopedFile = try #require(
+      ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
 
     let deleteAllSpy = SiriDeletionSpy()
     await ChatAvatarPrivacyMigration.runIfNeeded(
@@ -272,7 +285,8 @@ struct AccountLocalDataPurgerTests {
       #expect(body.contains("scope: \(scope))"), "\(signature) must purge with \(scope)")
     }
     let deletion = try sourceFile("Catbird/Features/Settings/Models/AccountDeletionFlow.swift")
-    let purge = try #require(functionBody("private static func purgeFilesystemData(forDID did: String) async", in: deletion))
+    let purge = try #require(
+      functionBody("private static func purgeFilesystemData(forDID did: String) async", in: deletion))
     #expect(purge.contains("AccountLocalDataPurger.purge(accountDID: did, scope: .allLocalData)"))
   }
 
@@ -283,7 +297,7 @@ struct AccountLocalDataPurgerTests {
 
   private func functionBody(_ signature: String, in source: String) -> String? {
     guard let signatureRange = source.range(of: signature),
-          let bodyStart = source[signatureRange.upperBound...].firstIndex(of: "{")
+      let bodyStart = source[signatureRange.upperBound...].firstIndex(of: "{")
     else { return nil }
     var depth = 0
     var index = bodyStart

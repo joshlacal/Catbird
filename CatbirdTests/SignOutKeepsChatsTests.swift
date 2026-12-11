@@ -2,6 +2,7 @@ import CatbirdMLSCore
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 // MARK: - Sign-out keeps this device's encrypted chats

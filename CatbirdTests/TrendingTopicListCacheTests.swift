@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Trending topic list cache", .serialized)
@@ -166,10 +167,12 @@ struct TrendingTopicListCacheTests {
     let env = try Environment()
     defer { env.tearDown() }
     let now = env.clock.now
-    env.disk.store([makeTrend("almost-a-day")], accountDID: accountA, savedAt: now.addingTimeInterval(-(24 * 60 * 60 - 60)))
+    env.disk.store(
+      [makeTrend("almost-a-day")], accountDID: accountA, savedAt: now.addingTimeInterval(-(24 * 60 * 60 - 60)))
     #expect(env.disk.load(accountDID: accountA)?.trends == [makeTrend("almost-a-day")])
 
-    env.disk.store([makeTrend("over-a-day")], accountDID: accountA, savedAt: now.addingTimeInterval(-(24 * 60 * 60 + 1)))
+    env.disk.store(
+      [makeTrend("over-a-day")], accountDID: accountA, savedAt: now.addingTimeInterval(-(24 * 60 * 60 + 1)))
     #expect(env.disk.load(accountDID: accountA) == nil)
     #expect(env.storedData(for: accountA) == nil)
     #expect(env.makeStore().cachedTrends(for: accountA) == nil)
@@ -192,7 +195,9 @@ struct TrendingTopicListCacheTests {
     #expect(env.disk.load(accountDID: accountA)?.trends == trends)
 
     let store = env.makeStore()
-    let oversized = [makeTrend("huge", description: String(repeating: "x", count: TrendingTopicsDiskCache.maxStoredBytes))]
+    let oversized = [
+      makeTrend("huge", description: String(repeating: "x", count: TrendingTopicsDiskCache.maxStoredBytes))
+    ]
     _ = try await store.fetchOrCoalesceTrends(for: accountA, force: true) { oversized }
     #expect(env.storedData(for: accountA) == nil, "An oversized list replaces, never keeps, the older stored one")
     #expect(store.cachedTrends(for: accountA)?.trends == oversized)
@@ -373,10 +378,12 @@ struct TrendingTopicListCacheTests {
     let post = AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:trendvideoauthor/app.bsky.feed.post/\(id)"),
       cid: CIDString(cid), author: author,
-      record: .record(AppBskyFeedPost(text: id, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000)))),
-      embed: .appBskyEmbedVideoView(.init(
-        cid: CIDString(cid), playlist: URI(uriString: "https://video.example.invalid/\(id).m3u8"),
-        thumbnail: nil, alt: id, aspectRatio: .init(width: 9, height: 16))),
+      record: .record(
+        AppBskyFeedPost(text: id, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000)))),
+      embed: .appBskyEmbedVideoView(
+        .init(
+          cid: CIDString(cid), playlist: URI(uriString: "https://video.example.invalid/\(id).m3u8"),
+          thumbnail: nil, alt: id, aspectRatio: .init(width: 9, height: 16))),
       bookmarkCount: nil, replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: nil,
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_100)), viewer: nil,
       labels: nil, threadgate: nil, debug: nil)
@@ -391,7 +398,9 @@ struct TrendingTopicListCacheTests {
         did: try! DID(didString: "did:plc:trendactor\(index)"),
         handle: try! Handle(handleString: "actor\(index).example.invalid"),
         displayName: "Trend Actor \(index)", pronouns: nil,
-        avatar: URI(uriString: "https://cdn.example.invalid/img/avatar/plain/did:plc:trendactor\(index)/bafkreiavatar\(index)@jpeg"),
+        avatar: URI(
+          uriString:
+            "https://cdn.example.invalid/img/avatar/plain/did:plc:trendactor\(index)/bafkreiavatar\(index)@jpeg"),
         associated: nil, viewer: nil, labels: nil, createdAt: nil, verification: nil, status: nil, debug: nil)
     }
     return .init(
@@ -479,10 +488,12 @@ struct TrendingTopicCacheCleanupWiringTests {
     let removal = try #require(functionBody("func removeAccount(_ userDID: String) async throws", in: manager))
     let deleted = try #require(removal.range(of: "TrendingTopicsDiskCache.remove(accountDID:"))
     let throwingReset = try #require(removal.range(of: "MLSClient.shared.clearStorage"))
-    #expect(deleted.lowerBound < throwingReset.lowerBound, "A removal that fails in the MLS reset must still drop trends")
+    #expect(
+      deleted.lowerBound < throwingReset.lowerBound, "A removal that fails in the MLS reset must still drop trends")
 
     let deletion = try sourceFile("Catbird/Features/Settings/Models/AccountDeletionFlow.swift")
-    let purge = try #require(functionBody("private static func purgeFilesystemData(forDID did: String) async", in: deletion))
+    let purge = try #require(
+      functionBody("private static func purgeFilesystemData(forDID did: String) async", in: deletion))
     #expect(purge.contains("TrendingTopicsDiskCache.remove(accountDID: did)"))
   }
 
@@ -504,7 +515,7 @@ struct TrendingTopicCacheCleanupWiringTests {
 
   private func functionBody(_ signature: String, in source: String) -> String? {
     guard let signatureRange = source.range(of: signature),
-          let bodyStart = source[signatureRange.upperBound...].firstIndex(of: "{")
+      let bodyStart = source[signatureRange.upperBound...].firstIndex(of: "{")
     else { return nil }
     var depth = 0
     var index = bodyStart

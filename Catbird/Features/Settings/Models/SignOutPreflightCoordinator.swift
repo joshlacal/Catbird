@@ -98,13 +98,17 @@ final class SignOutPreflightCoordinator {
     case .approved(let waiting, let otherApprovedCount) where otherApprovedCount == 0 && !waiting.isEmpty:
       let names = ListFormatter.localizedString(byJoining: waiting.map(\.displayName))
       let verb = waiting.count == 1 ? "is" : "are"
-      return "\(keeps) \(names) \(verb) waiting for approval, and this is your only approved device. If you erase its chats first, you’ll need your backup passkey or recovery code to get back into encrypted chat."
+      return
+        "\(keeps) \(names) \(verb) waiting for approval, and this is your only approved device. If you erase its chats first, you’ll need your backup passkey or recovery code to get back into encrypted chat."
     case .approved(_, let otherApprovedCount) where otherApprovedCount == 0:
-      return "\(keeps) This is your only approved device, so if you erase its chats you’ll restore your backup with your passkey or recovery code to use encrypted chat again."
+      return
+        "\(keeps) This is your only approved device, so if you erase its chats you’ll restore your backup with your passkey or recovery code to use encrypted chat again."
     case .askApprover, .approversQuiet, .noApprover:
-      return "This device isn’t approved for encrypted chat yet. Signing out keeps its request waiting. Erasing its chats cancels the request, and signing back in starts it over."
+      return
+        "This device isn’t approved for encrypted chat yet. Signing out keeps its request waiting. Erasing its chats cancels the request, and signing back in starts it over."
     case .revoked:
-      return "This device was removed from encrypted chat. If you’re selling or handing off \(device), erase what’s left of its chats."
+      return
+        "This device was removed from encrypted chat. If you’re selling or handing off \(device), erase what’s left of its chats."
     case .approved:
       return "\(keeps) If you’re selling or handing off \(device), erase its chats instead."
     }
@@ -143,7 +147,8 @@ final class SignOutPreflightCoordinator {
         alert = AlertMessage(
           title: String(localized: "Couldn’t Sign Out", comment: "Error title when sign-out fails."),
           message: String(
-            localized: "Encrypted chat isn’t ready on this device, so \(device.displayName) wasn’t approved. You’re still signed in.",
+            localized:
+              "Encrypted chat isn’t ready on this device, so \(device.displayName) wasn’t approved. You’re still signed in.",
             comment: "Error when approving a waiting device before sign-out fails because MLS isn't ready."
           )
         )
@@ -156,13 +161,16 @@ final class SignOutPreflightCoordinator {
           .error("Failed to approve waiting device before sign-out: \(error.localizedDescription, privacy: .public)")
         if let reason = UserFacingError.message(
           for: error,
-          action: String(localized: "approve \(device.displayName)", comment: "Action phrase when approving a waiting device before sign-out fails")
+          action: String(
+            localized: "approve \(device.displayName)",
+            comment: "Action phrase when approving a waiting device before sign-out fails")
         ) {
           alert = AlertMessage(
             title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
             message: String(
               localized: "\(reason) You’re still signed in.",
-              comment: "Error when approving a waiting device before sign-out fails — variable is the plain-language failure sentence."
+              comment:
+                "Error when approving a waiting device before sign-out fails — variable is the plain-language failure sentence."
             )
           )
         }
@@ -215,8 +223,9 @@ final class SignOutPreflightCoordinator {
     fallbackCompletion: (@MainActor () -> Void)?
   ) {
     guard appState.userDID == expectedDID,
-          SettingsAccountBoundary.isCurrent(expectedDID, revision: signOutRevision),
-          !isSigningOut else { return }
+      SettingsAccountBoundary.isCurrent(expectedDID, revision: signOutRevision),
+      !isSigningOut
+    else { return }
     isSigningOut = true
     let completion = pendingCompletion ?? fallbackCompletion
     pendingCompletion = nil
@@ -249,8 +258,9 @@ struct SignOutPreflightModifier: ViewModifier {
         titleVisibility: .visible
       ) {
         if let approval = coordinator.approvalState,
-           approval.erasingChatsStrandsWaitingDevices,
-           case .approved(let waiting, _) = approval {
+          approval.erasingChatsStrandsWaitingDevices,
+          case .approved(let waiting, _) = approval
+        {
           if waiting.count == 1, let device = waiting.first {
             Button("Approve \(device.displayName), Then Sign Out") {
               guard let appState = resolvedAppState else { return }
@@ -278,17 +288,21 @@ struct SignOutPreflightModifier: ViewModifier {
         }
         Button("Stay", role: .cancel) {}
       } message: {
-        Text(SignOutPreflightCoordinator.signOutMessage(
-          for: coordinator.approvalState,
-          device: SignOutPreflightCoordinator.thisDeviceName
-        ))
+        Text(
+          SignOutPreflightCoordinator.signOutMessage(
+            for: coordinator.approvalState,
+            device: SignOutPreflightCoordinator.thisDeviceName
+          ))
       }
-      .sheet(isPresented: $coordinator.isShowingDevices, onDismiss: {
-        guard let appState = resolvedAppState else { return }
-        Task { @MainActor in
-          await coordinator.refreshApprovalState(using: appState)
+      .sheet(
+        isPresented: $coordinator.isShowingDevices,
+        onDismiss: {
+          guard let appState = resolvedAppState else { return }
+          Task { @MainActor in
+            await coordinator.refreshApprovalState(using: appState)
+          }
         }
-      }) {
+      ) {
         if let appState = resolvedAppState {
           NavigationStack {
             DeviceManagementView(showsModalDoneButton: true)
