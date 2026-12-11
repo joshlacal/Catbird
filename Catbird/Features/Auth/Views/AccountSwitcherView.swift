@@ -757,6 +757,7 @@ struct ProfileAvatarView: View {
   }
 }
 
+#if DEBUG
 #Preview("AccountSwitcherView") {
   NavigationStack {
     AccountSwitcherView()
@@ -764,3 +765,4 @@ struct ProfileAvatarView: View {
   .environment(AppStateManager.shared)
   .previewWithAuthenticatedState()
 }
+#endif

@@ -244,6 +244,7 @@ struct ProfileRowView: View {
     }
 }
 
+#if DEBUG
 #Preview("Profile Row") {
   AsyncPreviewDataContent { appState in
     await PreviewData.myProfile(from: appState)
@@ -255,3 +256,4 @@ struct ProfileRowView: View {
     }
   }
 }
+#endif

@@ -1552,6 +1552,7 @@ extension PostView {
     )
   }
 }
+#if DEBUG
 #Preview("PostView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -1568,6 +1569,7 @@ extension PostView {
     }
   }
 }
+#endif
 
 /// Placeholder authors for blocked and deleted posts, built without `try!` so a
 /// stricter identifier validator can never crash feed rendering.

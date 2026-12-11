@@ -1775,8 +1775,10 @@ private struct InlineTitleDisplayModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("NotificationsView") {
   AsyncPreviewContent { appState in
     NotificationsView(appState: appState)
   }
 }
+#endif

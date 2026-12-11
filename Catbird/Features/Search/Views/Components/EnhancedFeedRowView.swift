@@ -105,6 +105,7 @@ struct EnhancedFeedRowView: View {
     }
 }
 
+#if DEBUG
 #Preview("Enhanced Feed Row") {
   AsyncPreviewDataContent { appState in
     await PreviewData.popularFeeds(from: appState).first
@@ -114,3 +115,4 @@ struct EnhancedFeedRowView: View {
     }
   }
 }
+#endif

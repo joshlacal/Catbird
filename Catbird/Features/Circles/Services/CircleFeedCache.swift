@@ -4,7 +4,7 @@ import PetrelCatbird
 
 /// Memory-only cache for Circle feed pages, keyed by active account DID and
 /// Space URI. This namespace is intentionally separate from public feed
-/// persistence (`CachedFeedViewPost`, `DatabaseModelActor`); Circle content
+/// persistence (`CachedFeedViewPost`, `PersistentFeedStateManager`); Circle content
 /// never enters the public cache.
 ///
 /// Encrypted Circles: stored pages hold envelopes only. Decrypted posts live in

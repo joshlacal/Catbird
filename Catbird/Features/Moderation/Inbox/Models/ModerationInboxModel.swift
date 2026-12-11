@@ -133,6 +133,7 @@ final class ModerationInboxModel {
       availability = .available
       availabilityMessage = nil
     } catch {
+      guard !Task.isCancelled else { return }
       applyAvailabilityFailure(error)
     }
   }
@@ -214,6 +215,7 @@ final class ModerationInboxModel {
       self[keyPath: keyPath].hasLoaded = true
       self[keyPath: keyPath].errorMessage = nil
     } catch {
+      guard !Task.isCancelled else { return }
       let failure = ModerationInboxError.classify(error)
       if failure == .notAvailable {
         availability = .notAvailable
