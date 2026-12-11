@@ -64,7 +64,8 @@ struct BlueskyConversationTranscript: View {
           onDraftEmptied()
         }
       },
-      draftKey: ChatComposerDraftKey(accountDID: accountDID, conversationID: convoId)
+      draftKey: ChatComposerDraftKey(accountDID: accountDID, conversationID: convoId),
+      smartReply: ChatSmartReplyConversation(threadID: convoId, selfIDs: [accountDID])
     )
   }
 

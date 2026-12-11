@@ -565,6 +565,7 @@ struct ProfileSectionHostView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -580,4 +581,5 @@ struct ProfileSectionHostView: View {
       }
   }
 }
+#endif
 
