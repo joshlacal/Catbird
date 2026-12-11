@@ -8,6 +8,10 @@ on:
     paths:
       - "Catbird/**"
       - "CatbirdTests/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
       - "Catbird.xcodeproj/**"
       - "Packages/**"
       - "Package.resolved"
@@ -19,6 +23,10 @@ on:
     paths:
       - "Catbird/**"
       - "CatbirdTests/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
       - "Catbird.xcodeproj/**"
       - "Packages/**"
       - "Package.resolved"
