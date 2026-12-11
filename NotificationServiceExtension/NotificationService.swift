@@ -239,7 +239,7 @@ class NotificationService: UNNotificationServiceExtension {
     )
 
     Task {
-      let cachedSenderName = await Self.cachedSenderName(for: preview)
+      let cachedSenderName = await Self.cachedSenderName(for: preview, recipientAccountDID: wakeRecipient)
       let senderAvatar = Self.savedSenderAvatar(for: preview, container: appGroupRoot)
       if Self.presentsAsIncomingMessage(preview: preview, wake: wake, recipientAccountDID: wakeRecipient) {
         let interaction = INInteraction(
@@ -286,7 +286,8 @@ class NotificationService: UNNotificationServiceExtension {
     let messageText = userInfo["messageText"] as? String
 
     var knownSenderName: String?
-    if let senderDid, let cached = await ProfileCacheDatabase.shared.read(did: senderDid) {
+    if let senderDid,
+       let cached = await ProfileCacheDatabase.shared.read(accountDID: resolvedRecipientDID, did: senderDid) {
       content.title = cached.displayName ?? cached.handle
       knownSenderName = content.title
     } else if content.title.isEmpty {
@@ -515,11 +516,11 @@ class NotificationService: UNNotificationServiceExtension {
   /// decrypted preview that carries none. A push names no sender, so the engine learns who
   /// wrote the message only by decrypting it and cannot have looked the name up beforehand.
   /// Local read only: the extension never asks the network who sent an encrypted message.
-  static func cachedSenderName(for preview: NotificationPreview) async -> String? {
+  static func cachedSenderName(for preview: NotificationPreview, recipientAccountDID: String?) async -> String? {
     guard !preview.fallbackGeneric, Self.nonEmpty(preview.senderDisplayName) == nil else { return nil }
     let senderDID = canonicalRootDID(preview.senderDid)
     guard !senderDID.isEmpty,
-          let profile = await ProfileCacheDatabase.shared.read(did: senderDID)
+          let profile = await ProfileCacheDatabase.shared.read(accountDID: recipientAccountDID, did: senderDID)
     else { return nil }
     return Self.nonEmpty(profile.displayName) ?? Self.nonEmpty(profile.handle).map { "@\($0)" }
   }

@@ -694,6 +694,7 @@ struct AccountDeletionCoordinator {
   }
 
   private static func purgeFilesystemData(forDID did: String) async {
+    await AccountLocalDataPurger.purge(accountDID: did, scope: .allLocalData)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)

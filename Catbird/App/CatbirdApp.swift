@@ -938,12 +938,9 @@ struct CatbirdApp: App {
   // Using @State in App structs is unreliable - iOS can recreate the struct on background/foreground
   // transitions and reset all @State to initial values.
   
-  // These biometric-related states stay as @State since they intentionally reset on app relaunch
-  // (security feature: require re-authentication after 5 minutes in background)
-  @State private var isAuthenticatedWithBiometric = false
-  @State private var showBiometricPrompt = false
-  @State private var hasBiometricCheck = false
-  
+  // App Lock state lives in `appStateManager.appLock` (AppLockCoordinator) and is enforced
+  // by CatbirdWindowRoot for every window.
+
   // MARK: - State Restoration
   @State private var restorationIdentifier = "CatbirdMainApp"
 
@@ -1211,7 +1208,6 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             }
             .environment(appStateManager)
             .modelContainer(container)
-            .modifier(BiometricAuthModifier(performCheck: performInitialBiometricCheck))
             .task(priority: .high) {
               await initializeApplicationIfNeeded()
             }
@@ -1227,7 +1223,6 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           }
           .environment(appStateManager)
           .modelContainer(container)
-          .modifier(BiometricAuthModifier(performCheck: performInitialBiometricCheck))
           .task(priority: .high) {
             await initializeApplicationIfNeeded()
           }
@@ -1585,8 +1580,7 @@ private extension CatbirdApp {
             .environment(appStateManager)
           }
       case .authenticated(let appState):
-        if shouldShowContentForAuthenticatedState,
-           let context = scene.context, !context.isInvalidated,
+        if let context = scene.context, !context.isInvalidated,
            context.accountDID == appState.userDID {
           SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
             ContentView()
@@ -1594,7 +1588,7 @@ private extension CatbirdApp {
           }
           .id(context.activityRegistrationID)
         } else {
-          LoadingView()  // For biometric check
+          LoadingView()
         }
 
       case .deactivated(let appState):
@@ -1634,20 +1628,6 @@ private extension CatbirdApp {
         })
       )
     }
-    .overlay {
-      biometricOverlay()
-    }
-  }
-
-  @ViewBuilder
-  func biometricOverlay() -> some View {
-    if showBiometricPrompt,
-       !isAuthenticatedWithBiometric {
-      BiometricAuthenticationOverlay(
-        isAuthenticated: $isAuthenticatedWithBiometric,
-        authManager: appStateManager.authentication
-      )
-    }
   }
 
   func handleSceneAppear(container: ModelContainer) {
@@ -1662,10 +1642,6 @@ private extension CatbirdApp {
     Task {
       await restoreApplicationState()
     }
-
-#if os(iOS)
-    setupBackgroundNotification()
-#endif
 
     PersistentFeedStateManager.initialize(with: container)
 
@@ -1896,8 +1872,6 @@ private extension CatbirdApp {
       }
     }
 
-    await performInitialBiometricCheck()
-
     Task { @MainActor in
       let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
       if let appLanguage = defaults?.string(forKey: "appLanguage") {
@@ -1906,7 +1880,7 @@ private extension CatbirdApp {
       }
     }
 
-    logger.info("🎉 initializeApplicationIfNeeded completed - hasBiometricCheck: \(hasBiometricCheck)")
+    logger.info("🎉 initializeApplicationIfNeeded completed")
   }
 
   private func routePendingLaunchURLIfNeeded(in scene: SceneWindowState) {
@@ -1931,32 +1905,6 @@ private extension CatbirdApp {
         )
       }
     }
-  }
-
-  var shouldShowContent: Bool {
-    let hasAppState = appState != nil
-    let biometricEnabled = appStateManager.authentication.biometricAuthEnabled
-    let authenticated = isAuthenticatedWithBiometric
-    let result = hasAppState && hasBiometricCheck && (!biometricEnabled || authenticated)
-
-    logger.info("🔍 shouldShowContent check: hasAppState=\(hasAppState), hasBiometricCheck=\(hasBiometricCheck), biometricEnabled=\(biometricEnabled), authenticated=\(authenticated) → result=\(result)")
-
-    guard hasAppState else {
-      logger.warning("⚠️ Not showing content: appState is nil")
-      return false
-    }
-    return hasBiometricCheck && (!biometricEnabled || authenticated)
-  }
-
-  var shouldShowContentForAuthenticatedState: Bool {
-    let biometricEnabled = appStateManager.authentication.biometricAuthEnabled
-    let authenticated = isAuthenticatedWithBiometric
-
-    guard biometricEnabled else {
-      return true  // No biometric check needed
-    }
-
-    return authenticated  // Show content only if biometric passed
   }
 
   /// Picks up where the static launch screen leaves off: the same 250pt
@@ -2201,90 +2149,6 @@ private extension CatbirdApp {
       }
     }
   }
-
-  func performInitialBiometricCheck() async {
-    logger.info("🔐 Starting initial biometric check")
-    await checkBiometricAuthentication()
-    await MainActor.run {
-      logger.info("✅ Setting hasBiometricCheck = true")
-      hasBiometricCheck = true
-      logger.info("✅ hasBiometricCheck is now: \(hasBiometricCheck)")
-    }
-    logger.info("🔐 Completed initial biometric check")
-  }
-
-  func checkBiometricAuthentication() async {
-    logger.info("🔍 Checking biometric authentication - appState: \(appState != nil)")
-    guard appState != nil else {
-      logger.warning("⚠️ Skipping biometric check - appState is nil")
-      return
-    }
-    logger.info("🔍 Biometric enabled: \(appStateManager.authentication.biometricAuthEnabled), Already authenticated: \(isAuthenticatedWithBiometric)")
-    guard appStateManager.authentication.biometricAuthEnabled,
-          !isAuthenticatedWithBiometric else {
-      logger.info("ℹ️ Skipping biometric prompt - not needed")
-      return
-    }
-
-    await MainActor.run {
-      logger.info("🔓 Showing biometric prompt")
-      showBiometricPrompt = true
-    }
-  }
-
-#if os(iOS)
-  func setupBackgroundNotification() {
-    NotificationCenter.default.addObserver(
-      forName: UIApplication.didEnterBackgroundNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "backgroundTime")
-    }
-
-    NotificationCenter.default.addObserver(
-      forName: UIApplication.willEnterForegroundNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      let backgroundTime = UserDefaults.standard.double(forKey: "backgroundTime")
-      let timeInBackground = Date().timeIntervalSince1970 - backgroundTime
-
-      if timeInBackground > 300 {
-        Task { @MainActor in
-          isAuthenticatedWithBiometric = false
-          hasBiometricCheck = false
-        }
-      }
-    }
-  }
-#elseif os(macOS)
-  func setupBackgroundNotification() {
-    NotificationCenter.default.addObserver(
-      forName: NSApplication.didResignActiveNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "inactiveTime")
-    }
-
-    NotificationCenter.default.addObserver(
-      forName: NSApplication.willBecomeActiveNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      let inactiveTime = UserDefaults.standard.double(forKey: "inactiveTime")
-      let timeInactive = Date().timeIntervalSince1970 - inactiveTime
-
-      if timeInactive > 300 {
-        Task { @MainActor in
-          isAuthenticatedWithBiometric = false
-          hasBiometricCheck = false
-        }
-      }
-    }
-  }
-#endif
 
 #if DEBUG
   // MARK: - E2E Testing URL Handlers
@@ -3347,115 +3211,6 @@ private extension CatbirdApp {
     }
   }
 #endif
-}
-
-// MARK: - Biometric Authentication Overlay
-struct BiometricAuthenticationOverlay: View {
-  @Binding var isAuthenticated: Bool
-  let authManager: AuthenticationManager
-  @State private var isAuthenticating = false
-  
-  var body: some View {
-    ZStack {
-      // Full screen background
-      Color.black
-        .platformIgnoresSafeArea()
-      
-      VStack(spacing: 30) {
-        BirdSpinner(size: AvatarSize.xxl, role: .companion)
-          .accessibilityHidden(true)
-        
-        Text("Catbird Locked")
-          .font(.largeTitle)
-          .fontWeight(.bold)
-          .foregroundColor(.white)
-        
-        Text("Unlock to continue")
-          .font(.subheadline)
-          .foregroundColor(.gray)
-        
-        if isAuthenticating {
-          ProgressView()
-            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-        } else {
-          Button {
-            Task {
-              await authenticateWithBiometrics()
-            }
-          } label: {
-            Label {
-              Text("Unlock with \(authManager.biometricType.displayName)", comment: "Button on lock screen to unlock app — variable is biometric method name such as Face ID or Touch ID.")
-            } icon: {
-              Image(systemName: biometricIcon)
-            }
-              .font(.headline)
-              .foregroundColor(.white)
-              .padding()
-              .background(Color.blue)
-              .cornerRadius(10)
-          }
-        }
-      }
-    }
-    .task {
-      // Automatically prompt for biometric authentication when view appears
-      await authenticateWithBiometrics()
-    }
-  }
-  
-  private var biometricIcon: String {
-    switch authManager.biometricType {
-    case .faceID:
-      return "faceid"
-    case .touchID:
-      return "touchid"
-    case .opticID:
-      return "opticid"
-    default:
-      return "lock.shield"
-    }
-  }
-  
-  private func authenticateWithBiometrics() async {
-    await MainActor.run {
-      isAuthenticating = true
-    }
-    
-    let success = await authManager.quickAuthenticationCheck()
-    
-    await MainActor.run {
-      isAuthenticating = false
-      if success {
-        isAuthenticated = true
-      }
-    }
-  }
-}
-
-// MARK: - BiometricAuthModifier
-
-private struct BiometricAuthModifier: ViewModifier {
-  let performCheck: () async -> Void
-  
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content
-      .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-        Task {
-          await performCheck()
-        }
-      }
-    #elseif os(macOS)
-    content
-      .onReceive(NotificationCenter.default.publisher(for: NSApplication.willBecomeActiveNotification)) { _ in
-        Task {
-          await performCheck()
-        }
-      }
-    #else
-    content
-    #endif
-  }
 }
 
 #if os(iOS)

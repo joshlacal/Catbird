@@ -2973,9 +2973,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   private func getMLSMemberInfo(
     senderDid: String,
     convoId _: String,
-    recipientDid _: String
+    recipientDid: String
   ) async -> (displayName: String?, handle: String?, avatarURL: String?)? {
-    guard let cached = await ProfileCacheDatabase.shared.read(did: senderDid) else {
+    guard let cached = await ProfileCacheDatabase.shared.read(accountDID: recipientDid, did: senderDid) else {
       return nil
     }
     return (displayName: cached.displayName, handle: cached.handle, avatarURL: cached.avatarURL)

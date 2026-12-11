@@ -2745,7 +2745,8 @@ final class ChatManager: StateInvalidationSubscriber {
     guard !profilesToWrite.isEmpty else { return }
     guard let client = self.client else { return }
     guard isCurrentPollingOperation(ticket, client: client) else { return }
-    await ProfileCacheDatabase.shared.write(profiles: profilesToWrite)
+    guard let accountDID = pollingAccountDID else { return }
+    await ProfileCacheDatabase.shared.write(accountDID: accountDID, profiles: profilesToWrite)
   }
 
   // MARK: - Message Conversion (Legacy ExyteChat methods removed)

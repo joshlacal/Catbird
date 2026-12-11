@@ -118,6 +118,10 @@ final class AppStateManager {
   /// The authentication manager (owned by AppStateManager)
   private let authManager = AuthenticationManager()
 
+  /// App Lock state for every window. Created with the manager, which is created before
+  /// the first scene, and reads the saved preference synchronously so launch fails closed.
+  let appLock = AppLockCoordinator.makeForApp()
+
   /// Whether the sign-in screen is replacing the loading screen, so its bird
   /// can start where the loading screen drew him instead of jumping.
   @ObservationIgnored private(set) var signInFollowsLoadingScreen = false
@@ -940,7 +944,7 @@ final class AppStateManager {
       }
       authenticatedStates.removeValue(forKey: currentUserDID)
       accessOrder.removeAll { $0 == currentUserDID }
-      await MLSImageCache.shared.purge(for: currentUserDID)
+      await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
@@ -972,6 +976,8 @@ final class AppStateManager {
   /// drop it from the cache, and clear its widget data, labeler definitions and the Spotlight
   /// index and App Intents stores, which would otherwise show it under the next account. Nest stops
   /// delivery when it rejects the session, and SignedOutPushSuppression hides its pushes until then.
+  /// The account stays listed and can sign back in, so only rebuildable caches are purged: its
+  /// Ask Catbird history stays on the device.
   private func retireSessionEndedAccount(_ did: String) async {
     logger.info("Retiring an account whose session ended, before another account signs in")
     SignedOutPushSuppression.recordSessionEndedAccount(did, in: pushPresenceDefaults)
@@ -980,7 +986,7 @@ final class AppStateManager {
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
-    await MLSImageCache.shared.purge(for: did)
+    await AccountLocalDataPurger.purge(accountDID: did, scope: .rebuildableCachesOnly)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
@@ -1575,7 +1581,7 @@ final class AppStateManager {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await MLSImageCache.shared.purge(for: userDID)
+    await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
