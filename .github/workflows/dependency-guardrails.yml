@@ -1,11 +1,14 @@
 name: Dependency Guardrails
 
-# Cheap Linux checks on Swift package changes (no Xcode, no macOS runner):
+# Cheap Linux checks on Swift package and workflow changes (no Xcode, no macOS runner):
 #   1. No dependency may track a mutable branch, except the explicit
 #      allowlist in scripts/check_branch_pins.py.
 #   2. The Open Source Licenses catalog must list every shipped package at
 #      the version and URL in Package.resolved. The full license-text check
 #      runs in iOS Keychain Tests, which already resolves the packages.
+#   3. Every GitHub Actions workflow pins external actions to 40-char SHAs,
+#      sets persist-credentials: false on checkout, declares permissions, and
+#      avoids unsafe github.ref_name interpolation inside run: blocks.
 
 on:
   pull_request:
@@ -15,8 +18,9 @@ on:
       - "Catbird.xcodeproj/project.pbxproj"
       - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
       - "scripts/check_branch_pins.py"
+      - "scripts/check_workflow_hygiene.py"
       - "scripts/generate_open_source_licenses.py"
-      - ".github/workflows/dependency-guardrails.yml"
+      - ".github/workflows/*.yml"
   push:
     branches: [main, staging]
     paths:
@@ -25,8 +29,9 @@ on:
       - "Catbird.xcodeproj/project.pbxproj"
       - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
       - "scripts/check_branch_pins.py"
+      - "scripts/check_workflow_hygiene.py"
       - "scripts/generate_open_source_licenses.py"
-      - ".github/workflows/dependency-guardrails.yml"
+      - ".github/workflows/*.yml"
   workflow_dispatch:
 
 concurrency:
@@ -51,3 +56,6 @@ jobs:
 
       - name: Check the license catalog against Package.resolved
         run: python3 scripts/generate_open_source_licenses.py --check-metadata
+
+      - name: Check GitHub Actions workflow hygiene
+        run: python3 scripts/check_workflow_hygiene.py

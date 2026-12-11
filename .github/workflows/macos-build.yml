@@ -13,6 +13,7 @@ on:
       - "Package.resolved"
       - ".github/workflows/macos-build.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
@@ -24,6 +25,7 @@ on:
       - "Package.resolved"
       - ".github/workflows/macos-build.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
@@ -93,6 +95,12 @@ jobs:
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
 
+      - name: Install trusted Swift macro fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/org.swift.swiftpm/security"
+          cp .github/ci/trusted-macros.json "$HOME/Library/org.swift.swiftpm/security/macros.json"
+
       - name: Resolve and verify Swift packages
         run: |
           set -euo pipefail
@@ -113,7 +121,7 @@ jobs:
             -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee "$VALIDATION_DIR/macos-build.log"

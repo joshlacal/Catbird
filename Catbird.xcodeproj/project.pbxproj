@@ -1821,8 +1821,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/joshlacal/BluemojiKit";
 			requirement = {
-				branch = "agy/petrel-unknown-redesign";
-				kind = branch;
+				kind = revision;
+				revision = b816b25fdcbed70359979f1ae57ef6e7843334e9;
 			};
 		};
 		218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */ = {

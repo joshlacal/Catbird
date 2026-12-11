@@ -11,6 +11,7 @@ on:
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
@@ -23,6 +24,7 @@ on:
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
@@ -98,6 +100,12 @@ jobs:
 
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Install trusted Swift macro fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/org.swift.swiftpm/security"
+          cp .github/ci/trusted-macros.json "$HOME/Library/org.swift.swiftpm/security/macros.json"
 
       - name: Resolve and verify Swift packages
         run: |
@@ -233,7 +241,7 @@ jobs:
             -resultBundlePath "$VALIDATION_DIR/keychain-tests.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -jobs 3 \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \

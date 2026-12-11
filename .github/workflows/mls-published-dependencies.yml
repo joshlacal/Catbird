@@ -19,7 +19,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Verify published package references
         run: |
           mkdir -p validation
@@ -29,6 +31,11 @@ jobs:
           python3 scripts/verify_mls_published_dependencies.py before
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
+      - name: Install trusted Swift macro fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/org.swift.swiftpm/security"
+          cp .github/ci/trusted-macros.json "$HOME/Library/org.swift.swiftpm/security/macros.json"
       - name: Resolve exact published dependencies
         run: |
           set -o pipefail
@@ -46,7 +53,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$simulator_id" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/mls-tests.xcresult" \
             -only-testing:CatbirdTests/MLSSendBlockingTests \
@@ -75,13 +82,13 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEBUG_INFORMATION_FORMAT=dwarf \
             | tee validation/device-build.log
           python3 scripts/verify_mls_published_dependencies.py resolved
       - name: Preserve validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mls-published-dependency-validation
           path: validation/

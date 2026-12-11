@@ -15,7 +15,6 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/BluemojiKit",
       "state" : {
-        "branch" : "agy/petrel-unknown-redesign",
         "revision" : "b816b25fdcbed70359979f1ae57ef6e7843334e9"
       }
     },
