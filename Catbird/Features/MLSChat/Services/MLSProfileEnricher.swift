@@ -10,6 +10,7 @@ actor MLSProfileEnricher {
   /// write of the shared profile cache, so one account never sees or keeps
   /// another account's chat contacts.
   private let accountDID: String
+  private let profileCacheDatabase: ProfileCacheDatabase
 
   // Cache DID → Profile data (keyed by canonical DID without any device fragment)
   private var profileCache: [String: ProfileData] = [:]
@@ -21,8 +22,9 @@ actor MLSProfileEnricher {
   // headers and notifications without relaunching the app.
   static let profileStaleInterval: TimeInterval = 900  // 15 minutes
 
-  init(accountDID: String) {
+  init(accountDID: String, profileCacheDatabase: ProfileCacheDatabase = .shared) {
     self.accountDID = accountDID
+    self.profileCacheDatabase = profileCacheDatabase
   }
 
   nonisolated static func canonicalDID(_ did: String) -> String {
@@ -250,17 +252,28 @@ actor MLSProfileEnricher {
   /// request, an appview that omitted them), fall back to the profile last
   /// persisted for notifications so a chat shows a known name instead of "?".
   /// No fetch timestamp is recorded, so the next call still refetches.
-  private func fillUnresolvedFromPersistedCache(_ canonicalDIDs: [String]) async {
+  func fillUnresolvedFromPersistedCache(_ canonicalDIDs: [String]) async {
+    var missingDIDs: [String] = []
+    var seen = Set<String>()
+    for did in canonicalDIDs where !did.isEmpty && profileCache[did] == nil {
+      if seen.insert(did).inserted {
+        missingDIDs.append(did)
+      }
+    }
+    guard !missingDIDs.isEmpty else { return }
+
+    let cachedByDID = await profileCacheDatabase.read(accountDID: accountDID, dids: missingDIDs)
+
     var unresolved: [String] = []
-    for did in canonicalDIDs where profileCache[did] == nil {
-      if let cached = await ProfileCacheDatabase.shared.read(accountDID: accountDID, did: did), profileCache[did] == nil {
+    for did in missingDIDs where profileCache[did] == nil {
+      if let cached = cachedByDID[did] {
         profileCache[did] = ProfileData(
           did: cached.did,
           handle: cached.handle,
           displayName: cached.displayName,
           avatarURL: cached.avatarURL.flatMap(URL.init(string:))
         )
-      } else if profileCache[did] == nil {
+      } else {
         unresolved.append(did)
       }
     }
@@ -333,7 +346,7 @@ actor MLSProfileEnricher {
       let params = AppBskyActorGetProfiles.Parameters(actors: actors)
 
       // A purge of this account while the fetch runs must win over the late write below.
-      let purgeGeneration = await ProfileCacheDatabase.shared.purgeGeneration(accountDID: accountDID)
+      let purgeGeneration = await profileCacheDatabase.purgeGeneration(accountDID: accountDID)
 
       // Fetch profiles
       let (responseCode, response) = try await client.app.bsky.actor.getProfiles(input: params)
@@ -376,9 +389,13 @@ actor MLSProfileEnricher {
       if currentUserDID != nil, !profilesToPersist.isEmpty {
         let pendingWrites = profilesToPersist
         let accountDID = self.accountDID
+        let profileCacheDatabase = self.profileCacheDatabase
         Task.detached(priority: .utility) {
           await Self.persistProfilesToDatabase(
-            pendingWrites, accountDID: accountDID, purgeGeneration: purgeGeneration
+            pendingWrites,
+            accountDID: accountDID,
+            purgeGeneration: purgeGeneration,
+            profileCacheDatabase: profileCacheDatabase
           )
         }
       }
@@ -404,13 +421,14 @@ actor MLSProfileEnricher {
   private static func persistProfilesToDatabase(
     _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)],
     accountDID: String,
-    purgeGeneration: UInt64
+    purgeGeneration: UInt64,
+    profileCacheDatabase: ProfileCacheDatabase
   ) async {
     let rows = profiles.compactMap { profile -> (did: String, handle: String, displayName: String?, avatarURL: String?)? in
       guard let handle = profile.handle, !handle.isEmpty else { return nil }
       return (did: profile.did, handle: handle, displayName: profile.displayName, avatarURL: profile.avatarURL)
     }
-    await ProfileCacheDatabase.shared.write(
+    await profileCacheDatabase.write(
       accountDID: accountDID, profiles: rows, ifPurgeGeneration: purgeGeneration
     )
   }
