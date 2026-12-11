@@ -175,11 +175,17 @@ final class SignOutPreflightCoordinator {
 }
 
 /// Attaches the shared sign-out preflight confirmation dialogs, waiting-device management sheet,
-/// unsaved-settings dialog, and error alert to any view (e.g. `AccountSecuritySettingsView`, `UnifiedProfileView`).
+/// unsaved-settings dialog, and error alert to any view (e.g. `AccountSecuritySettingsView`,
+/// `UnifiedProfileView`, `AccountSwitcherView`).
 struct SignOutPreflightModifier: ViewModifier {
-  @Environment(AppState.self) private var appState
+  @Environment(AppState.self) private var environmentAppState: AppState?
   @Bindable var coordinator: SignOutPreflightCoordinator
+  let explicitAppState: AppState?
   let onSignedOut: (@MainActor () -> Void)?
+
+  private var resolvedAppState: AppState? {
+    explicitAppState ?? environmentAppState
+  }
 
   func body(content: Content) -> some View {
     content
@@ -193,18 +199,22 @@ struct SignOutPreflightModifier: ViewModifier {
            case .approved(let waiting, _) = approval {
           if waiting.count == 1, let device = waiting.first {
             Button("Approve \(device.displayName), Then Sign Out") {
+              guard let appState = resolvedAppState else { return }
               coordinator.approveThenSignOut(device, using: appState, fallbackCompletion: onSignedOut)
             }
           } else {
             Button("Review Waiting Devices") {
+              guard resolvedAppState != nil else { return }
               coordinator.isShowingDevices = true
             }
           }
           Button("Sign Out Without Approving", role: .destructive) {
+            guard let appState = resolvedAppState else { return }
             coordinator.confirmSignOut(using: appState, fallbackCompletion: onSignedOut)
           }
         } else {
           Button("Sign Out", role: .destructive) {
+            guard let appState = resolvedAppState else { return }
             coordinator.confirmSignOut(using: appState, fallbackCompletion: onSignedOut)
           }
         }
@@ -213,16 +223,19 @@ struct SignOutPreflightModifier: ViewModifier {
         Text(SignOutPreflightCoordinator.signOutMessage(for: coordinator.approvalState))
       }
       .sheet(isPresented: $coordinator.isShowingDevices, onDismiss: {
+        guard let appState = resolvedAppState else { return }
         Task { @MainActor in
           await coordinator.refreshApprovalState(using: appState)
         }
       }) {
-        NavigationStack {
-          if #available(iOS 18.0, macOS 13.0, *) {
-            DeviceManagementView(showsModalDoneButton: true)
+        if let appState = resolvedAppState {
+          NavigationStack {
+            if #available(iOS 18.0, macOS 13.0, *) {
+              DeviceManagementView(showsModalDoneButton: true)
+            }
           }
+          .environment(appState)
         }
-        .environment(appState)
       }
       .confirmationDialog(
         "Unsaved Settings",
@@ -230,9 +243,17 @@ struct SignOutPreflightModifier: ViewModifier {
         titleVisibility: .visible
       ) {
         Button("Save & Sign Out") {
+          guard let appState = resolvedAppState else {
+            coordinator.cancelPendingSettings()
+            return
+          }
           coordinator.resolvePendingSettingsAndSignOut(save: true, using: appState, fallbackCompletion: onSignedOut)
         }
         Button("Discard & Sign Out", role: .destructive) {
+          guard let appState = resolvedAppState else {
+            coordinator.cancelPendingSettings()
+            return
+          }
           coordinator.resolvePendingSettingsAndSignOut(save: false, using: appState, fallbackCompletion: onSignedOut)
         }
         Button("Stay", role: .cancel) {
@@ -262,8 +283,15 @@ extension View {
   /// `coordinator.beginSignOut(using: appState)`.
   func signOutPreflight(
     coordinator: SignOutPreflightCoordinator,
+    appState: AppState? = nil,
     onSignedOut: (@MainActor () -> Void)? = nil
   ) -> some View {
-    modifier(SignOutPreflightModifier(coordinator: coordinator, onSignedOut: onSignedOut))
+    modifier(
+      SignOutPreflightModifier(
+        coordinator: coordinator,
+        explicitAppState: appState,
+        onSignedOut: onSignedOut
+      )
+    )
   }
 }
