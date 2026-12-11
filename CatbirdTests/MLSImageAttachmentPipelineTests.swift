@@ -824,7 +824,7 @@ struct MLSImageAttachmentPipelineTests {
       },
       performRelayRequest: { request, _ in
         if request.url?.path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
-          let body = #"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.prewarm","expiresAt":"2099-12-31T23:59:59Z"}"#
+          let body = #"{"credential":"a.b.prewarm","expiresAt":"2099-12-31T23:59:59Z"}"#
           return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(body.utf8))
         }
         let authHeader = request.value(forHTTPHeaderField: "Authorization") ?? ""
@@ -926,10 +926,10 @@ struct MLSImageAttachmentPipelineTests {
             }
             // Deliberately return a 200 response even after cancellation to verify
             // generation fencing prevents stale credentials from repopulating credentialCache.
-            let staleBody = #"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.stale","expiresAt":"2099-12-31T23:59:59Z"}"#
+            let staleBody = #"{"credential":"a.b.stale","expiresAt":"2099-12-31T23:59:59Z"}"#
             return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(staleBody.utf8))
           }
-          let freshBody = #"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.fresh","expiresAt":"2099-12-31T23:59:59Z"}"#
+          let freshBody = #"{"credential":"a.b.fresh","expiresAt":"2099-12-31T23:59:59Z"}"#
           return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(freshBody.utf8))
         }
         let authHeader = request.value(forHTTPHeaderField: "Authorization") ?? ""
@@ -982,7 +982,7 @@ struct MLSImageAttachmentPipelineTests {
     #expect(freshResult.responseCode == 200)
     #expect(freshResult.data == payload)
     #expect(recorder.record { $0.credentialRelayCalls } == 2)
-    #expect(recorder.record { $0.readCredentials } == ["hdr.eyJleHAiOjQxMDI0NDQ4MDB9.fresh"])
+    #expect(recorder.record { $0.readCredentials } == ["a.b.fresh"])
     #expect(recorder.record { $0.readAuthMints } == 3)
     #expect(recorder.record { $0.readAuthHeaders } == ["Bearer inv-read-3"])
   }

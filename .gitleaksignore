@@ -1,0 +1,5 @@
+# False-positive synthetic test fixture JWTs in MLSImageAttachmentPipelineTests.swift
+# (replaced with low-entropy stubs in the subsequent commit)
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:827
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:929
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:932
