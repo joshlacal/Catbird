@@ -1186,7 +1186,7 @@ final class PostComposerViewModel {
     logger.debug("PostComposerViewModel: All state cleared")
   }
   
-  func restoreDraftState(_ draft: PostComposerDraft) {
+  func restoreDraftState(_ draft: PostComposerDraft, hydrateRemoteReferences: Bool = true) {
     logger.info("PostComposerViewModel: Restoring draft state - text length: \(draft.postText.count), media: \(draft.mediaItems.count), video: \(draft.videoItem != nil), gif: \(draft.selectedGif != nil)")
     isUpdatingText = true
     isDraftMode = true
@@ -1284,12 +1284,14 @@ final class PostComposerViewModel {
     updatePostContent()
 
     // Retain strong refs before fetching display metadata, so autosave is lossless.
-    if let parentURI = pendingParentPostURI {
-      startParentRestoration(parentURI)
-    }
-    for entry in threadEntries {
-      if let quotedURI = entry.draftQuotedPostURI {
-        quoteRestorationTasks[entry.id] = restorePostFromURI(quotedURI, entryID: entry.id)
+    if hydrateRemoteReferences {
+      if let parentURI = pendingParentPostURI {
+        startParentRestoration(parentURI)
+      }
+      for entry in threadEntries {
+        if let quotedURI = entry.draftQuotedPostURI {
+          quoteRestorationTasks[entry.id] = restorePostFromURI(quotedURI, entryID: entry.id)
+        }
       }
     }
 

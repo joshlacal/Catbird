@@ -50,10 +50,10 @@ enum BGTaskSchedulerManager {
 
   @MainActor
   static func schedule() {
-    // Only schedule if there are actually pending items in the outbox (P186/P314)
-    guard ComposerOutbox.shared.hasPendingItems else {
+    // Only schedule if there are retryable items in the outbox (P186/P314)
+    guard ComposerOutbox.shared.hasRetryableItems else {
       cancel()
-      logger.debug("BGTask not scheduled: ComposerOutbox is empty")
+      logger.debug("BGTask not scheduled: ComposerOutbox has no retryable items")
       return
     }
 
@@ -92,9 +92,9 @@ enum BGTaskSchedulerManager {
     // RAII background task assertion — auto-released on scope exit.
     let bgTask = CatbirdBackgroundTask(name: "BGTask-\(taskIdentifier)")
 
-    // Schedule next execution only if items remain (P186/P314)
+    // Schedule next execution only if retryable items remain (P186/P314)
     Task { @MainActor in
-      if ComposerOutbox.shared.hasPendingItems {
+      if ComposerOutbox.shared.hasRetryableItems {
         schedule()
       }
     }
@@ -122,7 +122,7 @@ enum BGTaskSchedulerManager {
     Task {
       let success = await retryWork.value
       await MainActor.run {
-        if !ComposerOutbox.shared.hasPendingItems {
+        if !ComposerOutbox.shared.hasRetryableItems {
           cancel()
         }
       }

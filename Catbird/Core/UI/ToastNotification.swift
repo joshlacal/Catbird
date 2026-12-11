@@ -88,11 +88,29 @@ struct ToastItem: Identifiable, Equatable {
   let message: String
   let icon: String
   let duration: TimeInterval
+  let actionTitle: String?
+  let action: (@MainActor () -> Void)?
 
-  init(message: String, icon: String = "checkmark.circle.fill", duration: TimeInterval = 3.0) {
+  init(
+    message: String,
+    icon: String = "checkmark.circle.fill",
+    duration: TimeInterval = 3.0,
+    actionTitle: String? = nil,
+    action: (@MainActor () -> Void)? = nil
+  ) {
     self.message = message
     self.icon = icon
     self.duration = duration
+    self.actionTitle = actionTitle
+    self.action = action
+  }
+
+  static func == (lhs: ToastItem, rhs: ToastItem) -> Bool {
+    lhs.id == rhs.id
+      && lhs.message == rhs.message
+      && lhs.icon == rhs.icon
+      && lhs.duration == rhs.duration
+      && lhs.actionTitle == rhs.actionTitle
   }
 }
 
@@ -105,6 +123,10 @@ struct ToastView: View {
   @Environment(\.catbirdTheme) private var theme
 
   private let toastMinHeight: CGFloat = 52
+
+  private var hasAction: Bool {
+    toast.actionTitle != nil && toast.action != nil
+  }
 
   var body: some View {
     HStack(spacing: Space.md) {
@@ -119,6 +141,15 @@ struct ToastView: View {
         .lineLimit(3)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
+
+      if let actionTitle = toast.actionTitle, let action = toast.action {
+        Button(actionTitle) {
+          action()
+          self.onDismiss()
+        }
+        .buttonStyle(.catbird(.onAccent, size: .sm))
+        .frame(minHeight: ControlHeight.minHitTarget)
+      }
     }
     .padding(.horizontal, Space.xl)
     .padding(.vertical, Space.sm)
@@ -127,8 +158,8 @@ struct ToastView: View {
     .catbirdElevation(.floating)
     .offset(y: dragOffset)
     .catbirdAnimation(MotionIntent.enter, value: dragOffset)
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(.isStaticText)
+    .accessibilityElement(children: hasAction ? .contain : .combine)
+    .accessibilityAddTraits(hasAction ? [] : .isStaticText)
     .accessibilityAction(named: Text("Dismiss", comment: "Accessibility action to dismiss a toast banner.")) {
       self.onDismiss()
     }

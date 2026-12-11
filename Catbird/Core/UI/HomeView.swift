@@ -121,6 +121,13 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .platformIgnoresSafeArea()
+        .safeAreaInset(edge: .top, spacing: 0) {
+          if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+            ComposerOutboxBanner()
+              .padding(.horizontal, Space.screenMargin)
+              .padding(.vertical, Space.sm)
+          }
+        }
         // Let the navigation content own bar clearance from the first layout.
         .overlay(alignment: .bottomTrailing) {
           HomeComposeOverlayHost(
