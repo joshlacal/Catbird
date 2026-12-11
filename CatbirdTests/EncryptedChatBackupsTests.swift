@@ -1185,4 +1185,100 @@ struct EncryptedChatBackupsTests {
     )
     #expect(startFresh.contains("one-hour waiting period"))
   }
+
+  // MARK: - Recovery Code Two-Group Spot-Check
+
+  private struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+      self.state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
+    }
+
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var z = state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
+  @Test("RecoveryCodeSpotCheck selects two distinct ascending indices across 10x4 groups")
+  func recoveryCodeSpotCheckIndexSelection() {
+    let code = "ABCD2345EFGH6789IJKL2345MNOP6789QRST2345"
+    let expectedGroups = RecoveryCodeFormatting.format10x4Groups(code)
+    #expect(expectedGroups.count == 10)
+
+    var seenPairs: Set<String> = []
+    for seed in UInt64(1)...UInt64(64) {
+      var rng = SeededGenerator(seed: seed)
+      let spotCheck = RecoveryCodeSpotCheck.makeRandom(for: code, using: &rng)
+      #expect(spotCheck.groups == expectedGroups)
+      #expect(spotCheck.firstIndex >= 0 && spotCheck.firstIndex < expectedGroups.count)
+      #expect(spotCheck.secondIndex >= 0 && spotCheck.secondIndex < expectedGroups.count)
+      #expect(spotCheck.firstIndex < spotCheck.secondIndex)
+      #expect(spotCheck.firstGroupNumber == spotCheck.firstIndex + 1)
+      #expect(spotCheck.secondGroupNumber == spotCheck.secondIndex + 1)
+      #expect(spotCheck.firstExpectedChunk == expectedGroups[spotCheck.firstIndex])
+      #expect(spotCheck.secondExpectedChunk == expectedGroups[spotCheck.secondIndex])
+      seenPairs.insert("\(spotCheck.firstIndex)-\(spotCheck.secondIndex)")
+    }
+    #expect(seenPairs.count > 1)
+  }
+
+  @Test("RecoveryCodeSpotCheck matches normalized chunks and reports 4-char mismatches")
+  func recoveryCodeSpotCheckMatchingAndValidation() throws {
+    let code = "ABCD-2345-EFGH-6789-IJKL-2345-MNOP-6789-QRST-2345"
+    let spotCheck = try #require(RecoveryCodeSpotCheck(code: code, firstIndex: 7, secondIndex: 2))
+
+    // Indices are normalized to ascending order (Group 3 and Group 8).
+    #expect(spotCheck.firstGroupNumber == 3)
+    #expect(spotCheck.secondGroupNumber == 8)
+    #expect(spotCheck.firstExpectedChunk == "EFGH")
+    #expect(spotCheck.secondExpectedChunk == "6789")
+
+    // Empty or partial input does not match and does not show a mismatch error yet.
+    #expect(!spotCheck.isComplete(firstInput: "", secondInput: ""))
+    #expect(spotCheck.mismatchMessage(firstInput: "EFG", secondInput: "678") == nil)
+
+    // Case-insensitive and whitespace/dash-tolerant matching succeeds.
+    #expect(spotCheck.isFirstMatch(" ef-gh "))
+    #expect(spotCheck.isSecondMatch(" 67 89 "))
+    #expect(spotCheck.isComplete(firstInput: "efgh", secondInput: "6789"))
+    #expect(spotCheck.mismatchMessage(firstInput: "efgh", secondInput: "6789") == nil)
+
+    // Only one matching group keeps completion false.
+    #expect(!spotCheck.isComplete(firstInput: "EFGH", secondInput: "0000"))
+    let secondWrong = try #require(
+      spotCheck.mismatchMessage(firstInput: "EFGH", secondInput: "0000")
+    )
+    #expect(secondWrong.contains("Group 8"))
+    #expect(!secondWrong.contains("Group 3"))
+
+    let firstWrong = try #require(
+      spotCheck.mismatchMessage(firstInput: "ZZZZ", secondInput: "6789")
+    )
+    #expect(firstWrong.contains("Group 3"))
+    #expect(!firstWrong.contains("Group 8"))
+
+    let bothWrong = try #require(
+      spotCheck.mismatchMessage(firstInput: "ZZZZ", secondInput: "0000")
+    )
+    #expect(bothWrong.contains("Group 3"))
+    #expect(bothWrong.contains("Group 8"))
+  }
+
+  @Test("RecoveryCodeSpotCheck rejects degenerate codes and invalid explicit indices")
+  func recoveryCodeSpotCheckEdgeCases() {
+    let validCode = "ABCD2345EFGH6789IJKL2345MNOP6789QRST2345"
+    #expect(RecoveryCodeSpotCheck(code: validCode, firstIndex: 3, secondIndex: 3) == nil)
+    #expect(RecoveryCodeSpotCheck(code: validCode, firstIndex: -1, secondIndex: 2) == nil)
+    #expect(RecoveryCodeSpotCheck(code: validCode, firstIndex: 0, secondIndex: 10) == nil)
+    #expect(RecoveryCodeSpotCheck(code: "ABCD", firstIndex: 0, secondIndex: 1) == nil)
+
+    let emptySpotCheck = RecoveryCodeSpotCheck.makeRandom(for: "")
+    #expect(!emptySpotCheck.isComplete(firstInput: "", secondInput: ""))
+    #expect(emptySpotCheck.mismatchMessage(firstInput: "ABCD", secondInput: "EFGH") == nil)
+  }
 }
