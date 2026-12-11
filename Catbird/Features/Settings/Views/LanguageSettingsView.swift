@@ -746,6 +746,7 @@ struct ContentLanguageRow: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -753,3 +754,4 @@ struct ContentLanguageRow: View {
         }
   }
 }
+#endif

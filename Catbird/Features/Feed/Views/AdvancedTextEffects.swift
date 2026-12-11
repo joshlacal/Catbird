@@ -385,9 +385,11 @@ struct CrossPlatformAnimatedText: View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     AdvancedTextEffects()
   }
 }
+#endif
 

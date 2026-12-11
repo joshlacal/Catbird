@@ -16,17 +16,14 @@ struct SettingsAvatarToolbarButton: View {
 
   let action: () -> Void
   let onOpenProfile: (() -> Void)?
-  let onOpenFeeds: (() -> Void)?
   let onOpenQuickFilters: (() -> Void)?
 
   init(
     onOpenProfile: (() -> Void)? = nil,
-    onOpenFeeds: (() -> Void)? = nil,
     onOpenQuickFilters: (() -> Void)? = nil,
     action: @escaping () -> Void
   ) {
     self.onOpenProfile = onOpenProfile
-    self.onOpenFeeds = onOpenFeeds
     self.onOpenQuickFilters = onOpenQuickFilters
     self.action = action
   }
@@ -53,7 +50,7 @@ struct SettingsAvatarToolbarButton: View {
     .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
     .accessibilityHint(
       Text(
-        "Opens Profile, Feeds, account switching, and Settings.",
+        "Opens Profile, Quick Filters, account switching, and Settings.",
         comment: "Accessibility hint for the toolbar avatar menu button."
       )
     )
@@ -84,13 +81,6 @@ struct SettingsAvatarToolbarButton: View {
       Label("View Profile", systemImage: "person.crop.circle")
     }
     .accessibilityIdentifier("toolbar.accountMenu.profile")
-
-    if let onOpenFeeds {
-      Button(action: onOpenFeeds) {
-        Label("Feeds", systemImage: "square.grid.3x3")
-      }
-      .accessibilityIdentifier("toolbar.accountMenu.feeds")
-    }
 
     if let onOpenQuickFilters {
       Button(action: onOpenQuickFilters) {
