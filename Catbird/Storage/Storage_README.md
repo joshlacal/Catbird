@@ -1,5 +1,7 @@
 # MLS Storage
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../Features/MLSChat/MLS_README.md).
+
 This directory contains the Core Data storage layer and Keychain management for MLS (Messaging Layer Security) in Catbird.
 
 ## Components

@@ -439,6 +439,7 @@ struct MessageRequestsInboxRow: View {
   }
 }
 
+#if DEBUG
 #Preview("ChatToolbarMenu") {
   NavigationStack {
     Text("Chat")
@@ -456,3 +457,4 @@ struct MessageRequestsInboxRow: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif

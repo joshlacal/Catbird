@@ -210,6 +210,7 @@ struct SuggestedProfilesSheet: View {
     }
 }
 
+#if DEBUG
 #Preview("Suggested Profiles Sheet") {
   AsyncPreviewDataContent { appState in
     await PreviewData.suggestedProfiles(from: appState)
@@ -222,3 +223,4 @@ struct SuggestedProfilesSheet: View {
     )
   }
 }
+#endif

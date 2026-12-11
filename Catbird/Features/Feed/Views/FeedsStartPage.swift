@@ -2604,6 +2604,7 @@ private extension View {
         }
     }
 }
+#if DEBUG
 #Preview("FeedsStartPage") {
   AsyncPreviewContent { appState in
     FeedsStartPage(
@@ -2614,6 +2615,7 @@ private extension View {
     )
   }
 }
+#endif
 
 // Keep the legacy drag delegates on SDKs and systems predating native reordering.
 private extension View {
