@@ -95,6 +95,9 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Persistence and shadow hydration for the most recently published first page.
   @ObservationIgnored @MainActor private var postPublicationWork: Task<Void, Never>?
 
+  /// Background fetch for the current custom feed's generator interaction metadata.
+  @ObservationIgnored private var generatorInfoTask: Task<Void, Never>?
+
   @MainActor
   @inline(__always)
   private static func samePostInstances(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
@@ -114,6 +117,8 @@ final class FeedModel: StateInvalidationSubscriber {
   @MainActor
   private func beginFeedGeneration() {
     publicationGeneration &+= 1
+    generatorInfoTask?.cancel()
+    generatorInfoTask = nil
     isLoading = false
     isLoadingMore = false
     isBackgroundRefreshing = false
@@ -263,6 +268,7 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     settingsObservers.append(rulesToken)
 
+    #if INTENT_CONTROLS_ENABLED
     // Subscribe to intent control feature flag changes
     let flagToken = NotificationCenter.default.addObserver(
       forName: .intentControlsFeatureFlagDidChange,
@@ -274,9 +280,11 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
     settingsObservers.append(flagToken)
+    #endif
   }
   
   deinit {
+    generatorInfoTask?.cancel()
     // Remove all block-based NotificationCenter observers
     settingsObservers.forEach(NotificationCenter.default.removeObserver)
     NotificationCenter.default.removeObserver(self)
@@ -292,8 +300,10 @@ final class FeedModel: StateInvalidationSubscriber {
     
     // Retry logic for fetching generator info
     for attempt in 1...3 {
+      guard !Task.isCancelled else { return nil }
       do {
         let result = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: feedURI))
+        guard !Task.isCancelled else { return nil }
         
         if result.responseCode == 200, let data = result.data {
           logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(data.view.displayName ?? "Unknown")")
@@ -302,12 +312,19 @@ final class FeedModel: StateInvalidationSubscriber {
           logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(result.responseCode)")
         }
       } catch {
+        if error.isCancellation || Task.isCancelled {
+          return nil
+        }
         logger.error("Error fetching feed generator info for \(feedURI.uriString()) (attempt \(attempt)): \(error.localizedDescription)")
       }
       
       // Wait before retrying
       if attempt < 3 {
-        try? await Task.sleep(nanoseconds: 500_000_000) // 500ms
+        do {
+          try await Task.sleep(nanoseconds: 500_000_000) // 500ms
+        } catch {
+          return nil
+        }
       }
     }
     
@@ -455,7 +472,8 @@ final class FeedModel: StateInvalidationSubscriber {
     }
 
     // Resolve whether a custom feed's generator accepts feedback. A fresh cached
-    // answer applies immediately; otherwise it stays unknown until the network answers.
+    // answer applies immediately; on a cache miss, fetch concurrently so posts
+    // load without waiting on metadata and cells reconfigure reactively on arrival.
     // Gateway-routed localized cluster trend feeds (`did:web:intel.catbird.blue/app.bsky.feed.generator/trend-*`)
     // are not public Bluesky feed generators, so skip `getFeedGenerator`.
     if case .feed(let generatorUri) = fetch {
@@ -467,13 +485,24 @@ final class FeedModel: StateInvalidationSubscriber {
           generatorInteractionInfo = cached
         }
       } else {
-        let generatorInfo = await fetchFeedGeneratorInfo(for: generatorUri)
-        guard (try? checkPublication(publication)) != nil else { return }
-        if let generatorInfo {
-          generatorInteractionInfo = appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
-        } else if generatorInteractionInfo?.feedURI != feedURI {
-          logger.warning("No feed generator info for \(feedURI); feedback stays off")
+        if generatorInteractionInfo?.feedURI != feedURI {
           generatorInteractionInfo = nil
+        }
+        if appState.atProtoClient != nil {
+          generatorInfoTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri)
+            guard (try? self.checkPublication(publication)) != nil else { return }
+            if let generatorInfo {
+              let stored = self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
+              if self.generatorInteractionInfo != stored {
+                self.generatorInteractionInfo = stored
+              }
+            } else if self.generatorInteractionInfo?.feedURI != feedURI {
+              self.logger.warning("No feed generator info for \(feedURI); feedback stays off")
+              self.generatorInteractionInfo = nil
+            }
+          }
         }
       }
     } else if generatorInteractionInfo != nil {
@@ -492,10 +521,10 @@ final class FeedModel: StateInvalidationSubscriber {
     }
 
     do {
-      // Flush any queued seen/feedback events before fetching a refreshed custom feed
-      // so the feed generator immediately excludes just-seen posts.
-      if forceRefresh, case .feed = fetch {
-        await appState.feedFeedbackManager.flushInteractions()
+      // Flush any queued seen/feedback events for this feed before fetching a refreshed
+      // custom feed so the feed generator immediately excludes just-seen posts.
+      if forceRefresh, case .feed(let generatorUri) = fetch {
+        await appState.feedFeedbackManager.flushInteractions(forFeedURI: generatorUri.uriString())
         try checkPublication(publication)
       }
       let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: nil)
@@ -1049,6 +1078,7 @@ final class FeedModel: StateInvalidationSubscriber {
       visibleSlices, publication: publication, smartFilterDecisions: smartFilterDecisions
     )
 
+    #if INTENT_CONTROLS_ENABLED
     if feedType == .timeline {
       let result = await IntentControlCoordinator.shared.applyIntentControls(
         to: newCachedPosts,
@@ -1057,6 +1087,7 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
       return result
     }
+    #endif
     return newCachedPosts
   }
 
@@ -1379,13 +1410,19 @@ final class FeedModel: StateInvalidationSubscriber {
       let tunedSlices = await feedTuner.tune(validFeedViewPosts, filterSettings: filterSettings)
       guard let reprocessedPosts = try? await prepareCachedPosts(tunedSlices, publication: publication) else { return }
 
-      var finalReprocessed = reprocessedPosts
+      #if INTENT_CONTROLS_ENABLED
+      let finalReprocessed: [CachedFeedViewPost]
       if lastFeedType == .timeline {
         finalReprocessed = await IntentControlCoordinator.shared.applyIntentControls(
           to: reprocessedPosts,
           accountDID: appState.userDID
         )
+      } else {
+        finalReprocessed = reprocessedPosts
       }
+      #else
+      let finalReprocessed = reprocessedPosts
+      #endif
       guard (try? checkPublication(publication)) != nil else { return }
       // Pagination and optimistic insertions keep the generation. Retry from
       // the latest posts if either changed the content while filtering awaited.

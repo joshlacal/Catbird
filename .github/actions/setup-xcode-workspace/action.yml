@@ -1,0 +1,185 @@
+name: Setup Xcode Workspace
+description: >-
+  Shared Xcode CI workspace setup: checks out pinned sibling repositories,
+  verifies Xcode 27.1 (27A9275), ensures MetalToolchain is
+  installed, caches SwiftPM SourcePackages (and optionally per-platform
+  DerivedData), and resolves/verifies Swift package provenance.
+
+inputs:
+  dependency_mode:
+    description: 'Dependency mode: "sibling" (pinned local sibling checkouts)'
+    required: false
+    default: sibling
+  working_directory:
+    description: 'Path to the checked-out Catbird repository relative to github.workspace'
+    required: false
+    default: Catbird
+  reports_dir:
+    description: 'Directory where Xcode version, host metadata, provenance, and resolution logs are written'
+    required: true
+  cache_derived_data:
+    description: 'Whether to cache $RUNNER_TEMP/DerivedData for incremental compilation ("true" or "false")'
+    required: false
+    default: "false"
+  platform:
+    description: 'Build platform scope for DerivedData cache ("ios-simulator", "macos", or "ios-device")'
+    required: false
+    default: ios-simulator
+  developer_dir:
+    description: 'Path to the pinned Xcode Developer directory'
+    required: false
+    default: /Applications/Xcode_27.1.app/Contents/Developer
+  xcode_version:
+    description: 'Expected Xcode version string from xcodebuild -version'
+    required: false
+    default: Xcode 27.1
+  xcode_build:
+    description: 'Expected Xcode build number from xcodebuild -version'
+    required: false
+    default: 27A9275
+
+outputs:
+  source_packages_cache_hit:
+    description: 'Whether the SwiftPM SourcePackages cache was an exact hit ("true" or "false")'
+    value: ${{ steps.source-packages-cache.outputs.cache-hit }}
+  derived_data_cache_hit:
+    description: 'Whether the DerivedData cache was an exact hit ("true" or "false")'
+    value: ${{ steps.derived-data-cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs and pin DEVELOPER_DIR
+      shell: bash
+      env:
+        DEPENDENCY_MODE: ${{ inputs.dependency_mode }}
+        PLATFORM: ${{ inputs.platform }}
+        CACHE_DERIVED_DATA: ${{ inputs.cache_derived_data }}
+        PINNED_DEVELOPER_DIR: ${{ inputs.developer_dir }}
+      run: |
+        set -euo pipefail
+        case "$DEPENDENCY_MODE" in
+          sibling) ;;
+          *)
+            echo "Invalid dependency_mode '$DEPENDENCY_MODE' (expected 'sibling')" >&2
+            exit 1
+            ;;
+        esac
+        case "$PLATFORM" in
+          ios-simulator|macos|ios-device) ;;
+          *)
+            echo "Invalid platform '$PLATFORM' (expected 'ios-simulator', 'macos', or 'ios-device')" >&2
+            exit 1
+            ;;
+        esac
+        case "$CACHE_DERIVED_DATA" in
+          true|false) ;;
+          *)
+            echo "Invalid cache_derived_data '$CACHE_DERIVED_DATA' (expected 'true' or 'false')" >&2
+            exit 1
+            ;;
+        esac
+        echo "DEVELOPER_DIR=$PINNED_DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+    - name: Read immutable sibling revisions
+      if: inputs.dependency_mode == 'sibling'
+      id: dependencies
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+
+    - name: Checkout pinned Petrel
+      if: inputs.dependency_mode == 'sibling'
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      with:
+        repository: joshlacal/Petrel
+        ref: ${{ steps.dependencies.outputs.petrel_revision }}
+        path: Petrel
+        persist-credentials: false
+
+    - name: Checkout pinned PetrelCatbird
+      if: inputs.dependency_mode == 'sibling'
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      with:
+        repository: joshlacal/PetrelCatbird
+        ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
+        path: PetrelCatbird
+        persist-credentials: false
+
+    - name: Checkout pinned CatbirdMLSCore
+      if: inputs.dependency_mode == 'sibling'
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      with:
+        repository: joshlacal/CatbirdMLSCore
+        ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
+        path: CatbirdMLSCore
+        persist-credentials: false
+
+    - name: Verify Xcode toolchain and dependency provenance
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        REPORTS_DIR: ${{ inputs.reports_dir }}
+        EXPECTED_XCODE_VERSION: ${{ inputs.xcode_version }}
+        EXPECTED_XCODE_BUILD: ${{ inputs.xcode_build }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$REPORTS_DIR"
+        test -d "$DEVELOPER_DIR"
+        xcodebuild -version | tee "$REPORTS_DIR/xcode-version.txt"
+        grep -Fx "$EXPECTED_XCODE_VERSION" "$REPORTS_DIR/xcode-version.txt"
+        grep -Fx "Build version $EXPECTED_XCODE_BUILD" "$REPORTS_DIR/xcode-version.txt"
+        xcrun swift --version > "$REPORTS_DIR/swift-version.txt"
+        sw_vers > "$REPORTS_DIR/macos-version.txt"
+        uname -m > "$REPORTS_DIR/architecture.txt"
+        python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$REPORTS_DIR"
+
+    - name: Ensure Xcode Metal compiler component is installed
+      shell: bash
+      run: |
+        set -euo pipefail
+        if xcrun metal --version >/dev/null 2>&1; then
+          echo "MetalToolchain is already installed; skipping download."
+        else
+          echo "MetalToolchain is not installed; downloading component..."
+          xcodebuild -downloadComponent MetalToolchain
+        fi
+
+    - name: Cache SwiftPM SourcePackages
+      id: source-packages-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/SourcePackages
+        key: spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', '.github/ci/ios-dependencies.json') || hashFiles(format('{0}/Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', inputs.working_directory), format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}
+        restore-keys: |
+          spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
+
+    - name: Cache DerivedData
+      if: inputs.cache_derived_data == 'true'
+      id: derived-data-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/DerivedData
+        key: derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ github.sha }}
+        restore-keys: |
+          derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
+
+    - name: Resolve and verify Swift packages
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        REPORTS_DIR: ${{ inputs.reports_dir }}
+        SPM_CACHE_HIT: ${{ steps.source-packages-cache.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$REPORTS_DIR"
+        if [[ "$SPM_CACHE_HIT" == "true" && -f "$RUNNER_TEMP/SourcePackages/workspace-state.json" ]]; then
+          echo "Restored SourcePackages from cache; skipping xcodebuild -resolvePackageDependencies." | tee "$REPORTS_DIR/resolve.log"
+        else
+          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$REPORTS_DIR/resolve.log"
+        fi
+        python3 scripts/verify_ios_ci_dependencies.py resolved \
+          --reports "$REPORTS_DIR" --source-packages "$RUNNER_TEMP/SourcePackages"

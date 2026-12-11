@@ -282,6 +282,21 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     if posterImageView.image != nil { posterImageView.image = nil }
   }
 
+  /// Resolves this video view as the UIKit zoom source when it still hosts `expectedModelID`.
+  func zoomSourceView(expectedModelID: String) -> UIView? {
+    guard !isHidden, window != nil,
+          content?.modelID == expectedModelID else {
+      return nil
+    }
+    return self
+  }
+
+  func makeZoomSource(for modelID: String) -> NativeRowMediaZoomSource {
+    NativeRowMediaZoomSource { [weak self] _ in
+      self?.zoomSourceView(expectedModelID: modelID)
+    }
+  }
+
   // MARK: - Layout
 
   override func layoutSubviews() {

@@ -242,7 +242,9 @@ extension AppBskyFeedDefs.GeneratorView: Identifiable {
   public var id: String { uri.uriString() }
 }
 
+#if DEBUG
 #Preview("AddFeedSheet") {
   AddFeedSheet()
     .previewWithAuthenticatedState()
 }
+#endif
