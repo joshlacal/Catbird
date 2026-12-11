@@ -702,10 +702,13 @@ extension PostComposerViewModel {
         // Extract just the text from each entry for the batch thread creation
         let postTexts = validEntries.map { $0.text }
 
-        // Process facets for each post, preserving manual inline links per thread entry.
+        // Snapshot Sendable per-entry inputs on @MainActor before concurrent preparation.
         let currentEntryID = threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil
-        var allFacets: [[AppBskyRichtextFacet]] = []
-        for entry in validEntries {
+        let entryCount = validEntries.count
+        var entryInputs: [ThreadEntryPreparationInput] = []
+        entryInputs.reserveCapacity(entryCount)
+
+        for (idx, entry) in validEntries.enumerated() {
             try appState.ageAccess.require(.generalContent)
             let entryManualFacets: [AppBskyRichtextFacet]
             if !entry.linkFacets.isEmpty {
@@ -715,57 +718,114 @@ extension PostComposerViewModel {
             } else {
                 entryManualFacets = []
             }
-            let facets = await processFacets(
-                for: entry.text,
-                manualLinkFacets: entryManualFacets
-            )
-            allFacets.append(facets)
+
+            let quoteRef = postingQuoteReference(for: entry)
+            let embedKind: ThreadEntryPreparationInput.EmbedKind
+            if let gif = entry.selectedGif {
+                embedKind = .gif(gif, quoteRef: quoteRef)
+            } else if !entry.mediaItems.isEmpty {
+                let imageInputs = try snapshotImageUploadInputs(from: entry.mediaItems)
+                embedKind = .images(imageInputs, quoteRef: quoteRef)
+            } else if entry.videoItem != nil {
+                // Video uploads share MediaUploadManager's single active slot and run serially below.
+                embedKind = .videoDeferred
+            } else if let quoteRef {
+                embedKind = .quoteOnly(quoteRef)
+            } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
+                embedKind = .external(urlCard)
+            } else {
+                embedKind = .none
+            }
+
+            entryInputs.append(ThreadEntryPreparationInput(
+                index: idx,
+                text: entry.text,
+                manualFacets: entryManualFacets,
+                embedKind: embedKind
+            ))
         }
 
-        // Process embeds for each post
-        var allEmbeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?] = []
-        for (idx, entry) in validEntries.enumerated() {
-            try appState.ageAccess.require(.generalContent)
-            var embed: AppBskyFeedPost.AppBskyFeedPostEmbedUnion?
+        // Prepare facets and non-video embeds concurrently (up to 3 entries at a time),
+        // preserving exact entry ordering and cancelling siblings immediately on failure.
+        let maxConcurrency = min(Self.maxConcurrentThreadEntries, entryCount)
+        let preparedThread: (
+            facets: [[AppBskyRichtextFacet]],
+            embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]
+        ) = try await withThrowingTaskGroup(
+            of: (Int, [AppBskyRichtextFacet], AppBskyFeedPost.AppBskyFeedPostEmbedUnion?).self
+        ) { group in
+            var facetsByIndex = Array<[AppBskyRichtextFacet]?>(repeating: nil, count: entryCount)
+            var embedsByIndex = Array<AppBskyFeedPost.AppBskyFeedPostEmbedUnion?>(repeating: nil, count: entryCount)
+            var nextIndex = 0
 
-            // Each entry can have its own quote post
+            func enqueue(
+                _ input: ThreadEntryPreparationInput,
+                into group: inout ThrowingTaskGroup<
+                    (Int, [AppBskyRichtextFacet], AppBskyFeedPost.AppBskyFeedPostEmbedUnion?),
+                    Error
+                >
+            ) {
+                group.addTask { [self] in
+                    try Task.checkCancellation()
+                    try await self.requireGeneralContentAccess()
+                    async let facetsTask = self.processFacets(
+                        for: input.text,
+                        manualLinkFacets: input.manualFacets
+                    )
+                    // Await the throwing embed step first so an upload failure cancels facet work immediately.
+                    let embed = try await self.prepareNonVideoThreadEmbed(for: input.embedKind)
+                    try Task.checkCancellation()
+                    let facets = await facetsTask
+                    try Task.checkCancellation()
+                    return (input.index, facets, embed)
+                }
+            }
+
+            while nextIndex < maxConcurrency {
+                try Task.checkCancellation()
+                enqueue(entryInputs[nextIndex], into: &group)
+                nextIndex += 1
+            }
+
+            do {
+                while let (idx, facets, embed) = try await group.next() {
+                    facetsByIndex[idx] = facets
+                    embedsByIndex[idx] = embed
+                    if nextIndex < entryCount {
+                        try Task.checkCancellation()
+                        enqueue(entryInputs[nextIndex], into: &group)
+                        nextIndex += 1
+                    }
+                }
+            } catch {
+                group.cancelAll()
+                throw error
+            }
+
+            let orderedFacets = facetsByIndex.map { $0 ?? [] }
+            return (facets: orderedFacets, embeds: embedsByIndex)
+        }
+
+        let allFacets = preparedThread.facets
+        var allEmbeds = preparedThread.embeds
+
+        // Serialize video entries so MediaUploadManager's single active upload slot is never contended.
+        for (idx, entry) in validEntries.enumerated() {
+            guard entry.selectedGif == nil, entry.mediaItems.isEmpty, entry.videoItem != nil else {
+                continue
+            }
+            try Task.checkCancellation()
+            try appState.ageAccess.require(.generalContent)
             if let strongRef = postingQuoteReference(for: entry) {
                 let record = AppBskyEmbedRecord(record: strongRef)
-
-                // Quote + media → recordWithMedia
-                if let gif = entry.selectedGif {
-                    if let gifEmbed = try await createGifEmbed(gif),
-                       case .appBskyEmbedExternal(let external) = gifEmbed {
-                        let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
-                        embed = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-                    }
-                } else if !entry.mediaItems.isEmpty {
-                    if let imagesEmbed = try await createImagesEmbedForEntry(entry),
-                       let media = Self.recordWithMediaUnion(from: imagesEmbed) {
-                        embed = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-                    }
-                } else if entry.videoItem != nil {
-                    if let videoEmbed = try await createVideoEmbedForEntry(entry),
-                       case .appBskyEmbedVideo(let video) = videoEmbed {
-                        let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedVideo(video)
-                        embed = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-                    }
-                } else {
-                    // Quote-only embed
-                    embed = .appBskyEmbedRecord(record)
+                if let videoEmbed = try await createVideoEmbedForEntry(entry),
+                   case .appBskyEmbedVideo(let video) = videoEmbed {
+                    let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedVideo(video)
+                    allEmbeds[idx] = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
                 }
-            } else if let gif = entry.selectedGif {
-                embed = try await createGifEmbed(gif)
-            } else if !entry.mediaItems.isEmpty {
-                // Create images embed from the entry's media items
-                embed = try await createImagesEmbedForEntry(entry)
-            } else if entry.videoItem != nil {
-                embed = try await createVideoEmbedForEntry(entry)
-            } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
-                // Each entry tracks its own link card; use the one shown as the embed.
-                embed = await createExternalEmbedWithThumbnail(urlCard)
+            } else {
+                allEmbeds[idx] = try await createVideoEmbedForEntry(entry)
             }
-            allEmbeds.append(embed)
         }
 
         let selfLabels = Self.selfLabels(from: selectedLabels)
@@ -784,6 +844,12 @@ extension PostComposerViewModel {
         // Create the entire thread in one batch operation. Failures propagate so the
         // composer stays open with the draft intact and the user is told what happened.
         try appState.ageAccess.require(.generalContent)
+        #if DEBUG
+        if let threadSubmitForTesting {
+            try await threadSubmitForTesting(postTexts, allFacets, allEmbeds)
+            return completeEditingSubmission(submissionSnapshot, content: submittedContent)
+        }
+        #endif
         try await postManager.createThread(
             posts: postTexts,
             languages: perPostLanguages.first ?? selectedLanguages,
@@ -801,8 +867,56 @@ extension PostComposerViewModel {
         return completeEditingSubmission(submissionSnapshot, content: submittedContent)
     }
 
-    private func createImagesEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        return try await createImagesEmbed(items: entry.mediaItems)
+    private static let maxConcurrentThreadEntries = 3
+
+    private struct ThreadEntryPreparationInput: Sendable {
+        enum EmbedKind: Sendable {
+            case none
+            case quoteOnly(ComAtprotoRepoStrongRef)
+            case gif(TenorGif, quoteRef: ComAtprotoRepoStrongRef?)
+            case images([PreparedImageUploadInput], quoteRef: ComAtprotoRepoStrongRef?)
+            case external(URLCardResponse)
+            case videoDeferred
+        }
+
+        let index: Int
+        let text: String
+        let manualFacets: [AppBskyRichtextFacet]
+        let embedKind: EmbedKind
+    }
+
+    private func requireGeneralContentAccess() throws {
+        try appState.ageAccess.require(.generalContent)
+    }
+
+    private func prepareNonVideoThreadEmbed(
+        for kind: ThreadEntryPreparationInput.EmbedKind
+    ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+        try appState.ageAccess.require(.generalContent)
+        switch kind {
+        case .none, .videoDeferred:
+            return nil
+        case .quoteOnly(let strongRef):
+            return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
+        case .gif(let gif, let quoteRef):
+            guard let gifEmbed = try await createGifEmbed(gif) else { return nil }
+            if let quoteRef, case .appBskyEmbedExternal(let external) = gifEmbed {
+                let record = AppBskyEmbedRecord(record: quoteRef)
+                let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
+                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+            }
+            return quoteRef == nil ? gifEmbed : nil
+        case .images(let inputs, let quoteRef):
+            guard let imagesEmbed = try await uploadPublicImagesEmbed(from: inputs) else { return nil }
+            if let quoteRef {
+                guard let media = Self.recordWithMediaUnion(from: imagesEmbed) else { return nil }
+                let record = AppBskyEmbedRecord(record: quoteRef)
+                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+            }
+            return imagesEmbed
+        case .external(let urlCard):
+            return await createExternalEmbedWithThumbnail(urlCard)
+        }
     }
 
     func createVideoEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
@@ -1467,16 +1581,35 @@ extension PostComposerViewModel {
             try appState.ageAccess.require(.generalContent)
             guard !Task.isCancelled, appState.atProtoClient === client,
                   !appState.isAccountSwitchSuspended else { throw CancellationError() }
+            let blob: Blob
+            #if DEBUG
+            if let testUpload = imageBlobUploadForTesting {
+                blob = try await testUpload(processedData, mimeType)
+            } else {
+                let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
+                    data: processedData,
+                    mimeType: mimeType
+                )
+                guard uploadCode >= 200 && uploadCode < 300,
+                      let uploaded = uploadResult?.blob else {
+                    logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
+                    return nil
+                }
+                blob = uploaded
+            }
+            #else
             let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
                 data: processedData,
                 mimeType: mimeType
             )
 
             guard uploadCode >= 200 && uploadCode < 300,
-                  let blob = uploadResult?.blob else {
+                  let uploaded = uploadResult?.blob else {
                 logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
                 return nil
             }
+            blob = uploaded
+            #endif
 
             logger.info("Successfully uploaded thumbnail for external embed: \(String(describing:blob.ref?.cid.string))")
 
@@ -1620,11 +1753,34 @@ extension PostComposerViewModel {
         in text: String
     ) async -> [AppBskyRichtextFacet] {
         guard let client = appState.atProtoClient, !mentions.isEmpty else { return [] }
+        #if DEBUG
+        let testSearch = mentionSearchForTesting
+        #endif
 
         return await withTaskGroup(of: (AppBskyRichtextFacet?, String, AppBskyActorDefs.ProfileViewBasic?).self) { group in
             for (handle, range) in mentions {
                 group.addTask { [client] in
+                    guard !Task.isCancelled else { return (nil, handle, nil) }
                     do {
+                        #if DEBUG
+                        if let testSearch {
+                            if let profileBasic = try await testSearch(handle) {
+                                let byteRange = Self.calculateByteRange(for: range, in: text)
+                                let mention = AppBskyRichtextFacet.Mention(did: profileBasic.did)
+                                let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
+                                let facet = AppBskyRichtextFacet(
+                                    index: AppBskyRichtextFacet.ByteSlice(
+                                        byteStart: byteRange.location,
+                                        byteEnd: byteRange.location + byteRange.length
+                                    ),
+                                    features: [feature]
+                                )
+                                return (facet, handle, profileBasic)
+                            }
+                            return (nil, handle, nil)
+                        }
+                        #endif
+
                         let params = AppBskyActorSearchActorsTypeahead.Parameters(q: handle, limit: 1)
                         let (responseCode, searchResponse) = try await client.app.bsky.actor.searchActorsTypeahead(input: params)
 
@@ -1647,9 +1803,7 @@ extension PostComposerViewModel {
                                 debug: nil
                             )
 
-                            let byteRange = await MainActor.run {
-                                self.calculateByteRange(for: range, in: text)
-                            }
+                            let byteRange = Self.calculateByteRange(for: range, in: text)
                             let mention = AppBskyRichtextFacet.Mention(did: profile.did)
                             let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
 
@@ -1682,7 +1836,7 @@ extension PostComposerViewModel {
         }
     }
 
-    private func calculateByteRange(for range: NSRange, in text: String) -> NSRange {
+    private nonisolated static func calculateByteRange(for range: NSRange, in text: String) -> NSRange {
         // Convert NSRange to byte range for UTF-8 encoding
         let nsString = text as NSString
         let substring = nsString.substring(with: range)

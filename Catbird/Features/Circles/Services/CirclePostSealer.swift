@@ -36,10 +36,13 @@ enum CircleMediaSealer {
     alt: String?,
     width: Int?,
     height: Int?,
-    upload: (_ ciphertext: Data, _ mimeType: String) async throws -> Blob
+    upload: @Sendable (_ ciphertext: Data, _ mimeType: String) async throws -> Blob
   ) async throws -> CircleEncryptedMedia {
+    try Task.checkCancellation()
     let clean = try withoutIdentifyingMetadata(jpeg)
+    try Task.checkCancellation()
     let sealed = try BlobCrypto.encrypt(plaintext: clean)
+    try Task.checkCancellation()
     let blob = try await upload(sealed.ciphertext, ciphertextMimeType)
     return CircleEncryptedMedia(
       blob: blob,

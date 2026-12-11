@@ -243,6 +243,18 @@ final class PostComposerViewModel {
   #if DEBUG
   @ObservationIgnored
   var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
+  @ObservationIgnored
+  var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
+  @ObservationIgnored
+  var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
+  @ObservationIgnored
+  var threadSubmitForTesting: (
+    @Sendable (
+      _ posts: [String],
+      _ facets: [[AppBskyRichtextFacet]],
+      _ embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]
+    ) async throws -> Void
+  )?
   #endif
 
   // MARK: - Constants

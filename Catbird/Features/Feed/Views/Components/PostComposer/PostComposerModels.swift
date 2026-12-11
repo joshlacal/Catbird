@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Tenor API Models (shared with GifPickerView)
 
-struct TenorGif: Codable, Identifiable, Hashable {
+struct TenorGif: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let content_description: String
@@ -19,7 +19,7 @@ struct TenorGif: Codable, Identifiable, Hashable {
     let content_description_source: String
 }
 
-struct TenorMediaFormats: Codable, Hashable {
+struct TenorMediaFormats: Codable, Hashable, Sendable {
     let gif: TenorMediaItem?
     let mediumgif: TenorMediaItem?
     let tinygif: TenorMediaItem?
@@ -37,7 +37,7 @@ struct TenorMediaFormats: Codable, Hashable {
     let nanogifpreview: TenorMediaItem?
 }
 
-struct TenorMediaItem: Codable, Hashable {
+struct TenorMediaItem: Codable, Hashable, Sendable {
     let url: String
     let dims: [Int]
     let duration: Double?
