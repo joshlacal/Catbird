@@ -599,6 +599,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   /// When the relationship data was last synced with the server
   private var lastRelationshipSync: Date?
 
+  /// Maximum number of `listNotifications` pages scanned during client-side unread reconciliation.
+  static let unreadReconciliationPageLimit = 5
+  /// Page size requested when scanning unread notifications for client-side visibility filtering.
+  static let unreadReconciliationPageSize = 50
+
   /// Current count of unread notifications
   var unreadCount: Int = 0
 
@@ -606,6 +611,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   private var unreadCheckTimer: Timer?
   @ObservationIgnored private let pollingBarrier = AccountPollingBarrier()
   @ObservationIgnored private var unreadCheckTask: Task<Void, Never>?
+  @ObservationIgnored private var unreadCheckGeneration: UInt64 = 0
   @ObservationIgnored private var foregroundCheckTask: Task<Void, Never>?
   @ObservationIgnored private var resumeUnreadChecking = false
   @ObservationIgnored private var lastUnreadCheckAt: Date?
@@ -616,6 +622,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     if !pollingBarrier.isSuspended { resumeUnreadChecking = unreadCheckTimer != nil }
     pollingBarrier.suspend(accountDID: currentAccountDID)
     clientGeneration &+= 1
+    unreadCheckGeneration &+= 1
     unreadCheckTimer?.invalidate()
     unreadCheckTimer = nil
     let tasks = [unreadCheckTask, foregroundCheckTask].compactMap { $0 }
@@ -659,18 +666,35 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   @MainActor
-  func scheduleUnreadCheck() {
+  func scheduleUnreadCheck(ignoringThrottle: Bool = false) {
     guard !pollingBarrier.isSuspended else { return }
-    if let last = lastUnreadCheckAt, Date().timeIntervalSince(last) < 15.0 {
-      return
+    if !ignoringThrottle {
+      if let last = lastUnreadCheckAt, Date().timeIntervalSince(last) < 15.0 {
+        return
+      }
+      guard unreadCheckTask == nil else { return }
+    } else {
+      unreadCheckTask?.cancel()
     }
-    guard unreadCheckTask == nil else { return }
-    unreadCheckTask = Task { [weak self] in
+    unreadCheckGeneration &+= 1
+    let generation = unreadCheckGeneration
+    unreadCheckTask = Task { @MainActor [weak self] in
       guard let self else { return }
       defer {
-        self.unreadCheckTask = nil
+        if self.unreadCheckGeneration == generation {
+          self.unreadCheckTask = nil
+        }
       }
       await self.checkUnreadNotifications()
+    }
+  }
+
+  private func reconcileUnreadCountForPreferenceChange() {
+    guard client != nil, !pollingBarrier.isSuspended,
+      lastUnreadCheckAt != nil || unreadCount > 0
+    else { return }
+    Task { @MainActor [weak self] in
+      self?.scheduleUnreadCheck(ignoringThrottle: true)
     }
   }
 
@@ -743,9 +767,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     clientGeneration &+= 1
     preferenceMutationGeneration &+= 1
     chatPreferenceChangeGeneration &+= 1
+    unreadCheckGeneration &+= 1
     let generation = clientGeneration
     self.client = newClient
     shouldPersistChatPreference = false
+    unreadCheckTask?.cancel()
+    unreadCheckTask = nil
+    lastUnreadCheckAt = nil
     activePreferenceMutationTask?.cancel()
     activePreferenceMutationTask = nil
     activePreferenceLoadTask?.cancel()
@@ -917,6 +945,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     failedPreferencesMutation = nil
     preferencesState = .ready
     syncChatNotificationPreferenceFromPreferences()
+    reconcileUnreadCountForPreferenceChange()
   }
 
   @MainActor
@@ -1248,6 +1277,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           self.preferences = prior
           self.serverPreferencesSnapshot = self.priorConfirmedServerSnapshot
           self.syncChatNotificationPreferenceFromPreferences()
+          self.reconcileUnreadCountForPreferenceChange()
         }
         self.priorConfirmedPreferences = nil
         self.priorConfirmedServerSnapshot = nil
@@ -1379,7 +1409,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     clientGeneration &+= 1
     preferenceMutationGeneration &+= 1
     chatPreferenceChangeGeneration &+= 1
+    unreadCheckGeneration &+= 1
     shouldPersistChatPreference = false
+    unreadCheckTask?.cancel()
+    unreadCheckTask = nil
+    lastUnreadCheckAt = nil
     activePreferenceMutationTask?.cancel()
     activePreferenceLoadTask?.cancel()
     activePreferenceLoadTask = nil
@@ -1428,17 +1462,39 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
+    let generation = clientGeneration
+    guard let did = currentAccountDID else { return }
+
     do {
-      let generation = clientGeneration
-      guard let did = currentAccountDID else { return }
       await configureNotificationServiceRouting(on: client)
       let authenticatedDID = try await preferencesService.authenticatedDID(client)
       guard !Task.isCancelled, authenticatedDID == did,
+        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
         isCurrentNotificationClient(client, generation: generation, accountDID: did)
       else { return }
-      let count = try await preferencesService.unreadCount(client)
+      let rawCount = try await preferencesService.unreadCount(client)
 
       guard !Task.isCancelled,
+        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
+        isCurrentNotificationClient(client, generation: generation, accountDID: did)
+      else { return }
+
+      let activePreferences = preferences
+      let count: Int
+      if rawCount > 0, activePreferences.hasInAppVisibilityRestrictions {
+        count = try await countVisibleUnreadNotifications(
+          using: client,
+          preferences: activePreferences,
+          pollingTicket: pollingTicket,
+          generation: generation,
+          accountDID: did
+        )
+      } else {
+        count = rawCount
+      }
+
+      guard !Task.isCancelled,
+        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
         isCurrentNotificationClient(client, generation: generation, accountDID: did)
       else { return }
       lastUnreadCheckAt = Date()
@@ -1465,10 +1521,76 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
         notificationLogger.info("Unread notification count updated: \(self.unreadCount)")
       }
+    } catch is CancellationError {
+      return
     } catch {
+      guard !Task.isCancelled,
+        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
+        isCurrentNotificationClient(client, generation: generation, accountDID: did)
+      else { return }
       notificationLogger.error("Error checking unread notifications: \(error.localizedDescription)")
       lastUnreadCheckAt = Date()
     }
+  }
+
+  /// Scans bounded unread pages from `listNotifications` and counts unread items allowed by
+  /// `NotificationListVisibilityPolicy` without altering upstream read state.
+  @MainActor
+  private func countVisibleUnreadNotifications(
+    using client: ATProtoClient,
+    preferences: NotificationPreferences,
+    pollingTicket: AccountPollingBarrier.Ticket,
+    generation: UInt64,
+    accountDID: String
+  ) async throws -> Int {
+    var visibleUnreadCount = 0
+    var cursor: String?
+    var pagesFetched = 0
+
+    while pagesFetched < Self.unreadReconciliationPageLimit {
+      try Task.checkCancellation()
+      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
+        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
+      else {
+        throw CancellationError()
+      }
+
+      let page = try await preferencesService.listNotifications(
+        client,
+        cursor,
+        Self.unreadReconciliationPageSize
+      )
+      pagesFetched += 1
+
+      try Task.checkCancellation()
+      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
+        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
+      else {
+        throw CancellationError()
+      }
+
+      var encounteredReadNotification = false
+      for notification in page.notifications {
+        if notification.isRead {
+          encounteredReadNotification = true
+          continue
+        }
+        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences) {
+          visibleUnreadCount += 1
+        }
+      }
+
+      if encounteredReadNotification {
+        break
+      }
+
+      guard let nextCursor = page.cursor, !nextCursor.isEmpty, nextCursor != cursor else {
+        break
+      }
+      cursor = nextCursor
+    }
+
+    return visibleUnreadCount
   }
 
   /// Update unread count after notifications are marked as seen
@@ -3631,6 +3753,23 @@ struct NotificationPreferencesService: Sendable {
   var fetch: @MainActor @Sendable (ATProtoClient) async throws -> AppBskyNotificationDefs.Preferences
   var save: @MainActor @Sendable (ATProtoClient, AppBskyNotificationPutPreferencesV2.Input) async throws -> AppBskyNotificationDefs.Preferences?
   var unreadCount: @MainActor @Sendable (ATProtoClient) async throws -> Int
+  var listNotifications: @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output
+
+  init(
+    authenticatedDID: @escaping @MainActor @Sendable (ATProtoClient) async throws -> String,
+    fetch: @escaping @MainActor @Sendable (ATProtoClient) async throws -> AppBskyNotificationDefs.Preferences,
+    save: @escaping @MainActor @Sendable (ATProtoClient, AppBskyNotificationPutPreferencesV2.Input) async throws -> AppBskyNotificationDefs.Preferences?,
+    unreadCount: @escaping @MainActor @Sendable (ATProtoClient) async throws -> Int,
+    listNotifications: @escaping @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output = { _, _, _ in
+      AppBskyNotificationListNotifications.Output(cursor: nil, notifications: [])
+    }
+  ) {
+    self.authenticatedDID = authenticatedDID
+    self.fetch = fetch
+    self.save = save
+    self.unreadCount = unreadCount
+    self.listNotifications = listNotifications
+  }
 
   static let live = Self(
     authenticatedDID: { try await $0.getDid() },
@@ -3654,6 +3793,15 @@ struct NotificationPreferencesService: Sendable {
         throw NotificationManager.NotificationServiceError.serverError("Couldn’t load unread activity (HTTP \(code)).")
       }
       return output.count
+    },
+    listNotifications: { client, cursor, limit in
+      let (code, output) = try await client.app.bsky.notification.listNotifications(
+        input: .init(limit: limit, cursor: cursor)
+      )
+      guard code == 200, let output else {
+        throw NotificationManager.NotificationServiceError.serverError("Couldn’t load unread notifications (HTTP \(code)).")
+      }
+      return output
     }
   )
 }
@@ -3672,6 +3820,32 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
   public var subscribedPost: AppBskyNotificationDefs.Preference
   public var unverified: AppBskyNotificationDefs.Preference
   public var verified: AppBskyNotificationDefs.Preference
+
+  /// Reports whether any in-app notification category hides items (`list == false`)
+  /// or restricts its audience to followed authors (`include == "follows"`).
+  public var hasInAppVisibilityRestrictions: Bool {
+    let filterable: [AppBskyNotificationDefs.FilterablePreference] = [
+      follow,
+      like,
+      likeViaRepost,
+      mention,
+      quote,
+      reply,
+      repost,
+      repostViaRepost
+    ]
+    if filterable.contains(where: { !$0.list || $0.include == "follows" }) {
+      return true
+    }
+
+    let simple: [AppBskyNotificationDefs.Preference] = [
+      starterpackJoined,
+      subscribedPost,
+      unverified,
+      verified
+    ]
+    return simple.contains(where: { !$0.list })
+  }
 
   public init() {
     chat = .init(include: "all", push: true)
