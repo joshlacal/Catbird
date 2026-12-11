@@ -103,6 +103,7 @@ struct FollowersView: View {
     }
 }
 
+#if DEBUG
 #Preview("FollowersView") {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -114,3 +115,4 @@ struct FollowersView: View {
     }
   }
 }
+#endif

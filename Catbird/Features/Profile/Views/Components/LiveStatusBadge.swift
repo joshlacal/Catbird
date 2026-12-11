@@ -66,6 +66,7 @@ struct LiveStatusBadge: View {
   }
 }
 
+#if DEBUG
 #Preview("LiveStatusBadge") {
   VStack(spacing: 12) {
     LiveStatusBadge()
@@ -74,3 +75,4 @@ struct LiveStatusBadge: View {
   .padding()
   .previewWithAuthenticatedState()
 }
+#endif

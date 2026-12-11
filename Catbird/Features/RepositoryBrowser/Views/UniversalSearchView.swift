@@ -21,7 +21,13 @@ struct RepositoryUniversalSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Experimental warning header
-                ExperimentalSearchHeader(repository: repository)
+                RepositoryExperimentalHeader(
+                    title: "UNIVERSAL SEARCH",
+                    subtitle: Text(
+                        "Search across all parsed data from \(repository.userHandle)'s repository. Results may be incomplete.",
+                        comment: "Disclaimer header on universal repository search view. Placeholder is the repository owner's handle."
+                    )
+                )
                     .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
                 
                 // Search content
@@ -119,13 +125,13 @@ struct RepositoryUniversalSearchView: View {
                             }) {
                                 HStack {
                                     Image(systemName: "clock")
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(.secondary)
                                     Text(query)
-                                        .foregroundColor(.primary)
+                                        .foregroundStyle(.primary)
                                     Spacer()
                                     Image(systemName: "arrow.up.left")
                                         .appFont(AppTextRole.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundStyle(.secondary)
                                 }
                                 .padding()
                                 .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
@@ -161,11 +167,11 @@ struct RepositoryUniversalSearchView: View {
             
             Text("Searching...")
                 .appFont(AppTextRole.headline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Text("Scanning \(repository.totalRecordCount) records", comment: "Progress subtitle while searching repository records. Placeholder is the total record count.")
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .frame(maxHeight: .infinity)
     }
@@ -176,7 +182,7 @@ struct RepositoryUniversalSearchView: View {
         VStack(spacing: 20) {
             Image(systemName: "magnifyingglass")
                 .appFont(size: 64)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Text("No Results")
                 .appFont(AppTextRole.title2)
@@ -184,7 +190,7 @@ struct RepositoryUniversalSearchView: View {
             
             Text("No results found for \"\(viewModel.searchQuery)\"\n\nTry adjusting your search terms or using the advanced search options.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Button("Advanced Search") {
                 showingAdvancedSearch = true
@@ -702,36 +708,6 @@ final class UniversalSearchViewModel {
 
 // MARK: - Supporting Views
 
-private struct ExperimentalSearchHeader: View {
-    let repository: RepositoryRecord
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("UNIVERSAL SEARCH")
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.orange)
-                    
-                    Text(
-                        "Search across all parsed data from \(repository.userHandle)'s repository. Results may be incomplete.",
-                        comment: "Disclaimer header on universal repository search view. Placeholder is the repository owner's handle."
-                    )
-                        .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
-                }
-                
-                Spacer()
-            }
-        }
-        .padding()
-    }
-}
-
 private struct SearchTipRow: View {
     let icon: String
     let tip: LocalizedStringResource
@@ -740,7 +716,7 @@ private struct SearchTipRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .foregroundColor(Color.accentColor)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 20)
             
             VStack(alignment: .leading, spacing: 2) {
@@ -750,7 +726,7 @@ private struct SearchTipRow: View {
                 
                 Text("e.g. \"\(example)\"", comment: "Example search query shown beneath a search tip. Placeholder is a literal query example.")
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             
             Spacer()
@@ -767,7 +743,7 @@ private struct QuickStatView: View {
         VStack(spacing: 4) {
             Image(systemName: icon)
                 .appFont(AppTextRole.title2)
-                .foregroundColor(Color.accentColor)
+                .foregroundStyle(Color.accentColor)
             
             Text(verbatim: value)
                 .appFont(AppTextRole.headline)
@@ -775,7 +751,7 @@ private struct QuickStatView: View {
             
             Text(label)
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding()
@@ -820,7 +796,7 @@ private struct SearchTypeTag: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(type.color.opacity(0.2))
-        .foregroundColor(type.color)
+        .foregroundStyle(type.color)
         .clipShape(Radius.sm.shape)
     }
 }
@@ -832,7 +808,7 @@ private struct SearchResultTypeHeader: View {
     var body: some View {
         HStack {
             Image(systemName: type.systemImage)
-                .foregroundColor(type.color)
+                .foregroundStyle(type.color)
             Text(
                 "\(type.displayName) (\(count.formatted(.number)))",
                 comment: "Section header for a category of repository search results. First placeholder is the category name, second is the formatted count."
@@ -851,29 +827,29 @@ private struct RepoSearchResultRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Image(systemName: result.type.systemImage)
-                        .foregroundColor(result.type.color)
+                        .foregroundStyle(result.type.color)
                         .frame(width: 20)
                     
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: result.title)
                             .appFont(AppTextRole.body)
                             .fontWeight(.medium)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(2)
                         
                         Text(verbatim: result.subtitle)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Spacer()
                     
                     VStack(alignment: .trailing, spacing: 2) {
-                        ConfidenceBadge(confidence: result.confidence)
+                        RepositoryConfidenceBadge(confidence: result.confidence)
                         
                         if !result.parseSuccessful {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.orange)
+                                .foregroundStyle(.orange)
                                 .appFont(AppTextRole.caption)
                         }
                     }
@@ -881,12 +857,12 @@ private struct RepoSearchResultRow: View {
                 
                 Text(verbatim: result.content)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(3)
                 
                 Text(result.date, style: .relative)
                     .appFont(AppTextRole.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
         }
@@ -901,7 +877,7 @@ private struct AdvancedSearchView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Form {
                 Section("Date Range") {
                     DatePicker("Start Date", selection: Binding(
@@ -989,14 +965,14 @@ private struct SearchResultDetailView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Result header
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Image(systemName: result.type.systemImage)
-                                .foregroundColor(result.type.color)
+                                .foregroundStyle(result.type.color)
                             
                             Text(result.type.displayName)
                                 .appFont(AppTextRole.title2)
@@ -1005,7 +981,7 @@ private struct SearchResultDetailView: View {
                         
                         Text(result.date, style: .relative)
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Divider()
@@ -1055,10 +1031,10 @@ private struct SearchResultMetadataGrid: View {
             GridItem(.flexible()),
             GridItem(.flexible())
         ], spacing: 12) {
-            MetadataItem(label: "Type", value: result.type.displayName)
-            MetadataItem(label: "Record Key", value: result.recordKey)
-            MetadataItem(label: "Confidence", value: result.confidence.formatted(.percent.precision(.fractionLength(1))))
-            MetadataItem(
+            RepositoryMetadataItem(label: "Type", value: result.type.displayName)
+            RepositoryMetadataItem(label: "Record Key", value: result.recordKey)
+            RepositoryMetadataItem(label: "Confidence", value: result.confidence.formatted(.percent.precision(.fractionLength(1))))
+            RepositoryMetadataItem(
                 label: "Parse Status",
                 value: result.parseSuccessful
                     ? String(localized: "Success", comment: "Record parse status when parsing succeeded.")
@@ -1183,45 +1159,6 @@ enum SearchSortOrder: String, CaseIterable {
         case .type:
             return "textformat"
         }
-    }
-}
-
-// Reuse components
-private struct ConfidenceBadge: View {
-    let confidence: Double
-
-    private var tone: CatbirdBadgeTone {
-        if confidence >= 0.9 {
-            return .success
-        } else if confidence >= 0.7 {
-            return .warning
-        } else {
-            return .danger
-        }
-    }
-
-    var body: some View {
-        CatbirdBadge(Text(confidence, format: .percent.precision(.fractionLength(0))), tone: tone)
-    }
-}
-
-private struct MetadataItem: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            Text(verbatim: value)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
     }
 }
 

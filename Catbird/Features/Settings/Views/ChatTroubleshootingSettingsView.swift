@@ -104,9 +104,11 @@ struct ChatTroubleshootingSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview("ChatTroubleshootingSettingsView") {
   NavigationStack {
     ChatTroubleshootingSettingsView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

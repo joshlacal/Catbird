@@ -129,6 +129,7 @@ struct ThreadSeparatorView: View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     VStack(spacing: 20) {
@@ -147,4 +148,5 @@ struct ThreadSeparatorView: View {
       .padding()
   }
 }
+#endif
 

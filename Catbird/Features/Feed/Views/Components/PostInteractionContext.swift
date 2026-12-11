@@ -40,6 +40,7 @@ struct PostInteractionContext: View {
     }
 }
 
+#if DEBUG
 #Preview("PostInteractionContext") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -48,3 +49,4 @@ struct PostInteractionContext: View {
       .padding()
   }
 }
+#endif
