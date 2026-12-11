@@ -221,8 +221,8 @@ struct PostView: View, Identifiable {
 
   // Using design tokens for consistent spacing
   fileprivate static let baseUnit: CGFloat = 3
-  private static let avatarSize: CGFloat = DesignTokens.Size.avatarLG  // 48pt (16 * 3)
-  private static let avatarContainerWidth: CGFloat = DesignTokens.Spacing.custom(18)  // 54pt (18 * 3)
+  private static let avatarSize: CGFloat = AvatarSize.lg  // 48pt
+  private static let avatarContainerWidth: CGFloat = AvatarSize.lg + Space.sm  // 56pt
 
   // MARK: - Initialization
   init(
@@ -654,7 +654,7 @@ private struct PostContentLayout: View {
           .padding(.horizontal, PostView.baseUnit)
           .padding(.top, PostView.baseUnit)
         }
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.xs) {
+        HStack(alignment: .top, spacing: Space.xs) {
           postAvatar(concealed: moderation.concealsAvatar)
           postContentColumn(moderation)
         }
@@ -674,7 +674,7 @@ private struct PostContentLayout: View {
   }
 
   private func postContentColumn(_ moderation: PostModerationPresentation) -> some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       if let error = displayError {
         // Show error content
         errorContentView(for: error)

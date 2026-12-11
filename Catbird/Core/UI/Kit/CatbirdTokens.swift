@@ -5,7 +5,7 @@
 //  Token layer for the Catbird UI kit (docs/execution-plans/2026-11-25-catbird-ui-cohesion.md).
 //  Spacing and motion intent come from CatbirdBrand; the radius scale is local
 //  (decision 1 in the plan: the tuned feed is the reference, not Brand.radius).
-//  New code uses these. `DesignTokens` (3pt grid) is legacy.
+//  Canonical 4pt token scale (Space, Radius, ControlHeight, AvatarSize, Motion).
 //
 
 import CatbirdBrand

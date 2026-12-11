@@ -137,7 +137,6 @@ struct HomeView: View {
           )
         }
         .navigationTitle(currentFeedName)
-        .ensureNavigationFonts()
         .modifier(HomeLargeToolbarTitleModifier())
         .modifier(HomeFeedTitleMenuModifier(fetchType: selectedFeed, model: feedContext))
         .modifier(HomeNavigationToolbarModifier(
@@ -153,7 +152,6 @@ struct HomeView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
   }
 

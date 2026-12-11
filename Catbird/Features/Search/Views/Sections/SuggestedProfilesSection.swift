@@ -83,7 +83,7 @@ public struct SuggestedProfilesSection: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.base) {
+    VStack(alignment: .leading, spacing: Space.md) {
       headerView
       categoryTabBar
       contentArea
@@ -167,16 +167,16 @@ public struct SuggestedProfilesSection: View {
 
   private func profileCard(profile: AppBskyActorDefs.ProfileView) -> some View {
     let layout = dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.base))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: DesignTokens.Spacing.base))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: Space.md))
 
     return layout {
       Button { onSelectProfile(profile) } label: {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.base) {
+        HStack(alignment: .top, spacing: Space.md) {
           AsyncProfileImage(
             url: URL(string: profile.avatar?.uriString() ?? ""), size: 48, did: profile.did.didString(),
             labels: profile.labels)
-          VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+          VStack(alignment: .leading, spacing: Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
               Text(profile.displayName ?? profile.handle.description)
                 .appFont(size: Typography.Size.body, weight: .semibold, relativeTo: .body)
@@ -210,7 +210,7 @@ public struct SuggestedProfilesSection: View {
       EnhancedFollowButton(profile: profile)
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, DesignTokens.Spacing.base)
+    .padding(.vertical, Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 }

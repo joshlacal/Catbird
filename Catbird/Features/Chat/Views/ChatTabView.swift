@@ -467,7 +467,7 @@ struct ChatTabView: View {
           Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
         } description: {
           Text(verbatim: message)
-            .enhancedAppBody()
+            .appFont(AppTextRole.body)
         } actions: {
           Button("Try Again") {
             Task { await retryAllConversations() }
@@ -711,7 +711,7 @@ struct ChatTabView: View {
           }
         }
       }
-      .spacingSM(.vertical)
+      .padding(.vertical, Space.sm)
     }
     .buttonStyle(.plain)
     .disabled(profileBasic.chatDisabled == true)

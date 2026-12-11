@@ -569,8 +569,13 @@ struct AccountSwitcherView: View {
   private func accountRowContent(for account: AccountViewModel) -> some View {
     HStack(spacing: 12) {
       // Avatar
-      ProfileAvatarView(url: account.avatar, fallbackText: account.handle.prefix(1).uppercased())
-        .frame(width: 36, height: 36)
+      ProfileAvatarView(
+        url: account.avatar,
+        fallbackText: account.displayName ?? account.handle,
+        size: AvatarSize.md,
+        did: account.did
+      )
+      .frame(width: 36, height: 36)
 
       // Account info
       VStack(alignment: .leading, spacing: 2) {
@@ -825,35 +830,20 @@ private struct ToolbarTitleModifier: ViewModifier {
 struct ProfileAvatarView: View {
   let url: URL?
   let fallbackText: String
-  var size: CGFloat = 40
-  @Environment(\.catbirdTheme) private var theme
-  
+  var size: CGFloat = AvatarSize.md
+  var did: String? = nil
+  var labels: [ComAtprotoLabelDefs.Label]? = nil
+
   var body: some View {
-    ZStack {
-      Circle()
-        .fill(theme.accentChrome.opacity(0.2))
-        .frame(width: size, height: size)
-      
-      if let url = url {
-        LazyImage(url: url) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-              .frame(width: size, height: size)
-              .clipShape(Circle())
-          } else {
-            Text(fallbackText)
-              .appFont(size: size * 0.5)
-              .foregroundStyle(theme.accentText)
-          }
-        }
-      } else {
-        Text(fallbackText)
-          .appFont(size: size * 0.5)
-          .foregroundStyle(theme.accentText)
-      }
-    }
+    CatbirdAvatar(
+      url: url,
+      displayName: fallbackText.isEmpty ? nil : fallbackText,
+      handle: nil,
+      size: size,
+      shape: .circle,
+      did: did,
+      labels: labels
+    )
   }
 }
 

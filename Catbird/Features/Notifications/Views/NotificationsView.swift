@@ -431,7 +431,7 @@ struct NotificationsView: View {
             ProgressView("Loading notifications")
             Spacer()
           }
-          .padding(.vertical, DesignTokens.Spacing.xl)
+          .padding(.vertical, Space.xl)
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         } else if viewModel.groupedNotifications.isEmpty && appState.circlesEnabled {
