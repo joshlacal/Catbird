@@ -140,6 +140,7 @@ struct GatewaySessionRejectionTests {
       let pending = pauseValidation(on: fixture)
       await pending.validated.wait()
       do {
+        fixture.manager.setActiveOAuthFlowForTesting(true)
         try await fixture.manager.handleGatewayCallback(URL(string: "https://client.example/oauth/callback?code=synthetic")!)
       } catch {
         // Always release the deterministic barrier, including a failed fixture setup.
