@@ -284,6 +284,23 @@ struct FeedRowLayout: Equatable, Sendable {
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
   let dividerFrame: CGRect
+
+  var postSectionLayout: FeedRowPostSectionLayout {
+    FeedRowPostSectionLayout(
+      postContainerFrame: postContainerFrame,
+      avatarFrame: avatarFrame,
+      nameFrame: nameFrame,
+      badgeFrame: badgeFrame,
+      automationBadgeFrame: automationBadgeFrame,
+      pronounsFrame: pronounsFrame,
+      handleFrame: handleFrame,
+      timeFrame: timeFrame,
+      optionsButtonFrame: optionsButtonFrame,
+      replyIndicatorFrame: replyIndicatorFrame,
+      textFrame: textFrame,
+      embedLayout: embedLayout,
+      actionBarFrame: actionBarFrame)
+  }
 }
 
 // MARK: - Feed Row Layout Engine
