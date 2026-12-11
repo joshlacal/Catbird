@@ -461,6 +461,201 @@ struct NativeRowMediaZoomTransitionTests {
     #expect(source.sourceView(forIndex: 0) === grid.slotViewForTesting(at: 0))
   }
 
+  @Test("Parent section image tap delivers a live zoom source and placeholder images")
+  func parentSectionImageTapProvidesLiveZoomSourceAndPlaceholders() throws {
+    let (window, controller) = try makeWindowHost()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    var capturedSource: NativeRowMediaZoomSource?
+    var capturedIndex: Int?
+    var capturedPlaceholders: [String: UIImage] = [:]
+    let actions = NativeFeedRowActions(
+      openPost: { _ in },
+      openProfile: { _ in },
+      openLink: { _ in },
+      openImagesWithZoom: { _, index, source, placeholders in
+        capturedIndex = index
+        capturedSource = source
+        capturedPlaceholders = placeholders
+      },
+      actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions },
+      optionsMenu: { _ in [] },
+      layoutWidthChanged: { _, _ in }
+    )
+
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let images = [makeViewImage(id: "parent-img-0"), makeViewImage(id: "parent-img-1")]
+    let imgContent = NativeFeedRowEmbedContent.ImagesContent(images: images, aspectRatio: 1.667)
+    let content = try makeParentMediaRowContent(
+      postKey: "parent-zoom-images",
+      parentEmbedInput: .images(aspectRatio: imgContent.aspectRatio, count: images.count),
+      parentEmbedContent: .images(imgContent),
+      typography: typography
+    )
+
+    let cell = NativeFeedPostCell(frame: CGRect(x: 0, y: 80, width: content.layout.width, height: content.layout.height))
+    controller.view.addSubview(cell)
+    cell.configure(content, typography: typography, actions: actions, shadowUpdates: nil)
+    cell.layoutIfNeeded()
+
+    let parentSection = try #require(cell.parentSectionViewForTesting)
+    let parentGrid = try #require(parentSection.imageGridViewForTesting)
+    let secondSlot = try #require(parentGrid.slotViewForTesting(at: 1))
+    let placeholder = makePlaceholderImage()
+    let slotImageView = try #require(secondSlot.subviews.first as? UIImageView)
+    slotImageView.image = placeholder
+
+    #expect(secondSlot.accessibilityActivate())
+    #expect(capturedIndex == 1)
+    let source = try #require(capturedSource)
+    #expect(source.sourceView(forIndex: 1) === secondSlot)
+    #expect(source.sourceView(forIndex: 0) === parentGrid.slotViewForTesting(at: 0))
+    #expect(!capturedPlaceholders.isEmpty)
+    #expect(capturedPlaceholders[images[1].id] === placeholder)
+  }
+
+  @Test("Parent section fullscreen video tap delivers a live zoom source and clears on reuse")
+  func parentSectionVideoTapProvidesLiveZoomSource() throws {
+    let (window, controller) = try makeWindowHost()
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    var capturedModelID: String?
+    var capturedSource: NativeRowMediaZoomSource?
+    let actions = NativeFeedRowActions(
+      openPost: { _ in },
+      openProfile: { _ in },
+      openLink: { _ in },
+      openFullscreenVideoWithZoom: { _, model, source in
+        capturedModelID = model.id
+        capturedSource = source
+      },
+      actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions },
+      optionsMenu: { _ in [] },
+      layoutWidthChanged: { _, _ in }
+    )
+
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let (videoContent, model) = try makeParentVideoFixture()
+    let content = try makeParentMediaRowContent(
+      postKey: "parent-zoom-video",
+      parentEmbedInput: .video(aspectRatio: videoContent.aspectRatio),
+      parentEmbedContent: .video(videoContent),
+      typography: typography
+    )
+
+    let cell = NativeFeedPostCell(frame: CGRect(x: 0, y: 80, width: content.layout.width, height: content.layout.height))
+    controller.view.addSubview(cell)
+    cell.configure(content, typography: typography, actions: actions, shadowUpdates: nil)
+    cell.layoutIfNeeded()
+
+    let parentSection = try #require(cell.parentSectionViewForTesting)
+    let parentVideo = try #require(parentSection.videoEmbedViewForTesting)
+    let handler = try #require(parentVideo.onOpenFullscreenVideo)
+    handler(AVPlayer(), model)
+
+    #expect(capturedModelID == videoContent.modelID)
+    let source = try #require(capturedSource)
+    #expect(source.sourceView(forIndex: 0) === parentVideo)
+
+    cell.prepareForReuse()
+    #expect(source.sourceView(forIndex: 0) == nil)
+  }
+
+  private func makeParentVideoFixture() throws -> (NativeFeedRowEmbedContent.VideoContent, VideoModel) {
+    let playlistURL = try #require(URL(string: "https://video.bsky.app/watch/parent-playlist.m3u8"))
+    let cid = CIDString(CID.fromDAGCBOR(Data("parent-video-zoom".utf8)))
+    let rawAspect = VideoModel.AspectRatio(width: 1600, height: 900)
+    let videoContent = NativeFeedRowEmbedContent.VideoContent(
+      postID: "parent-zoom-video",
+      modelID: "video-parent-zoom-cid",
+      cid: cid,
+      playlistURL: playlistURL,
+      thumbnailURL: nil,
+      aspectRatio: 16.0 / 9.0,
+      rawAspectRatio: rawAspect,
+      alt: "Parent clip",
+      isGif: false,
+      postDate: Date()
+    )
+    let model = VideoModel(
+      id: videoContent.modelID,
+      url: playlistURL,
+      type: .hlsStream(playlistURL: playlistURL, cid: cid, aspectRatio: rawAspect),
+      aspectRatio: videoContent.aspectRatio,
+      thumbnailURL: nil,
+      alt: videoContent.alt
+    )
+    return (videoContent, model)
+  }
+
+  private func makePlaceholderImage() -> UIImage {
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+    return renderer.image { context in
+      UIColor.systemBlue.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+    }
+  }
+
+  private func makeParentMediaRowContent(
+    postKey: String,
+    parentEmbedInput: FeedRowEmbedLayoutInput,
+    parentEmbedContent: NativeFeedRowEmbedContent,
+    typography: FeedRowTypography
+  ) throws -> NativeFeedRowContent {
+    let cached = try FeedRowTestPosts.cachedPost(text: "Child reply", langs: ["en"], asReply: true, postKey: postKey)
+    let item = try cached.feedViewPost
+    guard case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent else {
+      throw NSError(domain: "NativeRowMediaZoomTransitionTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Expected parent post"])
+    }
+    let base = try NativeFeedRowTestFactory.content(text: "Child reply", postKey: postKey)
+    let parentText = NSAttributedString(string: "Parent with media", attributes: [.font: typography.body])
+    let input = FeedRowLayoutInput(
+      postID: postKey,
+      width: NativeFeedRowTestFactory.width,
+      typography: typography,
+      displayName: base.displayName,
+      handle: base.handle,
+      timeText: base.timeText,
+      verificationSymbol: nil,
+      text: base.text,
+      contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3,
+      parentPost: .init(
+        displayName: "Parent Author",
+        handle: "@parent.test",
+        timeText: "10m",
+        verificationSymbol: nil,
+        text: parentText,
+        embed: parentEmbedInput
+      )
+    )
+    let layout = FeedRowLayoutEngine.layout(input)
+    let parentState = FeedActionBarState(
+      postURI: parentPost.uri.uriString(), replyCount: 0, isReplyDisabled: false,
+      repostCount: 0, isReposted: false, isQuoteDisabled: false, likeCount: 0, isLiked: false,
+      isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: false,
+      fonts: base.actionBarState.fonts
+    )
+    let parentContent = NativeFeedRowContent.ParentPostContent(
+      post: parentPost, text: parentText, displayName: "Parent Author", handle: "@parent.test",
+      timeText: "10m", timeAccessibilityLabel: "10 minutes ago", verification: nil,
+      actionBarState: parentState, actionBarCounts: nil, avatarURL: nil, embed: parentEmbedContent,
+      presentation: nil
+    )
+    return NativeFeedRowContent(
+      post: item.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, parentPost: parentContent
+    )
+  }
+
   @Test("aspectFitAlignmentRect computes centered media bounds inside safe area")
   func aspectFitAlignmentRectComputesMediaRect() throws {
     let safeBounds = CGRect(x: 0, y: 62, width: 402, height: 778)

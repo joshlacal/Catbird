@@ -911,7 +911,80 @@ struct NativeFeedPostCellTests {
     #expect(nestedGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
   }
 
+  @Test("Parent section delegates shadow updates and preserves accessibility state across reuse")
+  func parentSectionShadowUpdateAndReuseReset() throws {
+    let recorder = ActionRecorder()
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let (parentPost, content) = try makeParentReplyFixture(
+      postKey: "parent-reuse-child", typography: typography, parentLikeCount: 1)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
+    layOut(cell, content)
+
+    let parentSection = try #require(cell.parentSectionViewForTesting)
+    let parentLike = try #require(
+      parentSection.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "likeButton" })
+    #expect(parentLike.accessibilityLabel == "Like, 1 like")
+
+    cell.applyShadowUpdate(uri: parentPost.uri.uriString(), merged: try liked(parentPost, likeCount: 7), hasShadow: true)
+    #expect(cell.hasAppliedShadow(forURI: parentPost.uri.uriString()))
+    #expect(parentLike.accessibilityLabel == "Unlike, 7 likes")
+
+    cell.prepareForReuse()
+    #expect(parentSection.postURI == nil)
+    #expect(parentSection.accessibilityIdentifier == nil)
+
+    // Reconfigure with the same plain parent shape after reuse and verify accessibilityElements remain populated.
+    cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
+    let parentElements = try #require(parentSection.accessibilityElements as? [UIView])
+    #expect(parentElements == [
+      parentSection.avatarViewForTesting, parentSection.headerViewForTesting,
+      parentSection.optionsButtonForTesting, parentSection.textViewForTesting,
+      parentSection.actionBarForTesting
+    ])
+  }
+
   // MARK: - Helpers
+
+  private func makeParentReplyFixture(
+    postKey: String,
+    typography: FeedRowTypography,
+    parentLikeCount: Int
+  ) throws -> (parentPost: AppBskyFeedDefs.PostView, content: NativeFeedRowContent) {
+    let cached = try FeedRowTestPosts.cachedPost(text: "Child reply", langs: ["en"], asReply: true, postKey: postKey)
+    let item = try cached.feedViewPost
+    guard case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent else {
+      throw NSError(domain: "NativeFeedPostCellTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Expected parent post"])
+    }
+    let base = try NativeFeedRowTestFactory.content(text: "Child reply", postKey: postKey)
+    let parentText = NSAttributedString(string: "Parent body", attributes: [.font: typography.body])
+    let input = FeedRowLayoutInput(
+      postID: postKey, width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3,
+      parentPost: .init(
+        displayName: "Parent Author", handle: "@parent.test", timeText: "10m",
+        verificationSymbol: nil, text: parentText, embed: nil))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let parentState = FeedActionBarState(
+      postURI: parentPost.uri.uriString(), replyCount: 0, isReplyDisabled: false,
+      repostCount: 0, isReposted: false, isQuoteDisabled: false, likeCount: parentLikeCount, isLiked: false,
+      isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: false,
+      fonts: base.actionBarState.fonts)
+    let parentContent = NativeFeedRowContent.ParentPostContent(
+      post: parentPost, text: parentText, displayName: "Parent Author", handle: "@parent.test",
+      timeText: "10m", timeAccessibilityLabel: "10 minutes ago", verification: nil,
+      actionBarState: parentState, actionBarCounts: nil, avatarURL: nil, embed: nil,
+      presentation: nil)
+    let content = NativeFeedRowContent(
+      post: item.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, parentPost: parentContent)
+    return (parentPost, content)
+  }
 
   private func layOut(_ cell: NativeFeedPostCell, _ content: NativeFeedRowContent) {
     cell.frame = CGRect(x: 0, y: 0, width: content.layout.width, height: content.layout.height)
