@@ -10,6 +10,7 @@
 //
 
 import AppIntents
+import CatbirdSharedIntents
 import Foundation
 import Petrel
 

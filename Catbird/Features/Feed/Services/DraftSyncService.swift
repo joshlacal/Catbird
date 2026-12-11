@@ -8,6 +8,7 @@
 //  Sync is opt-in and never blocks a local save.
 //
 
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -1100,7 +1101,7 @@ final class DraftSyncService {
   /// Even our own install ID requires managed media paths that still exist.
   static func canRestoreMedia(_ draft: AppBskyDraftDefs.Draft) -> Bool {
     guard draft.deviceId == Self.deviceId else { return false }
-    let sharedDirectory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared")?
+    let sharedDirectory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName)?
       .appendingPathComponent("SharedDrafts", isDirectory: true)
     let roots = [sharedDirectory, FileManager.default.temporaryDirectory].compactMap { $0?.resolvingSymlinksInPath().standardizedFileURL.path }
     let extensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "mov", "mp4", "m4v"]

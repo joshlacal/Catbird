@@ -6,6 +6,8 @@
 //
 
 #if os(iOS)
+import CatbirdShared
+import CatbirdSharedIntents
 import WidgetKit
 import AppIntents
 
@@ -308,22 +310,28 @@ public struct SavedFeedQuery: EntityQuery {
     }
     
     private func loadSavedFeeds() -> [SavedFeedEntity] {
-        guard let sharedDefaults = UserDefaults(suiteName: "group.blue.catbird.shared"),
+        guard let sharedDefaults = AppGroupConstants.sharedDefaults,
               let accountDID = WidgetDataReader.activeAccountDID() else {
             return []
         }
 
-        let decoder = JSONDecoder()
-
         // The app stores these per account (see FeedWidgetDataProvider.updateSharedFeedPreferences).
         func stringList(_ key: String) -> [String] {
             guard let data = sharedDefaults.data(forKey: "\(key).\(accountDID)") else { return [] }
-            return (try? decoder.decode([String].self, from: data)) ?? []
+            return SharedIPCSerialization.decode(
+                [String].self,
+                from: data,
+                context: "SavedFeedQuery.\(key)"
+            ) ?? []
         }
 
         let feedGenerators: [String: String] = {
-            guard let data = sharedDefaults.data(forKey: "feedGenerators.\(accountDID)") else { return [:] }
-            return (try? decoder.decode([String: String].self, from: data)) ?? [:]
+            guard let data = sharedDefaults.data(forKey: "\(AppGroupConstants.UserDefaultsKeys.feedGeneratorsPrefix).\(accountDID)") else { return [:] }
+            return SharedIPCSerialization.decode(
+                [String: String].self,
+                from: data,
+                context: "SavedFeedQuery.feedGenerators"
+            ) ?? [:]
         }()
 
         // Only feed generators can be shown: the app saves widget posts for those feeds,

@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import GRDB
 import os
@@ -14,7 +15,7 @@ import os
 actor ProfileCacheDatabase {
   static let shared = ProfileCacheDatabase()
 
-  static let tableName = "cached_profiles"
+  static let tableName = AppGroupConstants.ProfileCache.tableName
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ProfileCache")
   private var dbPool: DatabasePool?
@@ -47,12 +48,10 @@ actor ProfileCacheDatabase {
 
   private func resolvedDatabaseURL() throws -> URL {
     if let databaseURL { return databaseURL }
-    guard let containerURL = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
-    ) else {
+    guard let containerURL = AppGroupConstants.containerURL else {
       throw ProfileCacheError.appGroupUnavailable
     }
-    return containerURL.appendingPathComponent("profile_cache.db")
+    return containerURL.appendingPathComponent(AppGroupConstants.ProfileCache.databaseFilename)
   }
 
   private func createPool() throws -> DatabasePool {
@@ -75,20 +74,21 @@ actor ProfileCacheDatabase {
   /// cannot say which account cached each row, so it is dropped and rebuilt:
   /// the cache refills from the next chat sync.
   static func migrate(_ db: Database) throws {
+    let cols = AppGroupConstants.ProfileCache.Columns.self
     if try db.tableExists(tableName) {
       let columns = try db.columns(in: tableName).map(\.name)
-      if !columns.contains("accountDID") {
+      if !columns.contains(cols.accountDID) {
         try db.drop(table: tableName)
       }
     }
     try db.create(table: tableName, ifNotExists: true) { t in
-      t.column("accountDID", .text).notNull()
-      t.column("did", .text).notNull()
-      t.column("handle", .text).notNull()
-      t.column("displayName", .text)
-      t.column("avatarURL", .text)
-      t.column("updatedAt", .datetime).notNull()
-      t.primaryKey(["accountDID", "did"])
+      t.column(cols.accountDID, .text).notNull()
+      t.column(cols.did, .text).notNull()
+      t.column(cols.handle, .text).notNull()
+      t.column(cols.displayName, .text)
+      t.column(cols.avatarURL, .text)
+      t.column(cols.updatedAt, .datetime).notNull()
+      t.primaryKey([cols.accountDID, cols.did])
     }
   }
 
@@ -148,14 +148,15 @@ actor ProfileCacheDatabase {
     }
   }
 
-  func read(accountDID: String, did: String) async -> CachedProfile? {
+  func read(accountDID: String, did: String) async -> CachedProfileRow? {
     guard !accountDID.isEmpty else { return nil }
     do {
       let pool = try getPool()
+      let cols = AppGroupConstants.ProfileCache.Columns.self
       return try await pool.read { db in
-        try CachedProfile.fetchOne(
+        try CachedProfileRow.fetchOne(
           db,
-          sql: "SELECT did, handle, displayName, avatarURL, updatedAt FROM cached_profiles WHERE accountDID = ? AND did = ?",
+          sql: "SELECT \(cols.did), \(cols.handle), \(cols.displayName), \(cols.avatarURL), \(cols.updatedAt) FROM \(Self.tableName) WHERE \(cols.accountDID) = ? AND \(cols.did) = ?",
           arguments: [accountDID, did]
         )
       }
@@ -184,13 +185,7 @@ actor ProfileCacheDatabase {
   }
 }
 
-struct CachedProfile: Codable, FetchableRecord {
-  let did: String
-  let handle: String
-  let displayName: String?
-  let avatarURL: String?
-  let updatedAt: Date
-}
+extension CachedProfileRow: @retroactive FetchableRecord {}
 
 enum ProfileCacheError: Error {
   case appGroupUnavailable

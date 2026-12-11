@@ -2,6 +2,7 @@
 // Source: app.bsky.feed.searchPosts
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 @available(iOS 18.0, *)

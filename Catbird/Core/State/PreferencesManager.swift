@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -169,7 +170,7 @@ final class PreferencesManager {
     sharedDefaults: UserDefaults? = nil
   ) {
     self.specificPreferencesTransport = specificPreferencesTransport
-    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard
+    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard
     self.client = client
     self.modelContext = modelContext
     self.modelContainer = modelContext?.container

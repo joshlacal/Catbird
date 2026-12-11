@@ -1,3 +1,4 @@
+import CatbirdShared
 import CatbirdMacros
 import Foundation
 import SwiftData
@@ -24,7 +25,7 @@ final class AppSettingsModel {
     // Legacy singleton ID (used for migration from shared row)
     static let legacySharedId = "app_settings"
 
-    private static let appGroupSuiteName = "group.blue.catbird.shared"
+    private static let appGroupSuiteName = AppGroupConstants.suiteName
     private static let activeSettingsAccountDIDKey = "lastActiveSettingsAccountDID"
 
     /// Per-account settings ID

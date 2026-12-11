@@ -1,4 +1,5 @@
 #if DEBUG && os(iOS)
+import CatbirdShared
 import Foundation
 import Nuke
 @testable import Petrel
@@ -426,7 +427,7 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
 /// Seeds or clears the viewer's local search history (app group defaults).
 private enum SearchVisualHistory {
   static func apply(seeded: Bool, queryCount: Int? = nil, did: String) throws {
-    let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+    let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
     let history = SearchHistoryManager()
     history.clearRecentSearches(for: did)
     defaults?.removeObject(forKey: "recentProfileSearches_\(did)")

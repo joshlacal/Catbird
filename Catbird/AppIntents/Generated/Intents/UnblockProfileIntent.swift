@@ -2,6 +2,7 @@
 // Source: app.bsky.graph.block
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
 @available(iOS 18.0, *)

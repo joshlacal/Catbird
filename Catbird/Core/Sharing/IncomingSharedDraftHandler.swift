@@ -1,19 +1,11 @@
+import CatbirdShared
 import Foundation
 import OSLog
-
-// Mirror of the payload encoded by the share extension (see ShareViewController).
-struct SharedIncomingPayload: Codable {
-  let text: String?
-  let urls: [String]
-  let imageURLs: [String]?
-  let images: [Data]? // legacy
-  let videoURLs: [String]
-}
 
 @MainActor
 enum IncomingSharedDraftHandler {
   private static let logger = Logger(subsystem: "blue.catbird", category: "IncomingSharedDraftHandler")
-  private static let payloadKey = "incoming_shared_draft"
+  private static let payloadKey = AppGroupConstants.UserDefaultsKeys.incomingSharedDraft
 
   /// Repeated scene activation keeps the first receiving window and request ID.
   /// The coordinator deduplicates queued requests; after expiry the same payload
@@ -26,7 +18,7 @@ enum IncomingSharedDraftHandler {
   private static var pendingImport: PendingImport?
 
   static func importIfAvailable() {
-    guard let defaults = UserDefaults(suiteName: "group.blue.catbird.shared"),
+    guard let defaults = AppGroupConstants.sharedDefaults,
           let accountDID = AppStateManager.shared.lifecycle.appState?.userDID else { return }
     let coordinator = SceneRouteCoordinator.shared
     importIfAvailable(defaults: defaults, accountDID: accountDID,
@@ -84,16 +76,20 @@ enum IncomingSharedDraftHandler {
   }
 
   private static func decode(_ data: Data) -> PostComposerDraft? {
-    let decoder = JSONDecoder()
+    let decoder = SharedIPCSerialization.makeDecoder()
     if let draft = try? decoder.decode(PostComposerDraft.self, from: data) { return draft }
-    guard let payload = try? decoder.decode(SharedIncomingPayload.self, from: data) else {
+    guard let payload = SharedIPCSerialization.decode(
+      SharedIncomingPayload.self,
+      from: data,
+      context: "IncomingSharedDraftHandler.decode"
+    ) else {
       logger.error("Unable to decode incoming shared draft; preserving source payload")
       return nil
     }
     return SharedDraftImporter.makeDraft(
       text: payload.text,
       urls: payload.urls.compactMap(URL.init(string:)),
-      imageURLs: (payload.imageURLs ?? []).compactMap(URL.init(string:)),
+      imageURLs: payload.imageURLs.compactMap(URL.init(string:)),
       imagesData: payload.images,
       videoURLs: payload.videoURLs.compactMap(URL.init(string:)))
   }

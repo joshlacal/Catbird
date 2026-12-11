@@ -1,17 +1,9 @@
+import CatbirdShared
 import UIKit
 import UniformTypeIdentifiers
 import OSLog
 
 private let logger = Logger(subsystem: "blue.catbird", category: "ShareExtension")
-
-struct SharedIncomingPayload: Codable {
-  let text: String?
-  let urls: [String]
-  // Prefer file URLs to avoid large payloads; keep images for backward compat
-  let imageURLs: [String]
-  let images: [Data]? // legacy
-  let videoURLs: [String] // File URLs in app group container
-}
 
 final class ShareViewController: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
@@ -24,23 +16,26 @@ final class ShareViewController: UIViewController {
   }
 
   private func userDefaults() -> UserDefaults {
-    UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard
+    AppGroupConstants.sharedDefaults ?? .standard
   }
 
   private func appGroupContainerURL() -> URL? {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared")
+    AppGroupConstants.containerURL
   }
 
   private func sharedDraftsDirectory() -> URL? {
     guard let container = appGroupContainerURL() else { return nil }
-    let dir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
+    let dir = container.appendingPathComponent(
+      AppGroupConstants.ContainerPaths.sharedDraftsDirectory,
+      isDirectory: true
+    )
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
 
   private func storeDraft(_ data: Data) {
     let defaults = userDefaults()
-    defaults.set(data, forKey: "incoming_shared_draft")
+    defaults.set(data, forKey: AppGroupConstants.UserDefaultsKeys.incomingSharedDraft)
     defaults.synchronize()
   }
 
@@ -181,7 +176,9 @@ final class ShareViewController: UIViewController {
       images: nil,
       videoURLs: videos.map { $0.absoluteString }
     )
-    guard let data = try? JSONEncoder().encode(payload) else { return nil }
+    guard let data = SharedIPCSerialization.encode(payload, context: "ShareViewController.encodePayload") else {
+      return nil
+    }
     
     // Validate payload size (max 1MB to avoid UserDefaults issues)
     let maxSize = 1_024 * 1_024 // 1MB

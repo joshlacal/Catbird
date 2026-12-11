@@ -5,6 +5,7 @@
 //  Created on 3/9/25.
 //
 
+import CatbirdShared
 import Foundation
 import Petrel
 
@@ -148,7 +149,7 @@ public struct SavedSearch: Codable, Identifiable, Equatable, Sendable {
 
 /// Enhanced search history manager supporting JSON-serialized entries with filter state and legacy migration (G05).
 public final class SearchHistoryManager: @unchecked Sendable {
-    private let userDefaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+    private let userDefaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
     private let maxHistoryItems = 20
     private let maxSavedSearches = 20
     

@@ -1,3 +1,4 @@
+import CatbirdShared
 import CryptoKit
 import Foundation
 import Petrel
@@ -337,7 +338,7 @@ struct CodableMediaItem: Codable, Hashable {
   /// The App Group folder draft photos are written to.
   static let draftImagesDirectory: URL? = {
     guard let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+      forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
     ) else { return nil }
     let draftsDir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
     try? FileManager.default.createDirectory(at: draftsDir, withIntermediateDirectories: true)

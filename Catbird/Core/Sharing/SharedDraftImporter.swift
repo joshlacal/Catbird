@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import SwiftUI
 import OSLog
@@ -46,7 +47,7 @@ enum SharedDraftImporter {
     } else if let imagesData = imagesData, !imagesData.isEmpty {
       logger.info("📷 Processing \(imagesData.count) legacy image data items (max 4)")
       // Legacy path: write imagesData to App Group for consistency
-      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared") else {
+      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName) else {
         logger.error("❌ Cannot access App Group container - skipping image import")
         // Can't access app group, skip image import
         return PostComposerDraft(
