@@ -262,32 +262,28 @@ struct DeviceRevocationReceiptSheet: View {
     var removedDeviceCount = 0
     let acknowledge: @MainActor () async -> Bool
 
+    @Environment(AppState.self) private var appState: AppState?
     @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.dismiss) private var dismiss
     @State private var confirmedLostDeviceRemoved = false
     @State private var acknowledgementError = false
     @State private var isAcknowledging = false
-    @State private var copiedReplacementCode = false
 
-    private static func formatRecoveryCode10x4(_ raw: String) -> String {
-        let cleaned = raw
-            .uppercased()
-            .filter { !$0.isWhitespace && $0 != "-" }
-        guard !cleaned.isEmpty else { return raw }
-        var groups: [Substring] = []
-        var idx = cleaned.startIndex
-        while idx < cleaned.endIndex {
-            let next = cleaned.index(idx, offsetBy: 4, limitedBy: cleaned.endIndex) ?? cleaned.endIndex
-            groups.append(cleaned[idx..<next])
-            idx = next
+    private var accountHandle: String {
+        guard let handle = appState?.currentUserProfile?.handle.description, !handle.isEmpty else {
+            return ""
         }
-        return groups.joined(separator: " ")
+        return handle.hasPrefix("@") ? handle : "@\(handle)"
     }
 
-    /// The replacement recovery code goes through the same local-only, expiring copy as
-    /// every other recovery code.
-    private func copyToPasteboard(_ text: String) {
-        BackupClipboard.copy(text)
+    private var accountDid: String {
+        appState?.userDID ?? ""
+    }
+
+    private var acknowledgementErrorText: String? {
+        acknowledgementError
+            ? String(localized: "Catbird couldn’t save your acknowledgement. The securely stored report remains available; try again.")
+            : nil
     }
 
     private var headline: String {
@@ -337,80 +333,66 @@ struct DeviceRevocationReceiptSheet: View {
                 }
 
                 if let code = receipt.replacementRecoveryCode {
-                    let formatted = Self.formatRecoveryCode10x4(code)
                     Section {
-                        VStack(alignment: .leading, spacing: Space.md) {
-                            Text(verbatim: formatted)
-                                .appFont(AppTextRole.body.monospaced())
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(Space.md)
-                                .catbirdCard(.panel, radius: .md)
-                                .accessibilityIdentifier("device-revocation-replacement-recovery-code")
-
-                            Button {
-                                copyToPasteboard(formatted)
-                                copiedReplacementCode = true
-                            } label: {
-                                Label(
-                                    copiedReplacementCode ? "Copied" : "Copy Code",
-                                    systemImage: copiedReplacementCode ? "checkmark" : "doc.on.doc"
-                                )
-                            }
-                            .buttonStyle(.catbird(.tonal, size: .sm))
+                        RecoveryCodeAcknowledgementView(
+                            code: code,
+                            accountHandle: accountHandle,
+                            accountDid: accountDid,
+                            presentation: .inline,
+                            headerTitle: String(localized: "Save your replacement recovery code"),
+                            headerMessage: String(localized: "Your previous recovery code no longer works. Store this replacement in your password manager or printed copy."),
+                            codeAccessibilityIdentifier: "device-revocation-replacement-recovery-code",
+                            acknowledgeButtonTitle: String(localized: "I Saved This Code"),
+                            acknowledgeAccessibilityIdentifier: "device-revocation-acknowledge-report",
+                            requiresDeviceSafetyConfirmation: requiresPasskeyRemovalConfirmation,
+                            deviceSafetyToggleLabel: String(localized: "I removed or secured the removed device in my Apple or Google account"),
+                            deviceSafetyExplanation: String(localized: "Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device."),
+                            deviceSafetyAccessibilityIdentifier: "device-revocation-confirm-account-device-removed",
+                            confirmedDeviceSafety: $confirmedLostDeviceRemoved,
+                            isWorking: isAcknowledging,
+                            errorMessage: acknowledgementErrorText
+                        ) {
+                            await performAcknowledgement()
                         }
                         .padding(.vertical, Space.xs)
                     } header: {
                         Text("Replacement Recovery Code")
-                    } footer: {
-                        Text("Your previous recovery code no longer works. Store this replacement in your password manager.")
                     }
-                }
-
-                if requiresPasskeyRemovalConfirmation {
-                    Section {
-                        Toggle(
-                            "I removed or secured the removed device in my Apple or Google account",
-                            isOn: $confirmedLostDeviceRemoved
-                        )
-                        .accessibilityIdentifier("device-revocation-confirm-account-device-removed")
-                    } header: {
-                        Text("Before Adding Another Passkey")
-                    } footer: {
-                        Text("Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
-                    }
-                }
-
-                if acknowledgementError {
-                    Section {
-                        Label(
-                            "Catbird couldn’t save your acknowledgement. The securely stored report remains available; try again.",
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .foregroundStyle(catbirdTheme.semantic(.danger))
-                    }
-                }
-
-                Section {
-                    Button(receipt.replacementRecoveryCode == nil ? "Acknowledge Report" : "I Saved This Code") {
-                        guard !isAcknowledging else { return }
-                        isAcknowledging = true
-                        Task { @MainActor in
-                            defer { isAcknowledging = false }
-                            if await acknowledge() {
-                                dismiss()
-                            } else {
-                                acknowledgementError = true
-                            }
+                } else {
+                    if requiresPasskeyRemovalConfirmation {
+                        Section {
+                            Toggle(
+                                "I removed or secured the removed device in my Apple or Google account",
+                                isOn: $confirmedLostDeviceRemoved
+                            )
+                            .accessibilityIdentifier("device-revocation-confirm-account-device-removed")
+                        } header: {
+                            Text("Before Adding Another Passkey")
+                        } footer: {
+                            Text("Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
                         }
                     }
-                    .buttonStyle(.catbird(.primary, size: .md))
-                    .frame(maxWidth: .infinity)
-                    .disabled(
-                        isAcknowledging
-                            || (requiresPasskeyRemovalConfirmation && !confirmedLostDeviceRemoved)
-                    )
-                    .accessibilityIdentifier("device-revocation-acknowledge-report")
+
+                    if let acknowledgementErrorText {
+                        Section {
+                            CatbirdNotice(tone: .danger, message: Text(acknowledgementErrorText))
+                        }
+                    }
+
+                    Section {
+                        Button("Acknowledge Report") {
+                            Task { @MainActor in
+                                await performAcknowledgement()
+                            }
+                        }
+                        .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: isAcknowledging))
+                        .frame(minHeight: ControlHeight.minHitTarget)
+                        .disabled(
+                            isAcknowledging
+                                || (requiresPasskeyRemovalConfirmation && !confirmedLostDeviceRemoved)
+                        )
+                        .accessibilityIdentifier("device-revocation-acknowledge-report")
+                    }
                 }
             }
             .navigationTitle("Device Revocation Report")
@@ -420,6 +402,19 @@ struct DeviceRevocationReceiptSheet: View {
         }
         .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         .interactiveDismissDisabled()
+    }
+
+    @MainActor
+    private func performAcknowledgement() async {
+        guard !isAcknowledging else { return }
+        isAcknowledging = true
+        acknowledgementError = false
+        defer { isAcknowledging = false }
+        if await acknowledge() {
+            dismiss()
+        } else {
+            acknowledgementError = true
+        }
     }
 }
 

@@ -1801,7 +1801,7 @@ struct MLSResurrectionWave0Tests {
 
       _ = try #require(
         await revealSecurityElement(
-          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          identifier: "labyrinth-generated-recovery-code",
           in: surface
         )
       )
@@ -1813,7 +1813,129 @@ struct MLSResurrectionWave0Tests {
       try captureSecuritySurface(
         surface,
         name: "recovery-code-saved-acknowledgement-ready",
-        detail: "The synthetic one-shot code is rendered by the production recovery view and the explicit save acknowledgement is enabled."
+        detail: "The synthetic one-shot code is rendered by the production recovery view before advancing to two-group verification."
+      )
+
+      let continueToVerify = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-recovery-code-continue-to-verify",
+          in: surface
+        )
+      )
+      #expect(continueToVerify.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          in: surface
+        )
+      )
+      _ = try #require(
+        await waitForSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          enabled: false,
+          in: surface
+        )
+      )
+
+      let expectedGroups = RecoveryCodeFormatting.format10x4Groups(recoveryCode.code)
+      let spotCheckFields: [(field: UITextField, groupIndex: Int)] = securityDescendants(of: surface.window)
+        .compactMap { $0 as? UITextField }
+        .compactMap { field in
+          guard let placeholder = field.placeholder,
+                let groupNumber = Self.parseSpotCheckGroupNumber(from: placeholder),
+                groupNumber >= 1,
+                groupNumber <= expectedGroups.count
+          else {
+            return nil
+          }
+          return (field, groupNumber - 1)
+        }
+      #expect(spotCheckFields.count == 2)
+      let firstChallenge = try #require(spotCheckFields.first)
+      let secondChallenge = try #require(spotCheckFields.last)
+      #expect(firstChallenge.groupIndex != secondChallenge.groupIndex)
+
+      // Wrong 4-character groups keep acknowledgement disabled and show mismatch notice.
+      let wrongFirst = expectedGroups[firstChallenge.groupIndex] == "ZZZZ" ? "YYYY" : "ZZZZ"
+      let wrongSecond = expectedGroups[secondChallenge.groupIndex] == "0000" ? "1111" : "0000"
+      firstChallenge.field.text = wrongFirst
+      firstChallenge.field.sendActions(for: .editingChanged)
+      secondChallenge.field.text = wrongSecond
+      secondChallenge.field.sendActions(for: .editingChanged)
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await waitForSecurityElement(
+          identifier: "labyrinth-recovery-code-spot-check-error",
+          in: surface
+        )
+      )
+      _ = try #require(
+        await waitForSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          enabled: false,
+          in: surface
+        )
+      )
+
+      // Tapping View Code Again returns to the 10x4 grid without clearing the Keychain receipt.
+      let viewCodeAgain = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-recovery-code-view-again",
+          in: surface
+        )
+      )
+      #expect(viewCodeAgain.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+      _ = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-generated-recovery-code",
+          in: surface
+        )
+      )
+      #expect(appState.pendingMLSRecoveryCodeReceipt != nil)
+
+      // Returning to verification keeps the same challenge groups and enables acknowledgement once matched.
+      let continueAgain = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-recovery-code-continue-to-verify",
+          in: surface
+        )
+      )
+      #expect(continueAgain.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+
+      let verifiedFields: [(field: UITextField, groupIndex: Int)] = securityDescendants(of: surface.window)
+        .compactMap { $0 as? UITextField }
+        .compactMap { field in
+          guard let placeholder = field.placeholder,
+                let groupNumber = Self.parseSpotCheckGroupNumber(from: placeholder),
+                groupNumber >= 1,
+                groupNumber <= expectedGroups.count
+          else {
+            return nil
+          }
+          return (field, groupNumber - 1)
+        }
+      #expect(verifiedFields.count == 2)
+      let firstRetry = try #require(verifiedFields.first)
+      let secondRetry = try #require(verifiedFields.last)
+      #expect(firstRetry.groupIndex == firstChallenge.groupIndex)
+      #expect(secondRetry.groupIndex == secondChallenge.groupIndex)
+
+      firstRetry.field.text = " \(expectedGroups[firstRetry.groupIndex].lowercased()) "
+      firstRetry.field.sendActions(for: .editingChanged)
+      secondRetry.field.text = expectedGroups[secondRetry.groupIndex].lowercased()
+      secondRetry.field.sendActions(for: .editingChanged)
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          in: surface
+        )
       )
       let acknowledge = try #require(
         await waitForSecurityElement(
@@ -1894,6 +2016,13 @@ struct MLSResurrectionWave0Tests {
     let fields = securityDescendants(of: host.window).compactMap { $0 as? UITextField }
     return fields.first { $0.accessibilityIdentifier == identifier }
       ?? fields.first { $0.placeholder == placeholder }
+  }
+
+  private static func parseSpotCheckGroupNumber(from placeholder: String) -> Int? {
+    let prefix = "Group "
+    guard let range = placeholder.range(of: prefix) else { return nil }
+    let digits = placeholder[range.upperBound...].prefix { $0.isNumber }
+    return Int(digits)
   }
 
   @MainActor

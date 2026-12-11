@@ -546,93 +546,23 @@ struct EncryptedChatBackupsHubView: View {
   private func inlinePendingRecoveryCodeContent(
     receipt: AppState.PendingMLSRecoveryCodeReceipt
   ) -> some View {
-    let accountDid = viewModel.coordinator?.accountDid ?? ""
-    let handle = viewModel.accountHandleOnly(appState: appState)
-    let fileText = RecoveryCodeFormatting.recoveryFileText(
+    RecoveryCodeAcknowledgementView(
       code: receipt.recoveryCode,
-      handle: handle,
-      accountDid: accountDid
-    )
-    let shareFile = BackupRecoveryCodeFile(
-      filename: "catbird-recovery-code.txt",
-      text: fileText
-    )
-
-    return VStack(alignment: .leading, spacing: Space.md) {
-      Text("Save this 40-character recovery code")
-        .appFont(AppTextRole.subheadline.weight(.semibold))
-        .foregroundStyle(catbirdTheme.text(.primary))
-
-      Text("Store this code in a password manager or printed copy. You won't be able to view it again after confirming.")
-        .appFont(AppTextRole.footnote)
-        .foregroundStyle(catbirdTheme.text(.secondary))
-        .fixedSize(horizontal: false, vertical: true)
-
-      RecoveryCodeGridView(
-        code: receipt.recoveryCode,
-        accessibilityIdentifier: "labyrinth-generated-recovery-code"
-      )
-
-      if dynamicTypeSize.isAccessibilitySize {
-        VStack(spacing: Space.sm) {
-          inlineRecoveryCodeActions(receipt: receipt, shareFile: shareFile)
-        }
-      } else {
-        HStack(spacing: Space.sm) {
-          inlineRecoveryCodeActions(receipt: receipt, shareFile: shareFile)
-        }
+      accountHandle: viewModel.accountHandleOnly(appState: appState),
+      accountDid: viewModel.coordinator?.accountDid ?? "",
+      presentation: .inline,
+      headerMessage: String(
+        localized: "Store this code in a password manager or printed copy. You won't be able to view it again after confirming."
+      ),
+      requiresDeviceSafetyConfirmation: receipt.requiresDeviceSafetyConfirmation,
+      confirmedDeviceSafety: $viewModel.confirmedRevokedDeviceSecured,
+      isWorking: viewModel.isWorking,
+      onCopied: {
+        viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
       }
-
-      if receipt.requiresDeviceSafetyConfirmation {
-        Toggle(
-          String(localized: "I removed or secured every device I no longer control"),
-          isOn: $viewModel.confirmedRevokedDeviceSecured
-        )
-        .appFont(AppTextRole.footnote)
-        .accessibilityIdentifier("labyrinth-confirm-revoked-device-secured")
-      }
-
-      Button {
-        Task { @MainActor in
-          await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
-        }
-      } label: {
-        Label(String(localized: "I Saved This Recovery Code"), systemImage: "checkmark.shield.fill")
-      }
-      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
-      .disabled(
-        viewModel.isWorking
-          || (receipt.requiresDeviceSafetyConfirmation && !viewModel.confirmedRevokedDeviceSecured)
-      )
-      .accessibilityIdentifier("labyrinth-acknowledge-generated-recovery-code")
-    }
-  }
-
-  @ViewBuilder
-  private func inlineRecoveryCodeActions(
-    receipt: AppState.PendingMLSRecoveryCodeReceipt,
-    shareFile: BackupRecoveryCodeFile
-  ) -> some View {
-    Button {
-      BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-      viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
-    } label: {
-      Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
-        .labelStyle(.titleAndIcon)
-    }
-    .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
-
-    ShareLink(
-      item: shareFile,
-      preview: SharePreview(
-        String(localized: "Catbird Recovery Code"),
-        image: Image(systemName: "key.fill")
-      )
     ) {
-      Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
-        .labelStyle(.titleAndIcon)
+      await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
     }
-    .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
   }
 
   // MARK: - Inline Passkey Update Confirmation Card (Option 2A)

@@ -21,7 +21,6 @@ struct ProtectBackupSheet: View {
 
   @State private var step: Step = .chooseMethod
   @State private var showingReplaceCodeConfirmation = false
-  @State private var copiedFeedback = false
 
   init(
     viewModel: BackupHubViewModel,
@@ -316,117 +315,20 @@ struct ProtectBackupSheet: View {
   private func recoveryCodeDisplayContent(
     receipt: AppState.PendingMLSRecoveryCodeReceipt
   ) -> some View {
-    let accountDid = viewModel.coordinator?.accountDid ?? ""
-    let handle = viewModel.accountHandleOnly(appState: appState)
-    let fileText = RecoveryCodeFormatting.recoveryFileText(
+    RecoveryCodeAcknowledgementView(
       code: receipt.recoveryCode,
-      handle: handle,
-      accountDid: accountDid
-    )
-    let shareFile = BackupRecoveryCodeFile(
-      filename: "catbird-recovery-code.txt",
-      text: fileText
-    )
-
-    return VStack(alignment: .leading, spacing: Space.lg) {
-      CatbirdNotice(
-        tone: .warning,
-        title: Text(String(localized: "Save this 40-character recovery code")),
-        message: Text(
-          String(
-            localized: "You won't be able to view this code again after closing. Keep it in a password manager or printed copy."
-          )
-        )
-      )
-
-      if let error = viewModel.errorMessage {
-        CatbirdNotice(tone: .danger, message: Text(error))
+      accountHandle: viewModel.accountHandleOnly(appState: appState),
+      accountDid: viewModel.coordinator?.accountDid ?? "",
+      presentation: .sheet,
+      requiresDeviceSafetyConfirmation: receipt.requiresDeviceSafetyConfirmation,
+      confirmedDeviceSafety: $viewModel.confirmedRevokedDeviceSecured,
+      isWorking: viewModel.isWorking,
+      errorMessage: viewModel.errorMessage
+    ) {
+      let ok = await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
+      if ok {
+        dismiss()
       }
-
-      RecoveryCodeGridView(
-        code: receipt.recoveryCode,
-        accessibilityIdentifier: "labyrinth-generated-recovery-code"
-      )
-
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.sm) {
-          Button {
-            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-            copiedFeedback = true
-          } label: {
-            Label(
-              copiedFeedback ? String(localized: "Copied") : String(localized: "Copy Code"),
-              systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
-            )
-            .fixedSize(horizontal: true, vertical: false)
-          }
-          .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-
-          ShareLink(
-            item: shareFile,
-            preview: SharePreview(
-              String(localized: "Catbird Recovery Code"),
-              image: Image(systemName: "key.fill")
-            )
-          ) {
-            Label(String(localized: "Save / Print .txt"), systemImage: "square.and.arrow.up")
-              .fixedSize(horizontal: true, vertical: false)
-          }
-          .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
-        }
-
-        VStack(spacing: Space.sm) {
-          Button {
-            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-            copiedFeedback = true
-          } label: {
-            Label(
-              copiedFeedback ? String(localized: "Copied") : String(localized: "Copy Code"),
-              systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
-            )
-          }
-          .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-
-          ShareLink(
-            item: shareFile,
-            preview: SharePreview(
-              String(localized: "Catbird Recovery Code"),
-              image: Image(systemName: "key.fill")
-            )
-          ) {
-            Label(String(localized: "Save / Print .txt"), systemImage: "square.and.arrow.up")
-          }
-          .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
-        }
-      }
-
-      if receipt.requiresDeviceSafetyConfirmation {
-        Toggle(
-          String(localized: "I removed or secured every device I no longer control"),
-          isOn: $viewModel.confirmedRevokedDeviceSecured
-        )
-        .appFont(AppTextRole.footnote)
-        .padding(Space.md)
-        .catbirdCard(.embed, radius: .md)
-        .accessibilityIdentifier("labyrinth-confirm-revoked-device-secured")
-      }
-
-      Button {
-        Task { @MainActor in
-          let ok = await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
-          if ok {
-            dismiss()
-          }
-        }
-      } label: {
-        Label(String(localized: "I Saved This Recovery Code"), systemImage: "checkmark.shield.fill")
-      }
-      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: viewModel.isWorking))
-      .disabled(
-        viewModel.isWorking
-          || (receipt.requiresDeviceSafetyConfirmation && !viewModel.confirmedRevokedDeviceSecured)
-      )
-      .accessibilityIdentifier("labyrinth-acknowledge-generated-recovery-code")
     }
   }
 
@@ -451,7 +353,6 @@ struct ProtectBackupSheet: View {
     guard !viewModel.isWorking else { return }
     Task { @MainActor in
       if let receipt = await viewModel.generateRecoveryCode(appState: appState) {
-        copiedFeedback = false
         step = .recoveryCodeDisplay(receipt)
       }
     }
