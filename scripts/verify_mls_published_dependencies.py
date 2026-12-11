@@ -9,9 +9,22 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / ".github/ci/ios-dependencies.json"
 REPORTS = ROOT / "validation"
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 SUITES = ("MLSSendBlockingTests", "MLSConversationIdentityBoundaryTests", "MLSSystemMessageAdapterTests")
+
+
+def expected_native_artifact():
+    data = json.loads(MANIFEST.read_text())
+    artifact = data["nativeArtifact"]
+    url = artifact["url"]
+    checksum = artifact["checksum"]
+    assert url.startswith("https://github.com/joshlacal/CatbirdMLSCore/releases/download/"), (
+        f"Unexpected native artifact URL in {MANIFEST}: {url}"
+    )
+    assert re.fullmatch(r"[0-9a-f]{64}", checksum), f"Invalid native artifact checksum in {MANIFEST}: {checksum}"
+    return artifact
 
 
 def write(name, value):
@@ -59,10 +72,19 @@ def resolved():
     assert {item["identity"] for item in checked} == set(expected), "Incomplete package graph"
     core = next(packages / "checkouts" / d["subpath"] for d in state["dependencies"] if d["packageRef"]["identity"] == "catbirdmlscore")
     manifest = (core / "Package.swift").read_text()
+    artifact = expected_native_artifact()
     assert 'path: "Sources/CatbirdMLSFFI.xcframework"' not in manifest
-    assert 'releases/download/v1.5.18/CatbirdMLSFFI.xcframework.zip' in manifest
+    assert artifact["url"] in manifest, f"Expected native artifact URL {artifact['url']} in CatbirdMLSCore Package.swift"
+    assert artifact["checksum"] in manifest, f"Expected native artifact checksum {artifact['checksum']} in CatbirdMLSCore Package.swift"
     write("resolved-checkouts.json", checked)
-    write("core-manifest.json", {"sha256": hashlib.sha256(manifest.encode()).hexdigest(), "published_binary": True})
+    write(
+        "core-manifest.json",
+        {
+            "sha256": hashlib.sha256(manifest.encode()).hexdigest(),
+            "published_binary": True,
+            "nativeArtifact": artifact,
+        },
+    )
 
 
 def simulator():
