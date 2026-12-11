@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import SwiftUI
 
@@ -144,3 +145,4 @@ struct AsyncPreviewDataContent<Data: Sendable, Content: View>: View {
     }
   }
 }
+#endif

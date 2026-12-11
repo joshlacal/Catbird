@@ -132,9 +132,11 @@ struct InterestsSettingsView: View {
     }
 }
 
+#if DEBUG
 #Preview {
     NavigationStack {
         InterestsSettingsView()
     }
     .previewWithAuthenticatedState()
 }
+#endif

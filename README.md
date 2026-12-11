@@ -1,34 +1,38 @@
 # Catbird
 
-Native [Bluesky](https://bsky.app) and AT Protocol client for iPhone, iPad, and Mac, built with Swift 6, SwiftUI, UIKit feed virtualization, and [Petrel](https://github.com/joshlacal/Petrel).
+Catbird is a Bluesky and AT Protocol client for iPhone, iPad and Mac. You can discover feeds, publish posts, switch accounts and use standard Bluesky direct messages. On supported accounts, Catbird also offers encrypted conversations, group invite links, private Circles and encrypted history backups.
 
-## Catbird 1.0 Highlights
+## Explore the app
 
-- **3-Step Feeds-First Onboarding (`#161`):** Fast topic and feed discovery powered by the community intelligence catalog with opt-in account follows, Peek previews, and Kit primitives.
-- **Responsive Typography & Liquid Glass (`#163`, `#168`):** `CatbirdBrand v0.2.2` responsive `Measure` reading widths, macOS reading-body scale, Apple secondary text scale in native feed rows, Light/Dim/True Black themes, and Liquid Glass on iOS 26 and macOS Tahoe 26.
-- **Post-Quantum Encrypted Chat (`CatbirdMLSCore v1.5.29`):** End-to-end encrypted 1:1 and group messaging on OpenMLS `0.10.0-rc.1` (`0x0010` `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`) alongside standard Bluesky DMs, with `< 15 MiB` Notification Service Extension decryption of `SealedWake` v2 pushes.
-- **Encrypted Group Invite Links (`#169`, `#171`):** Zero-trust shareable `/join` group invite links supporting open or admin-approved admission, each with an optional allowlist, with URL-fragment secret isolation, expiration/use limits, and in-app join-request review.
-- **Labyrinth E2EE Backups & Device Recovery:** Zero-knowledge message history archived in AT Protocol Spaces with 40-character recovery codes, Passkey PRF, and 6-digit `CPace + ML-KEM-768` device pairing.
-- **Private Circles & Sandboxed Web Tiles:** Encrypted audience Circles (up to 150 members) on AT Protocol Spaces and isolated custom-scheme Web Tiles in feeds, quotes, and chat.
-- **Multi-Account Isolation (`#164`, `#170`):** Per-account SQLCipher databases, scoped Keychain credentials, and per-account push unregistration on sign-out.
+- Choose topics and feeds during onboarding, preview a feed before adding it, and switch among light, dim and true-black appearances.
+- Start an encrypted group or invite people with a join link. Group administrators can review join requests. An account with a Labyrinth backup can restore message history with its configured recovery method.
+- Use private Circles to limit a post’s audience on supported accounts. Catbird also displays sandboxed Web Tiles in feeds, quotes and chat.
 
-## Requirements
+## Build the Apple app
 
-- iOS 18.0+ / iPadOS 18.0+ (Liquid Glass and Apple Intelligence features enabled on iOS 26+)
-- macOS 26.0+ (macOS 13.0+ SDK compatibility)
-- Xcode 26+ / Swift 6.0
+The app targets iOS and iPadOS 18 or later and macOS 15.6 or later. To match the iOS and macOS CI builds, use Xcode 27.1 with its Metal Toolchain component. Liquid Glass controls require iOS or macOS 26 or later.
 
-## Building
+1. Place the Catbird checkout next to `Petrel`, `PetrelCatbird` and `CatbirdMLSCore`. Xcode resolves these three packages by relative path. From the Catbird repository, print the required checkout revisions:
 
-1. Clone the repository (or open within the sibling workspace for local `CatbirdMLSCore` / `Petrel` development):
-   ```bash
-   git clone https://github.com/joshlacal/Catbird.git
-   cd Catbird
-   open Catbird.xcodeproj
+   ```sh
+   python3 scripts/verify_ios_ci_dependencies.py manifest
    ```
-2. Pinned Swift package revisions and `CatbirdMLSCore v1.5.29` binary provenance are verified in CI via `scripts/verify_ios_ci_dependencies.py`.
 
-## Documentation
+   Use the revisions from that output for the three siblings. The dependency manifest also identifies the published native messaging framework and its checksum. [Dependency manifest](.github/ci/ios-dependencies.json)
+2. Select Xcode 27.1 as the active developer directory. If the Metal compiler is missing, run `xcodebuild -downloadComponent MetalToolchain`.
+3. From the Catbird directory, build the app with the same sibling package mode as CI:
 
-- Agent & contributor build guidelines: [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
-- Security policy: [SECURITY.md](SECURITY.md)
+   ```sh
+   CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild \
+     -project Catbird.xcodeproj -scheme Catbird \
+     -destination 'generic/platform=iOS Simulator' build
+   ```
+
+   To run interactively, open `Catbird.xcodeproj`, choose the **Catbird** scheme and an installed iPhone, iPad or Mac destination, then choose **Product > Run**.
+
+## Contributor guides
+
+- [Contribution and testing guide](CONTRIBUTING.md)
+- [Architecture, design system and repository rules](AGENTS.md)
+- [Encrypted messaging in the Apple app](Catbird/Features/MLSChat/MLS_README.md)
+- [Security policy](SECURITY.md)

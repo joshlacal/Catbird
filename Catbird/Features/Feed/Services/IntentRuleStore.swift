@@ -32,7 +32,9 @@ public actor IntentRuleStore {
         accountRules.removeAll { $0.id == rule.id }
         accountRules.append(rule)
         defaults.set(try encoder.encode(accountRules), forKey: storageKey(rule.accountDID))
+        #if INTENT_CONTROLS_ENABLED
         await IntentVerdictCache.shared.clear()
+        #endif
         NotificationCenter.default.post(name: .intentRulesDidChange, object: rule.accountDID)
     }
 
@@ -40,7 +42,9 @@ public actor IntentRuleStore {
         var accountRules = rules(for: accountDID)
         accountRules.removeAll { $0.id == id }
         defaults.set(try encoder.encode(accountRules), forKey: storageKey(accountDID))
+        #if INTENT_CONTROLS_ENABLED
         await IntentVerdictCache.shared.clear()
+        #endif
         NotificationCenter.default.post(name: .intentRulesDidChange, object: accountDID)
     }
 
@@ -49,7 +53,9 @@ public actor IntentRuleStore {
         guard let index = accountRules.firstIndex(where: { $0.id == id }) else { return }
         accountRules[index].isEnabled = isEnabled
         defaults.set(try encoder.encode(accountRules), forKey: storageKey(accountDID))
+        #if INTENT_CONTROLS_ENABLED
         await IntentVerdictCache.shared.clear()
+        #endif
         NotificationCenter.default.post(name: .intentRulesDidChange, object: accountDID)
     }
 

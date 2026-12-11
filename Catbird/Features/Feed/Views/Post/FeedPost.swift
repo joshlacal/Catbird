@@ -341,6 +341,7 @@ extension EnvironmentValues {
   @Entry var feedPostID: String? = nil
 }
 
+#if DEBUG
 #Preview("FeedPost") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPost(from: appState)
@@ -350,3 +351,4 @@ extension EnvironmentValues {
     }
   }
 }
+#endif
