@@ -6,13 +6,19 @@ final class FeedManager {
     // MARK: - Properties
     
     private let client: ATProtoClient?
+    private let fetchOverride: (@Sendable (FetchType, String?) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?))?
     var fetchType: FetchType
     
     // MARK: - Initialization
     
-    init(client: ATProtoClient?, fetchType: FetchType = .timeline) {
+    init(
+        client: ATProtoClient?,
+        fetchType: FetchType = .timeline,
+        fetchOverride: (@Sendable (FetchType, String?) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?))? = nil
+    ) {
         self.client = client
         self.fetchType = fetchType
+        self.fetchOverride = fetchOverride
     }
     
     // MARK: - Feed Fetching
@@ -21,6 +27,10 @@ final class FeedManager {
         fetchType: FetchType,
         cursor: String?
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
+        if let fetchOverride {
+            return try await fetchOverride(fetchType, cursor)
+        }
+
         guard let client = client else {
             throw FeedError.clientNotAvailable
         }

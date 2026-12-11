@@ -340,7 +340,9 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Applies pre-warmed feed data from account switching for smooth transition
   @MainActor
   private func applyPrewarmedData(
-    _ prewarmData: [AppBskyFeedDefs.FeedViewPost], publication: PublicationIdentity
+    _ prewarmData: [AppBskyFeedDefs.FeedViewPost],
+    publication: PublicationIdentity,
+    isBackgroundOperation: Bool
   ) async {
     let filterSettings = await getFilterSettings()
     let tunedPosts = await feedTuner.tune(prewarmData, filterSettings: filterSettings)
@@ -349,7 +351,9 @@ final class FeedModel: StateInvalidationSubscriber {
       cachedPosts = try await prepareCachedPosts(tunedPosts, publication: publication)
     } catch {
       guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
-      if posts.isEmpty || error.shouldShowToUser { self.error = error }
+      if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
+        self.error = error
+      }
       return
     }
 
@@ -400,7 +404,7 @@ final class FeedModel: StateInvalidationSubscriber {
         guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
         logger.error("Failed to fetch additional posts after prewarming: \(error)")
         self.isLoading = false
-        if posts.isEmpty || error.shouldShowToUser {
+        if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
           self.error = error
         }
         // The accepted prewarmed page remains visible on failure.
@@ -415,9 +419,11 @@ final class FeedModel: StateInvalidationSubscriber {
   func loadFeed(
     fetch: FetchType,
     forceRefresh: Bool = true,
-    strategy: FeedLoadStrategy = .fullRefresh
+    strategy: FeedLoadStrategy = .fullRefresh,
+    isUserInitiated: Bool = false
   ) async {
     guard !Task.isCancelled else { return }
+    let isBackgroundOperation = (strategy == .backgroundRefresh) && !isUserInitiated
     if lastFeedType != fetch {
       beginFeedGeneration()
       successfulResponseFeedKey = nil
@@ -448,7 +454,11 @@ final class FeedModel: StateInvalidationSubscriber {
     // Check for pre-warmed data from account switch
     if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh {
       logger.info("Using pre-warmed feed data for smooth account transition")
-      await applyPrewarmedData(prewarmData, publication: publication)
+      await applyPrewarmedData(
+        prewarmData,
+        publication: publication,
+        isBackgroundOperation: isBackgroundOperation
+      )
       guard (try? checkPublication(publication)) != nil else { return }
       appState.prewarmingFeedData = nil  // Clear after use
       return
@@ -563,7 +573,7 @@ final class FeedModel: StateInvalidationSubscriber {
       
       // An empty feed must expose a failed first page, including transient errors.
       if (try? checkPublication(publication)) != nil, !error.isCancellation,
-         posts.isEmpty || error.shouldShowToUser {
+         posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
         self.error = error
       }
     }
@@ -628,7 +638,16 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     if restoredRowsLackCursor {
       // A nil cursor would fetch page 1 and append it below older restored rows.
-      await loadFeed(fetch: lastFeedType, forceRefresh: true, strategy: .backgroundRefresh)
+      loadMoreError = nil
+      await loadFeed(
+        fetch: lastFeedType,
+        forceRefresh: true,
+        strategy: .backgroundRefresh,
+        isUserInitiated: true
+      )
+      if !Task.isCancelled, let error = self.error {
+        self.loadMoreError = error
+      }
       return
     }
 
@@ -684,7 +703,7 @@ final class FeedModel: StateInvalidationSubscriber {
       error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
       
       // Only show errors to user if they're not cancellations
-      if publication.generation == publicationGeneration && error.shouldShowToUser {
+      if publication.generation == publicationGeneration && error.shouldShowToUser(isBackgroundOperation: false) {
         self.error = error
         self.loadMoreError = error
       }

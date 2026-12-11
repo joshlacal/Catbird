@@ -19,14 +19,14 @@ struct FeedErrorHandler {
     // MARK: - Error Classification
     
     /// Determines if an error should be shown to the user or handled silently
-    static func shouldShowErrorToUser(_ error: Error) -> Bool {
+    static func shouldShowErrorToUser(_ error: Error, isBackgroundOperation: Bool = false) -> Bool {
         // Don't show cancellation errors - these are expected
         if isCancellationError(error) {
             return false
         }
         
         // Don't show network timeouts during background operations
-        if isNetworkTimeoutError(error) {
+        if isBackgroundOperation && isNetworkTimeoutError(error) {
             logger.debug("Network timeout (handled silently): \(error.localizedDescription)")
             return false
         }
@@ -152,6 +152,11 @@ extension Error {
     /// Returns true if this error should be shown to the user
     var shouldShowToUser: Bool {
         FeedErrorHandler.shouldShowErrorToUser(self)
+    }
+
+    /// Returns true if this error should be shown to the user for the given operation context
+    func shouldShowToUser(isBackgroundOperation: Bool) -> Bool {
+        FeedErrorHandler.shouldShowErrorToUser(self, isBackgroundOperation: isBackgroundOperation)
     }
     
     /// Returns true if this is a cancellation error
