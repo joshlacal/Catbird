@@ -21,8 +21,10 @@ struct FollowsBadgeView: View {
     }
 }
 
+#if DEBUG
 #Preview("FollowsBadgeView") {
   FollowsBadgeView()
     .padding()
     .previewWithMockEnvironment()
 }
+#endif

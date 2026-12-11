@@ -553,6 +553,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     (!text.isEmpty || metadata.embed != nil) && processingError == nil && validationFailureReason == nil
   }
 
+  var hasReadableContent: Bool { isDecryptedAndValid }
+
   var mlsReactions: [MLSMessageReaction] {
     reactionsList
   }

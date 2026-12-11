@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import OSLog
 import Petrel
@@ -84,7 +85,6 @@ final class PreviewContainer {
   static func fixtureAppState() async -> AppState {
     if let cached = cachedFixtureAppState { return cached }
 
-    #if DEBUG
     let client: ATProtoClient
     if let hookedClient = try? await OfflineFixtureURLProtocol.withNetworkTestHook(strict: false, construct: {
       await ATProtoClient(
@@ -99,18 +99,11 @@ final class PreviewContainer {
         userAgent: "Catbird/1.0-Preview"
       )
     }
-    #else
-    let client = await ATProtoClient(
-      baseURL: URL(string: "https://127.0.0.1")!,
-      userAgent: "Catbird/1.0-Preview"
-    )
-    #endif
     let state = AppState(
       userDID: fixtureUserDID,
       client: client,
       regulatoryChecker: PreviewOfflineAgeChecker()
     )
-    #if DEBUG
     if let bot = PreviewFixtures.profileBot {
       state.currentUserProfile = AppBskyActorDefs.ProfileViewBasic(
         did: bot.did,
@@ -127,7 +120,6 @@ final class PreviewContainer {
         debug: bot.debug
       )
     }
-    #endif
     cachedFixtureAppState = state
     shared.logger.info("Preview using offline fixture AppState for: \(fixtureUserDID, privacy: .public)")
     return state
@@ -147,3 +139,4 @@ struct PreviewOfflineAgeChecker: AgeRegulatoryChecking {
   }
   #endif
 }
+#endif
