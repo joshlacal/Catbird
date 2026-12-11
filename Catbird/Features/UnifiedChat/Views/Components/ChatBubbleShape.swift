@@ -84,7 +84,6 @@ struct ChatBubbleShape: Shape {
 
   /// Corners are named for left-to-right; a right-to-left layout mirrors them
   /// so the sender's side stays the side the bubble sits on.
-  @available(iOS 17.0, macOS 14.0, *)
   var layoutDirectionBehavior: LayoutDirectionBehavior { .mirrors }
 
   func path(in rect: CGRect) -> Path {

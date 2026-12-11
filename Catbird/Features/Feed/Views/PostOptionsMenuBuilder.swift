@@ -144,19 +144,29 @@ enum PostOptionsMenuBuilder {
     }
 
     if case .public = visibilityContext {
-      moderation.append(UIMenu(
-        title: String(localized: "Mute Thread", comment: "Post options menu item to mute notifications from this thread"),
-        image: UIImage(systemName: "bubble.left.and.bubble.right.fill"),
-        children: TimedMuteDuration.allCases.map { duration in
-          UIAction.postOption(duration.menuTitle, systemImage: duration.systemImage) {
-            postState.requestMuteThread(
-              duration,
-              confirm: DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions),
-              using: contextMenuViewModel
-            )
+      if contextMenuViewModel.isThreadMuted {
+        moderation.append(UIAction.postOption(
+          String(localized: "Unmute Thread", comment: "Post options menu item to unmute notifications from this thread"),
+          systemImage: "bell",
+          subtitle: contextMenuViewModel.threadMuteRemainingDescription
+        ) {
+          Task { await contextMenuViewModel.unmuteThread() }
+        })
+      } else {
+        moderation.append(UIMenu(
+          title: String(localized: "Mute Thread", comment: "Post options menu item to mute notifications from this thread"),
+          image: UIImage(systemName: "bubble.left.and.bubble.right.fill"),
+          children: TimedMuteDuration.allCases.map { duration in
+            UIAction.postOption(duration.menuTitle, systemImage: duration.systemImage) {
+              postState.requestMuteThread(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions),
+                using: contextMenuViewModel
+              )
+            }
           }
-        }
-      ))
+        ))
+      }
     }
 
     if !postState.isOwnPost {

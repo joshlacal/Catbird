@@ -42,9 +42,40 @@ private struct AccountSwitcherSheetFrame: ViewModifier {
   }
 }
 
+// MARK: - Add Account Completion Policy
+
+/// Pure gating rules deciding when `AccountSwitcherView` should auto-dismiss after
+/// completing an Add Account sign-in flow.
+enum AccountSwitcherAddAccountCompletionPolicy {
+  nonisolated static func shouldDismiss(
+    showsDismissButton: Bool,
+    pendingAddedAccountDID: String?,
+    reloadedAddedAccountDID: String?,
+    isAddingAccount: Bool,
+    isTransitioning: Bool,
+    lifecycleIsAuthenticated: Bool,
+    lifecycleUserDID: String?,
+    authStateUserDID: String?
+  ) -> Bool {
+    guard showsDismissButton,
+          let targetDID = pendingAddedAccountDID,
+          !targetDID.isEmpty,
+          reloadedAddedAccountDID == targetDID,
+          !isAddingAccount,
+          !isTransitioning,
+          lifecycleIsAuthenticated,
+          lifecycleUserDID == targetDID,
+          authStateUserDID == targetDID else {
+      return false
+    }
+    return true
+  }
+}
+
 struct AccountSwitcherView: View {
   // MARK: - Environment
   @Environment(AppStateManager.self) private var appStateManager
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(\.dismiss) private var dismiss
 
@@ -63,10 +94,13 @@ struct AccountSwitcherView: View {
   @State private var isLoading = false
   @State private var isSwitchingAccount = false
   @State private var showConfirmRemove: AccountViewModel?
-  @State private var showConfirmSignOut: AccountViewModel?
+  @State private var signOutPreflight = SignOutPreflightCoordinator()
 
   @State private var authenticationCancelled = false
   @State private var reauthenticatedTargetDID: String?
+  @State private var pendingAddedAccountDID: String?
+  @State private var reloadedAddedAccountDID: String?
+  @State private var presentationID = UUID()
 
   // Logger
   private let logger = Logger(subsystem: "blue.catbird", category: "AccountSwitcher")
@@ -107,7 +141,7 @@ struct AccountSwitcherView: View {
       // A fresh profile is authoritative, so a removed name or avatar stays removed.
       if let profile {
         self.handle = profile.handle.description
-        self.displayName = profile.displayName
+        self.displayName = Self.normalizedDisplayName(profile.displayName)
         self.avatar = profile.finalAvatarURL()
         return
       }
@@ -118,7 +152,7 @@ struct AccountSwitcherView: View {
         ?? accountInfo.handle
         ?? Self.shortenedIdentifier(accountInfo.did)
       self.displayName = previous?.displayName
-        ?? accountInfo.cachedDisplayName
+        ?? Self.normalizedDisplayName(accountInfo.cachedDisplayName)
       self.avatar = previous?.avatar
         ?? accountInfo.cachedAvatarURL
     }
@@ -148,6 +182,14 @@ struct AccountSwitcherView: View {
       guard did.count > 20 else { return did }
       return "\(did.prefix(12))…\(did.suffix(4))"
     }
+
+    private static func normalizedDisplayName(_ rawValue: String?) -> String? {
+      guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmed.isEmpty else {
+        return nil
+      }
+      return trimmed
+    }
   }
 
   var body: some View {
@@ -158,8 +200,14 @@ struct AccountSwitcherView: View {
         .modifier(ToolbarTitleModifier())
         .toolbar { toolbarContent }
         .sheet(isPresented: $isAddingAccount) {
-          LoginView(isAddingNewAccount: true, isPresentedModally: true)
-            .environment(appStateManager)
+          LoginView(
+            isAddingNewAccount: true,
+            isPresentedModally: true,
+            onAuthenticationSucceeded: { newDID in
+              pendingAddedAccountDID = newDID
+            }
+          )
+          .environment(appStateManager)
         }
         .alert(
           "Remove Account",
@@ -168,23 +216,46 @@ struct AccountSwitcherView: View {
           actions: removeAccountAlertActions,
           message: removeAccountAlertMessage
         )
-        .alert(
-          "Sign Out",
-          isPresented: showConfirmSignOutBinding,
-          presenting: showConfirmSignOut,
-          actions: signOutAccountAlertActions,
-          message: signOutAccountAlertMessage
-        )
+        .signOutPreflight(
+          coordinator: signOutPreflight,
+          appState: appStateManager.lifecycle.appState
+        ) {
+          Task { @MainActor in
+            await loadAccounts()
+            if showsDismissButton {
+              dismiss()
+            }
+          }
+        }
         .onChange(of: appStateManager.authentication.state, handleAuthStateChange)
         .onChange(of: appStateManager.lifecycle.appState?.pendingReauthenticationRequest, handleReauthRequestChange)
         .onChange(of: isAddingAccount, handleIsAddingAccountChange)
-        .onChange(of: appStateManager.lifecycle) { _, _ in finishReauthenticationIfReady() }
-        .onChange(of: appStateManager.lifecycle.userDID) { _, _ in rebuildRowsFromSavedAccounts() }
-        .onChange(of: appStateManager.isTransitioning) { _, _ in finishReauthenticationIfReady() }
+        .onChange(of: appStateManager.lifecycle) { _, _ in
+          finishReauthenticationIfReady()
+          finishAddAccountIfReady()
+        }
+        .onChange(of: appStateManager.lifecycle.userDID) { _, _ in
+          rebuildRowsFromSavedAccounts()
+          finishAddAccountIfReady()
+        }
+        .onChange(of: appStateManager.isTransitioning) { _, _ in
+          finishReauthenticationIfReady()
+          finishAddAccountIfReady()
+        }
+        .onAppear {
+          if showsDismissButton {
+            sceneContext?.registerPresentedAccountSwitcher(presentationID)
+          }
+        }
+        .onDisappear {
+          if showsDismissButton {
+            sceneContext?.unregisterPresentedAccountSwitcher(presentationID)
+          }
+        }
         .task { await loadAccounts() }
     }
     .modifier(AccountSwitcherSheetFrame(isSheet: showsDismissButton, layer: .sheet))
-    .interactiveDismissDisabled(isSwitchingAccount)
+    .interactiveDismissDisabled(isInteractionLocked)
   }
 
   // MARK: - Body Subviews
@@ -201,17 +272,14 @@ struct AccountSwitcherView: View {
     }
   }
 
+  private var isInteractionLocked: Bool {
+    isSwitchingAccount || signOutPreflight.isBusy
+  }
+
   private var showConfirmRemoveBinding: Binding<Bool> {
     Binding(
       get: { showConfirmRemove != nil },
       set: { if !$0 { showConfirmRemove = nil } }
-    )
-  }
-
-  private var showConfirmSignOutBinding: Binding<Bool> {
-    Binding(
-      get: { showConfirmSignOut != nil },
-      set: { if !$0 { showConfirmSignOut = nil } }
     )
   }
 
@@ -226,13 +294,13 @@ struct AccountSwitcherView: View {
           Image(systemName: "xmark")
         }
         .accessibilityLabel("Close")
-        .disabled(isSwitchingAccount)
+        .disabled(isInteractionLocked)
       }
     }
 
     ToolbarItem(placement: .primaryAction) {
       EditButton()
-        .disabled(isSwitchingAccount)
+        .disabled(isInteractionLocked)
     }
 
     ToolbarItem(placement: .primaryAction) {
@@ -242,7 +310,7 @@ struct AccountSwitcherView: View {
         Image(systemName: "plus")
       }
       .accessibilityLabel("Add Account")
-      .disabled(isSwitchingAccount)
+      .disabled(isInteractionLocked)
     }
     #elseif os(macOS)
     if showsDismissButton {
@@ -253,7 +321,7 @@ struct AccountSwitcherView: View {
               Image(systemName: "xmark")
           }
           .accessibilityLabel("Close")
-          .disabled(isSwitchingAccount)
+          .disabled(isInteractionLocked)
       }
     }
 
@@ -264,7 +332,7 @@ struct AccountSwitcherView: View {
         Image(systemName: "plus")
       }
       .accessibilityLabel("Add Account")
-      .disabled(isSwitchingAccount)
+      .disabled(isInteractionLocked)
     }
     #endif
   }
@@ -289,32 +357,19 @@ struct AccountSwitcherView: View {
     )
   }
 
-  @ViewBuilder
-  private func signOutAccountAlertActions(_ account: AccountViewModel) -> some View {
-    Button("Sign Out", role: .destructive) {
-      Task {
-        await signOutActiveAccount()
-      }
-    }
-    Button("Cancel", role: .cancel) {
-      showConfirmSignOut = nil
-    }
-  }
-
-  @ViewBuilder
-  private func signOutAccountAlertMessage(_ account: AccountViewModel) -> some View {
-    Text(
-      "Sign out of @\(account.handle)? You can sign back in anytime.",
-      comment: "Confirmation alert message when signing out of the active account from the account switcher. Placeholder is the account handle."
-    )
-  }
-
   // MARK: - onChange Handlers
 
   private func handleAuthStateChange(_ oldValue: AuthState, _ newValue: AuthState) {
-    if case .authenticated = newValue {
-      Task {
+    if case .authenticated(let authenticatedDID) = newValue {
+      if isAddingAccount {
+        pendingAddedAccountDID = authenticatedDID
+      }
+      Task { @MainActor in
         await loadAccounts()
+        if pendingAddedAccountDID == authenticatedDID {
+          reloadedAddedAccountDID = authenticatedDID
+          finishAddAccountIfReady()
+        }
       }
     } else {
       // Signing out republishes the saved accounts with none signed in.
@@ -367,7 +422,11 @@ struct AccountSwitcherView: View {
 
   private func handleIsAddingAccountChange(_ oldValue: Bool, _ newValue: Bool) {
     if newValue {
+      pendingAddedAccountDID = nil
+      reloadedAddedAccountDID = nil
       appStateManager.lifecycle.appState?.pendingReauthenticationRequest = nil
+    } else {
+      finishAddAccountIfReady()
     }
   }
 
@@ -387,7 +446,7 @@ struct AccountSwitcherView: View {
             Label("Add Account", systemImage: "person.crop.circle.badge.plus")
           }
           .buttonStyle(.catbird(.primary, size: .md))
-          .disabled(isSwitchingAccount)
+          .disabled(isInteractionLocked)
           .accessibilityIdentifier("accountSwitcher.empty.addAccount")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -413,8 +472,22 @@ struct AccountSwitcherView: View {
             } label: {
               Label("Add Account", systemImage: "person.crop.circle.badge.plus")
             }
-            .disabled(isSwitchingAccount)
+            .disabled(isInteractionLocked)
             .accessibilityIdentifier("accountSwitcher.addAccount")
+
+            if appStateManager.lifecycle.appState != nil {
+              Button(role: .destructive) {
+                signOutActiveAccount()
+              } label: {
+                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+              }
+              .disabled(isInteractionLocked)
+              .accessibilityIdentifier("accountSwitcher.signOut")
+            }
+
+            if signOutPreflight.isPreparing { ProgressView("Checking your devices…") }
+            if signOutPreflight.isApproving { ProgressView("Approving…") }
+            if signOutPreflight.isSigningOut { ProgressView("Signing out…") }
           }
 
           if let errorMessage = error {
@@ -443,7 +516,7 @@ struct AccountSwitcherView: View {
 
   private func accountRow(for account: AccountViewModel) -> some View {
     Button {
-      guard !account.isActive, !isSwitchingAccount else { return }
+      guard !account.isActive, !isInteractionLocked else { return }
       Task {
         await switchToAccount(account)
       }
@@ -451,7 +524,7 @@ struct AccountSwitcherView: View {
       accountRowContent(for: account)
     }
     .buttonStyle(.plain)
-    .disabled(isSwitchingAccount)
+    .disabled(isInteractionLocked)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(account.isActive ? .isSelected : [])
     .accessibilityHint(account.isActive ? Text(verbatim: "") : Text("Switches to this account", comment: "Accessibility hint on an inactive account row in the account switcher."))
@@ -462,15 +535,17 @@ struct AccountSwitcherView: View {
         } label: {
           Label("Remove", systemImage: "person.crop.circle.badge.minus")
         }
+        .disabled(isInteractionLocked)
       }
     }
     .contextMenu {
       if account.isActive {
         Button(role: .destructive) {
-          showConfirmSignOut = account
+          signOutActiveAccount()
         } label: {
           Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
         }
+        .disabled(isInteractionLocked)
       } else {
         Button {
           Task {
@@ -479,12 +554,14 @@ struct AccountSwitcherView: View {
         } label: {
           Label("Switch Account", systemImage: "arrow.left.arrow.right")
         }
+        .disabled(isInteractionLocked)
 
         Button(role: .destructive) {
           showConfirmRemove = account
         } label: {
           Label("Remove Account", systemImage: "person.crop.circle.badge.minus")
         }
+        .disabled(isInteractionLocked)
       }
     }
   }
@@ -492,19 +569,30 @@ struct AccountSwitcherView: View {
   private func accountRowContent(for account: AccountViewModel) -> some View {
     HStack(spacing: 12) {
       // Avatar
-      ProfileAvatarView(url: account.avatar, fallbackText: account.handle.prefix(1).uppercased())
-        .frame(width: 36, height: 36)
+      ProfileAvatarView(
+        url: account.avatar,
+        fallbackText: account.displayName ?? account.handle,
+        size: AvatarSize.md,
+        did: account.did
+      )
+      .frame(width: 36, height: 36)
 
       // Account info
       VStack(alignment: .leading, spacing: 2) {
-        Text(account.displayName ?? "@" + account.handle)
-          .appFont(AppTextRole.headline)
-          .lineLimit(1)
+        if let displayName = account.displayName, !displayName.isEmpty {
+          Text(displayName)
+            .appFont(AppTextRole.headline)
+            .lineLimit(1)
 
-        Text(verbatim: "@\(account.handle)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+          Text(verbatim: "@\(account.handle)")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        } else {
+          Text(verbatim: "@\(account.handle)")
+            .appFont(AppTextRole.headline)
+            .lineLimit(1)
+        }
       }
 
       Spacer()
@@ -568,7 +656,7 @@ struct AccountSwitcherView: View {
 
     @MainActor
     private func switchToAccount(_ account: AccountViewModel) async {
-      guard !account.isActive, !isSwitchingAccount else { return }
+      guard !account.isActive, !isInteractionLocked else { return }
       isSwitchingAccount = true
       isLoading = true
       error = nil
@@ -657,20 +745,11 @@ struct AccountSwitcherView: View {
     }
 
     @MainActor
-    private func signOutActiveAccount() async {
-      guard !isSwitchingAccount else { return }
-      isSwitchingAccount = true
-      isLoading = true
+    private func signOutActiveAccount() {
+      guard !isInteractionLocked,
+            let appState = appStateManager.lifecycle.appState else { return }
       error = nil
-      defer {
-        isSwitchingAccount = false
-        isLoading = false
-      }
-      await appStateManager.logout(isManual: true)
-      await loadAccounts()
-      if showsDismissButton {
-        dismiss()
-      }
+      signOutPreflight.beginSignOut(using: appState)
     }
 
   private func finishReauthenticationIfReady() {
@@ -681,6 +760,22 @@ struct AccountSwitcherView: View {
           appStateManager.lifecycle.userDID == targetDID,
           appStateManager.authentication.state.userDID == targetDID else { return }
     reauthenticatedTargetDID = nil
+    dismiss()
+  }
+
+  private func finishAddAccountIfReady() {
+    guard AccountSwitcherAddAccountCompletionPolicy.shouldDismiss(
+      showsDismissButton: showsDismissButton,
+      pendingAddedAccountDID: pendingAddedAccountDID,
+      reloadedAddedAccountDID: reloadedAddedAccountDID,
+      isAddingAccount: isAddingAccount,
+      isTransitioning: appStateManager.isTransitioning,
+      lifecycleIsAuthenticated: appStateManager.lifecycle.isAuthenticated,
+      lifecycleUserDID: appStateManager.lifecycle.userDID,
+      authStateUserDID: appStateManager.authentication.state.userDID
+    ) else { return }
+    pendingAddedAccountDID = nil
+    reloadedAddedAccountDID = nil
     dismiss()
   }
 
@@ -735,35 +830,20 @@ private struct ToolbarTitleModifier: ViewModifier {
 struct ProfileAvatarView: View {
   let url: URL?
   let fallbackText: String
-  var size: CGFloat = 40
-  @Environment(\.catbirdTheme) private var theme
-  
+  var size: CGFloat = AvatarSize.md
+  var did: String? = nil
+  var labels: [ComAtprotoLabelDefs.Label]? = nil
+
   var body: some View {
-    ZStack {
-      Circle()
-        .fill(theme.accentChrome.opacity(0.2))
-        .frame(width: size, height: size)
-      
-      if let url = url {
-        LazyImage(url: url) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-              .frame(width: size, height: size)
-              .clipShape(Circle())
-          } else {
-            Text(fallbackText)
-              .appFont(size: size * 0.5)
-              .foregroundStyle(theme.accentText)
-          }
-        }
-      } else {
-        Text(fallbackText)
-          .appFont(size: size * 0.5)
-          .foregroundStyle(theme.accentText)
-      }
-    }
+    CatbirdAvatar(
+      url: url,
+      displayName: fallbackText.isEmpty ? nil : fallbackText,
+      handle: nil,
+      size: size,
+      shape: .circle,
+      did: did,
+      labels: labels
+    )
   }
 }
 

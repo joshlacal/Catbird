@@ -49,5 +49,37 @@ struct PostOptionsMenuBuilderTests {
       ["Mute Thread", "Pin to Profile", "Edit Interaction Settings", "View Labels", "Delete Post"]
     ])
   }
+
+  @Test("A muted thread shows Unmute Thread with remaining time and flips back to Mute Thread after unmuting")
+  func mutedThreadShowsUnmuteAndFlipsBack() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:viewer", client: client)
+    appState.graphManager.muteThreadOverride = { _ in true }
+    appState.graphManager.unmuteThreadOverride = { _ in true }
+
+    let post = try FeedRowTestPosts.cachedPost().feedViewPost.post
+    let contextMenuVM = PostContextMenuViewModel(appState: appState, post: post)
+    let context = PostOptionsMenuContext(
+      postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
+      contextMenuViewModel: contextMenuVM,
+      viewModel: PostViewModel(post: post, appState: appState),
+      appState: appState, feedInteractionTarget: nil, visibilityContext: .public
+    )
+
+    await contextMenuVM.muteThread(duration: .oneDay)
+    let mutedActions = PostOptionsMenuBuilder.elements(post: post, context: context)
+      .compactMap { $0 as? UIMenu }
+      .flatMap(\.children)
+    let unmuteAction = mutedActions.compactMap { $0 as? UIAction }.first { $0.title == "Unmute Thread" }
+    #expect(unmuteAction != nil)
+    #expect(unmuteAction?.subtitle != nil)
+
+    await contextMenuVM.unmuteThread()
+    let unmutedTitles = PostOptionsMenuBuilder.elements(post: post, context: context)
+      .compactMap { $0 as? UIMenu }
+      .flatMap { $0.children.map(\.title) }
+    #expect(unmutedTitles.contains("Mute Thread"))
+    #expect(!unmutedTitles.contains("Unmute Thread"))
+  }
 }
 #endif

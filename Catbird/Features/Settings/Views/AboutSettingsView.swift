@@ -2,7 +2,7 @@ import Foundation
 import StoreKit
 import SwiftUI
 
-/// The "Support Catbird" recurring supporter plans and one-time tip rows. Owned by Help & About;
+/// The "Support Catbird" recurring supporter plans and one-time tip rows. Hosted by SupportCatbirdSettingsView;
 /// the caller loads products (`supportStore.loadProducts()`) so pull-to-refresh and first load live in one place.
 struct SupportCatbirdSection: View {
   let supportStore: SupportTipStore
@@ -44,6 +44,7 @@ struct SupportCatbirdSection: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: .infinity)
+      .settingsControl(SettingsControlID(rawValue: "support.tipJar"))
 
       if supportStore.isSupporter {
         supporterStatusCard
@@ -129,10 +130,7 @@ struct SupportCatbirdSection: View {
       }
     }
     .modifier(
-      ManageSubscriptionsSheetModifier(
-        isPresented: $isShowingManageSubscriptions,
-        subscriptionGroupID: SupportTipStore.subscriptionGroupID
-      )
+      ManageSubscriptionsSheetModifier(isPresented: $isShowingManageSubscriptions)
     )
     .onChange(of: supportStore.celebrationCount) { oldCount, newCount in
       if newCount > oldCount {
@@ -444,14 +442,10 @@ struct SupportCatbirdSection: View {
 
 private struct ManageSubscriptionsSheetModifier: ViewModifier {
   @Binding var isPresented: Bool
-  let subscriptionGroupID: String
 
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.manageSubscriptionsSheet(
-      isPresented: $isPresented,
-      subscriptionGroupID: subscriptionGroupID
-    )
+    content.manageSubscriptionsSheet(isPresented: $isPresented)
     #else
     content
     #endif
@@ -469,7 +463,7 @@ struct AboutSettingsView: View {
   }
 
   var body: some View {
-    HelpAboutSettingsView(initialFocus: initialFocus, supportStore: supportStore)
+    HelpAboutSettingsView(initialFocus: initialFocus)
   }
 }
 

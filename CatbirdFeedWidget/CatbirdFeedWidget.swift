@@ -6,6 +6,7 @@
 //
 
 #if os(iOS)
+import CatbirdShared
 import WidgetKit
 import SwiftUI
 import os
@@ -101,7 +102,7 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
     }
 
     do {
-      let decoder = JSONDecoder()
+      let decoder = SharedIPCSerialization.makeDecoder()
       let feedGenerators = try decoder.decode([String: String].self, from: data)
       return feedGenerators[feedURI]
     } catch {
@@ -437,7 +438,6 @@ struct SmallFeedWidget: View {
 
 // MARK: - Medium Feed Widget
 
-@available(iOS 17.0, *)
 struct MediumFeedWidget: View {
   let entry: FeedWidgetProvider.Entry
 
@@ -510,7 +510,6 @@ struct MediumFeedWidget: View {
 
 // MARK: - Large Feed Widget
 
-@available(iOS 17.0, *)
 struct LargeFeedWidget: View {
   let entry: FeedWidgetProvider.Entry
 
@@ -608,7 +607,6 @@ struct LargeFeedWidget: View {
 
 // MARK: - Extra Large Feed Widget
 
-@available(iOS 17.0, *)
 struct ExtraLargeFeedWidget: View {
   let entry: FeedWidgetProvider.Entry
 
@@ -697,7 +695,6 @@ struct ExtraLargeFeedWidget: View {
 
 // MARK: - Widget Configuration
 
-@available(iOS 17.0, *)
 struct CatbirdFeedWidget: Widget {
   let kind: String = "CatbirdFeedWidget"
 
@@ -732,7 +729,6 @@ struct CatbirdFeedWidget: Widget {
 
 // MARK: - Previews
 
-@available(iOS 17.0, *)
 #Preview("Small Widget", as: .systemSmall) {
   CatbirdFeedWidget()
 } timeline: {
@@ -744,7 +740,6 @@ struct CatbirdFeedWidget: Widget {
   )
 }
 
-@available(iOS 17.0, *)
 #Preview("Medium Widget", as: .systemMedium) {
   CatbirdFeedWidget()
 } timeline: {
@@ -756,7 +751,6 @@ struct CatbirdFeedWidget: Widget {
   )
 }
 
-@available(iOS 17.0, *)
 #Preview("Large Widget", as: .systemLarge) {
   CatbirdFeedWidget()
 } timeline: {

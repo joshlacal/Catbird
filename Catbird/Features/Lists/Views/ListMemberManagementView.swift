@@ -103,8 +103,13 @@ final class ListMemberManagementViewModel {
       
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load list members", comment: "Action phrase when loading list member management data fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
     
     isLoading = false
@@ -155,8 +160,13 @@ final class ListMemberManagementViewModel {
       
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh list members", comment: "Action phrase when refreshing list members fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -258,8 +268,13 @@ final class ListMemberManagementViewModel {
       
     } catch {
       logger.error("Failed to add member: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "add this person to the list", comment: "Action phrase when adding a member to a list fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -303,8 +318,13 @@ final class ListMemberManagementViewModel {
         listDetails = listDetails?.updatingListItemCount(count + 1)
       }
       logger.error("Failed to remove member: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "remove this person from the list", comment: "Action phrase when removing a member from a list fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -464,9 +484,14 @@ struct ListMemberManagementView: View {
       logger.debug("🔵 ListMemberManagementView initialization successful")
       
     } catch {
-      logger.debug("🔴 ListMemberManagementView initialization failed: \(error)")
-      initializationFailed = true
-      errorMessage = error.localizedDescription
+      logger.error("ListMemberManagementView initialization failed: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load list members", comment: "Action phrase when initializing list member management fails")
+      ) {
+        initializationFailed = true
+        errorMessage = message
+      }
     }
   }
   

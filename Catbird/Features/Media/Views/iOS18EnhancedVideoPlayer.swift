@@ -19,7 +19,6 @@ import AppKit
 
 // MARK: - iOS 18 Enhanced Video Player
 
-@available(iOS 18.0, *)
 struct iOS18EnhancedVideoPlayer: View {
     let videoURL: URL
     let autoPlay: Bool
@@ -121,7 +120,6 @@ struct iOS18EnhancedVideoPlayer: View {
 
 // MARK: - Enhanced Video Player Controller
 
-@available(iOS 18.0, *)
 @Observable
 @MainActor
 class EnhancedVideoPlayerController {
@@ -495,7 +493,6 @@ enum PlaybackState {
 // MARK: - Video Player View Representable
 
 #if os(iOS)
-@available(iOS 18.0, *)
 struct VideoPlayerViewRepresentable: UIViewControllerRepresentable {
     let player: AVPlayer
     let showControls: Bool
@@ -539,7 +536,6 @@ struct VideoPlayerViewRepresentable: UIViewControllerRepresentable {
 
 // MARK: - Custom Controls Overlay
 
-@available(iOS 18.0, *)
 struct CustomVideoControlsOverlay: View {
     var playerController: EnhancedVideoPlayerController
     @Binding var isFullScreen: Bool
@@ -888,7 +884,6 @@ class NSSharingServicePickerViewController: NSViewController {
 
 // MARK: - Preview
 
-@available(iOS 18.0, *)
 struct iOS18EnhancedVideoPlayer_Previews: PreviewProvider {
     static var previews: some View {
         iOS18EnhancedVideoPlayer(

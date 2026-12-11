@@ -2,9 +2,9 @@
 // Source: app.bsky.graph.block
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct BlockProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Block Profile"
     static let description = IntentDescription("Block a Bluesky account. They won't be able to see your posts or interact with you.")

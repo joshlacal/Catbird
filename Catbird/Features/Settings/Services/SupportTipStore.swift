@@ -144,7 +144,7 @@ struct SupporterRecognitionRecord: Codable, Equatable, Sendable {
   }
 }
 
-/// Persists Apple Account supporter recognition locally and syncs across devices via iCloud KV store.
+/// Persists Apple Account supporter recognition locally (and optionally syncs via iCloud KV store when configured).
 @MainActor
 protocol SupportRecognitionStorage {
   func load() -> SupporterRecognitionRecord
@@ -164,7 +164,7 @@ final class DefaultSupportRecognitionStorage: SupportRecognitionStorage {
 
   init(
     userDefaults: UserDefaults = .standard,
-    cloudStore: NSUbiquitousKeyValueStore? = .default,
+    cloudStore: NSUbiquitousKeyValueStore? = nil,
     key: String = DefaultSupportRecognitionStorage.storageKey
   ) {
     self.userDefaults = userDefaults
@@ -274,7 +274,6 @@ final class SupportTipStore {
   static let thanksMessage = "Thanks for your support!"
   /// Shown once a recurring supporter subscription has been activated or renewed.
   static let subscriptionThanksMessage = "Thanks for becoming a Catbird Supporter!"
-  static let subscriptionGroupID = "supporter-subscriptions"
 
   static let monthlySubscriptionProductID = "blue.catbird.support.monthly"
   static let yearlySubscriptionProductID = "blue.catbird.support.yearly"

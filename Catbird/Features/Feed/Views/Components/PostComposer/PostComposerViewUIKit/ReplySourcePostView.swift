@@ -7,7 +7,7 @@ import SwiftUI
 /// Omits action buttons and the ellipsis menu; links push onto the composer's own stack.
 struct ReplySourcePostView: View {
   let post: AppBskyFeedDefs.PostView
-  var avatarSize: CGFloat = DesignTokens.Size.avatarLG
+  var avatarSize: CGFloat = AvatarSize.lg
   @Binding var path: NavigationPath
   @State private var revealsBlockedSource = false
   @Environment(\.moderationPolicy) private var moderationPolicy

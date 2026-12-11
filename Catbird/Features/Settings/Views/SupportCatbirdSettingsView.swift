@@ -1,0 +1,43 @@
+import SwiftUI
+
+/// Dedicated Support Catbird settings screen for optional one-time tips.
+struct SupportCatbirdSettingsView: View {
+  let initialFocus: SettingsControlID?
+  @State private var supportStore: SupportTipStore
+
+  @MainActor init(
+    initialFocus: SettingsControlID? = nil,
+    supportStore: SupportTipStore? = nil
+  ) {
+    self.initialFocus = initialFocus
+    self._supportStore = State(initialValue: supportStore ?? .shared)
+  }
+
+  var body: some View {
+    SettingsFocusedForm(initialFocus: initialFocus) {
+      SupportCatbirdSection(supportStore: supportStore)
+    }
+    .navigationTitle(SettingsScreenID.supportCatbird.title)
+    .modifier(InlineNavigationTitleModifier())
+    .task { await supportStore.loadProducts() }
+    .refreshable { await supportStore.loadProducts(forceReload: true) }
+  }
+}
+
+private struct InlineNavigationTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+#Preview {
+  AsyncPreviewContent { _ in
+    NavigationStack {
+      SupportCatbirdSettingsView()
+    }
+  }
+}

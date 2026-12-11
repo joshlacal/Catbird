@@ -9,6 +9,7 @@
 //
 
 import AppIntents
+import CatbirdShared
 import Foundation
 import Petrel
 import Testing
@@ -128,7 +129,7 @@ struct AppIntentSecurityTests {
 
     // Seed secondary accounts without an active account.
     let secondaryAccounts = [
-      IntentWidgetAccount(
+      WidgetAccount(
         did: "did:plc:secondary1111111111111111",
         handle: "other.bsky.social",
         displayName: "Other",

@@ -51,12 +51,12 @@ struct MLSPostPickerView: View {
 
   @ViewBuilder
   private var loadingView: some View {
-    VStack(spacing: DesignTokens.Spacing.base) {
+    VStack(spacing: Space.md) {
       ProgressView()
         .scaleEffect(1.2)
 
       Text("Loading your posts...")
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundColor(.secondary)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,16 +66,16 @@ struct MLSPostPickerView: View {
 
   @ViewBuilder
   private func errorView(_ errorMessage: String) -> some View {
-    VStack(spacing: DesignTokens.Spacing.base) {
+    VStack(spacing: Space.md) {
       Image(systemName: "exclamationmark.triangle")
         .font(.system(size: 48))
         .foregroundColor(.red)
 
       Text("Failed to Load Posts")
-        .designTitle2()
+        .appFont(AppTextRole.title2)
 
       Text(errorMessage)
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundColor(.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal)
@@ -94,16 +94,16 @@ struct MLSPostPickerView: View {
 
   @ViewBuilder
   private var emptyView: some View {
-    VStack(spacing: DesignTokens.Spacing.base) {
+    VStack(spacing: Space.md) {
       Image(systemName: "text.bubble")
         .font(.system(size: 48))
         .foregroundColor(.secondary)
 
       Text("No Posts Found")
-        .designTitle2()
+        .appFont(AppTextRole.title2)
 
       Text("You don't have any recent posts to share.")
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundColor(.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal)
@@ -165,7 +165,10 @@ struct MLSPostPickerView: View {
       logger.info("Loaded \(self.posts.count) posts for sharing")
     } catch {
       logger.error("Failed to load posts: \(error.localizedDescription)")
-      self.error = error.localizedDescription
+      self.error = UserFacingError.message(
+        for: error,
+        action: String(localized: "load posts", comment: "Action phrase when loading posts to share in chat fails")
+      )
     }
 
     isLoading = false
@@ -206,7 +209,7 @@ private struct PostPickerRow: View {
         // Metadata
         HStack(spacing: Space.sm) {
           Text(post.indexedAt.date.formatted(date: .abbreviated, time: .omitted))
-            .designCaption()
+            .appFont(AppTextRole.caption)
             .foregroundColor(.secondary)
 
           if let likeCount = post.likeCount, likeCount > 0 {
@@ -215,7 +218,7 @@ private struct PostPickerRow: View {
             } icon: {
               Image(systemName: "heart")
             }
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundColor(.secondary)
           }
 
@@ -225,7 +228,7 @@ private struct PostPickerRow: View {
             } icon: {
               Image(systemName: "bubble.left")
             }
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundColor(.secondary)
           }
         }

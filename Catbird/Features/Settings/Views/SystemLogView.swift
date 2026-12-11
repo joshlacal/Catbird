@@ -30,9 +30,7 @@ struct SystemLogView: View {
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle("System Logs")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .modifier(SystemLogInlineTitleModifier())
     .toolbar {
       if logService != nil {
         ToolbarItem(placement: .primaryAction) {
@@ -293,7 +291,12 @@ private struct ErrorView: View {
       Text("Couldn’t Load Logs")
         .appHeadline()
       
-      Text(error.localizedDescription)
+      Text(
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "load system logs", comment: "Action phrase when loading system logs fails")
+        ) ?? String(localized: "Couldn’t load system logs. Try again.", comment: "Fallback error when loading system logs fails")
+      )
         .appBody()
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
@@ -368,9 +371,7 @@ private struct LogFilterView: View {
               Text(range.displayName).tag(range)
             }
           }
-          #if os(iOS)
-          .pickerStyle(WheelPickerStyle())
-          #endif
+          .modifier(SystemLogWheelPickerModifier())
         }
         
         Section("Search") {
@@ -391,9 +392,7 @@ private struct LogFilterView: View {
         }
       }
       .navigationTitle("Log Filters")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+      .modifier(SystemLogInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", systemImage: "xmark") {
@@ -466,9 +465,7 @@ private struct LogDetailView: View {
         .padding()
       }
       .navigationTitle("Log Entry")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+      .modifier(SystemLogInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .primaryAction) {
           Button("Done") {
@@ -510,14 +507,12 @@ private struct LogExportView: View {
     NavigationStack {
       ScrollView {
         Text(exportText)
-          .font(.system(.caption, design: .monospaced))
+          .appFont(AppTextRole.caption.monospaced())
           .textSelection(.enabled)
           .padding()
       }
       .navigationTitle("Export Logs")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+      .modifier(SystemLogInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Done") {
@@ -532,6 +527,28 @@ private struct LogExportView: View {
         }
       }
     }
+  }
+}
+
+// MARK: - Helpers
+
+private struct SystemLogInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+private struct SystemLogWheelPickerModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.pickerStyle(WheelPickerStyle())
+    #else
+    content
+    #endif
   }
 }
 

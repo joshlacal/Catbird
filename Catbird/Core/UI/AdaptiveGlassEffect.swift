@@ -299,52 +299,6 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
   }
 }
 
-// MARK: - Deprecated Legacy Wrappers
-
-@available(*, deprecated, message: "Use CatbirdGlassStyle and .catbirdGlass(...)")
-public enum AdaptiveGlassStyle: Sendable, Hashable {
-  case regular
-  case secondary
-  case accentTinted
-
-  fileprivate var mappedStyle: CatbirdGlassStyle {
-    .regular
-  }
-
-  fileprivate var mappedTinted: Bool {
-    self == .accentTinted
-  }
-}
-
-public extension View {
-  @available(*, deprecated, message: "Use .catbirdGlass(...)")
-  func adaptiveGlassEffect(
-    style: AdaptiveGlassStyle = .regular,
-    interactive: Bool = false
-  ) -> some View {
-    catbirdGlass(
-      style.mappedStyle,
-      in: Radius.md.shape,
-      interactive: interactive,
-      tinted: style.mappedTinted
-    )
-  }
-
-  @available(*, deprecated, message: "Use .catbirdGlass(...)")
-  func adaptiveGlassEffect<S: Shape>(
-    style: AdaptiveGlassStyle = .regular,
-    in shape: S,
-    interactive: Bool = false
-  ) -> some View {
-    catbirdGlass(
-      style.mappedStyle,
-      in: shape,
-      interactive: interactive,
-      tinted: style.mappedTinted
-    )
-  }
-}
-
 // MARK: - Fallback Compatibility Shims for Xcode 16 / Swift < 6.2
 
 #if !compiler(>=6.2)

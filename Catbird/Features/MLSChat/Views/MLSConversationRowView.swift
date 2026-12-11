@@ -49,6 +49,12 @@ struct MLSConversationRowView: View {
     )
   }
 
+  private var hasFailedSend: Bool {
+    ChatPendingSendStore.shared.hasFailedSend(
+      for: ChatPendingSendKey(accountDID: appState.userDID, conversationID: conversation.conversationID)
+    )
+  }
+
   var body: some View {
     ChatConversationRowLayout(
       title: conversationTitle,
@@ -57,6 +63,7 @@ struct MLSConversationRowView: View {
       unreadCount: unreadCount,
       date: conversation.lastMessageAt,
       draftText: draftText,
+      hasFailedSend: hasFailedSend,
       previewAccessibilityText: previewText
     ) {
       MLSGroupAvatarView(

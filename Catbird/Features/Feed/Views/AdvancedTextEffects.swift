@@ -14,10 +14,16 @@ import AppKit
 #endif
 
 struct AdvancedTextEffects: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var animateWave = false
     @State private var showScaledText = false
     @State private var animateBlur = false
     @State private var colorCycle = false
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
     
     private var backgroundColor: Color {
         #if os(iOS)
@@ -50,7 +56,7 @@ struct AdvancedTextEffects: View {
                         perspective: 1.0
                     )
                     .onTapGesture {
-                        withAnimation(.spring()) {
+                        Motion.withAnimation(Motion.emphasis, reduceMotion: effectiveReduceMotion) {
                             showScaledText.toggle()
                         }
                     }
@@ -73,7 +79,11 @@ struct AdvancedTextEffects: View {
                             .opacity(0.3)
                     )
                     .onTapGesture {
-                        withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                        Motion.withAnimation(
+                            .easeInOut(duration: 1.0).repeatForever(autoreverses: true),
+                            reduceMotion: effectiveReduceMotion,
+                            reducedFallback: nil
+                        ) {
                             colorCycle = true
                         }
                     }
@@ -83,7 +93,11 @@ struct AdvancedTextEffects: View {
                     .appFont(size: 32, weight: .bold)
                     .foregroundColor(.primary.opacity(0.8))
                     .blur(radius: animateBlur ? 0 : 5)
-                    .animation(.easeInOut(duration: 2).repeatForever(autoreverses: true), value: animateBlur)
+                    .catbirdAnimation(
+                        .easeInOut(duration: 2).repeatForever(autoreverses: true),
+                        reducedFallback: nil,
+                        value: animateBlur
+                    )
                     .onAppear {
                         animateBlur = true
                     }
@@ -152,10 +166,11 @@ struct AdvancedTextEffects: View {
                     .appFont(AppTextRole.from(.largeTitle))
                     .foregroundColor(.primary)
                     .offset(y: animateWave ? -10 : 10)
-                    .animation(
+                    .catbirdAnimation(
                         Animation.easeInOut(duration: 1)
                             .repeatForever()
                             .delay(Double(index) * 0.1),
+                        reducedFallback: nil,
                         value: animateWave
                     )
             }
@@ -173,7 +188,7 @@ struct AdvancedTextEffects: View {
                     .appFont(AppTextRole.from(.title2))
                     .foregroundColor(.primary)
                     .opacity(showScaledText ? 1 : 0)
-                    .animation(
+                    .catbirdAnimation(
                         Animation.easeIn(duration: 0.5).delay(Double(index) * delay),
                         value: showScaledText
                     )
@@ -193,10 +208,11 @@ struct AdvancedTextEffects: View {
                         size: 32,
                         weight: showScaledText ? .black : .ultraLight
                     )
-                    .animation(
+                    .catbirdAnimation(
                         Animation.easeInOut(duration: 2)
                             .repeatForever(autoreverses: true)
                             .delay(Double(index) * 0.1),
+                        reducedFallback: nil,
                         value: showScaledText
                     )
             }
@@ -219,7 +235,7 @@ struct AdvancedTextEffects: View {
     
     private func highlightCharactersSequentially(text: String, color: Color) {
         // Character highlighting animation - platform-specific implementation handled in AnimatedLabelView
-        withAnimation(.easeInOut(duration: 1.0)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
             colorCycle.toggle()
         }
     }
@@ -279,7 +295,7 @@ struct AnimatedLabelView: UIViewRepresentable {
         label.text = text
         label.alpha = 0
         
-        UIView.animate(withDuration: 1.0) {
+        CatbirdUIMotion.animate(.enter) {
             label.alpha = 1
         }
     }

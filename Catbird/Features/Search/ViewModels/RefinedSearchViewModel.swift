@@ -6,6 +6,7 @@
 //  Updated for WS-A Search Parity (G01–G06).
 //
 
+import CatbirdShared
 import OSLog
 import Observation
 import Petrel
@@ -1259,12 +1260,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public func clearRecentProfileSearches() {
     recentProfileSearches = []
     let key = recentProfileSearchesKey()
-    UserDefaults(suiteName: "group.blue.catbird.shared")?.removeObject(forKey: key)
+    UserDefaults(suiteName: AppGroupConstants.suiteName)?.removeObject(forKey: key)
   }
 
   private func loadRecentProfileSearches() {
     let key = recentProfileSearchesKey()
-    if let data = UserDefaults(suiteName: "group.blue.catbird.shared")?.data(forKey: key),
+    if let data = UserDefaults(suiteName: AppGroupConstants.suiteName)?.data(forKey: key),
        let decoded = try? JSONDecoder().decode([RecentProfileSearch].self, from: data)
     {
       recentProfileSearches = decoded
@@ -1416,7 +1417,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     }
     let key = recentProfileSearchesKey()
     if let encoded = try? JSONEncoder().encode(recentProfileSearches) {
-      UserDefaults(suiteName: "group.blue.catbird.shared")?.set(encoded, forKey: key)
+      UserDefaults(suiteName: AppGroupConstants.suiteName)?.set(encoded, forKey: key)
     }
   }
 

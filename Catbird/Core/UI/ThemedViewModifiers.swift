@@ -63,10 +63,14 @@ extension View {
     /// Apply tertiary background color based on theme
     func themedTertiaryBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
         self.background {
-            ThemedBackground(themeManager: themeManager) { colorScheme in
+            ThemedContrastAwareBackground(
+                themeManager: themeManager,
+                appSettings: appSettings
+            ) { colorScheme, increaseContrast in
                 CatbirdThemeColors.resolve(
                     themeManager: themeManager,
-                    colorScheme: colorScheme
+                    colorScheme: colorScheme,
+                    contrast: increaseContrast ? .increased : .standard
                 ).surface(.elevated)
             }
             .ignoresSafeArea(.all)
@@ -87,10 +91,14 @@ extension View {
     /// Apply grouped background color based on theme (for list backgrounds)
     func themedGroupedBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
         self.background {
-            ThemedBackground(themeManager: themeManager) { colorScheme in
+            ThemedContrastAwareBackground(
+                themeManager: themeManager,
+                appSettings: appSettings
+            ) { colorScheme, increaseContrast in
                 CatbirdThemeColors.resolve(
                     themeManager: themeManager,
-                    colorScheme: colorScheme
+                    colorScheme: colorScheme,
+                    contrast: increaseContrast ? .increased : .standard
                 ).surface(.grouped)
             }
             .ignoresSafeArea(.all)
@@ -134,10 +142,14 @@ extension View {
     /// Apply themed list row background
     func themedListRowBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
         self.listRowBackground(
-            ThemedBackground(themeManager: themeManager) { colorScheme in
+            ThemedContrastAwareBackground(
+                themeManager: themeManager,
+                appSettings: appSettings
+            ) { colorScheme, increaseContrast in
                 CatbirdThemeColors.resolve(
                     themeManager: themeManager,
-                    colorScheme: colorScheme
+                    colorScheme: colorScheme,
+                    contrast: increaseContrast ? .increased : .standard
                 ).surface(.canvas)
             }
             .ignoresSafeArea(.all)
@@ -152,10 +164,14 @@ extension View {
     func themedSheetBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
         self
             .background {
-                ThemedBackground(themeManager: themeManager) { colorScheme in
+                ThemedContrastAwareBackground(
+                    themeManager: themeManager,
+                    appSettings: appSettings
+                ) { colorScheme, increaseContrast in
                     CatbirdThemeColors.resolve(
                         themeManager: themeManager,
-                        colorScheme: colorScheme
+                        colorScheme: colorScheme,
+                        contrast: increaseContrast ? .increased : .standard
                     ).surface(.elevated)
                 }
                 .ignoresSafeArea(.all)
@@ -303,6 +319,7 @@ struct ThemedGlassBackground: View {
     let intensity: GlassIntensity
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
     private var glassStyle: CatbirdGlassStyle {
         switch intensity {
@@ -312,10 +329,13 @@ struct ThemedGlassBackground: View {
     }
 
     var body: some View {
+        let effectiveContrast = accessibilityPolicy.effectiveColorSchemeContrast(
+            systemContrast: colorSchemeContrast
+        )
         let resolvedTheme = CatbirdThemeColors.resolve(
             themeManager: themeManager,
             colorScheme: colorScheme,
-            contrast: colorSchemeContrast
+            contrast: effectiveContrast
         )
         Color.clear
             .catbirdGlass(glassStyle, in: Rectangle())
@@ -480,13 +500,16 @@ extension Material {
 private struct CatbirdForcedDarkThemeModifier: ViewModifier {
     @Environment(\.themeManager) private var themeManager
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
     func body(content: Content) -> some View {
         let darkTheme = CatbirdThemeColors.resolve(
             colorScheme: .dark,
             darkThemeMode: themeManager?.darkThemeMode ?? .dim,
             accent: themeManager?.currentAccentColor ?? .catbird,
-            isHighContrast: colorSchemeContrast == .increased
+            isHighContrast: accessibilityPolicy.effectiveIncreaseContrast(
+                systemContrast: colorSchemeContrast
+            )
         )
         content
             .environment(\.colorScheme, .dark)

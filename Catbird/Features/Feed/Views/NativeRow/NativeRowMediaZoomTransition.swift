@@ -152,7 +152,6 @@ enum NativeRowMediaZoomSupport {
   /// Builds `UIViewController.Transition.ZoomOptions` for an image viewer whose interactive
   /// dismissal yields while the user is zoomed into a photo and aligns the source thumbnail
   /// directly onto the aspect-fit image rect.
-  @available(iOS 18.0, *)
   @MainActor
   static func makeImageZoomOptions(
     zoomedViewProvider: @escaping @MainActor () -> UIView?,
@@ -183,7 +182,6 @@ enum NativeRowMediaZoomSupport {
   /// Builds `UIViewController.Transition.ZoomOptions` for a fullscreen video player whose
   /// interactive dismissal yields when a touch begins on a playback control and aligns the
   /// source video card directly onto the rendered video frame.
-  @available(iOS 18.0, *)
   @MainActor
   static func makeVideoZoomOptions(
     zoomedViewProvider: @escaping @MainActor () -> UIView?,
@@ -344,12 +342,7 @@ final class NativeRowMediaZoomPresenter {
 
     let clamped = min(max(0, initialIndex), images.count - 1)
     let initialID = images[clamped].id
-    let canUseZoom: Bool
-    if #available(iOS 18.0, *) {
-      canUseZoom = !reduceMotion && zoomSource?.sourceView(forIndex: clamped) != nil
-    } else {
-      canUseZoom = false
-    }
+    let canUseZoom = !reduceMotion && zoomSource?.sourceView(forIndex: clamped) != nil
 
     let state = NativeRowImageViewerState(currentIndex: clamped)
     activeImageState = state
@@ -382,25 +375,23 @@ final class NativeRowMediaZoomPresenter {
     host.modalPresentationStyle = .fullScreen
     host.overrideUserInterfaceStyle = .dark
     if canUseZoom, let zoomSource {
-      if #available(iOS 18.0, *) {
-        let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
-          zoomedViewProvider: { [weak host] in host?.view },
-          mediaSizeProvider: {
-            let idx = min(max(0, state.currentIndex), images.count - 1)
-            let current = images[idx]
-            if let ar = current.aspectRatio, ar.width > 0, ar.height > 0 {
-              return CGSize(width: ar.width, height: ar.height)
-            }
-            if let placeholder = placeholderImages[current.id],
-               placeholder.size.width > 0, placeholder.size.height > 0 {
-              return placeholder.size
-            }
-            return nil
+      let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
+        zoomedViewProvider: { [weak host] in host?.view },
+        mediaSizeProvider: {
+          let idx = min(max(0, state.currentIndex), images.count - 1)
+          let current = images[idx]
+          if let ar = current.aspectRatio, ar.width > 0, ar.height > 0 {
+            return CGSize(width: ar.width, height: ar.height)
           }
-        )
-        host.preferredTransition = .zoom(options: options) { _ in
-          zoomSource.sourceView(forIndex: state.currentIndex)
+          if let placeholder = placeholderImages[current.id],
+             placeholder.size.width > 0, placeholder.size.height > 0 {
+            return placeholder.size
+          }
+          return nil
         }
+      )
+      host.preferredTransition = .zoom(options: options) { _ in
+        zoomSource.sourceView(forIndex: state.currentIndex)
       }
     } else {
       host.modalTransitionStyle = .crossDissolve
@@ -431,12 +422,7 @@ final class NativeRowMediaZoomPresenter {
       return false
     }
 
-    let canUseZoom: Bool
-    if #available(iOS 18.0, *) {
-      canUseZoom = !reduceMotion && zoomSource?.sourceView(forIndex: 0) != nil
-    } else {
-      canUseZoom = false
-    }
+    let canUseZoom = !reduceMotion && zoomSource?.sourceView(forIndex: 0) != nil
 
     let modelID = model.id
     VideoCoordinator.shared.setFullscreenActive(true, for: modelID)
@@ -458,31 +444,29 @@ final class NativeRowMediaZoomPresenter {
     host.modalPresentationStyle = .fullScreen
     host.overrideUserInterfaceStyle = .dark
     if canUseZoom, let zoomSource {
-      if #available(iOS 18.0, *) {
-        let fallbackVideoSize: CGSize? = {
-          let ratio = model.aspectRatio
-          if ratio.isFinite, ratio > 0 {
-            return CGSize(width: ratio, height: 1)
-          }
-          let presentationSize = player.currentItem?.presentationSize ?? .zero
-          if presentationSize.width > 0, presentationSize.height > 0 {
+      let fallbackVideoSize: CGSize? = {
+        let ratio = model.aspectRatio
+        if ratio.isFinite, ratio > 0 {
+          return CGSize(width: ratio, height: 1)
+        }
+        let presentationSize = player.currentItem?.presentationSize ?? .zero
+        if presentationSize.width > 0, presentationSize.height > 0 {
+          return presentationSize
+        }
+        return nil
+      }()
+      let options = NativeRowMediaZoomSupport.makeVideoZoomOptions(
+        zoomedViewProvider: { [weak host] in host?.view },
+        mediaSizeProvider: { [weak player] in
+          if let presentationSize = player?.currentItem?.presentationSize,
+             presentationSize.width > 0, presentationSize.height > 0 {
             return presentationSize
           }
-          return nil
-        }()
-        let options = NativeRowMediaZoomSupport.makeVideoZoomOptions(
-          zoomedViewProvider: { [weak host] in host?.view },
-          mediaSizeProvider: { [weak player] in
-            if let presentationSize = player?.currentItem?.presentationSize,
-               presentationSize.width > 0, presentationSize.height > 0 {
-              return presentationSize
-            }
-            return fallbackVideoSize
-          }
-        )
-        host.preferredTransition = .zoom(options: options) { _ in
-          zoomSource.sourceView(forIndex: 0)
+          return fallbackVideoSize
         }
+      )
+      host.preferredTransition = .zoom(options: options) { _ in
+        zoomSource.sourceView(forIndex: 0)
       }
     } else {
       host.modalTransitionStyle = .crossDissolve

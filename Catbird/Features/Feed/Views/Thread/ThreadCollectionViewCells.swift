@@ -6,7 +6,6 @@ import UIKit
 
 // MARK: - Cell Types
 /// Hosts one `ThreadRowView`: an ancestor, reply, tombstone or control row.
-@available(iOS 18.0, *)
 final class ThreadRowCell: UICollectionViewCell {
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -111,7 +110,6 @@ final class ThreadRowCell: UICollectionViewCell {
   }
 }
 
-@available(iOS 18.0, *)
 final class MainPostCell: UICollectionViewCell {
   private(set) var configuredIdentity: String?
 
@@ -254,7 +252,6 @@ final class MainPostCell: UICollectionViewCell {
 
 /// Hosts the `BlockedContentCard(.anchor)` in the main-post slot when the
 /// thread's depth-0 post is blocked.
-@available(iOS 18.0, *)
 final class BlockedAnchorCell: UICollectionViewCell {
   private var configuredIdentity: String?
 

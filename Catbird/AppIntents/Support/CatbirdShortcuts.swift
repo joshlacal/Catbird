@@ -10,7 +10,6 @@
 
 import AppIntents
 
-@available(iOS 18.0, *)
 struct CatbirdShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(

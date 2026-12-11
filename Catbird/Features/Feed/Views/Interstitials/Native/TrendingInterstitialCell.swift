@@ -9,7 +9,6 @@ import UIKit
 /// a hosted SwiftUI row costs more than a 120 Hz frame each time it scrolls in. Heights come from
 /// `TrendingInterstitialLayoutEngine`; subviews are created once and reused, and carousel cards are
 /// created only as they scroll into view.
-@available(iOS 16.0, *)
 final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate {
   /// The feed registers this cell by reuse identifier rather than with a `CellRegistration`: a
   /// registration bridges its item to Objective-C on every dequeue, and the first bridge of a
@@ -683,7 +682,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   ) {
     guard let configuration else { return }
     let navigationManager = configuration.sceneContext.navigationManager
-    if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled {
+    if !UIAccessibility.isReduceMotionEnabled {
       let sectionID = sectionID
       let postURI = post?.uri.uriString()
       guard let parent = owningViewController else { return }

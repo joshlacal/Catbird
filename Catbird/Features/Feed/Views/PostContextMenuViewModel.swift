@@ -252,6 +252,33 @@ final class PostContextMenuViewModel {
         }
     }
 
+    /// Whether this post's thread is currently muted.
+    ///
+    /// Checks live in-memory overrides first so muting/unmuting from any post or Moderation Settings
+    /// updates every visible menu sharing the same thread root synchronously with zero network calls.
+    @MainActor
+    var isThreadMuted: Bool {
+        let rootURI = (resolvedRootPostURI ?? post.uri).uriString()
+        if let override = appState.graphManager.threadMuteOverride(for: rootURI) {
+            return override
+        }
+        if appState.timedMuteManager.expiry(for: .thread, subject: rootURI) != nil {
+            return true
+        }
+        if appState.mutedThreadsStore.contains(rootURI) {
+            return true
+        }
+        return post.viewer?.threadMuted == true
+    }
+
+    /// Remaining duration description (e.g. "Unmutes in 6 hours") for a timed thread mute, or `nil`.
+    @MainActor
+    var threadMuteRemainingDescription: String? {
+        guard isThreadMuted else { return nil }
+        let rootURI = (resolvedRootPostURI ?? post.uri).uriString()
+        return appState.timedMuteManager.remainingDescription(for: .thread, subject: rootURI)
+    }
+
     /// Mutes the post's thread. A mute with a length ends on its own.
     func muteThread(duration: TimedMuteDuration = .indefinite) async {
         guard case .public = visibilityContext else {
@@ -279,6 +306,34 @@ final class PostContextMenuViewModel {
             logger.error("Error muting thread: \(error)")
             await showFailureToast(
                 UserFacingError.message(for: error, action: "mute this thread")
+            )
+        }
+    }
+
+    /// Unmutes the post's thread to re-enable notifications.
+    func unmuteThread() async {
+        guard case .public = visibilityContext else {
+            logger.debug("unmuteThread skipped: private circle post context")
+            return
+        }
+        do {
+            guard try await appState.unmuteThread(threadRootUri: resolvedRootPostURI ?? post.uri) else {
+                await showFailureToast(String(localized: "Couldn’t unmute this thread. Try again.", comment: "Error toast when unmuting a thread fails"))
+                return
+            }
+            await MainActor.run {
+                appState.toastManager.show(
+                    ToastItem(
+                        message: String(localized: "Thread unmuted", comment: "Toast shown after unmuting a thread"),
+                        icon: "bell.fill",
+                        duration: 2.5
+                    )
+                )
+            }
+        } catch {
+            logger.error("Error unmuting thread: \(error)")
+            await showFailureToast(
+                UserFacingError.message(for: error, action: "unmute this thread")
             )
         }
     }

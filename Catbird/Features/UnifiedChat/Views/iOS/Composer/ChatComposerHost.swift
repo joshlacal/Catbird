@@ -198,37 +198,31 @@ final class ChatComposerHost: NSObject {
   /// Pins the bar's bottom edge: on the keyboard layout guide, above the resting
   /// clearance, and under the notification fallback's ceiling.
   private func installBottomConstraints(for view: UIView, in containerView: UIView) {
-    if #available(iOS 17.0, *) {
-      // Track the keyboard directly from the container's bottom so a visible tab
-      // bar's clearance is never double-counted when the keyboard opens, while
-      // `restingBottomInset` holds the composer cleanly above the tab bar when closed.
-      containerView.keyboardLayoutGuide.usesBottomSafeArea = false
-      let keyboardCeiling = view.bottomAnchor.constraint(
-        lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor
-      )
-      let restCeiling = view.bottomAnchor.constraint(
-        lessThanOrEqualTo: containerView.bottomAnchor,
-        constant: -restingBottomInset
-      )
-      let restAnchor = view.bottomAnchor.constraint(
-        equalTo: containerView.bottomAnchor,
-        constant: -restingBottomInset
-      )
-      restAnchor.priority = .defaultHigh
-      let keyboardFallback = view.bottomAnchor.constraint(
-        lessThanOrEqualTo: containerView.bottomAnchor,
-        constant: -keyboardFallbackClearance
-      )
-      bottomConstraint = keyboardCeiling
-      restCeilingConstraint = restCeiling
-      restAnchorConstraint = restAnchor
-      keyboardFallbackConstraint = keyboardFallback
-      NSLayoutConstraint.activate([keyboardCeiling, restCeiling, restAnchor, keyboardFallback])
-    } else {
-      let bottom = containerView.keyboardLayoutGuide.topAnchor.constraint(equalTo: view.bottomAnchor)
-      bottomConstraint = bottom
-      bottom.isActive = true
-    }
+    // Track the keyboard directly from the container's bottom so a visible tab
+    // bar's clearance is never double-counted when the keyboard opens, while
+    // `restingBottomInset` holds the composer cleanly above the tab bar when closed.
+    containerView.keyboardLayoutGuide.usesBottomSafeArea = false
+    let keyboardCeiling = view.bottomAnchor.constraint(
+      lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor
+    )
+    let restCeiling = view.bottomAnchor.constraint(
+      lessThanOrEqualTo: containerView.bottomAnchor,
+      constant: -restingBottomInset
+    )
+    let restAnchor = view.bottomAnchor.constraint(
+      equalTo: containerView.bottomAnchor,
+      constant: -restingBottomInset
+    )
+    restAnchor.priority = .defaultHigh
+    let keyboardFallback = view.bottomAnchor.constraint(
+      lessThanOrEqualTo: containerView.bottomAnchor,
+      constant: -keyboardFallbackClearance
+    )
+    bottomConstraint = keyboardCeiling
+    restCeilingConstraint = restCeiling
+    restAnchorConstraint = restAnchor
+    keyboardFallbackConstraint = keyboardFallback
+    NSLayoutConstraint.activate([keyboardCeiling, restCeiling, restAnchor, keyboardFallback])
   }
 
   /// Replaces the bar's bottom constraints with fresh ones. When Auto Layout

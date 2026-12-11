@@ -12,7 +12,6 @@ import Petrel
 
 // MARK: - Link State Persistence
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkStatePersistence {
     static let logger = Logger(subsystem: "blue.catbird", category: "LinkState.Persistence")
     
@@ -257,7 +256,6 @@ struct LinkStatePersistence {
 
 // MARK: - Enhanced Draft State
 
-@available(iOS 16.0, macOS 13.0, *)
 extension PostComposerViewModel {
     
     // MARK: - Enhanced Draft Persistence

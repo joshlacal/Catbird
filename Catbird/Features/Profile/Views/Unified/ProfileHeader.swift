@@ -663,7 +663,7 @@ struct ProfileHeader: View {
                 }
                 HStack(spacing: 8) {
                     Text(verbatim: "@\(profile.handle)")
-                        .enhancedAppSubheadline()
+                        .appFont(AppTextRole.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     
@@ -729,7 +729,7 @@ struct ProfileHeader: View {
                     .padding(.top, 2)
             } else if let description = profile.description, !description.isEmpty {
                 Text(description)
-                    .enhancedAppBody()
+                    .appFont(AppTextRole.body)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
             }

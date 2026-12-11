@@ -23,6 +23,7 @@ struct CircleAppViewConsentTests {
   }
 
   private func consent(_ coordinator: CircleAppViewAuthCoordinator, as did: String) {
+    coordinator.beginAuthorizationForTesting(did: did)
     let callback = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
     #expect(coordinator.complete(callback: callback, expectedDID: did))
   }
@@ -164,5 +165,78 @@ struct CircleAppViewConsentTests {
       userDefaults: defaults
     )
     #expect(afterLogoutRestart.needsAuthorization(for: did))
+  }
+
+  @Test func unsolicitedCallbacksOutsideAuthorizingStateAreIgnored() {
+    let clock = Clock()
+    let coordinator = makeCoordinator(clock: clock)
+
+    // .idle with an already-confirmed grant: unsolicited success and error callbacks are ignored.
+    coordinator.confirmGrant(for: did)
+    let successCallback = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    let errorCallback = URL(string: "blue.catbird://oauth/circle-appview?error=access_denied&did=\(did)")!
+
+    #expect(coordinator.complete(callback: successCallback, expectedDID: did) == false)
+    #expect(coordinator.state == .idle)
+    #expect(coordinator.authorizedDID == nil)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    #expect(coordinator.complete(callback: errorCallback, expectedDID: did) == false)
+    #expect(coordinator.state == .idle)
+    #expect(coordinator.authorizedDID == nil)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+    #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
+
+    // .authorized: unsolicited error or other-DID callbacks do not alter state or retry window.
+    consent(coordinator, as: did)
+    #expect(coordinator.state == .authorized)
+    #expect(coordinator.authorizedDID == did)
+
+    let bareErrorCallback = URL(string: "blue.catbird://oauth/circle-appview?error=access_denied")!
+    let otherSuccessCallback = URL(string: "blue.catbird://oauth/circle-appview?did=\(otherDID)")!
+    #expect(coordinator.complete(callback: bareErrorCallback) == false)
+    #expect(coordinator.complete(callback: otherSuccessCallback) == false)
+    #expect(coordinator.state == .authorized)
+    #expect(coordinator.authorizedDID == did)
+    #expect(coordinator.reportRefusal(for: did) == .consentDidNotHelp)
+
+    // .failed: unsolicited success callback is ignored.
+    coordinator.beginAuthorizationForTesting(did: did)
+    #expect(coordinator.complete(callback: bareErrorCallback, expectedDID: did) == true)
+    #expect(coordinator.state == .failed("access_denied"))
+
+    #expect(coordinator.complete(callback: successCallback, expectedDID: did) == false)
+    #expect(coordinator.state == .failed("access_denied"))
+    #expect(coordinator.authorizedDID == nil)
+  }
+
+  @Test func mismatchedDIDCallbacksDuringAuthorizingLeaveActiveFlowUntouched() {
+    let coordinator = makeCoordinator()
+    coordinator.beginAuthorizationForTesting(did: did)
+
+    let wrongDIDSuccess = URL(string: "blue.catbird://oauth/circle-appview?did=\(otherDID)")!
+    let wrongDIDError = URL(string: "blue.catbird://oauth/circle-appview?error=access_denied&did=\(otherDID)")!
+    let matchingDIDSuccess = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+
+    #expect(coordinator.complete(callback: wrongDIDSuccess) == false)
+    #expect(coordinator.state == .authorizing)
+    #expect(coordinator.authorizingDID == did)
+    #expect(coordinator.authorizedDID == nil)
+
+    #expect(coordinator.complete(callback: wrongDIDError) == false)
+    #expect(coordinator.state == .authorizing)
+    #expect(coordinator.authorizingDID == did)
+    #expect(coordinator.authorizedDID == nil)
+
+    #expect(coordinator.complete(callback: matchingDIDSuccess, expectedDID: otherDID) == false)
+    #expect(coordinator.state == .authorizing)
+    #expect(coordinator.authorizingDID == did)
+    #expect(coordinator.authorizedDID == nil)
+
+    // Legitimate callback for the active authorizing DID completes cleanly.
+    #expect(coordinator.complete(callback: matchingDIDSuccess, expectedDID: did) == true)
+    #expect(coordinator.state == .authorized)
+    #expect(coordinator.authorizedDID == did)
+    #expect(coordinator.authorizingDID == nil)
   }
 }

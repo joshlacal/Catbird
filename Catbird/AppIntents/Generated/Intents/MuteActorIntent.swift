@@ -2,9 +2,9 @@
 // Source: app.bsky.graph.muteActor
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct MuteActorIntent: AppIntent {
     static let title: LocalizedStringResource = "Mute Profile"
     static let description = IntentDescription("Mute a Bluesky account.")

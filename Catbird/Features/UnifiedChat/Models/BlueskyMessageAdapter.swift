@@ -1,5 +1,10 @@
 import Foundation
+import os
 import Petrel
+
+private final class RenderSignatureBox: Sendable {
+  let value = OSAllocatedUnfairLock<String?>(initialState: nil)
+}
 
 private final class AttributedStringBox: @unchecked Sendable {
   let value: AttributedString
@@ -24,7 +29,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   let isExpanded: Bool
   let currentUserDID: String
   let senderProfile: ChatBskyActorDefs.ProfileViewBasic?
-  private let reactionViews: [ChatBskyConvoDefs.ReactionView]
+  let reactions: [UnifiedReaction]
+  let replyContext: UnifiedMessageReplyContext?
   let embed: UnifiedEmbed?
   let diffableID: String
   let sendState: MessageSendState
@@ -32,7 +38,7 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   private let customSentAt: Date?
   private let customText: String?
   private let customSenderID: String?
-  private let customReplyContext: UnifiedMessageReplyContext?
+  private let cachedRenderSignature = RenderSignatureBox()
 
   // MARK: - Initializers
 
@@ -53,7 +59,12 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.isExpanded = false
     self.currentUserDID = currentUserDID
     self.senderProfile = senderProfile
-    self.reactionViews = reactions
+    self.reactions = Self.makeReactions(
+      from: reactions,
+      messageID: messageView.id,
+      currentUserDID: currentUserDID
+    )
+    self.replyContext = Self.makeReplyContext(from: messageView.replyTo)
     self.customID = nil
     if let convertedEmbed = messageView.embed.flatMap({ Self.convertEmbed($0) }) {
       self.embed = convertedEmbed
@@ -67,7 +78,6 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.customSentAt = nil
     self.customText = nil
     self.customSenderID = nil
-    self.customReplyContext = nil
   }
 
   /// Initialize an optimistic pending/failed user message before server confirmation
@@ -89,7 +99,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.isExpanded = false
     self.currentUserDID = currentUserDID
     self.senderProfile = senderProfile
-    self.reactionViews = []
+    self.reactions = []
+    self.replyContext = replyContext
     self.customID = pendingID
     if let embed {
       self.embed = embed
@@ -103,7 +114,6 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.customSentAt = sentAt
     self.customText = text
     self.customSenderID = currentUserDID
-    self.customReplyContext = replyContext
   }
 
   /// Initialize from single system message
@@ -120,7 +130,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.isExpanded = false
     self.currentUserDID = ""
     self.senderProfile = nil
-    self.reactionViews = []
+    self.reactions = []
+    self.replyContext = nil
     self.customID = systemMessageView.id
     self.embed = nil
     self.diffableID = systemMessageView.id
@@ -128,7 +139,6 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.customSentAt = systemMessageView.sentAt.date
     self.customText = nil
     self.customSenderID = nil
-    self.customReplyContext = nil
   }
 
   /// Initialize from collapsed/expanded system group
@@ -145,7 +155,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.isExpanded = isExpanded
     self.currentUserDID = ""
     self.senderProfile = nil
-    self.reactionViews = []
+    self.reactions = []
+    self.replyContext = nil
     self.customID = groupID
     self.embed = nil
     self.diffableID = groupID
@@ -153,7 +164,6 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.customSentAt = systemGroupEvents.first?.sentAt ?? Date()
     self.customText = nil
     self.customSenderID = nil
-    self.customReplyContext = nil
   }
 
   // MARK: - UnifiedChatMessage
@@ -175,15 +185,23 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     return customText ?? messageView?.text ?? ""
   }
 
+  var renderSignature: String {
+    cachedRenderSignature.value.withLock { cached in
+      if let cached { return cached }
+      let signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      cached = signature
+      return signature
+    }
+  }
+
   var isSystemMessage: Bool {
     systemMessageView != nil || isSystemGroup || systemEvent != nil
   }
 
-  var replyContext: UnifiedMessageReplyContext? {
-    if let customReplyContext {
-      return customReplyContext
-    }
-    guard let replyTo = messageView?.replyTo else { return nil }
+  private static func makeReplyContext(
+    from replyTo: ChatBskyConvoDefs.MessageViewReplyToUnion?
+  ) -> UnifiedMessageReplyContext? {
+    guard let replyTo else { return nil }
     switch replyTo {
     case .chatBskyConvoDefsMessageView(let refView):
       let senderDID = refView.sender.did.didString()
@@ -301,12 +319,16 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     return false
   }
 
-  var reactions: [UnifiedReaction] {
-    guard let msg = messageView else { return [] }
+  private static func makeReactions(
+    from reactionViews: [ChatBskyConvoDefs.ReactionView],
+    messageID: String,
+    currentUserDID: String
+  ) -> [UnifiedReaction] {
+    guard !reactionViews.isEmpty else { return [] }
     return reactionViews.map { reaction in
       let reactorDID = reaction.sender.did.didString()
       return UnifiedReaction(
-        messageID: msg.id,
+        messageID: messageID,
         emoji: reaction.value,
         senderDID: reactorDID,
         isFromCurrentUser: reactorDID == currentUserDID,

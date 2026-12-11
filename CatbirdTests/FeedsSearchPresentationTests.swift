@@ -176,7 +176,7 @@ struct FeedsSearchPresentationTests {
         // Vision identifies the complete count, but its inferred boxes can extend
         // beyond the painted glyphs. Check actual ink against unchanged padding.
         let contentBounds = host.actualSafeAreaFrame.insetBy(
-          dx: horizontalInset + 16 + DesignTokens.Spacing.base, dy: 0)
+          dx: horizontalInset + 16 + Space.md, dy: 0)
         #expect(countInk.rect.minX >= contentBounds.minX - 1 && countInk.rect.maxX <= contentBounds.maxX + 1,
           "The full count must fit inside both carousel and card padding, including inset and RTL containers")
         #expect(countTail.minY > description.rect.maxY && countTail.maxY < videoHeading.rect.minY,

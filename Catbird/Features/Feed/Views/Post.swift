@@ -39,6 +39,7 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
     @State private var showLanguageSelection = false
@@ -133,7 +134,7 @@ struct Post: View, Equatable {
         VStack(alignment: .leading, spacing: 6) {
             // Translation action and language metadata
             if shouldShowTranslationButton || indicatorLanguage != nil {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     if shouldShowTranslationButton {
                         translationButton
                     }
@@ -229,8 +230,7 @@ struct Post: View, Equatable {
             if enriched != base { bluemojiEnriched = enriched }
         }
         .modifier(TranslationTaskModifier(config: translationConfig) { session in
-            if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *),
-               let translationSession = session as? TranslationSession {
+            if let translationSession = session as? TranslationSession {
                 await performTranslation(session: translationSession)
             }
         })
@@ -254,7 +254,8 @@ struct Post: View, Equatable {
             // Translation error with enhanced styling
             if let error = translationError {
                 Text(error)
-                    .captionStyle(color: .red)
+                    .appFont(AppTextRole.caption)
+                    .foregroundStyle(catbirdTheme.semantic(.danger))
                     .padding(8)
                     .background(
                         RoundedRectangle(cornerRadius: 8)
@@ -466,90 +467,75 @@ struct Post: View, Equatable {
     }
 
     private func setupTranslation(sourceLanguage: Locale.Language) async {
-        if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *) {
-            let normalizedSourceLanguage = normalizedTranslationLanguage(sourceLanguage)
-            let normalizedTargetLanguage = normalizedTranslationLanguage(targetLanguage)
-            let availability = LanguageAvailability()
-            let status = await availability.status(from: normalizedSourceLanguage, to: normalizedTargetLanguage)
-            
-            Self.logger.debug("Translation status: \(String(describing: status)) for \(String(describing: normalizedSourceLanguage)) -> \(String(describing: normalizedTargetLanguage))")
-            
-            #if compiler(>=6.2)
-            if case .installed = status, #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *) {
-                // Models already downloaded — translate directly without triggering
-                // the .translationTask() modifier (which shows the system download UI).
-                Self.logger.debug("Models installed; translating directly via TranslationSession")
-                let session = TranslationSession(installedSource: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                await performTranslation(session: session)
-                return
-            }
-            #endif
+        let normalizedSourceLanguage = normalizedTranslationLanguage(sourceLanguage)
+        let normalizedTargetLanguage = normalizedTranslationLanguage(targetLanguage)
+        let availability = LanguageAvailability()
+        let status = await availability.status(from: normalizedSourceLanguage, to: normalizedTargetLanguage)
+        
+        Self.logger.debug("Translation status: \(String(describing: status)) for \(String(describing: normalizedSourceLanguage)) -> \(String(describing: normalizedTargetLanguage))")
+        
+        #if compiler(>=6.2)
+        if case .installed = status, #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *) {
+            // Models already downloaded — translate directly without triggering
+            // the .translationTask() modifier (which shows the system download UI).
+            Self.logger.debug("Models installed; translating directly via TranslationSession")
+            let session = TranslationSession(installedSource: normalizedSourceLanguage, target: normalizedTargetLanguage)
+            await performTranslation(session: session)
+            return
+        }
+        #endif
 
-            await MainActor.run {
-                switch status {
-                case .installed:
-                    // iOS 18–25 fallback: use .translationTask() modifier.
-                    let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                    let hadError = translationError != nil
-                    withoutRevealAnimation {
-                        translationConfig = config
-                        shouldPrepareTranslation = false
-                        translationError = nil
-                    }
-                    if hadError { invalidateFeedRowHeight?() }
-                    Self.logger.debug("Translation configuration set for installed languages (pre-iOS 26 path)")
-                case .supported:
-                    let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                    let hadError = translationError != nil
-                    withoutRevealAnimation {
-                        translationConfig = config
-                        shouldPrepareTranslation = true
-                        translationError = nil
-                    }
-                    if hadError { invalidateFeedRowHeight?() }
-                    Self.logger.debug("Translation configuration set for supported languages requiring preparation")
-                case .unsupported:
-                    // Handle unsupported language pairing
-                    withoutRevealAnimation {
-                        shouldPrepareTranslation = false
-                        translationConfig = nil
-                        translationError = String(
-                            localized: "Translation not supported for this language pair.",
-                            comment: "Error shown when Apple Translation does not support the source and target language pair"
-                        )
-                    }
-                    invalidateFeedRowHeight?()
-                    Self.logger.debug("Translation unsupported for language pair")
-                @unknown default:
-                    withoutRevealAnimation {
-                        shouldPrepareTranslation = false
-                        translationConfig = nil
-                        translationError = String(
-                            localized: "Translation not supported for this language pair.",
-                            comment: "Error shown when Apple Translation does not support the source and target language pair"
-                        )
-                    }
-                    invalidateFeedRowHeight?()
-                    Self.logger.debug("Translation status unknown")
-                }
-            }
-        } else {
-            await MainActor.run {
+        await MainActor.run {
+            switch status {
+            case .installed:
+                // iOS 18–25 fallback: use .translationTask() modifier.
+                let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
+                let hadError = translationError != nil
                 withoutRevealAnimation {
-                    translationConfig = nil
+                    translationConfig = config
                     shouldPrepareTranslation = false
+                    translationError = nil
+                }
+                if hadError { invalidateFeedRowHeight?() }
+                Self.logger.debug("Translation configuration set for installed languages (pre-iOS 26 path)")
+            case .supported:
+                let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
+                let hadError = translationError != nil
+                withoutRevealAnimation {
+                    translationConfig = config
+                    shouldPrepareTranslation = true
+                    translationError = nil
+                }
+                if hadError { invalidateFeedRowHeight?() }
+                Self.logger.debug("Translation configuration set for supported languages requiring preparation")
+            case .unsupported:
+                // Handle unsupported language pairing
+                withoutRevealAnimation {
+                    shouldPrepareTranslation = false
+                    translationConfig = nil
                     translationError = String(
-                        localized: "Translation requires iOS 18.0 or later.",
-                        comment: "Error shown when on-device post translation is unavailable on older OS versions"
+                        localized: "Translation not supported for this language pair.",
+                        comment: "Error shown when Apple Translation does not support the source and target language pair"
                     )
                 }
                 invalidateFeedRowHeight?()
-                Self.logger.debug("Translation not available - iOS version too old")
+                Self.logger.debug("Translation unsupported for language pair")
+            @unknown default:
+                withoutRevealAnimation {
+                    shouldPrepareTranslation = false
+                    translationConfig = nil
+                    translationError = String(
+                        localized: "Translation not supported for this language pair.",
+                        comment: "Error shown when Apple Translation does not support the source and target language pair"
+                    )
+                }
+                invalidateFeedRowHeight?()
+                Self.logger.debug("Translation status unknown")
             }
         }
     }
     
-    @MainActor @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+    @MainActor
     private func performTranslation(session: TranslationSession) async {
         Self.logger.debug("Starting translation...")
         let hadError = translationError != nil
@@ -613,10 +599,10 @@ struct Post: View, Equatable {
                         comment: "Error shown when on-device translation language models need to be downloaded"
                     )
                 } else {
-                    let errorMessage = error.localizedDescription
+                    let rawDescription = error.localizedDescription
                     let nsError = error as NSError
                     let failureReason = nsError.localizedFailureReason ?? ""
-                    let fullErrorText = "\(errorMessage) \(failureReason)"
+                    let fullErrorText = "\(rawDescription) \(failureReason)"
 
                     if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                         translationError = String(
@@ -636,10 +622,10 @@ struct Post: View, Equatable {
                     }
                 }
                 #else
-                let errorMessage = error.localizedDescription
+                let rawDescription = error.localizedDescription
                 let nsError = error as NSError
                 let failureReason = nsError.localizedFailureReason ?? ""
-                let fullErrorText = "\(errorMessage) \(failureReason)"
+                let fullErrorText = "\(rawDescription) \(failureReason)"
 
                 if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                     translationError = String(
@@ -779,13 +765,9 @@ struct TranslationTaskModifier: ViewModifier {
     let action: (Any) async -> Void
     
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *) {
-            if let config = config as? TranslationSession.Configuration {
-                content.translationTask(config) { session in
-                    await action(session)
-                }
-            } else {
-                content
+        if let config = config as? TranslationSession.Configuration {
+            content.translationTask(config) { session in
+                await action(session)
             }
         } else {
             content
@@ -802,13 +784,9 @@ private struct TranslationPresentationIfAvailable: ViewModifier {
         #if targetEnvironment(macCatalyst)
         content
         #else
-        if #available(iOS 17.4, *) {
-            // Anchored to a background sharing the text's frame, installed only while shown.
-            content.deferredPresentations(when: isPresented) { anchor in
-                anchor.translationPresentation(isPresented: $isPresented, text: text)
-            }
-        } else {
-            content
+        // Anchored to a background sharing the text's frame, installed only while shown.
+        content.deferredPresentations(when: isPresented) { anchor in
+            anchor.translationPresentation(isPresented: $isPresented, text: text)
         }
         #endif
     }
