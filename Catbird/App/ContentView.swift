@@ -1209,7 +1209,7 @@ private struct AppStateThemeModifier: ViewModifier {
   func body(content: Content) -> some View {
     if let appState = appStateManager.lifecycle.appState {
       content
-        .applyTheme(appState.themeManager)
+        .applyTheme(appState.themeManager, appSettings: appState.appSettings)
         .fontManager(appState.fontManager)
         .environment(\.toastManager, appState.toastManager)
     } else {

@@ -1665,7 +1665,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       collectionView.contentOffset.y = targetY
     }
 
-    if !animated || UIAccessibility.isReduceMotionEnabled {
+    if !animated || CatbirdUIMotion.isReduceMotionEnabled {
       return
     }
 
@@ -1702,11 +1702,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     if highlight {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
         guard let cell = self?.collectionView.cellForItem(at: indexPath) else { return }
-        UIView.animate(withDuration: 0.2, animations: {
+        CatbirdUIMotion.animate(.instant) {
           cell.contentView.backgroundColor = UIColor.systemFill.withAlphaComponent(0.3)
-        }) { _ in
-          UIView.animate(withDuration: 0.5, delay: 0.5, options: .curveEaseOut) {
-            cell.contentView.backgroundColor = .clear
+        } completion: { [weak cell] in
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard let cell else { return }
+            CatbirdUIMotion.animate(.exit) {
+              cell.contentView.backgroundColor = .clear
+            }
           }
         }
       }
@@ -1760,7 +1763,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       return
     }
     // A new message first shown later (scrolled to, or via the pill).
-    let reduceMotion = UIAccessibility.isReduceMotionEnabled
+    let reduceMotion = CatbirdUIMotion.isReduceMotionEnabled
     let content = cell.contentView
     content.alpha = 0
     content.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: ChatRowMotionPlan.entranceRise)
@@ -1867,33 +1870,21 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     guard newMessagesPillButton.isHidden || newMessagesPillButton.alpha < 1 else { return }
     newMessagesPillButton.isHidden = false
     view.bringSubviewToFront(newMessagesPillButton)
-    if animated {
-      UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-        self.newMessagesPillButton.alpha = 1
-        self.newMessagesPillButton.transform = .identity
-      }
-    } else {
-      newMessagesPillButton.alpha = 1
-      newMessagesPillButton.transform = .identity
+    CatbirdUIMotion.animate(.enter, animated: animated) { [weak self] in
+      self?.newMessagesPillButton.alpha = 1
+      self?.newMessagesPillButton.transform = .identity
     }
   }
 
   @MainActor
   private func hideNewMessagesPill(animated: Bool = true) {
     guard !newMessagesPillButton.isHidden else { return }
-    if animated {
-      UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) {
-        self.newMessagesPillButton.alpha = 0
-        self.newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
-      } completion: { finished in
-        if finished {
-          self.newMessagesPillButton.isHidden = true
-        }
-      }
-    } else {
-      newMessagesPillButton.alpha = 0
-      newMessagesPillButton.isHidden = true
-      newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
+    CatbirdUIMotion.animate(.exit, animated: animated) { [weak self] in
+      self?.newMessagesPillButton.alpha = 0
+      self?.newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
+    } completion: { [weak self] in
+      guard let self, self.newMessagesPillButton.alpha == 0 else { return }
+      self.newMessagesPillButton.isHidden = true
     }
   }
 }
@@ -1940,10 +1931,11 @@ private struct TypingIndicatorView: View {
             .frame(width: 8, height: 8)
             .scaleEffect(animate ? 1.0 : 0.6)
             .opacity(animate ? 1 : 0.4)
-            .animation(
+            .catbirdAnimation(
               .easeInOut(duration: 0.6)
                 .repeatForever()
                 .delay(Double(index) * 0.15),
+              reducedFallback: nil,
               value: animate
             )
         }

@@ -400,6 +400,12 @@
     let conversations: [ChatBskyConvoDefs.ConvoView]?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+    private var effectiveReduceMotion: Bool {
+      accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
 
     private enum ShareTarget: Identifiable {
       case bluesky(ChatBskyConvoDefs.ConvoView)
@@ -545,7 +551,7 @@
             }
           }
         }
-        .animation(.smooth(duration: 0.2), value: searchText)
+        .catbirdAnimation(Motion.instant, value: searchText)
         .overlay {
           if model.isSelecting {
             ZStack {
@@ -591,7 +597,7 @@
 
         if !searchText.isEmpty {
           Button {
-            withAnimation(.smooth(duration: 0.2)) {
+            Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
               searchText = ""
             }
           } label: {
@@ -1030,7 +1036,13 @@
     let action: () -> Void
 
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isPressed = false
+
+    private var effectiveReduceMotion: Bool {
+      accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
 
     var body: some View {
       Button(action: action) {
@@ -1105,7 +1117,7 @@
       .opacity(isEnabled ? 1.0 : 0.5)
       .scaleEffect(isPressed ? 0.98 : 1.0)
       .onLongPressGesture(minimumDuration: 0, maximumDistance: .infinity) { pressing in
-        withAnimation(.easeInOut(duration: 0.1)) {
+        Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
           isPressed = pressing
         }
       } perform: {
@@ -1203,8 +1215,14 @@
     @State private var showingPostPreview = false
     @FocusState private var isMessageFieldFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
     private let logger = Logger(subsystem: "blue.catbird", category: "ShareToMLSChat")
+
+    private var effectiveReduceMotion: Bool {
+      accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
 
     var body: some View {
       NavigationStack {
@@ -1261,8 +1279,8 @@
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
         }
-        .animation(.smooth(duration: 0.3), value: selectedConversation)
-        .animation(.smooth(duration: 0.2), value: searchText)
+        .catbirdAnimation(Motion.enter, value: selectedConversation)
+        .catbirdAnimation(Motion.instant, value: searchText)
       }
       .task {
         await loadMLSConversations()
@@ -1290,7 +1308,7 @@
 
         if !searchText.isEmpty {
           Button {
-            withAnimation(.smooth(duration: 0.2)) {
+            Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
               searchText = ""
             }
           } label: {
@@ -1335,7 +1353,7 @@
         Spacer()
 
         Button {
-          withAnimation(.smooth(duration: 0.2)) {
+          Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
             selectedConversation = nil
             isMessageFieldFocused = false
           }
@@ -1443,7 +1461,7 @@
             }
           }
         }
-        .animation(.default, value: filteredConversations.map { $0.conversationID })
+        .catbirdAnimation(Motion.enter, value: filteredConversations.map { $0.conversationID })
       }
       .scrollDismissesKeyboard(.interactively)
     }
@@ -1492,7 +1510,7 @@
     }
 
     private func selectConversation(_ conversation: MLSConversationModel) {
-      withAnimation(.smooth(duration: 0.3)) {
+      Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
         selectedConversation = conversation
         searchText = ""
         isMessageFieldFocused = true
@@ -1776,7 +1794,13 @@
     let action: () -> Void
     var currentUserDID: String? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isPressed = false
+
+    private var effectiveReduceMotion: Bool {
+      accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
 
     private var displayTitle: String {
       if let title = conversation.title, !title.isEmpty {
@@ -1851,7 +1875,7 @@
       .buttonStyle(.plain)
       .scaleEffect(isPressed ? 0.98 : 1.0)
       .onLongPressGesture(minimumDuration: 0, maximumDistance: .infinity) { pressing in
-        withAnimation(.easeInOut(duration: 0.1)) {
+        Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
           isPressed = pressing
         }
       } perform: {

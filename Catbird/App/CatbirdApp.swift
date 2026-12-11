@@ -1138,7 +1138,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             .platformAgeProtected(.generalContent)
             .frame(minWidth: 520, minHeight: 420)
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()
@@ -1170,7 +1170,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
             MacOSSettingsView()
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()

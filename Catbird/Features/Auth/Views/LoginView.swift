@@ -23,8 +23,13 @@ struct LoginView: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @Environment(\.scenePhase) private var scenePhase
+
+    private var reduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
     @Environment(\.skyAnimationPaused) private var skyAnimationPaused
     @Environment(\.dismiss) private var dismiss
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -251,7 +256,7 @@ struct LoginView: View {
                             #if DEBUG
                             // Advanced AppView options toggle for login (developer builds only)
                             Button {
-                                withAnimation(navigationAnimation) {
+                                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                                     showAppViewAdvancedOptions.toggle()
                                 }
                             } label: {
@@ -380,7 +385,7 @@ struct LoginView: View {
                         .onAppear {
                             // Reset the cancelled state after 6 seconds
                             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                                withAnimation(reduceMotion ? nil : .default) {
+                                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                                     self.authenticationCancelled = false
                                 }
                             }
@@ -707,10 +712,6 @@ struct LoginView: View {
     
     // MARK: - Navigation
 
-    private var navigationAnimation: Animation? {
-        reduceMotion ? nil : .spring(duration: 0.4)
-    }
-
     @ToolbarContentBuilder
     private var loginToolbar: some ToolbarContent {
         if authMode != .selection {
@@ -752,7 +753,7 @@ struct LoginView: View {
     private func returnToSignInOptions() {
         guard !isLoggingIn else { return }
         focusedField = nil
-        withAnimation(navigationAnimation) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
             authMode = .selection
             showAdvancedOptions = false
             providerChoice = .featured(.bluesky)
@@ -1168,7 +1169,7 @@ struct LoginView: View {
             
             // Reset to defaults button
             Button {
-                withAnimation(reduceMotion ? nil : .default) {
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                     customAppViewDID = "did:web:api.bsky.app#bsky_appview"
                     customChatDID = "did:web:api.bsky.chat#bsky_chat"
                 }
@@ -1268,7 +1269,7 @@ struct LoginView: View {
     }
 
     private func enterAuthMode(_ mode: AuthMode) {
-        withAnimation(navigationAnimation) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
             authMode = mode
             if mode == .login {
                 focusedField = .username

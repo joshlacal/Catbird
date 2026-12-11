@@ -90,9 +90,6 @@
     "Catbird/Core/UI/Drag/DefaultFeedDropDelegate.swift" : {
       "raw_animation" : 2
     },
-    "Catbird/Core/UI/Drag/FeedDropDelegate.swift" : {
-      "raw_animation" : 1
-    },
     "Catbird/Core/UI/EmbeddedAuthorNameView.swift" : {
       "raw_font" : 2,
       "raw_spacing" : 1,
@@ -148,9 +145,6 @@
       "swiftlint.no_hardcoded_blue" : 2,
       "swiftlint.no_raw_text_style_font" : 4
     },
-    "Catbird/Core/Utilities/MotionManager.swift" : {
-      "raw_animation" : 3
-    },
     "Catbird/Features/Auth/Views/AccountSwitcherView.swift" : {
       "off_grid_spacing" : 1,
       "raw_color" : 3,
@@ -185,7 +179,6 @@
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "legacy_material" : 1,
       "off_grid_spacing" : 2,
-      "raw_animation" : 5,
       "raw_color" : 16,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
@@ -368,7 +361,6 @@
     "Catbird/Features/Feed/Services/ShareToChatActivity.swift" : {
       "legacy_material" : 5,
       "off_grid_spacing" : 5,
-      "raw_animation" : 10,
       "raw_color" : 7,
       "raw_corner_radius" : 5,
       "raw_font" : 20,
@@ -379,7 +371,6 @@
       "swiftlint.no_raw_text_style_font" : 15
     },
     "Catbird/Features/Feed/Views/AdvancedTextEffects.swift" : {
-      "raw_animation" : 8,
       "raw_color" : 3,
       "raw_font" : 1,
       "raw_spacing" : 3
@@ -466,7 +457,6 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/PostComposerAudioRecordingView.swift" : {
       "off_grid_spacing" : 3,
-      "raw_animation" : 6,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
       "raw_font" : 22,
@@ -476,7 +466,6 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/WaveformView.swift" : {
       "off_grid_spacing" : 1,
-      "raw_animation" : 5,
       "raw_color" : 2,
       "raw_corner_radius" : 2,
       "raw_font" : 3,
@@ -518,7 +507,6 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/OutlineTagsView.swift" : {
       "off_grid_spacing" : 1,
-      "raw_animation" : 6,
       "raw_color" : 4,
       "raw_corner_radius" : 3,
       "raw_spacing" : 5,
@@ -691,7 +679,6 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkAnimationEnhancer.swift" : {
       "legacy_material" : 2,
-      "raw_animation" : 15,
       "raw_color" : 10,
       "raw_corner_radius" : 7,
       "raw_font" : 3,
@@ -699,9 +686,6 @@
       "swiftlint.no_legacy_material" : 2,
       "swiftlint.no_raw_corner_radius" : 7,
       "swiftlint.no_raw_text_style_font" : 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkCreationIntegration.swift" : {
-      "raw_animation" : 5
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkStatePersistence.swift" : {
       "raw_font" : 2
@@ -818,7 +802,6 @@
       "legacy_design_tokens" : 24,
       "legacy_material" : 4,
       "off_grid_spacing" : 2,
-      "raw_animation" : 12,
       "raw_color" : 22,
       "raw_corner_radius" : 18,
       "raw_font" : 2,
@@ -1525,7 +1508,6 @@
     },
     "Catbird/Features/Settings/Views/SideDrawer.swift" : {
       "legacy_material" : 1,
-      "raw_animation" : 3,
       "raw_color" : 3,
       "raw_spacing" : 3
     },
@@ -1598,7 +1580,6 @@
     },
     "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift" : {
       "off_grid_spacing" : 1,
-      "raw_animation" : 5,
       "raw_color" : 5,
       "raw_corner_radius" : 1,
       "raw_font" : 1,
@@ -1621,7 +1602,7 @@
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 207,
-    "raw_animation" : 173,
+    "raw_animation" : 89,
     "raw_color" : 896,
     "raw_corner_radius" : 219,
     "raw_font" : 387,
@@ -1638,5 +1619,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4200
 }

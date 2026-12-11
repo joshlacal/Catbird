@@ -140,8 +140,13 @@ struct FeedsStartPage: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.displayScale) private var displayScale
+
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.containerViewportSize) private var parentViewportSize
   @State private var measuredContainerSize = CGSize.zero
@@ -377,7 +382,7 @@ struct FeedsStartPage: View {
   }
 
   private func resetDragState() {
-    withAnimation(.spring(duration: 0.3)) {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       dropTargetItem = nil
       draggedFeedItem = nil
       isDragging = false
@@ -752,7 +757,7 @@ struct FeedsStartPage: View {
       }
       .feedReorderable(collectionID: category)
     }
-    .animation(.spring(duration: 0.4), value: feeds)
+    .catbirdAnimation(Motion.enter, value: feeds)
     .padding(.bottom, 8)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
@@ -796,7 +801,7 @@ struct FeedsStartPage: View {
       }
       .feedReorderable(collectionID: category)
     }
-    .animation(.spring(duration: 0.4), value: feeds)
+    .catbirdAnimation(Motion.enter, value: feeds)
     .padding(.bottom, 8)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
@@ -1467,7 +1472,7 @@ struct FeedsStartPage: View {
       await refreshFeedLists()
       isInitialized = true
 
-      withAnimation(.easeOut(duration: 0.3).delay(0.1)) {
+      Motion.withAnimation(Motion.enter.delay(0.1), reduceMotion: reduceMotion) {
         isLoaded = true
       }
 
@@ -1497,7 +1502,7 @@ struct FeedsStartPage: View {
       await refreshFeedLists()
       isInitialized = true
 
-      withAnimation(.easeOut(duration: 0.3).delay(0.1)) {
+      Motion.withAnimation(Motion.enter.delay(0.1), reduceMotion: reduceMotion) {
         isLoaded = true
       }
     }
@@ -1610,7 +1615,7 @@ struct FeedsStartPage: View {
                 #if os(iOS)
                 PlatformHaptics.rigid()
                 #endif
-                withAnimation(.easeInOut(duration: 0.25)) {
+                Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                     layoutModeRaw = (layoutMode == .grid ? FeedsLayoutMode.list : FeedsLayoutMode.grid).rawValue
                 }
             } label: {
@@ -1627,7 +1632,7 @@ struct FeedsStartPage: View {
 
             if isEditingFeeds {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                         isEditingFeeds = false
                     }
                 } label: {
@@ -1642,7 +1647,7 @@ struct FeedsStartPage: View {
                 .accessibilityAddTraits(.isButton)
             } else {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                         isEditingFeeds = true
                     }
                 } label: {
@@ -1660,7 +1665,7 @@ struct FeedsStartPage: View {
         }
 
     }
-    .animation(.easeInOut(duration: 0.2), value: isEditingFeeds)
+    .catbirdAnimation(Motion.instant, value: isEditingFeeds)
   }
 
   @ViewBuilder
@@ -1763,8 +1768,8 @@ struct FeedsStartPage: View {
               }
             }
           })
-          .animation(.easeInOut(duration: 0.3), value: isEditingFeeds)
-          .animation(.easeInOut(duration: 0.25), value: layoutMode)
+          .catbirdAnimation(Motion.enter, value: isEditingFeeds)
+          .catbirdAnimation(Motion.instant, value: layoutMode)
       }
       .padding(.horizontal, horizontalPadding)
       .padding(.bottom, DesignTokens.Spacing.xl)
@@ -2361,7 +2366,7 @@ final class FeedsStartPageStateSubscriber: StateInvalidationSubscriber {
       await viewModel?.updateCaches()
       // Update the filtered feeds to refresh the UI with animation
       await MainActor.run {
-        withAnimation(.spring(duration: 0.4)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
           Task {
             await updateFilteredFeeds?()
           }
