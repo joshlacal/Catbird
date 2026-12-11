@@ -266,20 +266,32 @@ struct BirdChirpEnvelope: Equatable, Sendable {
         totalDuration: 0.200,
         closeTau: 0.024
       )
-    case .refresh:
-      // Sustained sub-song mew (`205 ms`) with formant plateau (`0.24...0.46`).
+    case .refreshTock1, .refreshTock2, .refreshTock3:
+      // `tock()`: a 24 ms beak tap, the smallest opening the beak makes.
       return BirdChirpEnvelope(
         syllables: [
-          BirdChirpSyllable(
-            start: 0.000,
-            duration: 0.205,
-            peakPosition: 0.24,
-            amplitude: 0.94,
-            plateauEnd: 0.46
-          ),
+          BirdChirpSyllable(start: 0.000, duration: 0.024, peakPosition: 0.10, amplitude: 0.45),
         ],
-        totalDuration: 0.255,
-        closeTau: 0.035
+        totalDuration: 0.070,
+        closeTau: 0.018
+      )
+    case .refresh1, .refresh2, .refresh3:
+      // `chip()`: one 46 ms rising syllable.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.046, peakPosition: 0.22, amplitude: 0.78),
+        ],
+        totalDuration: 0.095,
+        closeTau: 0.024
+      )
+    case .refreshSoft1, .refreshSoft2, .refreshSoft3:
+      // The same chip said under his breath.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.046, peakPosition: 0.22, amplitude: 0.50),
+        ],
+        totalDuration: 0.095,
+        closeTau: 0.024
       )
     case .like, .messageSent, .messageReceived:
       return BirdChirpEnvelope(

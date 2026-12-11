@@ -3,8 +3,8 @@
 //  Catbird
 //
 //  The mascot's voice: Catbird's interface sounds. Every sound is a short,
-//  quiet peep or mew synthesized by `tools/bird-voice/generate.py`, so the app has
-//  one voice rather than a collection of beeps.
+//  quiet peep, chip or beak tap synthesized by `tools/bird-voice/generate.py`,
+//  so the app has one voice rather than a collection of beeps.
 //
 //  Sounds play as system sounds: they follow the ring/silent switch, mix with
 //  whatever else is playing, and never touch the app's audio session, which
@@ -33,10 +33,27 @@ enum BirdVoice {
     case publish = "bird-publish"
     case messageSent = "bird-message-sent"
     case messageReceived = "bird-message-received"
-    case refresh = "bird-refresh"
+    case refreshTock1 = "bird-refresh-tock-1"
+    case refreshTock2 = "bird-refresh-tock-2"
+    case refreshTock3 = "bird-refresh-tock-3"
+    case refresh1 = "bird-refresh-1"
+    case refresh2 = "bird-refresh-2"
+    case refresh3 = "bird-refresh-3"
+    case refreshSoft1 = "bird-refresh-soft-1"
+    case refreshSoft2 = "bird-refresh-soft-2"
+    case refreshSoft3 = "bird-refresh-soft-3"
 
     /// The takes the bird chooses between when poked.
     static let peeps: [Sound] = [.peep1, .peep2, .peep3]
+
+    /// Pull-to-refresh is heard more than any other sound, so each of its
+    /// sounds is three takes a shade apart in pitch: flat, true and sharp.
+    /// The beak tap when the pull arms.
+    static let refreshTocks: [Sound] = [.refreshTock1, .refreshTock2, .refreshTock3]
+    /// The chip when new posts land.
+    static let refreshChips: [Sound] = [.refresh1, .refresh2, .refresh3]
+    /// The same chip, quieter and darker, for posts that land late.
+    static let refreshSoftChips: [Sound] = [.refreshSoft1, .refreshSoft2, .refreshSoft3]
 
     /// Shortest gap before the same sound may play again, in seconds. Incoming
     /// messages arrive in bursts; one peep covers the burst.
@@ -63,6 +80,7 @@ enum BirdVoice {
   private static var prepareTask: Task<Void, Never>?
   private static var throttle = BirdVoiceThrottle()
   private static var lastPeep: Sound?
+  private static var takeRotation = BirdVoiceTakeRotation()
 
   /// Plays `sound` if sounds are on and nothing else has a better claim on the speaker.
   static func play(_ sound: Sound) {
@@ -70,6 +88,16 @@ enum BirdVoice {
     guard throttle.admit(sound, at: ProcessInfo.processInfo.systemUptime) else { return }
     guard let soundID = soundID(for: sound) else { return }
     AudioServicesPlaySystemSound(soundID)
+  }
+
+  /// Plays one of `takes`, never the take that set played last, so a sound
+  /// heard over and over does not harden into a tone. Returns the take chosen,
+  /// even when muted or throttled.
+  @discardableResult
+  static func play(oneOf takes: [Sound]) -> Sound? {
+    guard let next = takeRotation.next(from: takes) else { return nil }
+    play(next)
+    return next
   }
 
   /// The bird says something: one of his peeps, never the same take twice running.
@@ -150,6 +178,28 @@ enum BirdVoice {
     #else
     return true
     #endif
+  }
+}
+
+/// Chooses which take of a sound plays next: at random, never the one the
+/// same set played last. Kept apart from playback so it can be tested.
+struct BirdVoiceTakeRotation {
+  private var last: [BirdVoice.Sound: BirdVoice.Sound] = [:]
+
+  mutating func next(from takes: [BirdVoice.Sound]) -> BirdVoice.Sound? {
+    var generator = SystemRandomNumberGenerator()
+    return next(from: takes, using: &generator)
+  }
+
+  mutating func next(
+    from takes: [BirdVoice.Sound],
+    using generator: inout some RandomNumberGenerator
+  ) -> BirdVoice.Sound? {
+    guard let key = takes.first else { return nil }
+    let fresh = takes.filter { $0 != last[key] }
+    let choice = fresh.randomElement(using: &generator) ?? key
+    last[key] = choice
+    return choice
   }
 }
 
