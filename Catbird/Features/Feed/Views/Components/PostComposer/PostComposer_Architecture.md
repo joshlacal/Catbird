@@ -3,7 +3,7 @@
 This document describes the current architecture of the Post Composer, aligned with iOS 26-era APIs and robustness goals, built around the single `PostComposerViewUIKit` presentation layer that shares the common domain layer.
 
 - Entry points: [composer view](PostComposerViewUIKit/PostComposerViewUIKit.swift) and [view model](PostComposerViewModel.swift)
-- Key types: `PostComposerViewUIKit`, `PostComposerViewModel`, `ThreadPostEditorView`, `MediaUploadManager`, `RichTextFacetUtils`
+- Key types: `PostComposerViewUIKit`, `PostComposerViewModel`, `MediaUploadManager`, `RichTextFacetUtils`
 - Protocol client: Petrel (AT Protocol) via `AppState.atProtoClient` and `postManager`
 
 ## Overview
@@ -144,7 +144,7 @@ Migration strategy
 
 ## Key Paths & Types (for reference)
 
-- Views: `PostComposerViewUIKit.swift` (and `PostComposerViewUIKit/` extensions), `Components/ThreadPostEditorView.swift`, `Components/EnhancedRichTextEditor.swift`, `Media/*`, `Audio/*`
+- Views: `PostComposerViewUIKit.swift` (and `PostComposerViewUIKit/` extensions), `Components/EnhancedRichTextEditor.swift`, `Media/*`, `Audio/*`
 - ViewModel & domain: `PostComposerViewModel.swift`, `PostComposerCore.swift`, `PostComposerTextProcessing.swift`, `PostComposerMediaManagement.swift`, `PostComposerUploading.swift`
 - Utilities: `Utils/RichTextFacetUtils.swift`, `Utils/LanguageHelpers.swift`
 - Tests: `CatbirdTests/PostComposerFixesTests.swift`, `CatbirdTests/PostComposerIntegrationTests.swift`

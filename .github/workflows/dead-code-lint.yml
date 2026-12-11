@@ -1,0 +1,118 @@
+name: Dead Code Lint
+
+# On-demand and weekly Periphery dead-code audit for Catbird:
+#   1. Reuses the shared setup-xcode-workspace action (cached SourcePackages + DerivedData)
+#   2. Downloads and SHA-256-verifies a pinned Periphery release archive (no Homebrew)
+#   3. Builds the Catbird scheme with compiler index store enabled and runs Periphery
+#      scoped to `Catbird/Features/**`
+#   4. Enforces the monotonic baseline ratchet (`.dead-code-baseline.json`) once seeded,
+#      and always exports a ready-to-commit candidate baseline artifact.
+#
+# Kept on `workflow_dispatch` + weekly `schedule` rather than `pull_request` so it does
+# not add an expensive `xcode-27` build job to every PR's CI budget.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly Monday 07:00 UTC audit
+    - cron: "0 7 * * 1"
+
+concurrency:
+  group: dead-code-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dead-code-lint:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+      VALIDATION_DIR: ${{ github.workspace }}/dead-code-validation
+      PERIPHERY_VERSION: "3.8.0"
+      PERIPHERY_SHA256: "07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Setup Xcode workspace
+        uses: ./Catbird/.github/actions/setup-xcode-workspace
+        with:
+          dependency_mode: sibling
+          working_directory: Catbird
+          reports_dir: ${{ env.VALIDATION_DIR }}
+          cache_derived_data: "true"
+          platform: ios-simulator
+
+      - name: Cache pinned Periphery binary
+        id: periphery-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/periphery-${{ env.PERIPHERY_VERSION }}
+          key: periphery-${{ runner.os }}-${{ runner.arch }}-${{ env.PERIPHERY_VERSION }}-${{ env.PERIPHERY_SHA256 }}
+
+      - name: Install pinned Periphery binary
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/periphery-${PERIPHERY_VERSION}"
+          if [[ ! -x "$install_dir/periphery" ]]; then
+            mkdir -p "$install_dir"
+            archive="$RUNNER_TEMP/periphery-${PERIPHERY_VERSION}.zip"
+            curl -fsSL --retry 5 -o "$archive" \
+              "https://github.com/peripheryapp/periphery/releases/download/${PERIPHERY_VERSION}/periphery-${PERIPHERY_VERSION}.zip"
+            echo "${PERIPHERY_SHA256}  ${archive}" | shasum -a 256 -c -
+            unzip -oq "$archive" -d "$install_dir"
+            chmod +x "$install_dir/periphery"
+            rm -f "$archive"
+          fi
+          echo "$install_dir" >> "$GITHUB_PATH"
+          "$install_dir/periphery" version
+
+      - name: Build Catbird with index store for Periphery
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=YES \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/build.log"
+
+      - name: Run Periphery dead-code lint & monotonic ratchet check
+        run: |
+          set -euo pipefail
+          INDEX_STORE_PATH="$RUNNER_TEMP/DerivedData/Index.noindex/DataStore"
+          if [[ ! -d "$INDEX_STORE_PATH" ]]; then
+            INDEX_STORE_PATH="$RUNNER_TEMP/DerivedData/Index/DataStore"
+          fi
+          test -d "$INDEX_STORE_PATH"
+          ./scripts/dead_code_lint.sh \
+            --check-ratchet \
+            --index-store-path "$INDEX_STORE_PATH" \
+            --write-candidate-baseline "$VALIDATION_DIR/dead-code-baseline.json" \
+            2>&1 | tee "$VALIDATION_DIR/dead-code-lint.log"
+
+      - name: Preserve dead-code validation logs and candidate baseline
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dead-code-validation
+          path: dead-code-validation/
+          if-no-files-found: warn
