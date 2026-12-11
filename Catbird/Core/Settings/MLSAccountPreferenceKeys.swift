@@ -54,26 +54,94 @@ enum MLSAccountPreferenceKeys {
 /// The extension shows who sent a message. Fetching the sender's picture at that moment would
 /// tell the image server that this device just received a message from that person, so the
 /// app saves the pictures ahead of time and the extension only ever reads these files.
+///
+/// Files live under `<AppGroup>/Library/Caches/chat-avatars/<accountDidHash>/` so each signed-in
+/// account's contact graph stays isolated, excluded from backups, and removable on sign-out.
 enum ChatAvatarFiles {
   static let directoryName = "chat-avatars"
 
-  static func directory(in container: URL) -> URL {
+  /// Legacy unscoped directory `<AppGroup>/chat-avatars/` used by earlier builds.
+  static func legacyDirectory(in container: URL) -> URL {
     container.appendingPathComponent(directoryName, isDirectory: true)
   }
 
-  /// The picture for `did`. Named by a hash of the account DID, device fragment dropped.
-  static func fileURL(forDID did: String, container: URL) -> URL {
-    let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    let root = trimmed.split(separator: "#", maxSplits: 1).first.map(String.init) ?? trimmed
-    let name = SHA256.hash(data: Data(root.lowercased().utf8))
-      .map { String(format: "%02x", $0) }
-      .joined()
-    return directory(in: container).appendingPathComponent("\(name).jpg")
+  /// Root directory for all account-scoped avatar caches: `<AppGroup>/Library/Caches/chat-avatars/`.
+  static func directory(in container: URL) -> URL {
+    container
+      .appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent("Caches", isDirectory: true)
+      .appendingPathComponent(directoryName, isDirectory: true)
   }
 
-  /// Records which remote picture a saved file was made from, so an unchanged picture is not
-  /// downloaded again.
+  /// Canonical 64-character lowercase SHA-256 hex digest of an account DID (device fragment dropped).
+  /// Matches `MLSAppGroupStorage.accountDidHash(for:)` for all canonical ATProto DIDs.
+  static func accountDidHash(for accountDID: String) -> String? {
+    let trimmed = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let root = String(trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    guard !root.isEmpty else { return nil }
+    return sha256Hex(root)
+  }
+
+  /// Validates and normalizes a 64-character hex account DID hash for safe use as a path component
+  /// and Siri `INInteraction.groupIdentifier`.
+  static func normalizedAccountHash(_ accountHash: String) -> String? {
+    let normalized = MLSAccountPreferenceKeys.normalized(accountHash)
+    guard normalized.count == 64,
+          normalized.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) })
+    else { return nil }
+    return normalized
+  }
+
+  /// The account-scoped avatar directory `<AppGroup>/Library/Caches/chat-avatars/<accountHash>/`.
+  static func accountDirectory(forAccountHash accountHash: String, container: URL) -> URL? {
+    guard let normalized = normalizedAccountHash(accountHash) else { return nil }
+    return directory(in: container).appendingPathComponent(normalized, isDirectory: true)
+  }
+
+  /// The account-scoped avatar directory for `accountDID`.
+  static func accountDirectory(forAccountDID accountDID: String, container: URL) -> URL? {
+    guard let hash = accountDidHash(for: accountDID) else { return nil }
+    return accountDirectory(forAccountHash: hash, container: container)
+  }
+
+  /// The picture for `did` scoped to `accountHash`. Named by a hash of the peer DID,
+  /// device fragment dropped. Returns `nil` when either `did` or `accountHash` is invalid.
+  static func fileURL(forDID did: String, accountHash: String, container: URL) -> URL? {
+    guard let accountDir = accountDirectory(forAccountHash: accountHash, container: container) else {
+      return nil
+    }
+    let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
+    let root = String(trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    guard !root.isEmpty else { return nil }
+    let name = sha256Hex(root)
+    return accountDir.appendingPathComponent("\(name).jpg")
+  }
+
+  /// The picture for `did` scoped to `accountDID`.
+  static func fileURL(forDID did: String, accountDID: String, container: URL) -> URL? {
+    guard let hash = accountDidHash(for: accountDID) else { return nil }
+    return fileURL(forDID: did, accountHash: hash, container: container)
+  }
+
+  /// Records a hash of which remote picture a saved file was made from, so an unchanged picture
+  /// is not downloaded again without storing peer DIDs in plaintext.
   static func sourceRecordURL(for file: URL) -> URL {
     file.appendingPathExtension("source")
+  }
+
+  /// Lowercase SHA-256 hex digest of `url.absoluteString` stored inside `.jpg.source`.
+  static func sourceDigest(for url: URL) -> String {
+    sha256Hex(url.absoluteString)
+  }
+
+  private static func sha256Hex(_ value: String) -> String {
+    SHA256.hash(data: Data(value.utf8))
+      .map { String(format: "%02x", $0) }
+      .joined()
   }
 }

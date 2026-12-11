@@ -332,8 +332,9 @@ actor MLSProfileEnricher {
       // Create request parameters
       let params = AppBskyActorGetProfiles.Parameters(actors: actors)
 
-      // A purge of this account while the fetch runs must win over the late write below.
+      // A purge of this account while the fetch runs must win over the late writes below.
       let purgeGeneration = await ProfileCacheDatabase.shared.purgeGeneration(accountDID: accountDID)
+      let avatarPurgeGeneration = await ChatAvatarStore.shared.purgeGeneration(accountDID: accountDID)
 
       // Fetch profiles
       let (responseCode, response) = try await client.app.bsky.actor.getProfiles(input: params)
@@ -389,8 +390,11 @@ actor MLSProfileEnricher {
         let data = ProfileData(from: profile)
         return (did: Self.canonicalDID(data.did), avatarURL: data.avatarURL)
       }
+      let avatarAccountDID = self.accountDID
       Task.detached(priority: .utility) {
-        await ChatAvatarStore.shared.save(avatars)
+        await ChatAvatarStore.shared.save(
+          avatars, accountDID: avatarAccountDID, ifPurgeGeneration: avatarPurgeGeneration
+        )
       }
 
       logger.info("Successfully cached \(profiles.count) profiles")
