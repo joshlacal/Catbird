@@ -2,16 +2,36 @@ import Petrel
 import PetrelOzone
 import SwiftUI
 
+/// Task identity key that cancels and restarts Moderation Inbox loads on account switch or client replacement.
+struct ModerationInboxLoadKey: Equatable, Sendable {
+  let userDID: String
+  let modelID: ObjectIdentifier?
+  let generation: Int
+
+  @MainActor
+  init(appState: AppState, model: ModerationInboxModel?) {
+    self.userDID = appState.userDID
+    self.modelID = model.map(ObjectIdentifier.init)
+    self.generation = appState.moderationInboxModelGeneration
+  }
+}
+
 /// The Moderation Inbox: what happened to the account, what it can do about it, and the reports it has sent.
 struct ModerationInboxView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
-  @State private var model: ModerationInboxModel?
   @State private var showsNotificationSettings = false
+
+  private struct SectionTaskKey: Equatable, Sendable {
+    let userDID: String
+    let modelID: ObjectIdentifier
+    let section: ModerationInboxModel.Section
+  }
 
   init() {}
 
   var body: some View {
+    let model = appState.moderationInboxModel
     Group {
       if let model {
         content(model)
@@ -29,9 +49,11 @@ struct ModerationInboxView: View {
       .navigationBarTitleDisplayMode(.inline)
     #endif
     .background(theme.surface(.grouped))
-    .task {
-      if model == nil { model = ModerationInboxModel.live(client: appState.atProtoClient) }
-      await model?.refresh()
+    .task(id: ModerationInboxLoadKey(appState: appState, model: model)) {
+      guard let model else { return }
+      await model.refresh()
+      guard !Task.isCancelled else { return }
+      await model.markSeen(model.selectedSection)
     }
   }
 
@@ -96,8 +118,14 @@ struct ModerationInboxView: View {
         .accessibilityLabel(Text("Inbox notifications", comment: "Moderation inbox toolbar"))
       }
     }
-    .task(id: model.selectedSection) {
+    .task(
+      id: SectionTaskKey(
+        userDID: appState.userDID,
+        modelID: ObjectIdentifier(model),
+        section: model.selectedSection)
+    ) {
       await model.loadIfNeeded(model.selectedSection)
+      guard !Task.isCancelled else { return }
       await model.markSeen(model.selectedSection)
     }
   }
@@ -191,16 +219,16 @@ struct ModerationInboxView: View {
 /// The row that opens the inbox from Settings.
 struct ModerationInboxEntryRow: View {
   @Environment(AppState.self) private var appState
-  @State private var model: ModerationInboxModel?
 
   init() {}
 
   var body: some View {
+    let model = appState.moderationInboxModel
     NavigationLink(value: SettingsTarget(screen: .moderationInbox)) {
       HStack(spacing: Space.sm) {
         SettingsNavigationRow(
           title: "Moderation Inbox",
-          summary: summary,
+          summary: summary(for: model),
           systemImage: "tray.full",
           family: .moderation)
         if let model, model.availability == .available, model.unreadTotal > 0 {
@@ -209,13 +237,12 @@ struct ModerationInboxEntryRow: View {
         }
       }
     }
-    .task {
-      if model == nil { model = ModerationInboxModel.live(client: appState.atProtoClient) }
+    .task(id: ModerationInboxLoadKey(appState: appState, model: model)) {
       await model?.refreshSummary()
     }
   }
 
-  private var summary: String {
+  private func summary(for model: ModerationInboxModel?) -> String {
     if model?.availability == .notAvailable { return ModerationInboxCopy.notAvailableSummary() }
     return String(
       localized: "Reports, actions on your account, and appeals", comment: "Moderation inbox settings summary")
@@ -225,19 +252,18 @@ struct ModerationInboxEntryRow: View {
 /// A small unread-count badge for the Settings home row. Shows nothing at zero or when unavailable.
 struct ModerationInboxUnreadBadge: View {
   @Environment(AppState.self) private var appState
-  @State private var model: ModerationInboxModel?
 
   init() {}
 
   var body: some View {
+    let model = appState.moderationInboxModel
     Group {
       if let model, model.availability == .available, model.unreadTotal > 0 {
         CatbirdBadge(LocalizedStringKey("\(model.unreadTotal)"), tone: .accent)
           .accessibilityLabel(Text("\(model.unreadTotal) unread", comment: "Moderation inbox unread count"))
       }
     }
-    .task {
-      if model == nil { model = ModerationInboxModel.live(client: appState.atProtoClient) }
+    .task(id: ModerationInboxLoadKey(appState: appState, model: model)) {
       await model?.refreshSummary()
     }
   }

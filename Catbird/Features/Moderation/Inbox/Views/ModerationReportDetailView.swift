@@ -14,7 +14,14 @@ struct ModerationReportDetailView: View {
   @State private var isLoading = true
   @State private var subjectPreview: ModerationSubjectPreview = .idle
 
+  private struct DetailTaskKey: Equatable, Sendable {
+    let userDID: String?
+    let reportID: Int
+    let modelID: ObjectIdentifier
+  }
+
   var body: some View {
+    let activeModel = appState?.moderationInboxModel ?? model
     List {
       if let output {
         let subjectRef = ModerationSubjectRef(output.report.subject)
@@ -33,7 +40,7 @@ struct ModerationReportDetailView: View {
           }
         }
       } else if let failure {
-        ModerationInboxListError(message: failure) { Task { await load() } }
+        ModerationInboxListError(message: failure) { Task { await load(model: activeModel) } }
       } else if isLoading {
         ModerationInboxLoadingRow()
       }
@@ -43,8 +50,15 @@ struct ModerationReportDetailView: View {
       .navigationBarTitleDisplayMode(.inline)
     #endif
     .background(theme.surface(.grouped))
-    .task { await load() }
-    .refreshable { await load() }
+    .task(
+      id: DetailTaskKey(
+        userDID: appState?.userDID,
+        reportID: reportID,
+        modelID: ObjectIdentifier(activeModel))
+    ) {
+      await load(model: activeModel, resetState: true)
+    }
+    .refreshable { await load(model: activeModel) }
   }
 
   private func reportSection(_ report: ToolsOzoneInboxGetReport.ReportView, subject: ModerationSubjectRef) -> some View {
@@ -95,21 +109,32 @@ struct ModerationReportDetailView: View {
     }
   }
 
-  private func load() async {
+  private func load(model: ModerationInboxModel, resetState: Bool = false) async {
+    if resetState {
+      output = nil
+      failure = nil
+      subjectPreview = .idle
+    }
     isLoading = true
     defer { isLoading = false }
     do {
       let fetched = try await model.reportDetail(id: reportID)
+      guard !Task.isCancelled else { return }
       output = fetched
       failure = nil
       let subjectRef = ModerationSubjectRef(fetched.report.subject)
       subjectPreview = .loading
-      subjectPreview = await ModerationSubjectPreview.hydrate(
+      let preview = await ModerationSubjectPreview.hydrate(
         subject: subjectRef,
         embeddedRecord: fetched.report.record,
         client: appState?.atProtoClient
       )
+      guard !Task.isCancelled else { return }
+      subjectPreview = preview
+    } catch is CancellationError {
+      return
     } catch {
+      guard !Task.isCancelled else { return }
       failure = ModerationInboxError.classify(error).loadFailureMessage
     }
   }
@@ -122,7 +147,6 @@ struct ModerationInboxNotificationSettingsView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
 
-  @State private var model: ModerationInboxModel?
   @State private var reports = true
   @State private var account = true
   @State private var labels = false
@@ -133,6 +157,7 @@ struct ModerationInboxNotificationSettingsView: View {
   init() {}
 
   var body: some View {
+    let model = appState.moderationInboxModel
     List {
       if let errorMessage {
         Section {
@@ -163,7 +188,9 @@ struct ModerationInboxNotificationSettingsView: View {
       .navigationBarTitleDisplayMode(.inline)
     #endif
     .background(theme.surface(.grouped))
-    .task { await load() }
+    .task(id: ModerationInboxLoadKey(appState: appState, model: model)) {
+      await load(model: model)
+    }
   }
 
   private func toggle(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -187,14 +214,24 @@ struct ModerationInboxNotificationSettingsView: View {
       set: { newValue in Task { await change(pref, to: newValue) } })
   }
 
-  private func load() async {
-    if model == nil { model = ModerationInboxModel.live(client: appState.atProtoClient) }
+  private func load(model: ModerationInboxModel?) async {
+    reports = true
+    account = true
+    labels = false
+    isLoaded = false
+    isSaving = false
+    errorMessage = nil
     guard let model else { return }
     do {
-      apply(try await model.loadPreferences())
+      let prefs = try await model.loadPreferences()
+      guard !Task.isCancelled else { return }
+      apply(prefs)
       isLoaded = true
       errorMessage = nil
+    } catch is CancellationError {
+      return
     } catch {
+      guard !Task.isCancelled else { return }
       errorMessage = ModerationInboxError.classify(error).loadFailureMessage
     }
   }
@@ -207,7 +244,8 @@ struct ModerationInboxNotificationSettingsView: View {
 
   /// Saves the change. If the service refuses, the switch goes back to where it was.
   private func change(_ pref: Pref, to value: Bool) async {
-    guard let model, !isSaving else { return }
+    guard let model = appState.moderationInboxModel, !isSaving else { return }
+    let expectedKey = ModerationInboxLoadKey(appState: appState, model: model)
     let previous = (reports, account, labels)
     var next = previous
     switch pref {
@@ -217,11 +255,22 @@ struct ModerationInboxNotificationSettingsView: View {
     }
     (reports, account, labels) = next
     isSaving = true
-    defer { isSaving = false }
+    defer {
+      if ModerationInboxLoadKey(appState: appState, model: appState.moderationInboxModel) == expectedKey {
+        isSaving = false
+      }
+    }
     do {
-      apply(try await model.savePreferences(reports: next.0, account: next.1, labels: next.2))
+      let saved = try await model.savePreferences(reports: next.0, account: next.1, labels: next.2)
+      guard ModerationInboxLoadKey(appState: appState, model: appState.moderationInboxModel) == expectedKey else {
+        return
+      }
+      apply(saved)
       errorMessage = nil
     } catch {
+      guard ModerationInboxLoadKey(appState: appState, model: appState.moderationInboxModel) == expectedKey else {
+        return
+      }
       (reports, account, labels) = previous
       errorMessage = String(
         localized: "We could not save that change. Check your connection and try again.",
