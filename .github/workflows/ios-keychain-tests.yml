@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
@@ -16,6 +20,10 @@ on:
     branches: [main, staging]
     paths:
       - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
