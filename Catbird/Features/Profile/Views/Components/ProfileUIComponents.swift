@@ -42,9 +42,9 @@ struct ProfileTabSelector: View {
   private var pickerContent: some View {
     #if os(iOS)
     if #available(iOS 26.0, *) {
-      FloatingGlassSegmentedControl(
+      CatbirdSegmentedControl(
         segments: sections.map { section in
-          FloatingGlassSegmentedControl.Segment(
+          CatbirdSegmentedControl.Segment(
             value: section,
             title: Self.segmentTitle(for: section)
           )
