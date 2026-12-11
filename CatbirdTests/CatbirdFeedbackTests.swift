@@ -29,10 +29,56 @@ struct CatbirdFeedbackTests {
     #expect(CatbirdFeedback.Moment.unrepost.sound == nil)
   }
 
-  @Test("a refresh that brings new posts mews, and lands lightly")
+  @Test("a refresh that brings new posts chips, and lands lightly")
   func feedRefreshed() {
-    #expect(CatbirdFeedback.Moment.feedRefreshed.sound == .refresh)
+    #expect(CatbirdFeedback.Moment.feedRefreshed.sound == .refresh1)
+    #expect(CatbirdFeedback.Moment.feedRefreshed.takes == BirdVoice.Sound.refreshChips)
     #expect(CatbirdFeedback.Moment.feedRefreshed.haptic == .light)
+  }
+
+  @Test("posts that land late get the soft chip and a soft haptic")
+  func feedRefreshedLate() {
+    #expect(CatbirdFeedback.Moment.feedRefreshedLate.sound == .refreshSoft1)
+    #expect(CatbirdFeedback.Moment.feedRefreshedLate.takes == BirdVoice.Sound.refreshSoftChips)
+    #expect(CatbirdFeedback.Moment.feedRefreshedLate.haptic == .soft)
+  }
+
+  @Test("the pull arming tocks, and leaves the haptic to the refresh control")
+  func refreshArmed() {
+    #expect(CatbirdFeedback.Moment.refreshArmed.sound == .refreshTock1)
+    #expect(CatbirdFeedback.Moment.refreshArmed.takes == BirdVoice.Sound.refreshTocks)
+    #expect(CatbirdFeedback.Moment.refreshArmed.haptic == .systemProvided)
+  }
+
+  @Test("only the refresh moments rotate takes, and each has three")
+  func refreshTakes() {
+    let rotating = CatbirdFeedback.Moment.allCases.filter { $0.takes != nil }
+    #expect(Set(rotating) == [.refreshArmed, .feedRefreshed, .feedRefreshedLate])
+    for moment in rotating {
+      let takes = moment.takes ?? []
+      #expect(takes.count == 3)
+      #expect(Set(takes).count == 3)
+      #expect(takes.first == moment.sound)
+    }
+  }
+
+  @Test("a rotated sound never plays the same take twice running")
+  func takesRotate() {
+    var rotation = BirdVoiceTakeRotation()
+    var generator = SystemRandomNumberGenerator()
+    let tocks = BirdVoice.Sound.refreshTocks
+    var previous = rotation.next(from: tocks, using: &generator)
+    var heard: Set<BirdVoice.Sound> = []
+    for _ in 0..<200 {
+      let next = rotation.next(from: tocks, using: &generator)
+      #expect(next != previous)
+      if let next { heard.insert(next) }
+      previous = next
+    }
+    #expect(heard == Set(tocks))
+    #expect(rotation.next(from: []) == nil)
+    #expect(rotation.next(from: [.like]) == .like)
+    #expect(rotation.next(from: [.like]) == .like)
   }
 
   @Test("undoing is never heavier than doing")

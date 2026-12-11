@@ -1345,7 +1345,8 @@ struct BirdSpinnerPlayground: View {
         triggerButton("Peep 1") { bridge.playSound(.peep1) }
         triggerButton("Peep 2") { bridge.playSound(.peep2) }
         triggerButton("Peep 3") { bridge.playSound(.peep3) }
-        triggerButton("Mew") { bridge.playSound(.refresh) }
+        triggerButton("Tock") { bridge.playSound(.refreshTock2) }
+        triggerButton("Chip") { bridge.playSound(.refresh2) }
       }
     }
     .padding(Space.lg)

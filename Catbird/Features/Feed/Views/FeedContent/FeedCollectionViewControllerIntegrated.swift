@@ -1254,6 +1254,9 @@ import os
     @objc private func handleRefresh() {
       guard !isRefreshing else { return }
       isRefreshing = true
+      // The refresh control fires this the moment the pull arms, with its own haptic.
+      FeedRefreshFeedback.pullArmed()
+      let armedAt = ProcessInfo.processInfo.systemUptime
       // New posts land above the offered post, so the way back would no longer be where it was.
       scrollReturnPill.offer.dismiss()
       let generation = feedGeneration
@@ -1291,9 +1294,11 @@ import os
         await performUpdate()
         guard !Task.isCancelled, generation == feedGeneration, manager === stateManager else { return }
         // The new posts are on screen and the list is about to settle back: the bird says so.
-        if FeedRefreshOutcome.broughtNewPosts(before: postIDsBeforeRefresh, after: manager.posts.map(\.id)) {
-          CatbirdFeedback.play(.feedRefreshed)
-        }
+        FeedRefreshFeedback.refreshFinished(
+          broughtNewPosts: FeedRefreshOutcome.broughtNewPosts(
+            before: postIDsBeforeRefresh, after: manager.posts.map(\.id)),
+          elapsed: ProcessInfo.processInfo.systemUptime - armedAt
+        )
       }
     }
 
