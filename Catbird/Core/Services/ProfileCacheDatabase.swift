@@ -15,6 +15,7 @@ actor ProfileCacheDatabase {
   static let shared = ProfileCacheDatabase()
 
   static let tableName = "cached_profiles"
+  static let readChunkSize = 500
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ProfileCache")
   private var dbPool: DatabasePool?
@@ -162,6 +163,53 @@ actor ProfileCacheDatabase {
     } catch {
       logger.error("Failed to read profile cache: \(error.localizedDescription)")
       return nil
+    }
+  }
+
+  /// Reads cached profiles for `dids` scoped to `accountDID` in a single read
+  /// transaction, chunking the SQL `IN` clause to stay below SQLite bind limits.
+  func read(accountDID: String, dids: [String]) async -> [String: CachedProfile] {
+    guard !accountDID.isEmpty else { return [:] }
+    var seen = Set<String>()
+    var uniqueDIDs: [String] = []
+    uniqueDIDs.reserveCapacity(dids.count)
+    for did in dids where !did.isEmpty {
+      if seen.insert(did).inserted {
+        uniqueDIDs.append(did)
+      }
+    }
+    guard !uniqueDIDs.isEmpty else { return [:] }
+
+    do {
+      let pool = try getPool()
+      let chunkSize = Self.readChunkSize
+      return try await pool.read { db in
+        var result: [String: CachedProfile] = [:]
+        result.reserveCapacity(uniqueDIDs.count)
+        for start in stride(from: 0, to: uniqueDIDs.count, by: chunkSize) {
+          let end = min(start + chunkSize, uniqueDIDs.count)
+          let chunk = uniqueDIDs[start..<end]
+          let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+          var values: [(any DatabaseValueConvertible)?] = []
+          values.reserveCapacity(1 + chunk.count)
+          values.append(accountDID)
+          for did in chunk {
+            values.append(did)
+          }
+          let rows = try CachedProfile.fetchAll(
+            db,
+            sql: "SELECT did, handle, displayName, avatarURL, updatedAt FROM cached_profiles WHERE accountDID = ? AND did IN (\(placeholders))",
+            arguments: StatementArguments(values)
+          )
+          for row in rows {
+            result[row.did] = row
+          }
+        }
+        return result
+      }
+    } catch {
+      logger.error("Failed to batch read profile cache: \(error.localizedDescription)")
+      return [:]
     }
   }
 
