@@ -5,6 +5,7 @@ import OSLog
 private let logger = Logger(subsystem: "blue.catbird", category: "ShareExtension")
 
 struct SharedIncomingPayload: Codable {
+  let accountDID: String?
   let text: String?
   let urls: [String]
   // Prefer file URLs to avoid large payloads; keep images for backward compat
@@ -31,9 +32,28 @@ final class ShareViewController: UIViewController {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared")
   }
 
-  private func sharedDraftsDirectory() -> URL? {
-    guard let container = appGroupContainerURL() else { return nil }
-    let dir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
+  private func activeAccountDID() -> String? {
+    guard let did = userDefaults().string(forKey: "activeAccountDID")?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !did.isEmpty else {
+      return nil
+    }
+    return did
+  }
+
+  private nonisolated static func sanitizedIncomingDirectoryName(for accountDID: String) -> String? {
+    let trimmed = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return nil }
+    return trimmed.replacingOccurrences(of: "/", with: "_")
+  }
+
+  private func incomingDraftsDirectory(for accountDID: String) -> URL? {
+    guard let container = appGroupContainerURL(),
+          let dirName = Self.sanitizedIncomingDirectoryName(for: accountDID) else { return nil }
+    let dir = container
+      .appendingPathComponent("SharedDrafts", isDirectory: true)
+      .appendingPathComponent("Incoming", isDirectory: true)
+      .appendingPathComponent(dirName, isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
@@ -65,8 +85,8 @@ final class ShareViewController: UIViewController {
     }
   }
 
-  private func saveImageData(_ data: Data) -> URL? {
-    guard let draftsDir = sharedDraftsDirectory() else { return nil }
+  private func saveImageData(_ data: Data, accountDID: String) -> URL? {
+    guard let draftsDir = incomingDraftsDirectory(for: accountDID) else { return nil }
     let destURL = draftsDir
       .appendingPathComponent(UUID().uuidString)
       .appendingPathExtension("jpg")
@@ -78,9 +98,9 @@ final class ShareViewController: UIViewController {
     }
   }
 
-  private func saveMovie(from provider: NSItemProvider) async -> URL? {
+  private func saveMovie(from provider: NSItemProvider, accountDID: String) async -> URL? {
     guard provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
-          let draftsDir = sharedDraftsDirectory() else { return nil }
+          let draftsDir = incomingDraftsDirectory(for: accountDID) else { return nil }
 
     // Destination URL
     let destURL = draftsDir
@@ -127,7 +147,7 @@ final class ShareViewController: UIViewController {
     return contextItems.compactMap { $0.attachments }.flatMap { $0 }
   }
 
-  private func loadAll() async -> (String?, [URL], [URL], [URL]) {
+  private func loadAll(for accountDID: String) async -> (String?, [URL], [URL], [URL]) {
     let providers = collectProviders()
     var text: String? = nil
     var urls: [URL] = []
@@ -158,13 +178,15 @@ final class ShareViewController: UIViewController {
       if imageURLs.count < 4 && provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
           self.decodeImageData(provider) { data in
-            if let d = data, let url = self.saveImageData(d) { imageURLs.append(url) }
+            if let d = data, let url = self.saveImageData(d, accountDID: accountDID) {
+              imageURLs.append(url)
+            }
             cont.resume()
           }
         }
       }
       if videos.isEmpty && provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-        if let url = await saveMovie(from: provider) {
+        if let url = await saveMovie(from: provider, accountDID: accountDID) {
           videos.append(url)
         }
       }
@@ -173,8 +195,21 @@ final class ShareViewController: UIViewController {
     return (text, urls, imageURLs, videos)
   }
 
-  private func encodePayload(text: String?, urls: [URL], imageURLs: [URL], videos: [URL]) -> Data? {
+  private func removeTemporaryFiles(_ urls: [URL]) {
+    for url in urls where url.isFileURL {
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+
+  private func encodePayload(
+    accountDID: String,
+    text: String?,
+    urls: [URL],
+    imageURLs: [URL],
+    videos: [URL]
+  ) -> Data? {
     let payload = SharedIncomingPayload(
+      accountDID: accountDID,
       text: text,
       urls: urls.map { $0.absoluteString },
       imageURLs: imageURLs.map { $0.absoluteString },
@@ -262,7 +297,18 @@ final class ShareViewController: UIViewController {
   }
 
   private func processItems() async {
-    let (text, sharedURLs, images, videos) = await loadAll()
+    guard let accountDID = activeAccountDID() else {
+      logger.warning("SharedDraftImporter: No active account; refusing to stage shared draft")
+      showErrorAndFinish(
+        message: String(
+          localized: "Sign in to Catbird before sharing content.",
+          comment: "Error message in the share extension when no Catbird account is signed in."
+        )
+      )
+      return
+    }
+
+    let (text, sharedURLs, images, videos) = await loadAll(for: accountDID)
     // Safari and many apps send the link both as text and as a URL; keep one copy.
     let urls = sharedURLs.reduce(into: [URL]()) { kept, url in
       guard !kept.contains(url), !(text?.contains(url.absoluteString) ?? false) else { return }
@@ -279,10 +325,28 @@ final class ShareViewController: UIViewController {
       )
       return
     }
-    if let data = encodePayload(text: text, urls: urls, imageURLs: images, videos: videos) {
+    guard activeAccountDID() == accountDID else {
+      removeTemporaryFiles(images + videos)
+      logger.warning("SharedDraftImporter: Active account changed while staging shared draft")
+      showErrorAndFinish(
+        message: String(
+          localized: "Sign in to Catbird before sharing content.",
+          comment: "Error message in the share extension when no Catbird account is signed in."
+        )
+      )
+      return
+    }
+    if let data = encodePayload(
+      accountDID: accountDID,
+      text: text,
+      urls: urls,
+      imageURLs: images,
+      videos: videos
+    ) {
       storeDraft(data)
       openComposerInApp()
     } else {
+      removeTemporaryFiles(images + videos)
       showErrorAndFinish(
         message: String(
           localized: "Catbird can share text, links, up to 4 images, or 1 video.",

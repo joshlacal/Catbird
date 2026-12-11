@@ -945,6 +945,8 @@ final class AppStateManager {
       authenticatedStates.removeValue(forKey: currentUserDID)
       accessOrder.removeAll { $0 == currentUserDID }
       await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
+      IncomingSharedDraftHandler.clearAccount(currentUserDID)
+      await IntentClientProvider.shared.invalidateClient(for: currentUserDID)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
@@ -987,6 +989,8 @@ final class AppStateManager {
     }
     accessOrder.removeAll { $0 == did }
     await AccountLocalDataPurger.purge(accountDID: did, scope: .rebuildableCachesOnly)
+    IncomingSharedDraftHandler.clearAccount(did)
+    await IntentClientProvider.shared.invalidateClient(for: did)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
@@ -1582,6 +1586,8 @@ final class AppStateManager {
     }
 
     await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
+    IncomingSharedDraftHandler.clearAccount(userDID)
+    await IntentClientProvider.shared.invalidateClient(for: userDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.

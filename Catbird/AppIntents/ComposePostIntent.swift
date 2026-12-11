@@ -17,8 +17,22 @@ import Foundation
 enum ComposeDraftStasher {
   static let draftKey = "incoming_shared_draft"
 
-  static func stash(_ draft: PostComposerDraft, defaults: UserDefaults) throws {
-    let data = try JSONEncoder().encode(draft)
+  struct Envelope: Codable, Equatable {
+    let accountDID: String
+    let draft: PostComposerDraft
+  }
+
+  static func stash(
+    _ draft: PostComposerDraft,
+    accountDID: String,
+    defaults: UserDefaults
+  ) throws {
+    let trimmedDID = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedDID.isEmpty else {
+      throw IntentError.notSignedIn
+    }
+    let envelope = Envelope(accountDID: trimmedDID, draft: draft)
+    let data = try JSONEncoder().encode(envelope)
     defaults.set(data, forKey: draftKey)
   }
 }
@@ -61,6 +75,13 @@ struct ComposePostIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
+    guard let rawDID = IntentAccountResolver.activeDID()?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawDID.isEmpty else {
+      throw IntentError.notSignedIn
+    }
+    let accountDID = rawDID
+
     var combined = text ?? ""
     if let u = url { combined += (combined.isEmpty ? "" : " ") + u.absoluteString }
 
@@ -79,7 +100,7 @@ struct ComposePostIntent: AppIntent {
       quotedPostURI: nil
     )
 
-    guard let defaults = UserDefaults(suiteName: IntentAccountResolver.appGroupSuiteName) else {
+    guard let defaults = IntentAccountResolver.store else {
       throw IntentError.serviceUnavailable(
         LocalizedStringResource(
           "Catbird's shared storage is unavailable.",
@@ -87,12 +108,12 @@ struct ComposePostIntent: AppIntent {
         )
       )
     }
-    try ComposeDraftStasher.stash(draft, defaults: defaults)
+    try ComposeDraftStasher.stash(draft, accountDID: accountDID, defaults: defaults)
 
-    // If the app process is already alive, drain the slot now so the draft
-    // reaches the composer without waiting for the next launch/foreground.
+    // If the app process is already alive on the same account, drain the slot now
+    // so the draft reaches the composer without waiting for the next launch/foreground.
     await MainActor.run {
-      if AppStateManager.shared.lifecycle.appState != nil {
+      if AppStateManager.shared.lifecycle.appState?.userDID == accountDID {
         IncomingSharedDraftHandler.importIfAvailable()
       }
     }

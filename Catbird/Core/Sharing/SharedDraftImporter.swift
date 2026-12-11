@@ -7,7 +7,15 @@ import OSLog
 enum SharedDraftImporter {
     private static let logger = Logger(subsystem: "blue.catbird", category: "SharedDraftImporter")
 
-  static func makeDraft(text: String?, urls: [URL]?, imageURLs: [URL]?, imagesData: [Data]?, videoURLs: [URL]?) -> PostComposerDraft {
+  static func makeDraft(
+    text: String?,
+    urls: [URL]?,
+    imageURLs: [URL]?,
+    imagesData: [Data]?,
+    videoURLs: [URL]?,
+    draftImagesDirectory: URL? = CodableMediaItem.draftImagesDirectory,
+    capturedVideosDirectory: URL? = try? CapturedVideoStore.applicationStore().managedDirectory
+  ) -> PostComposerDraft {
     logger.info("🏗️ makeDraft called")
     logger.debug("  Text: \(text?.prefix(50) ?? "nil"), URLs: \(urls?.count ?? 0), Image URLs: \(imageURLs?.count ?? 0), Image data: \(imagesData?.count ?? 0), Video URLs: \(videoURLs?.count ?? 0)")
     
@@ -26,17 +34,22 @@ enum SharedDraftImporter {
       logger.info("📷 Processing \(imageURLs.count) image URLs (max 4)")
       
       for url in imageURLs.prefix(4) {
-        var item = PostComposerViewModel.MediaItem()
-        // Defer loading of data until restore; store URL string for persistence
-        var codable = CodableMediaItem(from: item)
-        // Recreate with URL string
-        codable = CodableMediaItem(
+        let item = PostComposerViewModel.MediaItem()
+        let persistedURLString: String
+        if url.isFileURL,
+           let data = try? Data(contentsOf: url),
+           let managed = CodableMediaItem.writeImageData(data, directory: draftImagesDirectory)?.urlString {
+          persistedURLString = managed
+        } else {
+          persistedURLString = url.absoluteString
+        }
+        let codable = CodableMediaItem(
           altText: item.altText,
           aspectRatio: item.aspectRatio,
           isLoading: item.isLoading,
           isAudioVisualizerVideo: item.isAudioVisualizerVideo,
           rawVideoURLString: nil,
-          rawImageURLString: url.absoluteString
+          rawImageURLString: persistedURLString
         )
         mediaItems.append(codable)
         logger.debug("  Added image: \(url.lastPathComponent)")
@@ -45,49 +58,22 @@ enum SharedDraftImporter {
       logger.info("  Created \(mediaItems.count) media items from image URLs")
     } else if let imagesData = imagesData, !imagesData.isEmpty {
       logger.info("📷 Processing \(imagesData.count) legacy image data items (max 4)")
-      // Legacy path: write imagesData to App Group for consistency
-      guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared") else {
-        logger.error("❌ Cannot access App Group container - skipping image import")
-        // Can't access app group, skip image import
-        return PostComposerDraft(
-          postText: combined,
-          mediaItems: [],
-          videoItem: nil,
-          selectedGif: nil,
-          selectedLanguages: [],
-          selectedLabels: [],
-          outlineTags: [],
-          threadEntries: [],
-          isThreadMode: false,
-          currentThreadIndex: 0,
-          parentPostURI: nil,
-          quotedPostURI: nil
-        )
-      }
-      
-      let dir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      logger.debug("  Created SharedDrafts directory at: \(dir.path)")
-      
+      // Legacy path: write imagesData to managed draft images directory
       for (index, data) in imagesData.prefix(4).enumerated() {
-        let url = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")
-        do {
-          try data.write(to: url, options: .atomic)
-          logger.debug("  Wrote image \(index + 1) to: \(url.lastPathComponent) (\(data.count) bytes)")
-          
-          var item = PostComposerViewModel.MediaItem()
-          var codable = CodableMediaItem(from: item)
-          codable = CodableMediaItem(
+        if let managed = CodableMediaItem.writeImageData(data, directory: draftImagesDirectory)?.urlString {
+          logger.debug("  Wrote image \(index + 1) (\(data.count) bytes)")
+          let item = PostComposerViewModel.MediaItem()
+          let codable = CodableMediaItem(
             altText: item.altText,
             aspectRatio: item.aspectRatio,
             isLoading: item.isLoading,
             isAudioVisualizerVideo: item.isAudioVisualizerVideo,
             rawVideoURLString: nil,
-            rawImageURLString: url.absoluteString
+            rawImageURLString: managed
           )
           mediaItems.append(codable)
-        } catch {
-          logger.error("  ❌ Failed to write image \(index + 1): \(error.localizedDescription)")
+        } else {
+          logger.error("  ❌ Failed to write image \(index + 1)")
         }
       }
       
@@ -102,11 +88,9 @@ enum SharedDraftImporter {
       }
       
       logger.info("🎥 Processing video URL: \(url.lastPathComponent)")
-      
-      // Create a transient MediaItem with URL for the in-memory draft
-      var vmItem = PostComposerViewModel.MediaItem(url: url)
+      let targetURL = Self.copyIncomingVideoIfPossible(from: url, into: capturedVideosDirectory) ?? url
+      var vmItem = PostComposerViewModel.MediaItem(url: targetURL)
       vmItem.isLoading = false
-      // Wrap into CodableMediaItem (will not persist URL on disk)
       return CodableMediaItem(from: vmItem)
     }()
     
@@ -128,5 +112,23 @@ enum SharedDraftImporter {
     logger.info("✅ Draft created - Post text length: \(draft.postText.count), Media items: \(draft.mediaItems.count), Has video: \(draft.videoItem != nil)")
     
     return draft
+  }
+
+  private static func copyIncomingVideoIfPossible(from sourceURL: URL, into directory: URL?) -> URL? {
+    guard sourceURL.isFileURL, let directory else { return nil }
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: sourceURL.path) else { return nil }
+    do {
+      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+      let fileExtension = sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension
+      let destinationURL = directory
+        .appendingPathComponent(UUID().uuidString)
+        .appendingPathExtension(fileExtension)
+      try fileManager.copyItem(at: sourceURL, to: destinationURL)
+      return destinationURL
+    } catch {
+      logger.error("❌ Failed to copy incoming video to managed directory: \(error.localizedDescription)")
+      return nil
+    }
   }
 }
