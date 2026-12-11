@@ -9,32 +9,15 @@ import Foundation
 import SwiftData
 import OSLog
 
-/// Draft editing and synchronization share one context so an in-flight save
-/// cannot overwrite a newer sync baseline or deletion tombstone. Legacy import
-/// and explicit physical removal retain their existing database actor path.
+/// Draft editing, synchronization, legacy import, and physical removal share one
+/// context (`modelContainer.mainContext`) so an in-flight save cannot overwrite
+/// a newer sync baseline or deletion tombstone.
 @MainActor
 final class DraftPersistence {
     private let logger = Logger(subsystem: "blue.catbird", category: "DraftPersistence")
     private let modelContainer: ModelContainer
     
-    /// Actor for background database operations, constructed off-main so SwiftData's
-    /// `DefaultSerialModelExecutor` never pins to the main thread.
-    private var cachedDatabaseActor: DatabaseModelActor?
-
-    private func resolvedDatabaseActor() async -> DatabaseModelActor {
-        if let existing = cachedDatabaseActor {
-            return existing
-        }
-        let container = modelContainer
-        let actor = await Task.detached(priority: .userInitiated) {
-            DatabaseModelActor(modelContainer: container)
-        }.value
-        cachedDatabaseActor = actor
-        return actor
-    }
-    
     init(modelContext: ModelContext) {
-        // Extract the container from the context to create our own actor
         self.modelContainer = modelContext.container
         logger.info("DraftPersistence initialized with the shared draft context")
     }
@@ -67,9 +50,27 @@ final class DraftPersistence {
     
     func deleteDraft(id: UUID) async throws {
         logger.info("🗑️ deleteDraft (async) - ID: \(id.uuidString)")
-        let databaseActor = await resolvedDatabaseActor()
-        let referencedVideoURLs = try await databaseActor.deleteDraft(id: id)
-        await removeOwnedCapturedVideos(referencedBy: referencedVideoURLs)
+        guard let draft = try fetchDraftModel(id: id) else {
+            throw DraftError.draftNotFound
+        }
+
+        // Decode references while the row still exists, but do not hand them
+        // to file cleanup until the database deletion has committed.
+        let persistedDraft = try draft.decodeDraft()
+        let mediaItems = persistedDraft.mediaItems
+            + persistedDraft.threadEntries.flatMap(\.mediaItems)
+        let videoItems = [persistedDraft.videoItem]
+            + persistedDraft.threadEntries.map(\.videoItem)
+        let referencedVideoURLs = Set(
+            mediaItems.compactMap(\.rawVideoURLString)
+                + videoItems.compactMap { $0?.rawVideoURLString }
+        )
+
+        let modelContext = modelContainer.mainContext
+        modelContext.delete(draft)
+        try modelContext.save()
+        logger.info("✅ Deleted draft \(id.uuidString)")
+        await removeOwnedCapturedVideos(referencedBy: Array(referencedVideoURLs))
     }
     
     func countDrafts(for accountDID: String) async throws -> Int {
@@ -84,14 +85,14 @@ final class DraftPersistence {
         modifiedDate: Date
     ) async throws {
         logger.info("🔄 migrateLegacyDraft (async) - ID: \(id.uuidString)")
-        let databaseActor = await resolvedDatabaseActor()
-        try await databaseActor.migrateLegacyDraft(
-            id: id,
-            draft: draft,
-            accountDID: accountDID,
-            createdDate: createdDate,
-            modifiedDate: modifiedDate
-        )
+        let draftPost = try DraftPost.create(from: draft, accountDID: accountDID, id: id)
+        draftPost.createdDate = createdDate
+        draftPost.modifiedDate = modifiedDate
+
+        let modelContext = modelContainer.mainContext
+        modelContext.insert(draftPost)
+        try modelContext.save()
+        logger.info("✅ Migrated legacy draft \(id.uuidString)")
     }
     
     // MARK: - Synchronous CRUD Operations (MainActor - for existing code compatibility)

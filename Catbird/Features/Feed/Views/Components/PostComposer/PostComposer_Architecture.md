@@ -2,7 +2,7 @@
 
 This document describes the current architecture of the Post Composer, aligned with iOS 26-era APIs and robustness goals, built around the single `PostComposerViewUIKit` presentation layer that shares the common domain layer.
 
-- Source root: `Catbird/Features/Feed/Views/Components/PostComposer/`
+- Entry points: [composer view](PostComposerViewUIKit/PostComposerViewUIKit.swift) and [view model](PostComposerViewModel.swift)
 - Key types: `PostComposerViewUIKit`, `PostComposerViewModel`, `ThreadPostEditorView`, `MediaUploadManager`, `RichTextFacetUtils`
 - Protocol client: Petrel (AT Protocol) via `AppState.atProtoClient` and `postManager`
 

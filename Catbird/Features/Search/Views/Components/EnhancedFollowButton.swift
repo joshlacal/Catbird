@@ -52,6 +52,7 @@ struct EnhancedFollowButton: View {
     }
 }
 
+#if DEBUG
 #Preview("Follow Button") {
   AsyncPreviewDataContent { appState in
     await PreviewData.suggestedProfiles(from: appState).first
@@ -59,3 +60,4 @@ struct EnhancedFollowButton: View {
     EnhancedFollowButton(profile: profile)
   }
 }
+#endif

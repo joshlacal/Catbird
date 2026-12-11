@@ -119,6 +119,7 @@ struct CloudShape: Shape {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ZStack {
@@ -130,4 +131,5 @@ struct CloudShape: Shape {
         }
   }
 }
+#endif
 

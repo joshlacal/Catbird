@@ -914,6 +914,7 @@ private extension Color {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   struct PreviewMessage: UnifiedChatMessage {
     var id: String = "1"
@@ -944,3 +945,4 @@ private extension Color {
   .padding()
   .previewWithAuthenticatedState()
 }
+#endif

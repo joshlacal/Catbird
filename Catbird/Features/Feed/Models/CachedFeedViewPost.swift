@@ -111,6 +111,8 @@ private final class DecodedFeedEntryMemo: @unchecked Sendable {
 /// A model class for caching feed posts in SwiftData
 @Model
 final class CachedFeedViewPost: Identifiable {
+    #Index<CachedFeedViewPost>([\.feedType], [\.feedType, \.id])
+
     /// Globally unique feed-entry identifier. `feedType` is encoded into this
     /// value so the deployed v4 store constraint remains migration-compatible.
     @Attribute(.unique) var id: String

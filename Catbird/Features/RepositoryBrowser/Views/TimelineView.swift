@@ -24,7 +24,18 @@ struct RepositoryTimelineView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Experimental warning header
-                ExperimentalTimelineHeader(repository: repository)
+                RepositoryExperimentalHeader(
+                    title: "TIMELINE RECONSTRUCTION",
+                    subtitle: Text(
+                        "Timeline reconstructed from \(repository.userHandle)'s parsed repository data. Accuracy not guaranteed.",
+                        comment: "Disclaimer header on repository timeline view. Placeholder is the repository owner's handle."
+                    ),
+                    stats: [
+                        RepositoryExperimentalStat(label: "Posts", value: repository.postCount.formatted(.number)),
+                        RepositoryExperimentalStat(label: "Success Rate", value: repository.successRate),
+                        RepositoryExperimentalStat(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
+                    ]
+                )
                     .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
                 
                 // Timeline content
@@ -100,7 +111,7 @@ struct RepositoryTimelineView: View {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
                         Text("Loading posts...")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding()
                 }
@@ -133,7 +144,7 @@ struct RepositoryTimelineView: View {
         VStack(spacing: 20) {
             Image(systemName: "calendar.badge.exclamationmark")
                 .appFont(size: 64)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
             Text("No Timeline Data")
                 .appFont(AppTextRole.title2)
@@ -141,26 +152,26 @@ struct RepositoryTimelineView: View {
 
             Text("No posts found in this repository's timeline. This could indicate parsing issues or an empty repository.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
             #if DEBUG
             // Debug information
             VStack(spacing: 8) {
                 Text("Debug Information")
                     .appFont(AppTextRole.headline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 
                 Text(verbatim: "Repository ID: \(repository.id.uuidString)")
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 
                 Text("Expected Posts: \(repository.postCount.formatted(.number))", comment: "Diagnostic label showing expected post count in empty timeline state.")
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 
                 Text("Parsing Status: \(repository.parsingStatus.displayName)", comment: "Diagnostic label showing repository parsing status.")
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 
                 if repository.parsingConfidenceScore > 0 {
                     Text(
@@ -168,7 +179,7 @@ struct RepositoryTimelineView: View {
                         comment: "Diagnostic label showing repository parsing confidence percentage."
                     )
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding()
@@ -374,44 +385,6 @@ final class TimelineViewModel {
 
 // MARK: - Supporting Views
 
-private struct ExperimentalTimelineHeader: View {
-    let repository: RepositoryRecord
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("TIMELINE RECONSTRUCTION")
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.orange)
-                    
-                    Text(
-                        "Timeline reconstructed from \(repository.userHandle)'s parsed repository data. Accuracy not guaranteed.",
-                        comment: "Disclaimer header on repository timeline view. Placeholder is the repository owner's handle."
-                    )
-                        .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
-                }
-                
-                Spacer()
-            }
-            
-            // Statistics row
-            HStack(spacing: 16) {
-                StatisticBadge(label: "Posts", value: repository.postCount.formatted(.number))
-                StatisticBadge(label: "Success Rate", value: repository.successRate)
-                StatisticBadge(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
-                Spacer()
-            }
-        }
-        .padding()
-    }
-}
-
 private struct TimelineDateHeader: View {
     let date: Date
     
@@ -420,7 +393,7 @@ private struct TimelineDateHeader: View {
             Text(date, format: Date.FormatStyle(date: .complete, time: .omitted))
                 .appFont(AppTextRole.subheadline)
                 .fontWeight(.semibold)
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
             Spacer()
         }
         .padding(.horizontal)
@@ -444,24 +417,24 @@ private struct TimelinePostRow: View {
                         
                         Text(post.createdAt, format: Date.FormatStyle(date: .omitted, time: .shortened))
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Spacer()
                     
                     if !post.parseSuccessful {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                             .appFont(AppTextRole.caption)
                     }
                     
-                    ConfidenceBadge(confidence: post.parseConfidence)
+                    RepositoryConfidenceBadge(confidence: post.parseConfidence)
                 }
                 
                 // Post content (using safe display text)
                 Text(post.displayText)
                     .appFont(AppTextRole.body)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .lineLimit(6)
                 
@@ -474,7 +447,7 @@ private struct TimelinePostRow: View {
                             Image(systemName: "arrowshape.turn.up.left")
                         }
                             .appFont(AppTextRole.caption2)
-                            .foregroundColor(Color.accentColor)
+                            .foregroundStyle(Color.accentColor)
                     }
                     
                     if post.quotedRecordKey != nil {
@@ -484,7 +457,7 @@ private struct TimelinePostRow: View {
                             Image(systemName: "quote.bubble")
                         }
                             .appFont(AppTextRole.caption2)
-                            .foregroundColor(.green)
+                            .foregroundStyle(.green)
                     }
                     
                     if post.mediaAttachmentCount > 0 {
@@ -494,7 +467,7 @@ private struct TimelinePostRow: View {
                             Image(systemName: "photo")
                         }
                             .appFont(AppTextRole.caption2)
-                            .foregroundColor(.purple)
+                            .foregroundStyle(.purple)
                     }
                     
                     if post.hasExternalLinks {
@@ -504,7 +477,7 @@ private struct TimelinePostRow: View {
                             Image(systemName: "link")
                         }
                             .appFont(AppTextRole.caption2)
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                     }
                     
                     Spacer()
@@ -523,54 +496,16 @@ private struct PostTypeIcon: View {
         Group {
             if post.replyToRecordKey != nil {
                 Image(systemName: "arrowshape.turn.up.left.fill")
-                    .foregroundColor(Color.accentColor)
+                    .foregroundStyle(Color.accentColor)
             } else if post.quotedRecordKey != nil {
                 Image(systemName: "quote.bubble.fill")
-                    .foregroundColor(.green)
+                    .foregroundStyle(.green)
             } else {
                 Image(systemName: "text.bubble.fill")
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
             }
         }
         .appFont(AppTextRole.caption)
-    }
-}
-
-private struct ConfidenceBadge: View {
-    let confidence: Double
-
-    private var tone: CatbirdBadgeTone {
-        if confidence >= 0.9 {
-            return .success
-        } else if confidence >= 0.7 {
-            return .warning
-        } else {
-            return .danger
-        }
-    }
-
-    var body: some View {
-        CatbirdBadge(Text(confidence, format: .percent.precision(.fractionLength(0))), tone: tone)
-    }
-}
-
-private struct StatisticBadge: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .center, spacing: 2) {
-            Text(verbatim: value)
-                .appFont(AppTextRole.caption)
-                .fontWeight(.semibold)
-            Text(label)
-                .appFont(AppTextRole.caption2)
-                .foregroundColor(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -580,9 +515,20 @@ private struct PostDetailView: View {
     let post: ParsedPost
     let repository: RepositoryRecord
     @Environment(\.dismiss) private var dismiss
+
+    private var rawDataExtraSections: [RepositoryRawDataSection] {
+        var sections: [RepositoryRawDataSection] = []
+        if !post.facets.isEmpty && post.facets != "[]" {
+            sections.append(RepositoryRawDataSection(title: "Facets (Rich Text)", content: post.facets))
+        }
+        if !post.embeds.isEmpty && post.embeds != "[]" {
+            sections.append(RepositoryRawDataSection(title: "Embeds", content: post.embeds))
+        }
+        return sections
+    }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Post header
@@ -599,7 +545,7 @@ private struct PostDetailView: View {
                         
                         Text(post.ageDescription)
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Divider()
@@ -656,7 +602,7 @@ private struct PostDetailView: View {
                     }
                 }
             }
-            .modifier(PostRawDataSheet(post: post))
+            .modifier(RepositoryRawDataSheet(rawCBORData: post.rawCBORData, extraSections: rawDataExtraSections))
         }
     }
 }
@@ -669,55 +615,35 @@ private struct MetadataGrid: View {
             GridItem(.flexible()),
             GridItem(.flexible())
         ], spacing: 12) {
-            MetadataItem(label: "Record Key", value: post.recordKey)
-            MetadataItem(label: "Post Type", value: post.postType)
-            MetadataItem(label: "Confidence", value: post.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
-            MetadataItem(label: "Media Count", value: post.mediaAttachmentCount.formatted(.number))
-            MetadataItem(
+            RepositoryMetadataItem(label: "Record Key", value: post.recordKey)
+            RepositoryMetadataItem(label: "Post Type", value: post.postType)
+            RepositoryMetadataItem(label: "Confidence", value: post.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
+            RepositoryMetadataItem(label: "Media Count", value: post.mediaAttachmentCount.formatted(.number))
+            RepositoryMetadataItem(
                 label: "Has Links",
                 value: post.hasExternalLinks
                     ? String(localized: "Yes", comment: "Affirmative boolean value in metadata grid.")
                     : String(localized: "No", comment: "Negative boolean value in metadata grid.")
             )
-            MetadataItem(
+            RepositoryMetadataItem(
                 label: "Has Mentions",
                 value: post.hasMentions
                     ? String(localized: "Yes", comment: "Affirmative boolean value in metadata grid.")
                     : String(localized: "No", comment: "Negative boolean value in metadata grid.")
             )
-            MetadataItem(
+            RepositoryMetadataItem(
                 label: "Has Hashtags",
                 value: post.hasHashtags
                     ? String(localized: "Yes", comment: "Affirmative boolean value in metadata grid.")
                     : String(localized: "No", comment: "Negative boolean value in metadata grid.")
             )
-            MetadataItem(
+            RepositoryMetadataItem(
                 label: "Parse Status",
                 value: post.parseSuccessful
                     ? String(localized: "Success", comment: "Record parse status when parsing succeeded.")
                     : String(localized: "Failed", comment: "Record parse status when parsing failed.")
             )
         }
-    }
-}
-
-private struct MetadataItem: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            Text(verbatim: value)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
     }
 }
 
@@ -732,7 +658,7 @@ private struct TechnicalDetailsView: View {
                 Spacer()
                 Text(verbatim: post.recordCID)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             
@@ -743,7 +669,7 @@ private struct TechnicalDetailsView: View {
                     Spacer()
                     Text(verbatim: replyKey)
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -755,7 +681,7 @@ private struct TechnicalDetailsView: View {
                     Spacer()
                     Text(verbatim: quoteKey)
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -765,85 +691,6 @@ private struct TechnicalDetailsView: View {
         .clipShape(Radius.sm.shape)
     }
 }
-
-#if DEBUG
-private struct RawDataView: View {
-    let post: ParsedPost
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Warning
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                        
-                        Text("Raw CBOR data for debugging purposes only")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                    .background(Color.orange.opacity(0.1))
-                    .clipShape(Radius.sm.shape)
-                    
-                    // Raw data
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CBOR Data (\(post.rawCBORData.count) bytes)", comment: "Section header showing raw CBOR payload size in bytes.")
-                            .appFont(AppTextRole.headline)
-                        
-                        Text(verbatim: post.rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
-                            .font(.system(.caption, design: .monospaced))
-                            .padding()
-                            .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                            .clipShape(Radius.sm.shape)
-                    }
-                    
-                    // JSON representations
-                    if !post.facets.isEmpty && post.facets != "[]" {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Facets (Rich Text)")
-                                .appFont(AppTextRole.headline)
-                            
-                            Text(verbatim: post.facets)
-                                .font(.system(.caption, design: .monospaced))
-                                .padding()
-                                .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                                .clipShape(Radius.sm.shape)
-                        }
-                    }
-                    
-                    if !post.embeds.isEmpty && post.embeds != "[]" {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Embeds")
-                                .appFont(AppTextRole.headline)
-                            
-                            Text(verbatim: post.embeds)
-                                .font(.system(.caption, design: .monospaced))
-                                .padding()
-                                .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                                .clipShape(Radius.sm.shape)
-                        }
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Raw Data")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-#endif
 
 // MARK: - Supporting Types
 
@@ -913,33 +760,4 @@ enum PostTypeFilter: String, CaseIterable {
     
     return RepositoryTimelineView(repository: sampleRepository)
         .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
-
-// MARK: - Debug Raw Data
-
-/// Adds the "Raw Data" toolbar button and its sheet in debug builds only.
-/// Release builds get the content unchanged.
-private struct PostRawDataSheet: ViewModifier {
-    let post: ParsedPost
-    #if DEBUG
-    @State private var showingRawData = false
-    #endif
-
-    func body(content: Content) -> some View {
-        #if DEBUG
-        content
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Raw Data") {
-                        showingRawData = true
-                    }
-                }
-            }
-            .sheet(isPresented: $showingRawData) {
-                RawDataView(post: post)
-            }
-        #else
-        content
-        #endif
-    }
 }

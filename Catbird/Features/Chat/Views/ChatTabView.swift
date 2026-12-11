@@ -1391,8 +1391,10 @@ private struct ConditionalSwipeActions: ViewModifier {
 #endif
 
 #if os(iOS)
+#if DEBUG
 #Preview("ChatTabView") {
   ChatTabView()
     .previewWithAuthenticatedState()
 }
+#endif
 #endif
