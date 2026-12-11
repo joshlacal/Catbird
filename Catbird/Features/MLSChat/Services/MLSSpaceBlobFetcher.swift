@@ -47,6 +47,10 @@ actor MLSSpaceBlobFetcher {
   static let maxCredentialResponseBytes = 256 * 1024
   static let credentialExpirySafetyMargin: TimeInterval = 30
   static let defaultCredentialLifetime: TimeInterval = 240
+  /// Maximum age (`38s`, strictly `< 40s`) for a single-use pre-warmed `relaySpaceRead`
+  /// service-auth token, matching `PetrelPlatformTransport` and keeping `>20s` clock-skew
+  /// margin inside the standard `60s` PDS `exp`.
+  static let maxPrewarmedReadAuthAge: TimeInterval = 38
   static let relaySpaceCredentialNSID = "blue.catbird.chat.relaySpaceCredential"
   static let relaySpaceReadNSID = "blue.catbird.chat.relaySpaceRead"
   static let spaceGetBlobNSID = "com.atproto.space.getBlob"
@@ -58,19 +62,29 @@ actor MLSSpaceBlobFetcher {
     maximumDecodedBytes: maxBlobResponseBytes
   )
 
-  private struct CredentialCacheKey: Hashable {
+  private struct CredentialCacheKey: Hashable, Sendable {
     let accountDID: String
     let spaceURI: String
     let homeDsEndpoint: String
   }
 
-  private struct CachedSpaceCredential {
+  private struct CachedSpaceCredential: Sendable {
     let jwt: String
     let popKey: P256.Signing.PrivateKey
     let expiresAt: Date
   }
 
-  private struct RelaySpaceCredentialRequest: Encodable {
+  private struct ReadAuthSlotKey: Hashable, Sendable {
+    let accountDID: String
+    let bareServiceDID: String
+  }
+
+  private struct PrewarmedReadServiceAuth: Sendable {
+    let token: String
+    let mintedAt: Date
+  }
+
+  private struct RelaySpaceCredentialRequest: Encodable, Sendable {
     let actorDeviceId: String
     let authorityDid: String
     let space: String
@@ -78,12 +92,12 @@ actor MLSSpaceBlobFetcher {
     let cnfKey: String
   }
 
-  private struct RelaySpaceCredentialResponse: Decodable {
+  private struct RelaySpaceCredentialResponse: Decodable, Sendable {
     let credential: String
     let expiresAt: String?
   }
 
-  private struct RelaySpaceReadRequest: Encodable {
+  private struct RelaySpaceReadRequest: Encodable, Sendable {
     let actorDeviceId: String
     let targetDid: String
     let nsid: String
@@ -98,6 +112,10 @@ actor MLSSpaceBlobFetcher {
   private let nowProvider: @Sendable () -> Date
   private let allowInsecureEndpointForTesting: Bool
   private var credentialCache: [CredentialCacheKey: CachedSpaceCredential] = [:]
+  private var inFlightCredentials: [CredentialCacheKey: Task<CachedSpaceCredential, Error>] = [:]
+  private var prewarmedReadServiceAuth: [ReadAuthSlotKey: PrewarmedReadServiceAuth] = [:]
+  private var inFlightReadAuthWarms: [ReadAuthSlotKey: Task<Void, Never>] = [:]
+  private var cacheGeneration: UInt64 = 0
 
   init(
     nowProvider: @escaping @Sendable () -> Date = { Date() },
@@ -107,9 +125,101 @@ actor MLSSpaceBlobFetcher {
     self.allowInsecureEndpointForTesting = allowInsecureEndpointForTesting
   }
 
-  /// Drops all cached Space credentials (e.g. on account switch or sign-out).
+  /// Drops all cached Space credentials and pre-warmed single-use read auth tokens,
+  /// cancels in-flight exchanges, and advances the generation fence (e.g. on account switch or sign-out).
   func invalidateAllCredentials() {
+    cacheGeneration &+= 1
     credentialCache.removeAll()
+    prewarmedReadServiceAuth.removeAll()
+
+    let credentialTasks = Array(inFlightCredentials.values)
+    inFlightCredentials.removeAll()
+    for task in credentialTasks {
+      task.cancel()
+    }
+
+    let warmTasks = Array(inFlightReadAuthWarms.values)
+    inFlightReadAuthWarms.removeAll()
+    for task in warmTasks {
+      task.cancel()
+    }
+  }
+
+  /// Pre-warms a single-use `relaySpaceRead` service-auth token for conversation entry
+  /// using a live `ATProtoClient`.
+  func warmReadServiceAuth(
+    using client: ATProtoClient,
+    authorizedAccountDID: String,
+    environment: MLSEnvironment
+  ) async {
+    let transport = Self.makeLiveTransport(client: client, accountDID: authorizedAccountDID)
+    await warmReadServiceAuth(
+      accountDID: authorizedAccountDID,
+      environment: environment,
+      transport: transport
+    )
+  }
+
+  /// Pre-warms a single-use `relaySpaceRead` service-auth token using an injectable transport.
+  /// Coalesces concurrent warm calls for the same `(accountDID, bareServiceDID)` and
+  /// respects `invalidateAllCredentials()` generation fencing.
+  func warmReadServiceAuth(
+    accountDID: String? = nil,
+    environment: MLSEnvironment,
+    transport: MLSSpaceBlobRelayTransport
+  ) async {
+    let resolvedAccountDID: String
+    if let accountDID, !accountDID.isEmpty {
+      resolvedAccountDID = accountDID.lowercased()
+    } else if let fetched = try? await transport.getAccountDID(), !fetched.isEmpty {
+      resolvedAccountDID = fetched.lowercased()
+    } else {
+      return
+    }
+
+    let slotKey = ReadAuthSlotKey(
+      accountDID: resolvedAccountDID,
+      bareServiceDID: environment.bareServiceDID
+    )
+    if hasFreshPrewarmedReadServiceAuth(for: slotKey) {
+      return
+    }
+
+    let warmTask: Task<Void, Never>
+    if let existing = inFlightReadAuthWarms[slotKey] {
+      warmTask = existing
+    } else {
+      let capturedGeneration = cacheGeneration
+      let mintStartedAt = nowProvider()
+      let nowProvider = self.nowProvider
+      let bareServiceDID = environment.bareServiceDID
+      let task = Task<Void, Never> {
+        guard !Task.isCancelled else {
+          self.clearInFlightReadAuthWarmIfCurrent(slotKey: slotKey, generation: capturedGeneration)
+          return
+        }
+        do {
+          let token = try await transport.mintServiceAuth(bareServiceDID, Self.relaySpaceReadNSID)
+          guard !Task.isCancelled else {
+            self.clearInFlightReadAuthWarmIfCurrent(slotKey: slotKey, generation: capturedGeneration)
+            return
+          }
+          self.completeReadAuthWarm(
+            slotKey: slotKey,
+            generation: capturedGeneration,
+            token: token,
+            mintedAt: mintStartedAt,
+            completedAt: nowProvider()
+          )
+        } catch {
+          self.clearInFlightReadAuthWarmIfCurrent(slotKey: slotKey, generation: capturedGeneration)
+        }
+      }
+      inFlightReadAuthWarms[slotKey] = task
+      warmTask = task
+    }
+
+    await warmTask.value
   }
 
   /// Fetches an encrypted Space blob using a live `ATProtoClient`.
@@ -162,47 +272,56 @@ actor MLSSpaceBlobFetcher {
     try validateRelayEndpoint(endpointURL)
 
     let accountDID = try await transport.getAccountDID()
+    let normalizedAccountDID = accountDID.lowercased()
     let spaceURI = parsed.space.uriString()
     let cacheKey = CredentialCacheKey(
-      accountDID: accountDID.lowercased(),
+      accountDID: normalizedAccountDID,
       spaceURI: spaceURI,
       homeDsEndpoint: endpointURL.absoluteString
     )
+    let readAuthKey = ReadAuthSlotKey(
+      accountDID: normalizedAccountDID,
+      bareServiceDID: environment.bareServiceDID
+    )
 
-    var (credential, wasCached) = try await acquireSpaceCredential(
+    let (initialCredential, wasCached, initialReadServiceAuth) = try await acquireSpaceCredentialAndReadAuth(
       cacheKey: cacheKey,
+      readAuthKey: readAuthKey,
       space: parsed.space,
       actorDeviceId: trimmedDeviceId,
       environment: environment,
-      transport: transport,
-      forceRefresh: false
+      transport: transport
     )
+    var credential = initialCredential
+    var readServiceAuth = initialReadServiceAuth
 
     var response = try await executeRelayBlobRead(
       parsed: parsed,
       actorDeviceId: trimmedDeviceId,
       environment: environment,
       credential: credential,
+      serviceAuth: readServiceAuth,
       transport: transport
     )
 
     // If a cached Space credential was rejected with 401 (expired or rotated), refresh once.
     if response.statusCode == 401 && wasCached {
       logger.info("Cached Space credential rejected with 401 for \(spaceURI, privacy: .private); refreshing once")
-      credentialCache.removeValue(forKey: cacheKey)
-      (credential, wasCached) = try await acquireSpaceCredential(
+      (credential, readServiceAuth) = try await refreshSpaceCredentialAndReadAuth(
         cacheKey: cacheKey,
+        readAuthKey: readAuthKey,
+        rejectedJWT: credential.jwt,
         space: parsed.space,
         actorDeviceId: trimmedDeviceId,
         environment: environment,
-        transport: transport,
-        forceRefresh: true
+        transport: transport
       )
       response = try await executeRelayBlobRead(
         parsed: parsed,
         actorDeviceId: trimmedDeviceId,
         environment: environment,
         credential: credential,
+        serviceAuth: readServiceAuth,
         transport: transport
       )
     }
@@ -222,33 +341,188 @@ actor MLSSpaceBlobFetcher {
     return (response.statusCode, response.data)
   }
 
-  // MARK: - Credential Exchange
+  // MARK: - Credential Exchange & Single-Use Read Auth
 
-  private func acquireSpaceCredential(
+  private func validCachedCredential(for cacheKey: CredentialCacheKey) -> CachedSpaceCredential? {
+    let now = nowProvider()
+    guard let cached = credentialCache[cacheKey],
+          cached.expiresAt.timeIntervalSince(now) > Self.credentialExpirySafetyMargin
+    else {
+      return nil
+    }
+    return cached
+  }
+
+  private func acquireSpaceCredentialAndReadAuth(
+    cacheKey: CredentialCacheKey,
+    readAuthKey: ReadAuthSlotKey,
+    space: SpaceRef,
+    actorDeviceId: String,
+    environment: MLSEnvironment,
+    transport: MLSSpaceBlobRelayTransport
+  ) async throws -> (credential: CachedSpaceCredential, wasCached: Bool, readServiceAuth: String) {
+    if let cached = validCachedCredential(for: cacheKey) {
+      let readAuth = try await acquireReadServiceAuth(
+        for: readAuthKey,
+        environment: environment,
+        transport: transport
+      )
+      return (cached, true, readAuth)
+    }
+
+    let sharedTask = startOrJoinCredentialExchange(
+      cacheKey: cacheKey,
+      space: space,
+      actorDeviceId: actorDeviceId,
+      environment: environment,
+      transport: transport
+    )
+    if let prewarmedReadAuth = popPrewarmedReadServiceAuth(for: readAuthKey) {
+      let fresh = try await Self.awaitSharedTask(sharedTask)
+      return (fresh, false, prewarmedReadAuth)
+    }
+
+    // Overlap the caller's single-use relaySpaceRead token mint with the cold credential exchange.
+    async let credentialTask = Self.awaitSharedTask(sharedTask)
+    async let readAuthTask = transport.mintServiceAuth(
+      environment.bareServiceDID,
+      Self.relaySpaceReadNSID
+    )
+    let fresh = try await credentialTask
+    let readAuth = try await readAuthTask
+    return (fresh, false, readAuth)
+  }
+
+  private func refreshSpaceCredentialAndReadAuth(
+    cacheKey: CredentialCacheKey,
+    readAuthKey: ReadAuthSlotKey,
+    rejectedJWT: String,
+    space: SpaceRef,
+    actorDeviceId: String,
+    environment: MLSEnvironment,
+    transport: MLSSpaceBlobRelayTransport
+  ) async throws -> (credential: CachedSpaceCredential, readServiceAuth: String) {
+    // If another caller already refreshed this Space credential, reuse it without a network call.
+    if let cached = validCachedCredential(for: cacheKey), cached.jwt != rejectedJWT {
+      let readAuth = try await acquireReadServiceAuth(
+        for: readAuthKey,
+        environment: environment,
+        transport: transport
+      )
+      return (cached, readAuth)
+    }
+
+    // Only evict if the cache still holds the rejected JWT.
+    if credentialCache[cacheKey]?.jwt == rejectedJWT {
+      credentialCache.removeValue(forKey: cacheKey)
+    }
+
+    let sharedTask = startOrJoinCredentialExchange(
+      cacheKey: cacheKey,
+      space: space,
+      actorDeviceId: actorDeviceId,
+      environment: environment,
+      transport: transport
+    )
+    if let prewarmedReadAuth = popPrewarmedReadServiceAuth(for: readAuthKey) {
+      let fresh = try await Self.awaitSharedTask(sharedTask)
+      return (fresh, prewarmedReadAuth)
+    }
+
+    async let credentialTask = Self.awaitSharedTask(sharedTask)
+    async let readAuthTask = transport.mintServiceAuth(
+      environment.bareServiceDID,
+      Self.relaySpaceReadNSID
+    )
+    let fresh = try await credentialTask
+    let readAuth = try await readAuthTask
+    return (fresh, readAuth)
+  }
+
+  private func startOrJoinCredentialExchange(
     cacheKey: CredentialCacheKey,
     space: SpaceRef,
     actorDeviceId: String,
     environment: MLSEnvironment,
-    transport: MLSSpaceBlobRelayTransport,
-    forceRefresh: Bool
-  ) async throws -> (CachedSpaceCredential, Bool) {
-    let now = nowProvider()
-    if !forceRefresh,
-       let cached = credentialCache[cacheKey],
-       cached.expiresAt.timeIntervalSince(now) > Self.credentialExpirySafetyMargin
-    {
-      return (cached, true)
+    transport: MLSSpaceBlobRelayTransport
+  ) -> Task<CachedSpaceCredential, Error> {
+    if let existing = inFlightCredentials[cacheKey] {
+      return existing
     }
 
-    let delegationToken = try await transport.getDelegationToken(space)
-    let popKey = P256.Signing.PrivateKey()
-    let cnfKey = P256DIDKey(publicKey: popKey.publicKey).value
-    let serviceAuth = try await transport.mintServiceAuth(
+    let capturedGeneration = cacheGeneration
+    let nowProvider = self.nowProvider
+    let logger = self.logger
+    let task = Task<CachedSpaceCredential, Error> {
+      do {
+        let fresh = try await Self.performCredentialExchange(
+          space: space,
+          actorDeviceId: actorDeviceId,
+          environment: environment,
+          transport: transport,
+          nowProvider: nowProvider,
+          logger: logger
+        )
+        self.completeCredentialExchange(
+          cacheKey: cacheKey,
+          generation: capturedGeneration,
+          credential: fresh
+        )
+        try Task.checkCancellation()
+        return fresh
+      } catch {
+        self.clearInFlightCredentialIfCurrent(
+          cacheKey: cacheKey,
+          generation: capturedGeneration
+        )
+        throw error
+      }
+    }
+    inFlightCredentials[cacheKey] = task
+    return task
+  }
+
+  private func completeCredentialExchange(
+    cacheKey: CredentialCacheKey,
+    generation: UInt64,
+    credential: CachedSpaceCredential
+  ) {
+    guard cacheGeneration == generation else { return }
+    credentialCache[cacheKey] = credential
+    inFlightCredentials.removeValue(forKey: cacheKey)
+  }
+
+  private func clearInFlightCredentialIfCurrent(
+    cacheKey: CredentialCacheKey,
+    generation: UInt64
+  ) {
+    guard cacheGeneration == generation else { return }
+    inFlightCredentials.removeValue(forKey: cacheKey)
+  }
+
+  private static func performCredentialExchange(
+    space: SpaceRef,
+    actorDeviceId: String,
+    environment: MLSEnvironment,
+    transport: MLSSpaceBlobRelayTransport,
+    nowProvider: @Sendable () -> Date,
+    logger: Logger
+  ) async throws -> CachedSpaceCredential {
+    let now = nowProvider()
+
+    // Launch independent PDS calls concurrently while generating the ephemeral PoP keypair.
+    async let delegationTokenTask = transport.getDelegationToken(space)
+    async let serviceAuthTask = transport.mintServiceAuth(
       environment.bareServiceDID,
       Self.relaySpaceCredentialNSID
     )
 
-    let requestURL = try makeEndpointURL(
+    let popKey = P256.Signing.PrivateKey()
+    let cnfKey = P256DIDKey(publicKey: popKey.publicKey).value
+
+    let (delegationToken, serviceAuth) = try await (delegationTokenTask, serviceAuthTask)
+
+    let requestURL = try Self.makeEndpointURL(
       base: environment.endpointURL,
       path: "/xrpc/\(Self.relaySpaceCredentialNSID)"
     )
@@ -283,13 +557,96 @@ actor MLSSpaceBlobFetcher {
       jwt: decoded.credential,
       fallbackNow: now
     )
-    let fresh = CachedSpaceCredential(
+    return CachedSpaceCredential(
       jwt: decoded.credential,
       popKey: popKey,
       expiresAt: expiresAt
     )
-    credentialCache[cacheKey] = fresh
-    return (fresh, false)
+  }
+
+  /// Atomically removes and validates the single pre-warmed `relaySpaceRead` service-auth
+  /// token for `slotKey` so a `jti` can never be returned twice (`ENFORCE_JTI=true`).
+  private func popPrewarmedReadServiceAuth(for slotKey: ReadAuthSlotKey) -> String? {
+    guard let slot = prewarmedReadServiceAuth.removeValue(forKey: slotKey) else {
+      return nil
+    }
+    let age = nowProvider().timeIntervalSince(slot.mintedAt)
+    guard !slot.token.isEmpty, age >= 0, age < Self.maxPrewarmedReadAuthAge else {
+      return nil
+    }
+    return slot.token
+  }
+
+  private func hasFreshPrewarmedReadServiceAuth(for slotKey: ReadAuthSlotKey) -> Bool {
+    guard let slot = prewarmedReadServiceAuth[slotKey] else { return false }
+    let age = nowProvider().timeIntervalSince(slot.mintedAt)
+    if !slot.token.isEmpty, age >= 0, age < Self.maxPrewarmedReadAuthAge {
+      return true
+    }
+    prewarmedReadServiceAuth.removeValue(forKey: slotKey)
+    return false
+  }
+
+  private func acquireReadServiceAuth(
+    for slotKey: ReadAuthSlotKey,
+    environment: MLSEnvironment,
+    transport: MLSSpaceBlobRelayTransport
+  ) async throws -> String {
+    if let prewarmed = popPrewarmedReadServiceAuth(for: slotKey) {
+      return prewarmed
+    }
+    return try await transport.mintServiceAuth(
+      environment.bareServiceDID,
+      Self.relaySpaceReadNSID
+    )
+  }
+
+  private func completeReadAuthWarm(
+    slotKey: ReadAuthSlotKey,
+    generation: UInt64,
+    token: String,
+    mintedAt: Date,
+    completedAt: Date
+  ) {
+    guard cacheGeneration == generation else { return }
+    inFlightReadAuthWarms.removeValue(forKey: slotKey)
+    let age = completedAt.timeIntervalSince(mintedAt)
+    guard !token.isEmpty, age >= 0, age < Self.maxPrewarmedReadAuthAge else { return }
+    if prewarmedReadServiceAuth[slotKey] == nil {
+      prewarmedReadServiceAuth[slotKey] = PrewarmedReadServiceAuth(
+        token: token,
+        mintedAt: mintedAt
+      )
+    }
+  }
+
+  private func clearInFlightReadAuthWarmIfCurrent(
+    slotKey: ReadAuthSlotKey,
+    generation: UInt64
+  ) {
+    guard cacheGeneration == generation else { return }
+    inFlightReadAuthWarms.removeValue(forKey: slotKey)
+  }
+
+  /// Awaits a shared unstructured `Task` while allowing each caller to observe its own
+  /// cancellation promptly without cancelling the shared task for sibling callers.
+  private static func awaitSharedTask<Value: Sendable>(
+    _ sharedTask: Task<Value, Error>
+  ) async throws -> Value {
+    try Task.checkCancellation()
+    let waiter = SharedTaskWaiterState<Value>()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let observer = Task<Void, Never> {
+          let result = await sharedTask.result
+          waiter.resolve(with: result)
+        }
+        waiter.install(continuation)
+        _ = observer
+      }
+    } onCancel: {
+      waiter.resolve(with: .failure(CancellationError()))
+    }
   }
 
   // MARK: - Relayed Blob Read
@@ -299,6 +656,7 @@ actor MLSSpaceBlobFetcher {
     actorDeviceId: String,
     environment: MLSEnvironment,
     credential: CachedSpaceCredential,
+    serviceAuth: String,
     transport: MLSSpaceBlobRelayTransport
   ) async throws -> MLSSpaceBlobRelayTransport.HTTPResponse {
     let audience = parsed.repo.description
@@ -313,11 +671,7 @@ actor MLSSpaceBlobFetcher {
       space: parsed.space.uriString()
     )
 
-    let serviceAuth = try await transport.mintServiceAuth(
-      environment.bareServiceDID,
-      Self.relaySpaceReadNSID
-    )
-    let requestURL = try makeEndpointURL(
+    let requestURL = try Self.makeEndpointURL(
       base: environment.endpointURL,
       path: "/xrpc/\(Self.relaySpaceReadNSID)"
     )
@@ -450,7 +804,7 @@ actor MLSSpaceBlobFetcher {
     }
   }
 
-  private func makeEndpointURL(base: URL, path: String) throws -> URL {
+  private static func makeEndpointURL(base: URL, path: String) throws -> URL {
     var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
     components?.path = path
     components?.query = nil
@@ -520,6 +874,42 @@ actor MLSSpaceBlobFetcher {
     maxBytes: Int
   ) async throws -> MLSSpaceBlobRelayTransport.HTTPResponse {
     try await BoundedRelayHTTPClient.shared.perform(request, maxBytes: maxBytes)
+  }
+}
+
+/// Thread-safe one-shot bridge allowing an individual caller to cancel its wait on a shared
+/// unstructured `Task` without cancelling the shared task for sibling callers.
+private final class SharedTaskWaiterState<Value: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Value, Error>?
+  private var pendingResult: Result<Value, Error>?
+  private var finished = false
+
+  func install(_ continuation: CheckedContinuation<Value, Error>) {
+    let immediate: Result<Value, Error>? = lock.withLock {
+      if finished {
+        return pendingResult
+      }
+      self.continuation = continuation
+      return nil
+    }
+    if let immediate {
+      continuation.resume(with: immediate)
+    }
+  }
+
+  func resolve(with result: Result<Value, Error>) {
+    let cont: CheckedContinuation<Value, Error>? = lock.withLock {
+      guard !finished else { return nil }
+      finished = true
+      let current = self.continuation
+      self.continuation = nil
+      if current == nil {
+        self.pendingResult = result
+      }
+      return current
+    }
+    cont?.resume(with: result)
   }
 }
 
