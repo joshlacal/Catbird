@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import AuthenticationServices
 import SwiftUI
 
 /// Recovery copy for thread and interaction-list load failures. Raw error
@@ -38,9 +39,26 @@ enum LoadFailureCopy {
 
 /// Full-screen state shown when the first page of a list fails to load.
 struct ListLoadFailureView: View {
+  @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @State private var isSigningIn = false
+
   let title: LocalizedStringKey
   let error: Error
+  let signInAction: (() -> Void)?
   let onRetry: () -> Void
+
+  init(
+    title: LocalizedStringKey,
+    error: Error,
+    signInAction: (() -> Void)? = nil,
+    onRetry: @escaping () -> Void
+  ) {
+    self.title = title
+    self.error = error
+    self.signInAction = signInAction
+    self.onRetry = onRetry
+  }
 
   var body: some View {
     ContentUnavailableView {
@@ -48,8 +66,61 @@ struct ListLoadFailureView: View {
     } description: {
       Text(LoadFailureCopy.suggestion(for: error))
     } actions: {
-      Button("Try Again", action: onRetry)
-        .buttonStyle(.catbird(.primary))
+      if showsSignInAction {
+        VStack(spacing: Space.sm) {
+          Button(String(localized: "Sign In Again", comment: "Primary button to re-authenticate when a session has expired.")) {
+            performSignIn()
+          }
+          .disabled(isSigningIn)
+          .buttonStyle(.catbird(.primary, isLoading: isSigningIn))
+
+          Button(String(localized: "Try Again", comment: "Secondary retry button shown alongside Sign In Again."), action: onRetry)
+            .disabled(isSigningIn)
+            .buttonStyle(.catbird(.tonal))
+        }
+      } else {
+        Button("Try Again", action: onRetry)
+          .buttonStyle(.catbird(.primary))
+      }
+    }
+  }
+
+  nonisolated static func showsSignInAction(
+    for error: Error,
+    hasSignInAction: Bool,
+    hasAppStateManager: Bool
+  ) -> Bool {
+    ErrorStateView.showsSignInAction(
+      for: error,
+      hasSignInAction: hasSignInAction,
+      hasAppStateManager: hasAppStateManager
+    )
+  }
+
+  private var showsSignInAction: Bool {
+    Self.showsSignInAction(
+      for: error,
+      hasSignInAction: signInAction != nil,
+      hasAppStateManager: appStateManager != nil
+    )
+  }
+
+  private func performSignIn() {
+    guard !isSigningIn else { return }
+    if let signInAction {
+      signInAction()
+      return
+    }
+    guard let manager = appStateManager else { return }
+    let session = webAuthenticationSession
+    isSigningIn = true
+    Task { @MainActor in
+      defer { self.isSigningIn = false }
+      await AccountReauthentication.signInActiveAccount(
+        appStateManager: manager,
+        webAuthenticationSession: session,
+        onSignedIn: self.onRetry
+      )
     }
   }
 }

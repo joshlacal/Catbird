@@ -28,6 +28,9 @@ enum UserFacingError {
     if let urlError = error as? URLError { return kind(ofURLErrorCode: urlError.code.rawValue) }
     let nsError = error as NSError
     if nsError.domain == NSURLErrorDomain { return kind(ofURLErrorCode: nsError.code) }
+    if let authError = error as? AuthenticationError, case .sessionExpired = authError {
+      return .signInRequired
+    }
     if let network = error as? Petrel.NetworkError {
       switch network {
       case .responseError(let statusCode), .serverError(let statusCode, _): return kind(ofHTTPStatus: statusCode)

@@ -47,6 +47,94 @@ enum AccountReauthentication {
   private static let logger = Logger(subsystem: "blue.catbird", category: "AccountReauthentication")
   nonisolated private static let timeout: Duration = .seconds(120)
 
+  /// Dispatches the outcome of a re-authentication attempt, invoking `onSignedIn` only on `.signedIn`
+  /// and returning the user-facing feedback for non-success outcomes.
+  @discardableResult
+  static func handleResult(
+    _ result: Result,
+    onSignedIn: (() -> Void)? = nil
+  ) -> Feedback {
+    if case .signedIn = result {
+      onSignedIn?()
+    }
+    return result.feedback
+  }
+
+  /// Applies user-facing feedback for a re-authentication result to the scene-root alert or active toast host.
+  static func applyFeedback(_ feedback: Feedback, appStateManager: AppStateManager) {
+    switch feedback {
+    case .alert(let title, let message):
+      // The callback may transition to another account, replacing its toast host.
+      appStateManager.authentication.pendingAuthAlert = AuthenticationManager.AuthAlert(
+        title: title, message: message
+      )
+    case .toast(let message):
+      if let toastManager = appStateManager.lifecycle.appState?.toastManager {
+        toastManager.show(
+          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+        )
+      } else {
+        appStateManager.authentication.pendingAuthAlert = AuthenticationManager.AuthAlert(
+          title: String(
+            localized: "Couldn’t Sign In",
+            comment: "Alert title when re-authentication fails without an active toast host."
+          ),
+          message: message
+        )
+      }
+    case .none:
+      break
+    }
+  }
+
+  /// Signs in again to the currently active account, surfaces any failure feedback,
+  /// and invokes `onSignedIn` when sign-in succeeds for that account.
+  @discardableResult
+  static func signInActiveAccount(
+    appStateManager: AppStateManager,
+    webAuthenticationSession: WebAuthenticationSession,
+    onSignedIn: (() -> Void)? = nil
+  ) async -> Result {
+    await signInActiveAccount(
+      userDID: appStateManager.lifecycle.userDID,
+      performSignIn: { did in
+        await signIn(
+          toAccount: did,
+          appStateManager: appStateManager,
+          webAuthenticationSession: webAuthenticationSession
+        )
+      },
+      applyFeedback: { feedback in
+        applyFeedback(feedback, appStateManager: appStateManager)
+      },
+      onSignedIn: onSignedIn
+    )
+  }
+
+  /// Runs re-authentication for the resolved active account DID, surfaces any feedback,
+  /// and invokes `onSignedIn` only when sign-in succeeds for that account.
+  @discardableResult
+  static func signInActiveAccount(
+    userDID: String?,
+    performSignIn: (String) async -> Result,
+    applyFeedback: (Feedback) -> Void,
+    onSignedIn: (() -> Void)? = nil
+  ) async -> Result {
+    guard let did = userDID, !did.isEmpty else {
+      let result: Result = .failed(
+        String(
+          localized: "Catbird couldn’t determine which account to sign in to. Open the account switcher and try again.",
+          comment: "Error shown when inline re-authentication starts without an active account DID."
+        )
+      )
+      applyFeedback(handleResult(result, onSignedIn: onSignedIn))
+      return result
+    }
+    let result = await performSignIn(did)
+    applyFeedback(handleResult(result, onSignedIn: onSignedIn))
+    return result
+  }
+
   /// Starts browser sign-in for `did`, prefilled with its saved handle.
   static func signIn(
     toAccount did: String,
@@ -203,19 +291,7 @@ struct AccountReauthenticationPromptModifier: ViewModifier {
       let result = await AccountReauthentication.signIn(
         toAccount: prompt.did, appStateManager: manager, webAuthenticationSession: session
       )
-      switch result.feedback {
-      case .alert(let title, let message):
-        // The callback may transition to another account, replacing its toast host.
-        manager.authentication.pendingAuthAlert = AuthenticationManager.AuthAlert(
-          title: title, message: message
-        )
-      case .toast(let message):
-        manager.lifecycle.appState?.toastManager.show(
-          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
-        )
-      case .none:
-        break
-      }
+      AccountReauthentication.applyFeedback(result.feedback, appStateManager: manager)
     }
   }
 }

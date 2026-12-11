@@ -1,16 +1,28 @@
+import AuthenticationServices
 import SwiftUI
 
 /// Standardized error state view for consistent error handling across the app.
 struct ErrorStateView: View {
   @Environment(\.catbirdTheme) private var theme
+  @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @State private var isSigningIn = false
+
   let error: Error
   let context: String
   let retryAction: (() -> Void)?
+  let signInAction: (() -> Void)?
 
-  init(error: Error, context: String = "", retryAction: (() -> Void)? = nil) {
+  init(
+    error: Error,
+    context: String = "",
+    retryAction: (() -> Void)? = nil,
+    signInAction: (() -> Void)? = nil
+  ) {
     self.error = error
     self.context = context
     self.retryAction = retryAction
+    self.signInAction = signInAction
   }
 
   var body: some View {
@@ -41,7 +53,23 @@ struct ErrorStateView: View {
           .padding(.horizontal, Space.lg)
       }
 
-      if let retryAction {
+      if showsSignInAction {
+        VStack(spacing: Space.sm) {
+          Button(String(localized: "Sign In Again", comment: "Primary button to re-authenticate when a session has expired.")) {
+            performSignIn()
+          }
+          .disabled(isSigningIn)
+          .buttonStyle(.catbird(.primary, size: .lg, isLoading: isSigningIn))
+
+          if let retryAction {
+            Button(String(localized: "Try Again", comment: "Secondary retry button shown alongside Sign In Again.")) {
+              retryAction()
+            }
+            .disabled(isSigningIn)
+            .buttonStyle(.catbird(.tonal, size: .lg))
+          }
+        }
+      } else if let retryAction {
         Button("Try Again") {
           retryAction()
         }
@@ -52,6 +80,44 @@ struct ErrorStateView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(theme.surface(.canvas))
     .accessibilityElement(children: .contain)
+  }
+
+  // MARK: - Sign-In Recovery
+
+  nonisolated static func showsSignInAction(
+    for error: Error,
+    hasSignInAction: Bool,
+    hasAppStateManager: Bool
+  ) -> Bool {
+    UserFacingError.kind(of: error) == .signInRequired
+      && (hasSignInAction || hasAppStateManager)
+  }
+
+  private var showsSignInAction: Bool {
+    Self.showsSignInAction(
+      for: error,
+      hasSignInAction: signInAction != nil,
+      hasAppStateManager: appStateManager != nil
+    )
+  }
+
+  private func performSignIn() {
+    guard !isSigningIn else { return }
+    if let signInAction {
+      signInAction()
+      return
+    }
+    guard let manager = appStateManager else { return }
+    let session = webAuthenticationSession
+    isSigningIn = true
+    Task { @MainActor in
+      defer { self.isSigningIn = false }
+      await AccountReauthentication.signInActiveAccount(
+        appStateManager: manager,
+        webAuthenticationSession: session,
+        onSignedIn: self.retryAction
+      )
+    }
   }
 
   // MARK: - Computed Properties
@@ -245,11 +311,15 @@ extension ErrorStateView {
   }
 
   /// Create an error view for authentication errors
-  static func authenticationError(retryAction: (() -> Void)? = nil) -> ErrorStateView {
+  static func authenticationError(
+    retryAction: (() -> Void)? = nil,
+    signInAction: (() -> Void)? = nil
+  ) -> ErrorStateView {
     ErrorStateView(
       error: AuthenticationError.sessionExpired,
       context: String(localized: "Your session has expired. Please log in again.", comment: "Authentication error context message."),
-      retryAction: retryAction
+      retryAction: retryAction,
+      signInAction: signInAction
     )
   }
 }
