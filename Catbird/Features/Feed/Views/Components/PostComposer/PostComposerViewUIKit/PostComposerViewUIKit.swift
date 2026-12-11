@@ -682,6 +682,7 @@ struct PostComposerViewUIKit: View {
         vm: vm,
         allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
         isAddToThreadDisabled: hasPendingMediaIntent,
+        isCompact: compactReply,
         languageValue: languageSummary(vm: vm),
         writingToolsEnabled: writingToolsEnabled(for: vm),
         onWritingTools: { mode in presentWritingTools(mode, vm: vm) },
@@ -1094,6 +1095,7 @@ private struct ComposerAccessoryBarLeaf: View {
   let vm: PostComposerViewModel
   let allowTenor: Bool
   let isAddToThreadDisabled: Bool
+  let isCompact: Bool
   let languageValue: String
   let writingToolsEnabled: Bool
   let onWritingTools: (ComposerWritingMode) -> Void
@@ -1139,6 +1141,7 @@ private struct ComposerAccessoryBarLeaf: View {
       showsThreadgate: true,
       isThreadMode: vm.isThreadMode,
       isReply: vm.isReply,
+      isCompact: isCompact,
       photosDisabledReason: vm.photosDisabledReason,
       videoDisabledReason: vm.incompatibleSingleMediaReason(
         for: String(localized: "video", comment: "Media noun used in disabled composer menu reason")
