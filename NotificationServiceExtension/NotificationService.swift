@@ -240,19 +240,23 @@ class NotificationService: UNNotificationServiceExtension {
     )
 
     Task {
+      let recipientAccountHash = ChatAvatarFiles.normalizedAccountHash(wake.recipientAccountHash)
       let cachedSenderName = await Self.cachedSenderName(for: preview, recipientAccountDID: wakeRecipient)
-      let senderAvatar = Self.savedSenderAvatar(for: preview, container: appGroupRoot)
+      let senderAvatar = Self.savedSenderAvatar(
+        for: preview, recipientAccountHash: recipientAccountHash, container: appGroupRoot
+      )
       if Self.presentsAsIncomingMessage(preview: preview, wake: wake, recipientAccountDID: wakeRecipient) {
-        let interaction = INInteraction(
+        let interaction = Self.incomingMessageInteraction(
           intent: Self.incomingMessageIntent(
             preview: preview,
             senderName: Self.senderName(preview: preview, cachedSenderName: cachedSenderName),
             senderAvatar: senderAvatar
           ),
-          response: nil
+          recipientAccountHash: recipientAccountHash
         )
-        interaction.direction = .incoming
-        try? await interaction.donate()
+        if interaction.groupIdentifier != nil {
+          try? await interaction.donate()
+        }
       }
       contentHandler(
         Self.buildCommunicationNotification(
@@ -337,15 +341,23 @@ class NotificationService: UNNotificationServiceExtension {
     }
     let appGroupRoot = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName)
+    let recipientAccountHash = Self.recipientAccountHash(
+      from: userInfo, resolvedRecipientDID: resolvedRecipientDID
+    )
     let intent = Self.incomingMessageIntent(
       senderID: Self.canonicalRootDID(senderDid),
       senderName: senderName,
       conversationID: convoId,
-      senderAvatar: appGroupRoot.flatMap { Self.savedAvatar(forDID: senderDid, container: $0) }
+      senderAvatar: appGroupRoot.flatMap {
+        Self.savedAvatar(forDID: senderDid, recipientAccountHash: recipientAccountHash, container: $0)
+      }
     )
-    let interaction = INInteraction(intent: intent, response: nil)
-    interaction.direction = .incoming
-    try? await interaction.donate()
+    let interaction = Self.incomingMessageInteraction(
+      intent: intent, recipientAccountHash: recipientAccountHash
+    )
+    if interaction.groupIdentifier != nil {
+      try? await interaction.donate()
+    }
     contentHandler((try? content.updating(from: intent)) ?? content)
   }
 
@@ -534,19 +546,69 @@ class NotificationService: UNNotificationServiceExtension {
     return Self.nonEmpty(profile.displayName) ?? Self.nonEmpty(profile.handle).map { "@\($0)" }
   }
 
-  /// The sender's picture as the app saved it earlier, if it did. A file read only: the
-  /// extension never fetches a picture when a message arrives.
-  static func savedSenderAvatar(for preview: NotificationPreview, container: URL) -> Data? {
-    guard !preview.fallbackGeneric else { return nil }
-    return savedAvatar(forDID: preview.senderDid, container: container)
+  /// Resolves the canonical recipient account hash from a resolved recipient DID or push payload.
+  /// Returns `nil` when the recipient account cannot be identified, so callers fail closed.
+  static func recipientAccountHash(
+    from userInfo: [AnyHashable: Any],
+    resolvedRecipientDID: String?
+  ) -> String? {
+    if let resolvedRecipientDID,
+       let hash = ChatAvatarFiles.accountDidHash(for: resolvedRecipientDID)
+    {
+      return hash
+    }
+    if let rawHash = userInfo["recipient_account"] as? String {
+      return ChatAvatarFiles.normalizedAccountHash(rawHash)
+    }
+    return nil
   }
 
-  /// The picture the app saved for `did`, if it did. A file read only.
-  static func savedAvatar(forDID did: String, container: URL) -> Data? {
+  /// The sender's picture as the app saved it earlier for the recipient account, if it did.
+  /// A file read only: the extension never fetches a picture when a message arrives, and fails
+  /// closed when the recipient account is unknown.
+  static func savedSenderAvatar(
+    for preview: NotificationPreview,
+    recipientAccountHash: String?,
+    container: URL
+  ) -> Data? {
+    guard !preview.fallbackGeneric else { return nil }
+    return savedAvatar(
+      forDID: preview.senderDid,
+      recipientAccountHash: recipientAccountHash,
+      container: container
+    )
+  }
+
+  /// The picture the app saved for `did` under `recipientAccountHash`, if it did. A file read
+  /// only; fails closed (`nil`) when `recipientAccountHash` is missing or invalid.
+  static func savedAvatar(
+    forDID did: String,
+    recipientAccountHash: String?,
+    container: URL
+  ) -> Data? {
+    guard let recipientAccountHash,
+          let normalizedHash = ChatAvatarFiles.normalizedAccountHash(recipientAccountHash)
+    else { return nil }
     let senderDID = canonicalRootDID(did)
-    guard !senderDID.isEmpty else { return nil }
-    let data = try? Data(contentsOf: ChatAvatarFiles.fileURL(forDID: senderDID, container: container))
+    guard !senderDID.isEmpty,
+          let fileURL = ChatAvatarFiles.fileURL(
+            forDID: senderDID, accountHash: normalizedHash, container: container
+          )
+    else { return nil }
+    let data = try? Data(contentsOf: fileURL)
     return data?.isEmpty == false ? data : nil
+  }
+
+  /// Builds an incoming `INInteraction` tagged with the recipient account's hash as
+  /// `groupIdentifier` so `AccountLocalDataPurger` can revoke it per account on sign-out.
+  static func incomingMessageInteraction(
+    intent: INSendMessageIntent,
+    recipientAccountHash: String?
+  ) -> INInteraction {
+    let interaction = INInteraction(intent: intent, response: nil)
+    interaction.direction = .incoming
+    interaction.groupIdentifier = recipientAccountHash.flatMap(ChatAvatarFiles.normalizedAccountHash)
+    return interaction
   }
 
   /// The title the gateway gives a Bluesky chat push when it could not name the sender

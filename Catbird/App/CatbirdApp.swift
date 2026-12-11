@@ -990,6 +990,8 @@ struct CatbirdApp: App {
     // Sweeps orphaned sensitive temporary voice recordings, chat exports, and legacy artifacts
     // left behind after a crash or previous build.
     SensitiveTempFileStore.purgeAllInBackground()
+    // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
+    ChatAvatarPrivacyMigration.runInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
