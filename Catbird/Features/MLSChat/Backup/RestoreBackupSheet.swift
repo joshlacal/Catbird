@@ -100,6 +100,103 @@ struct RestoreBackupSheet: View {
 
   // MARK: - Step 1: Choose Method
 
+  private var primaryMethod: BackupRecoveryMethodOrder.Method {
+    BackupRecoveryMethodOrder.restorePrimary(
+      accountHasPasskey: viewModel.hasPasskeyConfigured ? true : viewModel.serverHasPasskey,
+      accountHasRecoveryCode: viewModel.hasRecoveryCodeConfigured
+    )
+  }
+
+  /// Passkey restore. As the primary option it carries the recovery code as a quieter fallback.
+  private func passkeyOption(isPrimary: Bool) -> some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "faceid")
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+
+        Text("Unlock with Passkey")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(catbirdTheme.text(.primary))
+      }
+
+      Text("Fastest option if you saved a passkey on another device.")
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+
+      Button {
+        Task { @MainActor in
+          if let outcome = await viewModel.restoreWithPasskey(appState: appState) {
+            step = .restored(outcome)
+          }
+        }
+      } label: {
+        Label(String(localized: "Unlock with Passkey"), systemImage: "person.badge.key.fill")
+      }
+      .buttonStyle(
+        .catbird(
+          isPrimary ? .primary : .tonal,
+          size: .md,
+          fullWidth: true,
+          isLoading: viewModel.isWorking
+        )
+      )
+      .disabled(viewModel.isWorking)
+      .accessibilityIdentifier("labyrinth-restore-passkey-prf")
+
+      if isPrimary {
+        Button {
+          showRecoveryCodeEntry()
+        } label: {
+          Label(String(localized: "Use Recovery Code Instead"), systemImage: "keyboard")
+        }
+        .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
+        .disabled(viewModel.isWorking)
+        .accessibilityIdentifier("labyrinth-restore-use-recovery-code")
+      }
+    }
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private var recoveryCodeOption: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "key.fill")
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+
+        Text("Enter Recovery Code")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(catbirdTheme.text(.primary))
+      }
+
+      Text("Type or paste your 40-character recovery code.")
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+
+      Button {
+        showRecoveryCodeEntry()
+      } label: {
+        Label(String(localized: "Use Recovery Code"), systemImage: "keyboard")
+      }
+      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
+      .disabled(viewModel.isWorking)
+      .accessibilityIdentifier("labyrinth-restore-use-recovery-code")
+    }
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private func showRecoveryCodeEntry() {
+    viewModel.errorMessage = nil
+    step = .enterCode
+  }
+
   private var chooseMethodContent: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       if let approvalCopy = viewModel.approvalCopy {
@@ -114,71 +211,15 @@ struct RestoreBackupSheet: View {
         CatbirdNotice(tone: .danger, message: Text(error))
       }
 
-      // Option 1: Unlock with Passkey
-      VStack(alignment: .leading, spacing: Space.md) {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "faceid")
-            .catbirdSymbol(.row, weight: .semibold)
-            .foregroundStyle(catbirdTheme.accentText)
-            .accessibilityHidden(true)
-
-          Text("Unlock with Passkey")
-            .appFont(AppTextRole.headline)
-            .foregroundStyle(catbirdTheme.text(.primary))
-        }
-
-        Text("Fastest option if you saved a passkey on another device.")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .fixedSize(horizontal: false, vertical: true)
-
-        Button {
-          Task { @MainActor in
-            if let outcome = await viewModel.restoreWithPasskey(appState: appState) {
-              step = .restored(outcome)
-            }
-          }
-        } label: {
-          Label(String(localized: "Unlock with Passkey"), systemImage: "person.badge.key.fill")
-        }
-        .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
-        .disabled(viewModel.isWorking)
-        .accessibilityIdentifier("labyrinth-restore-passkey-prf")
+      switch primaryMethod {
+      case .passkey:
+        passkeyOption(isPrimary: true)
+      case .recoveryCode:
+        recoveryCodeOption
+        passkeyOption(isPrimary: false)
       }
-      .padding(Space.lg)
-      .catbirdCard(.embed, radius: .lg)
 
-      // Option 2: Enter Recovery Code
-      VStack(alignment: .leading, spacing: Space.md) {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "key.fill")
-            .catbirdSymbol(.row, weight: .semibold)
-            .foregroundStyle(catbirdTheme.accentText)
-            .accessibilityHidden(true)
-
-          Text("Enter Recovery Code")
-            .appFont(AppTextRole.headline)
-            .foregroundStyle(catbirdTheme.text(.primary))
-        }
-
-        Text("Type or paste your 40-character recovery code.")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .fixedSize(horizontal: false, vertical: true)
-
-        Button {
-          viewModel.errorMessage = nil
-          step = .enterCode
-        } label: {
-          Label(String(localized: "Use Recovery Code"), systemImage: "keyboard")
-        }
-        .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-        .disabled(viewModel.isWorking)
-      }
-      .padding(Space.lg)
-      .catbirdCard(.embed, radius: .lg)
-
-      // Option 3: Link from Another Device
+      // Link from Another Device
       VStack(alignment: .leading, spacing: Space.md) {
         HStack(spacing: Space.sm) {
           Image(systemName: "qrcode")
@@ -208,7 +249,7 @@ struct RestoreBackupSheet: View {
       .padding(Space.lg)
       .catbirdCard(.embed, radius: .lg)
 
-      // Option 4: Start Fresh (clear old backup chain when all recovery secrets are lost)
+      // Start Fresh (clear old backup chain when all recovery secrets are lost)
       VStack(alignment: .leading, spacing: Space.md) {
         HStack(spacing: Space.sm) {
           Image(systemName: "arrow.counterclockwise.circle")
@@ -363,7 +404,8 @@ struct RestoreBackupSheet: View {
           tone: .warning,
           message: Text(
             String(
-              localized: "This recovery method is older than 180 days. It still works, but recreate it before your next update."
+              localized:
+                "This recovery method is older than 180 days. It still works, but recreate it before your next update."
             )
           )
         )
@@ -375,7 +417,8 @@ struct RestoreBackupSheet: View {
           tone: .warning,
           message: Text(
             String(
-              localized: "Some older recovery methods were removed during a previous update. Review Recovery Methods to replace them."
+              localized:
+                "Some older recovery methods were removed during a previous update. Review Recovery Methods to replace them."
             )
           )
         )

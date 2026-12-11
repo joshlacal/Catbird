@@ -81,15 +81,6 @@ final class ChatComposerView: UIView {
   /// views and inherits no theme.
   weak var themeManager: ThemeManager?
 
-  /// Whether the plus button opens the glass menu over the keyboard rather than the
-  /// system menu. Read from `ExperimentalSettings` when the composer is made.
-  var usesKeyboardMenu = ExperimentalSettings.shared.composerKeyboardMenuEnabled {
-    didSet {
-      guard oldValue != usesKeyboardMenu else { return }
-      applyCapabilities()
-    }
-  }
-
   let keyboardMenu = KeyboardMenuController()
   /// Whether the glass menu over the keyboard is open. The plus button steps aside
   /// meanwhile, since the menu grows out of it.

@@ -2248,6 +2248,32 @@ final class PreferencesManager {
     return pref1.pinnedFeeds == pref2.pinnedFeeds && pref1.savedFeeds == pref2.savedFeeds
     // Add comparisons for other prefs if necessary
   }
+
+  // MARK: - Originals-Only Per-Author Persistence (No Placebo Sliders)
+
+  /// Account-scoped set of author DIDs whose reposts are muted in Catbird's lens (`originalsOnly`).
+  var originalsOnlyDIDs: Set<String> {
+    originalsOnlyDIDs(for: accountDID)
+  }
+
+  func originalsOnlyDIDs(for did: String) -> Set<String> {
+    guard !did.isEmpty else { return [] }
+    let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: did)
+    let saved = sharedDefaults.stringArray(forKey: storageKey) ?? []
+    return Set(saved.filter { !$0.isEmpty })
+  }
+
+  /// Atomically persists per-author `originalsOnly` rules to shared defaults across app relaunches.
+  @MainActor
+  func setOriginalsOnlyDIDs(_ dids: Set<String>, for did: String? = nil) {
+    let resolvedDID = did ?? accountDID
+    guard !resolvedDID.isEmpty else { return }
+    let cleaned = Set(dids.filter { !$0.isEmpty })
+    let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: resolvedDID)
+    let existing = Set(sharedDefaults.stringArray(forKey: storageKey) ?? [])
+    let merged = existing.union(cleaned)
+    sharedDefaults.set(Array(merged).sorted(), forKey: storageKey)
+  }
 }
 
 /// Errors specific to preferences management

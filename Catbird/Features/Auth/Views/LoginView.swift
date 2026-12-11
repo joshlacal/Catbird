@@ -83,6 +83,10 @@ struct LoginView: View {
     @State private var hasEnteredSignedOutAccountSwitcher = false
     @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
+    // Advisory-only custom-domain handle probing; never gates or alters sign-in.
+    @State private var domainResolution: HandleResolutionState = .idle
+    @State private var showResolvedServerDetails = false
+    @State private var domainProber = LiveHandleDomainProber()
     @AppStorage(CommunityStandards.acceptedAgreementVersionKey) private var acceptedAgreementVersion = 0
     
     // Advanced AppView configuration
@@ -266,6 +270,8 @@ struct LoginView: View {
                                 validatingTextFieldWithBackground(geometry: geometry)
 
                                 loginIdentifierGuidance(geometry: geometry)
+
+                                handleDomainStatus(geometry: geometry)
                             }
 
                             loginProviderToggleButton(geometry: geometry)
@@ -995,6 +1001,114 @@ struct LoginView: View {
             .frame(maxWidth: maxFieldWidth, alignment: .leading)
         case .empty, .handle, .invalid:
             EmptyView()
+        }
+    }
+
+    // MARK: - Custom-domain handle probe (advisory)
+
+    /// Probes a typed custom-domain handle for its account server and signing-key type and shows
+    /// a status pill. Purely informational: sign-in always goes through `handleLogin()` with the
+    /// typed handle, regardless of probe outcome, timeout, or failure.
+    @ViewBuilder
+    private func handleDomainStatus(geometry: GeometryProxy) -> some View {
+        let maxFieldWidth = min(geometry.size.width * 0.9, 400)
+        VStack(alignment: .leading, spacing: Space.sm) {
+            switch domainResolution {
+            case .idle, .defaultBsky:
+                EmptyView()
+            case .resolving(let domain):
+                HStack(spacing: Space.sm) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Checking \(domain)…", comment: "Status shown while Catbird looks up the account server for a custom-domain handle. Placeholder is the domain.")
+                        .appFont(AppTextRole.caption)
+                        .foregroundStyle(catbirdTheme.text(.secondary))
+                }
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.sm)
+                .catbirdGlass(.regular)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("login.domainProbing")
+            case .verifiedCustomPDS(_, _, let pdsEndpoint, let signingKeyType):
+                domainStatusPill(
+                    systemImage: "checkmark.seal.fill",
+                    tint: catbirdTheme.semantic(.success),
+                    title: Text("Server: \(pdsEndpoint.host() ?? pdsEndpoint.absoluteString)", comment: "Pill showing the verified account server host for a custom-domain handle. Placeholder is the host name."),
+                    identifier: "login.verifiedServerPill"
+                )
+                if showResolvedServerDetails {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("Resolved \(pdsEndpoint.absoluteString)", comment: "Detail line with the full resolved account server address. Placeholder is the URL.")
+                        Text("Signing key: \(signingKeyType)", comment: "Detail line with the handle's signing key type. Placeholder is the key type, like ES256K.")
+                    }
+                    .appFont(AppTextRole.caption2)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+                    .padding(.horizontal, Space.md)
+                    .accessibilityIdentifier("login.verifiedServerDetails")
+                }
+            case .unverifiedOrFallback(let domain, _):
+                domainStatusPill(
+                    systemImage: "globe",
+                    tint: catbirdTheme.text(.secondary),
+                    title: Text("Custom domain: \(domain)", comment: "Pill shown when a custom-domain handle's server could not be pre-checked; sign-in still works. Placeholder is the domain."),
+                    identifier: "login.customDomainPill"
+                )
+            }
+        }
+        .frame(maxWidth: maxFieldWidth, alignment: .leading)
+        .task(id: handle) {
+            await refreshDomainResolution()
+        }
+        .onChange(of: domainResolution) { _, newValue in
+            if case .verifiedCustomPDS = newValue { return }
+            showResolvedServerDetails = false
+        }
+    }
+
+    private func domainStatusPill(systemImage: String, tint: Color, title: Text, identifier: String) -> some View {
+        Button {
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+                showResolvedServerDetails.toggle()
+            }
+        } label: {
+            HStack(spacing: Space.sm) {
+                Image(systemName: systemImage)
+                    .catbirdSymbol(.inline)
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+                title
+                    .appFont(AppTextRole.caption.weight(.semibold))
+                    .foregroundStyle(catbirdTheme.text(.primary))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Space.md)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .catbirdGlass(.regular)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func refreshDomainResolution() async {
+        // Only plain handles are probed: never emails, DIDs, or bare usernames.
+        guard case .handle = parsedIdentifier, !handle.lowercased().hasPrefix("did:") else {
+            domainResolution = .idle
+            return
+        }
+        guard case .customDomain(let domain) = LiveHandleDomainProber.classifyLocalInput(handle) else {
+            domainResolution = .idle
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion, reducedFallback: nil) {
+            domainResolution = .resolving(domain: domain)
+        }
+        let probed = await domainProber.probeHandle(handle)
+        guard !Task.isCancelled else { return }
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+            domainResolution = probed
         }
     }
 

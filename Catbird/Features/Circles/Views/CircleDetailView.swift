@@ -4,9 +4,9 @@
 //
 
 import OSLog
-import SwiftUI
 import Petrel
 import PetrelCatbird
+import SwiftUI
 
 /// View displaying the feed and details for a single specific Circle Space.
 struct CircleDetailView: View {
@@ -139,9 +139,10 @@ struct CircleDetailView: View {
         } catch {
           let typed = error as? CircleError
           if newModel.accessState == .needsAuthorization || newModel.accessState == .expired {
-            if (typed == .authRequired || typed == .notAuthorized || typed == .accessExpired),
-               !currentDID.isEmpty,
-               !authCoordinator.needsAuthorization(for: currentDID) {
+            if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
+              !currentDID.isEmpty,
+              !authCoordinator.needsAuthorization(for: currentDID)
+            {
               self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
             } else {
               self.errorMessage = nil
@@ -149,12 +150,14 @@ struct CircleDetailView: View {
           } else {
             Logger(subsystem: "blue.catbird", category: "CircleDetail")
               .error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
-            self.errorMessage = typed?.userFacingMessage(
-              action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
-            ) ?? UserFacingError.message(
-              for: error,
-              action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
-            )
+            self.errorMessage =
+              typed?.userFacingMessage(
+                action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+              )
+              ?? UserFacingError.message(
+                for: error,
+                action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+              )
           }
         }
       }
@@ -230,7 +233,8 @@ struct CircleDetailView: View {
       return modelHandle
     }
     if circle.owner.didString() == appState.userDID,
-       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty
+    {
       return handle
     }
     return nil
@@ -245,7 +249,8 @@ struct CircleDetailView: View {
           comment: "Circle header subtitle when the signed-in user owns the Circle — %1$@ is their handle."
         )
       }
-      return String(localized: "Owned by you", comment: "Circle header subtitle when the signed-in user owns the Circle.")
+      return String(
+        localized: "Owned by you", comment: "Circle header subtitle when the signed-in user owns the Circle.")
     }
     if let handle = resolvedOwnerHandle {
       return String(
@@ -253,13 +258,15 @@ struct CircleDetailView: View {
         comment: "Circle owner metadata label — %1$@ is the owner's handle, shown after an @."
       )
     }
-    return String(localized: "Private Circle", comment: "Fallback subtitle while the Circle owner's handle is resolving.")
+    return String(
+      localized: "Private Circle", comment: "Fallback subtitle while the Circle owner's handle is resolving.")
   }
 
   @MainActor
   private func resolveOwnerHandle() async {
     if circle.owner.didString() == appState.userDID,
-       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty
+    {
       ownerHandle = handle
       return
     }
@@ -333,7 +340,6 @@ struct CircleDetailView: View {
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
     }
   }
 
@@ -385,7 +391,6 @@ struct CircleDetailView: View {
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
       .accessibilityIdentifier("circles.authorizeAppView")
     }
   }
@@ -428,7 +433,8 @@ struct CircleDetailView: View {
 
     do {
       let memberPermissions = try await appState.circleService.listMembers(space: circle.uri)
-      let nonSelfDIDs = memberPermissions
+      let nonSelfDIDs =
+        memberPermissions
         .map { $0.did.didString() }
         .filter { $0 != appState.userDID }
 
@@ -436,13 +442,14 @@ struct CircleDetailView: View {
       if let client = appState.atProtoClient {
         let lookupDIDs = Array(nonSelfDIDs.prefix(MLSGroupSmartSplit.maxGroupParticipants))
         for start in stride(from: 0, to: lookupDIDs.count, by: 25) {
-          let chunk = Array(lookupDIDs[start ..< min(start + 25, lookupDIDs.count)])
+          let chunk = Array(lookupDIDs[start..<min(start + 25, lookupDIDs.count)])
           if let actors = try? chunk.map({ try ATIdentifier(string: $0) }),
-             let (code, response) = try? await client.app.bsky.actor.getProfiles(
-               input: AppBskyActorGetProfiles.Parameters(actors: actors)
-             ),
-             (200 ..< 300).contains(code),
-             let profiles = response?.profiles {
+            let (code, response) = try? await client.app.bsky.actor.getProfiles(
+              input: AppBskyActorGetProfiles.Parameters(actors: actors)
+            ),
+            (200..<300).contains(code),
+            let profiles = response?.profiles
+          {
             for profile in profiles {
               profileByDID[profile.did.didString()] = profile
             }
@@ -471,12 +478,18 @@ struct CircleDetailView: View {
     } catch {
       Logger(subsystem: "blue.catbird", category: "CircleDetail")
         .error("Failed to prepare encrypted group from Circle: \(error.localizedDescription, privacy: .public)")
-      errorMessage = (error as? CircleError)?.userFacingMessage(
-        action: String(localized: "prepare an encrypted group", comment: "Action phrase when preparing an encrypted group from a Circle fails")
-      ) ?? UserFacingError.message(
-        for: error,
-        action: String(localized: "prepare an encrypted group", comment: "Action phrase when preparing an encrypted group from a Circle fails")
-      )
+      errorMessage =
+        (error as? CircleError)?.userFacingMessage(
+          action: String(
+            localized: "prepare an encrypted group",
+            comment: "Action phrase when preparing an encrypted group from a Circle fails")
+        )
+        ?? UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "prepare an encrypted group",
+            comment: "Action phrase when preparing an encrypted group from a Circle fails")
+        )
     }
   }
 }
@@ -484,9 +497,9 @@ struct CircleDetailView: View {
 private struct CircleDetailInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

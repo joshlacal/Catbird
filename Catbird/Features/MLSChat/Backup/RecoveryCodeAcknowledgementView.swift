@@ -26,9 +26,9 @@ struct RecoveryCodeSpotCheck: Equatable, Sendable {
   init?(code: String, firstIndex: Int, secondIndex: Int) {
     let parsedGroups = RecoveryCodeFormatting.format10x4Groups(code)
     guard parsedGroups.count >= 2,
-          parsedGroups.indices.contains(firstIndex),
-          parsedGroups.indices.contains(secondIndex),
-          firstIndex != secondIndex
+      parsedGroups.indices.contains(firstIndex),
+      parsedGroups.indices.contains(secondIndex),
+      firstIndex != secondIndex
     else {
       return nil
     }
@@ -101,17 +101,20 @@ struct RecoveryCodeSpotCheck: Equatable, Sendable {
 
     if firstWrong && secondWrong {
       return String(
-        localized: "Group \(firstGroupNumber) and Group \(secondGroupNumber) don’t match your recovery code. Check your saved copy or tap View Code Again."
+        localized:
+          "Group \(firstGroupNumber) and Group \(secondGroupNumber) don’t match your recovery code. Check your saved copy or tap View Code Again."
       )
     }
     if firstWrong {
       return String(
-        localized: "Group \(firstGroupNumber) doesn’t match your recovery code. Check your saved copy or tap View Code Again."
+        localized:
+          "Group \(firstGroupNumber) doesn’t match your recovery code. Check your saved copy or tap View Code Again."
       )
     }
     if secondWrong {
       return String(
-        localized: "Group \(secondGroupNumber) doesn’t match your recovery code. Check your saved copy or tap View Code Again."
+        localized:
+          "Group \(secondGroupNumber) doesn’t match your recovery code. Check your saved copy or tap View Code Again."
       )
     }
     return nil
@@ -123,7 +126,8 @@ struct RecoveryCodeSpotCheck: Equatable, Sendable {
 /// Shared view for all one-shot recovery code surfaces (`ProtectBackupSheet`,
 /// `EncryptedChatBackupsHubView`, `RecoveryMethodsView`, and `DeviceRevocationReceiptSheet`).
 /// Displays the 10x4 grid with copy/export actions, then hides the code and requires
-/// confirming two random 4-character groups before enabling final acknowledgement.
+/// confirming two random 4-character groups before enabling final acknowledgement. When the
+/// system confirms it saved the code to Apple Passwords, the spot check is skipped.
 @MainActor
 struct RecoveryCodeAcknowledgementView: View {
   enum PresentationStyle: Equatable, Sendable {
@@ -170,6 +174,7 @@ struct RecoveryCodeAcknowledgementView: View {
   @State private var firstGroupInput = ""
   @State private var secondGroupInput = ""
   @State private var copiedFeedback = false
+  @State private var savedToPasswords = false
 
   init(
     code: String,
@@ -179,7 +184,8 @@ struct RecoveryCodeAcknowledgementView: View {
     presentationStyle: PresentationStyle = .sheet,
     warningTitle: String = String(localized: "Save this 40-character recovery code"),
     warningMessage: String = String(
-      localized: "You won't be able to view this code again after closing. Keep it in a password manager or printed copy."
+      localized:
+        "You won't be able to view this code again after closing. Keep it in a password manager or printed copy."
     ),
     errorMessage: String? = nil,
     requiresDeviceSafetyConfirmation: Bool = false,
@@ -236,10 +242,18 @@ struct RecoveryCodeAcknowledgementView: View {
     spotCheck.isComplete(firstInput: firstGroupInput, secondInput: secondGroupInput)
   }
 
+  private var requiresSpotCheck: Bool {
+    RecoveryCodeConfirmationPolicy.requiresSpotCheck(savedToPasswords: savedToPasswords)
+  }
+
   private var canAcknowledge: Bool {
-    !isWorking
-      && isSpotCheckComplete
-      && (!requiresDeviceSafetyConfirmation || isDeviceSafetyConfirmed)
+    RecoveryCodeConfirmationPolicy.canAcknowledge(
+      isWorking: isWorking,
+      savedToPasswords: savedToPasswords,
+      isSpotCheckComplete: isSpotCheckComplete,
+      requiresDeviceSafetyConfirmation: requiresDeviceSafetyConfirmation,
+      isDeviceSafetyConfirmed: isDeviceSafetyConfirmed
+    )
   }
 
   private var shareFile: BackupRecoveryCodeFile {
@@ -287,6 +301,7 @@ struct RecoveryCodeAcknowledgementView: View {
       firstGroupInput = ""
       secondGroupInput = ""
       copiedFeedback = false
+      savedToPasswords = false
     }
   }
 
@@ -328,8 +343,23 @@ struct RecoveryCodeAcknowledgementView: View {
       handle: accountHandle,
       accountDid: accountDid,
       size: actionButtonSize,
+      onSaved: { markSavedToPasswords() },
       onError: { onSaveToPasswordsError?($0) }
     )
+
+    if savedToPasswords {
+      CatbirdNotice(
+        tone: .success,
+        title: Text(String(localized: "Saved to Passwords")),
+        message: Text(
+          String(
+            localized:
+              "Apple Passwords confirmed it saved this recovery code, so there’s nothing to type back. You can finish now."
+          )
+        )
+      )
+      .accessibilityIdentifier("labyrinth-recovery-code-saved-to-passwords")
+    }
 
     if dynamicTypeSize.isAccessibilitySize {
       VStack(spacing: Space.sm) {
@@ -347,16 +377,25 @@ struct RecoveryCodeAcknowledgementView: View {
       }
     }
 
-    Button {
-      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-        step = .verifyCode
+    if requiresSpotCheck {
+      Button {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+          step = .verifyCode
+        }
+      } label: {
+        Label(String(localized: "Continue to Verify"), systemImage: "checkmark.circle")
       }
-    } label: {
-      Label(String(localized: "Continue to Verify"), systemImage: "checkmark.circle")
+      .buttonStyle(.catbird(.tonal, size: primaryButtonSize, fullWidth: true))
+      .disabled(isWorking)
+      .accessibilityIdentifier("labyrinth-continue-to-verify-recovery-code")
     }
-    .buttonStyle(.catbird(.tonal, size: primaryButtonSize, fullWidth: true))
-    .disabled(isWorking)
-    .accessibilityIdentifier("labyrinth-continue-to-verify-recovery-code")
+  }
+
+  private func markSavedToPasswords() {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      savedToPasswords = true
+      step = .displayCode
+    }
   }
 
   @ViewBuilder
@@ -414,7 +453,8 @@ struct RecoveryCodeAcknowledgementView: View {
       title: Text(String(localized: "Confirm you saved your recovery code")),
       message: Text(
         String(
-          localized: "Enter Group \(spotCheck.firstGroupNumber) and Group \(spotCheck.secondGroupNumber) from your saved copy to confirm it’s recorded safely."
+          localized:
+            "Enter Group \(spotCheck.firstGroupNumber) and Group \(spotCheck.secondGroupNumber) from your saved copy to confirm it’s recorded safely."
         )
       )
     )
