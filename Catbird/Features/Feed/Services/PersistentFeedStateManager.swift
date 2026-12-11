@@ -79,6 +79,7 @@ final class FeedContinuityInfo {
 actor PersistentFeedStateManager {
     private static var _shared: PersistentFeedStateManager?
     private static let lock = NSLock()
+    private static let idQueryBatchSize = 100
 
     /// Constructs `PersistentFeedStateManager` strictly off the main thread so SwiftData's
     /// `DefaultSerialModelExecutor` binds to a private background serial queue instead of
@@ -441,15 +442,20 @@ actor PersistentFeedStateManager {
         uniqueNewRecords.append(record)
       }
 
-      let feedPostsDescriptor = FetchDescriptor<CachedFeedViewPost>(
-        predicate: #Predicate<CachedFeedViewPost> { post in
-          post.feedType == currentFeedId
+      var existingById = Dictionary<String, CachedFeedViewPost>(minimumCapacity: uniqueNewRecords.count)
+      let incomingIds = uniqueNewRecords.map(\.id)
+      for startIndex in stride(from: 0, to: incomingIds.count, by: Self.idQueryBatchSize) {
+        let endIndex = min(startIndex + Self.idQueryBatchSize, incomingIds.count)
+        let idChunk = Array(incomingIds[startIndex..<endIndex])
+        let feedPostsDescriptor = FetchDescriptor<CachedFeedViewPost>(
+          predicate: #Predicate<CachedFeedViewPost> { post in
+            post.feedType == currentFeedId && idChunk.contains(post.id)
+          }
+        )
+        let existingFeedPosts = try modelContext.fetch(feedPostsDescriptor)
+        for post in existingFeedPosts where existingById[post.id] == nil {
+          existingById[post.id] = post
         }
-      )
-      let existingFeedPosts = try modelContext.fetch(feedPostsDescriptor)
-      var existingById = Dictionary<String, CachedFeedViewPost>(minimumCapacity: existingFeedPosts.count)
-      for post in existingFeedPosts where existingById[post.id] == nil {
-        existingById[post.id] = post
       }
 
       var updated = 0
@@ -457,8 +463,10 @@ actor PersistentFeedStateManager {
       // Scoped query contract for identity tests: post.feedType == currentFeedId && post.id == postId
       for record in uniqueNewRecords {
         if let existing = existingById[record.id] {
-          existing.update(fromRecord: record)
-          updated += 1
+          if !recordMatchesExisting(record, existing: existing) {
+            existing.update(fromRecord: record)
+            updated += 1
+          }
         } else {
           let detachedRow = CachedFeedViewPost(record: record)
           modelContext.insert(detachedRow)
@@ -660,20 +668,33 @@ actor PersistentFeedStateManager {
   // MARK: - Cache Cleanup
 
   func removeInvalidPosts(withIds postIds: [String]) async {
+    guard !postIds.isEmpty else { return }
+
+    var seenIds = Set<String>(minimumCapacity: postIds.count)
+    var uniquePostIds: [String] = []
+    uniquePostIds.reserveCapacity(postIds.count)
+    for postId in postIds where seenIds.insert(postId).inserted {
+      uniquePostIds.append(postId)
+    }
+
     do {
-      for postId in postIds {
+      var removedCount = 0
+      for startIndex in stride(from: 0, to: uniquePostIds.count, by: Self.idQueryBatchSize) {
+        let endIndex = min(startIndex + Self.idQueryBatchSize, uniquePostIds.count)
+        let idChunk = Array(uniquePostIds[startIndex..<endIndex])
         let descriptor = FetchDescriptor<CachedFeedViewPost>(
           predicate: #Predicate<CachedFeedViewPost> { post in
-            post.id == postId
+            idChunk.contains(post.id)
           }
         )
         let posts = try modelContext.fetch(descriptor)
         for post in posts {
           modelContext.delete(post)
+          removedCount += 1
         }
       }
       try modelContext.save()
-      logger.info("Removed \(postIds.count) invalid posts from cache")
+      logger.info("Removed \(removedCount) invalid posts from cache (requested \(uniquePostIds.count) unique IDs)")
     } catch {
       logger.error("Failed to remove invalid posts: \(error)")
     }
