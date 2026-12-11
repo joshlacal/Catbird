@@ -181,7 +181,9 @@ struct TabViewBottomAccessoryWrapper: View {
 }
 
 @available(iOS 26.0, macOS 26.0, *)
+#if DEBUG
 #Preview("Tab Accessory Wrapper") {
   TabViewBottomAccessoryWrapper()
     .previewWithAuthenticatedState()
 }
+#endif

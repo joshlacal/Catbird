@@ -173,6 +173,7 @@ struct SaveSearchSheet: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     SaveSearchSheet(
@@ -182,3 +183,4 @@ struct SaveSearchSheet: View {
         )
   }
 }
+#endif

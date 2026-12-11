@@ -25,6 +25,7 @@ struct ReplyingToView: View {
     .padding(.horizontal, 12)
   }
 }
+#if DEBUG
 #Preview("Replying To") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -32,3 +33,4 @@ struct ReplyingToView: View {
     ReplyingToView(parentPost: post)
   }
 }
+#endif
