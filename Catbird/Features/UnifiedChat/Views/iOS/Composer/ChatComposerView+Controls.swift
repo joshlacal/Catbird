@@ -1,4 +1,5 @@
 #if os(iOS)
+import SwiftUI
 import UIKit
 
 // MARK: - Controls, rows and modes
@@ -12,7 +13,8 @@ extension ChatComposerView {
     attach.cornerStyle = .capsule
     attach.contentInsets = .zero
     attachButton.configuration = attach
-    attachButton.showsMenuAsPrimaryAction = true
+    attachButton.addTarget(self, action: #selector(attachTapped), for: .touchUpInside)
+    keyboardMenu.attach(to: attachButton)
     attachButton.accessibilityLabel = String(
       localized: "Add attachment", comment: "Accessibility label for the chat composer attachment menu button")
 
@@ -72,19 +74,21 @@ extension ChatComposerView {
   // MARK: - Capabilities
 
   func applyCapabilities() {
-    let actions = capabilities.attachments.compactMap { kind -> UIAction? in
-      guard let title = kind.menuTitle else { return nil }
-      return UIAction(title: title, image: UIImage(systemName: kind.systemImage)) { [weak self] _ in
-        guard let self else { return }
-        switch kind {
-        case .photo: self.delegate?.composerDidTapPhoto(self)
-        case .gif: self.delegate?.composerDidTapGif(self)
-        case .post: self.delegate?.composerDidTapSharePost(self)
-        case .voice: break
+    if usesKeyboardMenu {
+      // The glass menu over the keyboard opens from `attachTapped`.
+      attachButton.menu = nil
+      attachButton.showsMenuAsPrimaryAction = false
+    } else {
+      keyboardMenu.tearDown()
+      let actions = menuAttachmentKinds.compactMap { kind -> UIAction? in
+        guard let title = kind.menuTitle else { return nil }
+        return UIAction(title: String(localized: title), image: UIImage(systemName: kind.systemImage)) { [weak self] _ in
+          self?.pickAttachment(kind)
         }
       }
+      attachButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
+      attachButton.showsMenuAsPrimaryAction = true
     }
-    attachButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
     if capabilities.allowsImages {
       textView.onPasteImage = { [weak self] data in
         guard let self else { return }
@@ -96,6 +100,68 @@ extension ChatComposerView {
     if !capabilities.allowsReply { reply = nil }
     updateControls(animated: false)
     updateTextHeight(animated: false)
+  }
+
+  // MARK: - Attachment menu
+
+  /// The kinds the plus button offers, in `capabilities` order.
+  var menuAttachmentKinds: [ChatComposerAttachmentKind] {
+    capabilities.attachments.filter { $0.menuTitle != nil }
+  }
+
+  /// Whether the plus button has anything to offer.
+  var hasAttachmentMenu: Bool { !menuAttachmentKinds.isEmpty }
+
+  /// The glass menu's rows, top to bottom. The first kind in `capabilities` sits last,
+  /// nearest the plus button, where the system menu would put it first.
+  var keyboardMenuSections: [KeyboardMenuSection] {
+    let entries = menuAttachmentKinds.reversed().compactMap { kind -> KeyboardMenuEntry? in
+      guard let title = kind.menuTitle else { return nil }
+      return KeyboardMenuEntry(
+        id: kind.rawValue,
+        title: title,
+        systemImage: kind.systemImage,
+        tint: kind.menuTint,
+        action: { [weak self] in self?.pickAttachment(kind) }
+      )
+    }
+    return entries.isEmpty ? [] : [KeyboardMenuSection(id: "attachments", iconStyle: .filled, entries: entries)]
+  }
+
+  func pickAttachment(_ kind: ChatComposerAttachmentKind) {
+    switch kind {
+    case .photo: delegate?.composerDidTapPhoto(self)
+    case .gif: delegate?.composerDidTapGif(self)
+    case .post: delegate?.composerDidTapSharePost(self)
+    case .voice: break
+    }
+  }
+
+  @objc func attachTapped() {
+    guard usesKeyboardMenu, hasAttachmentMenu, !isEditMode else { return }
+    let theme = CatbirdThemeColors.resolve(
+      themeManager: themeManager,
+      colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
+      contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
+    )
+    keyboardMenu.toggle(
+      sections: keyboardMenuSections,
+      glyph: Image(systemName: "plus")
+        .appFont(size: Typography.Size.body, weight: .medium, relativeTo: .body)
+        .foregroundStyle(theme.text(.primary)),
+      theme: theme,
+      fontManager: fontManager,
+      accessibilityIdentifier: "chat.composer.keyboardMenu",
+      onOpenChange: { [weak self] isOpen in self?.setKeyboardMenuOpen(isOpen) }
+    )
+  }
+
+  private func setKeyboardMenuOpen(_ isOpen: Bool) {
+    isKeyboardMenuOpen = isOpen
+    // The glyph drawn over the button takes over at once; the button steps aside with
+    // no motion of its own, as the post composer's paperclip does.
+    attachButton.alpha = isOpen || !(hasAttachmentMenu && !isEditMode) ? 0 : 1
+    attachButton.accessibilityTraits = isOpen ? [.button, .selected] : .button
   }
 
   // MARK: - Send / Mic
@@ -112,7 +178,8 @@ extension ChatComposerView {
     send?.image = UIImage(systemName: isEditMode ? "checkmark" : "arrow.up")
     sendButton.configuration = send
 
-    let hasMenu = attachButton.menu != nil && !isEditMode
+    let hasMenu = hasAttachmentMenu && !isEditMode
+    if !hasMenu { keyboardMenu.dismiss() }
     attachButton.isEnabled = hasMenu
     attachButton.isAccessibilityElement = hasMenu
     sendButton.isAccessibilityElement = showsSend
@@ -139,7 +206,7 @@ extension ChatComposerView {
 
     let morph = { [weak self] in
       guard let self else { return }
-      self.attachButton.alpha = hasMenu ? 1 : 0
+      self.attachButton.alpha = hasMenu && !self.isKeyboardMenuOpen ? 1 : 0
       self.sendButton.alpha = showsSend ? 1 : 0
       self.sendButton.transform = showsSend ? .identity : CGAffineTransform(scaleX: 0.5, y: 0.5)
       self.voiceButton.alpha = showsSend ? 0 : 1
@@ -194,6 +261,7 @@ extension ChatComposerView {
 
   func setMode(_ newMode: ComposerMode, animated: Bool = true) {
     guard newMode != mode else { return }
+    keyboardMenu.dismiss()
     let wasCompose = mode == .compose
     mode = newMode
     let isCompose = newMode == .compose

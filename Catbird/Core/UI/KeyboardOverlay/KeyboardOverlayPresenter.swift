@@ -31,13 +31,22 @@ import UIKit
 
 // MARK: - Anchor
 
-/// A UIKit view placed behind the SwiftUI control that opens a keyboard overlay, so the
-/// presenter can read the control's frame on screen and the window it lives in.
+/// The view of the control that opens a keyboard overlay, so the presenter can read the
+/// control's frame on screen and the window it lives in. A SwiftUI control records it
+/// with `KeyboardOverlayAnchorReader`; a UIKit control calls `attach(_:)`.
 @MainActor
 final class KeyboardOverlayAnchor {
   fileprivate(set) weak var view: UIView?
 
   init() {}
+
+  /// Uses a UIKit control as the anchor.
+  func attach(_ view: UIView) {
+    // A control that can open the panel exists, so the keyboard has to be followed from
+    // here on at the latest.
+    KeyboardOverlayKeyboardTracker.shared.start()
+    self.view = view
+  }
 }
 
 /// Records its view in a `KeyboardOverlayAnchor`. Place it in `.background { }` of the

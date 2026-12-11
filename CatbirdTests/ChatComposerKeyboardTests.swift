@@ -170,5 +170,46 @@ struct ChatComposerKeyboardTests {
     #expect(abs(frame.width - expectedWidth) < 0.5)
     #expect(abs(frame.midX - container.bounds.midX) < 0.5)
   }
+
+  private func glassFrame(in mounted: Mounted) throws -> CGRect {
+    let glass = try #require(mounted.host.composer).glassView
+    return glass.convert(glass.bounds, to: mounted.container)
+  }
+
+  @Test("The glass widens to the old full width while the keyboard is up and narrows when it hides")
+  func glassMorphsWithKeyboard() throws {
+    let mounted = try mountComposer()
+    defer { mounted.window.isHidden = true }
+    try withoutAnimations {
+      let containerWidth = mounted.container.bounds.width
+      let resting = try glassFrame(in: mounted)
+      #expect(abs(resting.width - min(containerWidth - FloatingBarMetrics.sideMargin * 2, FloatingBarMetrics.maximumWidth)) < 0.5)
+
+      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
+      let typing = try glassFrame(in: mounted)
+      #expect(try #require(mounted.host.composer).isExpanded)
+      #expect(abs(typing.minX - Space.md) < 0.5)
+      #expect(abs(typing.width - (containerWidth - Space.md * 2)) < 0.5)
+
+      post(UIResponder.keyboardWillHideNotification, frame: keyboard.offsetBy(dx: 0, dy: keyboardHeight), in: mounted)
+      let after = try glassFrame(in: mounted)
+      #expect(abs(after.width - resting.width) < 0.5)
+      #expect(abs(after.midX - mounted.container.bounds.midX) < 0.5)
+    }
+  }
+
+  @Test("A floating keyboard keeps the resting width")
+  func floatingKeyboardKeepsRestingWidth() throws {
+    let mounted = try mountComposer()
+    defer { mounted.window.isHidden = true }
+    try withoutAnimations {
+      let resting = try glassFrame(in: mounted)
+      let bounds = mounted.screen.bounds
+      let floating = CGRect(x: bounds.minX + 40, y: bounds.midY, width: 320, height: 260)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: floating, in: mounted)
+      #expect(abs(try glassFrame(in: mounted).width - resting.width) < 0.5)
+    }
+  }
 }
 #endif

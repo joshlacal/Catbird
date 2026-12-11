@@ -80,8 +80,9 @@ final class ExperimentalSettings {
 
   // MARK: - Composer menu over the keyboard
 
-  /// Whether the post composer opens its attachment menu as a glass panel that covers the
-  /// top of the keyboard, in place of the system menu that stops above it. Defaults to off.
+  /// Whether the post and chat composers open their attachment menus as a glass panel
+  /// that covers the top of the keyboard, in place of the system menu that stops above it.
+  /// Defaults to off.
   var composerKeyboardMenuEnabled: Bool {
     get { standardDefaults.bool(forKey: Self.composerKeyboardMenuEnabledKey) }
     set {

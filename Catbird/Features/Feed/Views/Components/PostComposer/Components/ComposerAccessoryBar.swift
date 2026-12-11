@@ -300,13 +300,13 @@ struct ComposerAccessoryBar: View {
 
   /// The same rows as the system menu, top to bottom as they appear above the keyboard,
   /// so Photos sits nearest the paperclip button.
-  private var keyboardMenuSections: [ComposerMenuSection] {
-    var sections: [ComposerMenuSection] = []
+  private var keyboardMenuSections: [KeyboardMenuSection] {
+    var sections: [KeyboardMenuSection] = []
 
-    var writingTools: [ComposerMenuEntry] = []
+    var writingTools: [KeyboardMenuEntry] = []
     if let onTightenDraft = actions.onTightenDraft {
       writingTools.append(
-        ComposerMenuEntry(
+        KeyboardMenuEntry(
           id: "tighten",
           title: "Tighten to fit",
           systemImage: "arrow.down.right.and.arrow.up.left",
@@ -317,7 +317,7 @@ struct ComposerAccessoryBar: View {
     }
     if let onSplitIntoThread = actions.onSplitIntoThread {
       writingTools.append(
-        ComposerMenuEntry(
+        KeyboardMenuEntry(
           id: "split",
           title: "Split into thread",
           systemImage: "text.line.first.and.arrowtriangle.forward",
@@ -328,7 +328,7 @@ struct ComposerAccessoryBar: View {
     }
     if let onSummarizeLink = actions.onSummarizeLink {
       writingTools.append(
-        ComposerMenuEntry(
+        KeyboardMenuEntry(
           id: "summarize-link",
           title: "Summarize attached link",
           systemImage: "doc.text.magnifyingglass",
@@ -338,11 +338,11 @@ struct ComposerAccessoryBar: View {
       )
     }
     if !writingTools.isEmpty {
-      sections.append(ComposerMenuSection(id: "writing-tools", title: "Writing Tools", entries: writingTools))
+      sections.append(KeyboardMenuSection(id: "writing-tools", title: "Writing Tools", entries: writingTools))
     }
 
-    let threadgate: ComposerMenuEntry? = showsThreadgate
-      ? ComposerMenuEntry(
+    let threadgate: KeyboardMenuEntry? = showsThreadgate
+      ? KeyboardMenuEntry(
         id: "threadgate",
         title: interactionSettingsLabel,
         systemImage: "bubble.left.and.bubble.right",
@@ -351,7 +351,7 @@ struct ComposerAccessoryBar: View {
         action: actions.onThreadgate
       )
       : nil
-    let language = ComposerMenuEntry(
+    let language = KeyboardMenuEntry(
       id: "language",
       title: "Language",
       systemImage: "globe",
@@ -359,8 +359,8 @@ struct ComposerAccessoryBar: View {
       detail: languageValue,
       action: actions.onLanguage
     )
-    let hashtags = ComposerMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", tint: .catbird, action: actions.onTags)
-    let labels = ComposerMenuEntry(
+    let hashtags = KeyboardMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", tint: .catbird, action: actions.onTags)
+    let labels = KeyboardMenuEntry(
       id: "labels",
       title: "Content Label",
       systemImage: "exclamationmark.triangle",
@@ -370,18 +370,18 @@ struct ComposerAccessoryBar: View {
 
     if isThreadMode {
       sections.append(
-        ComposerMenuSection(id: "thread-settings", title: "Thread Settings", entries: [threadgate, labels].compactMap { $0 })
+        KeyboardMenuSection(id: "thread-settings", title: "Thread Settings", entries: [threadgate, labels].compactMap { $0 })
       )
-      sections.append(ComposerMenuSection(id: "this-post", title: "This Post", entries: [language, hashtags]))
+      sections.append(KeyboardMenuSection(id: "this-post", title: "This Post", entries: [language, hashtags]))
     } else {
       sections.append(
-        ComposerMenuSection(id: "settings", entries: [threadgate, language, hashtags, labels].compactMap { $0 })
+        KeyboardMenuSection(id: "settings", entries: [threadgate, language, hashtags, labels].compactMap { $0 })
       )
     }
 
-    var attachments: [ComposerMenuEntry] = [
-      ComposerMenuEntry(id: "link", title: "Link", systemImage: "link", tint: .aurora, action: actions.onLink),
-      ComposerMenuEntry(
+    var attachments: [KeyboardMenuEntry] = [
+      KeyboardMenuEntry(id: "link", title: "Link", systemImage: "link", tint: .aurora, action: actions.onLink),
+      KeyboardMenuEntry(
         id: "audio",
         title: "Audio",
         systemImage: "mic",
@@ -393,7 +393,7 @@ struct ComposerAccessoryBar: View {
     ]
     if allowTenor {
       attachments.append(
-        ComposerMenuEntry(
+        KeyboardMenuEntry(
           id: "gif",
           title: "GIF",
           systemImage: "play.rectangle",
@@ -405,7 +405,7 @@ struct ComposerAccessoryBar: View {
       )
     }
     attachments.append(
-      ComposerMenuEntry(
+      KeyboardMenuEntry(
         id: "video",
         title: "Video",
         systemImage: "video",
@@ -418,7 +418,7 @@ struct ComposerAccessoryBar: View {
     if let onCamera = actions.onCamera {
       let mode = cameraRowMode
       attachments.append(
-        ComposerMenuEntry(
+        KeyboardMenuEntry(
           id: "camera",
           title: "Camera",
           systemImage: "camera",
@@ -430,7 +430,7 @@ struct ComposerAccessoryBar: View {
       )
     }
     attachments.append(
-      ComposerMenuEntry(
+      KeyboardMenuEntry(
         id: "photos",
         title: "Photos",
         systemImage: "photo",
@@ -440,7 +440,7 @@ struct ComposerAccessoryBar: View {
         action: actions.onPhotos
       )
     )
-    sections.append(ComposerMenuSection(id: "attachments", iconStyle: .filled, entries: attachments))
+    sections.append(KeyboardMenuSection(id: "attachments", iconStyle: .filled, entries: attachments))
 
     return sections
   }

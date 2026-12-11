@@ -1157,6 +1157,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)
+    host.themeManager = appState?.themeManager
     host.updateRestingBottomInset(effectiveBottomSafeAreaInset())
     host.onLayoutChange = { [weak self] inset, topAnchor in
       self?.composerLayoutDidChange(inset: inset, topAnchor: topAnchor)
