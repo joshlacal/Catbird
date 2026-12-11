@@ -62,9 +62,12 @@ struct InlineComposerConfig {
   /// `onHintShown` lets the owner clear it.
   var hintMessage: String?
   var onHintShown: (() -> Void)?
+
+  /// The chat the keyboard may read to suggest replies (Smart Reply); nil
+  /// gives the keyboard nothing.
+  var smartReply: ChatSmartReplyConversation?
 }
 
-@available(iOS 16.0, *)
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   let dataSource: DataSource
   @Binding var navigationPath: NavigationPath
@@ -106,7 +109,6 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   }
 }
 
-@available(iOS 16.0, *)
 private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource>: UIViewControllerRepresentable {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState

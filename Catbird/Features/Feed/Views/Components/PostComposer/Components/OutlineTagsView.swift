@@ -1,11 +1,17 @@
 import SwiftUI
 
 struct OutlineTagsView: View {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Binding var tags: [String]
   @State private var newTag: String = ""
   @State private var isAddingTag: Bool
   @State private var showDuplicateWarning: Bool = false
   @FocusState private var isTextFieldFocused: Bool
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   
   // Compact layout option for tighter UI in constrained spaces
   var compact: Bool
@@ -36,8 +42,8 @@ struct OutlineTagsView: View {
       }
     }
     .padding(compact ? 12 : 16)
-    .animation(.easeInOut(duration: 0.3), value: tags.count)
-    .animation(.easeInOut(duration: 0.2), value: isAddingTag)
+    .catbirdAnimation(Motion.enter, value: tags.count)
+    .catbirdAnimation(Motion.instant, value: isAddingTag)
     .onAppear {
       if startInAddMode && isAddingTag {
         isTextFieldFocused = true
@@ -69,7 +75,7 @@ struct OutlineTagsView: View {
           }
           Spacer()
           Button(action: {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toggleAddingTag() }
+            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) { toggleAddingTag() }
           }) {
             Image(systemName: isAddingTag ? "xmark.circle.fill" : "plus.circle.fill")
               .appFont(size: 18)
@@ -97,7 +103,7 @@ struct OutlineTagsView: View {
           Spacer()
           
           Button(action: {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
               toggleAddingTag()
             }
           }) {
@@ -124,7 +130,7 @@ struct OutlineTagsView: View {
           tag: tag,
           compact: compact,
           onRemove: {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
               removeTag(tag)
             }
           }
@@ -327,7 +333,7 @@ struct EnhancedTagChip: View {
         )
     )
     .scaleEffect(isPressed ? 0.95 : 1.0)
-    .animation(.easeInOut(duration: 0.1), value: isPressed)
+    .catbirdAnimation(Motion.instant, value: isPressed)
     .onLongPressGesture(minimumDuration: 0) {
       // This won't trigger, but the gesture states will
     } onPressingChanged: { pressing in
@@ -337,6 +343,7 @@ struct EnhancedTagChip: View {
 }
 
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
   @Previewable @State var tags: [String] = ["swift", "ios", "development", "mobile", "app"]
   
@@ -348,3 +355,4 @@ struct EnhancedTagChip: View {
   .padding()
   .background(Color.systemGray6)
 }
+#endif

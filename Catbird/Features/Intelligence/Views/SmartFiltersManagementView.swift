@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -251,7 +252,12 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to update Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "update this filter", comment: "Action phrase when toggling a Smart Filter rule fails")
+      )
     }
   }
 
@@ -266,7 +272,12 @@ struct SmartFiltersManagementView: View {
         kind: .deleted(rule)
       )
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to delete Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this filter", comment: "Action phrase when deleting a Smart Filter rule fails")
+      )
     }
   }
 
@@ -300,7 +311,12 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to undo Smart Filter change: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "undo this change", comment: "Action phrase when undoing a Smart Filter change fails")
+      )
     }
   }
 }

@@ -117,7 +117,9 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingAccounts) {
-            AccountSwitcherView().environment(AppStateManager.shared)
+            AccountSwitcherView()
+                .environment(AppStateManager.shared)
+                .environment(sceneContext)
         }
         .confirmationDialog("Unsaved Settings", isPresented: $showingDeparture, titleVisibility: .visible) {
             Button("Save") { resolveDeparture(save: true) }
@@ -320,6 +322,7 @@ struct SettingsView: View {
         case .appearance: String(localized: "Theme, accent color, app icon", comment: "Settings home row summary.")
         case .accessibility: String(localized: "Motion, contrast, haptics, alt text", comment: "Settings home row summary.")
         case .helpAbout: String(localized: "Contact support, legal, licenses", comment: "Settings home row summary.")
+        case .supportCatbird: String(localized: "Leave an optional tip to support Catbird", comment: "Settings home row summary.")
         case .advanced: String(localized: "Servers, storage, troubleshooting", comment: "Settings home row summary.")
         default: ""
         }
@@ -328,6 +331,7 @@ struct SettingsView: View {
     private func symbol(for screen: SettingsScreenID) -> String {
         if screen == .messages { return "bubble.left.and.bubble.right" }
         if screen == .askCatbird { return "sparkles" }
+        if screen == .supportCatbird { return "heart.fill" }
         return switch family(for: screen) {
         case .account: "person.fill"
         case .privacy: "hand.raised.fill"
@@ -348,12 +352,12 @@ struct SettingsView: View {
         case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
         case .notifications, .activitySubscriptions: .notifications
         case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: .feeds
-        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: .moderation
+        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: .moderation
         case .mediaLinks, .externalMedia: .media
         case .language: .language
         case .appearance, .appIcon: .appearance
         case .accessibility, .textReadability: .accessibility
-        case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
+        case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
         case .advanced, .providers, .troubleshooting, .systemLogs, .cache: .advanced
         }
     }
@@ -385,8 +389,10 @@ extension Bundle {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     SettingsView()
   }
 }
+#endif

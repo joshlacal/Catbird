@@ -96,7 +96,6 @@ enum PostEntityCache {
   /// persistent shared cache, including writes not yet flushed by this
   /// process. Identifiers with no matching entry are omitted. As with
   /// `upsert`, keep the default `appGroupDefaults` outside tests.
-  @available(iOS 18.0, *)
   static func entities(
     for identifiers: [String],
     defaults: UserDefaults? = appGroupDefaults
@@ -165,7 +164,6 @@ enum PostEntityCache {
 
 // MARK: - PostEntity convenience init
 
-@available(iOS 18.0, *)
 extension PostEntity {
   /// Creates a PostEntity from a persisted cache entry without requiring the
   /// full PostView. Used by PostEntityCache.entities(for:).

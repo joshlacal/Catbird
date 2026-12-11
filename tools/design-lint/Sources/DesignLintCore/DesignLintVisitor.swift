@@ -44,6 +44,10 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
+        if normalized.contains("Tests/") || normalized.hasSuffix("Tests.swift") {
+            exempt.insert(.rawErrorCopy)
+        }
+
         return FileRuleExemptions(exemptRules: exempt)
     }
 }
@@ -58,6 +62,14 @@ public final class DesignLintVisitor: SyntaxVisitor {
     private let exemptions: FileRuleExemptions
     private var nonCatbirdButtonDepth: Int = 0
     private var pushedButtonNodeIDs: Set<SyntaxIdentifier> = []
+    private var previewDepth: Int = 0
+    private var pushedPreviewNodeIDs: Set<SyntaxIdentifier> = []
+    private var approvedDomainErrorTypes: Set<String> = [
+        "UserFacingLocalizedError",
+        "ChatError",
+        "ChatManager.ChatError",
+    ]
+    private var approvedDomainErrorVarsStack: [Set<String>] = [[]]
 
     private static let layoutStackTypes: Set<String> = [
         "VStack", "HStack", "LazyVStack", "LazyHStack", "VStackLayout", "HStackLayout", "Grid",
@@ -106,6 +118,48 @@ public final class DesignLintVisitor: SyntaxVisitor {
 
     private static let interactiveRootTypes: Set<String> = [
         "Button", "Link", "Menu", "ShareLink", "EditButton", "PasteButton",
+    ]
+
+    private static let loggingMethodNames: Set<String> = [
+        "debug", "info", "notice", "warning", "error", "fault", "critical", "trace", "log",
+        "appendLog", "recordError", "recordDiagnostic",
+    ]
+
+    private static let loggingFreeFunctions: Set<String> = [
+        "os_log", "print", "debugPrint", "NSLog", "dump",
+        "assertionFailure", "preconditionFailure", "fatalError",
+    ]
+
+    private static let uiErrorSinkTypes: Set<String> = [
+        "Text", "Label", "CatbirdNotice", "ToastItem",
+        "ErrorStateView", "ContentUnavailableView", "ContentUnavailableStateView",
+        "FeedDiscoveryRetryView", "Alert", "Button",
+        "errorBanner", "onError",
+    ]
+
+    private static let nonUIStringInspectionMethods: Set<String> = [
+        "contains", "localizedCaseInsensitiveContains", "hasPrefix", "hasSuffix",
+        "lowercased", "uppercased", "range", "isEmpty", "count", "utf8",
+    ]
+
+    private static let uiErrorStateExactNames: Set<String> = [
+        "error", "message", "failure", "state", "status", "phase",
+        "detail", "subtitle", "title", "reason", "issue", "notice",
+        "alert", "toast", "banner",
+    ]
+
+    private static let uiErrorStateSubstrings: [String] = [
+        "error", "message", "issue", "failure", "alert", "banner", "toast", "notice",
+        "state", "status", "phase",
+    ]
+
+    private static let nonUIVariableSubstrings: [String] = [
+        "diagnostic", "debug", "log", "telemetry", "raw",
+    ]
+
+    private static let uiLocalVarExactNames: Set<String> = [
+        "errorMessage", "alertMessage", "bannerMessage", "toastMessage",
+        "failureMessage", "displayMessage", "userMessage", "errorText",
     ]
 
     public init(
@@ -203,7 +257,97 @@ public final class DesignLintVisitor: SyntaxVisitor {
             )
         }
 
+        // Raw .localizedDescription leaked into UI state or views
+        if name == "localizedDescription" {
+            checkRawErrorCopy(node)
+        }
+
         return .visitChildren
+    }
+
+    // MARK: - Domain Error & Scope Tracking (raw_error_copy)
+
+    public override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    public override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    public override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    public override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+        registerIfUserFacingDomainError(
+            name: node.extendedType.trimmedDescription,
+            inheritanceClause: node.inheritanceClause
+        )
+        return .visitChildren
+    }
+
+    public override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        var vars: Set<String> = []
+        for param in node.signature.parameterClause.parameters {
+            let typeName = baseTypeName(from: param.type)
+            if approvedDomainErrorTypes.contains(typeName) {
+                let localName = (param.secondName ?? param.firstName).text
+                if localName != "_" {
+                    vars.insert(localName)
+                }
+            }
+        }
+        approvedDomainErrorVarsStack.append(vars)
+        return .visitChildren
+    }
+
+    public override func visitPost(_ node: FunctionDeclSyntax) {
+        if approvedDomainErrorVarsStack.count > 1 {
+            approvedDomainErrorVarsStack.removeLast()
+        }
+    }
+
+    public override func visit(_ node: OptionalBindingConditionSyntax) -> SyntaxVisitorContinueKind {
+        if let ident = node.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+           let initExpr = node.initializer?.value
+        {
+            if isApprovedDomainErrorExpression(initExpr) {
+                approvedDomainErrorVarsStack[approvedDomainErrorVarsStack.count - 1].insert(ident)
+            }
+        }
+        return .visitChildren
+    }
+
+    public override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        for binding in node.bindings {
+            guard let ident = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
+            if let typeAnn = binding.typeAnnotation,
+               approvedDomainErrorTypes.contains(baseTypeName(from: typeAnn.type))
+            {
+                approvedDomainErrorVarsStack[approvedDomainErrorVarsStack.count - 1].insert(ident)
+            } else if let initExpr = binding.initializer?.value, isApprovedDomainErrorExpression(initExpr) {
+                approvedDomainErrorVarsStack[approvedDomainErrorVarsStack.count - 1].insert(ident)
+            }
+        }
+        return .visitChildren
+    }
+
+    public override func visit(_ node: MacroExpansionDeclSyntax) -> SyntaxVisitorContinueKind {
+        if node.macroName.text == "Preview" {
+            pushedPreviewNodeIDs.insert(node.id)
+            previewDepth += 1
+        }
+        return .visitChildren
+    }
+
+    public override func visitPost(_ node: MacroExpansionDeclSyntax) {
+        if pushedPreviewNodeIDs.remove(node.id) != nil {
+            previewDepth -= 1
+        }
     }
 
     // MARK: - Assignments (UIKit .layer.cornerRadius =)
@@ -237,7 +381,10 @@ public final class DesignLintVisitor: SyntaxVisitor {
     }
 
     public override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
-        if node.macroName.text == "colorLiteral" {
+        if node.macroName.text == "Preview" {
+            pushedPreviewNodeIDs.insert(node.id)
+            previewDepth += 1
+        } else if node.macroName.text == "colorLiteral" {
             record(
                 .rawColor,
                 at: node,
@@ -247,6 +394,35 @@ public final class DesignLintVisitor: SyntaxVisitor {
         return .visitChildren
     }
 
+    public override func visitPost(_ node: MacroExpansionExprSyntax) {
+        if pushedPreviewNodeIDs.remove(node.id) != nil {
+            previewDepth -= 1
+        }
+    }
+
+    // MARK: - Availability Guards (#available / @available)
+
+    public override func visit(_ node: AvailabilityConditionSyntax) -> SyntaxVisitorContinueKind {
+        checkAvailabilityArguments(
+            node.availabilityArguments,
+            at: node,
+            keyword: node.availabilityKeyword.text
+        )
+        return .visitChildren
+    }
+
+    public override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
+        if node.attributeName.trimmedDescription == "available",
+           case .availability(let availabilityArguments) = node.arguments
+        {
+            checkAvailabilityArguments(
+                availabilityArguments,
+                at: node,
+                keyword: "@available"
+            )
+        }
+        return .visitChildren
+    }
     private func isLayerReference(_ expr: ExprSyntax?) -> Bool {
         guard let expr else { return false }
         if let member = expr.as(MemberAccessExprSyntax.self), member.declName.baseName.text == "layer" {
@@ -821,6 +997,270 @@ public final class DesignLintVisitor: SyntaxVisitor {
         return nil
     }
 
+    // MARK: - Raw Error Copy Check (raw_error_copy)
+
+    private func registerIfUserFacingDomainError(name: String, inheritanceClause: InheritanceClauseSyntax?) {
+        guard let inheritanceClause else { return }
+        for inherited in inheritanceClause.inheritedTypes {
+            let typeText = inherited.type.trimmedDescription
+            if typeText == "UserFacingLocalizedError" || typeText.hasSuffix(".UserFacingLocalizedError") {
+                approvedDomainErrorTypes.insert(name)
+                if let shortName = name.split(separator: ".").last {
+                    approvedDomainErrorTypes.insert(String(shortName))
+                }
+            }
+        }
+    }
+
+    private func baseTypeName(from type: TypeSyntax) -> String {
+        if let optional = type.as(OptionalTypeSyntax.self) {
+            return baseTypeName(from: optional.wrappedType)
+        }
+        if let implicitlyUnwrapped = type.as(ImplicitlyUnwrappedOptionalTypeSyntax.self) {
+            return baseTypeName(from: implicitlyUnwrapped.wrappedType)
+        }
+        if let someOrAny = type.as(SomeOrAnyTypeSyntax.self) {
+            return baseTypeName(from: someOrAny.constraint)
+        }
+        return type.trimmedDescription
+    }
+
+    private func isApprovedDomainErrorVar(_ name: String) -> Bool {
+        for frame in approvedDomainErrorVarsStack.reversed() {
+            if frame.contains(name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func isApprovedDomainErrorExpression(_ expr: ExprSyntax?) -> Bool {
+        guard let expr else { return false }
+        if let optionalChain = expr.as(OptionalChainingExprSyntax.self) {
+            return isApprovedDomainErrorExpression(optionalChain.expression)
+        }
+        if let forceUnwrap = expr.as(ForceUnwrapExprSyntax.self) {
+            return isApprovedDomainErrorExpression(forceUnwrap.expression)
+        }
+        if let tuple = expr.as(TupleExprSyntax.self), tuple.elements.count == 1, let only = tuple.elements.first {
+            return isApprovedDomainErrorExpression(only.expression)
+        }
+        if let asExpr = expr.as(AsExprSyntax.self) {
+            return approvedDomainErrorTypes.contains(baseTypeName(from: asExpr.type))
+        }
+        if let seq = expr.as(SequenceExprSyntax.self) {
+            for elem in seq.elements {
+                if let asExpr = elem.as(UnresolvedAsExprSyntax.self) {
+                    _ = asExpr
+                    // Check the following type expression in the sequence
+                    if let idx = seq.elements.firstIndex(of: elem) {
+                        let nextIdx = seq.elements.index(after: idx)
+                        if nextIdx < seq.elements.endIndex,
+                           let typeExpr = seq.elements[nextIdx].as(TypeExprSyntax.self),
+                           approvedDomainErrorTypes.contains(baseTypeName(from: typeExpr.type))
+                        {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        if let ref = expr.as(DeclReferenceExprSyntax.self) {
+            return isApprovedDomainErrorVar(ref.baseName.text) || approvedDomainErrorTypes.contains(ref.baseName.text)
+        }
+        if let member = expr.as(MemberAccessExprSyntax.self) {
+            if let base = member.base {
+                let baseText = base.trimmedDescription
+                if approvedDomainErrorTypes.contains(baseText) {
+                    return true
+                }
+                if isApprovedDomainErrorExpression(base) {
+                    return true
+                }
+            }
+        }
+        if let call = expr.as(FunctionCallExprSyntax.self) {
+            if let ident = calleeIdentifier(call), approvedDomainErrorTypes.contains(ident) {
+                return true
+            }
+            if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+               isApprovedDomainErrorExpression(member.base)
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func checkRawErrorCopy(_ node: MemberAccessExprSyntax) {
+        guard previewDepth == 0 else { return }
+        guard !isApprovedDomainErrorExpression(node.base) else { return }
+        guard !isInsideLoggingOrDiagnosticCall(node) else { return }
+        guard !isNonUIControlFlowOrInspection(node) else { return }
+
+        if let sinkContext = rawErrorCopySinkContext(for: node) {
+            record(
+                .rawErrorCopy,
+                at: node,
+                message: "Avoid exposing raw `error.localizedDescription` in \(sinkContext); use `UserFacingError.message(for:action:)` or `ErrorStateView` (and log the raw error via `os.Logger`)."
+            )
+        }
+    }
+
+    private func isInsideLoggingOrDiagnosticCall(_ node: MemberAccessExprSyntax) -> Bool {
+        var current = node.parent
+        while let parent = current {
+            if let call = parent.as(FunctionCallExprSyntax.self) {
+                if let ident = calleeIdentifier(call), Self.loggingFreeFunctions.contains(ident) {
+                    return true
+                }
+                if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+                    let methodName = member.declName.baseName.text
+                    let baseLower = (member.base?.trimmedDescription ?? "").lowercased()
+                    if Self.loggingMethodNames.contains(methodName) && baseLower.contains("log") {
+                        return true
+                    }
+                }
+            }
+            if parent.is(CodeBlockItemSyntax.self) || parent.is(FunctionDeclSyntax.self) {
+                break
+            }
+            current = parent.parent
+        }
+        return false
+    }
+
+    private func isNonUIControlFlowOrInspection(_ node: MemberAccessExprSyntax) -> Bool {
+        // Direct string inspection like `error.localizedDescription.contains("cancelled")`
+        if let parentMember = node.parent?.as(MemberAccessExprSyntax.self),
+           parentMember.base?.id == node.id,
+           Self.nonUIStringInspectionMethods.contains(parentMember.declName.baseName.text)
+        {
+            return true
+        }
+
+        // Used inside an `if`/`guard`/`while` condition or `switch` subject/case (without being inside a UI sink)
+        var current = node.parent
+        while let parent = current {
+            if let call = parent.as(FunctionCallExprSyntax.self) {
+                if let ident = calleeIdentifier(call), Self.uiErrorSinkTypes.contains(ident) || ident == "String" {
+                    return false
+                }
+            }
+            if parent.is(ConditionElementSyntax.self) || parent.is(SwitchCaseLabelSyntax.self) {
+                return true
+            }
+            if parent.is(CodeBlockSyntax.self) || parent.is(ClosureExprSyntax.self) {
+                break
+            }
+            current = parent.parent
+        }
+        return false
+    }
+
+    private func rawErrorCopySinkContext(for node: MemberAccessExprSyntax) -> String? {
+        var current: Syntax? = Syntax(node)
+        while let parent = current?.parent {
+            // 1. String(localized: "...\(error.localizedDescription)...")
+            if let call = parent.as(FunctionCallExprSyntax.self),
+               calleeIdentifier(call) == "String",
+               let localizedArg = argument(named: "localized", in: call.arguments),
+               isDescendant(node, of: localizedArg)
+            {
+                return "`String(localized:)`"
+            }
+
+            // 2. Passed directly to SwiftUI / UI components (Text, Label, CatbirdNotice, ToastItem, etc.)
+            if let call = parent.as(FunctionCallExprSyntax.self) {
+                if let ident = calleeIdentifier(call), Self.uiErrorSinkTypes.contains(ident) {
+                    return "`\(ident)`"
+                }
+                if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+                    let methodName = member.declName.baseName.text
+                    if Self.uiErrorSinkTypes.contains(methodName) {
+                        return "`\(methodName)`"
+                    }
+                }
+            }
+
+            // 3. Assigned to a UI state property (`errorMessage = error.localizedDescription`, `state = .failed(...)`, etc.)
+            if let seq = parent.as(SequenceExprSyntax.self) {
+                let elements = Array(seq.elements)
+                for i in 0..<elements.count {
+                    guard elements[i].is(AssignmentExprSyntax.self), i > 0, i + 1 < elements.count else { continue }
+                    let rhsContainsNode = elements[(i + 1)...].contains { isDescendant(node, of: $0) }
+                    if rhsContainsNode, let lhsName = assignmentTargetIdentifier(elements[i - 1]) {
+                        if isUIErrorStatePropertyName(lhsName) {
+                            return "UI state assignment `\(lhsName)`"
+                        }
+                    }
+                }
+            }
+
+            // 4. Local UI error message variable (`let errorMessage = error.localizedDescription`)
+            if let binding = parent.as(PatternBindingSyntax.self),
+               let initClause = binding.initializer,
+               isDescendant(node, of: initClause),
+               let ident = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+               Self.uiLocalVarExactNames.contains(ident)
+            {
+                return "UI message variable `\(ident)`"
+            }
+
+            // 5. Returning a `.failed(...)` or `.error(...)` UI state case
+            if let ret = parent.as(ReturnStmtSyntax.self),
+               let expr = ret.expression,
+               let call = expr.as(FunctionCallExprSyntax.self),
+               let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+               member.base == nil,
+               ["failed", "error"].contains(member.declName.baseName.text)
+            {
+                return "UI error state `.\(member.declName.baseName.text)(...)`"
+            }
+
+            // Stop walking past enclosing statement/function boundaries (but allow closures inside assignments/calls)
+            if parent.is(FunctionDeclSyntax.self) || parent.is(AccessorDeclSyntax.self) {
+                break
+            }
+            current = parent
+        }
+        return nil
+    }
+
+    private func isDescendant(_ node: some SyntaxProtocol, of ancestor: some SyntaxProtocol) -> Bool {
+        var cur: Syntax? = Syntax(node)
+        while let c = cur {
+            if c.id == ancestor.id {
+                return true
+            }
+            cur = c.parent
+        }
+        return false
+    }
+
+    private func assignmentTargetIdentifier(_ expr: ExprSyntax) -> String? {
+        if let ref = expr.as(DeclReferenceExprSyntax.self) {
+            return ref.baseName.text
+        }
+        if let member = expr.as(MemberAccessExprSyntax.self) {
+            return member.declName.baseName.text
+        }
+        return nil
+    }
+
+    private func isUIErrorStatePropertyName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        for excluded in Self.nonUIVariableSubstrings {
+            if lower.contains(excluded) {
+                return false
+            }
+        }
+        if Self.uiErrorStateExactNames.contains(lower) {
+            return true
+        }
+        return Self.uiErrorStateSubstrings.contains { lower.contains($0) }
+    }
+
     // MARK: - AST Helpers
 
     private struct ModifierStep {
@@ -970,6 +1410,113 @@ public final class DesignLintVisitor: SyntaxVisitor {
             .replacingOccurrences(of: "  ", with: " ")
         if compact.count <= max { return compact }
         return String(compact.prefix(max)) + "…"
+    }
+
+    // MARK: - Obsolete Availability Enforcement
+
+    private struct OSVersion: Comparable {
+        let major: Int
+        let minor: Int
+        let patch: Int
+
+        static func parse(_ text: String) -> OSVersion? {
+            let parts = text.split(separator: ".").compactMap { Int($0) }
+            guard !parts.isEmpty else { return nil }
+            return OSVersion(
+                major: parts[0],
+                minor: parts.count > 1 ? parts[1] : 0,
+                patch: parts.count > 2 ? parts[2] : 0
+            )
+        }
+
+        static func < (lhs: OSVersion, rhs: OSVersion) -> Bool {
+            if lhs.major != rhs.major { return lhs.major < rhs.major }
+            if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+            return lhs.patch < rhs.patch
+        }
+    }
+
+    private static let iOSDeploymentFloor = OSVersion(major: 18, minor: 0, patch: 0)
+    private static let macOSDeploymentFloor = OSVersion(major: 15, minor: 6, patch: 0)
+
+    private var ignoresMacCatalystAvailability: Bool {
+        let normalized = file.replacingOccurrences(of: "\\", with: "/")
+        return normalized.hasPrefix("Catbird/")
+            || normalized.hasPrefix("NotificationServiceExtension/")
+    }
+
+    private func checkAvailabilityArguments(
+        _ arguments: AvailabilityArgumentListSyntax,
+        at node: some SyntaxProtocol,
+        keyword: String
+    ) {
+        var sawPlatformVersion = false
+        var hasFutureVersion = false
+
+        for element in arguments {
+            switch element.argument {
+            case .availabilityLabeledArgument:
+                // Non-OS availability metadata (deprecated:, introduced:, obsoleted:, renamed:, message:)
+                return
+            case .token(let token):
+                if token.text == "*" {
+                    continue
+                }
+                // Bare keyword like deprecated / unavailable / noasync, or unversioned platform name
+                return
+            case .availabilityVersionRestriction(let platformVersion):
+                guard let versionText = platformVersion.version?.trimmedDescription,
+                      let version = OSVersion.parse(versionText)
+                else {
+                    // Platform without version (e.g. `@available(iOS, unavailable)`)
+                    return
+                }
+                sawPlatformVersion = true
+                let platform = platformVersion.platform.text
+                switch platform {
+                case "iOS", "iOSApplicationExtension":
+                    if version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "macOS", "macOSApplicationExtension":
+                    if version > Self.macOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "macCatalyst", "macCatalystApplicationExtension":
+                    if !ignoresMacCatalystAvailability, version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "anyAppleOS":
+                    if version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "tvOS", "watchOS", "visionOS",
+                     "tvOSApplicationExtension", "watchOSApplicationExtension", "visionOSApplicationExtension":
+                    // Not targeted by Catbird; does not justify keeping an otherwise-obsolete guard
+                    break
+                default:
+                    // Unknown platform — preserve conservatively
+                    hasFutureVersion = true
+                }
+            }
+        }
+
+        guard sawPlatformVersion, !hasFutureVersion else { return }
+
+        let argsText = truncate(arguments.trimmedDescription, max: 60)
+        if keyword == "@available" {
+            record(
+                .obsoleteAvailability,
+                at: node,
+                message: "Obsolete @available(\(argsText)) is redundant under Catbird's deployment targets (iOS 18.0, macOS 15.6); remove the annotation."
+            )
+        } else {
+            record(
+                .obsoleteAvailability,
+                at: node,
+                message: "Obsolete \(keyword)(\(argsText)) is always satisfied by Catbird's deployment targets (iOS 18.0, macOS 15.6); unwrap the check and remove dead fallback branches."
+            )
+        }
     }
 }
 

@@ -580,21 +580,19 @@ struct ModernTextEditor: View {
         
         // Note: AdaptiveImageGlyph detection would require the actual SwiftUI attribute scope
         // For now, we'll implement a placeholder that could be enhanced with the real API
-        if #available(iOS 18.0, *) {
-            // In a real implementation, you would enumerate adaptive image glyphs
-            // text.enumerateAttribute(\.adaptiveImageGlyph, in: text.startIndex..<text.endIndex, options: []) { glyph, range, _ in
-            //     if let adaptiveGlyph = glyph {
-            //         genmojiData.append(adaptiveGlyph.imageContent)
-            //     }
-            // }
-            
-            // Placeholder implementation - in practice this would detect actual Genmoji
-            let textString = String(text.characters)
-            if textString.contains("🎨") || textString.contains("✨") {
-                // Placeholder: detect emoji that might represent Genmoji
-                if let placeholderData = "genmoji_placeholder".data(using: .utf8) {
-                    genmojiData.append(placeholderData)
-                }
+        // In a real implementation, you would enumerate adaptive image glyphs
+        // text.enumerateAttribute(\.adaptiveImageGlyph, in: text.startIndex..<text.endIndex, options: []) { glyph, range, _ in
+        //     if let adaptiveGlyph = glyph {
+        //         genmojiData.append(adaptiveGlyph.imageContent)
+        //     }
+        // }
+        
+        // Placeholder implementation - in practice this would detect actual Genmoji
+        let textString = String(text.characters)
+        if textString.contains("🎨") || textString.contains("✨") {
+            // Placeholder: detect emoji that might represent Genmoji
+            if let placeholderData = "genmoji_placeholder".data(using: .utf8) {
+                genmojiData.append(placeholderData)
             }
         }
         

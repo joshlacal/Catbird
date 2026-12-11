@@ -26,7 +26,7 @@ struct DiscoveryView: View {
     @State private var showInviteScanner = false
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.sectionLarge) {
+            VStack(alignment: .leading, spacing: Space.x3l) {
                 // SRCH-015: Saved Searches Section
                 if !viewModel.savedSearches.isEmpty {
                     SavedSearchesSection(
@@ -98,8 +98,8 @@ struct DiscoveryView: View {
                 
             }
             .mainContentFrame()
-            .padding(.top, DesignTokens.Spacing.lg)
-            .padding(.bottom, DesignTokens.Spacing.section)
+            .padding(.top, Space.lg)
+            .padding(.bottom, Space.xxl)
         }
         .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .scrollDismissesKeyboard(.immediately)
@@ -227,10 +227,10 @@ struct DiscoveryToolsSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.base) {
+        VStack(alignment: .leading, spacing: Space.md) {
             DiscoverySectionHeader("Explore More", subtitle: "People, feeds, and ways to connect.") {}
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 280 : 250), spacing: DesignTokens.Spacing.base)],
+                columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 280 : 250), spacing: Space.md)],
                 alignment: .leading,
                 spacing: 0
             ) {
@@ -247,13 +247,13 @@ struct DiscoveryToolsSection: View {
 
     private func tool(_ title: LocalizedStringResource, detail: LocalizedStringResource, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: DesignTokens.Spacing.base) {
+            HStack(alignment: .center, spacing: Space.md) {
                 Image(systemName: icon)
                     .appFont(AppTextRole.title3)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 32)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text(title)
                         .appFont(size: Typography.Size.body, weight: .medium, relativeTo: .body)
                         .foregroundStyle(.primary)
@@ -269,7 +269,7 @@ struct DiscoveryToolsSection: View {
             }
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 16)
-            .padding(.vertical, DesignTokens.Spacing.base)
+            .padding(.vertical, Space.md)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
@@ -684,6 +684,7 @@ private extension AllTrendingTopicsView {
   }
 }
 
+#if DEBUG
 #Preview("DiscoveryView") {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -699,3 +700,4 @@ private extension AllTrendingTopicsView {
     }
   }
 }
+#endif

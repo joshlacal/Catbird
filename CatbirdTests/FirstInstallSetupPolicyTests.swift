@@ -73,6 +73,91 @@ struct FirstInstallSetupPolicyTests {
 
     #expect(FirstInstallSetupPolicy.hasCompleted(for: didA, accountHash: hashA, defaults: store.standard))
     #expect(!FirstInstallSetupPolicy.hasCompleted(for: didB, accountHash: hashB, defaults: store.standard))
+    #expect(FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+  }
+
+  @Test("Device-level completion skips FirstInstallSetupSheet for secondary accounts without mutating MLS intro state")
+  func deviceCompletionSkipsSecondaryAccountWithoutMutatingMLS() throws {
+    let store = IsolatedDefaults()
+    defer { store.cleanup() }
+    let settings = store.settings()
+    let didA = Self.freshDID("primary")
+    let didB = Self.freshDID("secondary")
+    let hashA = try MLSAppGroupStorage.accountDidHash(for: didA)
+    let hashB = try MLSAppGroupStorage.accountDidHash(for: didB)
+
+    // Fresh device has not completed setup yet.
+    #expect(!FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+
+    let primaryDecision = FirstInstallSetupPolicy.evaluate(
+      FirstInstallSetupEligibilityInput(
+        accountDID: didA,
+        alreadyCompleted: false,
+        hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard),
+        notificationAuthorizationStatus: .notDetermined,
+        isMLSRuntimeAllowed: false,
+        shouldPresentMLSIntro: settings.shouldPresentMLSIntro(for: didA)
+      )
+    )
+    #expect(
+      primaryDecision == .present(
+        FirstInstallSetupOptions(
+          showPushNotifications: true,
+          showEncryptedChat: true,
+          circlesMode: .hidden
+        )
+      )
+    )
+
+    // Primary account completes setup -> device completion is recorded.
+    FirstInstallSetupPolicy.markCompleted(for: didA, accountHash: hashA, defaults: store.standard)
+    #expect(FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+
+    // Secondary account signs in on the configured device -> skips setup and marks per-account completed.
+    let secondaryDecision = FirstInstallSetupPolicy.evaluate(
+      FirstInstallSetupEligibilityInput(
+        accountDID: didB,
+        alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(for: didB, accountHash: hashB, defaults: store.standard),
+        hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard),
+        notificationAuthorizationStatus: .notDetermined,
+        isMLSRuntimeAllowed: settings.isMLSRuntimeAllowed(for: didB),
+        shouldPresentMLSIntro: settings.shouldPresentMLSIntro(for: didB),
+        circlesEnabled: true
+      )
+    )
+    #expect(secondaryDecision == .skipAndMarkCompleted)
+
+    // Deferral preconditions still take precedence over device completion.
+    let deferredSecondary = FirstInstallSetupPolicy.evaluate(
+      FirstInstallSetupEligibilityInput(
+        accountDID: didB,
+        alreadyCompleted: false,
+        hasCompletedOnDevice: true,
+        hasAcceptedCommunityStandards: false
+      )
+    )
+    #expect(deferredSecondary == .deferPresentation)
+
+    // Marking the secondary account completed must leave its Encrypted Chat intro untouched.
+    FirstInstallSetupPolicy.markCompleted(for: didB, accountHash: hashB, defaults: store.standard)
+    #expect(FirstInstallSetupPolicy.hasCompleted(for: didB, accountHash: hashB, defaults: store.standard))
+    #expect(settings.isMLSChatEnabled(for: didB))
+    #expect(!settings.isMLSUserDisabled(for: didB))
+    #expect(settings.shouldPresentMLSIntro(for: didB))
+    #expect(!settings.isMLSRuntimeAllowed(for: didB))
+  }
+
+  @Test("Legacy per-account completion key backfills device-level completion on upgraded devices")
+  func legacyPerAccountKeyBackfillsDeviceCompletion() throws {
+    let store = IsolatedDefaults()
+    defer { store.cleanup() }
+    let didA = Self.freshDID("legacy")
+    let hashA = try MLSAppGroupStorage.accountDidHash(for: didA)
+    let legacyKey = try #require(FirstInstallSetupPolicy.completionKey(for: didA, accountHash: hashA))
+
+    #expect(!FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+    store.standard.set(true, forKey: legacyKey)
+    #expect(FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
   }
 
   // MARK: - Presentation Gating
@@ -316,7 +401,7 @@ struct FirstInstallSetupPolicyTests {
 
   // MARK: - Default Toggle States
 
-  @Test("Default toggles: Push ON, Encrypted Chat OFF, Circles hidden/OFF/ON by capability")
+  @Test("Default toggles: everything offered starts on, so one Continue sets the account up")
   func defaultToggleStatesMatchSpec() {
     let standard = FirstInstallSetupOptions(
       showPushNotifications: true,
@@ -327,7 +412,7 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       standard.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
+        enableEncryptedChat: true,
         enableCircles: false
       )
     )
@@ -341,8 +426,8 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       spacesNeedsAuth.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
-        enableCircles: false
+        enableEncryptedChat: true,
+        enableCircles: true
       )
     )
 
@@ -355,7 +440,7 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       spacesEnabled.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
+        enableEncryptedChat: true,
         enableCircles: true
       )
     )
@@ -366,7 +451,14 @@ struct FirstInstallSetupPolicyTests {
       circlesMode: .hidden
     )
     #expect(!pushAlreadyDetermined.defaultSelection.enablePushNotifications)
-    #expect(!pushAlreadyDetermined.defaultSelection.enableEncryptedChat)
+    #expect(pushAlreadyDetermined.defaultSelection.enableEncryptedChat)
+
+    let chatAlreadyDecided = FirstInstallSetupOptions(
+      showPushNotifications: true,
+      showEncryptedChat: false,
+      circlesMode: .hidden
+    )
+    #expect(!chatAlreadyDecided.defaultSelection.enableEncryptedChat)
   }
 
   // MARK: - Automated Launch Detection

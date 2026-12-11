@@ -9,6 +9,7 @@ struct ChatTroubleshootingSettingsView: View {
   @State private var isResetting = false
   @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
   @State private var showsResetRefused = false
+  @State private var isShowingSupportSheet = false
 
   init(initialFocus: SettingsControlID? = nil) {
     self.initialFocus = initialFocus
@@ -16,6 +17,33 @@ struct ChatTroubleshootingSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
+      Section {
+        SettingsLink(
+          screen: .systemLogs,
+          summary: "View and export redacted app logs",
+          systemImage: "doc.text.magnifyingglass",
+          family: .advanced,
+          control: nil
+        )
+        .settingsControl(.init(rawValue: "troubleshooting.systemLogs"))
+
+        Button {
+          isShowingSupportSheet = true
+        } label: {
+          SettingsNavigationRow(
+            title: "Report a Problem",
+            summary: "Export redacted diagnostics and device info",
+            systemImage: "ladybug",
+            family: .support
+          )
+        }
+        .settingsControl(.init(rawValue: "troubleshooting.reportProblem"))
+      } header: {
+        Text("App Diagnostics")
+      } footer: {
+        Text("Diagnostic bundles are generated on this device and redact account IDs, tokens, and private messages.")
+      }
+
       if appState.isMLSRuntimeAllowed {
         Section {
           NavigationLink(destination: ChatCheckupView()) {
@@ -59,8 +87,8 @@ struct ChatTroubleshootingSettingsView: View {
           Text("Erases the encrypted chats, message history and keys stored on this device and gives it a new identity. Your chats return only if you restore an encrypted backup.")
         }
       } else {
-        Section {
-          Text("Encrypted chat is off, so there is nothing to reset on this device.")
+        Section("Encrypted Chat") {
+          Text("Encrypted chat is off, so encrypted chat tools are unavailable on this device.")
             .appFont(AppTextRole.body)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -68,9 +96,10 @@ struct ChatTroubleshootingSettingsView: View {
       }
     }
     .navigationTitle("Troubleshooting")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .modifier(ChatTroubleshootingInlineTitleModifier())
+    .sheet(isPresented: $isShowingSupportSheet) {
+      SupportReportSheet(mlsRuntimeAllowed: appState.isMLSRuntimeAllowed)
+    }
     // The same confirmation and the same reset as Encrypted Chat Backups and Authorized
     // Devices: it names what is erased and will not erase an unsaved recovery code unasked.
     .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
@@ -104,9 +133,21 @@ struct ChatTroubleshootingSettingsView: View {
   }
 }
 
+private struct ChatTroubleshootingInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+#if DEBUG
 #Preview("ChatTroubleshootingSettingsView") {
   NavigationStack {
     ChatTroubleshootingSettingsView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

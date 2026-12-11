@@ -539,15 +539,11 @@ private struct SceneComposerZoomTransitionModifier: ViewModifier {
   let namespace: Namespace.ID
 
   func body(content: Content) -> some View {
-    if #available(iOS 18.0, macOS 15.0, *) {
-      content.applyComposerNavigationTransition(
-        enabled: enabled,
-        sourceID: sourceID,
-        namespace: namespace
-      )
-    } else {
-      content
-    }
+    content.applyComposerNavigationTransition(
+      enabled: enabled,
+      sourceID: sourceID,
+      namespace: namespace
+    )
   }
 }
 

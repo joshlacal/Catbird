@@ -1,5 +1,6 @@
 import ImageIO
 import Observation
+import OSLog
 import SwiftUI
 
 /// Sheet for browsing, restoring, and deleting saved post drafts.
@@ -356,6 +357,16 @@ private struct DraftsListContent: View {
         }
       }
 
+      if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+        Section {
+          ComposerOutboxBanner(onEditedItem: { dismiss() })
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } header: {
+          Text("Outbox")
+        }
+      }
+
       if !isSyncEnabled {
         Section {
           Button {
@@ -510,9 +521,16 @@ private struct DraftsListContent: View {
     do {
       _ = try session.stash(snapshot)
     } catch {
-      appState.toastManager.show(
-        ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
-      )
+      Logger(subsystem: "blue.catbird", category: "DraftsList")
+        .error("Failed to save minimized draft: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a minimized draft fails")
+      ) {
+        appState.toastManager.show(
+          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+        )
+      }
     }
   }
 
@@ -883,7 +901,9 @@ private struct DraftThumbnail: View {
   }
 }
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
   @Previewable @Environment(AppState.self) var appState
   DraftsListView(appState: appState)
 }
+#endif

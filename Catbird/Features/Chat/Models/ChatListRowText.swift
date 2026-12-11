@@ -39,14 +39,19 @@ enum ChatListTimestampFormatter {
 
 /// The preview line under a conversation's name.
 enum ChatListPreviewLine: Equatable, Sendable {
+  /// At least one outgoing message failed to send and awaits retry or deletion.
+  case notDelivered
   /// Unsent composer text for this conversation, shown as "Draft: …".
   case draft(String)
   /// The last message (or any other preview the row already had).
   case lastMessage
 
-  /// A stored draft wins over the last message. Whitespace is collapsed so a
-  /// multi-line draft reads as one line; an empty draft is no draft.
-  static func resolve(draftText: String?) -> ChatListPreviewLine {
+  /// Failed delivery alerts win over drafts and the last message so the user
+  /// sees unsent messages in the inbox until retried or discarded. Otherwise a
+  /// stored draft wins over the last message; whitespace is collapsed so a
+  /// multi-line draft reads as one line.
+  static func resolve(draftText: String?, hasFailedSend: Bool = false) -> ChatListPreviewLine {
+    if hasFailedSend { return .notDelivered }
     guard let draftText else { return .lastMessage }
     let collapsed = draftText
       .split(whereSeparator: { $0.isWhitespace || $0.isNewline })

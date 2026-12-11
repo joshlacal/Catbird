@@ -192,7 +192,19 @@ struct AdvancedSettingsView: View {
       }
     } message: {
       if let error {
-        Text((error as NSError).domain == "AdvancedSettings" ? error.localizedDescription : (UserFacingError.message(for: error, action: "save server settings") ?? "Couldn’t save server settings. Try again."))
+        let nsError = error as NSError
+        let alertMessage: String = if nsError.domain == "AdvancedSettings",
+           let customDescription = nsError.userInfo[NSLocalizedDescriptionKey] as? String,
+           !customDescription.isEmpty
+        {
+          customDescription
+        } else {
+          UserFacingError.message(
+            for: error,
+            action: String(localized: "save server settings", comment: "Action phrase when saving server settings fails")
+          ) ?? String(localized: "Couldn’t save server settings. Try again.", comment: "Fallback error when saving server settings fails")
+        }
+        Text(alertMessage)
       }
     }
   }
@@ -528,6 +540,7 @@ struct AdvancedSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -535,4 +548,5 @@ struct AdvancedSettingsView: View {
       }
   }
 }
+#endif
 

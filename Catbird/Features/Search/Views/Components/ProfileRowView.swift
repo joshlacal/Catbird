@@ -74,11 +74,11 @@ struct ProfileRowView: View {
         Button(action: {
             path.append(NavigationDestination.profile(didString))
         }) {
-            HStack(alignment: .top, spacing: DesignTokens.Spacing.base) {
+            HStack(alignment: .top, spacing: Space.md) {
                 // Profile avatar
                 AsyncProfileImage(
                     url: avatarURL,
-                    size: DesignTokens.Size.avatarLG,
+                    size: AvatarSize.lg,
                     did: didString,
                     labels: labels
                 )
@@ -89,9 +89,9 @@ struct ProfileRowView: View {
                     handleLine
                     descriptionText
                 }
-                .frame(minHeight: DesignTokens.Size.avatarLG, alignment: .top)
+                .frame(minHeight: AvatarSize.lg, alignment: .top)
 
-                Spacer(minLength: DesignTokens.Spacing.sm)
+                Spacer(minLength: Space.sm)
 
                 // Follow button if logged in and not self
                 if appState.isAuthenticated && !isSelf {
@@ -103,8 +103,8 @@ struct ProfileRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, DesignTokens.Spacing.base)
-        .padding(.horizontal, DesignTokens.Spacing.lg)
+        .padding(.vertical, Space.md)
+        .padding(.horizontal, Space.lg)
         .entityContext(
           EntityIdentifier(for: ProfileEntity.self, identifier: didString))
         .task(id: didString, priority: .utility) {
@@ -244,6 +244,7 @@ struct ProfileRowView: View {
     }
 }
 
+#if DEBUG
 #Preview("Profile Row") {
   AsyncPreviewDataContent { appState in
     await PreviewData.myProfile(from: appState)
@@ -255,3 +256,4 @@ struct ProfileRowView: View {
     }
   }
 }
+#endif

@@ -389,10 +389,43 @@ struct AccountManagementPageResolverTests {
   }
 }
 
+@Suite("Account deletion confirmation code validation")
+struct AccountDeletionConfirmationCodeTests {
+  @Test("Normalization removes internal and outer spaces and dashes and canonicalizes valid Bluesky codes")
+  func normalizesSpacesAndDashes() throws {
+    let inputs = [
+      "AB123-CD456",
+      "  AB123-CD456  ",
+      "AB123 - CD456",
+      "AB123 CD456",
+      "AB123\t\nCD456",
+      "AB123CD456",
+      "--AB123--CD456--",
+      "AB123\u{2013}CD456",
+      "AB123\u{2014}CD456",
+    ]
+    for raw in inputs {
+      #expect(AccountDeletionConfirmationCode.isValid(raw), "Expected '\(raw)' to be valid")
+      #expect(AccountDeletionConfirmationCode.strippedAlphanumerics(raw) == "AB123CD456")
+      #expect(AccountDeletionConfirmationCode.normalize(raw) == "AB123-CD456")
+      #expect(try AccountDeletionConfirmationCode.validated(raw) == "AB123-CD456")
+    }
+  }
+
+  @Test("Malformed confirmation codes are rejected before submission",
+        arguments: ["", "   ", "\n\t", "---", "12345", "AB123-CD45", "AB123-CD4567", "AB123-CD45!", "not a valid code", "AB123_CD456"])
+  func rejectsMalformedCodes(raw: String) {
+    #expect(!AccountDeletionConfirmationCode.isValid(raw))
+    #expect(throws: PDSDirectDeletionError.self) {
+      _ = try AccountDeletionConfirmationCode.validated(raw)
+    }
+  }
+}
+
 @Suite("Hosted account deletion sequence")
 @MainActor
 struct HostedAccountDeletionSequenceTests {
-  @Test("Authentication failure cannot erase encrypted or local data")
+  @Test("Authentication failure cannot mint capabilities or erase encrypted or local data")
   func authenticationFailureStopsErasure() async {
     var events: [String] = []
     let expected = PDSDirectDeletionError.invalidCredentials(
@@ -404,17 +437,20 @@ struct HostedAccountDeletionSequenceTests {
     do {
       try await HostedAccountDeletionSequence.run(
         password: "wrong-password",
-        confirmationToken: "email-code",
-        remoteErasureConsent: .explicitlyConfirmed,
+        confirmationToken: "AB123-CD456",
         authenticateHostedAccount: {
           events.append("authenticate")
           throw expected
         },
-        eraseRemoteEncryptedData: {
-          events.append("erase-remote")
+        prepareRemoteErasure: {
+          events.append("prepare-remote")
+          return "cap-1"
         },
         deleteHostedAccount: { (_: String, _: String) in
           events.append("delete-account")
+        },
+        eraseRemoteEncryptedData: { _ in
+          events.append("erase-remote")
         },
         eraseRemainingLocalData: {
           events.append("erase-local")
@@ -428,25 +464,37 @@ struct HostedAccountDeletionSequenceTests {
     #expect(events == ["authenticate"])
   }
 
-  @Test("Rejected email code preserves local state and replacement-code retry completes")
+  @Test("Rejected email code revokes unused capability, preserves remote backups and local state, and replacement-code retry completes")
   func replacementCodeRetry() async throws {
     var events: [String] = []
 
     do {
       try await HostedAccountDeletionSequence.run(
         password: "password",
-        confirmationToken: " bad-code ",
-        remoteErasureConsent: .explicitlyConfirmed,
+        confirmationToken: " BAD12 - CD345 ",
         authenticateHostedAccount: {
           events.append("authenticate")
           return "jwt"
         },
-        eraseRemoteEncryptedData: {
-          events.append("erase-remote")
+        prepareRemoteErasure: {
+          events.append("prepare-remote")
+          return "cap-1"
+        },
+        revokeRemoteErasure: { cap in
+          events.append("revoke-\(cap)")
         },
         deleteHostedAccount: { _, token in
           events.append("delete-\(token)")
-          throw PDSDirectDeletionError.invalidToken(message: "expired")
+          throw PDSDirectDeletionError.invalidToken(message: "invalid")
+        },
+        persistPendingErasure: { cap in
+          events.append("persist-\(cap)")
+        },
+        eraseRemoteEncryptedData: { cap in
+          events.append("erase-remote-\(cap)")
+        },
+        clearPendingErasure: { cap in
+          events.append("clear-\(cap)")
         },
         eraseRemainingLocalData: {
           events.append("erase-local")
@@ -454,47 +502,90 @@ struct HostedAccountDeletionSequenceTests {
       )
       Issue.record("Expected the first email code to be rejected")
     } catch {
-      #expect(error as? PDSDirectDeletionError == .invalidToken(message: "expired"))
+      #expect(error as? PDSDirectDeletionError == .invalidToken(message: "invalid"))
     }
 
-    #expect(events == ["authenticate", "erase-remote", "delete-bad-code"])
+    #expect(events == ["authenticate", "prepare-remote", "delete-BAD12-CD345", "revoke-cap-1"])
 
-    try await HostedAccountDeletionSequence.run(
+    let outcome = try await HostedAccountDeletionSequence.run(
       password: "password",
-      confirmationToken: "replacement-code",
-      remoteErasureConsent: .explicitlyConfirmed,
+      confirmationToken: "GOOD1 23456",
       authenticateHostedAccount: {
         events.append("retry-authenticate")
         return "replacement-jwt"
       },
-      eraseRemoteEncryptedData: {
-        events.append("retry-erase-remote")
+      prepareRemoteErasure: {
+        events.append("retry-prepare-remote")
+        return "cap-2"
+      },
+      revokeRemoteErasure: { cap in
+        events.append("retry-revoke-\(cap)")
       },
       deleteHostedAccount: { session, token in
         #expect(session == "replacement-jwt")
         events.append("retry-delete-\(token)")
+      },
+      persistPendingErasure: { cap in
+        events.append("retry-persist-\(cap)")
+      },
+      eraseRemoteEncryptedData: { cap in
+        events.append("retry-erase-remote-\(cap)")
+      },
+      clearPendingErasure: { cap in
+        events.append("retry-clear-\(cap)")
       },
       eraseRemainingLocalData: {
         events.append("retry-erase-local")
       }
     )
 
+    #expect(outcome == .completed)
     #expect(events == [
       "authenticate",
-      "erase-remote",
-      "delete-bad-code",
+      "prepare-remote",
+      "delete-BAD12-CD345",
+      "revoke-cap-1",
       "retry-authenticate",
-      "retry-erase-remote",
-      "retry-delete-replacement-code",
+      "retry-prepare-remote",
+      "retry-delete-GOOD1-23456",
+      "retry-persist-cap-2",
+      "retry-erase-remote-cap-2",
+      "retry-clear-cap-2",
       "retry-erase-local",
     ])
   }
 
-  @Test("Missing password or email code stops before authentication")
-  func missingInputStopsBeforeAuthentication() async {
+  @Test("Failed remote redemption after PDS deletion retains persisted capability for next-launch retry")
+  func failedRedemptionRetainsPendingCapability() async throws {
+    var persisted: [String] = []
+    var cleared: [String] = []
+    var localErased = false
+
+    let outcome = try await HostedAccountDeletionSequence.run(
+      password: "password",
+      confirmationToken: "AB123-CD456",
+      authenticateHostedAccount: { "jwt" },
+      prepareRemoteErasure: { "cap-retry" },
+      deleteHostedAccount: { _, _ in },
+      persistPendingErasure: { cap in persisted.append(cap) },
+      eraseRemoteEncryptedData: { _ in throw URLError(.notConnectedToInternet) },
+      clearPendingErasure: { cap in cleared.append(cap) },
+      eraseRemainingLocalData: { localErased = true }
+    )
+
+    #expect(outcome == .completedWithPendingRemoteErasure)
+    #expect(persisted == ["cap-retry"])
+    #expect(cleared.isEmpty)
+    #expect(localErased)
+  }
+
+  @Test("Missing password, empty code, or malformed email code stops before authentication")
+  func missingOrMalformedInputStopsBeforeAuthentication() async {
     let cases: [(String, String, PDSDirectDeletionError)] = [
-      ("", "email-code", .missingPassword),
+      ("", "AB123-CD456", .missingPassword),
       ("password", " \n ", .missingConfirmationToken),
+      ("password", "short", .invalidToken(message: nil)),
+      ("password", "AB123-CD45!", .invalidToken(message: nil)),
     ]
 
     for (password, token, expected) in cases {
@@ -503,16 +594,16 @@ struct HostedAccountDeletionSequenceTests {
         try await HostedAccountDeletionSequence.run(
           password: password,
           confirmationToken: token,
-          remoteErasureConsent: .explicitlyConfirmed,
           authenticateHostedAccount: {
             authenticated = true
             return "jwt"
           },
-          eraseRemoteEncryptedData: {},
+          prepareRemoteErasure: { "cap" },
           deleteHostedAccount: { (_: String, _: String) in },
+          eraseRemoteEncryptedData: { _ in },
           eraseRemainingLocalData: {}
         )
-        Issue.record("Expected missing input to fail")
+        Issue.record("Expected missing or malformed input to fail")
       } catch {
         #expect(error as? PDSDirectDeletionError == expected)
       }

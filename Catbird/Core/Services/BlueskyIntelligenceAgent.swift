@@ -14,7 +14,7 @@ enum ComposerWritingResult: Equatable, Sendable {
     case thread([String], route: CopilotModelRoute)
 }
 
-enum AskCatbirdAmbientError: LocalizedError, Equatable, Sendable {
+enum AskCatbirdAmbientError: UserFacingLocalizedError, Equatable, Sendable {
     case privateContentExcluded
     case emptyDraft
     case exceededCharacterLimit(limit: Int)
@@ -841,6 +841,7 @@ actor BlueskyIntelligenceAgent {
             proposalSink: proposalSink,
             postRefs: postRefs,
             entityRegistry: entityRegistry,
+            linkRegistry: linkRegistry,
             continuation: continuation,
             deltaTracker: deltaTracker,
             generation: generation,
@@ -1123,6 +1124,7 @@ actor BlueskyIntelligenceAgent {
         try await streamAndEmit(stream: runtime.stream(fullInput, level), trim: trim,
                                 sourceCollector: sourceCollector, proposalSink: proposalSink,
                                 postRefs: postRefs, entityRegistry: entityRegistry,
+                                linkRegistry: linkRegistry,
                                 continuation: continuation, generation: generation,
                                 fallbackActivityID: fallbackActivityID,
                                 validateImageAccess: {
@@ -1170,6 +1172,7 @@ actor BlueskyIntelligenceAgent {
         proposalSink: TurnProposalSink,
         postRefs: AskCatbirdPostRefs,
         entityRegistry: AskCatbirdEntityRegistry? = nil,
+        linkRegistry: AskCatbirdLinkRegistry? = nil,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker? = nil,
         generation: UInt64,
@@ -1178,6 +1181,12 @@ actor BlueskyIntelligenceAgent {
         validateImageAccess: @Sendable () async throws -> Void = {}
     ) async throws {
         try turnGeneration.check(generation)
+        if let linkRegistry {
+            let initialAllowedLinks = await linkRegistry.snapshotKeys()
+            if !initialAllowedLinks.isEmpty {
+                continuation.yield(.allowedLinks(initialAllowedLinks))
+            }
+        }
         var previousContent = ""
         var fullEmittedText = ""
         // Post & entity ids the model cites are expanded before anything is shown or saved.
@@ -1239,6 +1248,13 @@ actor BlueskyIntelligenceAgent {
             try await validateImageAccess()
             try turnGeneration.check(generation)
             continuation.yield(.source(source))
+        }
+
+        if let linkRegistry {
+            let finalAllowedLinks = await linkRegistry.snapshotKeys()
+            try await validateImageAccess()
+            try turnGeneration.check(generation)
+            continuation.yield(.allowedLinks(finalAllowedLinks))
         }
 
         for evidence in await sourceCollector.allEvidence() {
@@ -1825,6 +1841,12 @@ actor BlueskyIntelligenceAgent {
             throw BlueskyAgentError.notAThread
         }
 
+        let digestLinkRegistry = AskCatbirdLinkRegistry(seedText: bundle.posts.map(\.text))
+        let digestAllowedLinks = await digestLinkRegistry.snapshotKeys()
+        if !digestAllowedLinks.isEmpty {
+            continuation.yield(.allowedLinks(digestAllowedLinks))
+        }
+
         let prompt = """
         \(CopilotPrompt.sourceBoundary)
 
@@ -1894,6 +1916,12 @@ actor BlueskyIntelligenceAgent {
         }
         guard Self.hasMeaningfulDigestContext(bundle.posts) else {
             throw BlueskyAgentError.notAThread
+        }
+
+        let digestLinkRegistry = AskCatbirdLinkRegistry(seedText: bundle.posts.map(\.text))
+        let digestAllowedLinks = await digestLinkRegistry.snapshotKeys()
+        if !digestAllowedLinks.isEmpty {
+            continuation.yield(.allowedLinks(digestAllowedLinks))
         }
 
         let parents = bundle.posts.filter(\.isParent)

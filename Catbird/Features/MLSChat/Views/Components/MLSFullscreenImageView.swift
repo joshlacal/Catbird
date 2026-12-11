@@ -101,7 +101,9 @@ struct MLSFullscreenImageView: View {
     let effectiveDID = userDID.isEmpty ? appState.userDID : userDID
 
     // 1. Check disk cache first for full-resolution original
-    if let original = await MLSImageCache.shared.getOriginal(blobId: imageEmbed.blobId, userDID: effectiveDID) {
+    if let originalCG = await MLSImageCache.shared.getOriginalCGImage(blobId: imageEmbed.blobId, userDID: effectiveDID),
+       !Task.isCancelled,
+       let original = PlatformImage.image(from: originalCG) {
       fullImage = original
       return
     }
@@ -117,12 +119,13 @@ struct MLSFullscreenImageView: View {
         conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: effectiveDID)
       )
+      guard !Task.isCancelled else { return }
 
       guard (200...299).contains(fetchResult.responseCode), let ciphertext = fetchResult.data else {
         return
       }
 
-      let plaintext = try BlobCrypto.decrypt(
+      let plaintext = try await BlobCrypto.decryptAsync(
         ciphertext: ciphertext,
         key: imageEmbed.key,
         iv: imageEmbed.iv,
@@ -136,7 +139,10 @@ struct MLSFullscreenImageView: View {
         expectedRevision: cacheRevision
       ) else { return }
 
-      if let decodedOriginal = PlatformImage(data: plaintext) {
+      guard !Task.isCancelled else { return }
+      if let decodedCG = await MLSImageCache.shared.decodeFullResolutionImage(from: plaintext),
+         !Task.isCancelled,
+         let decodedOriginal = PlatformImage.image(from: decodedCG) {
         fullImage = decodedOriginal
       }
     } catch {
@@ -343,7 +349,8 @@ private struct MLSZoomableUIImageWrapper: UIViewControllerRepresentable {
     ZoomableImageViewController(
       uiImage: uiImage,
       altText: altText,
-      liveTextSupported: liveTextSupported
+      liveTextSupported: liveTextSupported,
+      disablePanAtMinimumZoom: true
     )
   }
 

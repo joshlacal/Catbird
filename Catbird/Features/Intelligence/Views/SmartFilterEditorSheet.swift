@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -393,8 +394,13 @@ struct SmartFilterEditorSheet: View {
       )
       errorMessage = nil
     } catch {
+      Logger(subsystem: "blue.catbird", category: "SmartFilterEditor")
+        .error("Failed to compile Smart Filter rule: \(error.localizedDescription, privacy: .public)")
       proposal = nil
-      errorMessage = error.localizedDescription
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "create this filter rule", comment: "Action phrase when compiling a Smart Filter rule fails")
+      )
     }
   }
 
@@ -424,7 +430,12 @@ struct SmartFilterEditorSheet: View {
         }
       }
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFilterEditor")
+        .error("Failed to save Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this filter", comment: "Action phrase when saving a Smart Filter rule fails")
+      )
     }
   }
 
@@ -439,7 +450,12 @@ struct SmartFilterEditorSheet: View {
       }
       savedToastRule = nil
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFilterEditor")
+        .error("Failed to undo Smart Filter rule save: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "undo that change", comment: "Action phrase when undoing a Smart Filter save fails")
+      )
     }
   }
 }

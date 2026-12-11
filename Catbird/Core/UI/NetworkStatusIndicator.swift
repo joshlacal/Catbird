@@ -19,7 +19,7 @@ struct NetworkStatusIndicator: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(Color.red)
-            .motionAwareTransition(.move(edge: .top).combined(with: .opacity), appSettings: appState.appSettings)
+            .catbirdTransition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
@@ -30,7 +30,7 @@ struct PersistentNetworkStatusIndicator: View {
     var body: some View {
         VStack(spacing: 0) {
             NetworkStatusIndicator()
-                .motionAwareAnimation(.easeInOut(duration: 0.3), value: appState.networkMonitor.isConnected, appSettings: appState.appSettings)
+                .catbirdAnimation(Motion.enter, value: appState.networkMonitor.isConnected)
             
             Spacer()
         }
@@ -80,7 +80,9 @@ extension View {
     }
 }
 
+#if DEBUG
 #Preview("NetworkStatusIndicator") {
   NetworkStatusIndicator()
     .previewWithAuthenticatedState()
 }
+#endif

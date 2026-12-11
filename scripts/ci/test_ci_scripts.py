@@ -132,8 +132,12 @@ class ShardTestsUnitTest(unittest.TestCase):
         self.assertLessEqual(max(loads) - min(loads), 50)
 
         ui_suites = shard_tests.discover_from_source(REPO_ROOT / "CatbirdUITests", "CatbirdUITests")
-        self.assertEqual(len(ui_suites), 25)
-        self.assertEqual(sum(ui_suites.values()), 140)
+        # Lower bounds plus a known suite: exact counts break whenever a UI
+        # suite or test is added on main.
+        self.assertGreaterEqual(len(ui_suites), 20)
+        self.assertGreaterEqual(sum(ui_suites.values()), 100)
+        self.assertIn("CatbirdUITests/InlineReplyComposerUITests", ui_suites)
+        self.assertTrue(all(count > 0 for count in ui_suites.values()))
 
 
 class SummarizeCoverageUnitTest(unittest.TestCase):

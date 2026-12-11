@@ -422,7 +422,7 @@ struct UpgradeBlueskyChatSheet: View {
 
         HStack(spacing: Space.sm) {
           Button {
-            PlatformApplication.copyToClipboard(inviteURL)
+            PlatformApplication.copySensitiveToClipboard(inviteURL)
             didCopyLink = true
           } label: {
             Label(
@@ -483,7 +483,11 @@ struct UpgradeBlueskyChatSheet: View {
     do {
       try await appState.optInToMLSChat()
     } catch {
-      errorMessage = error.localizedDescription
+      logger.error("Failed to opt in to MLS chat: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "set up encrypted chat", comment: "Action phrase when opting in to encrypted chat fails")
+      )
     }
   }
 
@@ -589,7 +593,7 @@ struct UpgradeBlueskyChatSheet: View {
     if sent {
       openEncryptedGroup(createdConversationId)
     } else {
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage = appState.chatManager.errorState.flatMap { UserFacingError.message(for: $0) }
         ?? (
           isGroupConversation
             ? String(localized: "Couldn’t post the invite in Bluesky Chat. You can copy the link or open the encrypted group directly.", comment: "Error when posting group upgrade invite to Bluesky chat fails")

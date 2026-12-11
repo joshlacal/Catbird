@@ -723,7 +723,12 @@ struct MLSRequestConversationGate<Content: View>: View {
       pendingRequest = nil
       onAccepted?(conversationID)
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSRequest")
+        .error("Failed to accept encrypted message request: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "accept this message request", comment: "Action phrase when accepting an encrypted message request fails")
+      )
     }
   }
 
@@ -737,7 +742,12 @@ struct MLSRequestConversationGate<Content: View>: View {
       await MLSImageCache.shared.purge(for: coordinator.accountDid)
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSRequest")
+        .error("Failed to decline encrypted message request: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "decline this message request", comment: "Action phrase when declining an encrypted message request fails")
+      )
     }
   }
 }
@@ -825,7 +835,12 @@ struct BlockChatSenderSheet: View {
       onBlocked()
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "BlockChatSender")
+        .error("Failed to block chat sender: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "block this account", comment: "Action phrase when blocking an encrypted chat sender fails")
+      )
     }
   }
 }
@@ -897,7 +912,12 @@ struct MLSReportSpamSheet: View {
       appState.toastManager.show(ToastItem(message: CatbirdModeration.sent))
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSReportSpam")
+        .error("Failed to submit encrypted chat report: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "send this report", comment: "Action phrase when submitting an encrypted chat moderation report fails")
+      )
     }
   }
 }
@@ -936,16 +956,76 @@ final class MLSBlockCoordinator {
 
   func affectedConversations(for did: String) async -> [MLSConversationModel] {
     guard let rows = try? await coordinator.listConversations(limit: 100) else { return [] }
-    let selfDID = coordinator.accountDid
-    var matched: [MLSConversationModel] = []
+    return await Self.resolveAffectedConversations(
+      for: did,
+      selfDID: coordinator.accountDid,
+      rows: rows,
+      memberCache: coordinator.memberCache,
+      fetchMessagesBatch: { ids, limit in
+        await coordinator.listMessagesBatch(conversationIds: ids, limit: limit)
+      }
+    )
+  }
+
+  /// Scans `rows` for conversations with recent messages sent by `did`, reusing valid
+  /// cached recent senders from `memberCache` and batch-fetching uncached or shallowly
+  /// cached conversations concurrently.
+  static func resolveAffectedConversations(
+    for did: String,
+    selfDID: String,
+    rows: [MLSConversationRow],
+    memberCache: MLSConversationMemberCache,
+    fetchMessagesBatch: ([String], UInt32) async -> [String: [MLSMessageRow]]
+  ) async -> [MLSConversationModel] {
+    memberCache.resetIfNeeded(for: selfDID)
+    guard !rows.isEmpty, !Task.isCancelled else { return [] }
+
+    let scanLimit: UInt32 = 50
+    let normalizedTarget = MLSConversationMemberCache.normalizedRootDID(did)
+    var matchedIDs = Set<String>()
+    var rowsToFetch: [MLSConversationRow] = []
+
     for row in rows {
-      if let messages = try? await coordinator.listMessages(conversationId: row.conversationId, limit: 50),
-         messages.contains(where: { $0.senderDid == did })
-      {
-        matched.append(MLSConversationModel(row: row, currentUserDID: selfDID))
+      let version = MLSConversationMemberCache.RecentSendersVersion(row: row)
+      if let cached = memberCache.recentSenders(for: row.conversationId, version: version) {
+        if cached.containsSender(did) {
+          matchedIDs.insert(row.conversationId)
+          continue
+        }
+        if cached.covers(limit: scanLimit) {
+          continue
+        }
+      }
+      rowsToFetch.append(row)
+    }
+
+    if !rowsToFetch.isEmpty && !Task.isCancelled {
+      let fetchedByID = await fetchMessagesBatch(rowsToFetch.map(\.conversationId), scanLimit)
+      if !Task.isCancelled {
+        for row in rowsToFetch {
+          guard let messages = fetchedByID[row.conversationId] else { continue }
+          let senders = messages.map(\.senderDid)
+          memberCache.setRecentSenders(
+            senders,
+            for: row.conversationId,
+            version: MLSConversationMemberCache.RecentSendersVersion(row: row),
+            coveredLimit: scanLimit,
+            isComplete: messages.count < Int(scanLimit)
+          )
+          if messages.contains(where: {
+            MLSConversationMemberCache.normalizedRootDID($0.senderDid) == normalizedTarget
+          }) {
+            matchedIDs.insert(row.conversationId)
+          }
+        }
       }
     }
-    return matched
+
+    return rows.compactMap { row in
+      matchedIDs.contains(row.conversationId)
+        ? MLSConversationModel(row: row, currentUserDID: selfDID)
+        : nil
+    }
   }
 }
 
@@ -977,7 +1057,7 @@ extension MLSRequestRow {
 
 // MARK: - Encrypted Image Attachment Preparation
 
-enum MLSImagePreparationError: LocalizedError, Equatable {
+enum MLSImagePreparationError: UserFacingLocalizedError, Equatable {
   case invalidImageFormat
   case imageTooLarge
 
@@ -1120,11 +1200,14 @@ final class MLSImageSender {
       )
     } catch let prepError as MLSImagePreparationError {
       logger.error("Image preparation error: \(prepError.localizedDescription, privacy: .public)")
-      uploadError = prepError.localizedDescription
+      uploadError = UserFacingError.message(for: prepError)
       return nil
     } catch {
       logger.error("Image processing error: \(error.localizedDescription, privacy: .public)")
-      uploadError = String(localized: "Failed to send image: \(error.localizedDescription)", comment: "Error when uploading an encrypted image attachment fails. %@ is the error description.")
+      uploadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "send this image", comment: "Action phrase when uploading an encrypted image attachment fails")
+      )
       return nil
     }
   }
@@ -1348,6 +1431,7 @@ final class MLSVoiceSender {
   @ObservationIgnored private let audioSession: any AudioRecordingSession
   @ObservationIgnored private let requestPermission: @MainActor () async -> Bool
   @ObservationIgnored private let makeRecorder: @MainActor (URL, [String: Any]) throws -> any AudioRecordingDevice
+  @ObservationIgnored private let tempFileStore: SensitiveTempFileStore
   @ObservationIgnored private var recorder: (any AudioRecordingDevice)?
   @ObservationIgnored private var recordingSessionOwner: UUID?
   @ObservationIgnored private var pendingStartID: UUID?
@@ -1366,11 +1450,13 @@ final class MLSVoiceSender {
     requestPermission: @escaping @MainActor () async -> Bool = { await MLSVoiceSender.requestMicrophonePermission() },
     makeRecorder: @escaping @MainActor (URL, [String: Any]) throws -> any AudioRecordingDevice = {
       try AVAudioRecorder(url: $0, settings: $1)
-    }
+    },
+    tempFileStore: SensitiveTempFileStore = .shared
   ) {
     self.audioSession = audioSession
     self.requestPermission = requestPermission
     self.makeRecorder = makeRecorder
+    self.tempFileStore = tempFileStore
   }
 
   isolated deinit {
@@ -1384,6 +1470,10 @@ final class MLSVoiceSender {
       recordingSessionOwner = nil
       audioSession.resetAfterRecording(owner: owner)
     }
+    tempFileStore.removeFile(at: activeWavURL)
+    tempFileStore.removeFile(at: activePcmURL)
+    activeWavURL = nil
+    activePcmURL = nil
   }
 
   func startRecording() {
@@ -1427,7 +1517,10 @@ final class MLSVoiceSender {
           }
           if !Task.isCancelled {
             self.logger.error("Failed to start voice recorder: \(error.localizedDescription)")
-            self.voiceError = error.localizedDescription
+            self.voiceError = UserFacingError.message(
+              for: error,
+              action: String(localized: "start voice recording", comment: "Action phrase when configuring the voice recorder fails")
+            )
           }
         }
         return
@@ -1441,9 +1534,13 @@ final class MLSVoiceSender {
         return
       }
 
+      var allocatedWavURL: URL?
       do {
-        let wavURL = FileManager.default.temporaryDirectory
-          .appendingPathComponent("catbird-mls-voice-\(UUID().uuidString.lowercased()).wav")
+        let wavURL = try self.tempFileStore.makeFileURL(
+          prefix: "catbird-mls-voice",
+          fileExtension: "wav"
+        )
+        allocatedWavURL = wavURL
         let settings: [String: Any] = [
           AVFormatIDKey: Int(kAudioFormatLinearPCM),
           AVSampleRateKey: Self.sampleRate,
@@ -1456,7 +1553,7 @@ final class MLSVoiceSender {
         let newRecorder = try self.makeRecorder(wavURL, settings)
         guard newRecorder.prepareToRecord(), newRecorder.record() else {
           newRecorder.stop()
-          self.archiveTempFile(wavURL)
+          self.tempFileStore.removeFile(at: wavURL)
           self.releaseRecordingSession(owner: owner)
           if self.pendingStartID == startID {
             self.pendingStartID = nil
@@ -1465,6 +1562,7 @@ final class MLSVoiceSender {
           self.voiceError = String(localized: "Couldn't start voice recording.", comment: "Error when audio recorder fails to start")
           return
         }
+        self.tempFileStore.protectExistingFile(at: wavURL)
         self.recorder = newRecorder
         self.activeWavURL = wavURL
         self.recordingStartDate = Date()
@@ -1476,6 +1574,7 @@ final class MLSVoiceSender {
         #endif
         self.startDurationTimer()
       } catch {
+        self.tempFileStore.removeFile(at: allocatedWavURL)
         self.releaseRecordingSession(owner: owner)
         if self.pendingStartID == startID {
           self.pendingStartID = nil
@@ -1483,7 +1582,10 @@ final class MLSVoiceSender {
         }
         guard !Task.isCancelled else { return }
         self.logger.error("Failed to start voice recorder: \(error.localizedDescription)")
-        self.voiceError = error.localizedDescription
+        self.voiceError = UserFacingError.message(
+          for: error,
+          action: String(localized: "start voice recording", comment: "Action phrase when starting the voice recorder fails")
+        )
       }
     }
   }
@@ -1512,12 +1614,25 @@ final class MLSVoiceSender {
     }
 
     do {
-      let pcmURL = try Self.writeRawS16LEPcmFile(fromWavURL: wavURL)
+      let pcmURL = try Self.writeRawS16LEPcmFile(fromWavURL: wavURL, store: tempFileStore)
       activePcmURL = pcmURL
-      let prepared = try await MLSClientCoordinator.prepareVoiceMessage(
-        pcmPath: pcmURL.path,
-        sampleRate: UInt32(Self.sampleRate)
-      )
+      let prepared: VoicePrepareResult
+      do {
+        prepared = try await MLSClientCoordinator.prepareVoiceMessage(
+          pcmPath: pcmURL.path,
+          sampleRate: UInt32(Self.sampleRate)
+        )
+      } catch {
+        tempFileStore.removeFile(at: pcmURL)
+        if activePcmURL == pcmURL {
+          activePcmURL = nil
+        }
+        throw error
+      }
+      tempFileStore.removeFile(at: pcmURL)
+      if activePcmURL == pcmURL {
+        activePcmURL = nil
+      }
       preparedVoice = prepared
       voicePreviewURL = wavURL
       let durationSeconds = max(elapsed, Double(prepared.durationMs) / 1_000.0)
@@ -1527,7 +1642,10 @@ final class MLSVoiceSender {
       #endif
     } catch {
       logger.error("Failed to encode Opus voice preview: \(error.localizedDescription)")
-      voiceError = String(localized: "Couldn't prepare voice message: \(error.localizedDescription)", comment: "Error when Opus encoding of a recorded voice message fails. %@ is the error description.")
+      voiceError = UserFacingError.message(
+        for: error,
+        action: String(localized: "prepare this voice message", comment: "Action phrase when encoding a recorded voice message fails")
+      )
       cancelOrDiscard()
     }
   }
@@ -1547,8 +1665,8 @@ final class MLSVoiceSender {
     voiceMode = .compose
     #endif
     releaseRecordingSession()
-    archiveTempFile(activeWavURL)
-    archiveTempFile(activePcmURL)
+    tempFileStore.removeFile(at: activeWavURL)
+    tempFileStore.removeFile(at: activePcmURL)
     activeWavURL = nil
     activePcmURL = nil
   }
@@ -1604,7 +1722,10 @@ final class MLSVoiceSender {
       return embed
     } catch {
       logger.error("Voice upload failed: \(error.localizedDescription)")
-      voiceError = String(localized: "Failed to upload voice message: \(error.localizedDescription)", comment: "Error when uploading an encrypted voice message fails. %@ is the error description.")
+      voiceError = UserFacingError.message(
+        for: error,
+        action: String(localized: "upload this voice message", comment: "Action phrase when uploading an encrypted voice message fails")
+      )
       return nil
     }
   }
@@ -1634,13 +1755,17 @@ final class MLSVoiceSender {
     return wavData
   }
 
-  nonisolated private static func writeRawS16LEPcmFile(fromWavURL wavURL: URL) throws -> URL {
+  nonisolated private static func writeRawS16LEPcmFile(
+    fromWavURL wavURL: URL,
+    store: SensitiveTempFileStore
+  ) throws -> URL {
     let wavData = try Data(contentsOf: wavURL)
     let rawPcm = extractRawPcmBytes(fromWavData: wavData)
-    let pcmURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("catbird-mls-voice-\(UUID().uuidString.lowercased()).pcm")
-    try rawPcm.write(to: pcmURL, options: .atomic)
-    return pcmURL
+    return try store.writeProtectedData(
+      rawPcm,
+      prefix: "catbird-mls-voice",
+      fileExtension: "pcm"
+    )
   }
 
   private func startDurationTimer() {
@@ -1658,37 +1783,16 @@ final class MLSVoiceSender {
     durationTimer = nil
   }
 
-  private func archiveTempFile(_ url: URL?) {
-    guard let url, FileManager.default.fileExists(atPath: url.path) else { return }
-    let trashDir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("catbird-voice-trash", isDirectory: true)
-    try? FileManager.default.createDirectory(at: trashDir, withIntermediateDirectories: true)
-    let dest = trashDir.appendingPathComponent("\(UUID().uuidString.lowercased())-\(url.lastPathComponent)")
-    try? FileManager.default.moveItem(at: url, to: dest)
-  }
-
   private static func requestMicrophonePermission() async -> Bool {
-    if #available(iOS 17.0, macOS 14.0, *) {
-      switch AVAudioApplication.shared.recordPermission {
-      case .granted:
-        return true
-      case .denied:
-        return false
-      case .undetermined:
-        return await AVAudioApplication.requestRecordPermission()
-      @unknown default:
-        return false
-      }
-    } else {
-      #if os(iOS)
-      return await withCheckedContinuation { continuation in
-        AVAudioSession.sharedInstance().requestRecordPermission { granted in
-          continuation.resume(returning: granted)
-        }
-      }
-      #else
-      return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-      #endif
+    switch AVAudioApplication.shared.recordPermission {
+    case .granted:
+      return true
+    case .denied:
+      return false
+    case .undetermined:
+      return await AVAudioApplication.requestRecordPermission()
+    @unknown default:
+      return false
     }
   }
 }
@@ -1803,11 +1907,11 @@ struct ParticipantRow: View {
 
   var body: some View {
     Button(action: onTap) {
-      HStack(spacing: DesignTokens.Spacing.base) {
+      HStack(spacing: Space.md) {
         ZStack(alignment: .bottomTrailing) {
           AsyncProfileImage(
             url: participant.avatarURL,
-            size: DesignTokens.Size.avatarMD
+            size: AvatarSize.md
           )
 
           if showsEncryptionBadge && isMLSAvailable {
@@ -1830,20 +1934,20 @@ struct ParticipantRow: View {
         VStack(alignment: .leading, spacing: 4) {
           if let displayName = participant.displayName {
             Text(displayName)
-              .designCallout()
+              .appFont(AppTextRole.callout)
               .foregroundColor(.primary)
               .lineLimit(1)
           }
 
           HStack(spacing: 4) {
             Text(verbatim: "@\(participant.handle)")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundColor(.secondary)
               .lineLimit(1)
 
             if !isMLSAvailable {
               Text("• \(unavailableLabel)", comment: "Inline unavailability badge next to a contact handle. %@ is the unavailability reason.")
-                .designCaption()
+                .appFont(AppTextRole.caption)
                 .foregroundColor(.orange)
             }
           }
@@ -1908,24 +2012,24 @@ struct SelectedParticipantsSummaryList: View {
   var body: some View {
     if participants.isEmpty {
       Text("No participants selected")
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
     } else {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         ForEach(participants, id: \.id) { participant in
-          HStack(spacing: DesignTokens.Spacing.base) {
+          HStack(spacing: Space.md) {
             AsyncProfileImage(
               url: participant.avatarURL,
-              size: DesignTokens.Size.avatarSM
+              size: AvatarSize.sm
             )
 
             VStack(alignment: .leading, spacing: 2) {
               Text(participant.displayName ?? participant.handle)
-                .designCallout()
+                .appFont(AppTextRole.callout)
                 .foregroundColor(.primary)
                 .lineLimit(1)
               Text(verbatim: "@\(participant.handle)")
-                .designCaption()
+                .appFont(AppTextRole.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }
@@ -1944,12 +2048,12 @@ struct EmptyStateRow: View {
   var body: some View {
     HStack {
       Spacer()
-      VStack(spacing: DesignTokens.Spacing.sm) {
+      VStack(spacing: Space.sm) {
         Image(systemName: icon)
           .font(.system(size: 32))
           .foregroundColor(.secondary.opacity(0.5))
         Text(message)
-          .designCallout()
+          .appFont(AppTextRole.callout)
           .foregroundColor(.secondary)
           .multilineTextAlignment(.center)
       }

@@ -620,6 +620,7 @@ private struct BlockedContentCardVariantPreview: View {
   }
 }
 
+#if DEBUG
 #Preview("Thread variant") {
   BlockedContentCardVariantPreview(variant: .thread)
     .previewWithAuthenticatedState()
@@ -639,3 +640,4 @@ private struct BlockedContentCardVariantPreview: View {
   BlockedContentCardVariantPreview(variant: .anchor)
     .previewWithAuthenticatedState()
 }
+#endif

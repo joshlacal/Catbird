@@ -4,6 +4,7 @@
 //
 
 #if os(iOS)
+import CatbirdShared
 import WidgetKit
 import SwiftUI
 

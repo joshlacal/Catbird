@@ -291,6 +291,162 @@ struct HardenedURLFetcherTests {
     let prepared = try await PostComposerViewModel.preparedThumbnailUpload(png)
     #expect(prepared.starts(with: [0xFF, 0xD8, 0xFF]))
   }
+
+  // MARK: DNS Resolution Cache
+
+  @Test func dnsCacheCoalescesConcurrentLookupsReusesWithinTTLAndReResolvesAfterExpiry() async throws {
+    let host = "cached-pds.example.com"
+    StubFetchProtocol.install(host: host, route: .body(mime: "image/png", chunks: [Data([1, 2, 3, 4])]))
+
+    let clock = TestContinuousClock()
+    let dnsCache = WebFetchURLPolicy.DNSResolutionCache(ttl: .seconds(20), now: { clock.now })
+    let lookupCounter = LookupCounter()
+    let firstLookupGate = ResolverGate()
+
+    let underlyingResolver: WebFetchURLPolicy.AddressResolver = { _ in
+      let count = await lookupCounter.increment()
+      if count == 1 {
+        await firstLookupGate.wait()
+      }
+      return [.v4(WebFetchURLPolicy.IPv4Address("93.184.216.34")!)]
+    }
+
+    let fetcher = HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: { try await dnsCache.resolve($0, using: underlyingResolver) },
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+
+    // 1. Concurrent fetches to the same host coalesce into one DNS lookup.
+    let task1 = Task { try await fetcher.fetch(URL(string: "https://\(host)/a.png")!, policy: Self.imagePolicy) }
+    let task2 = Task { try await fetcher.fetch(URL(string: "https://\(host)/b.png")!, policy: Self.imagePolicy) }
+    let task3 = Task { try await fetcher.fetch(URL(string: "https://\(host)/c.png")!, policy: Self.imagePolicy) }
+
+    await firstLookupGate.waitUntilEntered()
+    try await Task.sleep(for: .milliseconds(25))
+    firstLookupGate.open()
+
+    let (r1, r2, r3) = try await (task1.value, task2.value, task3.value)
+    #expect(r1.data.count == 4)
+    #expect(r2.data.count == 4)
+    #expect(r3.data.count == 4)
+    #expect(await lookupCounter.value() == 1)
+
+    // 2. Subsequent fetch within TTL reuses cached public result without re-resolving.
+    clock.advance(by: .seconds(10))
+    let r4 = try await fetcher.fetch(URL(string: "https://\(host)/d.png")!, policy: Self.imagePolicy)
+    #expect(r4.data.count == 4)
+    #expect(await lookupCounter.value() == 1)
+
+    // 3. Fetch after TTL expiry re-resolves.
+    clock.advance(by: .seconds(15))
+    let r5 = try await fetcher.fetch(URL(string: "https://\(host)/e.png")!, policy: Self.imagePolicy)
+    #expect(r5.data.count == 4)
+    #expect(await lookupCounter.value() == 2)
+  }
+
+  @Test func dnsCacheNeverCachesPrivateOrFailedLookupsAndStillEnforcesPeerCheck() async throws {
+    let clock = TestContinuousClock()
+    let dnsCache = WebFetchURLPolicy.DNSResolutionCache(ttl: .seconds(20), now: { clock.now })
+
+    // 1. Private DNS result is rejected and never cached.
+    let privateCounter = LookupCounter()
+    let privateHost = "private-nocache.example.com"
+    StubFetchProtocol.install(host: privateHost, route: .body(mime: "image/png", chunks: [Data([1])]))
+    let privateFetcher = HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: { host in
+        try await dnsCache.resolve(host) { _ in
+          _ = await privateCounter.increment()
+          return [.v4(WebFetchURLPolicy.IPv4Address("10.0.0.5")!)]
+        }
+      },
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+    for _ in 0..<2 {
+      await #expect(throws: HardenedFetchError.rejected(.blockedHost)) {
+        _ = try await privateFetcher.fetch(URL(string: "https://\(privateHost)/x.png")!, policy: Self.imagePolicy)
+      }
+    }
+    #expect(await privateCounter.value() == 2)
+
+    // 2. Failed DNS lookup is never cached.
+    let failCounter = LookupCounter()
+    let failHost = "unresolvable-nocache.example.com"
+    let failFetcher = HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: { host in
+        try await dnsCache.resolve(host) { _ in
+          _ = await failCounter.increment()
+          throw WebFetchURLPolicy.Rejection.unresolvableHost
+        }
+      },
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+    for _ in 0..<2 {
+      await #expect(throws: HardenedFetchError.rejected(.unresolvableHost)) {
+        _ = try await failFetcher.fetch(URL(string: "https://\(failHost)/x.png")!, policy: Self.imagePolicy)
+      }
+    }
+    #expect(await failCounter.value() == 2)
+
+    // 3. Connected peer check still rejects non-public peers even on a DNS cache hit.
+    let peerCounter = LookupCounter()
+    let peerHost = "rebind-peer-cached.example.com"
+    StubFetchProtocol.install(host: peerHost, route: .body(mime: "image/png", chunks: [Data([1, 2, 3])]))
+    let cachedResolver: WebFetchURLPolicy.AddressResolver = { host in
+      try await dnsCache.resolve(host) { _ in
+        _ = await peerCounter.increment()
+        return [.v4(WebFetchURLPolicy.IPv4Address("93.184.216.34")!)]
+      }
+    }
+
+    let publicPeerFetcher = HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: cachedResolver,
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+    let ok = try await publicPeerFetcher.fetch(URL(string: "https://\(peerHost)/1.png")!, policy: Self.imagePolicy)
+    #expect(ok.data.count == 3)
+    #expect(await peerCounter.value() == 1)
+
+    let privatePeerFetcher = HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: cachedResolver,
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "127.0.0.1")] },
+      metricsTimeout: 0.5
+    )
+    await #expect(throws: HardenedFetchError.rejected(.blockedHost)) {
+      _ = try await privatePeerFetcher.fetch(URL(string: "https://\(peerHost)/2.png")!, policy: Self.imagePolicy)
+    }
+    #expect(await peerCounter.value() == 1, "Second request should have hit the DNS cache while still failing the connected peer check")
+  }
+}
+
+private actor LookupCounter {
+  private var count = 0
+  func increment() -> Int {
+    count += 1
+    return count
+  }
+  func value() -> Int { count }
+}
+
+private final class TestContinuousClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var current: ContinuousClock.Instant = ContinuousClock.now
+
+  var now: ContinuousClock.Instant {
+    lock.withLock { current }
+  }
+
+  func advance(by duration: Duration) {
+    lock.withLock { current = current + duration }
+  }
 }
 
 // MARK: - URLProtocol stub

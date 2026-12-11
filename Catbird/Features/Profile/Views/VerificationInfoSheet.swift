@@ -214,6 +214,7 @@ struct VerificationInfoSheet: View {
   }
 }
 
+#if DEBUG
 #Preview("Regular") {
   Color.clear
     .sheet(isPresented: .constant(true)) {
@@ -237,3 +238,4 @@ struct VerificationInfoSheet: View {
     }
     .previewWithMockEnvironment()
 }
+#endif

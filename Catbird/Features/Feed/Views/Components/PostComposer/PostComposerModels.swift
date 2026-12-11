@@ -1,3 +1,4 @@
+import CatbirdShared
 import CryptoKit
 import Foundation
 import Petrel
@@ -5,7 +6,7 @@ import SwiftUI
 
 // MARK: - Tenor API Models (shared with GifPickerView)
 
-struct TenorGif: Codable, Identifiable, Hashable {
+struct TenorGif: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let content_description: String
@@ -19,7 +20,7 @@ struct TenorGif: Codable, Identifiable, Hashable {
     let content_description_source: String
 }
 
-struct TenorMediaFormats: Codable, Hashable {
+struct TenorMediaFormats: Codable, Hashable, Sendable {
     let gif: TenorMediaItem?
     let mediumgif: TenorMediaItem?
     let tinygif: TenorMediaItem?
@@ -37,7 +38,7 @@ struct TenorMediaFormats: Codable, Hashable {
     let nanogifpreview: TenorMediaItem?
 }
 
-struct TenorMediaItem: Codable, Hashable {
+struct TenorMediaItem: Codable, Hashable, Sendable {
     let url: String
     let dims: [Int]
     let duration: Double?
@@ -337,7 +338,7 @@ struct CodableMediaItem: Codable, Hashable {
   /// The App Group folder draft photos are written to.
   static let draftImagesDirectory: URL? = {
     guard let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+      forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
     ) else { return nil }
     let draftsDir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
     try? FileManager.default.createDirectory(at: draftsDir, withIntermediateDirectories: true)

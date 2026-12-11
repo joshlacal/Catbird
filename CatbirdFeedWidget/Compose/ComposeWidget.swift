@@ -4,13 +4,14 @@
 //
 
 #if os(iOS)
+import CatbirdShared
+import CatbirdSharedIntents
 import WidgetKit
 import SwiftUI
 import AppIntents
 
 // MARK: - Compose Widget Intent
 
-@available(iOS 17.0, *)
 struct ComposeWidgetIntent: WidgetConfigurationIntent {
   static var title: LocalizedStringResource {
     LocalizedStringResource(
@@ -55,7 +56,6 @@ struct ComposeWidgetEntry: TimelineEntry {
 
 // MARK: - Compose Provider
 
-@available(iOS 17.0, *)
 struct ComposeWidgetProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> ComposeWidgetEntry {
     ComposeWidgetEntry(date: Date(), displayName: nil, handle: nil, accountDID: nil)
@@ -102,7 +102,6 @@ struct ComposeWidgetProvider: AppIntentTimelineProvider {
 
 // MARK: - Compose Widget View
 
-@available(iOS 17.0, *)
 struct ComposeWidgetView: View {
   let entry: ComposeWidgetEntry
 
@@ -147,7 +146,6 @@ struct ComposeWidgetView: View {
 
 // MARK: - Compose Widget
 
-@available(iOS 17.0, *)
 struct ComposeWidget: Widget {
   let kind = "CatbirdComposeWidget"
 

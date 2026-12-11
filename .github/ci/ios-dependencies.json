@@ -11,7 +11,7 @@
     },
     "CatbirdMLSCore": {
       "repository": "joshlacal/CatbirdMLSCore",
-      "revision": "3d8791cc3a77209a1ed3e96dd66978f1197c18dc"
+      "revision": "60572baf6784ff37b60044d8507aa5fea7b82f15"
     }
   },
   "nativeArtifact": {

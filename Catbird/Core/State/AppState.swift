@@ -379,6 +379,9 @@ final class AppState {
     /// Lifts this account's timed account and thread mutes once they end.
     @ObservationIgnored let timedMuteManager: TimedMuteManager
 
+    /// Local per-account store for indefinite ("Until I Unmute") thread mutes.
+    @ObservationIgnored let mutedThreadsStore: MutedThreadsStore
+
     /// Resolves blocked-author DIDs to profiles for the blocking UX (Task 4 UI).
     /// Recreated alongside `graphManager` at every point the client is (re)established
     /// so its cache never straddles two different `ATProtoClient` instances or accounts.
@@ -626,6 +629,10 @@ final class AppState {
     /// from `mls-ds` and cannot be safely auto-recovered without explicit user confirmation.
     var mlsDeviceIdentityMismatch: Bool = false
 
+    /// Why the last attempt to enroll this device for encrypted chat failed, or `nil` after it
+    /// enrolled. Lets first-run setup say what went wrong instead of finishing silently.
+    private(set) var mlsEnrollmentFailureDetail: String?
+
     /// Account DIDs whose one automatic identity-mismatch recovery has been claimed in this
     /// launch. A claim is made before the first suspension point of the recovery decision;
     /// see `claimIdentityMismatchAutoRecovery`.
@@ -652,6 +659,11 @@ final class AppState {
     /// Backing storage for the MLS block coordinator (lazy).
     @ObservationIgnored
     @MainActor private var mlsBlockCoordinatorStorage: MLSBlockCoordinator?
+
+    /// Shared per-account MLS conversation summary & member cache used across iOS/macOS
+    /// chat views, direct-chat lookups, conflict recovery, and block scanning.
+    @ObservationIgnored
+    @MainActor lazy var mlsSummaryCache = MLSConversationSummaryCache(accountDID: userDID)
 
     /// Bridges Bluesky social blocks and MLS group membership.
     @MainActor var mlsBlockCoordinator: MLSBlockCoordinator? {
@@ -833,6 +845,7 @@ final class AppState {
         // Initialize graph manager with authenticated client
         graphManager = GraphManager(atProtoClient: client)
         timedMuteManager = TimedMuteManager(accountDID: userDID)
+        mutedThreadsStore = MutedThreadsStore(accountDID: userDID)
 
         // Initialize list manager with authenticated client
         listManager = ListManager(client: client, appState: nil)
@@ -855,7 +868,7 @@ final class AppState {
         // Initialize blocked-author identity hydrator now that `self` is fully
         // initialized (its fetcher closure captures `self` weakly).
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
-        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
+        graphManager.muteStateDidChange = makeMuteStateObserver()
 
         // Set up circular references after initialization
         postManager.updateAppState(self)
@@ -908,9 +921,7 @@ final class AppState {
 
         // Export observers must exist before the first derived-access invalidation.
         _ = FeedWidgetDataProvider.shared
-        if #available(iOS 18.0, macOS 15.0, *) {
-            _ = SpotlightEntityDonator.shared
-        }
+        _ = SpotlightEntityDonator.shared
         // This passive task is owned and fenced by the account's age-access coordinator.
         // A visible scene supplies a presenter only after an affirmative requirement.
         ageAccess.startPreflight()
@@ -1114,6 +1125,19 @@ final class AppState {
 
     /// Connects timed mutes to this account's preferences and social graph.
     @MainActor
+    private func makeMuteStateObserver() -> @MainActor (TimedMute.Kind, String) -> Void {
+        let timedMuteObserver = timedMuteManager.muteStateObserver
+        let mutedThreads = mutedThreadsStore
+        return { kind, subject in
+            timedMuteObserver(kind, subject)
+            if kind == .thread {
+                mutedThreads.remove(subject)
+            }
+        }
+    }
+
+    /// Connects timed mutes to this account's preferences and social graph.
+    @MainActor
     private func makeTimedMuteEnvironment() -> TimedMuteManager.Environment {
         let accountDID = userDID
         return TimedMuteManager.Environment(
@@ -1203,10 +1227,12 @@ final class AppState {
         let coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsAPIClientStorage = nil
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1384,6 +1410,7 @@ final class AppState {
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1416,11 +1443,16 @@ final class AppState {
 
         chatManager.updateAppState(self)
         await chatManager.updateClient(client)
-        await chatManager.loadConversations(refresh: true)
         updateChatUnreadCount()
+        accountServiceWork.start { [weak self] in
+            guard let self else { return }
+            await self.chatManager.loadConversations(refresh: true)
+            guard !Task.isCancelled, !self.accountServiceWork.isSuspended else { return }
+            self.updateChatUnreadCount()
+        }
 
         graphManager = GraphManager(atProtoClient: client)
-        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
+        graphManager.muteStateDidChange = makeMuteStateObserver()
         timedMuteManager.activate(environment: makeTimedMuteEnvironment())
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
         listManager.updateClient(client)
@@ -1750,6 +1782,40 @@ final class AppState {
         }
     }
 
+    @ObservationIgnored private var _moderationInboxModel: ModerationInboxModel?
+
+    /// Incremented whenever the cached moderation inbox model is reset or replaced so
+    /// mounted SwiftUI views re-evaluate even when `userDID` stays the same.
+    private(set) var moderationInboxGeneration: Int = 0
+
+    /// Model owning the Moderation Inbox state for this active account.
+    /// Created lazily on first access; reset on cleanup, account switch refresh, and client replacement.
+    @MainActor
+    var moderationInboxModel: ModerationInboxModel? {
+        get {
+            _ = moderationInboxGeneration
+            if let model = _moderationInboxModel {
+                return model
+            }
+            guard let model = ModerationInboxModel.live(client: atProtoClient) else {
+                return nil
+            }
+            _moderationInboxModel = model
+            return model
+        }
+        set {
+            _moderationInboxModel = newValue
+            moderationInboxGeneration &+= 1
+        }
+    }
+
+    /// Discards the cached Moderation Inbox model and notifies observers to re-evaluate.
+    @MainActor
+    func resetModerationInboxModel() {
+        _moderationInboxModel = nil
+        moderationInboxGeneration &+= 1
+    }
+
 #if DEBUG
     @ObservationIgnored var e2eCircleTransport: E2ECircleTransport?
     /// `--e2e-encrypted-circles`: the fixture's opener over fake crypto.
@@ -1806,7 +1872,7 @@ final class AppState {
         let result: CircleCapabilityState
         var supportsImages = false
         do {
-            let caps = try await circleService.capabilities()
+            let caps = try await circleService.capabilities(forceRefresh: true)
             result = caps.isCompatible ? .supported : .unsupported
             supportsImages = caps.isCompatible && caps.supportsImages
         } catch {
@@ -2102,15 +2168,21 @@ final class AppState {
         if let stored = try? keystore.loadDeviceId(accountDidHash: hash),
            stored.caseInsensitiveCompare(expected) == .orderedSame
         {
-            var deleteQuery: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: keystore.service,
-                kSecAttrAccount as String: KeychainPlatformKeyStore.deviceIdAccount(for: hash),
-            ]
-            if let accessGroup = keystore.accessGroup, !accessGroup.isEmpty {
-                deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+            for dataProtection in [true, false] {
+                var deleteQuery: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: keystore.service,
+                    kSecAttrAccount as String: KeychainPlatformKeyStore.deviceIdAccount(for: hash),
+                ]
+                if let accessGroup = keystore.accessGroup, !accessGroup.isEmpty {
+                    deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+                }
+                if dataProtection {
+                    deleteQuery[kSecUseDataProtectionKeychain as String] = true
+                    deleteQuery[kSecAttrSynchronizable as String] = kCFBooleanFalse as Any
+                }
+                _ = keychainBackend.delete(deleteQuery)
             }
-            _ = keychainBackend.delete(deleteQuery)
         }
         for key in [mlsDeviceIDDefaultsKey(for: canonical), mlsDeviceIDDefaultsKey(for: accountDid), "mlsDeviceId_\(hash)"] {
             guard let raw = defaults.string(forKey: key) else { continue }
@@ -2358,7 +2430,15 @@ final class AppState {
                     await coordinator.close()
                     return nil
                 }
+                self.mlsSummaryCache.attach(
+                    memberCache: coordinator.memberCache,
+                    accountDID: coordinator.accountDid
+                )
+                coordinator.onCloseCallback = { [weak self] in
+                    self?.mlsSummaryCache.clear()
+                }
                 coordinator.onChangeCallback = { [weak self] event in
+                    self?.mlsSummaryCache.handlePlatformChange(event)
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         switch event {
@@ -2421,6 +2501,7 @@ final class AppState {
         let coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsSyncIncompleteConversationIDs = []
         // I5: the key manager and opener belong to the coordinator being closed.
         circleEncryptionCache.reset()
@@ -2794,21 +2875,35 @@ final class AppState {
             _ = backend.delete(deleteQuery)
         }
 
-        let mlsAccounts = listAccounts(service: mlsService, accessGroup: accessGroup, dataProtection: false)
+        for dataProtection in [true, false] {
+            let mlsAccounts = listAccounts(service: mlsService, accessGroup: accessGroup, dataProtection: dataProtection)
+            let (sigKeysToDelete, _) = filterAccountScopedKeychainAccounts(
+                mlsAccounts: mlsAccounts,
+                circleAccounts: [],
+                accountDid: accountDid,
+                didHash: didHash,
+                previousDeviceId: previousDeviceId
+            )
+            for sigAccount in sigKeysToDelete {
+                deleteAccountItem(
+                    service: mlsService,
+                    account: sigAccount,
+                    accessGroup: accessGroup,
+                    dataProtection: dataProtection
+                )
+            }
+        }
+
         let circleAccounts = preservingCircleKeys
             ? []
             : listAccounts(service: circlesService, accessGroup: nil, dataProtection: true)
-        let (sigKeysToDelete, circleKeysToDelete) = filterAccountScopedKeychainAccounts(
-            mlsAccounts: mlsAccounts,
+        let (_, circleKeysToDelete) = filterAccountScopedKeychainAccounts(
+            mlsAccounts: [],
             circleAccounts: circleAccounts,
             accountDid: accountDid,
             didHash: didHash,
             previousDeviceId: previousDeviceId
         )
-
-        for sigAccount in sigKeysToDelete {
-            deleteAccountItem(service: mlsService, account: sigAccount, accessGroup: accessGroup, dataProtection: false)
-        }
 
         for circleAccount in circleKeysToDelete {
             deleteAccountItem(service: circlesService, account: circleAccount, accessGroup: nil, dataProtection: true)
@@ -3987,6 +4082,7 @@ final class AppState {
         var coordinator = mlsCoordinator
         mlsCoordinator = nil
         mlsBlockCoordinatorStorage = nil
+        mlsSummaryCache.clear()
         mlsConversations = []
         mlsConversationsDidChange += 1
         mlsSyncIncompleteConversationIDs = []
@@ -4944,6 +5040,7 @@ final class AppState {
             do {
                 _ = try await coordinator.enrollDevice(grantedScopes: grantedScopes)
                 mlsDeviceIdentityMismatch = false
+                mlsEnrollmentFailureDetail = nil
                 ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
                 logger.info("MLS: Device enrolled with post-quantum credentials (I16)")
                 await reconcilePendingMLSDeviceRetirements(using: coordinator)
@@ -4971,6 +5068,7 @@ final class AppState {
                     mlsDeviceIdentityMismatch = true
                 } else {
                     logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
+                    mlsEnrollmentFailureDetail = error.localizedDescription
                 }
             }
         }
@@ -4990,11 +5088,16 @@ final class AppState {
     /// re-checks Spaces eligibility and enrolls this device (`I15`).
     /// Explicitly invoked from the user-facing Spaces gate button after an opt-in attempt.
     ///
-    /// - Parameter present: Shows the server's consent page and returns its callback URL.
-    /// - Returns: What to show when the permissions were not granted; `nil` when they were,
-    ///   or when the user closed the consent page.
+    /// - Parameters:
+    ///   - additionalScopes: Other permissions to ask for on the same consent page, so the
+    ///     person sees one page instead of several. Asked for only when encrypted chat itself
+    ///     is missing permissions.
+    ///   - present: Shows the server's consent page and returns its callback URL.
+    /// - Returns: What to show when the permissions were not granted or this device could not
+    ///   be enrolled; `nil` when it was, or when the user closed the consent page.
     @MainActor
     func reauthorizeSpacesForMLS(
+        additionalScopes: Set<String> = [],
         present: @escaping @MainActor (URL) async throws -> URL
     ) async -> EncryptedChatPermissionFailure? {
         // Re-authorizing is an explicit request to use encrypted chat.
@@ -5016,7 +5119,7 @@ final class AppState {
         if !missing.isEmpty {
             do {
                 let granted = try await AppStateManager.shared.authentication.requestGatewayScopes(
-                    missing,
+                    missing.union(additionalScopes),
                     label: "encrypted chat",
                     present: present
                 )
@@ -5058,12 +5161,63 @@ final class AppState {
         guard spacesEligibility?.eligible == true else {
             return failure
         }
-        if (try? await coordinator.enrollDevice(grantedScopes: scopes)) != nil {
-            ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
-            await reconcilePendingMLSDeviceRetirements(using: coordinator)
+        do {
+            _ = try await coordinator.enrollDevice(grantedScopes: scopes)
+        } catch {
+            logger.error("MLS: Enrollment after granting permissions failed: \(error.localizedDescription)")
+            if Self.isDeviceIdentityMismatchError(error) {
+                mlsDeviceIdentityMismatch = true
+            }
+            mlsEnrollmentFailureDetail = error.localizedDescription
+            await reloadMLSConversations()
+            return .enrollmentFailed(error: error)
         }
+        mlsDeviceIdentityMismatch = false
+        mlsEnrollmentFailureDetail = nil
+        ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
+        await reconcilePendingMLSDeviceRetirements(using: coordinator)
         await reloadMLSConversations()
+        // The device can register for chat notifications only once the server knows it.
+        await notificationManager.syncMLSPushGatewayRegistration()
         return nil
+    }
+
+    /// Turns encrypted chat on from first-run setup and finishes everything it needs in one
+    /// pass: asks the account's server for any permissions it lacks (together with
+    /// `additionalScopes`, so the person sees a single consent page), enrolls this device and
+    /// registers chat notifications.
+    ///
+    /// Throws `CancellationError` when the person closed the consent page, and an error that
+    /// says what to do when this device could not be set up, so setup can stay open and let
+    /// Continue try again. Returns normally when the account's server doesn't offer encrypted
+    /// chat; Messages explains that case where it applies.
+    @MainActor
+    func setUpEncryptedChatFromSetup(
+        additionalScopes: Set<String>,
+        present: @escaping @MainActor (URL) async throws -> URL
+    ) async throws {
+        try await optInToMLSChat()
+
+        if case .missingOAuthScopes? = spacesEligibility?.reason {
+            if let failure = await reauthorizeSpacesForMLS(
+                additionalScopes: additionalScopes,
+                present: present
+            ) {
+                throw failure
+            }
+            guard spacesEligibility?.eligible == true else {
+                throw CancellationError()
+            }
+            return
+        }
+
+        guard spacesEligibility?.eligible == true else { return }
+        if mlsDeviceIdentityMismatch {
+            throw EncryptedChatPermissionFailure.deviceIdentityMismatch
+        }
+        if let detail = mlsEnrollmentFailureDetail {
+            throw EncryptedChatPermissionFailure.enrollmentFailed(detail: detail)
+        }
     }
 
     /// Fire-and-forget block reconciliation against pending direct requests, guarded once per day per user.
@@ -5385,6 +5539,7 @@ final class AppState {
         _circleNotificationService = nil
         _circleNotificationsModel = nil
         client = newClient
+        resetModerationInboxModel()
         ageAccess.startPreflight()
         #if DEBUG
         if let transport = e2eCircleTransport { installE2ECircleFixture(transport: transport) }
@@ -5400,7 +5555,7 @@ final class AppState {
             await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
         }
         graphManager = GraphManager(atProtoClient: newClient)
-        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
+        graphManager.muteStateDidChange = makeMuteStateObserver()
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
         listManager.updateClient(newClient)
         // Update notification manager (async operation)

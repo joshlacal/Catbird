@@ -105,6 +105,16 @@ struct MacOSAppCommands: Commands {
       .disabled(!isAuthenticated)
     }
 
+    CommandGroup(after: .appSettings) {
+      Button {
+        MacOSSettingsRouteCoordinator.shared.request(.support)
+        openWindow(id: "settings")
+      } label: {
+        Text("Support Catbird…", comment: "macOS app menu item to open Support Catbird in Settings.")
+      }
+      .disabled(!isAuthenticated)
+    }
+
     // File → New Window / New Post / New Conversation / Switch Account
     CommandGroup(replacing: .newItem) {
       Button {

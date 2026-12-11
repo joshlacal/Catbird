@@ -90,6 +90,9 @@ struct ModerationSettingsView: View {
       SettingsLink(screen: .mutedAccounts, systemImage: "speaker.slash", family: .moderation)
         .settingsControl(SettingsControlID(rawValue: "moderation.mutedAccounts"))
 
+      SettingsLink(screen: .mutedThreads, systemImage: "bell.slash", family: .moderation)
+        .settingsControl(SettingsControlID(rawValue: "moderation.mutedThreads"))
+
       SettingsLink(screen: .blockedAccounts, systemImage: "person.crop.circle.badge.xmark", family: .moderation)
         .settingsControl(SettingsControlID(rawValue: "moderation.blockedAccounts"))
 
@@ -274,6 +277,7 @@ struct ModerationSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     NavigationStack {
@@ -281,3 +285,4 @@ struct ModerationSettingsView: View {
     }
   }
 }
+#endif

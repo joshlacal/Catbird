@@ -15,6 +15,7 @@ on:
       - "CatbirdTests/Support/CatbirdSnapshotOracle.swift"
       - "CatbirdUITests/CatbirdDesignCatalogUITests.swift"
       - "scripts/visual-qa/**"
+      - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-visual-qa.yml"
   workflow_dispatch:
     inputs:
@@ -58,53 +59,24 @@ jobs:
 
     steps:
       - name: Checkout Catbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: Catbird
           persist-credentials: false
 
-      - name: Read immutable sibling revisions
-        id: dependencies
-        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
-
-      - name: Checkout pinned Petrel
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Setup Xcode workspace
+        uses: ./Catbird/.github/actions/setup-xcode-workspace
         with:
-          repository: joshlacal/Petrel
-          ref: ${{ steps.dependencies.outputs.petrel_revision }}
-          path: Petrel
-          persist-credentials: false
-
-      - name: Checkout pinned PetrelCatbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          repository: joshlacal/PetrelCatbird
-          ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
-          path: PetrelCatbird
-          persist-credentials: false
-
-      - name: Checkout pinned CatbirdMLSCore
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          repository: joshlacal/CatbirdMLSCore
-          ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
-          path: CatbirdMLSCore
-          persist-credentials: false
-
-      - name: Verify Xcode and pinned source provenance
-        run: |
-          set -euo pipefail
-          mkdir -p "$VISUAL_QA_DIR"/{candidates,baselines,wall,logs}
-          test -d "$DEVELOPER_DIR"
-          xcodebuild -version | tee "$VISUAL_QA_DIR/logs/xcode-version.txt"
-          grep -Fx 'Xcode 27.1' "$VISUAL_QA_DIR/logs/xcode-version.txt"
-          grep -Fx 'Build version 27A9275' "$VISUAL_QA_DIR/logs/xcode-version.txt"
-          python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VISUAL_QA_DIR/logs"
+          dependency_mode: sibling
+          working_directory: Catbird
+          reports_dir: ${{ env.VISUAL_QA_DIR }}/logs
+          cache_derived_data: "true"
+          platform: ios-simulator
 
       - name: Fetch visual baselines (graceful bootstrap)
         run: |
           set -euo pipefail
-          mkdir -p "$VISUAL_QA_DIR/baselines"
+          mkdir -p "$VISUAL_QA_DIR"/{candidates,baselines,wall,logs}
           if git ls-remote --exit-code --heads origin "$BASELINE_BRANCH" >/dev/null 2>&1; then
             echo "Fetching baselines from origin/$BASELINE_BRANCH"
             git fetch --depth=1 origin "$BASELINE_BRANCH"
@@ -122,19 +94,6 @@ jobs:
           else
             echo "Baseline branch '$BASELINE_BRANCH' does not exist yet; running in bootstrap mode."
           fi
-
-      - name: Install the Xcode Metal compiler component
-        run: xcodebuild -downloadComponent MetalToolchain
-
-      - name: Resolve and verify Swift packages
-        run: |
-          set -euo pipefail
-          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            2>&1 | tee "$VISUAL_QA_DIR/logs/resolve.log"
-          python3 scripts/verify_ios_ci_dependencies.py resolved \
-            --reports "$VISUAL_QA_DIR/logs" --source-packages "$RUNNER_TEMP/SourcePackages"
 
       - name: Select deterministic iOS 27.0 iPhone simulator
         id: sim
@@ -313,7 +272,7 @@ jobs:
 
       - name: Upload Visual QA Screen Wall artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-visual-qa-screen-wall
           path: |
@@ -326,7 +285,7 @@ jobs:
           always() &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('fs');

@@ -18,6 +18,9 @@ extension View {
 
 /// A view modifier that applies a shake animation
 struct ShakeEffect: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
     // Animation state
     var animating: Bool
     var intensity: CGFloat
@@ -37,31 +40,46 @@ struct ShakeEffect: ViewModifier {
     }
     
     func body(content: Content) -> some View {
+        let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+            system: systemReduceMotion,
+            app: accessibilityPolicy.reduceMotion || appSettings.effectiveReduceMotion
+        )
         content
             .offset(x: animatableParameter)
             .onChange(of: animating) { _, newValue in
                 guard newValue else { return }
                 
                 // Skip animation if motion reduction is enabled or shake is disabled
-                if MotionManager.shouldReduceMotion(appSettings: appSettings) || !appSettings.shakeToUndo {
+                if effectiveReduceMotion || !appSettings.shakeToUndo {
                     return
                 }
                 
-                // Use Task for sequential animations since MotionManager doesn't support completion blocks
                 Task { @MainActor in
-                    MotionManager.withAnimation(for: appSettings, animation: .interactiveSpring(response: duration * 0.3, dampingFraction: 0.6)) {
+                    Motion.withAnimation(
+                        .interactiveSpring(response: duration * 0.3, dampingFraction: 0.6),
+                        reduceMotion: effectiveReduceMotion,
+                        reducedFallback: nil
+                    ) {
                         animatableParameter = intensity * 0.5
                     }
                     
                     try? await Task.sleep(nanoseconds: UInt64(duration * 0.3 * 1_000_000_000))
                     
-                    MotionManager.withAnimation(for: appSettings, animation: .bouncy(duration: duration * 0.4, extraBounce: 0.1)) {
+                    Motion.withAnimation(
+                        .bouncy(duration: duration * 0.4, extraBounce: 0.1),
+                        reduceMotion: effectiveReduceMotion,
+                        reducedFallback: nil
+                    ) {
                         animatableParameter = -intensity
                     }
                     
                     try? await Task.sleep(nanoseconds: UInt64(duration * 0.4 * 1_000_000_000))
                     
-                    MotionManager.withAnimation(for: appSettings, animation: .interpolatingSpring(mass: 1.0, stiffness: 100, damping: 10)) {
+                    Motion.withAnimation(
+                        .interpolatingSpring(mass: 1.0, stiffness: 100, damping: 10),
+                        reduceMotion: effectiveReduceMotion,
+                        reducedFallback: nil
+                    ) {
                         animatableParameter = 0
                     }
                 }

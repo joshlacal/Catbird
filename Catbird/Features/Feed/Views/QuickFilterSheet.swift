@@ -107,72 +107,33 @@ struct QuickFilterSheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(spacing: Space.xl) {
-          // Quick toggle filters (reconciled with synced Bluesky preferences)
-          VStack(spacing: Space.md) {
-            filterChip(name: "Hide Reposts", icon: "arrow.2.squarepath")
-            filterChip(name: "Hide Replies", icon: "bubble.left")
-            filterChip(name: "Hide Quote Posts", icon: "quote.bubble")
-            filterChip(name: "Hide Link Posts", icon: "link")
-          }
-
+        VStack(alignment: .leading, spacing: Space.xl) {
+          showSection
+          hideSection
           CatbirdHairline()
-
-          // Exclusive filters
-          VStack(spacing: Space.md) {
-            Text("Show Only", comment: "Section header for mutually exclusive feed post type filters")
-              .appFont(AppTextRole.caption.weight(.semibold))
-              .foregroundStyle(catbirdTheme.text(.secondary))
-              .frame(maxWidth: .infinity, alignment: .leading)
-
-            exclusiveFilterChip(name: "Only Text Posts", icon: "text.alignleft")
-            exclusiveFilterChip(name: "Only Media Posts", icon: "photo")
-          }
-
-          if hasAdditionalSettingsFilters {
-            CatbirdNotice(
-              tone: .info,
-              message: Text(
-                "Additional filters (such as reading languages or hidden reposts) are active in Feed Filtering settings.",
-                comment: "Notice inside Quick Filters explaining that other Settings-level feed filters are active"
-              )
-            )
-          }
-
-          CatbirdHairline()
-
-          Button {
-            openFeedFilteringOnDismiss = true
-            dismiss()
-          } label: {
-            HStack(spacing: Space.sm) {
-              Image(systemName: "slider.horizontal.3")
-              Text("More Feed Filters…", comment: "Button in Quick Filters sheet to open full Feed Filtering settings")
-              Spacer()
-              Image(systemName: "chevron.forward")
-                .appFont(AppTextRole.caption.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-          .accessibilityIdentifier("quickFilters.moreSettings")
+          moreFiltersRow
         }
         .padding(Space.lg)
       }
-      .navigationTitle("Quick Filters")
+      .navigationTitle(Text("Filters", comment: "Title of the Quick Filters sheet"))
       .modifier(NavigationTitleDisplayModeModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Clear") {
+          Button {
             clearAllQuickFilters()
+          } label: {
+            Text("Reset", comment: "Quick Filters toolbar button that turns off every quick filter")
           }
           .disabled(!hasAnyQuickFilterEnabled)
+          .accessibilityIdentifier("quickFilters.reset")
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") {
+          Button {
             dismiss()
+          } label: {
+            Text("Done", comment: "Quick Filters toolbar button that closes the sheet")
+              .appFont(AppTextRole.body.weight(.semibold))
           }
-          .appFont(AppTextRole.body.weight(.semibold))
         }
       }
     }
@@ -193,6 +154,253 @@ struct QuickFilterSheet: View {
     }
   }
 
+  // MARK: - Show
+
+  /// Which post types the feed shows. Text and Media are mutually exclusive local filters.
+  private enum ShowMode: Hashable, CaseIterable {
+    case all, text, media
+
+    var title: String {
+      switch self {
+      case .all:
+        return String(localized: "All", comment: "Quick Filters option that shows every post type")
+      case .text:
+        return String(localized: "Text", comment: "Quick Filters option that shows only text posts")
+      case .media:
+        return String(localized: "Media", comment: "Quick Filters option that shows only posts with media")
+      }
+    }
+  }
+
+  private var showMode: Binding<ShowMode> {
+    Binding(
+      get: {
+        let settings = appState.feedFilterSettings
+        if settings.isFilterEnabled(name: "Only Text Posts") { return .text }
+        if settings.isFilterEnabled(name: "Only Media Posts") { return .media }
+        return .all
+      },
+      set: { newValue in
+        applyShowMode(newValue)
+      }
+    )
+  }
+
+  private var showSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      sectionLabel(Text("Show", comment: "Quick Filters section label for which post types the feed shows"))
+      showPicker
+    }
+  }
+
+  @ViewBuilder
+  private var showPicker: some View {
+    #if os(iOS)
+    if #available(iOS 26.0, *) {
+      CatbirdSegmentedControl(
+        segments: ShowMode.allCases.map { CatbirdSegmentedControl.Segment(value: $0, title: $0.title) },
+        selection: showMode,
+        accessibilityIdentifier: "quickFilters.show",
+        accessibilityLabel: Self.showPickerAccessibilityLabel
+      )
+    } else {
+      legacyShowPicker
+    }
+    #else
+    legacyShowPicker
+    #endif
+  }
+
+  private var legacyShowPicker: some View {
+    Picker(selection: showMode) {
+      ForEach(ShowMode.allCases, id: \.self) { mode in
+        Text(verbatim: mode.title).tag(mode)
+      }
+    } label: {
+      Text(verbatim: Self.showPickerAccessibilityLabel)
+    }
+    .labelsHidden()
+    .accessibilityLabel(Text(verbatim: Self.showPickerAccessibilityLabel))
+    .pickerStyle(.segmented)
+    .accessibilityIdentifier("quickFilters.show")
+  }
+
+  private static var showPickerAccessibilityLabel: String {
+    String(localized: "Post types to show", comment: "Accessibility label for the Quick Filters All, Text and Media control")
+  }
+
+  private func applyShowMode(_ mode: ShowMode) {
+    let settings = appState.feedFilterSettings
+    let wantsText = mode == .text
+    let wantsMedia = mode == .media
+    guard settings.isFilterEnabled(name: "Only Text Posts") != wantsText
+      || settings.isFilterEnabled(name: "Only Media Posts") != wantsMedia
+    else { return }
+    settings.setFilter(id: "Only Text Posts", enabled: wantsText)
+    settings.setFilter(id: "Only Media Posts", enabled: wantsMedia)
+    NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
+  }
+
+  // MARK: - Hide
+
+  private struct HideFilter: Identifiable {
+    let name: String
+    let shortTitle: String
+
+    var id: String { name }
+  }
+
+  private static let hideFilters: [HideFilter] = [
+    HideFilter(
+      name: "Hide Reposts",
+      shortTitle: String(localized: "Reposts", comment: "Quick Filters chip that hides reposts")
+    ),
+    HideFilter(
+      name: "Hide Replies",
+      shortTitle: String(localized: "Replies", comment: "Quick Filters chip that hides replies")
+    ),
+    HideFilter(
+      name: "Hide Quote Posts",
+      shortTitle: String(localized: "Quotes", comment: "Quick Filters chip that hides quote posts")
+    ),
+    HideFilter(
+      name: "Hide Link Posts",
+      shortTitle: String(localized: "Links", comment: "Quick Filters chip that hides posts with links")
+    )
+  ]
+
+  private var hideSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        sectionLabel(Text("Hide", comment: "Quick Filters section label for post kinds the feed hides"))
+        Spacer(minLength: 0)
+        if savingSyncedFilterID != nil {
+          ProgressView()
+            .controlSize(.small)
+        }
+      }
+
+      LabelChipFlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
+        ForEach(Self.hideFilters) { filter in
+          hideChip(filter)
+        }
+      }
+      .disabled(savingSyncedFilterID != nil)
+
+      if !syncedHideTitles.isEmpty {
+        Label {
+          Text(
+            "Hidden in your Bluesky settings too: \(ListFormatter.localizedString(byJoining: syncedHideTitles)). Turning one off here turns it off there.",
+            comment: "Quick Filters caption naming hide filters that are also on in synced Bluesky settings"
+          )
+        } icon: {
+          Image(systemName: "arrow.triangle.2.circlepath")
+            .accessibilityHidden(true)
+        }
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private func hideChip(_ filter: HideFilter) -> some View {
+    let isSyncedEnabled = syncedState(for: filter.name)
+    let sources = FeedFilterSources(
+      local: appState.feedFilterSettings.isFilterEnabled(name: filter.name),
+      synced: isSyncedEnabled
+    )
+    let isEnabled = sources.isHidden
+
+    return CatbirdChip(
+      title: Text(verbatim: filter.shortTitle),
+      systemImage: isSyncedEnabled ? "arrow.triangle.2.circlepath" : (isEnabled ? "checkmark" : nil),
+      isSelected: isEnabled
+    ) {
+      handleToggle(filterName: filter.name, sources: sources)
+    }
+    .accessibilityLabel(Text(FeedFilter.localizedName(for: filter.name)))
+    .accessibilityHint(
+      isSyncedEnabled
+        ? Text("Also on in your Bluesky settings", comment: "Accessibility hint on a Quick Filters chip that is on in synced Bluesky settings")
+        : Text("")
+    )
+    .accessibilityIdentifier("quickFilters.\(filter.name)")
+  }
+
+  private var syncedHideTitles: [String] {
+    Self.hideFilters
+      .filter { syncedState(for: $0.name) }
+      .map(\.shortTitle)
+  }
+
+  // MARK: - More Filters
+
+  private var moreFiltersRow: some View {
+    Button {
+      openFeedFilteringOnDismiss = true
+      dismiss()
+    } label: {
+      HStack(spacing: Space.md) {
+        Image(systemName: "slider.horizontal.3")
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text("More filters", comment: "Quick Filters row that opens full Feed Filtering settings")
+          Text(
+            "Languages, muted reposters, reply limits",
+            comment: "Subtitle naming what the More filters row in Quick Filters covers"
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+        }
+        .multilineTextAlignment(.leading)
+        Spacer(minLength: Space.sm)
+        if additionalFilterCount > 0 {
+          Text(
+            "\(additionalFilterCount) on",
+            comment: "Count of other feed filters that are on, shown in the Quick Filters More filters row"
+          )
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+        }
+        Image(systemName: "chevron.forward")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .accessibilityHidden(true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+    .accessibilityIdentifier("quickFilters.moreSettings")
+  }
+
+  /// Settings-level filters that Quick Filters does not show, counted for the More filters row.
+  private var additionalFilterCount: Int {
+    let settings = appState.feedFilterSettings
+    var count = 0
+    if appState.appSettings.hideNonPreferredLanguages || settings.isFilterEnabled(name: "Filter by Language") {
+      count += 1
+    }
+    if !settings.mutedRepostAuthorDIDs.isEmpty {
+      count += 1
+    }
+    if settings.hideReplyGatedPosts {
+      count += 1
+    }
+    if let threshold = syncedFeedViewPref?.hideRepliesByLikeCount, threshold > 0 {
+      count += 1
+    }
+    return count
+  }
+
+  private func sectionLabel(_ text: Text) -> some View {
+    text
+      .textCase(.uppercase)
+      .appFont(AppTextRole.caption.weight(.semibold))
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .accessibilityAddTraits(.isHeader)
+  }
+
   private func syncedState(for filterName: String) -> Bool {
     guard let pref = syncedFeedViewPref else { return false }
     switch filterName {
@@ -201,48 +409,6 @@ struct QuickFilterSheet: View {
     case "Hide Quote Posts": return pref.hideQuotePosts ?? false
     default: return false
     }
-  }
-
-  private var hasAdditionalSettingsFilters: Bool {
-    appState.appSettings.hideNonPreferredLanguages
-      || appState.feedFilterSettings.isFilterEnabled(name: "Filter by Language")
-      || appState.feedFilterSettings.hideReplyGatedPosts
-      || !appState.feedFilterSettings.mutedRepostAuthorDIDs.isEmpty
-  }
-
-  @ViewBuilder
-  private func filterChip(name: String, icon: String) -> some View {
-    let isLocalEnabled = appState.feedFilterSettings.isFilterEnabled(name: name)
-    let isSyncedEnabled = syncedState(for: name)
-    let sources = FeedFilterSources(local: isLocalEnabled, synced: isSyncedEnabled)
-    let isEnabled = sources.isHidden
-    let isSaving = savingSyncedFilterID == name
-
-    Button {
-      handleToggle(filterName: name, sources: sources)
-    } label: {
-      HStack(spacing: Space.md) {
-        Image(systemName: icon)
-          .frame(width: Space.xl)
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(FeedFilter.localizedName(for: name))
-          if isSyncedEnabled {
-            Text("Synced in Bluesky Settings", comment: "Subtitle on a quick filter chip when enabled in synced Bluesky preferences")
-              .appFont(AppTextRole.caption)
-          }
-        }
-        Spacer()
-        if isSaving {
-          ProgressView()
-            .controlSize(.small)
-        } else if isEnabled {
-          Image(systemName: "checkmark.circle.fill")
-        }
-      }
-      .frame(maxWidth: .infinity)
-    }
-    .buttonStyle(.catbird(isEnabled ? .primary : .muted, size: .lg, fullWidth: true))
-    .disabled(savingSyncedFilterID != nil)
   }
 
   private func handleToggle(filterName: String, sources: FeedFilterSources) {
@@ -284,41 +450,6 @@ struct QuickFilterSheet: View {
 
     appState.feedFilterSettings.toggleFilter(id: filterName)
     NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
-  }
-
-  @ViewBuilder
-  private func exclusiveFilterChip(name: String, icon: String) -> some View {
-    let isEnabled = appState.feedFilterSettings.isFilterEnabled(name: name)
-
-    Button {
-      if isEnabled {
-        appState.feedFilterSettings.toggleFilter(id: name)
-      } else {
-        // Disable the other exclusive filter first
-        let exclusiveFilters = ["Only Text Posts", "Only Media Posts"]
-        for filterName in exclusiveFilters where filterName != name {
-          if appState.feedFilterSettings.isFilterEnabled(name: filterName) {
-            appState.feedFilterSettings.toggleFilter(id: filterName)
-          }
-        }
-        // Now enable this one
-        appState.feedFilterSettings.toggleFilter(id: name)
-      }
-      // Notify feed to reapply filters
-      NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
-    } label: {
-      HStack(spacing: Space.md) {
-        Image(systemName: icon)
-          .frame(width: Space.xl)
-        Text(FeedFilter.localizedName(for: name))
-        Spacer()
-        if isEnabled {
-          Image(systemName: "checkmark.circle.fill")
-        }
-      }
-      .frame(maxWidth: .infinity)
-    }
-    .buttonStyle(.catbird(isEnabled ? .primary : .muted, size: .lg, fullWidth: true))
   }
 
   private var hasAnyQuickFilterEnabled: Bool {
@@ -389,10 +520,12 @@ struct FilteredEmptyFeedStateView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     QuickFilterSheet()
         .environment(AppStateManager.shared)
   }
 }
+#endif
 

@@ -100,6 +100,9 @@ struct ChatSettingsView: View {
       encryptedChatSection
       privacySection
       encryptedChatLinksSection
+      if isOptedIn && !isLoadingOptInStatus {
+        EncryptedChatSmartReplySection()
+      }
 
         Section {
           Button {
@@ -204,7 +207,9 @@ struct ChatSettingsView: View {
       } message: {
         Text("You won’t send or receive encrypted messages, or get alerts for them, until you turn it back on. Bluesky direct messages aren’t affected.")
       }
-      .sheet(isPresented: $showingExportData) {
+      .sheet(isPresented: $showingExportData, onDismiss: {
+        cleanupExportedFile()
+      }) {
         if let exportedFileURL {
           ChatDataExportView(fileURL: exportedFileURL)
         }
@@ -241,6 +246,7 @@ struct ChatSettingsView: View {
       .onDisappear {
         privacyEditor?.invalidate()
         encryptedPrivacyEditor?.invalidate()
+        cleanupExportedFile()
       }
   }
 
@@ -300,14 +306,12 @@ struct ChatSettingsView: View {
           Label("Chat Backup & Recovery", systemImage: "key.icloud")
         }
         .settingsControl(.init(rawValue: "messages.chatBackup"))
-        if #available(iOS 18.0, macOS 13.0, *) {
-          NavigationLink {
-            DeviceManagementView()
-          } label: {
-            Label("Devices", systemImage: "laptopcomputer.and.iphone")
-          }
-          .settingsControl(.init(rawValue: "messages.devices"))
+        NavigationLink {
+          DeviceManagementView()
+        } label: {
+          Label("Devices", systemImage: "laptopcomputer.and.iphone")
         }
+        .settingsControl(.init(rawValue: "messages.devices"))
       } footer: {
         Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
       }
@@ -706,11 +710,14 @@ struct ChatSettingsView: View {
         )
         return
       }
+      cleanupExportedFile()
       let stamp = Date().formatted(.iso8601.year().month().day())
-      let fileURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("bluesky-chat-export-\(stamp).jsonl")
       do {
-        try data.write(to: fileURL, options: .atomic)
+        let fileURL = try SensitiveTempFileStore.shared.writeProtectedData(
+          data,
+          prefix: "bluesky-chat-export-\(stamp)",
+          fileExtension: "jsonl"
+        )
         exportedFileURL = fileURL
         showingExportData = true
       } catch {
@@ -721,6 +728,12 @@ struct ChatSettingsView: View {
         )
       }
     }
+  }
+
+  private func cleanupExportedFile() {
+    guard let url = exportedFileURL else { return }
+    exportedFileURL = nil
+    SensitiveTempFileStore.shared.removeFile(at: url)
   }
 
   private func deleteChatAccount() {
@@ -836,9 +849,11 @@ struct ChatDataExportView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ChatSettingsView()
         .environment(AppStateManager.shared)
   }
 }
+#endif

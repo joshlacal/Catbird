@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Petrel
 import Testing
 @testable import Catbird
 
@@ -174,6 +175,170 @@ struct UnifiedChatRenderSignatureTests {
         let sigExpanded = UnifiedChatRenderSignature.messageSignature(for: expandedGroup)
 
         #expect(sigCollapsed != sigExpanded)
+        #expect(sigCollapsed == UnifiedChatRenderSignature.makeSignature(for: collapsedGroup))
+        #expect(sigExpanded == UnifiedChatRenderSignature.makeSignature(for: expandedGroup))
+    }
+
+    @Test("Bluesky message renderSignature matches makeSignature across profile, reaction, embed, reply, and send-state changes")
+    func blueskyRenderSignatureFollowsImmutableAdapterContent() throws {
+        let sentAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let aliceDID = try DID(didString: "did:plc:alice")
+        let bobDID = try DID(didString: "did:plc:bob")
+        let aliceProfile = ChatBskyActorDefs.ProfileViewBasic(
+            did: aliceDID,
+            handle: try Handle(handleString: "alice.bsky.social"),
+            displayName: "Alice",
+            avatar: nil,
+            associated: nil,
+            viewer: nil,
+            labels: nil,
+            createdAt: nil,
+            chatDisabled: nil,
+            verification: nil,
+            kind: nil
+        )
+        let baseMessageView = ChatBskyConvoDefs.MessageView(
+            id: "m1",
+            rev: "rev1",
+            text: "Hello",
+            facets: nil,
+            embed: nil,
+            reactions: nil,
+            replyTo: nil,
+            sender: ChatBskyConvoDefs.MessageViewSender(did: aliceDID),
+            sentAt: ATProtocolDate(date: sentAt)
+        )
+        let reactionJSON = Data(#"{"createdAt":"2026-07-19T09:47:23.393Z","value":"👍","sender":{"did":"did:plc:bob"}}"#.utf8)
+        let reactionView = try JSONDecoder().decode(ChatBskyConvoDefs.ReactionView.self, from: reactionJSON)
+
+        let refView = ChatBskyConvoDefs.MessageView(
+            id: "m0",
+            rev: "rev0",
+            text: "Earlier message",
+            facets: nil,
+            embed: nil,
+            reactions: nil,
+            replyTo: nil,
+            sender: ChatBskyConvoDefs.MessageViewSender(did: bobDID),
+            sentAt: ATProtocolDate(date: sentAt.addingTimeInterval(-60))
+        )
+        let replyMessageView = ChatBskyConvoDefs.MessageView(
+            id: "m1",
+            rev: "rev2",
+            text: "Hello",
+            facets: nil,
+            embed: nil,
+            reactions: [reactionView],
+            replyTo: .chatBskyConvoDefsMessageView(refView),
+            sender: ChatBskyConvoDefs.MessageViewSender(did: aliceDID),
+            sentAt: ATProtocolDate(date: sentAt)
+        )
+
+        let base = BlueskyMessageAdapter(
+            messageView: baseMessageView,
+            currentUserDID: "did:plc:bob"
+        )
+        let profiled = BlueskyMessageAdapter(
+            messageView: baseMessageView,
+            currentUserDID: "did:plc:bob",
+            senderProfile: aliceProfile
+        )
+        let reacted = BlueskyMessageAdapter(
+            messageView: baseMessageView,
+            currentUserDID: "did:plc:bob",
+            senderProfile: aliceProfile,
+            reactions: [reactionView]
+        )
+        let replied = BlueskyMessageAdapter(
+            messageView: replyMessageView,
+            currentUserDID: "did:plc:bob",
+            senderProfile: aliceProfile,
+            reactions: [reactionView]
+        )
+        let pendingSending = BlueskyMessageAdapter(
+            pendingID: "pending-1",
+            text: "Hello",
+            currentUserDID: "did:plc:alice",
+            senderProfile: aliceProfile,
+            sentAt: sentAt,
+            sendState: .sending
+        )
+        let pendingWithEmbed = BlueskyMessageAdapter(
+            pendingID: "pending-1",
+            text: "Hello",
+            currentUserDID: "did:plc:alice",
+            senderProfile: aliceProfile,
+            sentAt: sentAt,
+            sendState: .sending,
+            embed: .blueskyRecord(
+                recordData: BlueskyRecordEmbedData(
+                    uri: "at://did:plc:alice/app.bsky.feed.post/1",
+                    cid: "bafyreia"
+                )
+            )
+        )
+        let pendingFailed = BlueskyMessageAdapter(
+            pendingID: "pending-1",
+            text: "Hello",
+            currentUserDID: "did:plc:alice",
+            senderProfile: aliceProfile,
+            sentAt: sentAt,
+            sendState: .failed("Failed to send"),
+            embed: .blueskyRecord(
+                recordData: BlueskyRecordEmbedData(
+                    uri: "at://did:plc:alice/app.bsky.feed.post/1",
+                    cid: "bafyreia"
+                )
+            )
+        )
+
+        let rows = [base, profiled, reacted, replied, pendingSending, pendingWithEmbed, pendingFailed]
+        let signatures = rows.map { UnifiedChatRenderSignature.messageSignature(for: $0) }
+        #expect(Set(signatures).count == rows.count)
+        #expect(signatures == rows.map { UnifiedChatRenderSignature.makeSignature(for: $0) })
+        // Repeated reads return the cached signature identically.
+        #expect(rows.map(\.renderSignature) == signatures)
+    }
+
+    @Test("Bluesky system message and system-group renderSignature updates when profiles or group state change")
+    func blueskySystemRenderSignatureTracksProfilesAndGroupState() throws {
+        let sentAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let aliceDID = try DID(didString: "did:plc:alice")
+        let aliceProfile = ChatBskyActorDefs.ProfileViewBasic(
+            did: aliceDID,
+            handle: try Handle(handleString: "alice.bsky.social"),
+            displayName: "Alice",
+            avatar: nil,
+            associated: nil,
+            viewer: nil,
+            labels: nil,
+            createdAt: nil,
+            chatDisabled: nil,
+            verification: nil,
+            kind: nil
+        )
+        let joinView = ChatBskyConvoDefs.SystemMessageView(
+            id: "sys-1",
+            rev: "1",
+            sentAt: ATProtocolDate(date: sentAt),
+            data: .chatBskyConvoDefsSystemMessageDataMemberJoin(
+                ChatBskyConvoDefs.SystemMessageDataMemberJoin(
+                    member: ChatBskyConvoDefs.SystemMessageReferredUser(did: aliceDID),
+                    role: ChatBskyActorDefs.MemberRole(rawValue: "member"),
+                    approvedBy: nil
+                )
+            )
+        )
+
+        let unprofiledSystem = BlueskyMessageAdapter(systemMessageView: joinView, relatedProfiles: [:])
+        let profiledSystem = BlueskyMessageAdapter(
+            systemMessageView: joinView,
+            relatedProfiles: ["did:plc:alice": aliceProfile]
+        )
+
+        #expect(unprofiledSystem.renderSignature == UnifiedChatRenderSignature.makeSignature(for: unprofiledSystem))
+        #expect(profiledSystem.renderSignature == UnifiedChatRenderSignature.makeSignature(for: profiledSystem))
+        #expect(unprofiledSystem.renderSignature != profiledSystem.renderSignature)
     }
 
 }

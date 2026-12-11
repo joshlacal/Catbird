@@ -59,10 +59,8 @@ extension AVPlayer {
         
         // Cap resolution when available (keeps decoder load down for feed tiles)
         #if os(iOS)
-        if #available(iOS 15.0, *) {
-            let resolution = preferredMaximumResolution ?? CGSize(width: 960, height: 540)
-            if item.preferredMaximumResolution != resolution { item.preferredMaximumResolution = resolution }
-        }
+        let resolution = preferredMaximumResolution ?? CGSize(width: 960, height: 540)
+        if item.preferredMaximumResolution != resolution { item.preferredMaximumResolution = resolution }
         #endif
         
         // When paused or offscreen, disallow network for live streams
@@ -84,10 +82,8 @@ extension AVPlayer {
         if item.preferredPeakBitRate != 0 { item.preferredPeakBitRate = 0 }
         
         #if os(iOS)
-        if #available(iOS 15.0, *) {
-            // .zero removes the cap and allows full resolution
-            if item.preferredMaximumResolution != .zero { item.preferredMaximumResolution = .zero }
-        }
+        // .zero removes the cap and allows full resolution
+        if item.preferredMaximumResolution != .zero { item.preferredMaximumResolution = .zero }
         #endif
         
         // When actively watched, allow network while paused (e.g., fast resume)

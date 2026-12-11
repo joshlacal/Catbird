@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Observation
 import Petrel
@@ -139,7 +140,7 @@ struct FeedFilter: Identifiable, Hashable {
     return nil
   }
 
-  init(accountDID: String = "", defaults: UserDefaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard) {
+  init(accountDID: String = "", defaults: UserDefaults = UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard) {
     self.accountDID = accountDID
     self.defaults = defaults
     // Initialize with standard filters but disabled by default
