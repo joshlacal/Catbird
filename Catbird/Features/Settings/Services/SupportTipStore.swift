@@ -3,55 +3,35 @@ import Observation
 import OSLog
 import StoreKit
 
-struct SupportTipProduct: Identifiable, Equatable, Sendable {
-  let id: String
-  let displayName: String
-  let displayPrice: String
-  let price: Decimal
-}
-
-struct SupportTipTransaction: Sendable {
-  let id: UInt64
-  let productID: String
-  let isConsumable: Bool
-  let isRevoked: Bool
-  let finish: @Sendable () async -> Void
-}
-
-enum SupportTipVerification: Sendable {
-  case verified(SupportTipTransaction)
-  case unverified(productID: String)
-}
-
-enum SupportTipPurchaseResult: Sendable {
-  case success(SupportTipVerification)
-  case pending
-  case cancelled
-}
-
-/// Keeps StoreKit's signed values inside the adapter, while allowing deterministic lifecycle tests.
-@MainActor
-protocol SupportTipClient {
-  func products(for identifiers: Set<String>) async throws -> [SupportTipProduct]
-  func purchase(productID: String) async throws -> SupportTipPurchaseResult
-  func transactionUpdates() -> AsyncStream<SupportTipVerification>
-  func unfinishedTransactions() -> AsyncStream<SupportTipVerification>
-  func storefrontUpdates() -> AsyncStream<Void>
-}
-
 /// App-owned purchase state. Start at app launch; opening or closing Settings does not own its lifetime.
 @MainActor
 @Observable
 final class SupportTipStore {
-  static let shared = SupportTipStore(client: StoreKitTipClient())
+  static let shared = SupportTipStore(
+    client: StoreKitTipClient(),
+    storage: DefaultSupportRecognitionStorage()
+  )
   /// Shown once a tip has been delivered and finished.
   static let thanksMessage = "Thanks for your support!"
-  static let productIDs: Set<String> = [
+  /// Shown once a recurring supporter subscription has been activated or renewed.
+  static let subscriptionThanksMessage = "Thanks for becoming a Catbird Supporter!"
+
+  static let monthlySubscriptionProductID = "blue.catbird.support.monthly"
+  static let yearlySubscriptionProductID = "blue.catbird.support.yearly"
+
+  static let consumableProductIDs: Set<String> = [
     "blue.catbird.support.onetime.small",
     "blue.catbird.support.onetime.medium",
     "blue.catbird.support.onetime.large",
     "blue.catbird.support.onetime.extralarge"
   ]
+
+  static let subscriptionProductIDs: Set<String> = [
+    monthlySubscriptionProductID,
+    yearlySubscriptionProductID
+  ]
+
+  static let productIDs: Set<String> = consumableProductIDs.union(subscriptionProductIDs)
 
   enum LoadState: Equatable {
     case idle, loading, loaded, unavailable, failed
@@ -61,30 +41,67 @@ final class SupportTipStore {
   private(set) var loadState: LoadState = .idle
   private(set) var purchasingProductID: String?
   private(set) var purchaseMessage: String?
+  private(set) var purchaseOutcome: SupportPurchaseOutcome?
+  private(set) var isRestoringPurchases = false
+
+  /// Active recurring supporter subscription reconciled from StoreKit entitlements.
+  private(set) var activeSubscription: ActiveSupporterSubscription?
+  /// Persisted total number of completed one-time tips recorded on this device.
+  private(set) var tipCount: Int = 0
+  /// Earliest recorded contribution date (tip or subscription) on this device.
+  private(set) var supporterSince: Date?
+  /// Most recent recorded contribution date (tip or subscription) on this device.
+  private(set) var latestContributionDate: Date?
+  /// Monotonic counter incremented on every completed purchase so repeat tips always celebrate.
+  private(set) var celebrationCount: Int = 0
 
   var isPurchasing: Bool { purchasingProductID != nil }
   var isLoadingProducts: Bool { loadState == .loading }
+  var isActiveSubscriber: Bool { activeSubscription != nil }
+  var isSupporter: Bool { isActiveSubscriber || tipCount > 0 }
+  var subscriptionProducts: [SupportTipProduct] { products.filter { $0.kind == .recurringSubscription } }
+  var oneTimeTipProducts: [SupportTipProduct] { products.filter { $0.kind == .oneTimeTip } }
 
-  @ObservationIgnored private let client: any SupportTipClient
+  @ObservationIgnored let client: any SupportTipClient
+  @ObservationIgnored let now: @Sendable () -> Date
+  @ObservationIgnored private let storage: any SupportRecognitionStorage
+  @ObservationIgnored private var recognitionRecord: SupporterRecognitionRecord
   @ObservationIgnored private var transactionTask: Task<Void, Never>?
   @ObservationIgnored private var unfinishedTask: Task<Void, Never>?
+  @ObservationIgnored private var entitlementsTask: Task<Void, Never>?
   @ObservationIgnored private var storefrontTask: Task<Void, Never>?
   @ObservationIgnored private var productLoadTask: Task<Void, Never>?
-  /// Transactions this store has finished and acknowledged; a later delivery of one is not a new tip.
+  @ObservationIgnored var expirationReconcileTask: Task<Void, Never>?
+  @ObservationIgnored var entitlementGeneration: UInt64 = 0
+  /// Transactions this store has finished and acknowledged; a later delivery of a consumable is not a new tip.
   @ObservationIgnored private(set) var handledTransactionIDs: Set<UInt64> = []
   @ObservationIgnored private var transactionCompletionTasks: [UInt64: Task<Void, Never>] = [:]
   @ObservationIgnored private var reloadRequested = false
-  private static let logger = Logger(subsystem: "blue.catbird", category: "SupportTipStore")
+  static let logger = Logger(subsystem: "blue.catbird", category: "SupportTipStore")
 
-  init(client: any SupportTipClient) {
+  init(
+    client: any SupportTipClient,
+    storage: (any SupportRecognitionStorage)? = nil,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    let resolvedStorage = storage ?? InMemorySupportRecognitionStorage()
     self.client = client
+    self.storage = resolvedStorage
+    self.now = now
+    let loaded = resolvedStorage.load()
+    self.recognitionRecord = loaded
+    self.tipCount = loaded.tipCount
+    self.supporterSince = loaded.supporterSince
+    self.latestContributionDate = loaded.latestContributionDate
   }
 
   deinit {
     transactionTask?.cancel()
     unfinishedTask?.cancel()
+    entitlementsTask?.cancel()
     storefrontTask?.cancel()
     productLoadTask?.cancel()
+    expirationReconcileTask?.cancel()
   }
 
   func start() {
@@ -104,6 +121,9 @@ final class SupportTipStore {
         await self?.handle(transaction, origin: "unfinished")
       }
     }
+    entitlementsTask = Task { [weak self] in
+      await self?.reconcileEntitlements()
+    }
     storefrontTask = Task { [weak self] in
       for await _ in storefronts {
         guard !Task.isCancelled else { break }
@@ -120,9 +140,6 @@ final class SupportTipStore {
       return
     }
     guard forceReload || products.isEmpty else { return }
-
-    // A view task can be cancelled on dismissal. Catalog loading belongs to this store, so
-    // a newly opened About view joins the same request instead of observing an abandoned load.
     let task = Task { [weak self] in
       await self?.reloadCatalog()
       self?.productLoadTask = nil
@@ -144,7 +161,7 @@ final class SupportTipStore {
       } catch is CancellationError {
         loadState = .failed
       } catch {
-        Self.logger.error("Unable to load tip products: \(String(describing: error), privacy: .public)")
+        Self.logger.error("Unable to load support products: \(String(describing: error), privacy: .public)")
         loadState = .failed
       }
     } while reloadRequested && !Task.isCancelled
@@ -152,13 +169,16 @@ final class SupportTipStore {
 
   func purchase(_ product: SupportTipProduct) async {
     start()
-    guard !isPurchasing, !isLoadingProducts else { return }
+    guard !isPurchasing, !isLoadingProducts, !isRestoringPurchases else { return }
     guard Self.productIDs.contains(product.id), products.contains(product) else {
-      purchaseMessage = "This tip is unavailable right now. Please refresh the support options."
+      let message = product.kind == .recurringSubscription
+        ? "This supporter plan is unavailable right now. Please refresh the support options."
+        : "This tip is unavailable right now. Please refresh the support options."
+      setPurchaseStatus(message, outcome: .error)
       return
     }
     purchasingProductID = product.id
-    purchaseMessage = nil
+    setPurchaseStatus(nil, outcome: nil)
     defer {
       purchasingProductID = nil
       #if DEBUG && os(iOS) && targetEnvironment(simulator)
@@ -171,220 +191,196 @@ final class SupportTipStore {
       case .success(let verification):
         await handle(verification, origin: "purchase")
       case .pending:
-        purchaseMessage = "Your tip is pending approval. Thanks for your support!"
+        let message = product.kind == .recurringSubscription
+          ? "Your supporter subscription is pending approval. Thanks for your support!"
+          : "Your tip is pending approval. Thanks for your support!"
+        setPurchaseStatus(message, outcome: .pending)
       case .cancelled:
         break
       }
     } catch StoreKitError.userCancelled {
       // Dismissing the App Store sheet is an ordinary exit, not a purchase failure.
     } catch {
-      Self.logger.error("Tip purchase failed: \(String(describing: error), privacy: .public)")
-      purchaseMessage = "Your tip couldn’t be completed. Please try again."
+      Self.logger.error("Support purchase failed: \(String(describing: error), privacy: .public)")
+      let message = product.kind == .recurringSubscription
+        ? "Your subscription couldn’t be completed. Please try again."
+        : "Your tip couldn’t be completed. Please try again."
+      setPurchaseStatus(message, outcome: .error)
     }
   }
+
+  func recordContributionDate(_ date: Date) {
+    var updated = recognitionRecord
+    updated.supporterSince = updated.supporterSince.map { min($0, date) } ?? date
+    updated.latestContributionDate = updated.latestContributionDate.map { max($0, date) } ?? date
+    guard updated != recognitionRecord else { return }
+    applyRecognitionRecord(updated, persist: true)
+  }
+
+  func updateActiveSubscription(_ subscription: ActiveSupporterSubscription?) {
+    activeSubscription = subscription
+    scheduleExpirationReconcileIfNeeded()
+  }
+
+  func setRestoringPurchases(_ value: Bool) { isRestoringPurchases = value }
+  func incrementCelebrationCount() { celebrationCount += 1 }
+
+  func setPurchaseStatus(_ message: String?, outcome: SupportPurchaseOutcome?) {
+    purchaseMessage = message
+    purchaseOutcome = outcome
+  }
+
+  private func applyRecognitionRecord(_ record: SupporterRecognitionRecord, persist: Bool) {
+    recognitionRecord = record
+    tipCount = record.tipCount
+    supporterSince = record.supporterSince
+    latestContributionDate = record.latestContributionDate
+    if persist { storage.save(record) }
+  }
+}
+
+extension SupportTipStore {
+  static let fixtureCatalog: [SupportTipProduct] = [
+    SupportTipProduct(
+      id: monthlySubscriptionProductID, displayName: "Support Catbird Monthly",
+      displayPrice: "$3.99", price: 3.99, kind: .recurringSubscription, billingPeriod: .monthly
+    ),
+    SupportTipProduct(
+      id: yearlySubscriptionProductID, displayName: "Support Catbird Yearly",
+      displayPrice: "$39.99", price: 39.99, kind: .recurringSubscription, billingPeriod: .yearly
+    ),
+    SupportTipProduct(
+      id: "blue.catbird.support.onetime.small", displayName: "Small Support", displayPrice: "$4.99", price: 4.99
+    ),
+    SupportTipProduct(
+      id: "blue.catbird.support.onetime.medium", displayName: "Medium Support", displayPrice: "$9.99", price: 9.99
+    ),
+    SupportTipProduct(
+      id: "blue.catbird.support.onetime.large", displayName: "Large Support", displayPrice: "$19.99", price: 19.99
+    ),
+    SupportTipProduct(
+      id: "blue.catbird.support.onetime.extralarge",
+      displayName: "Extra Large Support",
+      displayPrice: "$49.99",
+      price: 49.99
+    )
+  ]
 
   private func handle(_ verification: SupportTipVerification, origin: String) async {
     switch verification {
     case .verified(let transaction):
-      #if DEBUG && os(iOS) && targetEnvironment(simulator)
-      receipt("delivery", origin: origin, transaction: transaction)
-      #endif
-      guard Self.productIDs.contains(transaction.productID), transaction.isConsumable else { return }
-      // Purchase, updates, and launch reconciliation can deliver the same transaction.
-      // Every caller must await the same finish and message update before returning.
-      if let completion = transactionCompletionTasks[transaction.id] {
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        receipt("dedupe.join.enter", origin: origin, transaction: transaction)
-        #endif
-        await completion.value
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        receipt("dedupe.join.return", origin: origin, transaction: transaction)
-        #endif
-        return
-      }
-      guard !handledTransactionIDs.contains(transaction.id) else {
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        receipt("dedupe.handled.skip", origin: origin, transaction: transaction)
-        #endif
-        return
-      }
-      let completion = Task { [weak self] in
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        self?.receipt("finish.begin", origin: origin, transaction: transaction)
-        #endif
-        await transaction.finish()
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        self?.receipt("finish.end", origin: origin, transaction: transaction)
-        #endif
-        guard let self else { return }
-        self.handledTransactionIDs.insert(transaction.id)
-        self.transactionCompletionTasks[transaction.id] = nil
-        self.purchaseMessage = transaction.isRevoked
-          ? "The App Store updated your tip."
-          : SupportTipStore.thanksMessage
-        #if DEBUG && os(iOS) && targetEnvironment(simulator)
-        self.receipt("completion", origin: origin, transaction: transaction)
-        #endif
-      }
-      transactionCompletionTasks[transaction.id] = completion
-      await completion.value
-      #if DEBUG && os(iOS) && targetEnvironment(simulator)
-      receipt("handle.return", origin: origin, transaction: transaction)
-      #endif
+      await handleVerified(transaction, origin: origin)
     case .unverified(let productID):
       #if DEBUG && os(iOS) && targetEnvironment(simulator)
       receipt("delivery.unverified", origin: origin, productID: productID)
       #endif
       guard Self.productIDs.contains(productID) else { return }
-      Self.logger.error("Tip transaction could not be verified for \(productID, privacy: .public)")
-      purchaseMessage = "Your tip couldn’t be verified. Please try again later."
+      Self.logger.error("Support transaction could not be verified for \(productID, privacy: .public)")
+      let message = Self.subscriptionProductIDs.contains(productID)
+        ? "Your subscription couldn’t be verified. Please try again later."
+        : "Your tip couldn’t be verified. Please try again later."
+      setPurchaseStatus(message, outcome: .error)
     }
   }
 
+  private func handleVerified(_ transaction: SupportTipTransaction, origin: String) async {
+    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+    receipt("delivery", origin: origin, transaction: transaction)
+    #endif
+    let isConsumable = Self.consumableProductIDs.contains(transaction.productID) && transaction.isConsumable
+    let isSubscription = Self.subscriptionProductIDs.contains(transaction.productID) && transaction.isSubscription
+    guard isConsumable || isSubscription else { return }
+
+    if transaction.isUpgraded {
+      await transaction.finish()
+      return
+    }
+    if let completion = transactionCompletionTasks[transaction.id] {
+      await completion.value
+      return
+    }
+    if isConsumable && transaction.isRevoked {
+      await handleRevokedConsumable(transaction)
+      return
+    }
+    if isSubscription && handledTransactionIDs.contains(transaction.id) {
+      await handleRedeliveredSubscription(transaction, origin: origin)
+      return
+    }
+    guard !handledTransactionIDs.contains(transaction.id) else { return }
+    await finishAndApply(transaction, isSubscription: isSubscription, origin: origin)
+  }
+
+  private func finishAndApply(_ transaction: SupportTipTransaction, isSubscription: Bool, origin: String) async {
+    let completion = Task { [weak self] in
+      #if DEBUG && os(iOS) && targetEnvironment(simulator)
+      self?.receipt("finish.begin", origin: origin, transaction: transaction)
+      #endif
+      await transaction.finish()
+      #if DEBUG && os(iOS) && targetEnvironment(simulator)
+      self?.receipt("finish.end", origin: origin, transaction: transaction)
+      #endif
+      guard let self else { return }
+      self.handledTransactionIDs.insert(transaction.id)
+      self.transactionCompletionTasks[transaction.id] = nil
+      if isSubscription {
+        await self.applyCompletedSubscriptionTransaction(transaction, origin: origin)
+      } else {
+        self.applyCompletedTipTransaction(transaction)
+      }
+      #if DEBUG && os(iOS) && targetEnvironment(simulator)
+      self.receipt("completion", origin: origin, transaction: transaction)
+      #endif
+    }
+    transactionCompletionTasks[transaction.id] = completion
+    await completion.value
+  }
+
+  private func handleRevokedConsumable(_ transaction: SupportTipTransaction) async {
+    await transaction.finish()
+    handledTransactionIDs.insert(transaction.id)
+    var updated = recognitionRecord
+    if updated.recordedTipTransactionIDs.remove(transaction.id) != nil {
+      updated.tipCount = max(0, updated.tipCount - 1)
+      applyRecognitionRecord(updated, persist: true)
+    }
+    setPurchaseStatus("The App Store updated your tip.", outcome: .info)
+  }
+
+  private func applyCompletedTipTransaction(_ transaction: SupportTipTransaction) {
+    var updated = recognitionRecord
+    if updated.recordedTipTransactionIDs.insert(transaction.id).inserted {
+      updated.tipCount = max(updated.tipCount + 1, updated.recordedTipTransactionIDs.count)
+    }
+    let date = transaction.purchaseDate
+    updated.supporterSince = updated.supporterSince.map { min($0, date) } ?? date
+    updated.latestContributionDate = updated.latestContributionDate.map { max($0, date) } ?? date
+    applyRecognitionRecord(updated, persist: true)
+    incrementCelebrationCount()
+    setPurchaseStatus(Self.thanksMessage, outcome: .success)
+  }
+
   #if DEBUG && os(iOS) && targetEnvironment(simulator)
-  private func receipt(_ event: String, origin: String, transaction: SupportTipTransaction? = nil, productID: String? = nil) {
+  private func receipt(
+    _ event: String,
+    origin: String,
+    transaction: SupportTipTransaction? = nil,
+    productID: String? = nil
+  ) {
     guard ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test") else { return }
     var fields = [
-      "origin": origin,
-      "productID": transaction?.productID ?? productID ?? "",
-      "purchaseMessage": purchaseMessage ?? "<nil>",
-      "isPurchasing": String(isPurchasing)
+      "origin": origin, "productID": transaction?.productID ?? productID ?? "",
+      "purchaseMessage": purchaseMessage ?? "<nil>", "isPurchasing": String(isPurchasing),
+      "celebrationCount": String(celebrationCount)
     ]
     if let transaction {
       fields["id"] = String(transaction.id)
       fields["isConsumable"] = String(transaction.isConsumable)
+      fields["isSubscription"] = String(transaction.isSubscription)
       fields["isRevoked"] = String(transaction.isRevoked)
+      fields["isUpgraded"] = String(transaction.isUpgraded)
     }
     supportTipDiagnosticReceipt(event, fields: fields)
   }
   #endif
 }
-
-@MainActor
-final class StoreKitTipClient: SupportTipClient {
-  private var availableProducts: [String: Product] = [:]
-
-  func products(for identifiers: Set<String>) async throws -> [SupportTipProduct] {
-    let loaded = try await Product.products(for: identifiers).filter { $0.type == .consumable }
-    availableProducts = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
-    return loaded.map {
-      SupportTipProduct(
-        id: $0.id, displayName: Self.displayName(storeName: $0.displayName, productID: $0.id),
-        displayPrice: $0.displayPrice, price: $0.price)
-    }
-  }
-
-  /// The store's name for a tip, or a local one when the store sends a blank name or the
-  /// product ID itself (missing App Store Connect metadata), so a raw ID is never shown.
-  nonisolated static func displayName(storeName: String, productID: String) -> String {
-    let trimmed = storeName.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty, trimmed != productID { return trimmed }
-    switch productID {
-    case "blue.catbird.support.onetime.small":
-      return String(localized: "Small Support", comment: "Tip jar product name")
-    case "blue.catbird.support.onetime.medium":
-      return String(localized: "Medium Support", comment: "Tip jar product name")
-    case "blue.catbird.support.onetime.large":
-      return String(localized: "Large Support", comment: "Tip jar product name")
-    case "blue.catbird.support.onetime.extralarge":
-      return String(localized: "Extra Large Support", comment: "Tip jar product name")
-    default:
-      return String(localized: "Tip", comment: "Tip jar product name fallback")
-    }
-  }
-
-  func purchase(productID: String) async throws -> SupportTipPurchaseResult {
-    guard let product = availableProducts[productID] else { throw StoreKitError.notAvailableInStorefront }
-    switch try await product.purchase() {
-    case .success(let verification): return .success(Self.map(verification, origin: "purchase"))
-    case .pending: return .pending
-    case .userCancelled: return .cancelled
-    @unknown default: throw StoreKitError.unknown
-    }
-  }
-
-  func transactionUpdates() -> AsyncStream<SupportTipVerification> {
-    transactionStream(StoreKit.Transaction.updates, origin: "updates")
-  }
-
-  func unfinishedTransactions() -> AsyncStream<SupportTipVerification> {
-    transactionStream(StoreKit.Transaction.unfinished, origin: "unfinished")
-  }
-
-  func storefrontUpdates() -> AsyncStream<Void> {
-    AsyncStream { continuation in
-      let task = Task {
-        for await _ in Storefront.updates {
-          guard !Task.isCancelled else { break }
-          continuation.yield(())
-        }
-        continuation.finish()
-      }
-      continuation.onTermination = { _ in task.cancel() }
-    }
-  }
-
-  private func transactionStream(_ sequence: StoreKit.Transaction.Transactions, origin: String) -> AsyncStream<SupportTipVerification> {
-    AsyncStream { continuation in
-      let task = Task {
-        for await verification in sequence {
-          guard !Task.isCancelled else { break }
-          continuation.yield(Self.map(verification, origin: origin))
-        }
-        continuation.finish()
-      }
-      continuation.onTermination = { _ in task.cancel() }
-    }
-  }
-
-  private static func map(_ verification: VerificationResult<StoreKit.Transaction>, origin: String) -> SupportTipVerification {
-    switch verification {
-    case .verified(let transaction):
-      #if DEBUG && os(iOS) && targetEnvironment(simulator)
-      let nativeToken = ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test") ? UUID().uuidString : ""
-      let nativeFields = [
-        "origin": origin, "nativeToken": nativeToken, "id": String(transaction.id),
-        "originalID": String(transaction.originalID), "productID": transaction.productID,
-        "isConsumable": String(transaction.productType == .consumable),
-        "isRevoked": String(transaction.revocationDate != nil)
-      ]
-      supportTipDiagnosticReceipt("native.map.verified", fields: nativeFields)
-      #endif
-      return .verified(SupportTipTransaction(
-        id: transaction.id,
-        productID: transaction.productID,
-        isConsumable: transaction.productType == .consumable,
-        isRevoked: transaction.revocationDate != nil,
-        finish: {
-          #if DEBUG && os(iOS) && targetEnvironment(simulator)
-          supportTipDiagnosticReceipt("native.finish.begin", fields: nativeFields)
-          #endif
-          await transaction.finish()
-          #if DEBUG && os(iOS) && targetEnvironment(simulator)
-          supportTipDiagnosticReceipt("native.finish.end", fields: nativeFields)
-          #endif
-        }
-      ))
-    case .unverified(let transaction, _):
-      #if DEBUG && os(iOS) && targetEnvironment(simulator)
-      supportTipDiagnosticReceipt("native.map.unverified", fields: [
-        "origin": origin, "id": String(transaction.id), "originalID": String(transaction.originalID),
-        "productID": transaction.productID, "isConsumable": String(transaction.productType == .consumable),
-        "isRevoked": String(transaction.revocationDate != nil)
-      ])
-      #endif
-      return .unverified(productID: transaction.productID)
-    }
-  }
-}
-
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
-nonisolated private func supportTipDiagnosticReceipt(_ event: String, fields: [String: String]) {
-  guard ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test") else { return }
-  var receipt = fields
-  receipt["event"] = event
-  guard let data = try? JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]),
-        let json = String(data: data, encoding: .utf8) else { return }
-  print("SupportTipStoreDiagnosticReceipt \(json)")
-}
-#endif

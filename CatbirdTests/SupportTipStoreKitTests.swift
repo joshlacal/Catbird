@@ -54,18 +54,56 @@ struct SupportTipStoreKitTests {
     }
     try #require(store.loadState == .loaded)
 
-    // Independent catalog expectations must pass before any simulated purchase is allowed.
+    try await verifyCatalog(store: store, session: session)
+
+    let tip = try #require(store.oneTimeTipProducts.first)
+    let initialCelebrations = store.celebrationCount
+    let initialTipCount = store.tipCount
+
+    try await purchase(
+      tip, phase: "purchase.first", expectedImmediateMessage: SupportTipStore.thanksMessage, store: store, session: session
+    )
+    try await requireSuccess(phase: "purchase.first", store: store, session: session)
+    try #require(store.celebrationCount == initialCelebrations + 1)
+    try #require(store.tipCount == initialTipCount + 1)
+
+    try await purchase(
+      tip, phase: "purchase.repeat", expectedImmediateMessage: SupportTipStore.thanksMessage, store: store, session: session
+    )
+    try await requireSuccess(phase: "purchase.repeat", store: store, session: session)
+    try #require(store.celebrationCount == initialCelebrations + 2)
+    try #require(store.tipCount == initialTipCount + 2)
+
+    let completed = session.allTransactions().filter { $0.productIdentifier == tip.id && $0.state == .purchased }
+    try #require(completed.count == 2)
+    let distinctCompletedCount = Set(completed.map(\.identifier)).count
+    try #require(distinctCompletedCount == 2)
+    // Both purchases were finished and acknowledged once, so neither can return as a new tip.
+    let completedAcknowledged = completed.allSatisfy { store.handledTransactionIDs.contains(UInt64($0.identifier)) }
+    try #require(completedAcknowledged)
+
+    try await exerciseSubscriptionLifecycle(store: store, session: session)
+    try await exerciseErrorAndAskToBuyPaths(tip: tip, store: store, session: session)
+  }
+}
+
+extension SupportTipStoreKitTests {
+  private func verifyCatalog(store: SupportTipStore, session: SKTestSession) async throws {
     let expectedIDs: Set<String> = [
       "blue.catbird.support.onetime.small",
       "blue.catbird.support.onetime.medium",
       "blue.catbird.support.onetime.large",
-      "blue.catbird.support.onetime.extralarge"
+      "blue.catbird.support.onetime.extralarge",
+      SupportTipStore.monthlySubscriptionProductID,
+      SupportTipStore.yearlySubscriptionProductID
     ]
     let expectedPricesByID: [String: Decimal] = [
       "blue.catbird.support.onetime.small": Decimal(string: "4.99")!,
       "blue.catbird.support.onetime.medium": Decimal(string: "9.99")!,
       "blue.catbird.support.onetime.large": Decimal(string: "19.99")!,
-      "blue.catbird.support.onetime.extralarge": Decimal(string: "49.99")!
+      "blue.catbird.support.onetime.extralarge": Decimal(string: "49.99")!,
+      SupportTipStore.monthlySubscriptionProductID: Decimal(string: "3.99")!,
+      SupportTipStore.yearlySubscriptionProductID: Decimal(string: "39.99")!
     ]
     let displayedProducts = store.products
     let displayedCountMatches = displayedProducts.count == expectedIDs.count
@@ -75,80 +113,107 @@ struct SupportTipStoreKitTests {
     let displayedPricesByID = Dictionary(uniqueKeysWithValues: displayedProducts.map { ($0.id, $0.price) })
     let displayedPricesMatch = displayedPricesByID == expectedPricesByID
     try #require(displayedPricesMatch)
+    try #require(store.subscriptionProducts.map(\.id) == [
+      SupportTipStore.monthlySubscriptionProductID,
+      SupportTipStore.yearlySubscriptionProductID
+    ])
+    try #require(store.oneTimeTipProducts.count == 4)
 
-    // Inspect StoreKit's unfiltered products; the app adapter hides non-consumable types.
     var rawProducts: [Product] = []
     try await recordAction("catalog.rawProducts", store: store, session: session) {
       rawProducts = try await Product.products(for: expectedIDs)
     }
     let rawCountMatches = rawProducts.count == expectedIDs.count
     let rawIDsMatch = Set(rawProducts.map(\.id)) == expectedIDs
-    let rawTypesMatch = rawProducts.allSatisfy { $0.type == .consumable }
+    let rawTypesMatch = rawProducts.allSatisfy { $0.type == .consumable || $0.type == .autoRenewable }
     try #require(rawCountMatches)
     try #require(rawIDsMatch)
     try #require(rawTypesMatch)
     let rawPricesByID = Dictionary(uniqueKeysWithValues: rawProducts.map { ($0.id, $0.price) })
     let rawPricesMatch = rawPricesByID == expectedPricesByID
     try #require(rawPricesMatch)
-    let tip = try #require(store.products.first)
+  }
 
-    try await purchase(
-      tip, phase: "purchase.first", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
+  private func exerciseSubscriptionLifecycle(store: SupportTipStore, session: SKTestSession) async throws {
+    let monthly = try #require(
+      store.subscriptionProducts.first { $0.id == SupportTipStore.monthlySubscriptionProductID }
     )
-    try await requireSuccess(phase: "purchase.first", store: store, session: session)
+    let celebrationsBeforeSub = store.celebrationCount
     try await purchase(
-      tip, phase: "purchase.repeat", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
+      monthly,
+      phase: "subscription.monthly.purchase",
+      expectedImmediateMessage: SupportTipStore.subscriptionThanksMessage,
+      store: store,
+      session: session
     )
-    try await requireSuccess(phase: "purchase.repeat", store: store, session: session)
-    let completed = session.allTransactions().filter { $0.productIdentifier == tip.id && $0.state == .purchased }
-    try #require(completed.count == 2)
-    let distinctCompletedCount = Set(completed.map(\.identifier)).count
-    try #require(distinctCompletedCount == 2)
-    // Both purchases were finished and acknowledged once, so neither can return as a new tip.
-    let completedAcknowledged = completed.allSatisfy { store.handledTransactionIDs.contains(UInt64($0.identifier)) }
-    try #require(completedAcknowledged)
+    try #require(store.isActiveSubscriber)
+    try #require(store.activeSubscription?.productID == SupportTipStore.monthlySubscriptionProductID)
+    try #require(store.celebrationCount == celebrationsBeforeSub + 1)
 
+    await store.restorePurchases()
+    try #require(store.isActiveSubscriber)
+    try #require(store.isSupporter)
+
+    let relaunchedStore = SupportTipStore(client: StoreKitTipClient())
+    await relaunchedStore.reconcileEntitlements()
+    try #require(relaunchedStore.isActiveSubscriber)
+    try #require(relaunchedStore.activeSubscription?.productID == SupportTipStore.monthlySubscriptionProductID)
+
+    let subTransaction = try #require(
+      session.allTransactions().first { $0.productIdentifier == monthly.id }
+    )
+    try session.refundTransaction(identifier: subTransaction.identifier)
+    try await waitUntil(timeout: .seconds(10)) { !store.isActiveSubscriber }
+    try #require(!store.isActiveSubscriber)
+    try #require(store.isSupporter)
+    try #require(store.tipCount >= 2)
+  }
+
+  private func exerciseErrorAndAskToBuyPaths(
+    tip: SupportTipProduct, store: SupportTipStore, session: SKTestSession
+  ) async throws {
     try await setError(.generic(.userCancelled), forAPI: .purchase, phase: "cancel.override", store: store, session: session)
-    try await purchase(
-      tip, phase: "cancel.purchase", requiresImmediateMessage: true, store: store, session: session
-    )
+    try await purchase(tip, phase: "cancel.purchase", requiresImmediateMessage: true, store: store, session: session)
     try #require(store.purchaseMessage == nil)
     try #require(!store.isPurchasing)
+    let failedMsg = "Your tip couldn’t be completed. Please try again."
     try await setError(.generic(.unknown), forAPI: .purchase, phase: "genericError.override", store: store, session: session)
-    try await purchase(
-      tip, phase: "genericError.purchase", expectedImmediateMessage: "Your tip couldn’t be completed. Please try again.",
-      store: store, session: session
-    )
-    try #require(store.purchaseMessage == "Your tip couldn’t be completed. Please try again.")
+    try await purchase(tip, phase: "genericError.purchase", expectedImmediateMessage: failedMsg, store: store, session: session)
+    try #require(store.purchaseMessage == failedMsg)
     try await setError(.purchase(.productUnavailable), forAPI: .purchase, phase: "unavailable.override", store: store, session: session)
-    try await purchase(
-      tip, phase: "unavailable.purchase", expectedImmediateMessage: "Your tip couldn’t be completed. Please try again.",
-      store: store, session: session
-    )
-    try #require(store.purchaseMessage == "Your tip couldn’t be completed. Please try again.")
+    try await purchase(tip, phase: "unavailable.purchase", expectedImmediateMessage: failedMsg, store: store, session: session)
+    try #require(store.purchaseMessage == failedMsg)
     try await setError(nil, forAPI: .purchase, phase: "purchase.clearOverride", store: store, session: session)
 
     // No About view is mounted: approval must reach the application-owned observer.
+    let pendingMsg = "Your tip is pending approval. Thanks for your support!"
     try await setAskToBuy(true, phase: "pending.enable", store: store, session: session)
-    try await purchase(
-      tip, phase: "pending.purchase", expectedImmediateMessage: "Your tip is pending approval. Thanks for your support!",
-      store: store, session: session
-    )
-    try #require(store.purchaseMessage == "Your tip is pending approval. Thanks for your support!")
+    try await purchase(tip, phase: "pending.purchase", expectedImmediateMessage: pendingMsg, store: store, session: session)
+    try #require(store.purchaseMessage == pendingMsg)
     let pending = try #require(session.allTransactions().first {
       $0.productIdentifier == tip.id && $0.pendingAskToBuyConfirmation
     })
+    let celebrationsBeforeApproval = store.celebrationCount
     try await recordAction("pending.approve", store: store, session: session) {
       try session.approveAskToBuyTransaction(identifier: pending.identifier)
     }
     try await requireSuccess(phase: "pending.approve", store: store, session: session)
+    try #require(store.celebrationCount == celebrationsBeforeApproval + 1)
 
     // Clearing an error or completing an approval never permanently disables repeated tips.
     try await setAskToBuy(false, phase: "pending.disable", store: store, session: session)
     try await purchase(
-      tip, phase: "purchase.afterApproval", expectedImmediateMessage: "Thanks for your support!", store: store, session: session
+      tip, phase: "purchase.afterApproval", expectedImmediateMessage: SupportTipStore.thanksMessage,
+      store: store, session: session
     )
     try await requireSuccess(phase: "purchase.afterApproval", store: store, session: session)
+  }
+
+  private func waitUntil(timeout: Duration, condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(25))
+    }
   }
 
   private func setAskToBuy(_ enabled: Bool, phase: String, store: SupportTipStore, session: SKTestSession) async throws {
@@ -258,6 +323,9 @@ struct SupportTipStoreKitTests {
       "purchaseMessage": store.purchaseMessage as Any? ?? NSNull(),
       "isPurchasing": store.isPurchasing,
       "isLoadingProducts": store.isLoadingProducts,
+      "isActiveSubscriber": store.isActiveSubscriber,
+      "tipCount": store.tipCount,
+      "celebrationCount": store.celebrationCount,
       "productIDs": store.products.map(\.id).sorted(),
       "storeKitStateCollection": collectStoreKitState ? "collected" : "deferredUntilInitialOverrideConfigured",
       "unfinishedVerifiedTipIDs": collectStoreKitState ? unfinished.map(String.init) as Any : NSNull(),
@@ -280,14 +348,7 @@ struct SupportTipStoreKitTests {
     return identifiers.sorted()
   }
 
-  /// Verified tip transactions StoreKit still lists as unfinished that the store has not finished itself.
-  ///
-  /// The store finishes the exact transaction `purchase()` returned, keyed by its unique ID, before it
-  /// reports thanks. Under SKTestSession, a repeat purchase of the same consumable can stay listed in
-  /// `Transaction.unfinished` after its `finish()` returned, although the first purchase clears; the
-  /// adapter's native finish receipts show the call completing. That listing is a local test-session
-  /// artifact, so these checks assert the user-visible contract instead: every delivered tip was
-  /// finished and acknowledged once, and nothing is left that the store would announce as a new tip.
+  /// Verified support transactions StoreKit still lists as unfinished that the store has not finished itself.
   private func unacknowledgedTipIDs(_ unfinished: [UInt64], store: SupportTipStore) -> [UInt64] {
     unfinished.filter { !store.handledTransactionIDs.contains($0) }
   }
@@ -301,23 +362,23 @@ struct SupportTipStoreKitTests {
     }
     unfinished = try await recordReceipt(phase: phase, event: "unfinishedCheck", store: store, session: session)
     let unacknowledged = unacknowledgedTipIDs(unfinished, store: store)
-    try #require(unacknowledged.isEmpty, "\(phase): previous verified tip transactions must finish before changing overrides")
+    try #require(unacknowledged.isEmpty, "\(phase): previous verified support transactions must finish before changing overrides")
   }
 
   private func requireSuccess(phase: String, store: SupportTipStore, session: SKTestSession) async throws {
     let deadline = ContinuousClock.now + .seconds(10)
     var unfinished = await unfinishedTipIDs()
-    while store.purchaseMessage != "Thanks for your support!" || store.isPurchasing
+    while store.purchaseMessage != SupportTipStore.thanksMessage || store.isPurchasing
             || !unacknowledgedTipIDs(unfinished, store: store).isEmpty,
           ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(25))
       unfinished = await unfinishedTipIDs()
     }
     unfinished = try await recordReceipt(phase: phase, event: "completionCheck", store: store, session: session)
-    try #require(store.purchaseMessage == "Thanks for your support!", "\(phase): completed tip must show thanks")
+    try #require(store.purchaseMessage == SupportTipStore.thanksMessage, "\(phase): completed tip must show thanks")
     try #require(!store.isPurchasing, "\(phase): completed tip must clear purchasing state")
     let unacknowledged = unacknowledgedTipIDs(unfinished, store: store)
-    try #require(unacknowledged.isEmpty, "\(phase): every verified tip transaction must be finished by the store")
+    try #require(unacknowledged.isEmpty, "\(phase): every verified support transaction must be finished by the store")
   }
 }
 #endif
