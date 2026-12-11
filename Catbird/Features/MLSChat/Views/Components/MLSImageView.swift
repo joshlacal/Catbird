@@ -409,22 +409,17 @@ struct MLSImageView: View {
   private func loadImage() async {
     let userDID = appState.userDID
     // Check thumbnail cache first (partitioned by user DID)
-    if let cached = await MLSImageCache.shared.getThumbnail(
+    if let cachedCG = await MLSImageCache.shared.getThumbnailCGImage(
       blobId: imageEmbed.blobId,
       userDID: userDID,
       maxPixelSize: thumbnailMaxPixelSize
-    ) {
+    ), let cached = PlatformImage.image(from: cachedCG) {
       image = cached
       logImageDimensions(decoded: cached, source: "cache-thumbnail")
       // Run SCA on cached image too (respects app-level toggle and uses memoized verdict)
-      #if os(iOS)
-      let cgImage = cached.cgImage
-      #else
-      let cgImage = cached.cgImage(forProposedRect: nil, context: nil, hints: nil)
-      #endif
-      if appState.appSettings.sensitiveContentScanningEnabled, let cgImage {
+      if appState.appSettings.sensitiveContentScanningEnabled {
         analysisResult = await ImageContentAnalyzer.shared.analyze(
-          cgImage,
+          cachedCG,
           accountDID: userDID,
           blobId: imageEmbed.blobId
         )
@@ -445,6 +440,7 @@ struct MLSImageView: View {
         conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: userDID)
       )
+      guard !Task.isCancelled else { return }
 
       guard (200...299).contains(fetchResult.responseCode), let ciphertext = fetchResult.data else {
         mlsImageViewLogger.error(
@@ -458,8 +454,8 @@ struct MLSImageView: View {
         return
       }
 
-      // Decrypt
-      let plaintext = try BlobCrypto.decrypt(
+      // Decrypt off @MainActor
+      let plaintext = try await BlobCrypto.decryptAsync(
         ciphertext: ciphertext,
         key: imageEmbed.key,
         iv: imageEmbed.iv,
@@ -481,14 +477,14 @@ struct MLSImageView: View {
         return
       }
 
-      // Decode and retain downsampled thumbnail
-      guard let thumbnail = await MLSImageCache.shared.getThumbnail(
+      // Decode and retain downsampled thumbnail off @MainActor
+      guard let thumbnailCG = await MLSImageCache.shared.getThumbnailCGImage(
         blobId: imageEmbed.blobId,
         userDID: userDID,
         maxPixelSize: thumbnailMaxPixelSize,
         knownData: plaintext,
         expectedRevision: cacheRevision
-      ) else {
+      ), let thumbnail = PlatformImage.image(from: thumbnailCG) else {
         loadState = .error(String(localized: "Invalid image data", comment: "Error when a decrypted image attachment cannot be decoded"))
         return
       }
@@ -496,27 +492,18 @@ struct MLSImageView: View {
       logImageDimensions(decoded: thumbnail, source: "network-thumbnail", payloadBytes: plaintext.count)
 
       // SensitiveContentAnalysis check (respects app-level toggle and uses memoized verdict)
-      #if os(iOS)
-      if appState.appSettings.sensitiveContentScanningEnabled, let cgImage = thumbnail.cgImage {
+      if appState.appSettings.sensitiveContentScanningEnabled {
         analysisResult = await ImageContentAnalyzer.shared.analyze(
-          cgImage,
+          thumbnailCG,
           accountDID: userDID,
           blobId: imageEmbed.blobId
         )
       }
-      #else
-      if appState.appSettings.sensitiveContentScanningEnabled,
-         let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-        analysisResult = await ImageContentAnalyzer.shared.analyze(
-          cgImage,
-          accountDID: userDID,
-          blobId: imageEmbed.blobId
-        )
-      }
-      #endif
 
       image = thumbnail
       loadState = .loaded
+    } catch is CancellationError {
+      return
     } catch is BlobCryptoError {
       mlsImageViewLogger.error("Encrypted image decrypt/hash verification failed for blob=\(imageEmbed.blobId, privacy: .private)")
       loadState = .error(String(localized: "Image could not be verified", comment: "Error when an encrypted image attachment fails cryptographic verification"))
