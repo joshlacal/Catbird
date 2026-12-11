@@ -557,6 +557,7 @@ actor VisionFeatureExtractor {
     }
 }
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
     AltTextEditorView(
         altText: "A sample alt text",
@@ -565,3 +566,4 @@ actor VisionFeatureExtractor {
         onSave: { _, _ in }
     )
 }
+#endif

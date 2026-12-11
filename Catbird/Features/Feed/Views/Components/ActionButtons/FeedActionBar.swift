@@ -31,8 +31,6 @@ struct FeedActionBarState: Equatable {
   var canCopyLink: Bool
   var reduceMotion: Bool
   var fonts: FeedActionBarFonts
-  var isBookmarked: Bool = false
-  var showsBookmark: Bool = false
 }
 
 /// The row's fonts, resolved from the app's font settings the same way `appFont` does.
@@ -178,7 +176,6 @@ struct FeedActionBarActions {
   let sendViaChat: () -> Void
   let copyLink: () -> Void
   let moreSharing: () -> Void
-  let toggleBookmark: (() -> Void)?
 
   init(
     reply: @escaping () -> Void,
@@ -187,8 +184,7 @@ struct FeedActionBarActions {
     toggleLike: @escaping () -> Void,
     sendViaChat: @escaping () -> Void,
     copyLink: @escaping () -> Void,
-    moreSharing: @escaping () -> Void,
-    toggleBookmark: (() -> Void)? = nil
+    moreSharing: @escaping () -> Void
   ) {
     self.reply = reply
     self.toggleRepost = toggleRepost
@@ -197,7 +193,6 @@ struct FeedActionBarActions {
     self.sendViaChat = sendViaChat
     self.copyLink = copyLink
     self.moreSharing = moreSharing
-    self.toggleBookmark = toggleBookmark
   }
 }
 
@@ -235,7 +230,6 @@ final class FeedActionBarView: UIView {
   private let replyButton = FeedActionBarButton(iconName: "bubble.left")
   private let repostButton = FeedActionBarButton(iconName: "arrow.2.squarepath")
   private let likeButton = FeedActionBarButton(iconName: "heart")
-  private var bookmarkButton: FeedActionBarButton?
   private let shareButton = FeedActionBarButton(iconName: "square.and.arrow.up")
   private var state: FeedActionBarState?
   private var lastLaidOutBounds: CGSize = .zero
@@ -275,18 +269,6 @@ final class FeedActionBarView: UIView {
         completion(self?.shareMenuItems() ?? [])
       }
     ])
-  }
-
-  private func ensureBookmarkButton() -> FeedActionBarButton {
-    if let bookmarkButton { return bookmarkButton }
-    let button = FeedActionBarButton(iconName: "bookmark")
-    button.accessibilityIdentifier = "bookmarkButton"
-    button.contentAlignment = .trailing
-    button.isHidden = true
-    button.addAction(UIAction { [weak self] _ in self?.actions?.toggleBookmark?() }, for: .primaryActionTriggered)
-    insertSubview(button, belowSubview: shareButton)
-    bookmarkButton = button
-    return button
   }
 
   @available(*, unavailable)
@@ -358,27 +340,6 @@ final class FeedActionBarView: UIView {
     }
     likeButton.setActive(new.isLiked, animated: old?.postURI == new.postURI, reduceMotion: new.reduceMotion)
 
-    if new.showsBookmark {
-      let bookmark = ensureBookmarkButton()
-      if bookmark.isHidden {
-        bookmark.isHidden = false
-        layoutInvalidated = true
-      }
-      if bookmark.configure(
-        iconName: new.isBookmarked ? "bookmark.fill" : "bookmark",
-        count: nil,
-        color: new.isBookmarked ? (tintColor ?? .label) : .secondaryLabel,
-        fonts: new.fonts,
-        animated: animates
-      ) {
-        layoutInvalidated = true
-      }
-      bookmark.accessibilitySpec = .bookmark(isBookmarked: new.isBookmarked)
-    } else if let bookmark = bookmarkButton, !bookmark.isHidden {
-      bookmark.isHidden = true
-      layoutInvalidated = true
-    }
-
     if shareButton.configure(
       iconName: "square.and.arrow.up", count: nil, color: .secondaryLabel,
       fonts: new.fonts, animated: false) {
@@ -405,23 +366,7 @@ final class FeedActionBarView: UIView {
       width: shareWidth, height: shareButton.minimumHeight)
     if shareButton.frame != shareFrame { shareButton.frame = shareFrame }
 
-    let trailingReservedWidth: CGFloat
-    if let bookmarkButton, !bookmarkButton.isHidden {
-      let bookmarkWidth = bookmarkButton.minimumWidth
-      let bookmarkX = isRTL
-        ? shareX + shareWidth + Self.spacing
-        : shareX - Self.spacing - bookmarkWidth
-      let bookmarkFrame = CGRect(
-        x: bookmarkX, y: (height - bookmarkButton.minimumHeight) / 2,
-        width: bookmarkWidth, height: bookmarkButton.minimumHeight)
-      if bookmarkButton.frame != bookmarkFrame { bookmarkButton.frame = bookmarkFrame }
-      trailingReservedWidth = shareWidth + Self.spacing + bookmarkWidth
-    } else {
-      if let bookmarkButton, bookmarkButton.frame != .zero {
-        bookmarkButton.frame = .zero
-      }
-      trailingReservedWidth = shareWidth
-    }
+    let trailingReservedWidth = shareWidth
 
     // Reply, repost and like each take an equal leading-aligned slot of what is left.
     let available = bounds.width - Self.trailingInset - trailingReservedWidth - Self.spacing - Self.leadingInset
@@ -525,12 +470,6 @@ final class FeedActionBarView: UIView {
       comment: "Accessibility label for the Like button — variable is the number of likes"
     )
   }
-
-  fileprivate static func bookmarkAccessibilityLabel(isBookmarked: Bool) -> String {
-    isBookmarked
-      ? String(localized: "Remove Bookmark", comment: "Accessibility label for the Bookmark button when already bookmarked")
-      : String(localized: "Bookmark", comment: "Accessibility label for the Bookmark button")
-  }
 }
 
 // MARK: - Button
@@ -545,7 +484,6 @@ final class FeedActionBarButton: UIButton {
     case reply(count: Int)
     case repost(isReposted: Bool, count: Int)
     case like(isLiked: Bool, count: Int)
-    case bookmark(isBookmarked: Bool)
   }
 
   var contentAlignment: ContentAlignment = .leading
@@ -582,8 +520,6 @@ final class FeedActionBarButton: UIButton {
           resolved = FeedActionBarView.repostAccessibilityLabel(isReposted: isReposted, count: count)
         case .like(let isLiked, let count):
           resolved = FeedActionBarView.likeAccessibilityLabel(isLiked: isLiked, count: count)
-        case .bookmark(let isBookmarked):
-          resolved = FeedActionBarView.bookmarkAccessibilityLabel(isBookmarked: isBookmarked)
         }
         cachedAccessibilityLabel = resolved
         return resolved
