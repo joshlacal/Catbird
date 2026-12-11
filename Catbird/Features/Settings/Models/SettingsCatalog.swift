@@ -10,7 +10,7 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
     case home, accountSecurity, accountDetails, automationLabel, privacyInteractions, visibility
     case notifications, activitySubscriptions, activityPrivacy, messages, defaultPostInteractions
     case feedsDiscovery, feedFiltering, smartFilters, threads, discovery, interests, intelligenceOnboarding, originalsOnlyAccounts, feedLibrary, verification, askCatbird
-    case moderation, moderationInbox, moderationInboxNotifications, labelers, mutedAccounts, blockedAccounts
+    case moderation, moderationInbox, moderationInboxNotifications, labelers, mutedAccounts, mutedThreads, blockedAccounts
     case mediaLinks, externalMedia, language, appearance, appIcon, accessibility, textReadability
     case helpAbout, help, blueskyHelpCenter, about, licenses, advanced, providers, troubleshooting, systemLogs, cache
 
@@ -43,6 +43,7 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
         case .moderationInboxNotifications: String(localized: "Moderation Inbox Notifications", comment: "Settings screen title for Moderation Inbox notification preferences.")
         case .labelers: String(localized: "Moderation Services", comment: "Settings screen title.")
         case .mutedAccounts: String(localized: "Muted Accounts", comment: "Settings screen title.")
+        case .mutedThreads: String(localized: "Muted Threads", comment: "Settings screen title.")
         case .blockedAccounts: String(localized: "Blocked Accounts", comment: "Settings screen title.")
         case .mediaLinks: String(localized: "Media & Links", comment: "Settings category title.")
         case .externalMedia: String(localized: "External Media Permissions", comment: "Settings screen title.")
@@ -183,6 +184,7 @@ enum SettingsCatalog {
         add(String(localized: "Block & Mute Lists", comment: "Settings search entry."), .moderation, "moderation.lists", SettingsScreenID.moderation.title, currentAccountScope, ["Block & Mute Lists", "Moderation Lists", "moderation lists", "lists", "block list", "mute list"])
         add(SettingsScreenID.moderationInbox.title, .moderationInbox, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Moderation Inbox", "appeal", "strikes", "account standing", "reports", "inbox", "suspension", "notices"])
         add(SettingsScreenID.mutedAccounts.title, .mutedAccounts, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Muted Accounts", "mute people"])
+        add(SettingsScreenID.mutedThreads.title, .mutedThreads, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Muted Threads", "mute thread", "unmute thread", "threads", "notifications"])
         add(SettingsScreenID.blockedAccounts.title, .blockedAccounts, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Blocked Accounts", "block people"])
         let feedFilterRows: [(String, String, [String])] = [
             (String(localized: "Hide Replies", comment: "Settings search entry."), "replies", ["Hide Replies", "replies"]),

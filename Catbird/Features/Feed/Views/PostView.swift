@@ -1013,22 +1013,33 @@ private struct PostContentLayout: View {
       }
 
       if case .public = visibilityContext {
-        Menu {
-          ForEach(TimedMuteDuration.allCases) { duration in
-            Button {
-              postState.requestMuteThread(
-                duration,
-                confirm: DestructiveActionConfirmation.shouldConfirm(
-                  isEnabled: appState.appSettings.confirmBeforeActions
-                ),
-                using: contextMenuViewModel
-              )
-            } label: {
-              Label(duration.menuTitle, systemImage: duration.systemImage)
+        if contextMenuViewModel.isThreadMuted {
+          Button {
+            Task { await contextMenuViewModel.unmuteThread() }
+          } label: {
+            Label("Unmute Thread", systemImage: "bell")
+            if let remaining = contextMenuViewModel.threadMuteRemainingDescription {
+              Text(remaining)
             }
           }
-        } label: {
-          Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+        } else {
+          Menu {
+            ForEach(TimedMuteDuration.allCases) { duration in
+              Button {
+                postState.requestMuteThread(
+                  duration,
+                  confirm: DestructiveActionConfirmation.shouldConfirm(
+                    isEnabled: appState.appSettings.confirmBeforeActions
+                  ),
+                  using: contextMenuViewModel
+                )
+              } label: {
+                Label(duration.menuTitle, systemImage: duration.systemImage)
+              }
+            }
+          } label: {
+            Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+          }
         }
       }
       

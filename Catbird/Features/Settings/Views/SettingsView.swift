@@ -350,7 +350,7 @@ struct SettingsView: View {
         case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
         case .notifications, .activitySubscriptions: .notifications
         case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: .feeds
-        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: .moderation
+        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: .moderation
         case .mediaLinks, .externalMedia: .media
         case .language: .language
         case .appearance, .appIcon: .appearance
