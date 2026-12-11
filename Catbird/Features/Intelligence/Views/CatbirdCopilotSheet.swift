@@ -23,6 +23,9 @@ struct CatbirdCopilotSheet: View {
     let requestID: UUID?
     let context: CopilotContext
     let contextPreview: AskCatbirdContextPreview?
+    /// Offered above the composer for the person to attach, as the inspector offers
+    /// what the main pane shows.
+    let offeredContext: CopilotContext?
     let initialConversation: CopilotConversation?
     let initialPrompt: String?
     let autoSend: Bool
@@ -90,6 +93,7 @@ struct CatbirdCopilotSheet: View {
         requestID: UUID? = nil,
         context: CopilotContext,
         contextPreview: AskCatbirdContextPreview? = nil,
+        offeredContext: CopilotContext? = nil,
         initialConversation: CopilotConversation? = nil,
         initialPrompt: String? = nil,
         autoSend: Bool = false,
@@ -103,6 +107,7 @@ struct CatbirdCopilotSheet: View {
         self.requestID = requestID
         self.context = context
         self.contextPreview = contextPreview
+        self.offeredContext = offeredContext
         self.initialConversation = initialConversation
         self.initialPrompt = initialPrompt
         self.autoSend = autoSend
@@ -131,8 +136,9 @@ struct CatbirdCopilotSheet: View {
     }
 
     private var visibleInspectorOffer: (context: CopilotContext, preview: AskCatbirdContextPreview?)? {
-        guard isInspector,
-              let offered = sceneContext.inspectorOfferedContext,
+        let inspectorOffer = isInspector ? sceneContext.inspectorOfferedContext : nil
+        let requestOffer = offeredContext.map { (context: $0, preview: AskCatbirdContextPreview?.none) }
+        guard let offered = inspectorOffer ?? requestOffer,
               offered.context != .general,
               !offered.context.matchesHistoryContext(activeContext),
               dismissedOfferContext != offered.context else {

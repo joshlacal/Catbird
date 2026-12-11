@@ -98,6 +98,7 @@ struct MacOSMainView: View {
               requestID: request.id,
               context: request.context,
               contextPreview: request.contextPreview,
+              offeredContext: request.offeredContext,
               initialPrompt: request.initialPrompt,
               autoSend: request.autoSend,
               seedTurns: request.seedTurns,
