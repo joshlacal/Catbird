@@ -310,7 +310,13 @@ enum AskCatbirdMarkdown {
       }
     }
 
-    // Also catch truncated link-like labels such as `bsky.app/profile/...`.
+    // Also catch truncated or bare domain-shaped labels such as `bsky.app` or `bsky.app/profile/...`
+    // (NSDataDetector skips modern bare TLDs like `.app` / `.blue` without a scheme).
+    if let bareHost = bareDomainHost(in: trimmed) {
+      if bareHost != destHost {
+        return true
+      }
+    }
     if isLinkLike(trimmed), !trimmed.hasPrefix("@") {
       var candidate = trimmed
       for ellipsis in ["...", "…"] where candidate.hasSuffix(ellipsis) {
@@ -328,6 +334,27 @@ enum AskCatbirdMarkdown {
     }
 
     return false
+  }
+
+  private static let bareDomainPattern = try? NSRegularExpression(
+    pattern: #"^(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,24})(?:[:/?#].*)?$"#,
+    options: [.caseInsensitive]
+  )
+
+  private static func bareDomainHost(in label: String) -> String? {
+    var candidate = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !candidate.isEmpty, !candidate.contains(where: \.isWhitespace), !candidate.hasPrefix("@") else {
+      return nil
+    }
+    for ellipsis in ["...", "…"] where candidate.hasSuffix(ellipsis) {
+      candidate.removeLast(ellipsis.count)
+    }
+    let range = NSRange(candidate.startIndex..., in: candidate)
+    guard let match = bareDomainPattern?.firstMatch(in: candidate, range: range),
+          let hostRange = Range(match.range(at: 1), in: candidate) else {
+      return nil
+    }
+    return normalizedHost(String(candidate[hostRange]))
   }
 
   private static func normalizedHost(_ host: String?) -> String? {

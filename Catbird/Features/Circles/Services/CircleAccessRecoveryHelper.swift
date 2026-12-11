@@ -104,7 +104,14 @@ final class CircleAccessRecoveryHelper {
       ) else {
         return .stale
       }
-      return .failed(error.localizedDescription)
+      return .failed(
+        (error as? CircleError)?.userFacingMessage(
+          action: String(localized: "authorize Circles", comment: "Action phrase when Circles authorization fails")
+        ) ?? UserFacingError.message(
+          for: error,
+          action: String(localized: "authorize Circles", comment: "Action phrase when Circles authorization fails")
+        ) ?? String(localized: "Couldn’t authorize Circles right now. Please try again.", comment: "Fallback error when Circles authorization fails")
+      )
     }
 
     // Account / generation fence check after gateway upgrade.
@@ -133,7 +140,12 @@ final class CircleAccessRecoveryHelper {
         return .stale
       }
       reloadError = error as? CircleError
-      reloadErrorMessage = error.localizedDescription
+      reloadErrorMessage = (error as? CircleError)?.userFacingMessage(
+        action: String(localized: "load your Circles", comment: "Action phrase when reloading Circles fails")
+      ) ?? UserFacingError.message(
+        for: error,
+        action: String(localized: "load your Circles", comment: "Action phrase when reloading Circles fails")
+      )
     }
 
     // Account / generation fence check after model reload.
@@ -205,7 +217,14 @@ final class CircleAccessRecoveryHelper {
              !authCoordinator.needsAuthorization(for: currentDID) {
             return .failed(CircleManagementCopy.feedConsentNotAccepted)
           }
-          return .failed(error.localizedDescription)
+          return .failed(
+            typed?.userFacingMessage(
+              action: String(localized: "load your Circles", comment: "Action phrase when reloading Circles after consent fails")
+            ) ?? UserFacingError.message(
+              for: error,
+              action: String(localized: "load your Circles", comment: "Action phrase when reloading Circles after consent fails")
+            ) ?? String(localized: "Couldn’t load your Circles right now. Please try again.", comment: "Fallback error when reloading Circles after consent fails")
+          )
         }
       case .failed(let message):
         return .failed(message)

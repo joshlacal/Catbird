@@ -119,16 +119,16 @@ struct SignInRetryAndPDSAuthTests {
     #expect(AuthenticationManager.shouldRetryOAuthStartError(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
     #expect(AuthenticationManager.shouldRetryOAuthStartError(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)))
     #expect(AuthenticationManager.shouldRetryOAuthStartError(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)))
-    #expect(AuthenticationManager.shouldRetryOAuthStartError(AuthError.timeout))
-    #expect(AuthenticationManager.shouldRetryOAuthStartError(AuthError.badResponse(500)))
-    #expect(AuthenticationManager.shouldRetryOAuthStartError(AuthError.badResponse(503)))
+    #expect(AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.timeout))
+    #expect(AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.badResponse(500)))
+    #expect(AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.badResponse(503)))
     #expect(AuthenticationManager.shouldRetryOAuthStartError(Petrel.NetworkError.responseError(statusCode: 502)))
     #expect(AuthenticationManager.shouldRetryOAuthStartError(Petrel.NetworkError.serverError(code: 504, message: "Gateway Timeout")))
 
     // Handle, client, and DNS errors that MUST fail immediately
-    #expect(!AuthenticationManager.shouldRetryOAuthStartError(AuthError.invalidHandle))
-    #expect(!AuthenticationManager.shouldRetryOAuthStartError(AuthError.badResponse(400)))
-    #expect(!AuthenticationManager.shouldRetryOAuthStartError(AuthError.badResponse(404)))
+    #expect(!AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.invalidHandle))
+    #expect(!AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.badResponse(400)))
+    #expect(!AuthenticationManager.shouldRetryOAuthStartError(Catbird.AuthError.badResponse(404)))
     #expect(!AuthenticationManager.shouldRetryOAuthStartError(Petrel.NetworkError.responseError(statusCode: 400)))
     #expect(!AuthenticationManager.shouldRetryOAuthStartError(Petrel.NetworkError.responseError(statusCode: 404)))
     #expect(!AuthenticationManager.shouldRetryOAuthStartError(URLError(.cannotFindHost)))
@@ -142,9 +142,9 @@ struct SignInRetryAndPDSAuthTests {
   @MainActor
   func fastFailDoesNotRetryBadLookups() async {
     let fastFailErrors: [Error] = [
-      AuthError.invalidHandle,
-      AuthError.badResponse(400),
-      AuthError.badResponse(404),
+      Catbird.AuthError.invalidHandle,
+      Catbird.AuthError.badResponse(400),
+      Catbird.AuthError.badResponse(404),
       URLError(.cannotFindHost),
       URLError(.dnsLookupFailed),
     ]
@@ -199,11 +199,11 @@ struct SignInRetryAndPDSAuthTests {
   @Test("Failed handle lookups show handle-specific recovery copy instead of offline errors")
   func handleResolutionErrorMessages() {
     let handleErrors: [Error] = [
-      AuthError.invalidHandle,
-      AuthError.badResponse(400),
-      AuthError.badResponse(404),
-      AuthError.networkError(URLError(.cannotFindHost)),
-      AuthError.networkError(URLError(.dnsLookupFailed)),
+      Catbird.AuthError.invalidHandle,
+      Catbird.AuthError.badResponse(400),
+      Catbird.AuthError.badResponse(404),
+      Catbird.AuthError.networkError(URLError(.cannotFindHost)),
+      Catbird.AuthError.networkError(URLError(.dnsLookupFailed)),
       URLError(.cannotFindHost),
       URLError(.dnsLookupFailed),
       NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost),

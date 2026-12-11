@@ -89,11 +89,19 @@ struct AskCatbirdLinkSecurityTests {
       Issue.record("Expected native starter pack route")
     }
 
-    let atURL = try #require(URL(string: "at://did:plc:alice/app.bsky.feed.post/3direct"))
-    if case .native(.post(let uri)) = AskCatbirdLinkRouter.route(for: atURL, allowedLinkKeys: []) {
+    if case .post(let uri) = AskCatbirdLinkRouter.navigationDestination(
+      forRawURI: "at://did:plc:alice/app.bsky.feed.post/3direct"
+    ) {
       #expect(uri.uriString() == "at://did:plc:alice/app.bsky.feed.post/3direct")
     } else {
-      Issue.record("Expected native at:// post route")
+      Issue.record("Expected native raw at:// did:plc post route")
+    }
+
+    let atHandleURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.feed.post/3direct"))
+    if case .native(.post(let uri)) = AskCatbirdLinkRouter.route(for: atHandleURL, allowedLinkKeys: []) {
+      #expect(uri.uriString() == "at://alice.bsky.social/app.bsky.feed.post/3direct")
+    } else {
+      Issue.record("Expected native at:// handle post route")
     }
 
     let didURL = try #require(URL(string: "did:plc:alice"))
@@ -165,8 +173,10 @@ struct AskCatbirdLinkSecurityTests {
     // Allow the MainActor Task dispatched by AskCatbirdLinkRouter.open to complete.
     await Task.yield()
 
-    #expect(allowedResult == .handled)
-    #expect(blockedResult == .discarded)
+    #expect(String(describing: allowedResult) == String(describing: OpenURLAction.Result.handled))
+    #expect(String(describing: blockedResult) == String(describing: OpenURLAction.Result.discarded))
+    #expect(AskCatbirdLinkRouter.route(for: allowedURL, allowedLinkKeys: allowlist) == .systemBrowser(allowedURL))
+    #expect(AskCatbirdLinkRouter.route(for: blockedURL, allowedLinkKeys: allowlist) == .rejected)
     #expect(navigated.isEmpty)
     #expect(recorder.urls == [allowedURL])
   }

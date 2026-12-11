@@ -29,7 +29,7 @@ struct SensitiveTempFileStoreTests {
     let resourceValues = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey])
     #expect(resourceValues.isExcludedFromBackup == true)
 
-    #if os(iOS)
+    #if os(iOS) && !targetEnvironment(simulator)
     let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
     #expect(protection == .complete)
     #endif
@@ -67,7 +67,7 @@ struct SensitiveTempFileStoreTests {
     let resourceValues = try firstURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
     #expect(resourceValues.isExcludedFromBackup == true)
 
-    #if os(iOS)
+    #if os(iOS) && !targetEnvironment(simulator)
     let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
     #expect(protection == .complete)
     #endif
@@ -92,7 +92,7 @@ struct SensitiveTempFileStoreTests {
     let resourceValues = try wavURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
     #expect(resourceValues.isExcludedFromBackup == true)
 
-    #if os(iOS)
+    #if os(iOS) && !targetEnvironment(simulator)
     let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
     #expect(protection == .complete)
     #endif

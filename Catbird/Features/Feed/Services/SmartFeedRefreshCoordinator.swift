@@ -384,11 +384,7 @@ final class SmartFeedRefreshCoordinator {
   }
   
   deinit {
-    // Cancel all timers and tasks
-    for timer in backgroundRefreshTimers.values {
-      timer.invalidate()
-    }
-    
+    // Cancel all active refresh tasks
     for task in activeRefreshTasks.values {
       task.cancel()
     }

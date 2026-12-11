@@ -493,7 +493,7 @@ struct MainContentView: View {
             ComposerOutbox.shared.hasRetryableItems(for: appState.userDID) else { return }
       let capturedAppState = appState
       Task { @MainActor in
-        await ComposerOutbox.shared.processAll(appState: capturedAppState)
+        await ComposerOutbox.shared.processAll(appState: capturedAppState, forceRetry: true)
       }
     }
     .onChange(of: appState.userDID) { _, newDID in

@@ -279,7 +279,7 @@ struct ChatPendingSendStoreTests {
       pendingSendStore: store
     )
 
-    let firstSent = await firstSource.sendMessage(text: "Will retry later")
+    let firstSent = await firstSource.sendMessage(text: "Will retry later", embed: nil, replyTo: nil)
     #expect(firstSent == false)
     #expect(store.hasFailedSend(for: key) == true)
 

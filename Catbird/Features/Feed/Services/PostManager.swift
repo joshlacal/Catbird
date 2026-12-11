@@ -1004,7 +1004,7 @@ final class PostManager {
     do {
       let (existing, _): (AppBskyFeedPost?, CIDString?) = try await getOptionalRecord(
         repo: repo,
-        collection: AppBskyFeedPost.typeNSID,
+        collection: "app.bsky.feed.post",
         rkey: rkey
       )
       return existing != nil

@@ -2376,7 +2376,7 @@ struct MLSResurrectionWave0Tests {
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let aliceDID = "did:plc:alice"
-    let aliceBobSiblingDID = "did:plc:alice_bob"
+    let aliceBobSiblingDID = "did:plc:alicebob"
     let aliceExtraSiblingDID = "did:plc:aliceextra"
     let aliceHash = try MLSAppGroupStorage.accountDidHash(for: aliceDID)
     let siblingHash = try MLSAppGroupStorage.accountDidHash(for: aliceBobSiblingDID)
@@ -2390,8 +2390,9 @@ struct MLSResurrectionWave0Tests {
       mlsSubdir.appendingPathComponent("epoch-checkpoints-did_plc_alice.db"),
     ]
     let siblingFiles = [
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite"),
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite-wal"),
       tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite"),
-      tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite-wal"),
       tempRoot.appendingPathComponent("MLS-did:plc:aliceextra.db"),
     ]
 

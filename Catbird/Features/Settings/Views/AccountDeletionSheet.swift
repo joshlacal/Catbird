@@ -664,7 +664,10 @@ struct AccountDeletionSheet: View {
           return
         }
         guardrailError = UserFacingError.message(for: error, action: "download your data")
-          ?? error.localizedDescription
+          ?? String(
+            localized: "Couldn’t download your data right now. Please try again.",
+            comment: "Fallback error when exporting account data fails before account deletion."
+          )
       }
     }
   }
@@ -680,20 +683,11 @@ struct AccountDeletionSheet: View {
       defer { isDeactivatingAccount = false }
       do {
         try await appStateManager.authentication.ensureGatewayPermission(.accountStatusManage) { authURL in
-          if #available(iOS 17.4, macOS 14.4, *) {
-            return try await webAuthenticationSession.authenticate(
-              using: authURL,
-              callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-              preferredBrowserSession: .shared,
-              additionalHeaderFields: [:]
-            )
-          } else {
-            return try await webAuthenticationSession.authenticate(
-              using: authURL,
-              callbackURLScheme: "catbird",
-              preferredBrowserSession: .shared
-            )
-          }
+          try await webAuthenticationSession.authenticateCatbird(
+            using: authURL,
+            callbackRoute: .permissionCallback,
+            preferredBrowserSession: .shared
+          )
         }
         guard !Task.isCancelled,
               originatingAppState.userDID == target.did,
@@ -717,7 +711,10 @@ struct AccountDeletionSheet: View {
       } catch {
         guard SettingsAccountBoundary.isCurrent(target.did, revision: target.accountRevision) else { return }
         guardrailError = UserFacingError.message(for: error, action: "deactivate your account")
-          ?? error.localizedDescription
+          ?? String(
+            localized: "Couldn’t deactivate your account right now. Please try again.",
+            comment: "Fallback error when deactivating an account fails."
+          )
       }
     }
   }

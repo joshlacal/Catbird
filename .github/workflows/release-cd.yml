@@ -89,7 +89,6 @@ jobs:
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
       PROVENANCE_DIR: ${{ github.workspace }}/release-ios-provenance
       SYMBOLS_STAGE_DIR: ${{ github.workspace }}/release-ios-symbols
-      KEYCHAIN_PATH: ${{ runner.temp }}/catbird-ios-signing.keychain-db
     permissions:
       contents: read
 
@@ -177,17 +176,18 @@ jobs:
           : "${ASC_ISSUER_ID:?APP_STORE_CONNECT_API_ISSUER_ID secret is required}"
           : "${ASC_PRIVATE_KEY_BASE64:?APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 secret is required}"
 
+          keychain_path="$RUNNER_TEMP/catbird-ios-signing.keychain-db"
           keychain_pass="$(openssl rand -base64 32)"
           cert_path="$RUNNER_TEMP/ios-dist.p12"
           printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$cert_path"
           chmod 600 "$cert_path"
 
-          security create-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
-          security import "$cert_path" -P "$CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security create-keychain -p "$keychain_pass" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_pass" "$keychain_path"
+          security import "$cert_path" -P "$CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" login.keychain-db
           rm -f "$cert_path"
 
           mkdir -p "$RUNNER_TEMP/private_keys"
@@ -318,7 +318,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          security delete-keychain "$RUNNER_TEMP/catbird-ios-signing.keychain-db" 2>/dev/null || true
           rm -rf "$RUNNER_TEMP/private_keys" \
             "$RUNNER_TEMP/ios-dist.p12" \
             "$RUNNER_TEMP/ExportOptions-iOS.plist" \
@@ -344,7 +344,6 @@ jobs:
       PROVENANCE_DIR: ${{ github.workspace }}/release-macos-provenance
       SYMBOLS_STAGE_DIR: ${{ github.workspace }}/release-macos-symbols
       DIST_DIR: ${{ github.workspace }}/release-macos-dist
-      KEYCHAIN_PATH: ${{ runner.temp }}/catbird-macos-signing.keychain-db
     permissions:
       contents: read
 
@@ -432,17 +431,18 @@ jobs:
           : "${ASC_ISSUER_ID:?APP_STORE_CONNECT_API_ISSUER_ID secret is required}"
           : "${ASC_PRIVATE_KEY_BASE64:?APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 secret is required}"
 
+          keychain_path="$RUNNER_TEMP/catbird-macos-signing.keychain-db"
           keychain_pass="$(openssl rand -base64 32)"
           cert_path="$RUNNER_TEMP/macos-devid.p12"
           printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$cert_path"
           chmod 600 "$cert_path"
 
-          security create-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$keychain_pass" "$KEYCHAIN_PATH"
-          security import "$cert_path" -P "$CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security create-keychain -p "$keychain_pass" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_pass" "$keychain_path"
+          security import "$cert_path" -P "$CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" login.keychain-db
           rm -f "$cert_path"
 
           mkdir -p "$RUNNER_TEMP/private_keys"
@@ -594,7 +594,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          security delete-keychain "$RUNNER_TEMP/catbird-macos-signing.keychain-db" 2>/dev/null || true
           rm -rf "$RUNNER_TEMP/private_keys" \
             "$RUNNER_TEMP/macos-devid.p12" \
             "$RUNNER_TEMP/ExportOptions-macOS.plist" \
@@ -617,6 +617,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD: "1"
       CATBIRD_APPROVED_SENTRY_CLI_VERSION: ${{ vars.CATBIRD_APPROVED_SENTRY_CLI_VERSION || '2.42.0' }}
+      CATBIRD_APPROVED_SENTRY_CLI_SHA256: ${{ vars.CATBIRD_APPROVED_SENTRY_CLI_SHA256 || 'a231376c6e73832eebc5512eb0de4b39472caa17e0ce2140035da23b83837021' }} # gitleaks:allow
       SENTRY_URL: ${{ secrets.GLITCHTIP_URL }}
       SENTRY_ORG: ${{ secrets.GLITCHTIP_ORG }}
       SENTRY_PROJECT: ${{ secrets.GLITCHTIP_PROJECT }}
@@ -634,13 +635,13 @@ jobs:
           persist-credentials: false
 
       - name: Download staged iOS symbols
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-ios-symbols
           path: ${{ runner.temp }}/symbols/ios
 
       - name: Download staged macOS symbols
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-macos-symbols
           path: ${{ runner.temp }}/symbols/macos
@@ -652,6 +653,7 @@ jobs:
           version="$CATBIRD_APPROVED_SENTRY_CLI_VERSION"
           url="https://downloads.sentry-cdn.com/sentry-cli/${version}/sentry-cli-Darwin-universal"
           curl -fsSL "$url" -o "$RUNNER_TEMP/bin/sentry-cli"
+          echo "${CATBIRD_APPROVED_SENTRY_CLI_SHA256}  ${RUNNER_TEMP}/bin/sentry-cli" | shasum -a 256 -c -
           chmod +x "$RUNNER_TEMP/bin/sentry-cli"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/sentry-cli" --version
@@ -704,7 +706,7 @@ jobs:
 
       - name: Clean up staged symbol bundles
         if: always()
-        run: rm -rf "$RUNNER_TEMP/symbols" "$RUNNER_TEMP/bin"
+        run: rm -rf "${RUNNER_TEMP:?}/symbols" "${RUNNER_TEMP:?}/bin"
 
   publish-release:
     name: Publish GitHub Release
@@ -719,25 +721,25 @@ jobs:
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
     steps:
       - name: Download notarized macOS artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-macos-dist
           path: release-assets/dist
 
       - name: Download iOS provenance
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-ios-provenance
           path: release-assets/provenance/ios
 
       - name: Download macOS provenance
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-macos-provenance
           path: release-assets/provenance/macos
 
       - name: Download GlitchTip verification provenance
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: glitchtip-symbol-provenance
           path: release-assets/provenance/glitchtip

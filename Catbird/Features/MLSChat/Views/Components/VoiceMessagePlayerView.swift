@@ -158,6 +158,10 @@ struct VoiceMessagePlayerView: View {
         conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
       )
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
       guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {
         voicePlayerLogger.error("[play] blob fetch failed: HTTP \(fetchResult.responseCode)")
         loadError = String(localized: "Couldn’t load audio (HTTP \(fetchResult.responseCode))", comment: "Error when fetching an encrypted voice message fails. %lld is the HTTP status code.")
@@ -166,7 +170,14 @@ struct VoiceMessagePlayerView: View {
       }
       encryptedData = data
       voicePlayerLogger.info("[play] blob fetched: \(encryptedData.count) bytes")
+    } catch is CancellationError {
+      isLoading = false
+      return
     } catch {
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
       voicePlayerLogger.error("[play] blob fetch failed: \(error.localizedDescription, privacy: .public)")
       loadError = UserFacingError.message(
         for: error,

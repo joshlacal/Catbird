@@ -71,6 +71,18 @@ final class TrendingVideoCardView: TrendingCardControl {
     fatalError("init(coder:) has not been implemented")
   }
 
+  private struct AppliedSignature: Equatable {
+    let postURI: String
+    let authorName: String
+    let thumbnail: TrendingInterstitialModel.VideoCard.Thumbnail
+    let layout: TrendingVideoCardLayout
+    let size: CGSize
+    let typographyKey: Int
+    let isRightToLeft: Bool
+  }
+
+  private var appliedSignature: AppliedSignature?
+
   func apply(
     _ card: TrendingInterstitialModel.VideoCard,
     layout: TrendingVideoCardLayout,
@@ -81,10 +93,20 @@ final class TrendingVideoCardView: TrendingCardControl {
     displayScale: CGFloat,
     allowsImageLoading: Bool = true
   ) {
-    if let applied = postURI, applied == card.uri, bounds.size == size {
+    let signature = AppliedSignature(
+      postURI: card.uri,
+      authorName: card.authorName,
+      thumbnail: card.thumbnail,
+      layout: layout,
+      size: size,
+      typographyKey: t.generationKey,
+      isRightToLeft: rtl
+    )
+    if appliedSignature == signature {
       updateImageLoading(card, layout: layout, policy: policy, displayScale: displayScale, allowsImageLoading: allowsImageLoading)
       return
     }
+    appliedSignature = signature
     postURI = card.uri
     appliedAllowsImageLoading = allowsImageLoading
     accessibilityLabel = card.accessibilityLabel

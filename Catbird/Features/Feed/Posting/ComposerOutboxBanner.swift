@@ -45,7 +45,7 @@ struct ComposerOutboxBanner: View {
 
         outboxItemActions(for: primaryItem)
       }
-      .catbirdAnimation(MotionIntent.standard, value: accountItems.map(\.id))
+      .catbirdAnimation(MotionIntent.enter, value: accountItems.map(\.id))
     }
   }
 
@@ -109,8 +109,15 @@ struct ComposerOutboxBanner: View {
       onEditedItem?()
       sceneContext.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
     } catch {
+      let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "reopen your queued post", comment: "Action phrase when reopening a queued outbox post fails.")
+      ) ?? String(
+        localized: "Couldn’t reopen this queued post right now. Please try again.",
+        comment: "Fallback error when reopening a queued outbox post fails."
+      )
       appState.toastManager.show(ToastItem(
-        message: error.localizedDescription,
+        message: message,
         icon: "exclamationmark.triangle.fill"
       ))
     }

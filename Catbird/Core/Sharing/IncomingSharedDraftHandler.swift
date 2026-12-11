@@ -5,7 +5,7 @@ import OSLog
 @MainActor
 enum IncomingSharedDraftHandler {
   private static let logger = Logger(subsystem: "blue.catbird", category: "IncomingSharedDraftHandler")
-  static let appGroupSuiteName = AppGroupConstants.suiteName
+  nonisolated static let appGroupSuiteName = AppGroupConstants.suiteName
   static let payloadKey = AppGroupConstants.UserDefaultsKeys.incomingSharedDraft
   static let knownAccountDIDsKey = AppGroupConstants.UserDefaultsKeys.knownAccountDIDs
   static let incomingMediaSubdirectory = "Incoming"
@@ -76,7 +76,7 @@ enum IncomingSharedDraftHandler {
     }
   }
 
-  static func defaultSharedDraftsDirectory(fileManager: FileManager = .default) -> URL? {
+  nonisolated static func defaultSharedDraftsDirectory(fileManager: FileManager = .default) -> URL? {
     guard let container = fileManager.containerURL(
       forSecurityApplicationGroupIdentifier: appGroupSuiteName
     ) else { return nil }

@@ -511,6 +511,7 @@ struct MLSImageView: View {
       mlsImageViewLogger.error("Encrypted image CID verification failed for blob=\(imageEmbed.blobId, privacy: .private)")
       loadState = .error(String(localized: "Image could not be verified", comment: "Error when an encrypted image attachment fails cryptographic verification"))
     } catch {
+      guard !Task.isCancelled else { return }
       mlsImageViewLogger.error("Encrypted image load failed: \(error.localizedDescription, privacy: .public)")
       loadState = .error(String(localized: "Could not load image"))
     }

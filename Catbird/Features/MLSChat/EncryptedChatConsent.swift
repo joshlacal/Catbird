@@ -15,7 +15,7 @@ extension WebAuthenticationSession {
       }
     }
 
-    var callback: Callback {
+    var callback: ASWebAuthenticationSession.Callback {
       .https(host: "catbird.blue", path: path)
     }
   }

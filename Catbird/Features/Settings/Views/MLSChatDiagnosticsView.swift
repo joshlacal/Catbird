@@ -266,7 +266,7 @@ struct MLSChatDiagnosticsView: View {
   }
 
   private func copyToClipboard() {
-    PlatformSystem.copyToClipboard(cachedExportText)
+    PlatformApplication.copyToClipboard(cachedExportText)
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       showingCopiedToast = true
     }

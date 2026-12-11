@@ -122,13 +122,13 @@ final class SupportDiagnosticsViewModel {
   }
 
   func copySummaryToClipboard() {
-    PlatformSystem.copyToClipboard(summaryText)
+    PlatformApplication.copyToClipboard(summaryText)
     showCopyFeedback(.summaryCopied)
   }
 
   func copyFullBundleToClipboard() {
     let text = bundle?.fullText ?? summaryText
-    PlatformSystem.copyToClipboard(text)
+    PlatformApplication.copyToClipboard(text)
     showCopyFeedback(.bundleCopied)
   }
 

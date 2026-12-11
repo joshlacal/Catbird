@@ -12,11 +12,11 @@ struct PostComposerErrorClassifierTests {
     #expect(PostComposerErrorClassifier.classify(URLError(.networkConnectionLost)) == .transient)
     #expect(PostComposerErrorClassifier.classify(URLError(.timedOut)) == .transient)
     #expect(PostComposerErrorClassifier.classify(URLError(.cannotFindHost)) == .transient)
-    #expect(PostComposerErrorClassifier.classify(AuthError.timeout) == .transient)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(500)) == .transient)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(503)) == .transient)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(408)) == .transient)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(429)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.timeout) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(500)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(503)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(408)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(429)) == .transient)
     #expect(PostComposerErrorClassifier.classify(PostComposerUploadError.badResponse(502)) == .transient)
     #expect(PostComposerErrorClassifier.classify(Petrel.NetworkError.requestFailed) == .transient)
     #expect(PostComposerErrorClassifier.classify(Petrel.NetworkError.serverError(code: 504, message: "timeout")) == .transient)
@@ -32,13 +32,13 @@ struct PostComposerErrorClassifierTests {
   func terminalErrors() {
     #expect(PostComposerErrorClassifier.classify(PlatformAgeAccess.AccessError.restricted(.generalContent)) == .terminal)
     #expect(PostComposerErrorClassifier.classify(CircleError.invalidParameter("Unsupported in Circles")) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.clientNotInitialized) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.invalidCredentials) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.invalidSession) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(400)) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(401)) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(403)) == .terminal)
-    #expect(PostComposerErrorClassifier.classify(AuthError.badResponse(404)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.clientNotInitialized) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.invalidCredentials) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.invalidSession) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(400)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(401)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(403)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(404)) == .terminal)
     #expect(PostComposerErrorClassifier.classify(PostComposerUploadError.badResponse(413)) == .terminal)
     #expect(
       PostComposerErrorClassifier.classify(
@@ -56,7 +56,7 @@ struct PostComposerErrorClassifierTests {
   func cancelledErrors() {
     #expect(PostComposerErrorClassifier.classify(CancellationError()) == .cancelled)
     #expect(PostComposerErrorClassifier.classify(URLError(.cancelled)) == .cancelled)
-    #expect(PostComposerErrorClassifier.classify(AuthError.cancelled) == .cancelled)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.cancelled) == .cancelled)
   }
 }
 
@@ -124,12 +124,12 @@ struct ComposerOutboxTests {
 
     let outbox = ComposerOutbox(queueURL: queueURL)
     let draft = sampleDraft(isThread: true)
-    let expectedRKeys = ["3loutboxrkey001", "3loutboxrkey002"]
+    let expectedRecordIDs = ["3loutboxtid0001", "3loutboxtid0002"]
 
     let enqueued = await outbox.enqueue(
       draft: draft,
       accountDID: "did:plc:alice",
-      recordKeys: expectedRKeys
+      recordKeys: expectedRecordIDs
     )
 
     let reloaded = ComposerOutbox(queueURL: queueURL)
@@ -138,7 +138,7 @@ struct ComposerOutboxTests {
     let restored = try #require(aliceItems.first)
     #expect(restored.id == enqueued.id)
     #expect(restored.accountDID == "did:plc:alice")
-    #expect(restored.recordKeys == expectedRKeys)
+    #expect(restored.recordKeys == expectedRecordIDs)
     #expect(restored.draft == draft)
     #expect(restored.isThread)
     #expect(restored.status == .pending)
@@ -194,11 +194,11 @@ struct ComposerOutboxTests {
       isConnectedProvider: { monitor.isConnected },
       feedbackHandler: { feedbackCount += 1 }
     )
-    let expectedKey = "3lidempotent01"
+    let expectedTID = "3lidempotent01"
     let enqueued = await outbox.enqueue(
       draft: sampleDraft(text: "Queued offline"),
       accountDID: "did:plc:alice",
-      recordKeys: [expectedKey]
+      recordKeys: [expectedTID]
     )
 
     var receivedKeys: [[String]] = []
@@ -216,11 +216,11 @@ struct ComposerOutboxTests {
       )
     }
 
-    #expect(receivedKeys == [[expectedKey]])
+    #expect(receivedKeys == [[expectedTID]])
     #expect(outbox.items(for: "did:plc:alice").isEmpty)
     #expect(!outbox.hasPendingItems)
     #expect(feedbackCount == 1)
-    #expect(enqueued.recordKeys == [expectedKey])
+    #expect(enqueued.recordKeys == [expectedTID])
   }
 
   @Test("Transient failures schedule exponential backoff and pause after retry cap; terminal failures pause immediately")

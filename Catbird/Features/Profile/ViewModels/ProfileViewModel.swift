@@ -1099,8 +1099,22 @@ import AppKit
       collection: AppBskyActorProfile.typeNSID,
       rkey: RecordKey.selfKey
     )
-    let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
-      input: getRecordParams)
+    let getRecordCode: Int
+    let getRecordOutput: ComAtprotoRepoGetRecord.Output?
+    do {
+      (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
+        input: getRecordParams)
+    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
+      where error.error == .recordNotFound || error.statusCode == 400 {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
+      getRecordCode = 400
+      getRecordOutput = nil
+    }
 
     var updatedProfile: AppBskyActorProfile
 

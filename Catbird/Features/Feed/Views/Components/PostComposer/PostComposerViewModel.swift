@@ -186,7 +186,7 @@ final class PostComposerViewModel {
   private var submissionRecoveryDraft: PostComposerDraft?
 
   private var draftRestorationGeneration = UUID()
-  private var pendingParentPostURI: String?
+  var pendingParentPostURI: String?
   /// True when a restored reply's original post couldn't be loaded.
   private(set) var parentRestoreFailed = false
   private var parentRestorationTask: Task<Void, Never>?

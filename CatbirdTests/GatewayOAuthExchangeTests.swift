@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import Petrel
+@testable import Petrel
 @testable import Catbird
 
 @Suite("Gateway OAuth Direct Continuity Tests")

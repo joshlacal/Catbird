@@ -259,7 +259,7 @@ struct PersistedBlueskyPendingSend: Codable, Equatable, Sendable, Identifiable {
       if let atURI = try? ATProtocolURI(uriString: uriString),
          let parsedCID = try? CID.parse(cidString) {
         embedInput = .appBskyEmbedRecord(
-          AppBskyEmbedRecord(record: ComAtprotoRepoStrongRef(uri: atURI, cid: parsedCID))
+          AppBskyEmbedRecord(record: ComAtprotoRepoStrongRef(uri: atURI, cid: CIDString(parsedCID)))
         )
       } else {
         embedInput = nil

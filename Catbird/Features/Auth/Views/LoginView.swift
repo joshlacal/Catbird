@@ -235,7 +235,7 @@ struct LoginView: View {
                             .padding(.vertical, 8)
                             .background(.ultraThinMaterial)
                             .clipShape(Capsule())
-                            .padding(.bottom, 4)
+                            .padding(.bottom, Space.xs)
                         }
 
                         // Selection Mode - Vertically stacked buttons
@@ -261,7 +261,7 @@ struct LoginView: View {
                                 Text("Sign in to your account")
                                     .appFont(AppTextRole.headline)
                                     .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
-                                    .padding(.bottom, 4)
+                                    .padding(.bottom, Space.xs)
                                 
                                 validatingTextFieldWithBackground(geometry: geometry)
 

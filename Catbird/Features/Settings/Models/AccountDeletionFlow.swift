@@ -508,6 +508,20 @@ struct AccountDeletionCoordinator {
         confirmedCount += 1
         logger.info("🗑️ Confirmed pending post-deletion Labyrinth erasure and cleared Keychain receipt")
       } catch {
+        if capability.isExpired {
+          let nsError = error as NSError
+          let isTerminalHTTP = [401, 403, 410].contains(nsError.code)
+          let desc = error.localizedDescription
+          let isTerminalStatus = isTerminalHTTP
+            || desc.contains("401")
+            || desc.contains("403")
+            || desc.contains("410")
+          if isTerminalStatus {
+            store.remove(forAccountDid: capability.accountDid)
+            logger.info("🗑️ Pruned expired pending Labyrinth erasure capability after terminal failure")
+            continue
+          }
+        }
         logger.warning("Pending post-deletion Labyrinth erasure retry deferred: \(error.localizedDescription)")
       }
     }

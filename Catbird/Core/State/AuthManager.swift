@@ -1556,11 +1556,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     isAuthenticationCancelled = false
 
     guard let normalizedURL = SignInIdentifierParser.parsePDSURL(pdsURL.absoluteString) else {
+      hasActiveOAuthFlow = false
       let error = AuthError.invalidHandle
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
     }
 
+    hasActiveOAuthFlow = true
     updateState(.authenticating(progress: .fetchingMetadata(url: normalizedURL.absoluteString)))
 
     let client = try await ensureClientInitializedForLogin()

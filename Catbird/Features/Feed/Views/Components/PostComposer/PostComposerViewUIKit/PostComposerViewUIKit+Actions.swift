@@ -197,6 +197,20 @@ extension PostComposerViewUIKit {
       let preassignedRKeys: [String] = isPublicDestination ? await vm.preassignRecordKeys() : []
 
       if isPublicDestination, !appState.networkMonitor.isConnected, !appState.userDID.isEmpty {
+        do {
+          try appState.ageAccess.require(.generalContent)
+          try vm.ensureDraftReferencesReadyForPosting()
+        } catch {
+          isSubmitting = false
+          pcActionsLogger.error("PostComposerActions: Offline enqueue blocked by preflight - error: \(String(describing: error), privacy: .public)")
+          vm.saveDraftIfNeeded()
+          if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
+            appState.toastManager.show(ToastItem(
+              message: message, icon: "exclamationmark.triangle.fill", duration: 4
+            ))
+          }
+          return
+        }
         await enqueueToOutboxAndDismiss(vm: vm, recordKeys: preassignedRKeys)
         return
       }
@@ -263,12 +277,11 @@ extension PostComposerViewUIKit {
       _ = vm.discardEditingDraft()
     }
     suppressAutoSaveOnDismiss = true
+    isSubmitting = false
     vm.clearAll()
 
     #if os(iOS)
-    if #available(iOS 13.0, *) {
-      BGTaskSchedulerManager.schedule()
-    }
+    BGTaskSchedulerManager.schedule()
     #endif
 
     let toastMessage = isThread
