@@ -1227,6 +1227,7 @@ private extension View {
 
     
 
+#if DEBUG
 #Preview {
     AsyncPreviewContent { appState in
         NavigationStack {
@@ -1237,3 +1238,4 @@ private extension View {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import Petrel
 import SwiftUI
@@ -136,11 +137,9 @@ enum PreviewData {
         return (feedPost.post, imagesView.images)
       }
     }
-    #if DEBUG
     if let post = PreviewFixtures.post(.images4), case .appBskyEmbedImagesView(let imagesView) = post.embed {
       return (post, imagesView.images)
     }
-    #endif
     return nil
   }
 
@@ -152,11 +151,9 @@ enum PreviewData {
         return (feedPost.post, externalView.external)
       }
     }
-    #if DEBUG
     if let post = PreviewFixtures.post(.external), case .appBskyEmbedExternalView(let externalView) = post.embed {
       return (post, externalView.external)
     }
-    #endif
     return nil
   }
 
@@ -166,11 +163,9 @@ enum PreviewData {
     for feedPost in posts where feedPost.post.embed != nil {
       return (feedPost.post, feedPost.post.embed!)
     }
-    #if DEBUG
     if let post = PreviewFixtures.post(.images1), let embed = post.embed {
       return (post, embed)
     }
-    #endif
     return nil
   }
 
@@ -178,16 +173,11 @@ enum PreviewData {
   static func firstRepost(from appState: AppState) async -> AppBskyFeedDefs.FeedViewPost? {
     let posts = await timelinePosts(from: appState)
     if let repost = posts.first(where: { $0.reason != nil }) { return repost }
-    #if DEBUG
     return PreviewFixtures.repostFeedViewPost
-    #else
-    return nil
-    #endif
   }
 
   // MARK: - Fixture-only Synchronous Helpers
 
-  #if DEBUG
   /// Synchronous, always-available fixture post lookup by shape — no network, no auth.
   static func fixturePost(_ shape: PreviewFixtures.PostShape) -> AppBskyFeedDefs.PostView? {
     PreviewFixtures.post(shape)
@@ -197,47 +187,27 @@ enum PreviewData {
   static func fixtureTimeline() -> [AppBskyFeedDefs.FeedViewPost] {
     PreviewFixtures.timeline?.feed ?? []
   }
-  #endif
 
   // MARK: - Private Fixture Fallbacks
 
   private static func fallbackTimeline() -> [AppBskyFeedDefs.FeedViewPost] {
-    #if DEBUG
     PreviewFixtures.timeline?.feed ?? []
-    #else
-    []
-    #endif
   }
 
   private static func fallbackProfileBot() -> AppBskyActorDefs.ProfileViewDetailed? {
-    #if DEBUG
     PreviewFixtures.profileBot
-    #else
-    nil
-    #endif
   }
 
   private static func fallbackSearchActors() -> [AppBskyActorDefs.ProfileView] {
-    #if DEBUG
     PreviewFixtures.searchActors?.actors ?? []
-    #else
-    []
-    #endif
   }
 
   private static func fallbackFeedGenerators() -> [AppBskyFeedDefs.GeneratorView] {
-    #if DEBUG
     PreviewFixtures.feedGenerators?.feeds ?? []
-    #else
-    []
-    #endif
   }
 
   private static func fallbackNotifications() -> [AppBskyNotificationListNotifications.Notification] {
-    #if DEBUG
     PreviewFixtures.notifications?.notifications ?? []
-    #else
-    []
-    #endif
   }
 }
+#endif

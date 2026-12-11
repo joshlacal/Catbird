@@ -305,6 +305,7 @@ struct PostEmbed: View {
     }
 }
 
+#if DEBUG
 #Preview("Post Embed") {
   AsyncPreviewContent { appState in
     PostEmbedPreviewLoader(appState: appState)
@@ -335,3 +336,4 @@ private struct PostEmbedPreviewLoader: View {
     }
   }
 }
+#endif

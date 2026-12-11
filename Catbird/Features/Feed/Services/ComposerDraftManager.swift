@@ -699,7 +699,7 @@ final class ComposerDraftManager {
 
           logger.debug("  Draft ID: \(savedDraft.id.uuidString), Created: \(savedDraft.createdDate)")
 
-          // Migrate to SwiftData using the actor
+          // Migrate to SwiftData
           try await persistence.migrateLegacyDraft(
             id: savedDraft.id,
             draft: savedDraft.draft,

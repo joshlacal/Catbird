@@ -348,6 +348,13 @@ struct ProtectBackupSheet: View {
         accessibilityIdentifier: "labyrinth-generated-recovery-code"
       )
 
+      SaveRecoveryCodeToPasswordsButton(
+        recoveryCode: receipt.recoveryCode,
+        handle: handle,
+        accountDid: accountDid,
+        onError: { viewModel.errorMessage = $0 }
+      )
+
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Space.sm) {
           Button {

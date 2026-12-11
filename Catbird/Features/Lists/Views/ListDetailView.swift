@@ -1021,6 +1021,7 @@ struct ListDetailView: View {
   }
 }
 
+#if DEBUG
 #Preview("ListDetailView") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -1031,6 +1032,7 @@ struct ListDetailView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif
 
 // MARK: - Starter Pack Source
 

@@ -22,7 +22,18 @@ struct RepositoryMediaGalleryView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Experimental warning header
-                ExperimentalMediaHeader(repository: repository)
+                RepositoryExperimentalHeader(
+                    title: "MEDIA GALLERY",
+                    subtitle: Text(
+                        "Media references parsed from \(repository.userHandle)'s repository. Actual media files not available.",
+                        comment: "Disclaimer header on repository media gallery. Placeholder is the repository owner's handle."
+                    ),
+                    stats: [
+                        RepositoryExperimentalStat(label: "Media Items", value: repository.mediaCount.formatted(.number)),
+                        RepositoryExperimentalStat(label: "Success Rate", value: repository.successRate),
+                        RepositoryExperimentalStat(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
+                    ]
+                )
                     .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
                 
                 // Main content
@@ -159,7 +170,7 @@ struct RepositoryMediaGalleryView: View {
                         
                         Text("\(group.mediaItems.count) items", comment: "Count of media items for a specific date in the repository media gallery.")
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal)
                     
@@ -186,7 +197,7 @@ struct RepositoryMediaGalleryView: View {
         VStack(spacing: 20) {
             Image(systemName: "photo.stack")
                 .appFont(size: 64)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Text("No Media References")
                 .appFont(AppTextRole.title2)
@@ -194,7 +205,7 @@ struct RepositoryMediaGalleryView: View {
             
             Text("No media references found in this repository. This could indicate parsing issues or no media attachments in the backup.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Button("Retry Loading") {
                 viewModel.loadMediaItems()
@@ -320,44 +331,6 @@ final class MediaGalleryViewModel {
 
 // MARK: - Supporting Views
 
-private struct ExperimentalMediaHeader: View {
-    let repository: RepositoryRecord
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MEDIA GALLERY")
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.orange)
-                    
-                    Text(
-                        "Media references parsed from \(repository.userHandle)'s repository. Actual media files not available.",
-                        comment: "Disclaimer header on repository media gallery. Placeholder is the repository owner's handle."
-                    )
-                        .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
-                }
-                
-                Spacer()
-            }
-            
-            // Statistics row
-            HStack(spacing: 16) {
-                StatisticBadge(label: "Media Items", value: repository.mediaCount.formatted(.number))
-                StatisticBadge(label: "Success Rate", value: repository.successRate)
-                StatisticBadge(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
-                Spacer()
-            }
-        }
-        .padding()
-    }
-}
-
 private struct MediaSummaryView: View {
      var viewModel: MediaGalleryViewModel
     
@@ -388,7 +361,7 @@ private struct MediaSummaryView: View {
                     Text(ByteCountFormatter.string(fromByteCount: viewModel.totalMediaSize, countStyle: .file))
                         .appFont(AppTextRole.headline)
                         .fontWeight(.bold)
-                        .foregroundColor(Color.accentColor)
+                        .foregroundStyle(Color.accentColor)
                 }
                 .padding()
                 .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
@@ -417,16 +390,16 @@ private struct MediaTypeSummary: View {
         VStack(spacing: 8) {
             Image(systemName: displayInfo.icon)
                 .appFont(AppTextRole.title2)
-                .foregroundColor(displayInfo.color)
+                .foregroundStyle(displayInfo.color)
             
             Text(count, format: .number)
                 .appFont(AppTextRole.title3)
                 .fontWeight(.bold)
-                .foregroundColor(displayInfo.color)
+                .foregroundStyle(displayInfo.color)
             
             Text(displayInfo.name)
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding()
@@ -451,12 +424,12 @@ private struct MediaGridItem: View {
                     VStack(spacing: 4) {
                         Image(systemName: mediaTypeIcon)
                             .appFont(AppTextRole.title2)
-                            .foregroundColor(mediaTypeColor)
+                            .foregroundStyle(mediaTypeColor)
                         
                         if let size = media.size {
                             Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                                 .appFont(AppTextRole.caption2)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     
@@ -464,7 +437,7 @@ private struct MediaGridItem: View {
                     VStack {
                         HStack {
                             Spacer()
-                            ConfidenceBadge(confidence: media.parseConfidence)
+                            RepositoryConfidenceBadge(confidence: media.parseConfidence)
                         }
                         Spacer()
                     }
@@ -475,7 +448,7 @@ private struct MediaGridItem: View {
                 if let altText = media.altText, !altText.isEmpty {
                     Text(altText)
                         .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                 }
@@ -522,25 +495,25 @@ private struct MediaListItem: View {
                     
                     Image(systemName: mediaTypeIcon)
                         .appFont(AppTextRole.title3)
-                        .foregroundColor(mediaTypeColor)
+                        .foregroundStyle(mediaTypeColor)
                 }
                 
                 // Media info
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: media.mediaType.capitalized)
                         .appFont(AppTextRole.headline)
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     
                     if let mimeType = media.mimeType {
                         Text(verbatim: mimeType)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     if let altText = media.altText, !altText.isEmpty {
                         Text(altText)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
                 }
@@ -555,11 +528,11 @@ private struct MediaListItem: View {
                             .fontWeight(.medium)
                     }
                     
-                    ConfidenceBadge(confidence: media.parseConfidence)
+                    RepositoryConfidenceBadge(confidence: media.parseConfidence)
                     
                     if !media.parseSuccessful {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                             .appFont(AppTextRole.caption)
                     }
                 }
@@ -602,7 +575,7 @@ private struct MediaDetailView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Media header
@@ -622,7 +595,7 @@ private struct MediaDetailView: View {
                             comment: "Relative time label showing when a media reference was discovered, e.g. 'Discovered 2 hours ago'."
                         )
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Divider()
@@ -640,16 +613,16 @@ private struct MediaDetailView: View {
                             VStack(spacing: 12) {
                                 Image(systemName: mediaTypeIcon)
                                     .appFont(size: 48)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                 
                                 Text("PREVIEW UNAVAILABLE")
                                     .appFont(AppTextRole.caption)
                                     .fontWeight(.semibold)
-                                    .foregroundColor(.orange)
+                                    .foregroundStyle(.orange)
                                 
                                 Text("Media files not available in repository parsing")
                                     .appFont(AppTextRole.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
                             }
                         }
@@ -695,7 +668,7 @@ private struct MediaDetailView: View {
                     }
                 }
             }
-            .modifier(MediaRawDataSheet(media: media))
+            .modifier(RepositoryRawDataSheet(rawCBORData: media.rawCBORData))
         }
     }
     
@@ -719,13 +692,13 @@ private struct MediaTypeIcon: View {
             let lowercaseType = type.lowercased()
             if lowercaseType.contains("image") {
                 Image(systemName: "photo.fill")
-                    .foregroundColor(Color.accentColor)
+                    .foregroundStyle(Color.accentColor)
             } else if lowercaseType.contains("video") {
                 Image(systemName: "video.fill")
-                    .foregroundColor(.red)
+                    .foregroundStyle(.red)
             } else {
                 Image(systemName: "doc.fill")
-                    .foregroundColor(.gray)
+                    .foregroundStyle(.gray)
             }
         }
         .appFont(AppTextRole.caption)
@@ -740,18 +713,18 @@ private struct MediaMetadataGrid: View {
             GridItem(.flexible()),
             GridItem(.flexible())
         ], spacing: 12) {
-            MetadataItem(label: "Media Type", value: media.mediaType)
-            MetadataItem(
+            RepositoryMetadataItem(label: "Media Type", value: media.mediaType)
+            RepositoryMetadataItem(
                 label: "MIME Type",
                 value: media.mimeType ?? String(localized: "Unknown", comment: "Fallback label when media MIME type is unknown.")
             )
-            MetadataItem(label: "Size", value: media.formattedSize)
-            MetadataItem(label: "Confidence", value: media.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
-            MetadataItem(
+            RepositoryMetadataItem(label: "Size", value: media.formattedSize)
+            RepositoryMetadataItem(label: "Confidence", value: media.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
+            RepositoryMetadataItem(
                 label: "Alt Text",
                 value: media.altText ?? String(localized: "None", comment: "Fallback label when media has no alt text.")
             )
-            MetadataItem(
+            RepositoryMetadataItem(
                 label: "Parse Status",
                 value: media.parseSuccessful
                     ? String(localized: "Success", comment: "Record parse status when parsing succeeded.")
@@ -772,7 +745,7 @@ private struct MediaTechnicalDetailsView: View {
                 Spacer()
                 Text(verbatim: media.blobCID)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             
@@ -782,7 +755,7 @@ private struct MediaTechnicalDetailsView: View {
                 Spacer()
                 Text(verbatim: media.recordKey)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             
@@ -793,7 +766,7 @@ private struct MediaTechnicalDetailsView: View {
                     Spacer()
                     Text(verbatim: aspectRatio)
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -803,58 +776,6 @@ private struct MediaTechnicalDetailsView: View {
     }
 }
 
-#if DEBUG
-private struct MediaRawDataView: View {
-    let media: ParsedMedia
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Warning
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                        
-                        Text("Raw CBOR data for debugging purposes only")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                    .background(Color.orange.opacity(0.1))
-                    .clipShape(Radius.sm.shape)
-                    
-                    // Raw data
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CBOR Data (\(media.rawCBORData.count) bytes)", comment: "Section header showing raw CBOR payload size in bytes.")
-                            .appFont(AppTextRole.headline)
-                        
-                        Text(verbatim: media.rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
-                            .font(.system(.caption, design: .monospaced))
-                            .padding()
-                            .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                            .clipShape(Radius.sm.shape)
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Raw Data")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-#endif
-
 // MARK: - Analytics View
 
 private struct MediaAnalyticsView: View {
@@ -862,7 +783,7 @@ private struct MediaAnalyticsView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Summary statistics
@@ -875,32 +796,32 @@ private struct MediaAnalyticsView: View {
                             GridItem(.flexible()),
                             GridItem(.flexible())
                         ], spacing: 12) {
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Total Media",
                                 value: viewModel.mediaItems.count.formatted(.number),
                                 icon: "photo.stack",
-                                color: .blue
+                                tone: .accent
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Media Types",
                                 value: viewModel.mediaByType.count.formatted(.number),
                                 icon: "list.bullet",
-                                color: .green
+                                tone: .success
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Total Size",
                                 value: ByteCountFormatter.string(fromByteCount: viewModel.totalMediaSize, countStyle: .file),
                                 icon: "internaldrive",
-                                color: .purple
+                                tone: .info
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Avg Confidence",
                                 value: averageConfidence.formatted(.percent.precision(.fractionLength(1))),
                                 icon: "chart.bar",
-                                color: .orange
+                                tone: .warning
                             )
                         }
                     }
@@ -945,34 +866,6 @@ private struct MediaAnalyticsView: View {
         guard !viewModel.mediaItems.isEmpty else { return 0 }
         let total = viewModel.mediaItems.reduce(0) { $0 + $1.parseConfidence }
         return total / Double(viewModel.mediaItems.count)
-    }
-}
-
-private struct AnalyticsCard: View {
-    let title: LocalizedStringResource
-    let value: String
-    let icon: String
-    let color: Color
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundColor(color)
-                Text(title)
-                    .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
-                Spacer()
-            }
-            
-            Text(verbatim: value)
-                .appFont(AppTextRole.title2)
-                .fontWeight(.bold)
-                .foregroundColor(color)
-        }
-        .padding()
-        .background(color.opacity(0.1))
-        .clipShape(Radius.sm.shape)
     }
 }
 
@@ -1069,65 +962,6 @@ enum MediaSortOrder: String, CaseIterable {
     }
 }
 
-// Reuse components from other views
-private struct StatisticBadge: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .center, spacing: 2) {
-            Text(verbatim: value)
-                .appFont(AppTextRole.caption)
-                .fontWeight(.semibold)
-            Text(label)
-                .appFont(AppTextRole.caption2)
-                .foregroundColor(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-private struct ConfidenceBadge: View {
-    let confidence: Double
-
-    private var tone: CatbirdBadgeTone {
-        if confidence >= 0.9 {
-            return .success
-        } else if confidence >= 0.7 {
-            return .warning
-        } else {
-            return .danger
-        }
-    }
-
-    var body: some View {
-        CatbirdBadge(Text(confidence, format: .percent.precision(.fractionLength(0))), tone: tone)
-    }
-}
-
-private struct MetadataItem: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            Text(verbatim: value)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
-    }
-}
-
 #Preview {
     let sampleRepository = RepositoryRecord(
         backupRecordID: UUID(),
@@ -1138,33 +972,4 @@ private struct MetadataItem: View {
     
     return RepositoryMediaGalleryView(repository: sampleRepository)
         .modelContainer(for: [RepositoryRecord.self, ParsedMedia.self], inMemory: true)
-}
-
-// MARK: - Debug Raw Data
-
-/// Adds the "Raw Data" toolbar button and its sheet in debug builds only.
-/// Release builds get the content unchanged.
-private struct MediaRawDataSheet: ViewModifier {
-    let media: ParsedMedia
-    #if DEBUG
-    @State private var showingRawData = false
-    #endif
-
-    func body(content: Content) -> some View {
-        #if DEBUG
-        content
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Raw Data") {
-                        showingRawData = true
-                    }
-                }
-            }
-            .sheet(isPresented: $showingRawData) {
-                MediaRawDataView(media: media)
-            }
-        #else
-        content
-        #endif
-    }
 }

@@ -255,6 +255,7 @@ private struct PostPickerRow: View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     MLSPostPickerView { post in
@@ -263,4 +264,5 @@ private struct PostPickerRow: View {
       .environment(AppStateManager.shared)
   }
 }
+#endif
 
