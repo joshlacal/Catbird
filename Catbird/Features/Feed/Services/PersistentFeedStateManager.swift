@@ -177,9 +177,6 @@ actor PersistentFeedStateManager {
 
     nonisolated static func initialize(with container: ModelContainer) {
         initializeOffMain(with: container)
-        Task { @MainActor in
-            DatabaseActorProvider.initialize(with: container)
-        }
     }
 
     private let logger = Logger(
