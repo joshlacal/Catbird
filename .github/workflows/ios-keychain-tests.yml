@@ -281,6 +281,7 @@ jobs:
           report="$VALIDATION_DIR/keychain-tests.json"
           # count_cases PREFIX_JSON_ARRAY [passed|failed]
           count_cases() {
+            # shellcheck disable=SC2016
             local filter='.nodeType == "Test Case" and ((.nodeIdentifier? // "") as $id | any($p[]; . as $x | $id | startswith($x)))'
             case "${2:-}" in
               passed) filter="$filter and .result == \"Passed\"" ;;
