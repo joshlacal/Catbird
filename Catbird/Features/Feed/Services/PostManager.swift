@@ -86,6 +86,7 @@ final class PostManager {
 
   /// Creates a new post or reply on the Bluesky network
   @MainActor
+  @discardableResult
   func createPost(
     _ postText: String,
     languages: [LanguageCodeContainer],
@@ -96,7 +97,10 @@ final class PostManager {
     selfLabels: ComAtprotoLabelDefs.SelfLabels,
     embed: AppBskyFeedPost.AppBskyFeedPostEmbedUnion? = nil,
     threadgateAllowRules: [AppBskyFeedThreadgate.AppBskyFeedThreadgateAllowUnion]? = nil,
-    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil
+    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
+    recordKey: String? = nil,
+    expectedDID: String? = nil,
+    emitFeedback: Bool = true
   ) async throws -> ATProtocolURI {
     logger.info(
       "Creating \(parentPost == nil ? "post" : "reply") with text length: \(postText.count)")
@@ -117,13 +121,18 @@ final class PostManager {
 
       // Get user DID
       let source = appState
-      let did = try await requirePostingAccess(client: client, source: source)
+      let did = try await requirePostingAccess(client: client, source: source, expectedDID: expectedDID)
 
-      // Generate TID for the post
-      let tid = await TIDGenerator.nextTID()
+      // Use caller-supplied TID record key for idempotent retries, or generate a fresh TID.
+      let rkeyString: String
+      if let suppliedKey = recordKey, !suppliedKey.isEmpty {
+        rkeyString = suppliedKey
+      } else {
+        rkeyString = await TIDGenerator.nextTID().description
+      }
 
       // Create the post URI
-      let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(tid)")
+      let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkeyString)")
       logger.debug("Generated post URI: \(postURI)")
 
       // Prepare reply reference if this is a reply
@@ -200,7 +209,7 @@ final class PostManager {
       
       let createPost = ComAtprotoRepoApplyWrites.Create(
         collection: AppBskyFeedPost.typeNSID,
-        rkey: try RecordKey(keyString: tid.description),
+        rkey: try RecordKey(keyString: rkeyString),
         value: valueContainer
       )
       writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPost))
@@ -218,7 +227,7 @@ final class PostManager {
         // Create threadgate with standard "gate" record key
         let createThreadgate = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedThreadgate.typeNSID,
-          rkey: try RecordKey(keyString: tid.description),
+          rkey: try RecordKey(keyString: rkeyString),
           value: ATProtocolUnknown.record(threadgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
@@ -234,7 +243,7 @@ final class PostManager {
         )
         let createPostgate = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedPostgate.typeNSID,
-          rkey: try RecordKey(keyString: tid.description),
+          rkey: try RecordKey(keyString: rkeyString),
           value: ATProtocolUnknown.record(postgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
@@ -296,13 +305,14 @@ final class PostManager {
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootUri))
             
             // Show reply success toast with tap to view
-            CatbirdFeedback.play(.postPublished)
+            if emitFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Reply posted", comment: "Toast shown when a reply is published"),
                 icon: "bubble.left.and.bubble.right.fill",
-                duration: 3.0,
-//                action: .navigateToThread(postURI: postURI.uriString())
+                duration: 3.0
               )
             )
           } else {
@@ -312,13 +322,14 @@ final class PostManager {
             }
             
             // Show post success toast with tap to view
-            CatbirdFeedback.play(.postPublished)
+            if emitFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Post published", comment: "Toast shown when a new post is published"),
                 icon: "paperplane.fill",
-                duration: 3.0,
-//                action: .navigateToPost(postURI: postURI.uriString(), authorHandle: "")
+                duration: 3.0
               )
             )
           }
@@ -617,7 +628,10 @@ final class PostManager {
     threadgateAllowRules: [AppBskyFeedThreadgate.AppBskyFeedThreadgateAllowUnion]? = nil,
     postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
     perPostLanguages: [[LanguageCodeContainer]]? = nil,
-    perPostHashtags: [[String]]? = nil
+    perPostHashtags: [[String]]? = nil,
+    recordKeys: [String]? = nil,
+    expectedDID: String? = nil,
+    emitFeedback: Bool = true
   ) async throws {
     logger.info("Starting thread creation with \(posts.count) posts, isReply: \(parentPost != nil)")
 
@@ -639,15 +653,21 @@ final class PostManager {
       // Get user DID
       logger.debug("Fetching user DID")
       let source = appState
-      let did = try await requirePostingAccess(client: client, source: source)
+      let did = try await requirePostingAccess(client: client, source: source, expectedDID: expectedDID)
       logger.info("Using DID: \(did)")
 
       let currentDate = Date()
 
-      // Generate TIDs for all posts
-      logger.debug("Generating record keys (TIDs) for \(posts.count) posts")
-      let rkeys = try await generateRKeys(count: posts.count)
-      logger.debug("Generated keys: \(rkeys)")
+      // Use caller-supplied TID record keys for idempotent retries, or generate fresh TIDs.
+      let rkeys: [String]
+      if let suppliedKeys = recordKeys, suppliedKeys.count == posts.count,
+         suppliedKeys.allSatisfy({ !$0.isEmpty }) {
+        rkeys = suppliedKeys
+      } else {
+        logger.debug("Generating record keys (TIDs) for \(posts.count) posts")
+        rkeys = try await generateRKeys(count: posts.count).map(\.description)
+      }
+      logger.debug("Using keys: \(rkeys)")
 
       // Create an array to hold all write operations
       var writes: [ComAtprotoRepoApplyWrites.InputWritesUnion] = []
@@ -761,7 +781,7 @@ final class PostManager {
         // Create write operation for this post
         let create = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedPost.typeNSID,
-          rkey: try RecordKey(keyString: rkeys[index].description),
+          rkey: try RecordKey(keyString: rkeys[index]),
           value: ATProtocolUnknown.record(post)
         )
         logger.debug("Created write operation for post #\(index+1)")
@@ -781,7 +801,7 @@ final class PostManager {
           // Create threadgate with standard "gate" record key
           let createThreadgate = ComAtprotoRepoApplyWrites.Create(
             collection: AppBskyFeedThreadgate.typeNSID,
-            rkey: try RecordKey(keyString: rkeys[index].description),
+            rkey: try RecordKey(keyString: rkeys[index]),
             value: ATProtocolUnknown.record(threadgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
@@ -797,7 +817,7 @@ final class PostManager {
           )
           let createPostgate = ComAtprotoRepoApplyWrites.Create(
             collection: AppBskyFeedPostgate.typeNSID,
-            rkey: try RecordKey(keyString: rkeys[index].description),
+            rkey: try RecordKey(keyString: rkeys[index]),
             value: ATProtocolUnknown.record(postgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
@@ -857,7 +877,9 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.replyCreated(tempPost, parentUri: parentPost.uri.uriString()))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
-            CatbirdFeedback.play(.postPublished)
+            if emitFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Replies posted", comment: "Toast shown when a multi-post reply thread is published"),
@@ -870,7 +892,9 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.postCreated(tempPost))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
-            CatbirdFeedback.play(.postPublished)
+            if emitFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Thread published", comment: "Toast shown when a multi-post thread is published"),

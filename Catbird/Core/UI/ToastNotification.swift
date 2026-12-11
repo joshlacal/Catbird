@@ -29,7 +29,8 @@ final class ToastManager {
     // Re-showing the toast that is already visible just restarts its timer.
     if let current = currentToast,
        current.message == toast.message,
-       current.icon == toast.icon {
+       current.icon == toast.icon,
+       current.actionTitle == toast.actionTitle {
       logger.debug("🍞 Extending duplicate toast: \(toast.message)")
       scheduleDismiss(for: current)
       return
@@ -88,11 +89,29 @@ struct ToastItem: Identifiable, Equatable {
   let message: String
   let icon: String
   let duration: TimeInterval
+  let actionTitle: String?
+  let action: (@MainActor () -> Void)?
 
-  init(message: String, icon: String = "checkmark.circle.fill", duration: TimeInterval = 3.0) {
+  init(
+    message: String,
+    icon: String = "checkmark.circle.fill",
+    duration: TimeInterval = 3.0,
+    actionTitle: String? = nil,
+    action: (@MainActor () -> Void)? = nil
+  ) {
     self.message = message
     self.icon = icon
     self.duration = duration
+    self.actionTitle = actionTitle
+    self.action = action
+  }
+
+  static func == (lhs: ToastItem, rhs: ToastItem) -> Bool {
+    lhs.id == rhs.id
+      && lhs.message == rhs.message
+      && lhs.icon == rhs.icon
+      && lhs.duration == rhs.duration
+      && lhs.actionTitle == rhs.actionTitle
   }
 }
 
@@ -119,6 +138,16 @@ struct ToastView: View {
         .lineLimit(3)
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
+
+      if let actionTitle = toast.actionTitle, let action = toast.action {
+        Button {
+          action()
+          self.onDismiss()
+        } label: {
+          Text(actionTitle)
+        }
+        .buttonStyle(.catbird(.onAccent, size: .sm))
+      }
     }
     .padding(.horizontal, Space.xl)
     .padding(.vertical, Space.sm)
@@ -127,8 +156,7 @@ struct ToastView: View {
     .catbirdElevation(.floating)
     .offset(y: dragOffset)
     .catbirdAnimation(MotionIntent.enter, value: dragOffset)
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(.isStaticText)
+    .accessibilityElement(children: toast.action == nil ? .combine : .contain)
     .accessibilityAction(named: Text("Dismiss", comment: "Accessibility action to dismiss a toast banner.")) {
       self.onDismiss()
     }

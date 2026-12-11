@@ -186,6 +186,27 @@ extension PostComposerViewUIKit {
     isSubmitting = true
     
     Task { @MainActor in
+      // If offline for a public post/thread, validate local gates and queue immediately
+      // instead of waiting on a network timeout.
+      if !appState.networkMonitor.isConnected && vm.destination == .public {
+        do {
+          try appState.ageAccess.require(.generalContent)
+          try vm.ensureDraftReferencesReadyForPosting()
+          await enqueueInOutboxAndDismiss(vm: vm)
+          return
+        } catch {
+          isSubmitting = false
+          pcActionsLogger.error("PostComposerActions: Offline submit blocked by validation - error: \(String(describing: error), privacy: .public)")
+          vm.saveDraftIfNeeded()
+          if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
+            appState.toastManager.show(ToastItem(
+              message: message, icon: "exclamationmark.triangle.fill", duration: 4
+            ))
+          }
+          return
+        }
+      }
+
       do {
         let completed: Bool
         if vm.isThreadMode {
@@ -206,8 +227,17 @@ extension PostComposerViewUIKit {
         dismissReason = .submit
         dismiss()
       } catch {
-        isSubmitting = false
         pcActionsLogger.error("PostComposerActions: Submit failed - error: \(String(describing: error), privacy: .public)")
+        if PostComposerRetryClassifier.shouldEnqueueForRetry(
+          error,
+          destination: vm.destination,
+          isNetworkConnected: appState.networkMonitor.isConnected
+        ) {
+          await enqueueInOutboxAndDismiss(vm: vm)
+          return
+        }
+
+        isSubmitting = false
         vm.saveDraftIfNeeded()
         if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
           appState.toastManager.show(ToastItem(
@@ -215,6 +245,58 @@ extension PostComposerViewUIKit {
           ))
         }
       }
+    }
+  }
+
+  @MainActor
+  private func enqueueInOutboxAndDismiss(vm: PostComposerViewModel) async {
+    let isThread = vm.isThreadMode && vm.threadEntries.count > 1
+    let editingSnapshot = vm.captureEditingSnapshot()
+    let draft = vm.saveDraftState()
+    let queuedItem = await ComposerOutbox.shared.enqueue(
+      draft: draft,
+      accountDID: appState.userDID
+    )
+    #if os(iOS)
+    if #available(iOS 13.0, *) {
+      BGTaskSchedulerManager.schedule()
+    }
+    #endif
+    if let editingSnapshot {
+      _ = editingSession.completeSubmission(editingSnapshot)
+    }
+    suppressAutoSaveOnDismiss = true
+    vm.clearAll()
+    isSubmitting = false
+    dismissReason = .submit
+    dismiss()
+
+    let toastMessage: String
+    if !appState.networkMonitor.isConnected {
+      toastMessage = isThread
+        ? String(localized: "Thread queued — will send when back online", comment: "Toast shown when a thread is queued while offline")
+        : String(localized: "Post queued — will send when back online", comment: "Toast shown when a post is queued while offline")
+      appState.toastManager.show(ToastItem(
+        message: toastMessage,
+        icon: "clock.arrow.circlepath",
+        duration: 4
+      ))
+    } else {
+      toastMessage = isThread
+        ? String(localized: "Thread queued for automatic retry", comment: "Toast shown when a thread is queued after a transient network error")
+        : String(localized: "Post queued for automatic retry", comment: "Toast shown when a post is queued after a transient network error")
+      let capturedAppState = appState
+      appState.toastManager.show(ToastItem(
+        message: toastMessage,
+        icon: "clock.arrow.circlepath",
+        duration: 4,
+        actionTitle: String(localized: "Retry", comment: "Toast action button to immediately retry a queued post"),
+        action: {
+          Task { @MainActor in
+            await ComposerOutbox.shared.retryNow(id: queuedItem.id, appState: capturedAppState)
+          }
+        }
+      ))
     }
   }
   

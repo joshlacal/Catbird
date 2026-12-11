@@ -73,7 +73,12 @@ enum BGTaskSchedulerManager {
     lastScheduleTime = now
     
     let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
-    request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+    let defaultEarliest = Date(timeIntervalSinceNow: 15 * 60)
+    if let nextRetry = ComposerOutbox.shared.earliestNextRetryDate {
+      request.earliestBeginDate = max(Date(timeIntervalSinceNow: 60), min(defaultEarliest, nextRetry))
+    } else {
+      request.earliestBeginDate = defaultEarliest
+    }
     
     do { 
       try BGTaskScheduler.shared.submit(request) 
@@ -93,12 +98,6 @@ enum BGTaskSchedulerManager {
     // RAII background task assertion — auto-released on scope exit.
     let bgTask = CatbirdBackgroundTask(name: "BGTask-\(taskIdentifier)")
 
-    // Schedule next execution only if items remain (P186/P314)
-    Task { @MainActor in
-      if ComposerOutbox.shared.hasPendingItems {
-        schedule()
-      }
-    }
     // Process outbox items with bounded work and cancellation support.
     let retryWork = Task<Bool, Never> {
       guard let activeState = await AppStateManager.shared.lifecycle.appState else {
@@ -123,7 +122,9 @@ enum BGTaskSchedulerManager {
     Task {
       let success = await retryWork.value
       await MainActor.run {
-        if !ComposerOutbox.shared.hasPendingItems {
+        if ComposerOutbox.shared.hasPendingItems {
+          schedule()
+        } else {
           cancel()
         }
       }

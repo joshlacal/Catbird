@@ -463,7 +463,35 @@ struct MainContentView: View {
   var body: some View {
     ZStack(alignment: .top) {
       platformMainContent
-      NetworkStatusIndicator()
+      VStack(spacing: Space.xs) {
+        NetworkStatusIndicator()
+        ComposerOutboxBanner(
+          onRetry: { item in
+            Task { @MainActor in
+              await ComposerOutbox.shared.retryNow(id: item.id, appState: appState)
+            }
+          },
+          onEdit: { item in
+            openComposerEditingOutboxItem(item)
+          },
+          onDiscard: { item in
+            ComposerOutbox.shared.discard(id: item.id, appState: appState)
+          }
+        )
+      }
+    }
+    .onChange(of: appState.networkMonitor.restorationGeneration) { _, _ in
+      guard appState.networkMonitor.isConnected else { return }
+      Task { @MainActor in
+        await ComposerOutbox.shared.processAll(appState: appState, ignoreBackoff: true)
+      }
+    }
+    .onChange(of: appState.userDID) { _, newDID in
+      guard appState.networkMonitor.isConnected,
+            ComposerOutbox.shared.hasPendingItems(for: newDID) else { return }
+      Task { @MainActor in
+        await ComposerOutbox.shared.processAll(appState: appState)
+      }
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
     .modifier(CrossPlatformExternalIntentsModifier(
@@ -904,6 +932,19 @@ extension MainContentView {
     do {
       let session = sceneContext.composerEditingSession
       let claim = try session.restoreSaved(draft)
+      presentUnifiedComposer(editingClaim: claim)
+    } catch {
+      showComposerIssue(error.localizedDescription)
+    }
+  }
+
+  private func openComposerEditingOutboxItem(_ item: ComposerOutboxItem) {
+    guard !sceneContext.isInvalidated, item.accountDID == appState.userDID else { return }
+    do {
+      let claim = try sceneContext.composerEditingSession.beginNew(draft: item.draft)
+      // Remove from the outbox only after the editing session claims the draft so
+      // queued media references remain continuously protected.
+      ComposerOutbox.shared.takeForEditing(id: item.id)
       presentUnifiedComposer(editingClaim: claim)
     } catch {
       showComposerIssue(error.localizedDescription)
