@@ -240,21 +240,12 @@ struct BackupRecoveryCodeFile: Transferable, Sendable {
 }
 
 enum BackupClipboard {
-  /// How long a copied value stays on the iOS pasteboard.
+  /// How long a copied value stays on the pasteboard.
   static let expiry: TimeInterval = 120
 
   @MainActor
   static func copy(_ value: String) {
-    #if os(iOS)
-    // Recovery codes go through here: keep them off Universal Clipboard and let them expire.
-    UIPasteboard.general.setItems(
-      [[UTType.utf8PlainText.identifier: value]],
-      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(expiry)]
-    )
-    #elseif os(macOS)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
-    #endif
+    PlatformApplication.copySensitiveToClipboard(value, expiry: expiry)
   }
 
   @MainActor

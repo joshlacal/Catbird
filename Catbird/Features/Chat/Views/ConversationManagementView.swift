@@ -468,7 +468,7 @@ struct ConversationManagementView: View {
         }
 
         Button {
-          PlatformApplication.copyToClipboard(inviteURL.absoluteString)
+          PlatformApplication.copySensitiveToClipboard(inviteURL.absoluteString)
         } label: {
           Label("Copy Invite Link", systemImage: "doc.on.doc")
         }
