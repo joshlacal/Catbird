@@ -1496,6 +1496,48 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     isAuthenticationCancelled = false
     updateState(.authenticating(progress: .resolvingHandle(handle: handle)))
 
+    let client = try await ensureClientInitializedForLogin()
+    return try await startOAuthWithRetry(
+      client: client,
+      identifier: handle,
+      serviceDIDs: serviceDIDs
+    )
+  }
+
+  /// Start PDS-direct OAuth sign-in against a chosen provider or validated custom PDS URL
+  /// without requiring a handle upfront.
+  @MainActor
+  func login(pdsURL: URL) async throws -> URL {
+    logger.info(.oauthFlowStarted)
+
+    // The sign-in screen's choice applies to this sign-in only.
+    let serviceDIDs = signInServiceDIDs
+    signInServiceDIDs = nil
+
+    currentAuthTask?.cancel()
+    currentAuthTask = nil
+    cancelInFlightPermissionUpgrade()
+    isAuthenticationCancelled = false
+
+    guard let normalizedURL = SignInIdentifierParser.parsePDSURL(pdsURL.absoluteString) else {
+      let error = AuthError.invalidHandle
+      updateState(.error(message: Self.userFacingMessage(for: error)))
+      throw error
+    }
+
+    updateState(.authenticating(progress: .fetchingMetadata(url: normalizedURL.absoluteString)))
+
+    let client = try await ensureClientInitializedForLogin()
+    return try await startOAuthWithRetry(
+      client: client,
+      identifier: normalizedURL.absoluteString,
+      serviceDIDs: serviceDIDs
+    )
+  }
+
+  /// Ensures `client` is initialized in gateway mode for an OAuth sign-in attempt.
+  @MainActor
+  private func ensureClientInitializedForLogin() async throws -> ATProtoClient {
     if client == nil {
       logger.info(.clientInitializing)
       #if targetEnvironment(simulator)
@@ -1505,19 +1547,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           suffix: "blue.catbird.shared")
       #endif
 
-        #if DEBUG
-          
-      replaceClient(try? await ATProtoClient(
-        oauthConfig: oauthConfig,
-        namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-        userAgent: "Catbird/1.0",
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID,
-        accessGroup: accessGroup
-      ))
-        
-        #else
+      #if DEBUG
         replaceClient(try? await ATProtoClient(
           oauthConfig: oauthConfig,
           namespace: "blue.catbird",
@@ -1527,14 +1557,22 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           bskyChatDID: customChatDID,
           accessGroup: accessGroup
         ))
-
-        #endif
+      #else
+        replaceClient(try? await ATProtoClient(
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird",
+          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+          userAgent: "Catbird/1.0",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        ))
+      #endif
       await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
       // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
       await client?.setAuthProgressDelegate(self)
       await client?.setFailureDelegate(self)
       if let client = client { await client.setAuthenticationDelegate(self) }
-
     } else {
       logger.info(.clientExists)
     }
@@ -1544,7 +1582,16 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
     }
+    return client
+  }
 
+  /// Runs OAuth start with bounded retries for transient transport/5xx errors only.
+  @MainActor
+  private func startOAuthWithRetry(
+    client: ATProtoClient,
+    identifier: String,
+    serviceDIDs: SignInServiceDIDs?
+  ) async throws -> URL {
     do {
       var lastError: Error?
       let maxRetries = 3
@@ -1565,11 +1612,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
           let authURL = try await withTimeout(timeout: networkTimeout) {
             if let startOAuth = self.dependencyOverrides.startOAuth {
-              return try await startOAuth(client, handle, serviceDIDs?.appView, serviceDIDs?.chat)
+              return try await startOAuth(client, identifier, serviceDIDs?.appView, serviceDIDs?.chat)
             } else {
               // nil keeps the account's saved service DIDs; Petrel saves a chosen pair on the account.
               return try await client.startOAuthFlow(
-                identifier: handle,
+                identifier: identifier,
                 bskyAppViewDID: serviceDIDs?.appView,
                 bskyChatDID: serviceDIDs?.chat
               )
@@ -1583,26 +1630,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           lastError = error
           self.logger.warning(.oauthFlowAttemptFailed)
 
-          if let nsError = error as NSError? {
-            if nsError.domain == NSURLErrorDomain
-              && [
-                NSURLErrorTimedOut,
-                NSURLErrorCannotConnectToHost,
-                NSURLErrorNetworkConnectionLost,
-              ].contains(nsError.code)
-            {
-              if attempt < maxRetries {
-                self.logger.info(.oauthFlowNetworkErrorRetrying)
-                try? await Task.sleep(nanoseconds: UInt64(attempt * 1_000_000_000))
-                continue
-              }
-            } else if nsError.code == 401 || nsError.code == 403 {
-              break
-            }
-          }
-          if attempt == maxRetries {
+          guard Self.shouldRetryOAuthStartError(error), attempt < maxRetries else {
             break
           }
+          self.logger.info(.oauthFlowNetworkErrorRetrying)
           try? await Task.sleep(nanoseconds: UInt64(attempt * 1_000_000_000))
         }
       }
@@ -1624,6 +1655,79 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       logger.error(.oauthFlowFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
       throw finalError
+    }
+  }
+
+  /// Classifies whether an OAuth start error is a transient transport or HTTP 5xx failure
+  /// that should be retried. Client, handle, and DNS lookup errors fail immediately.
+  nonisolated static func shouldRetryOAuthStartError(_ error: Error) -> Bool {
+    if error is CancellationError { return false }
+
+    if let authError = error as? AuthError {
+      switch authError {
+      case .timeout:
+        return true
+      case .badResponse(let code):
+        return (500...599).contains(code)
+      case .networkError(let underlying), .unknown(let underlying):
+        return shouldRetryOAuthStartError(underlying)
+      case .gatewaySignInFailed(let failure):
+        return shouldRetryGatewayFailure(failure)
+      case .invalidHandle, .cancelled, .invalidCredentials, .invalidSession,
+           .clientNotInitialized, .invalidCallbackURL, .invalidUserDID,
+           .accountSwitchInProgress, .databaseDrainFailed:
+        return false
+      }
+    }
+
+    if let gatewayFailure = GatewaySignInFailure(error) {
+      return shouldRetryGatewayFailure(gatewayFailure)
+    }
+
+    if let networkError = error as? Petrel.NetworkError {
+      switch networkError {
+      case .responseError(let statusCode), .serverError(let statusCode, _):
+        return (500...599).contains(statusCode)
+      default:
+        return false
+      }
+    }
+
+    if let carrier = error as? HTTPStatusCarrying {
+      return (500...599).contains(carrier.httpStatusCode)
+    }
+
+    if let urlError = error as? URLError {
+      return isRetryableURLErrorCode(urlError.code.rawValue)
+    }
+
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain {
+      return isRetryableURLErrorCode(nsError.code)
+    }
+
+    return false
+  }
+
+  private nonisolated static func shouldRetryGatewayFailure(_ failure: GatewaySignInFailure) -> Bool {
+    switch failure {
+    case .httpStatus(let status):
+      return (500...599).contains(status)
+    case .transport(let urlErrorCode?):
+      return isRetryableURLErrorCode(urlErrorCode)
+    case .transport(nil), .hostLookupFailed, .preflightAddressRefused, .connectionAddressRefused,
+         .sessionUnusable, .callbackMalformed, .callbackRejected, .pendingStateMissing,
+         .pendingStateExpired, .pendingStateUnreadable:
+      return false
+    }
+  }
+
+  private nonisolated static func isRetryableURLErrorCode(_ code: Int) -> Bool {
+    switch code {
+    case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
+      return true
+    default:
+      return false
     }
   }
 
@@ -3482,10 +3586,15 @@ extension AuthenticationManager {
       return userFacingMessage(forUnderlying: error)
     }
     switch authError {
-    case .networkError:
+    case .networkError(let underlying):
+      if isHandleResolutionError(underlying) {
+        return handleResolutionFailureMessage
+      }
       return String(localized: "Couldn’t reach the server. Check your connection and try again.", comment: "Sign-in error message when offline.")
     case .timeout:
       return String(localized: "Signing in took too long. Try again.", comment: "Sign-in error message when request times out.")
+    case .badResponse(let code) where code == 400 || code == 404:
+      return handleResolutionFailureMessage
     case .badResponse(let code) where code == 429:
       return String(localized: "Too many attempts. Wait a moment and try again.", comment: "Sign-in error message when rate-limited.")
     case .badResponse(let code) where code >= 500:
@@ -3493,7 +3602,7 @@ extension AuthenticationManager {
     case .badResponse:
       return String(localized: "Your server couldn’t finish signing you in. Try again.", comment: "Sign-in error message for rejected server response.")
     case .invalidHandle:
-      return String(localized: "That handle doesn’t look right. Check it and try again.", comment: "Sign-in error message for malformed handle.")
+      return handleResolutionFailureMessage
     case .invalidSession:
       return String(localized: "Your session has expired. Sign in again to continue.", comment: "Sign-in error message for expired session.")
     case .invalidCredentials:
@@ -3513,9 +3622,46 @@ extension AuthenticationManager {
     }
   }
 
+  private static var handleResolutionFailureMessage: String {
+    String(
+      localized: "We couldn’t find that handle. Check the spelling or sign in with your provider.",
+      comment: "Sign-in error message when handle lookup fails or the handle's domain cannot be found."
+    )
+  }
+
+  /// True for errors that indicate a handle or PDS domain lookup failed (DNS lookup failure
+  /// or HTTP 400/404 from handle resolution), rather than the user's device being offline.
+  private static func isHandleResolutionError(_ error: Error) -> Bool {
+    if GatewaySignInFailure(error) != nil {
+      return false
+    }
+    if let urlError = error as? URLError {
+      return urlError.code == .cannotFindHost || urlError.code == .dnsLookupFailed
+    }
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain {
+      return nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorDNSLookupFailed
+    }
+    if let networkError = error as? Petrel.NetworkError {
+      switch networkError {
+      case .responseError(let statusCode), .serverError(let statusCode, _):
+        return statusCode == 400 || statusCode == 404
+      default:
+        return false
+      }
+    }
+    if let carrier = error as? HTTPStatusCarrying {
+      return carrier.httpStatusCode == 400 || carrier.httpStatusCode == 404
+    }
+    return false
+  }
+
   private static func userFacingMessage(forUnderlying error: Error) -> String {
     if let authError = error as? AuthError {
       return userFacingMessage(for: authError)
+    }
+    if isHandleResolutionError(error) {
+      return handleResolutionFailureMessage
     }
     switch UserFacingError.kind(of: error) {
     case .offline:
@@ -3527,7 +3673,7 @@ extension AuthenticationManager {
     case .server:
       return String(localized: "Your server is having trouble right now. Try again in a moment.", comment: "Sign-in error message for 5xx server failure.")
     case .notFound:
-      return String(localized: "Couldn’t find that account. Check the handle and try again.", comment: "Sign-in error message when account handle is not found.")
+      return handleResolutionFailureMessage
     case .signInRequired:
       return String(localized: "Your session has expired. Sign in again to continue.", comment: "Sign-in error message for expired session.")
     case .cancelled:
