@@ -247,6 +247,30 @@ public final class DesignLintVisitor: SyntaxVisitor {
         return .visitChildren
     }
 
+    // MARK: - Availability Guards (#available / @available)
+
+    public override func visit(_ node: AvailabilityConditionSyntax) -> SyntaxVisitorContinueKind {
+        checkAvailabilityArguments(
+            node.availabilityArguments,
+            at: node,
+            keyword: node.availabilityKeyword.text
+        )
+        return .visitChildren
+    }
+
+    public override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
+        if node.attributeName.trimmedDescription == "available",
+           case .availability(let availabilityArguments) = node.arguments
+        {
+            checkAvailabilityArguments(
+                availabilityArguments,
+                at: node,
+                keyword: "@available"
+            )
+        }
+        return .visitChildren
+    }
+
     private func isLayerReference(_ expr: ExprSyntax?) -> Bool {
         guard let expr else { return false }
         if let member = expr.as(MemberAccessExprSyntax.self), member.declName.baseName.text == "layer" {
@@ -970,6 +994,113 @@ public final class DesignLintVisitor: SyntaxVisitor {
             .replacingOccurrences(of: "  ", with: " ")
         if compact.count <= max { return compact }
         return String(compact.prefix(max)) + "…"
+    }
+
+    // MARK: - Obsolete Availability Enforcement
+
+    private struct OSVersion: Comparable {
+        let major: Int
+        let minor: Int
+        let patch: Int
+
+        static func parse(_ text: String) -> OSVersion? {
+            let parts = text.split(separator: ".").compactMap { Int($0) }
+            guard !parts.isEmpty else { return nil }
+            return OSVersion(
+                major: parts[0],
+                minor: parts.count > 1 ? parts[1] : 0,
+                patch: parts.count > 2 ? parts[2] : 0
+            )
+        }
+
+        static func < (lhs: OSVersion, rhs: OSVersion) -> Bool {
+            if lhs.major != rhs.major { return lhs.major < rhs.major }
+            if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+            return lhs.patch < rhs.patch
+        }
+    }
+
+    private static let iOSDeploymentFloor = OSVersion(major: 18, minor: 0, patch: 0)
+    private static let macOSDeploymentFloor = OSVersion(major: 15, minor: 6, patch: 0)
+
+    private var ignoresMacCatalystAvailability: Bool {
+        let normalized = file.replacingOccurrences(of: "\\", with: "/")
+        return normalized.hasPrefix("Catbird/")
+            || normalized.hasPrefix("NotificationServiceExtension/")
+    }
+
+    private func checkAvailabilityArguments(
+        _ arguments: AvailabilityArgumentListSyntax,
+        at node: some SyntaxProtocol,
+        keyword: String
+    ) {
+        var sawPlatformVersion = false
+        var hasFutureVersion = false
+
+        for element in arguments {
+            switch element.argument {
+            case .availabilityLabeledArgument:
+                // Non-OS availability metadata (deprecated:, introduced:, obsoleted:, renamed:, message:)
+                return
+            case .token(let token):
+                if token.text == "*" {
+                    continue
+                }
+                // Bare keyword like deprecated / unavailable / noasync, or unversioned platform name
+                return
+            case .availabilityVersionRestriction(let platformVersion):
+                guard let versionText = platformVersion.version?.trimmedDescription,
+                      let version = OSVersion.parse(versionText)
+                else {
+                    // Platform without version (e.g. `@available(iOS, unavailable)`)
+                    return
+                }
+                sawPlatformVersion = true
+                let platform = platformVersion.platform.text
+                switch platform {
+                case "iOS", "iOSApplicationExtension":
+                    if version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "macOS", "macOSApplicationExtension":
+                    if version > Self.macOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "macCatalyst", "macCatalystApplicationExtension":
+                    if !ignoresMacCatalystAvailability, version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "anyAppleOS":
+                    if version > Self.iOSDeploymentFloor {
+                        hasFutureVersion = true
+                    }
+                case "tvOS", "watchOS", "visionOS",
+                     "tvOSApplicationExtension", "watchOSApplicationExtension", "visionOSApplicationExtension":
+                    // Not targeted by Catbird; does not justify keeping an otherwise-obsolete guard
+                    break
+                default:
+                    // Unknown platform — preserve conservatively
+                    hasFutureVersion = true
+                }
+            }
+        }
+
+        guard sawPlatformVersion, !hasFutureVersion else { return }
+
+        let argsText = truncate(arguments.trimmedDescription, max: 60)
+        if keyword == "@available" {
+            record(
+                .obsoleteAvailability,
+                at: node,
+                message: "Obsolete @available(\(argsText)) is redundant under Catbird's deployment targets (iOS 18.0, macOS 15.6); remove the annotation."
+            )
+        } else {
+            record(
+                .obsoleteAvailability,
+                at: node,
+                message: "Obsolete \(keyword)(\(argsText)) is always satisfied by Catbird's deployment targets (iOS 18.0, macOS 15.6); unwrap the check and remove dead fallback branches."
+            )
+        }
     }
 }
 

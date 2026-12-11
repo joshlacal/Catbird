@@ -77,7 +77,7 @@
       "raw_color" : 2
     },
     "Catbird/Core/State/AppStateManager.swift" : {
-      "raw_animation" : 4
+      "raw_animation" : 2
     },
     "Catbird/Core/State/ThemeManager.swift" : {
       "raw_color" : 1
@@ -1105,7 +1105,6 @@
     "Catbird/Features/Media/Views/ModernVideoPlayerView.swift" : {
       "legacy_material" : 2,
       "off_grid_spacing" : 1,
-      "raw_animation" : 2,
       "raw_color" : 8,
       "raw_font" : 2,
       "raw_spacing" : 1,
@@ -1621,7 +1620,7 @@
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 207,
-    "raw_animation" : 173,
+    "raw_animation" : 169,
     "raw_color" : 896,
     "raw_corner_radius" : 219,
     "raw_font" : 387,
@@ -1638,5 +1637,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4280
 }

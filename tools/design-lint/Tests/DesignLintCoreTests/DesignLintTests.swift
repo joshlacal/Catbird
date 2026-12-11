@@ -494,4 +494,65 @@ struct DesignLintTests {
         #expect(parsed[0].rule == "swiftlint.no_hardcoded_blue")
         #expect(parsed[0].line == 42)
     }
+
+    // MARK: - j) obsolete_availability
+
+    @Test("Rejects obsolete #available and @available below iOS 18.0 / macOS 15.6 while accepting future-OS and non-OS attributes")
+    func obsoleteAvailabilityRules() {
+        let src = """
+        import Foundation
+
+        @available(iOS 18.0, *)
+        struct ObsoleteIOS18 {}
+
+        @available(macOS 15.0, *)
+        struct ObsoleteMacOS15 {}
+
+        @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+        struct ObsoleteNonCatalystTarget {}
+
+        @available(iOS 26.0, macOS 26.0, *)
+        struct FutureOS26 {}
+
+        @available(*, deprecated, message: "Use replacement")
+        struct DeprecatedAPI {}
+
+        @available(*, unavailable)
+        struct UnavailableAPI {}
+
+        func checkAvailability() {
+            if #available(iOS 18.0, *) {
+                _ = 1
+            }
+            if #available(iOS 17.4, macOS 14.4, *) {
+                _ = 2
+            }
+            guard #available(iOS 18.0, macOS 15.6, *) else {
+                return
+            }
+            if #available(iOS 26.0, *) {
+                _ = 3
+            }
+            if #available(iOS 18.1, *) {
+                _ = 4
+            }
+            if #available(anyAppleOS 26.0, *) {
+                _ = 5
+            }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/AvailabilitySample.swift")
+        let availViolations = violations.filter { $0.rule == LintRuleID.obsoleteAvailability.rawValue }
+        // Obsolete: @available(iOS 18.0, *), @available(macOS 15.0, *), @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *),
+        // #available(iOS 18.0, *), #available(iOS 17.4, macOS 14.4, *), guard #available(iOS 18.0, macOS 15.6, *)
+        #expect(availViolations.count == 6)
+
+        // On Catalyst-enabled widget targets, macCatalyst 26.0 is a valid future-OS guard.
+        let catalystSrc = """
+        @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+        struct WidgetCatalystFuture {}
+        """
+        let widgetViolations = linter.lint(source: catalystSrc, relativePath: "CatbirdFeedWidget/Sample.swift")
+        #expect(widgetViolations.filter { $0.rule == LintRuleID.obsoleteAvailability.rawValue }.isEmpty)
+    }
 }
