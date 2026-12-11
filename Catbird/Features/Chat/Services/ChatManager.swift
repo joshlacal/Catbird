@@ -671,7 +671,9 @@ final class ChatManager: StateInvalidationSubscriber {
       )
 
       logger.debug("Loading conversations with cursor: \(cursorToUse ?? "nil")")
-         let (responseCode, response) = try await client.chat.bsky.convo.listConvos(input: params)
+      let (responseCode, response) = try await NetworkService.withResponseLimits(.default) {
+        try await client.chat.bsky.convo.listConvos(input: params)
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
  
       guard responseCode >= 200 && responseCode < 300 else {
@@ -740,6 +742,9 @@ final class ChatManager: StateInvalidationSubscriber {
       guard isCurrentPollingOperation(ticket, client: client) else { return }
 
     } catch {
+      if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+        return
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
       // Rate limits surface as thrown errors (Petrel throws for non-400 client
       // errors); back off silently — a rate-limited background poll must not
@@ -2704,6 +2709,9 @@ final class ChatManager: StateInvalidationSubscriber {
         self.logger.debug("Typeahead search returned \(filteredResults.count) contacts for query: \(query)")
       }
     } catch {
+      if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+        return
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
       guard !(error is CancellationError) else { return }
       logger.error("Typeahead search error: \(error.localizedDescription)")
@@ -2755,8 +2763,12 @@ final class ChatManager: StateInvalidationSubscriber {
     // tried again on the next load; the store skips pictures it already holds.
     let avatars = Self.notificationAvatars(for: members, accountDID: accountDID)
     if !avatars.isEmpty {
+      let avatarPurgeGeneration = await ChatAvatarStore.shared.purgeGeneration(accountDID: accountDID)
+      guard isCurrentPollingOperation(ticket, client: client) else { return }
       Task.detached(priority: .utility) {
-        await ChatAvatarStore.shared.save(avatars)
+        await ChatAvatarStore.shared.save(
+          avatars, accountDID: accountDID, ifPurgeGeneration: avatarPurgeGeneration
+        )
       }
     }
 
@@ -3083,6 +3095,9 @@ final class ChatManager: StateInvalidationSubscriber {
       await syncConversationMemberProfiles(from: convosData.convos)
 
     } catch {
+      if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+        return
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
       logger.error("Error loading message requests: \(error.localizedDescription)")
       setErrorState(error)
@@ -3364,7 +3379,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
   // MARK: - Error Enum
 
-  enum ChatError: Error, LocalizedError, Equatable {
+  enum ChatError: Error, UserFacingLocalizedError, Equatable {
     case noClient
     case networkError(code: Int)
     case emptyResponse

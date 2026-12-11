@@ -75,6 +75,7 @@ struct ComposerAccessoryBar: View {
   var showsThreadgate: Bool = true
   var isThreadMode: Bool = false
   var isReply: Bool = false
+  var isCompact: Bool = false
   var photosDisabledReason: String? = nil
   var videoDisabledReason: String? = nil
   var gifDisabledReason: String? = nil
@@ -86,34 +87,98 @@ struct ComposerAccessoryBar: View {
   let actions: ComposerBarActions
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private var iconButtonSize: CatbirdButtonSize {
+    (isCompact || dynamicTypeSize.isAccessibilitySize) ? .sm : .md
+  }
 
   var body: some View {
     ComposerGlassBarContainer {
       HStack(spacing: Space.sm) {
-        attachmentsMenu
+        leadingControls
 
-        Spacer()
+        if !isCompact {
+          Spacer(minLength: Space.xs)
+        }
 
         trailingControls
           .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+          .layoutPriority(1)
       }
     }
   }
 
   @ViewBuilder
-  private var attachmentsMenu: some View {
+  private var leadingControls: some View {
     #if os(iOS)
     if ExperimentalSettings.shared.composerKeyboardMenuEnabled {
       ComposerKeyboardMenuButton(sections: keyboardMenuSections)
     } else {
-      systemAttachmentsMenu
+      quickMediaCapsule
     }
     #else
-    systemAttachmentsMenu
+    quickMediaCapsule
     #endif
   }
 
-  private var systemAttachmentsMenu: some View {
+  private var quickMediaCapsule: some View {
+    ViewThatFits(in: .horizontal) {
+      quickMediaRow
+      ScrollView(.horizontal, showsIndicators: false) {
+        quickMediaRow
+      }
+    }
+    .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+  }
+
+  private var quickMediaRow: some View {
+    HStack(spacing: isCompact ? .zero : Space.hairline) {
+      CatbirdIconButton(
+        systemImage: "photo",
+        label: Text("Photos", comment: "Quick action button to attach photos in post composer"),
+        kind: .quiet,
+        size: iconButtonSize,
+        action: actions.onPhotos
+      )
+      .disabled(isPhotosDisabled)
+      .accessibilityHint(photosDisabledReason ?? "")
+      .help(photosDisabledReason ?? String(localized: "Photos", comment: "Tooltip for Photos quick button in post composer"))
+      .accessibilityIdentifier("composer-quick-photos")
+
+      CatbirdIconButton(
+        systemImage: "video",
+        label: Text("Video", comment: "Quick action button to attach a video in post composer"),
+        kind: .quiet,
+        size: iconButtonSize,
+        action: actions.onVideo
+      )
+      .disabled(isVideoDisabled)
+      .accessibilityHint(videoDisabledReason ?? "")
+      .help(videoDisabledReason ?? String(localized: "Video", comment: "Tooltip for Video quick button in post composer"))
+      .accessibilityIdentifier("composer-quick-video")
+
+      if allowTenor {
+        CatbirdIconButton(
+          systemImage: "play.rectangle",
+          label: Text("GIF", comment: "Quick action button to attach a GIF in post composer"),
+          kind: .quiet,
+          size: iconButtonSize,
+          action: actions.onGif
+        )
+        .disabled(isGifDisabled)
+        .accessibilityHint(gifDisabledReason ?? "")
+        .help(gifDisabledReason ?? String(localized: "GIF", comment: "Tooltip for GIF quick button in post composer"))
+        .accessibilityIdentifier("composer-quick-gif")
+      }
+
+      systemOverflowMenu
+    }
+    .padding(.horizontal, Space.xs)
+    .padding(.vertical, Space.hairline)
+  }
+
+  private var systemOverflowMenu: some View {
     Menu {
       attachmentMenuItems
       Divider()
@@ -125,12 +190,12 @@ struct ComposerAccessoryBar: View {
         }
       }
     } label: {
-      CatbirdIconCircleLabel(systemImage: "paperclip", kind: .glass, size: .lg)
+      CatbirdIconCircleLabel(systemImage: "ellipsis", kind: .quiet, size: iconButtonSize)
     }
     .accessibilityLabel(
       Text(
-        "Attachments and Post Settings",
-        comment: "Accessibility label to open composer attachments and post settings menu"
+        "More Attachments and Post Settings",
+        comment: "Accessibility label to open composer overflow menu for secondary attachments and post settings"
       )
     )
     .accessibilityIdentifier("composer-attachments-menu")
@@ -165,6 +230,10 @@ struct ComposerAccessoryBar: View {
     isReply
       ? LocalizedStringResource("Quote Settings", comment: "Composer menu row label for editing quote settings on a reply")
       : LocalizedStringResource("Reply & Quote Settings", comment: "Composer menu row label for editing reply and quote interaction settings")
+  }
+
+  private var isPhotosDisabled: Bool {
+    arePhotosDisabled || photosDisabledReason != nil
   }
 
   private var isVideoDisabled: Bool {
@@ -214,12 +283,6 @@ struct ComposerAccessoryBar: View {
 
   @ViewBuilder
   private var attachmentMenuItems: some View {
-    Button(action: actions.onPhotos) {
-      Label("Photos", systemImage: "photo")
-      if let reason = photosDisabledReason { Text(reason) }
-    }
-    .disabled(arePhotosDisabled || photosDisabledReason != nil)
-
     if let onTakePhoto = actions.onTakePhoto {
       Button(action: onTakePhoto) {
         Label("Take Photo", systemImage: "camera")
@@ -234,20 +297,6 @@ struct ComposerAccessoryBar: View {
         if let reason = recordVideoDisabledReason ?? videoDisabledReason { Text(reason) }
       }
       .disabled(isRecordVideoDisabled)
-    }
-
-    Button(action: actions.onVideo) {
-      Label("Video", systemImage: "video")
-      if let reason = videoDisabledReason { Text(reason) }
-    }
-    .disabled(isVideoDisabled)
-
-    if allowTenor {
-      Button(action: actions.onGif) {
-        Label("GIF", systemImage: "play.rectangle")
-        if let reason = gifDisabledReason { Text(reason) }
-      }
-      .disabled(isGifDisabled)
     }
 
     Button(action: actions.onAudio) {

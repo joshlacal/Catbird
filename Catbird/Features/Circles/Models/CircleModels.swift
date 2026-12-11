@@ -408,6 +408,40 @@ public enum CircleError: Error, LocalizedError, Equatable {
       return String(localized: "This Circle's keys are unavailable on this device right now. Your draft was kept.", comment: "Retryable error when the device keychain cannot be read.")
     }
   }
+
+  /// User-facing copy safe for UI display. Masks raw network/server strings from
+  /// `.networkError` and `.spaceWriteRejected` while preserving domain-specific copy.
+  public func userFacingMessage(action: String? = nil) -> String {
+    switch self {
+    case .networkError:
+      if let action {
+        return String(
+          localized: "Couldn’t \(action). Check your connection and try again.",
+          comment: "User-facing Circle network error. %@ is the failed action."
+        )
+      }
+      return String(
+        localized: "A network error occurred. Check your connection and try again.",
+        comment: "Generic user-facing Circle network error."
+      )
+    case .spaceWriteRejected:
+      if let action {
+        return String(
+          localized: "Couldn’t \(action). Your server rejected the request.",
+          comment: "User-facing Circle write rejection error. %@ is the failed action."
+        )
+      }
+      return String(
+        localized: "Your server rejected this Circle update. Please try again.",
+        comment: "Generic user-facing Circle write rejection error."
+      )
+    default:
+      return errorDescription ?? String(
+        localized: "Something went wrong with this Circle. Please try again.",
+        comment: "Fallback user-facing Circle error."
+      )
+    }
+  }
 }
 
 /// Keys an encrypted-post report discloses to moderators (spec §8): the

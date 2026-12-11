@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '**/*.entitlements'
+      - 'Catbird.xcodeproj/project.pbxproj'
+      - '**/*.xcconfig'
       - 'scripts/audit_entitlements.sh'
       - '.github/workflows/entitlement-audit.yml'
   push:
@@ -12,17 +14,29 @@ on:
       - staging
     paths:
       - '**/*.entitlements'
+      - 'Catbird.xcodeproj/project.pbxproj'
+      - '**/*.xcconfig'
       - 'scripts/audit_entitlements.sh'
       - '.github/workflows/entitlement-audit.yml'
   workflow_dispatch:
 
+concurrency:
+  group: entitlement-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   entitlement-audit:
     runs-on: macos-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run entitlement audit
         run: |

@@ -1,52 +1,47 @@
 # Contributing to Catbird
 
-Thank you for your interest in contributing to Catbird! We welcome contributions from the community.
+Start by building the Catbird scheme with its three sibling Swift packages. The app’s README lists the checkout layout, deployment targets and Xcode version used in CI. [Build the Apple app](README.md#build-the-apple-app)
 
-## Getting Started
+## Local Lint & Hooks Setup
 
-1. Fork the repository
-2. Clone your fork: `git clone https://github.com/your-username/Catbird.git`
-3. Create a new branch: `git checkout -b feature/your-feature-name`
-4. Make your changes
-5. Commit your changes: `git commit -m "Add your feature"`
-6. Push to your fork: `git push origin feature/your-feature-name`
-7. Create a Pull Request
+1. Install local lint and hook tooling:
 
-## Development Setup
+   ```sh
+   brew install lefthook swiftlint
+   ```
 
-1. Ensure you have Xcode 16+ installed
-2. Clone the repository
-3. Open `Catbird.xcodeproj` in Xcode
-4. Build and run the project
+2. Install git hooks (`jj` users: Jujutsu does not invoke git hooks automatically, so run `lefthook run pre-commit` before pushing):
 
-## Code Style
+   ```sh
+   lefthook install
+   ```
 
-- Follow Swift API Design Guidelines
-- Use SwiftLint (configuration included in the project)
-- Use 2 spaces for indentation
-- Add MARK comments to organize code sections
-- Write clear, self-documenting code with minimal comments
+## Check a change
 
-## Pull Request Guidelines
+1. Choose an available simulator in Xcode. To find its device identifier from a terminal, run `xcrun simctl list devices available`.
+2. From the Catbird directory, run the affected tests. Substitute the simulator identifier for `SIMULATOR_UDID`. You can append `-only-testing:CatbirdTests/SuiteName` to select a suite.
 
-- Ensure your code compiles without warnings
-- Add tests for new functionality
-- Update documentation as needed
-- Keep commits focused and atomic
-- Write clear commit messages
+   ```sh
+   CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild test \
+     -project Catbird.xcodeproj -scheme Catbird \
+     -destination 'platform=iOS Simulator,id=SIMULATOR_UDID'
+   ```
 
-## Reporting Issues
+3. For interface changes, run `./scripts/design_lint.sh`, open the affected screen and capture it for review. Use two-space Swift indentation (enforced via `.swift-format`) and the project's shared typography, color and control styles. [Design system contract](AGENTS.md#design-system-contract-mandatory-for-all-ui-work)
 
-- Use the GitHub issue tracker
-- Check if the issue already exists
-- Provide clear reproduction steps
-- Include system information (iOS version, device type)
-- Add screenshots if applicable
+   ```sh
+   # Check formatting on changed files
+   xcrun swift format lint --strict --configuration .swift-format <file.swift>
 
-## Code of Conduct
+   # Auto-format files in place
+   xcrun swift format --in-place --configuration .swift-format <file.swift>
 
-Please be respectful and constructive in all interactions. We aim to maintain a welcoming and inclusive community.
+   # General SwiftLint against baseline
+   swiftlint lint --strict --baseline .swiftlint-baseline.json
+   ```
 
-## Questions?
+## Open a pull request
 
-Feel free to open an issue for any questions about contributing.
+Use a feature branch or bookmark. Describe what readers or users will see, which tests you ran and any device or OS requirements. Include screenshots for visible changes and update the affected guide when behavior changes.
+
+To report an issue, search existing issues, then share the app version, device, OS version and the shortest steps that reproduce it. Use the security reporting instructions for vulnerabilities. [Security policy](SECURITY.md)

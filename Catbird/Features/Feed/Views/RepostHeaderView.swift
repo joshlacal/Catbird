@@ -103,6 +103,7 @@ struct RepostHeaderLabel: View {
   }
 }
 
+#if DEBUG
 #Preview("Repost Header") {
   AsyncPreviewContent { appState in
     RepostHeaderPreviewLoader(appState: appState)
@@ -133,3 +134,4 @@ private struct RepostHeaderPreviewLoader: View {
     }
   }
 }
+#endif

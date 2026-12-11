@@ -58,7 +58,8 @@ struct ConversationView: View {
       chatManager: chatManager,
       convoID: convoId,
       currentUserDID: appState.userDID,
-      appState: appState
+      appState: appState,
+      pendingSendStore: .shared
     )
   }
 
@@ -443,11 +444,13 @@ struct ConversationView: View {
   }
 }
 
+#if DEBUG
 #Preview("ConversationView") {
   NavigationStack {
     ConversationView(convoId: "preview-conversation-id")
   }
   .previewWithAuthenticatedState()
 }
+#endif
 
 #endif

@@ -1,0 +1,483 @@
+"""Unit tests for the Release gate and tag-driven CD pipeline scripts and workflows."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import stat
+import subprocess
+import tempfile
+import threading
+import unittest
+
+try:
+  import yaml as _pyyaml
+except ImportError:
+  _pyyaml = None
+
+
+def load_yaml(path: Path) -> dict:
+  if _pyyaml is not None:
+    return _pyyaml.safe_load(path.read_text(encoding="utf-8"))
+  out = subprocess.check_output(
+      [
+          "ruby",
+          "-ryaml",
+          "-rjson",
+          "-e",
+          "puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), aliases: true))",
+          str(path),
+      ],
+      text=True,
+  )
+  return json.loads(out)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PBXPROJ = REPO_ROOT / "Catbird.xcodeproj/project.pbxproj"
+UPLOAD_SCRIPT = REPO_ROOT / "scripts/upload-glitchtip-symbols.sh"
+TELEMETRY_SCRIPT = REPO_ROOT / "scripts/generate_telemetry_xcconfig.py"
+VERIFY_SCRIPT = REPO_ROOT / "scripts/verify_glitchtip_symbols.py"
+RELEASE_BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/release-build.yml"
+RELEASE_CD_WORKFLOW = REPO_ROOT / ".github/workflows/release-cd.yml"
+
+VALID_TOKEN = "a" * 64
+VALID_UUID = "12345678-1234-1234-1234-1234567890ab"
+
+
+def extract_run_script_phase() -> tuple[str, str]:
+  text = PBXPROJ.read_text(encoding="utf-8")
+  match = re.search(
+      r'21AC6E602DD0DDBF00251536 /\* Run Script \*/ = \{.*?shellPath = ([^;]+);.*?shellScript = "(.*?)";\s*\};',
+      text,
+      re.S,
+  )
+  assert match is not None, "Could not locate Run Script build phase in project.pbxproj"
+  shell_path = match.group(1).strip()
+  raw_script = match.group(2)
+  # Unescape pbxproj string escapes (\n, \", \\)
+  decoded = raw_script.replace(r"\n", "\n").replace(r"\"", '"').replace(r"\\", "\\")
+  return shell_path, decoded
+
+
+class PbxprojRunScriptTests(unittest.TestCase):
+  def test_run_script_phase_syntax_and_guardrails(self):
+    shell_path, script = extract_run_script_phase()
+    self.assertEqual(shell_path, "/bin/bash")
+    self.assertIn("set -euo pipefail", script)
+    self.assertNotIn("2>/dev/null || true", script)
+    self.assertNotIn("|| true", script)
+    self.assertIn(
+        'dsymutil "$giphy_framework/GiphyUISDK" -o "$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM"',
+        script,
+    )
+    proc = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+  def test_run_script_phase_fails_when_dsymutil_fails(self):
+    _, script = extract_run_script_phase()
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_path = Path(tmp)
+      fake_bin = tmp_path / "bin"
+      fake_bin.mkdir()
+      fake_dsymutil = fake_bin / "dsymutil"
+      fake_dsymutil.write_text("#!/usr/bin/env bash\nexit 17\n", encoding="utf-8")
+      fake_dsymutil.chmod(0o755)
+
+      products = tmp_path / "Products"
+      giphy = products / "GiphyUISDK.framework"
+      giphy.mkdir(parents=True)
+      (giphy / "GiphyUISDK").write_bytes(b"fake-binary")
+
+      env = os.environ.copy()
+      env["PATH"] = f"{fake_bin}:{env['PATH']}"
+      env["CONFIGURATION"] = "Release"
+      env["BUILT_PRODUCTS_DIR"] = str(products)
+
+      proc = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+      self.assertNotEqual(proc.returncode, 0, msg="Run Script must fail when dsymutil fails")
+
+
+class TelemetryXcconfigTests(unittest.TestCase):
+  def test_generate_escapes_double_slash_and_sets_0600_without_leaking_secret(self):
+    dsn = "https://publickey12345@diagnostics.catbird.blue/42"
+    with tempfile.TemporaryDirectory() as tmp:
+      out = Path(tmp) / "Telemetry.local.xcconfig"
+      env = os.environ.copy()
+      env["CATBIRD_GLITCHTIP_DSN"] = dsn
+      proc = subprocess.run(
+          ["python3", str(TELEMETRY_SCRIPT), "generate", "--output", str(out)],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+      self.assertNotIn("publickey12345", proc.stdout + proc.stderr)
+      content = out.read_text(encoding="utf-8")
+      self.assertIn(
+          "CATBIRD_GLITCHTIP_DSN = https:/$()/publickey12345@diagnostics.catbird.blue/42",
+          content,
+      )
+      mode = stat.S_IMODE(out.stat().st_mode)
+      self.assertEqual(mode, 0o600)
+
+  def test_rejects_hosted_sentry_and_http_dsns(self):
+    for bad_dsn in (
+        "http://key@diagnostics.catbird.blue/1",
+        "https://key@o123.ingest.sentry.io/1",
+        "https://key@wrong.example.com/1",
+        "https://key@diagnostics.catbird.blue/not-numeric",
+        "",
+    ):
+      with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "Telemetry.local.xcconfig"
+        env = os.environ.copy()
+        env["CATBIRD_GLITCHTIP_DSN"] = bad_dsn
+        proc = subprocess.run(
+            ["python3", str(TELEMETRY_SCRIPT), "generate", "--output", str(out)],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(proc.returncode, 0, msg=f"Should reject DSN: {bad_dsn!r}")
+        self.assertFalse(out.exists())
+
+  def test_verify_and_redact_info_plist(self):
+    dsn = "https://secretkey999@diagnostics.catbird.blue/7"
+    with tempfile.TemporaryDirectory() as tmp:
+      src = Path(tmp) / "Info.plist"
+      dst = Path(tmp) / "Redacted.plist"
+      src.write_bytes(
+          plistlib.dumps(
+              {
+                  "CFBundleExecutable": "Catbird",
+                  "CATBIRD_TELEMETRY_BACKEND": "glitchtip",
+                  "CATBIRD_GLITCHTIP_ALLOWED_HOST": "diagnostics.catbird.blue",
+                  "GLITCHTIP_DSN": dsn,
+              }
+          )
+      )
+      verify = subprocess.run(
+          ["python3", str(TELEMETRY_SCRIPT), "verify-plist", str(src)],
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(verify.returncode, 0, msg=verify.stderr)
+      self.assertNotIn("secretkey999", verify.stdout + verify.stderr)
+
+      redact = subprocess.run(
+          ["python3", str(TELEMETRY_SCRIPT), "redact-plist", str(src), str(dst)],
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(redact.returncode, 0, msg=redact.stderr)
+      redacted = plistlib.loads(dst.read_bytes())
+      self.assertNotIn("GLITCHTIP_DSN", redacted)
+      self.assertEqual(redacted["CATBIRD_TELEMETRY_BACKEND"], "glitchtip")
+      self.assertEqual(redacted["CATBIRD_GLITCHTIP_ALLOWED_HOST"], "diagnostics.catbird.blue")
+
+
+class GlitchTipVerificationTests(unittest.TestCase):
+  def _start_mock_server(self, responses):
+    state = {"calls": 0, "auth_headers": []}
+
+    class Handler(BaseHTTPRequestHandler):
+      def do_GET(self):
+        idx = min(state["calls"], len(responses) - 1)
+        state["calls"] += 1
+        state["auth_headers"].append(self.headers.get("Authorization"))
+        status, body, headers = responses[idx]
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+          self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode("utf-8"))
+
+      def log_message(self, format, *args):
+        return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, state
+
+  def test_verify_succeeds_after_retry_and_normalizes_debug_id(self):
+    server, state = self._start_mock_server(
+        [
+            (200, [], {}),
+            (
+                200,
+                [
+                    {
+                        "debugId": f"{VALID_UUID.upper()}-0",
+                        "cpuName": "arm64",
+                        "objectName": "Catbird",
+                        "symbolType": "macho",
+                    }
+                ],
+                {},
+            ),
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        dwarfdump = Path(tmp) / "symbols.txt"
+        report = Path(tmp) / "report.json"
+        dwarfdump.write_text(f"UUID: {VALID_UUID.upper()} (arm64) /tmp/Catbird\n", encoding="utf-8")
+        env = os.environ.copy()
+        env.update(
+            {
+                "SENTRY_URL": f"http://127.0.0.1:{server.server_port}",
+                "SENTRY_ORG": "catbird",
+                "SENTRY_PROJECT": "catbird-ios",
+                "SENTRY_AUTH_TOKEN": VALID_TOKEN,
+            }
+        )
+        proc = subprocess.run(
+            [
+                "python3",
+                str(VERIFY_SCRIPT),
+                "--dwarfdump-file",
+                str(dwarfdump),
+                "--attempts",
+                "3",
+                "--interval",
+                "0.05",
+                "--report",
+                str(report),
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertEqual(state["calls"], 2)
+        self.assertEqual(state["auth_headers"][0], f"Bearer {VALID_TOKEN}")
+        self.assertNotIn(VALID_TOKEN, proc.stdout + proc.stderr)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertTrue(data["verified"])
+        self.assertEqual(data["identities"][0]["uuid"], VALID_UUID)
+        self.assertEqual(data["identities"][0]["arch"], "arm64")
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_verify_fails_when_uuid_or_arch_missing(self):
+    server, _ = self._start_mock_server(
+        [
+            (
+                200,
+                [{"debugId": VALID_UUID, "cpuName": "x86_64", "objectName": "Catbird"}],
+                {},
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        dwarfdump = Path(tmp) / "symbols.txt"
+        dwarfdump.write_text(f"UUID: {VALID_UUID} (arm64) /tmp/Catbird\n", encoding="utf-8")
+        env = os.environ.copy()
+        env.update(
+            {
+                "SENTRY_URL": f"http://127.0.0.1:{server.server_port}",
+                "SENTRY_ORG": "catbird",
+                "SENTRY_PROJECT": "catbird-ios",
+                "SENTRY_AUTH_TOKEN": VALID_TOKEN,
+            }
+        )
+        proc = subprocess.run(
+            [
+                "python3",
+                str(VERIFY_SCRIPT),
+                "--dwarfdump-file",
+                str(dwarfdump),
+                "--attempts",
+                "1",
+                "--interval",
+                "0",
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(VALID_TOKEN, proc.stdout + proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_upload_script_refuses_xcode_env_and_supports_upload_and_verify(self):
+    server, _ = self._start_mock_server(
+        [
+            (
+                200,
+                [{"debugId": f"{VALID_UUID}-0", "cpuName": "arm64", "objectName": "Catbird"}],
+                {},
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        app = tmp_path / "Catbird.app"
+        app.mkdir()
+        (app / "Catbird").write_bytes(b"binary")
+        (app / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleExecutable": "Catbird",
+                    "CATBIRD_TELEMETRY_BACKEND": "glitchtip",
+                    "CATBIRD_GLITCHTIP_ALLOWED_HOST": "127.0.0.1",
+                }
+            )
+        )
+        dwarf = tmp_path / "Catbird.app.dSYM/Contents/Resources/DWARF/Catbird"
+        dwarf.parent.mkdir(parents=True)
+        dwarf.write_bytes(b"dwarf")
+
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "sentry-cli").write_text(
+            '#!/usr/bin/env bash\nif [[ "${1:-}" == "--version" ]]; then echo "sentry-cli 2.42.0"; exit 0; fi\nexit 0\n',
+            encoding="utf-8",
+        )
+        (fake_bin / "sentry-cli").chmod(0o755)
+        (fake_bin / "xcrun").write_text(
+            f'#!/usr/bin/env bash\necho "UUID: {VALID_UUID.upper()} (arm64) $3"\n',
+            encoding="utf-8",
+        )
+        (fake_bin / "xcrun").chmod(0o755)
+
+        base_env = os.environ.copy()
+        base_env.update(
+            {
+                "PATH": f"{fake_bin}:{base_env['PATH']}",
+                "CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD": "1",
+                "CATBIRD_GLITCHTIP_ALLOW_LOOPBACK_SYMBOL_UPLOAD": "1",
+                "CATBIRD_APPROVED_SENTRY_CLI_VERSION": "2.42.0",
+                "SENTRY_URL": f"http://127.0.0.1:{server.server_port}",
+                "SENTRY_ORG": "catbird",
+                "SENTRY_PROJECT": "catbird-ios",
+                "SENTRY_AUTH_TOKEN": VALID_TOKEN,
+            }
+        )
+
+        # 1. Refuses Xcode build phase env
+        xcode_env = base_env.copy()
+        xcode_env["XCODE_VERSION_ACTUAL"] = "2710"
+        refused = subprocess.run(
+            ["bash", str(UPLOAD_SCRIPT), "--upload-and-verify", str(app), str(dwarf)],
+            env=xcode_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("Xcode build environment", refused.stderr)
+
+        # 2. Legacy --upload mode still exits 3 (unverified)
+        unverified = subprocess.run(
+            ["bash", str(UPLOAD_SCRIPT), "--upload", str(app), str(dwarf)],
+            env=base_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(unverified.returncode, 3)
+
+        # 3. --upload-and-verify exits 0 only after server verification passes
+        report = tmp_path / "verified.json"
+        verified = subprocess.run(
+            [
+                "bash",
+                str(UPLOAD_SCRIPT),
+                "--upload-and-verify",
+                str(app),
+                str(dwarf),
+                "--report",
+                str(report),
+            ],
+            env=base_env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(verified.returncode, 0, msg=verified.stderr)
+        self.assertTrue(report.is_file())
+        self.assertNotIn(VALID_TOKEN, verified.stdout + verified.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+
+class WorkflowValidationTests(unittest.TestCase):
+  def _check_workflow_shell_steps(self, workflow_path: Path):
+    data = load_yaml(workflow_path)
+    self.assertIsInstance(data, dict)
+    for job_id, job in data.get("jobs", {}).items():
+      for idx, step in enumerate(job.get("steps", [])):
+        if "run" not in step:
+          continue
+        # Substitute GitHub expressions with benign shell tokens so bash -n can syntax-check
+        script = re.sub(r"\$\{\{[^}]+\}\}", "GITHUB_EXPR", step["run"])
+        proc = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"Bash syntax error in {workflow_path.name} job={job_id} step={idx} ({step.get('name')}):\n{proc.stderr}",
+        )
+    return data
+
+  def test_release_build_workflow_structure_and_shell_syntax(self):
+    data = self._check_workflow_shell_steps(RELEASE_BUILD_WORKFLOW)
+    on_block = data.get("on", data.get(True, data.get("true")))
+    self.assertIn("pull_request", on_block)
+    self.assertIn("push", on_block)
+    self.assertIn("main", on_block["push"]["branches"])
+
+    job = data["jobs"]["release-build"]
+    self.assertEqual(job["runs-on"], "xcode-27")
+    platforms = {item["platform"] for item in job["strategy"]["matrix"]["include"]}
+    self.assertEqual(platforms, {"ios", "macos"})
+    workflow_text = RELEASE_BUILD_WORKFLOW.read_text(encoding="utf-8")
+    self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf\n", workflow_text)
+    self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf ", workflow_text)
+    self.assertIn("dwarf-with-dsym", workflow_text)
+    self.assertIn("wholemodule", workflow_text)
+    self.assertIn("VALIDATE_PRODUCT", workflow_text)
+    self.assertIn("verify_ios_ci_dependencies.py", workflow_text)
+
+  def test_release_cd_workflow_structure_and_guardrails(self):
+    data = self._check_workflow_shell_steps(RELEASE_CD_WORKFLOW)
+    on_block = data.get("on", data.get(True, data.get("true")))
+    self.assertIn("push", on_block)
+    self.assertIn("tags", on_block["push"])
+
+    jobs = data["jobs"]
+    for job_name in (
+        "release-gate",
+        "archive-ios",
+        "archive-macos",
+        "upload-glitchtip-symbols",
+        "publish-release",
+    ):
+      self.assertIn(job_name, jobs)
+      self.assertEqual(jobs[job_name]["environment"], "release")
+
+    self.assertEqual(
+        set(jobs["publish-release"]["needs"]),
+        {"release-gate", "archive-ios", "archive-macos", "upload-glitchtip-symbols"},
+    )
+    self.assertEqual(jobs["publish-release"]["permissions"]["contents"], "write")
+
+    for archive_job in ("archive-ios", "archive-macos"):
+      cleanup_steps = [
+          s
+          for s in jobs[archive_job]["steps"]
+          if s.get("if") == "always()" and "Telemetry.local.xcconfig" in s.get("run", "")
+      ]
+      self.assertEqual(len(cleanup_steps), 1, msg=f"{archive_job} must clean up in if: always()")
+      self.assertIn("security delete-keychain", cleanup_steps[0]["run"])
+
+
+if __name__ == "__main__":
+  unittest.main()

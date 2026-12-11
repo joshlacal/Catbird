@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import OSLog
 import Petrel
 import SwiftUI
 #if os(iOS)
@@ -268,7 +269,16 @@ final class CircleAppViewAuthCoordinator {
     } catch {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       removeConfirmedDID(targetDID)
-      state = .failed(error.localizedDescription)
+      Logger(subsystem: "blue.catbird", category: "CircleAuth")
+        .error("Circle AppView authorization failed: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "authorize Circles", comment: "Action phrase when Circle AppView OAuth authorization fails")
+      ) {
+        state = .failed(message)
+      } else {
+        state = .idle
+      }
       authorizingDID = nil
     }
   }
@@ -290,12 +300,24 @@ final class CircleAppViewAuthCoordinator {
   }
   #endif
 
+  #if DEBUG
+  func beginAuthorizationForTesting(did: String) {
+    generation += 1
+    authorizingDID = did
+    authorizedDID = nil
+    grantConfirmed = false
+    authorizedAt = nil
+    state = .authorizing
+  }
+  #endif
+
   /// Completes authorization from the deep link.
   ///
   /// Reached from the presented session's return value and from
   /// `CatbirdApp`'s `.onOpenURL` when the redirect lands outside that session.
-  /// Returns `false` for a URL this coordinator does not own so the caller can
-  /// keep routing it.
+  /// Returns `false` for a URL this coordinator does not own or when no
+  /// matching authorization flow is active so the caller can ignore it without
+  /// mutating coordinator state.
   @discardableResult
   func complete(callback url: URL, expectedDID: String? = nil) -> Bool {
     guard url.scheme == callbackScheme,
@@ -303,28 +325,33 @@ final class CircleAppViewAuthCoordinator {
           url.lastPathComponent == "circle-appview"
     else { return false }
 
+    guard state == .authorizing,
+          let activeDID = authorizingDID,
+          !activeDID.isEmpty
+    else { return false }
+
+    if let expectedDID, expectedDID != activeDID {
+      return false
+    }
+
     let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    if let callbackDID = query.first(where: { $0.name == "did" })?.value,
+       callbackDID != activeDID {
+      return false
+    }
+
     if let failure = query.first(where: { $0.name == "error" })?.value {
-      if let target = expectedDID ?? authorizingDID, !target.isEmpty {
-        removeConfirmedDID(target)
-      }
+      removeConfirmedDID(activeDID)
       state = .failed(failure)
       authorizedDID = nil
       authorizingDID = nil
       grantConfirmed = false
       authorizedAt = nil
     } else {
-      let targetDID = expectedDID ?? authorizingDID
-      if let callbackDID = query.first(where: { $0.name == "did" })?.value,
-         let targetDID, !targetDID.isEmpty, callbackDID != targetDID {
-        return false
-      }
-      if let targetDID, !targetDID.isEmpty {
-        // Fresh consent starts unconfirmed until the AppView accepts a call under it.
-        removeConfirmedDID(targetDID)
-      }
+      // Fresh consent starts unconfirmed until the AppView accepts a call under it.
+      removeConfirmedDID(activeDID)
       state = .authorized
-      authorizedDID = targetDID
+      authorizedDID = activeDID
       authorizingDID = nil
       grantConfirmed = false
       authorizedAt = now()

@@ -20,7 +20,7 @@ import UIKit
 private let pcUIKitLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerUIKit")
 
 struct PostComposerViewUIKit: View {
-  static let composerAvatarSize = DesignTokens.Size.avatarXL
+  static let composerAvatarSize = AvatarSize.xl
   static let composerScrollCoordinateSpace = "reply-composer-scroll-space"
 
   @Environment(\.dismiss) var dismiss
@@ -203,7 +203,11 @@ struct PostComposerViewUIKit: View {
       do {
         try vm.startEditing(restoring: restoringDraftParam, claim: initialEditingClaim)
       } catch {
-        initializationError = error.localizedDescription
+        pcUIKitLogger.error("Failed to start composer editing session: \(error.localizedDescription, privacy: .public)")
+        initializationError = UserFacingError.message(
+          for: error,
+          action: String(localized: "open the composer", comment: "Action phrase when initializing the post composer fails")
+        )
         return
       }
       #if DEBUG
@@ -458,7 +462,7 @@ struct PostComposerViewUIKit: View {
             VStack(spacing: 0) {
               if let parent = vm.parentPost {
                 let avatarSize = compactReply && !vm.isThreadMode
-                  ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+                  ? AvatarSize.md : Self.composerAvatarSize
                 ReplySourcePostView(post: parent, avatarSize: avatarSize, path: $replySourcePath)
                   .padding(.horizontal, 16)
                   .padding(.bottom, 16)
@@ -682,6 +686,7 @@ struct PostComposerViewUIKit: View {
         vm: vm,
         allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
         isAddToThreadDisabled: hasPendingMediaIntent,
+        isCompact: compactReply,
         languageValue: languageSummary(vm: vm),
         writingToolsEnabled: writingToolsEnabled(for: vm),
         onWritingTools: { mode in presentWritingTools(mode, vm: vm) },
@@ -787,31 +792,16 @@ struct PostComposerViewUIKit: View {
       showingAccountSwitcher = accountSwitchSnapshot != nil
     }) {
       ZStack(alignment: .bottomTrailing) {
-        #if os(iOS)
-        UIKitAvatarView(
-          did: appState.userDID,
-          client: appState.atProtoClient,
+        CatbirdAvatar(
+          url: appState.currentUserProfile?.finalAvatarURL(),
+          displayName: appState.currentUserProfile?.displayName,
+          handle: appState.currentUserProfile?.handle.description,
           size: size,
-          avatarURL: appState.currentUserProfile?.finalAvatarURL()
+          shape: .circle,
+          did: appState.userDID,
+          labels: appState.currentUserProfile?.labels
         )
-        .frame(width: size, height: size)
         .contentShape(Circle())
-        .clipShape(Circle())
-        .clipped()
-        #else
-        if let profile = appState.currentUserProfile, let avatarURL = profile.avatar {
-          AsyncImage(url: URL(string: avatarURL.description)) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-          } placeholder: {
-            Circle().fill(catbirdTheme.surface(.elevated))
-          }
-          .frame(width: size, height: size)
-          .clipShape(Circle())
-        } else {
-          Circle().fill(catbirdTheme.surface(.elevated))
-            .frame(width: size, height: size)
-        }
-        #endif
 
         Image(systemName: "arrow.up.arrow.down.circle.fill")
           .symbolRenderingMode(.palette)
@@ -831,7 +821,7 @@ struct PostComposerViewUIKit: View {
 
   @ViewBuilder
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
-    let avatarSize = usesCompactReplyLayout(vm: vm) ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+    let avatarSize = usesCompactReplyLayout(vm: vm) ? AvatarSize.md : Self.composerAvatarSize
     let minHeight = editorMinHeight(vm: vm)
     HStack(alignment: .top, spacing: 12) {
       composerAvatarButton(vm: vm, size: avatarSize)
@@ -1094,6 +1084,7 @@ private struct ComposerAccessoryBarLeaf: View {
   let vm: PostComposerViewModel
   let allowTenor: Bool
   let isAddToThreadDisabled: Bool
+  let isCompact: Bool
   let languageValue: String
   let writingToolsEnabled: Bool
   let onWritingTools: (ComposerWritingMode) -> Void
@@ -1139,6 +1130,7 @@ private struct ComposerAccessoryBarLeaf: View {
       showsThreadgate: true,
       isThreadMode: vm.isThreadMode,
       isReply: vm.isReply,
+      isCompact: isCompact,
       photosDisabledReason: vm.photosDisabledReason,
       videoDisabledReason: vm.incompatibleSingleMediaReason(
         for: String(localized: "video", comment: "Media noun used in disabled composer menu reason")

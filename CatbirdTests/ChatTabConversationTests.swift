@@ -144,6 +144,137 @@ struct ChatTabConversationTests {
     #expect(source.message(for: realID)?.diffableID == pendingID)
   }
 
+  // MARK: - Indexed lookup, adapter reuse, reactions, pagination, and system groups
+
+  @Test("Indexed lookup resolves by id and diffableID across live arrivals, reaction updates, and pagination backfills")
+  func indexedLookupHandlesLiveArrivalsReactionsAndPaginationBackfill() async throws {
+    let pages = MessagePagesStub()
+    let manager = await makeManager(pages)
+    defer { manager.stopAllPolling() }
+
+    let source = BlueskyConversationDataSource(
+      chatManager: manager, convoID: "open", currentUserDID: "did:plc:alice"
+    )
+
+    // 1. Initial page with a cursor so pagination backfill is enabled.
+    let msg2 = try messageView(
+      id: "3lmsg2", text: "Second", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 2_000)
+    )
+    pages.cursor = "page-2"
+    pages.messages = [.chatBskyConvoDefsMessageView(msg2)]
+    await source.loadMessages()
+    await settle { source.messages.count == 1 }
+
+    #expect(source.hasMoreMessages)
+    #expect(source.message(for: "3lmsg2")?.text == "Second")
+    #expect(source.message(for: "missing-id") == nil)
+    let originalSignature = try #require(source.message(for: "3lmsg2")).renderSignature
+
+    // 2. Tail-only live arrival appends directly and stays indexed.
+    let msg3 = try messageView(
+      id: "3lmsg3", text: "Third", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 3_000)
+    )
+    pages.cursor = "page-2"
+    pages.messages = [.chatBskyConvoDefsMessageView(msg3)]
+    await source.loadMessages()
+    await settle { source.messages.count == 2 }
+
+    #expect(source.messages.map(\.id) == ["3lmsg2", "3lmsg3"])
+    #expect(source.message(for: "3lmsg2")?.text == "Second")
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+    #expect(source.message(for: "3lmsg2")?.renderSignature == originalSignature)
+
+    // 3. Reaction update refreshes the modified message's adapter and signature without breaking lookup.
+    let reactionJSON = Data(#"{"createdAt":"2026-07-19T09:47:23.393Z","value":"👍","sender":{"did":"did:plc:alice"}}"#.utf8)
+    let reaction = try JSONDecoder().decode(ChatBskyConvoDefs.ReactionView.self, from: reactionJSON)
+    let msg2Reacted = ChatBskyConvoDefs.MessageView(
+      id: "3lmsg2",
+      rev: "rev-3lmsg2-reacted",
+      text: "Second",
+      facets: nil,
+      embed: nil,
+      reactions: [reaction],
+      replyTo: nil,
+      sender: ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:bob")),
+      sentAt: ATProtocolDate(date: Date(timeIntervalSince1970: 2_000))
+    )
+    pages.messages = [.chatBskyConvoDefsMessageView(msg2Reacted)]
+    await source.loadMessages()
+    await settle { source.message(for: "3lmsg2")?.reactions.count == 1 }
+
+    let reactedRow = try #require(source.message(for: "3lmsg2"))
+    #expect(reactedRow.reactions.count == 1)
+    #expect(reactedRow.reactions.first?.emoji == "👍")
+    #expect(reactedRow.reactions.first?.isFromCurrentUser == true)
+    #expect(reactedRow.renderSignature != originalSignature)
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+
+    // 4. Pagination backfill prepends an older message and updates indices for all rows.
+    let msg1 = try messageView(
+      id: "3lmsg1", text: "First", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 1_000)
+    )
+    pages.cursor = nil
+    pages.messages = [.chatBskyConvoDefsMessageView(msg1)]
+    await source.loadMoreMessages()
+    await settle { source.messages.count == 3 }
+
+    #expect(source.messages.map(\.id) == ["3lmsg1", "3lmsg2", "3lmsg3"])
+    #expect(source.message(for: "3lmsg1")?.text == "First")
+    #expect(source.message(for: "3lmsg2")?.reactions.count == 1)
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+  }
+
+  @Test("System-group toggle expands and collapses grouped events while keeping lookup indices consistent")
+  func systemGroupToggleUpdatesRowsAndLookupIndex() async throws {
+    let pages = MessagePagesStub()
+    let manager = await makeManager(pages)
+    defer { manager.stopAllPolling() }
+
+    let source = BlueskyConversationDataSource(
+      chatManager: manager, convoID: "open", currentUserDID: "did:plc:alice"
+    )
+
+    let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+    let aliceDID = try DID(didString: "did:plc:alice")
+    let systemViews = (0..<4).map { offset in
+      ChatBskyConvoDefs.SystemMessageView(
+        id: "sys-\(offset)",
+        rev: "rev-\(offset)",
+        sentAt: ATProtocolDate(date: baseDate.addingTimeInterval(TimeInterval(offset * 10))),
+        data: .chatBskyConvoDefsSystemMessageDataMemberJoin(
+          ChatBskyConvoDefs.SystemMessageDataMemberJoin(
+            member: ChatBskyConvoDefs.SystemMessageReferredUser(did: aliceDID),
+            role: ChatBskyActorDefs.MemberRole(rawValue: "member"),
+            approvedBy: nil
+          )
+        )
+      )
+    }
+
+    pages.messages = systemViews.map { .chatBskyConvoDefsSystemMessageView($0) }
+    await source.loadMessages()
+    await settle { source.messages.count == 1 }
+
+    let groupID = "sysgroup_sys-0"
+    let collapsedHeader = try #require(source.message(for: groupID))
+    #expect(collapsedHeader.isSystemGroup)
+    #expect(!collapsedHeader.isExpanded)
+    #expect(source.message(for: "sys-0") == nil)
+
+    source.toggleSystemGroup(groupID: groupID)
+    #expect(source.messages.count == 5)
+    let expandedHeader = try #require(source.message(for: groupID))
+    #expect(expandedHeader.isExpanded)
+    #expect(expandedHeader.renderSignature != collapsedHeader.renderSignature)
+    #expect(source.message(for: "sys-0")?.id == "sys-0")
+    #expect(source.message(for: "sys-3")?.id == "sys-3")
+
+    source.toggleSystemGroup(groupID: groupID)
+    #expect(source.messages.count == 1)
+    #expect(source.message(for: groupID)?.isExpanded == false)
+    #expect(source.message(for: "sys-0") == nil)
+  }
+
   // MARK: - Optimistic send queue
 
   @Test("Quick consecutive sends reach the server one at a time, in the order they were sent")
@@ -474,6 +605,7 @@ struct ChatTabConversationTests {
 private final class MessagePagesStub {
   private(set) var requestCount = 0
   var pauseNextRequest = false
+  var cursor: String?
   var messages: [ChatBskyConvoGetMessages.OutputMessagesUnion] = []
   private var pausedRequest: CheckedContinuation<Void, Never>?
   private var startWaiter: CheckedContinuation<Void, Never>?
@@ -488,7 +620,7 @@ private final class MessagePagesStub {
         startWaiter = nil
       }
     }
-    return (200, .init(messages: messages))
+    return (200, .init(cursor: cursor, messages: messages))
   }
 
   func waitForPausedRequest() async {

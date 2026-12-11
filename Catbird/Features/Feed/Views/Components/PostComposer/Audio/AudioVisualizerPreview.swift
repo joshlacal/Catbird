@@ -5,6 +5,7 @@
 //  Created by Claude on 8/26/25.
 //
 
+import OSLog
 import SwiftUI
 import AVFoundation
 import Observation
@@ -421,8 +422,15 @@ struct AudioVisualizerPreview: View {
     do {
       try audioPlaybackService.play(url: audioURL)
     } catch {
-      generationError = error.localizedDescription
-      showingErrorAlert = true
+      Logger(subsystem: "blue.catbird", category: "AudioVisualizerPreview")
+        .error("Failed to start audio preview playback: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "play this audio preview", comment: "Action phrase when audio preview playback fails")
+      ) {
+        generationError = message
+        showingErrorAlert = true
+      }
     }
   }
   
@@ -475,8 +483,15 @@ struct AudioVisualizerPreview: View {
           return
         }
         isGeneratingVideo = false
-        generationError = error.localizedDescription
-        showingErrorAlert = true
+        Logger(subsystem: "blue.catbird", category: "AudioVisualizerPreview")
+          .error("Failed to generate audio visualizer video: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "generate the audio video", comment: "Action phrase when generating an audio visualizer video fails")
+        ) {
+          generationError = message
+          showingErrorAlert = true
+        }
       }
     }
   }

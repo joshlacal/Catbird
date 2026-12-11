@@ -22,6 +22,13 @@
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
+		21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000002 /* CatbirdShared */; };
+		21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000004 /* CatbirdSharedIntents */; };
+		21A0C1AA300D000300000005 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000006 /* CatbirdShared */; };
+		21A0C1AA300D000300000007 /* CatbirdSharedIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000008 /* CatbirdSharedIntents */; };
+		21A0C1AA300D000300000009 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000A /* CatbirdShared */; };
+		21A0C1AA300D00030000000B /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000C /* CatbirdShared */; };
+		21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000E /* CatbirdShared */; };
 		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
 		218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A4300B678A00215DE7 /* BluemojiKit */; };
 		218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 218B7A8B2D70B1AE0053987F /* LazyPager */; };
@@ -160,7 +167,6 @@
 				Localizable.xcstrings,
 				LockScreen/LockScreenWidgets.swift,
 				PrivacyInfo.xcprivacy,
-				Shared/AccountEntity.swift,
 				Shared/WidgetDataReader.swift,
 				Shared/WidgetDesignSystem.swift,
 			);
@@ -339,6 +345,7 @@
 			files = (
 				21196F5A2DC25F5B00662CC3 /* SwiftUI.framework in Frameworks */,
 				21196F592DC25F5B00662CC3 /* WidgetKit.framework in Frameworks */,
+				21A0C1AA300D000300000009 /* CatbirdShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -348,6 +355,7 @@
 			files = (
 				21A0C0DE300C0DE100000001 /* CatbirdMLSCore in Frameworks */,
 				21A0C0DE300C0DE100000003 /* PetrelCatbird in Frameworks */,
+				21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -374,6 +382,8 @@
 				218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */,
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
 				21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */,
+				21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */,
+				21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -395,6 +405,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				21A0C1AA300D00030000000B /* CatbirdShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -404,6 +415,8 @@
 			files = (
 				21DDE5F02DF4EDAF009E9825 /* SwiftUI.framework in Frameworks */,
 				21DDE5EF2DF4EDAF009E9825 /* WidgetKit.framework in Frameworks */,
+				21A0C1AA300D000300000005 /* CatbirdShared in Frameworks */,
+				21A0C1AA300D000300000007 /* CatbirdSharedIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -464,6 +477,9 @@
 				21196F5B2DC25F5B00662CC3 /* CatbirdNotificationWidget */,
 			);
 			name = CatbirdNotificationWidgetExtension;
+			packageProductDependencies = (
+				21A0C1AA300D00030000000A /* CatbirdShared */,
+			);
 			productName = CatbirdNotificationWidgetExtension;
 			productReference = 21EBFE0A2EB53D9300E707B6 /* CatbirdNotificationWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -488,6 +504,7 @@
 			packageProductDependencies = (
 				21A0C0DE300C0DE100000002 /* CatbirdMLSCore */,
 				21A0C0DE300C0DE100000004 /* PetrelCatbird */,
+				21A0C1AA300D00030000000E /* CatbirdShared */,
 			);
 			productName = NotificationServiceExtension;
 			productReference = 212D4B3F2ED1FE730036E016 /* NotificationServiceExtension.appex */;
@@ -534,6 +551,8 @@
 				218866A1300B61AC00215DE7 /* CatbirdBrand */,
 				218866A4300B678A00215DE7 /* BluemojiKit */,
 				21A0C1AA300D000200000002 /* CatbirdMacros */,
+				21A0C1AA300D000300000002 /* CatbirdShared */,
+				21A0C1AA300D000300000004 /* CatbirdSharedIntents */,
 			);
 			productName = Catbird;
 			productReference = 21EBFE092EB53D9300E707B6 /* Catbird.app */;
@@ -598,6 +617,9 @@
 				21B9877B2E65BD3800686783 /* SharedDraftImporter */,
 			);
 			name = SharedDraftImporter;
+			packageProductDependencies = (
+				21A0C1AA300D00030000000C /* CatbirdShared */,
+			);
 			productName = SharedDraftImporter;
 			productReference = 21EBFE0C2EB53D9300E707B6 /* SharedDraftImporter.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -618,6 +640,10 @@
 				21292B272F71F40C00DE8633 /* CatbirdFeedWidget */,
 			);
 			name = CatbirdFeedWidgetExtension;
+			packageProductDependencies = (
+				21A0C1AA300D000300000006 /* CatbirdShared */,
+				21A0C1AA300D000300000008 /* CatbirdSharedIntents */,
+			);
 			productName = CatbirdFeedWidgetExtension;
 			productReference = 21EBFE0B2EB53D9300E707B6 /* CatbirdFeedWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -718,6 +744,7 @@
 				21A0C1AA300D0001000000A2 /* XCLocalSwiftPackageReference "../PetrelCatbird" */,
 				21A0C1AA300D0001000000A3 /* XCLocalSwiftPackageReference "../CatbirdMLSCore" */,
 				21A0C1AA300D0001000000A4 /* XCLocalSwiftPackageReference "Packages/CatbirdMacros" */,
+				21A0C1AA300D0001000000A5 /* XCLocalSwiftPackageReference "Packages/CatbirdShared" */,
 				218866A0300B61AC00215DE7 /* XCRemoteSwiftPackageReference "CatbirdBrand" */,
 				218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */,
 			);
@@ -807,8 +834,8 @@
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "#if command -v swiftlint >/dev/null 2>&1\n#then\n#    swiftlint\n#    swiftlint --fix\n#else\n#    echo \"warning: `swiftlint` command not found - See https://github.com/realm/SwiftLint#installation for installation instructions.\"\n#fi\n\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n      echo \"Generating dSYMs for frameworks without them...\"\n\n      # Find all frameworks in the built products directory\n      find \"$BUILT_PRODUCTS_DIR\" -name \"*.framework\" | while read framework; do\n          framework_name=$(basename \"$framework\" .framework)\n          dsym_path=\"$BUILT_PRODUCTS_DIR/$framework_name.framework.dSYM\"\n\n          # Check if dSYM already exists\n          if [ ! -d \"$dsym_path\" ]; then\n              echo \"Generating dSYM for $framework_name\"\n              dsymutil \"$framework/$framework_name\" -o \"$dsym_path\" 2>/dev/null || true\n          fi\n      done\n\n      # Specifically handle GiphyUISDK if it exists\n      giphy_framework=\"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework\"\n      if [ -d \"$giphy_framework\" ]; then\n          echo \"Ensuring GiphyUISDK dSYM exists\"\n          dsymutil \"$giphy_framework/GiphyUISDK\" -o\n  \"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM\" 2>/dev/null || true\n      fi\n  fi\n";
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\n\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n  echo \"Generating dSYMs for frameworks without them...\"\n\n  # Find all frameworks in the built products directory\n  find \"$BUILT_PRODUCTS_DIR\" -name \"*.framework\" | while IFS= read -r framework; do\n    framework_name=$(basename \"$framework\" .framework)\n    dsym_path=\"$BUILT_PRODUCTS_DIR/$framework_name.framework.dSYM\"\n\n    # Check if dSYM already exists\n    if [ ! -d \"$dsym_path\" ]; then\n      echo \"Generating dSYM for $framework_name\"\n      dsymutil \"$framework/$framework_name\" -o \"$dsym_path\"\n    fi\n  done\n\n  # Specifically handle GiphyUISDK if it exists\n  giphy_framework=\"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework\"\n  if [ -d \"$giphy_framework\" ]; then\n    echo \"Ensuring GiphyUISDK dSYM exists\"\n    dsymutil \"$giphy_framework/GiphyUISDK\" -o \"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM\"\n  fi\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1179,7 +1206,6 @@
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
 				RUNTIME_EXCEPTION_DEBUGGING_TOOL = NO;
 				RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION = NO;
-				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -1280,7 +1306,7 @@
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
 				RUNTIME_EXCEPTION_DEBUGGING_TOOL = NO;
 				RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION = NO;
-				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = YES;
+				RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION = NO;
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -1351,8 +1377,9 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.6;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1420,8 +1447,9 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.6;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "-enable-experimental-feature AnyAppleOSAvailability -Xfrontend -warn-long-expression-type-checking=200 -Xfrontend -warn-long-function-bodies=200";
@@ -1774,6 +1802,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/CatbirdMacros;
 		};
+		21A0C1AA300D0001000000A5 /* XCLocalSwiftPackageReference "Packages/CatbirdShared" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CatbirdShared;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1909,6 +1941,34 @@
 		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdMacros;
+		};
+		21A0C1AA300D000300000002 /* CatbirdShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdShared;
+		};
+		21A0C1AA300D000300000004 /* CatbirdSharedIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdSharedIntents;
+		};
+		21A0C1AA300D000300000006 /* CatbirdShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdShared;
+		};
+		21A0C1AA300D000300000008 /* CatbirdSharedIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdSharedIntents;
+		};
+		21A0C1AA300D00030000000A /* CatbirdShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdShared;
+		};
+		21A0C1AA300D00030000000C /* CatbirdShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdShared;
+		};
+		21A0C1AA300D00030000000E /* CatbirdShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdShared;
 		};
 		218866A1300B61AC00215DE7 /* CatbirdBrand */ = {
 			isa = XCSwiftPackageProductDependency;

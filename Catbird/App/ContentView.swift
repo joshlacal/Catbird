@@ -269,7 +269,6 @@ private final class IPadSidebarFeedStore {
 
 // MARK: - Main Content Container View
 
-@available(iOS 18.0, *)
 struct MainContentView: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "MainContentView")
   @Environment(AppState.self) private var appState
@@ -335,6 +334,7 @@ struct MainContentView: View {
       || showingGroupChatCode != nil
       || showingEncryptedGroupInviteFragment != nil
       || hasPendingCameraCapture
+      || sceneContext.isAccountSwitcherPresented
   }
 
   // MARK: - Per-Account Feed Memory
@@ -466,6 +466,7 @@ struct MainContentView: View {
       NetworkStatusIndicator()
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
+    .modifier(StarterPackJoinStatusBannerModifier())
     .modifier(CrossPlatformExternalIntentsModifier(
       showingVerifyEmailCode: $showingVerifyEmailCode,
       showingGroupChatCode: $showingGroupChatCode,
@@ -487,6 +488,23 @@ struct MainContentView: View {
       }
     ))
     .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
+    .onChange(of: appState.networkMonitor.restorationGeneration) { _, _ in
+      guard appState.networkMonitor.isConnected,
+            ComposerOutbox.shared.hasRetryableItems(for: appState.userDID) else { return }
+      let capturedAppState = appState
+      Task { @MainActor in
+        await ComposerOutbox.shared.processAll(appState: capturedAppState, forceRetry: true)
+      }
+    }
+    .onChange(of: appState.userDID) { _, newDID in
+      guard !newDID.isEmpty,
+            appState.networkMonitor.isConnected,
+            ComposerOutbox.shared.hasRetryableItems(for: newDID) else { return }
+      let capturedAppState = appState
+      Task { @MainActor in
+        await ComposerOutbox.shared.processAll(appState: capturedAppState)
+      }
+    }
   }
 
   @ViewBuilder
@@ -1140,7 +1158,6 @@ private struct CatalystToolbarHostModifier: ViewModifier {
 // MARK: - Conditional Navigation Transition Helper
 
 extension View {
-  @available(iOS 18.0, macOS 15.0, *)
   @ViewBuilder
   func applyComposerNavigationTransition(enabled: Bool, sourceID: String, namespace: Namespace.ID) -> some View {
     #if os(iOS)
@@ -1209,7 +1226,7 @@ private struct AppStateThemeModifier: ViewModifier {
   func body(content: Content) -> some View {
     if let appState = appStateManager.lifecycle.appState {
       content
-        .applyTheme(appState.themeManager)
+        .applyTheme(appState.themeManager, appSettings: appState.appSettings)
         .fontManager(appState.fontManager)
         .environment(\.toastManager, appState.toastManager)
     } else {
@@ -1338,7 +1355,6 @@ struct MainComposeOverlayView: View {
 // MARK: - Main Tab Bar & Drawer Containers (Isolated Selection & Layout)
 
 #if os(iOS)
-@available(iOS 18.0, *)
 private struct MainTabView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -1728,7 +1744,6 @@ private struct IPadSidebarLibraryTabView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
   }
 
@@ -1776,20 +1791,9 @@ private struct IPadSidebarFeedTabView: View {
           }
         }
         .navigationTitle(entry.title)
-        .ensureNavigationFonts()
         .toolbarTitleDisplayMode(.large)
+        .modifier(HomeFeedTitleMenuModifier(fetchType: entry.fetchType, model: feedContext))
         .toolbar {
-          ToolbarItem(placement: .primaryAction) {
-            HomeFeedContextMenuButton(
-              fetchType: entry.fetchType,
-              feedTitle: entry.title,
-              model: feedContext,
-              navigationPath: listPath,
-              onOpenQuickFilters: {
-                showingQuickFilter = true
-              }
-            )
-          }
           ToolbarItem(placement: .primaryAction) {
             SettingsAvatarToolbarButton(
               onOpenQuickFilters: {
@@ -1808,7 +1812,6 @@ private struct IPadSidebarFeedTabView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
     .sheet(isPresented: $showingQuickFilter) {
       QuickFilterSheet()
@@ -1829,8 +1832,10 @@ private struct IPadSidebarFeedTabView: View {
 }
 #endif
 
+#if DEBUG
 #Preview("ContentView") {
   AsyncPreviewContent { _ in
     MainContentView(selectedTab: .constant(0))
   }
 }
+#endif

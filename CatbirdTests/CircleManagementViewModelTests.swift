@@ -558,6 +558,7 @@ struct CircleManagementViewModelTests {
 
     // Seed the coordinator with a grant for ownerDID that the AppView has already honored.
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(ownerDID.didString())")!
+    coordinator.beginAuthorizationForTesting(did: ownerDID.didString())
     coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
     coordinator.confirmGrant(for: ownerDID.didString())
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
@@ -568,6 +569,7 @@ struct CircleManagementViewModelTests {
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == true)
 
     // Recover authorization and retry activation on existing Space
+    coordinator.beginAuthorizationForTesting(did: ownerDID.didString())
     coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
     await transport.setActivationError(nil)
@@ -589,6 +591,7 @@ struct CircleManagementViewModelTests {
     let coordinator = CircleAppViewAuthCoordinator()
     let model = CircleManagementViewModel(service: service, userDID: did, authCoordinator: coordinator)
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
 
     _ = try await model.createCircle(name: "Consent Loop Test", memberDIDs: [bobDID])
@@ -628,6 +631,7 @@ struct CircleManagementViewModelTests {
 
     // Fresh unconfirmed consent: a refusal keeps needsAuthorization == false (no loop).
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
     await #expect(throws: CircleError.authRequired) {
       try await feedModel.load()
@@ -1483,6 +1487,7 @@ struct EncryptedCircleManagementTests {
     let coordinator = CircleAppViewAuthCoordinator()
 
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
 
     await h.transport.setRoster(H.plaintextCircle.uri, [H.bob])

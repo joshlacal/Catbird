@@ -7,15 +7,20 @@ import Testing
 /// Recording transport double that proves Circle failures stay Circle-scoped
 /// and never touch public endpoints.
 actor RecordingCircleTransport: CircleTransport {
-  private let error: (any Error)?
-  private let customCapabilities: CircleCapability?
+  private var error: (any Error)?
+  private var customCapabilities: CircleCapability?
   private let customMembers: [CircleMember]
+  private(set) var capabilitiesCallCount = 0
   private(set) var memberAddCallCount = 0
   private(set) var publicEndpointCallCount = 0
   private var pauseCapabilities = false
   private var capabilityContinuation: CheckedContinuation<Void, Never>?
   private var startedContinuation: CheckedContinuation<Void, Never>?
   private var capabilityStarted = false
+
+  func setError(_ error: (any Error)?) { self.error = error }
+
+  func setCapabilities(_ capabilities: CircleCapability?) { self.customCapabilities = capabilities }
 
   func suspendCapabilities() { pauseCapabilities = true }
 
@@ -40,6 +45,7 @@ actor RecordingCircleTransport: CircleTransport {
   }
 
   func capabilities() async throws -> CircleCapability {
+    capabilitiesCallCount += 1
     capabilityStarted = true
     startedContinuation?.resume()
     startedContinuation = nil
@@ -495,6 +501,155 @@ struct CircleServiceTests {
     #expect(circleError(from:
       ATProtoXRPCError(error: "UpstreamFailure", message: "transient", statusCode: 502))
       == .upstreamUnavailable)
+  }
+
+  @Test("Repeated requireImages and media calls reuse cached capabilities")
+  func cachedRequireImagesReusesCapabilities() async throws {
+    let transport = RecordingCircleTransport()
+    let service = CircleService(transport: transport)
+    try await service.requireImages()
+    try await service.requireImages()
+    _ = try await service.media(
+      space: CircleTestFixtures.familyURI,
+      authorDID: CircleTestFixtures.alice,
+      cid: CID.fromDAGCBOR(Data("cached-media".utf8))
+    )
+    #expect(await transport.capabilitiesCallCount == 1)
+  }
+
+  @Test("Concurrent capabilities probes coalesce into a single transport request")
+  func concurrentCapabilitiesProbesCoalesce() async throws {
+    let transport = RecordingCircleTransport()
+    await transport.suspendCapabilities()
+    let service = CircleService(transport: transport)
+
+    let first = Task { try await service.capabilities() }
+    await transport.waitForCapabilities()
+    let second = Task { try await service.capabilities() }
+    await Task.yield()
+
+    await transport.resumeCapabilities()
+    let firstResult = try await first.value
+    let secondResult = try await second.value
+
+    #expect(firstResult == secondResult)
+    #expect(firstResult.isCompatible)
+    #expect(await transport.capabilitiesCallCount == 1)
+  }
+
+  @Test("capabilities(forceRefresh: true) bypasses cache and updates stored capability")
+  func forceRefreshBypassesCapabilityCache() async throws {
+    let transport = RecordingCircleTransport(capabilities: CircleCapability(
+      enabled: true,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: true,
+      supportsEncryptedPosts: false
+    ))
+    let service = CircleService(transport: transport)
+
+    let initial = try await service.capabilities()
+    #expect(initial.supportsImages)
+    #expect(!initial.supportsEncryptedPosts)
+    #expect(await transport.capabilitiesCallCount == 1)
+
+    _ = try await service.capabilities()
+    #expect(await transport.capabilitiesCallCount == 1)
+
+    await transport.setCapabilities(CircleCapability(
+      enabled: true,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: false,
+      supportsEncryptedPosts: true
+    ))
+    let refreshed = try await service.capabilities(forceRefresh: true)
+    #expect(!refreshed.supportsImages)
+    #expect(refreshed.supportsEncryptedPosts)
+    #expect(await transport.capabilitiesCallCount == 2)
+  }
+
+  @Test("refreshEncryptionKeys invalidates cached capabilities and re-queries the service")
+  func refreshEncryptionKeysInvalidatesCachedCapabilities() async throws {
+    let transport = RecordingCircleTransport(capabilities: CircleCapability(
+      enabled: true,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: true,
+      supportsEncryptedPosts: true
+    ))
+    let service = CircleService(transport: transport)
+    let encryptedURI = try SpaceRef(
+      uriString: "at:space/did:plc:alice/\(CircleConfiguration.encryptedSpaceType)/3enc"
+    )
+    let encryptedCircle = BlueCatbirdCircleDefs.CircleSummary(
+      uri: encryptedURI,
+      circleId: CircleTestFixtures.familyCircleId,
+      name: "Encrypted",
+      owner: CircleTestFixtures.alice,
+      memberCount: 1,
+      muted: nil
+    )
+
+    _ = try await service.capabilities()
+    #expect(await transport.capabilitiesCallCount == 1)
+
+    _ = await service.canPostEncrypted(circle: encryptedCircle)
+    #expect(await transport.capabilitiesCallCount == 1)
+
+    _ = await service.refreshEncryptionKeys(circle: encryptedCircle)
+    #expect(await transport.capabilitiesCallCount == 2)
+  }
+
+  @Test("Failed and incompatible capability probes are not cached")
+  func failedAndIncompatibleCapabilityProbesAreNotCached() async throws {
+    // 1. Transient transport error recovers on retry
+    let errorTransport = RecordingCircleTransport(error: CircleError.upstreamUnavailable)
+    let errorService = CircleService(transport: errorTransport)
+    await #expect(throws: CircleError.upstreamUnavailable) {
+      try await errorService.capabilities()
+    }
+    #expect(await errorTransport.capabilitiesCallCount == 1)
+    await errorTransport.setError(nil)
+    let recovered = try await errorService.capabilities()
+    #expect(recovered.isCompatible)
+    #expect(await errorTransport.capabilitiesCallCount == 2)
+
+    // 2. Protocol revision mismatch is not cached
+    let mismatchTransport = RecordingCircleTransport(capabilities: CircleCapability(
+      enabled: true,
+      protocolRevision: "old-profile",
+      supportsImages: true
+    ))
+    let mismatchService = CircleService(transport: mismatchTransport)
+    await #expect(throws: CircleError.protocolRevisionMismatch) {
+      try await mismatchService.capabilities()
+    }
+    #expect(await mismatchTransport.capabilitiesCallCount == 1)
+    await mismatchTransport.setCapabilities(CircleCapability(
+      enabled: true,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: true
+    ))
+    let matched = try await mismatchService.capabilities()
+    #expect(matched.isCompatible)
+    #expect(await mismatchTransport.capabilitiesCallCount == 2)
+
+    // 3. Disabled (incompatible) capability response is not cached
+    let disabledTransport = RecordingCircleTransport(capabilities: CircleCapability(
+      enabled: false,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: false
+    ))
+    let disabledService = CircleService(transport: disabledTransport)
+    let disabled = try await disabledService.capabilities()
+    #expect(!disabled.isCompatible)
+    #expect(await disabledTransport.capabilitiesCallCount == 1)
+    await disabledTransport.setCapabilities(CircleCapability(
+      enabled: true,
+      protocolRevision: CircleConfiguration.protocolRevision,
+      supportsImages: true
+    ))
+    let enabled = try await disabledService.capabilities()
+    #expect(enabled.isCompatible)
+    #expect(await disabledTransport.capabilitiesCallCount == 2)
   }
 
 }

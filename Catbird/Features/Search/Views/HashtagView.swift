@@ -564,6 +564,7 @@ struct HashtagFilterView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -571,4 +572,5 @@ struct HashtagFilterView: View {
         }
   }
 }
+#endif
 

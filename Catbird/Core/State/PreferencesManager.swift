@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -169,7 +170,7 @@ final class PreferencesManager {
     sharedDefaults: UserDefaults? = nil
   ) {
     self.specificPreferencesTransport = specificPreferencesTransport
-    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard
+    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard
     self.client = client
     self.modelContext = modelContext
     self.modelContainer = modelContext?.container
@@ -968,7 +969,7 @@ final class PreferencesManager {
     // Other pending URIs were included too, but only their exact captured revisions
     // may be acknowledged. A later edit remains pending.
     try validatePreferenceOperation(operation)
-    for entry in pending { store.complete(entry, accountDID: operation.accountDID) }
+    store.completeBatch(pending, accountDID: operation.accountDID)
     if let pendingOrder { store.completePinnedOrder(pendingOrder, accountDID: operation.accountDID) }
     if let pendingSavedOrder { store.completeSavedOrder(pendingSavedOrder, accountDID: operation.accountDID) }
   }

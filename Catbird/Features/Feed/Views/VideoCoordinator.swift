@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 10/24/24.
 //
 
+import CatbirdShared
 import AVKit
 import Foundation
 import Observation
@@ -742,14 +743,14 @@ final class VideoCoordinator {
     for (id, (_, player, _)) in activeVideos {
       positions[id] = CMTimeGetSeconds(player.currentTime())
     }
-    UserDefaults(suiteName: "group.blue.catbird.shared")?.set(
+    UserDefaults(suiteName: AppGroupConstants.suiteName)?.set(
       positions, forKey: "VideoPlaybackPositions")
   }
 
   /// Load playback positions from UserDefaults
   private func loadPlaybackPositions() -> [String: CMTime] {
     guard
-      let positions = UserDefaults(suiteName: "group.blue.catbird.shared")?.dictionary(
+      let positions = UserDefaults(suiteName: AppGroupConstants.suiteName)?.dictionary(
         forKey: "VideoPlaybackPositions") as? [String: Double]
     else {
       return [:]

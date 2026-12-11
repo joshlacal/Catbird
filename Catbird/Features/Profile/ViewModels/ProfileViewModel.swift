@@ -1012,11 +1012,75 @@ import AppKit
 
   // MARK: Update Profile
 
+  enum ProfileUpdateError: LocalizedError, Equatable, Sendable {
+    case invalidWebsiteURL
+
+    var errorDescription: String? {
+      switch self {
+      case .invalidWebsiteURL:
+        return String(
+          localized: "Enter a valid website URL (for example, https://example.com).",
+          comment: "Validation error when the profile website URL is malformed."
+        )
+      }
+    }
+  }
+
+  /// Normalizes a website string by trimming whitespace and prepending `"https://"` when no scheme
+  /// is present. Returns `nil` for empty or whitespace-only input.
+  nonisolated static func normalizedWebsite(_ raw: String) -> String? {
+    guard let trimmed = nilIfBlank(raw) else { return nil }
+    if trimmed.contains("://") || hasSchemePrefixWithoutSlashes(trimmed) {
+      return trimmed
+    }
+    return "https://\(trimmed)"
+  }
+
+  /// Parses and validates a website URL string into a `URI`.
+  /// Returns `nil` when `raw` is empty or whitespace-only; throws
+  /// `ProfileUpdateError.invalidWebsiteURL` when `raw` is non-blank and not a valid `http` or
+  /// `https` URL with a valid host.
+  nonisolated static func validatedWebsiteURI(from raw: String) throws -> URI? {
+    guard let trimmed = nilIfBlank(raw) else { return nil }
+    guard !trimmed.contains(where: \.isWhitespace) else {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+    guard let components = URLComponents(string: trimmed),
+          let scheme = components.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = components.host,
+          isValidWebsiteHost(host) else {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+    do {
+      return try URI(validating: trimmed)
+    } catch {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+  }
+
   /// Updates the signed-in user's profile record.
   ///
   /// For the text fields, `nil` keeps the existing value and an empty (or whitespace-only)
-  /// string clears it. `avatar` and `banner` keep the existing images when `nil`.
-  func updateProfile(displayName: String? = nil, description: String? = nil, pronouns: String? = nil, website: String? = nil, avatar: Blob? = nil, banner: Blob? = nil) async throws {
+  /// string clears it. Non-blank `website` strings must be valid `http` or `https` URIs or this
+  /// method throws `ProfileUpdateError.invalidWebsiteURL`. `avatar` and `banner` keep the
+  /// existing images when `nil` unless `removeAvatar` or `removeBanner` is `true`.
+  func updateProfile(
+    displayName: String? = nil,
+    description: String? = nil,
+    pronouns: String? = nil,
+    website: String? = nil,
+    avatar: Blob? = nil,
+    banner: Blob? = nil,
+    removeAvatar: Bool = false,
+    removeBanner: Bool = false
+  ) async throws {
+    let parsedWebsiteURI: URI? = if let website {
+      try Self.validatedWebsiteURI(from: website)
+    } else {
+      nil
+    }
+
     guard let client = client else {
       throw NSError(
         domain: "ProfileCreation", code: 0,
@@ -1035,8 +1099,22 @@ import AppKit
       collection: AppBskyActorProfile.typeNSID,
       rkey: RecordKey.selfKey
     )
-    let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
-      input: getRecordParams)
+    let getRecordCode: Int
+    let getRecordOutput: ComAtprotoRepoGetRecord.Output?
+    do {
+      (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
+        input: getRecordParams)
+    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
+      where error.error == .recordNotFound || error.statusCode == 400 {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
+      getRecordCode = 400
+      getRecordOutput = nil
+    }
 
     var updatedProfile: AppBskyActorProfile
 
@@ -1051,19 +1129,17 @@ import AppKit
           ])
       }
 
-      let websiteURI: URI? = if let website {
-        Self.nilIfBlank(website).flatMap { try? URI(uriString: $0) }
-      } else {
-        existingProfile.website
-      }
+      let websiteURI: URI? = website != nil ? parsedWebsiteURI : existingProfile.website
+      let resolvedAvatar: Blob? = avatar ?? (removeAvatar ? nil : existingProfile.avatar)
+      let resolvedBanner: Blob? = banner ?? (removeBanner ? nil : existingProfile.banner)
 
       updatedProfile = AppBskyActorProfile(
         displayName: displayName.map(Self.nilIfBlank) ?? existingProfile.displayName,
         description: description.map(Self.nilIfBlank) ?? existingProfile.description,
         pronouns: pronouns.map(Self.nilIfBlank) ?? existingProfile.pronouns,
         website: websiteURI,
-        avatar: avatar ?? existingProfile.avatar,
-        banner: banner ?? existingProfile.banner,
+        avatar: resolvedAvatar,
+        banner: resolvedBanner,
         labels: existingProfile.labels,
         joinedViaStarterPack: existingProfile.joinedViaStarterPack,
         pinnedPost: existingProfile.pinnedPost,
@@ -1092,13 +1168,11 @@ import AppKit
       }
     } else if getRecordCode == 400 {
       // Create a new profile record
-      let newWebsiteURI: URI? = website.flatMap(Self.nilIfBlank).flatMap { try? URI(uriString: $0) }
-
       updatedProfile = AppBskyActorProfile(
         displayName: displayName.flatMap(Self.nilIfBlank),
         description: description.flatMap(Self.nilIfBlank),
         pronouns: pronouns.flatMap(Self.nilIfBlank),
-        website: newWebsiteURI,
+        website: parsedWebsiteURI,
         avatar: avatar,
         banner: banner,
         labels: nil,
@@ -1136,6 +1210,45 @@ import AppKit
   nonisolated private static func nilIfBlank(_ value: String) -> String? {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+
+  nonisolated private static func hasSchemePrefixWithoutSlashes(_ value: String) -> Bool {
+    guard let colonIndex = value.firstIndex(of: ":") else { return false }
+    let beforeColon = value[..<colonIndex]
+    guard !beforeColon.isEmpty,
+          let first = beforeColon.first, first.isASCII, first.isLetter,
+          beforeColon.allSatisfy({
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == ".")
+          }),
+          !beforeColon.contains(".") else {
+      return false
+    }
+    let afterColon = value[value.index(after: colonIndex)...]
+    if let firstAfter = afterColon.first, firstAfter.isASCII, firstAfter.isNumber {
+      return false
+    }
+    return true
+  }
+
+  nonisolated private static func isValidWebsiteHost(_ host: String) -> Bool {
+    guard !host.isEmpty,
+          !host.contains(where: \.isWhitespace),
+          !host.hasPrefix("."),
+          !host.hasSuffix("."),
+          !host.contains(".."),
+          host.contains(".") else {
+      return false
+    }
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2 else { return false }
+    return labels.allSatisfy { label in
+      guard !label.isEmpty, !label.hasPrefix("-"), !label.hasSuffix("-") else {
+        return false
+      }
+      return label.allSatisfy { ch in
+        ch == "-" || ch.isLetter || ch.isNumber
+      }
+    }
   }
 
   // MARK: - StateInvalidationSubscriber

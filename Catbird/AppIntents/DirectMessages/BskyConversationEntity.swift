@@ -13,7 +13,6 @@ import AppIntents
 import Foundation
 import Petrel
 
-@available(iOS 18.0, *)
 struct BskyConversationEntity: AppEntity {
   static var typeDisplayRepresentation = TypeDisplayRepresentation(
     name: LocalizedStringResource(
@@ -82,7 +81,6 @@ struct BskyConversationEntity: AppEntity {
   }
 }
 
-@available(iOS 18.0, *)
 struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   init() {}
 

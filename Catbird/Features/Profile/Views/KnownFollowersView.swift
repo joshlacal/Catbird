@@ -152,6 +152,7 @@ struct KnownFollowersView: View {
     }
 }
 
+#if DEBUG
 #Preview("KnownFollowersView") {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -162,3 +163,4 @@ struct KnownFollowersView: View {
     }
   }
 }
+#endif

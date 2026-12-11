@@ -1,0 +1,84 @@
+name: Swift Lint & Format
+
+# Enforces general Swift formatting and SwiftLint checks on PRs and pushes:
+#   1. Apple built-in `swift format lint --strict` on PR-changed Swift files (`.swift-format`)
+#   2. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`)
+#
+# Design-system checks remain isolated in `.github/workflows/design-lint.yml`.
+
+on:
+  pull_request:
+    paths:
+      - "**/*.swift"
+      - ".swift-format"
+      - ".swiftlint.yml"
+      - ".swiftlint-baseline.json"
+      - ".github/workflows/swift-lint-format.yml"
+  push:
+    branches: [main, staging]
+    paths:
+      - "**/*.swift"
+      - ".swift-format"
+      - ".swiftlint.yml"
+      - ".swiftlint-baseline.json"
+      - ".github/workflows/swift-lint-format.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: swift-lint-format-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  swift-lint-format:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure SwiftLint is installed
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then
+            brew install swiftlint
+          fi
+          swiftlint version
+
+      - name: Check Swift formatting on changed files
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          CHANGED_SWIFT_FILES=()
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*)
+                continue
+                ;;
+            esac
+            if [[ -f "$file" ]]; then
+              CHANGED_SWIFT_FILES+=("$file")
+            fi
+          done < <(git diff -z --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- '*.swift')
+
+          if [[ ${#CHANGED_SWIFT_FILES[@]} -eq 0 ]]; then
+            echo "No changed Swift files to format-check."
+            exit 0
+          fi
+
+          echo "Checking ${#CHANGED_SWIFT_FILES[@]} changed Swift file(s) with swift format lint..."
+          xcrun swift format lint --strict --configuration .swift-format "${CHANGED_SWIFT_FILES[@]}"
+
+      - name: Run general SwiftLint against baseline
+        run: |
+          set -euo pipefail
+          swiftlint lint --strict --baseline .swiftlint-baseline.json

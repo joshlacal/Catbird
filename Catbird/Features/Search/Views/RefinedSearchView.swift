@@ -1460,8 +1460,10 @@ private struct SearchBarScopePlatformModifier: ViewModifier {
 }
 
 // MARK: - Preview
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     RefinedSearchView(appState: appState)
   }
 }
+#endif

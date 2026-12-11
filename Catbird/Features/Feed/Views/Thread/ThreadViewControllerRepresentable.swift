@@ -4,7 +4,6 @@ import SwiftUI
 import UIKit
 
 // MARK: - SwiftUI Integration
-@available(iOS 18.0, *)
 struct ThreadViewControllerRepresentable: UIViewControllerRepresentable {
   @Environment(AppState.self) private var appState: AppState
   @Environment(SceneNavigationContext.self) private var sceneContext

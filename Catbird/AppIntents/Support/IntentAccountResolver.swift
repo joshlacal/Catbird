@@ -7,12 +7,16 @@
 //  (App Intents can run out-of-process from the host app).
 //
 
+import CatbirdShared
+#if canImport(AppIntents)
+@_exported import CatbirdSharedIntents
+#endif
 import Foundation
 
 /// Resolves account identity for App Intents from the shared app group store.
 enum IntentAccountResolver {
-  static let appGroupSuiteName = "group.blue.catbird.shared"
-  static let activeAccountDIDKey = "activeAccountDID"
+  static let appGroupSuiteName = AppGroupConstants.suiteName
+  static let activeAccountDIDKey = AppGroupConstants.UserDefaultsKeys.activeAccountDID
 
   /// The store the active account is read from: the shared app group. Tests bind a private store
   /// for a task (`$store.withValue`) rather than writing the group the app, widgets and

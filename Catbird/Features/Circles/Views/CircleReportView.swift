@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -130,9 +131,14 @@ struct CircleReportView: View {
           }
         }
       } catch {
+        Logger(subsystem: "blue.catbird", category: "CircleReport")
+          .error("Failed to submit Circle report: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
           self.isSubmitting = false
-          self.errorMessage = error.localizedDescription
+          self.errorMessage = UserFacingError.message(
+            for: error,
+            action: String(localized: "send this report", comment: "Action phrase when submitting a Circle moderation report fails")
+          )
         }
       }
     }

@@ -7,9 +7,11 @@ struct DiagnosticsSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview("DiagnosticsSettingsView") {
   NavigationStack {
     DiagnosticsSettingsView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

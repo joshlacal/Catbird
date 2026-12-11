@@ -21,6 +21,7 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let privacyAndSecurity = SettingsRoute(target: .init(screen: .privacyInteractions))
     public static let contentAndMedia = SettingsRoute(target: .init(screen: .mediaLinks))
     public static let about = SettingsRoute(target: .init(screen: .helpAbout))
+    public static let support = SettingsRoute(target: .init(screen: .supportCatbird))
     public static let notifications = SettingsRoute(target: .init(screen: .notifications))
     public static let moderation = SettingsRoute(target: .init(screen: .moderation))
     public static let moderationInbox = SettingsRoute(target: .init(screen: .moderationInbox))
@@ -48,6 +49,7 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
         case "automation-label": self.init(target: .init(screen: .automationLabel))
         case "account": self = .account
         case "about", "help": self = .about
+        case "support", "tip-jar", "tips": self = .support
         case "moderation/inbox", "moderation-inbox": self = .moderationInbox
         case "troubleshooting": self.init(target: .init(screen: .troubleshooting))
         default:

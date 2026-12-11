@@ -6,7 +6,6 @@ import UIKit
 import os
 import OSLog
 
-@available(iOS 18.0, *)
 final class ThreadViewController: UIViewController, StateInvalidationSubscriber {
   // MARK: - Properties
   private var appState: AppState
@@ -1666,10 +1665,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     }
     
     // Capture precise anchor BEFORE mutating data/applying snapshot to avoid anchoring to load-more
-    var preUpdatePreciseAnchor: PreciseScrollAnchor?
-    if #available(iOS 18.0, *) {
-      preUpdatePreciseAnchor = captureThreadPreciseAnchor(from: collectionView)
-    }
+    let preUpdatePreciseAnchor: PreciseScrollAnchor? = captureThreadPreciseAnchor(from: collectionView)
     
     // Update model data
     let oldParentCount = parentPosts.count
@@ -1715,7 +1711,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Precise Position Preservation for Parent Posts (iOS 18+)
   
-  @available(iOS 18.0, *)
   @MainActor
   private func applyParentPostsWithPrecisePreservation(
     newParentsCount: Int,
@@ -1776,7 +1771,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     controllerLogger.debug("✅ Applied precise position preservation for \(newParentsCount) parent posts")
   }
   
-  @available(iOS 18.0, *)
   @MainActor
   private func applyAtomicParentUpdateWithPreservation(
     anchor: PreciseScrollAnchor,
@@ -1922,7 +1916,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Thread-Specific Anchor Capture
   
-  @available(iOS 18.0, *)
   @MainActor
   private func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> PreciseScrollAnchor? {
     // Prefer the first visible CONTENT item (skip load-more trigger)
@@ -2016,7 +2009,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Thread-Specific Position Calculation
   
-  @available(iOS 18.0, *)
   @MainActor
   private func calculateThreadTargetOffset(
     for anchor: PreciseScrollAnchor,

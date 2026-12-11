@@ -17,14 +17,21 @@ struct LoginView: View {
     let isAddingNewAccount: Bool
     /// Shows a Cancel button when presented as a sheet, so there's an explicit way out.
     let isPresentedModally: Bool
+    /// Invoked when modal add-account sign-in succeeds with the newly authenticated DID.
+    let onAuthenticationSucceeded: (@MainActor (String) -> Void)?
     
     // MARK: - Environment
     @Environment(AppStateManager.self) private var appStateManager
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @Environment(\.scenePhase) private var scenePhase
+
+    private var reduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
     @Environment(\.skyAnimationPaused) private var skyAnimationPaused
     @Environment(\.dismiss) private var dismiss
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -35,10 +42,12 @@ struct LoginView: View {
     // MARK: - Initialization
     init(
         isAddingNewAccount: Bool = false, initialAuthMode: AuthMode = .selection, isPresentedModally: Bool = false,
-        arrivesFromLoadingScreen: Bool = false
+        arrivesFromLoadingScreen: Bool = false,
+        onAuthenticationSucceeded: (@MainActor (String) -> Void)? = nil
     ) {
         self.isAddingNewAccount = isAddingNewAccount
         self.isPresentedModally = isPresentedModally
+        self.onAuthenticationSucceeded = onAuthenticationSucceeded
         self._authMode = State(initialValue: initialAuthMode)
         self._arrivesFromLoadingScreen = State(initialValue: arrivesFromLoadingScreen)
         self._launchHandoffProgress = State(initialValue: arrivesFromLoadingScreen ? 0 : 1)
@@ -65,6 +74,7 @@ struct LoginView: View {
     @State private var showInvalidAnimation = false
     @State private var authenticationCancelled = false
     @State private var showAdvancedOptions = false
+    @State private var showLoginProviderPicker = false
     @State private var authMode: AuthMode = .selection
     @State private var loginProgress: LoginProgress = .idle
     @State private var showDebugInfo = false
@@ -225,7 +235,7 @@ struct LoginView: View {
                             .padding(.vertical, 8)
                             .background(.ultraThinMaterial)
                             .clipShape(Capsule())
-                            .padding(.bottom, 4)
+                            .padding(.bottom, Space.xs)
                         }
 
                         // Selection Mode - Vertically stacked buttons
@@ -239,19 +249,31 @@ struct LoginView: View {
                             expiredSessionSection(geometry: geometry)
                         }
                         
-                        // Username field (for login mode)
+                        // Username field or provider picker (for login mode)
                         if authMode == .login {
-                            Text("Sign in to your account")
-                                .appFont(AppTextRole.headline)
-                                .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
-                                .padding(.bottom, 4)
-                            
-                            validatingTextFieldWithBackground(geometry: geometry)
+                            if showLoginProviderPicker {
+                                loginProviderSection(geometry: geometry)
+
+                                if providerChoice == .custom {
+                                    advancedPDSField(geometry: geometry, onSubmit: handleProviderLogin)
+                                }
+                            } else {
+                                Text("Sign in to your account")
+                                    .appFont(AppTextRole.headline)
+                                    .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
+                                    .padding(.bottom, Space.xs)
+                                
+                                validatingTextFieldWithBackground(geometry: geometry)
+
+                                loginIdentifierGuidance(geometry: geometry)
+                            }
+
+                            loginProviderToggleButton(geometry: geometry)
                             
                             #if DEBUG
                             // Advanced AppView options toggle for login (developer builds only)
                             Button {
-                                withAnimation(navigationAnimation) {
+                                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                                     showAppViewAdvancedOptions.toggle()
                                 }
                             } label: {
@@ -282,7 +304,7 @@ struct LoginView: View {
 
                         // Account host address field (when "Another Account Host" is chosen)
                         if authMode == .advanced {
-                            advancedPDSField(geometry: geometry)
+                            advancedPDSField(geometry: geometry, onSubmit: handleAdvancedSignup)
                         }
 
                         // Action button
@@ -380,7 +402,7 @@ struct LoginView: View {
                         .onAppear {
                             // Reset the cancelled state after 6 seconds
                             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                                withAnimation(reduceMotion ? nil : .default) {
+                                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                                     self.authenticationCancelled = false
                                 }
                             }
@@ -418,6 +440,16 @@ struct LoginView: View {
                 onCancel: { authModeAwaitingAgreement = nil }
             )
         }
+        .onChange(of: handle) { _, _ in
+            if validationError != nil {
+                validationError = nil
+            }
+        }
+        .onChange(of: pdsURL) { _, _ in
+            if validationError != nil {
+                validationError = nil
+            }
+        }
         .onChange(of: appStateManager.authentication.state) { _, newValue in
             // Update local error state based on auth manager errors
             if case .error(let message) = newValue {
@@ -427,7 +459,7 @@ struct LoginView: View {
                 // Cancel authentication task on error
                 authenticationTask?.cancel()
                 authenticationTask = nil
-            } else if case .authenticated = newValue {
+            } else if case .authenticated(let authenticatedDID) = newValue {
                 guard LoginAuthenticationCompletionPolicy.accepts(
                     newValue, reauthenticationDID: reauthenticationTargetDID
                 ) else { return }
@@ -440,6 +472,10 @@ struct LoginView: View {
                 // Cancel authentication task on success
                 authenticationTask?.cancel()
                 authenticationTask = nil
+                if isAddingNewAccount && isPresentedModally {
+                    onAuthenticationSucceeded?(authenticatedDID)
+                    dismiss()
+                }
             } else if case .authenticating(let progress) = newValue {
                 // Update local progress based on detailed auth progress
                 isLoggingIn = true
@@ -497,11 +533,14 @@ struct LoginView: View {
         .modifier(DebugInfoTapGesture(showDebugInfo: $showDebugInfo))
         .task {
             // Entry points that open straight into sign-in or sign-up still ask for the
-            // Community Standards agreement first.
-            if authMode != .selection,
-               acceptedAgreementVersion < CommunityStandards.agreementVersion {
-                authModeAwaitingAgreement = authMode
-                authMode = .selection
+            // Community Standards agreement first, or carry forward the device's acceptance.
+            if authMode != .selection {
+                if acceptedAgreementVersion < CommunityStandards.agreementVersion {
+                    authModeAwaitingAgreement = authMode
+                    authMode = .selection
+                } else {
+                    CommunityStandards.recordAcceptanceBeforeSignIn()
+                }
             }
 
             // Check biometric authentication availability
@@ -707,10 +746,6 @@ struct LoginView: View {
     
     // MARK: - Navigation
 
-    private var navigationAnimation: Animation? {
-        reduceMotion ? nil : .spring(duration: 0.4)
-    }
-
     @ToolbarContentBuilder
     private var loginToolbar: some ToolbarContent {
         if authMode != .selection {
@@ -752,9 +787,10 @@ struct LoginView: View {
     private func returnToSignInOptions() {
         guard !isLoggingIn else { return }
         focusedField = nil
-        withAnimation(navigationAnimation) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
             authMode = .selection
             showAdvancedOptions = false
+            showLoginProviderPicker = false
             providerChoice = .featured(.bluesky)
             showAppViewAdvancedOptions = false
             error = nil
@@ -775,7 +811,7 @@ struct LoginView: View {
                 label: String(localized: "Handle", comment: "Text field label for the user's Bluesky handle on the sign-in screen."),
                 validationError: validationError,
                 isDisabled: isLoggingIn,
-                keyboardType: .emailAddress,
+                keyboardType: .URL,
                 textContentType: .username,
                 submitLabel: .go,
                 onSubmit: {
@@ -914,10 +950,115 @@ struct LoginView: View {
         }
     }
 
+    /// Parsed representation of the text currently typed into the handle field.
+    private var parsedIdentifier: SignInIdentifierResult {
+        SignInIdentifierParser.parse(handle)
+    }
+
+    /// The featured provider offered in email guidance or provider-direct sign-in.
+    private var selectedSignInProvider: AccountProvider {
+        providerChoice.provider ?? .bluesky
+    }
+
+    /// Inline guidance below the handle field: email format notice with one-tap provider
+    /// sign-in, or a one-tap `.bsky.social` chip for bare usernames.
+    @ViewBuilder
+    private func loginIdentifierGuidance(geometry: GeometryProxy) -> some View {
+        let maxFieldWidth = min(geometry.size.width * 0.9, 400)
+        switch parsedIdentifier {
+        case .email:
+            CatbirdNotice(
+                tone: .info,
+                title: Text("Use your handle, not your email", comment: "Title of inline notice shown when the user types an email address into the handle sign-in field."),
+                message: Text("Catbird signs in with your handle (like name.bsky.social). To sign in with your email, continue directly on \(selectedSignInProvider.name).", comment: "Body of inline notice shown when the user types an email address into the handle sign-in field. Placeholder is the provider name."),
+                actionTitle: Text("Sign In on \(selectedSignInProvider.name)", comment: "Action button inside the email notice to start OAuth sign-in directly on the provider. Placeholder is the provider name.")
+            ) {
+                startProviderLogin(pdsURL: selectedSignInProvider.serviceURL)
+            }
+            .frame(maxWidth: maxFieldWidth)
+            .accessibilityIdentifier("login.emailNotice")
+        case .bareUsername(_, let suggestedHandle):
+            HStack(spacing: Space.sm) {
+                CatbirdChip(
+                    title: Text(verbatim: suggestedHandle),
+                    systemImage: "sparkles",
+                    size: .md
+                ) {
+                    applySuggestedHandleAndSignIn(suggestedHandle)
+                }
+                .accessibilityLabel(
+                    Text("Use \(suggestedHandle) and sign in", comment: "Accessibility label for the suggested Bluesky handle chip. Placeholder is the full handle.")
+                )
+                .accessibilityIdentifier("login.handleSuggestionChip")
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: maxFieldWidth, alignment: .leading)
+        case .empty, .handle, .invalid:
+            EmptyView()
+        }
+    }
+
+    /// Toggle in `.login` mode to switch between handle sign-in and PDS-direct provider sign-in.
+    private func loginProviderToggleButton(geometry: GeometryProxy) -> some View {
+        Button {
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+                showLoginProviderPicker.toggle()
+                validationError = nil
+                error = nil
+                if showLoginProviderPicker {
+                    focusedField = providerChoice == .custom ? .pdsurl : nil
+                } else {
+                    focusedField = .username
+                }
+            }
+        } label: {
+            HStack(spacing: Space.xs) {
+                Image(systemName: showLoginProviderPicker ? "at" : "server.rack")
+                    .catbirdSymbol(.inline)
+                    .accessibilityHidden(true)
+                if showLoginProviderPicker {
+                    Text("Sign in with a handle instead", comment: "Toggle button on the sign-in screen to return from provider selection to handle entry.")
+                        .appFont(AppTextRole.footnote.weight(.medium))
+                } else {
+                    Text("Sign in with a provider", comment: "Toggle button on the sign-in screen to pick Bluesky, Blacksky, Eurosky, or a custom PDS directly.")
+                        .appFont(AppTextRole.footnote.weight(.medium))
+                }
+            }
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .modifier(SkyLinkStyle())
+        .disabled(isLoggingIn)
+        .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .center)
+        .accessibilityIdentifier("login.toggleProviderPicker")
+    }
+
+    /// The provider choices on the sign-in step. Choosing "Another Account Host"
+    /// reveals the custom PDS address field below them.
+    private func loginProviderSection(geometry: GeometryProxy) -> some View {
+        AccountProviderPicker(selection: loginProviderSelection, mode: .signIn, isDisabled: isLoggingIn)
+            .frame(maxWidth: min(geometry.size.width * 0.9, 400))
+    }
+
+    private var loginProviderSelection: Binding<AccountProviderChoice> {
+        Binding(
+            get: { providerChoice },
+            set: { choice in
+                guard choice != providerChoice, !isLoggingIn else { return }
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+                    providerChoice = choice
+                    validationError = nil
+                    error = nil
+                    focusedField = choice == .custom ? .pdsurl : nil
+                }
+            }
+        )
+    }
+
     /// The provider choices on the create-account step. Choosing "Another Account Host"
     /// reveals the address field below them.
     private func signupProviderSection(geometry: GeometryProxy) -> some View {
-        AccountProviderPicker(selection: providerSelection, isDisabled: isLoggingIn)
+        AccountProviderPicker(selection: providerSelection, mode: .signUp, isDisabled: isLoggingIn)
             .frame(maxWidth: min(geometry.size.width * 0.9, 400))
     }
 
@@ -976,10 +1117,12 @@ struct LoginView: View {
         return geometry.frame(in: .global).midY + (insets.bottom - insets.top) / 2
     }
 
-    /// The bird steps back on the create-account step so the provider list, the
+    /// The bird steps back when choosing a provider so the provider list, the
     /// action button and the policy links all fit on one screen.
     private func birdSize(_ geometry: GeometryProxy) -> CGFloat {
-        let isChoosingProvider = authMode == .signup || authMode == .advanced
+        let isChoosingProvider = authMode == .signup
+            || authMode == .advanced
+            || (authMode == .login && showLoginProviderPicker)
         return adaptiveSize(geometry, base: isChoosingProvider ? 180 : 250, min: isChoosingProvider ? 96 : 120)
     }
 
@@ -1039,7 +1182,7 @@ struct LoginView: View {
     
     // MARK: - View Functions
     
-    private func advancedPDSField(geometry: GeometryProxy) -> some View {
+    private func advancedPDSField(geometry: GeometryProxy, onSubmit: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             Group {
 #if os(iOS)
@@ -1055,9 +1198,7 @@ struct LoginView: View {
                     keyboardType: .URL,
                     textContentType: .URL,
                     submitLabel: .go,
-                    onSubmit: {
-                        handleAdvancedSignup()
-                    }
+                    onSubmit: onSubmit
                 )
 #elseif os(macOS)
                 ValidatingTextField(
@@ -1070,9 +1211,7 @@ struct LoginView: View {
                     shape: .rounded(.xl),
                     elevation: .raised,
                     submitLabel: .go,
-                    onSubmit: {
-                        handleAdvancedSignup()
-                    }
+                    onSubmit: onSubmit
                 )
 #endif
             }
@@ -1168,7 +1307,7 @@ struct LoginView: View {
             
             // Reset to defaults button
             Button {
-                withAnimation(reduceMotion ? nil : .default) {
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                     customAppViewDID = "did:web:api.bsky.app#bsky_appview"
                     customChatDID = "did:web:api.bsky.chat#bsky_chat"
                 }
@@ -1261,6 +1400,7 @@ struct LoginView: View {
     /// agreement; it is asked for once per agreement version on this device.
     private func enterAuthModeAfterAgreement(_ mode: AuthMode) {
         if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
+            CommunityStandards.recordAcceptanceBeforeSignIn()
             enterAuthMode(mode)
         } else {
             authModeAwaitingAgreement = mode
@@ -1268,7 +1408,7 @@ struct LoginView: View {
     }
 
     private func enterAuthMode(_ mode: AuthMode) {
-        withAnimation(navigationAnimation) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
             authMode = mode
             if mode == .login {
                 focusedField = .username
@@ -1279,7 +1419,11 @@ struct LoginView: View {
     private func handleActionButtonTap() {
         switch authMode {
         case .login:
-            handleLogin()
+            if showLoginProviderPicker {
+                handleProviderLogin()
+            } else {
+                handleLogin()
+            }
         case .signup:
             handleSignup()
         case .advanced:
@@ -1385,7 +1529,15 @@ struct LoginView: View {
     
     private func authModeActionButtonText() -> String {
         switch authMode {
-        case .login, .expiredSession:
+        case .login:
+            if showLoginProviderPicker {
+                if let provider = providerChoice.provider {
+                    return String(localized: "Sign In on \(provider.name)", comment: "Action button to sign in directly on the chosen provider. Placeholder is the provider name, like Bluesky.")
+                }
+                return String(localized: "Sign In with Provider", comment: "Action button to sign in directly on a custom PDS host.")
+            }
+            return String(localized: "Sign In", comment: "Action button to submit handle and sign in.")
+        case .expiredSession:
             return String(localized: "Sign In", comment: "Action button to submit handle and sign in.")
         case .signup:
             let providerName = (providerChoice.provider ?? .bluesky).name
@@ -1399,7 +1551,12 @@ struct LoginView: View {
     
     private func authModeActionIcon() -> String {
         switch authMode {
-        case .login, .expiredSession:
+        case .login:
+            if showLoginProviderPicker && providerChoice == .custom {
+                return "server.rack"
+            }
+            return "bird.fill"
+        case .expiredSession:
             return "bird.fill"
         case .signup:
             return "person.badge.plus.fill"
@@ -1413,30 +1570,85 @@ struct LoginView: View {
     private func isButtonDisabled() -> Bool {
         switch authMode {
         case .login:
-            return handle.isEmpty
+            if showLoginProviderPicker {
+                if providerChoice == .custom {
+                    return SignInIdentifierParser.parsePDSURL(pdsURL) == nil
+                }
+                return false
+            }
+            return handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .signup:
             return false // Always enabled for signup with default PDS
         case .advanced:
-            return pdsURL.isEmpty || !isValidURL(pdsURL)
+            return SignInIdentifierParser.parsePDSURL(pdsURL) == nil
         case .selection, .expiredSession:
             return false // Should never be used
         }
     }
     
-    private func isValidURL(_ urlString: String) -> Bool {
-        guard let url = URL(string: urlString) else { return false }
-        return url.scheme != nil && url.host != nil
+    private func applySuggestedHandleAndSignIn(_ suggestedHandle: String) {
+        guard !isLoggingIn else { return }
+        handle = suggestedHandle
+        validationError = nil
+        error = nil
+        startLogin(target: .handle(suggestedHandle))
     }
-    
+
     private func handleLogin() {
         guard !isLoggingIn else { return }
-        // Validate handle format
-        guard validateHandle(handle) else {
-            return
+
+        switch SignInIdentifierParser.parse(handle) {
+        case .handle(let normalizedHandle):
+            validationError = nil
+            startLogin(target: .handle(normalizedHandle))
+        case .bareUsername(_, let suggestedHandle):
+            applySuggestedHandleAndSignIn(suggestedHandle)
+        case .email:
+            // Never strip internal `@` characters or call AuthenticationManager.login(handle:) for an email.
+            // The inline CatbirdNotice explains handle format and offers direct provider sign-in.
+            validationError = nil
+            triggerInvalidFieldShake()
+        case .empty, .invalid:
+            logger.warning("Invalid handle format submitted")
+            validationError = String(
+                localized: "Enter your full handle, like name.bsky.social.",
+                comment: "Validation error when handle does not include a domain."
+            )
+            triggerInvalidFieldShake()
         }
-        
-        // Reserve the UI and store the cancellable task before accepting another tap.
-        startLogin()
+    }
+
+    private func handleProviderLogin() {
+        guard !isLoggingIn else { return }
+        switch providerChoice {
+        case .featured(let provider):
+            validationError = nil
+            startProviderLogin(pdsURL: provider.serviceURL)
+        case .custom:
+            guard let url = SignInIdentifierParser.parsePDSURL(pdsURL) else {
+                validationError = String(
+                    localized: "Enter a full web address, like https://example.com.",
+                    comment: "Validation error when custom PDS URL is malformed."
+                )
+                triggerInvalidFieldShake()
+                return
+            }
+            validationError = nil
+            startProviderLogin(pdsURL: url)
+        }
+    }
+
+    private func startProviderLogin(pdsURL: URL) {
+        guard !isLoggingIn else { return }
+        validationError = nil
+        startLogin(target: .pds(pdsURL))
+    }
+
+    private func triggerInvalidFieldShake() {
+        showInvalidAnimation = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            self.showInvalidAnimation = false
+        }
     }
     
     private func handleSignup() {
@@ -1448,44 +1660,17 @@ struct LoginView: View {
     private func handleAdvancedSignup() {
         guard !isLoggingIn else { return }
         // Validate PDS URL
-        guard let url = URL(string: pdsURL), isValidURL(pdsURL) else {
+        guard let url = SignInIdentifierParser.parsePDSURL(pdsURL) else {
             validationError = String(
                 localized: "Enter a full web address, like https://example.com.",
                 comment: "Validation error when custom PDS URL is malformed."
             )
-            showInvalidAnimation = true
-            // Reset animation flag after a delay
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                self.showInvalidAnimation = false
-            }
+            triggerInvalidFieldShake()
             return
         }
         
         // Start signup process with custom PDS URL
         startSignup(pdsURL: url)
-    }
-    
-    private func validateHandle(_ handle: String) -> Bool {
-        let trimmedHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        // Simple validation - must contain a dot or @ symbol
-        guard trimmedHandle.contains(".") || trimmedHandle.contains("@") else {
-            logger.warning("Invalid handle format: \(trimmedHandle)")
-            validationError = String(
-                localized: "Enter your full handle, like name.bsky.social.",
-                comment: "Validation error when handle does not include a domain."
-            )
-            showInvalidAnimation = true
-            // Reset animation flag after a delay
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                self.showInvalidAnimation = false
-            }
-            return false
-        }
-        
-        // Clear validation error
-        validationError = nil
-        return true
     }
     
     /// The advanced options' service DIDs; an empty field falls back to Bluesky's default.
@@ -1498,8 +1683,18 @@ struct LoginView: View {
         )
     }
 
-    private func startLogin() {
-        logger.info("Starting login for handle: \(handle)")
+    private enum LoginTarget {
+        case handle(String)
+        case pds(URL)
+    }
+
+    private func startLogin(target: LoginTarget) {
+        switch target {
+        case .handle(let normalizedHandle):
+            logger.info("Starting login for handle: \(normalizedHandle)")
+        case .pds(let pdsURL):
+            logger.info("Starting PDS-direct login for host: \(pdsURL.host ?? pdsURL.absoluteString)")
+        }
         reauthenticationTargetDID = nil
         
         // Cancel any existing authentication task
@@ -1516,15 +1711,17 @@ struct LoginView: View {
             ? chosenServiceDIDs
             : nil
 
-        // Clean up handle - remove @ prefix and whitespace
-        let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "@", with: "")
-
         // Create and store the authentication task
         authenticationTask = Task { @MainActor in
             do {
                 // Get auth URL
-                let authURL = try await appStateManager.authentication.login(handle: cleanHandle)
+                let authURL: URL
+                switch target {
+                case .handle(let normalizedHandle):
+                    authURL = try await appStateManager.authentication.login(handle: normalizedHandle)
+                case .pds(let pdsURL):
+                    authURL = try await appStateManager.authentication.login(pdsURL: pdsURL)
+                }
                 
                 // Check for cancellation after getting auth URL
                 try Task.checkCancellation()
@@ -1534,19 +1731,11 @@ struct LoginView: View {
                 
                 // Open web authentication session
                 do {
-                    let callbackURL: URL
-                    if #available(iOS 17.4, *) {
-                        callbackURL = try await webAuthenticationSession.authenticate(
-                          using: authURL,
-                          callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                          preferredBrowserSession: .ephemeral,
-                          additionalHeaderFields: [:]
-                        )
-                    } else {
-                        // Fallback on earlier versions
-                        callbackURL = try await webAuthenticationSession.authenticate(using: URL(string: "https://catbird/oauth/callback")!, callbackURLScheme: "catbird", preferredBrowserSession: .ephemeral
-                          )
-                    }
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+                        using: authURL,
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
+                    )
 
                     // Check for cancellation after web authentication
                     try Task.checkCancellation()
@@ -1671,19 +1860,11 @@ struct LoginView: View {
 
                 // Open web authentication session
                 do {
-                    let callbackURL: URL
-                    if #available(iOS 17.4, *) {
-                        callbackURL = try await webAuthenticationSession.authenticate(
-                          using: authURL,
-                          callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                          preferredBrowserSession: .ephemeral,
-                          additionalHeaderFields: [:]
-                        )
-                    } else {
-                        // Fallback on earlier versions
-                        callbackURL = try await webAuthenticationSession.authenticate(using: URL(string: "https://catbird/oauth/callback")!, callbackURLScheme: "catbird", preferredBrowserSession: .ephemeral
-                          )
-                    }
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+                        using: authURL,
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
+                    )
 
                     // Check for cancellation after web authentication
                     try Task.checkCancellation()
@@ -1779,10 +1960,10 @@ struct LoginView: View {
 
                 // Open web authentication session
                 do {
-                    let callbackURL = try await webAuthenticationSession.authenticate(
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
                         using: authURL,
-                        callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                        preferredBrowserSession: .ephemeral, additionalHeaderFields: [:]
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
                     )
 
                     // Check for cancellation after web authentication
@@ -1893,6 +2074,7 @@ struct LoginView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     // Preview provider for LoginView
@@ -1900,6 +2082,7 @@ struct LoginView: View {
         LoginView()
   }
 }
+#endif
 
 // MARK: - View Modifiers
 

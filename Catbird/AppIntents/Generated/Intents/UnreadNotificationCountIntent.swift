@@ -2,9 +2,9 @@
 // Source: app.bsky.notification.getUnreadCount
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnreadNotificationCountIntent: AppIntent {
     static let title: LocalizedStringResource = "Unread Notification Count"
     static let description = IntentDescription("Get the number of unread Bluesky notifications.")

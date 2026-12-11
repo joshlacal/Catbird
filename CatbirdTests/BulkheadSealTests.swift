@@ -25,7 +25,8 @@ private final class BulkheadKeychainBackend: KeychainBackend, @unchecked Sendabl
   private func key(from dict: [String: Any]) -> String {
     let service = (dict[kSecAttrService as String] as? String) ?? ""
     let account = (dict[kSecAttrAccount as String] as? String) ?? ""
-    return "\(service)|\(account)"
+    let partition = ((dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false) ? "dp" : "legacy"
+    return "\(partition)|\(service)|\(account)"
   }
 
   func add(_ attributes: [String: Any]) -> OSStatus {

@@ -30,26 +30,53 @@ import CoreGraphics
 /// and never a disk cache. Media keys of opened posts are registered here
 /// (`registerKeys`, memory only, purged with the images) so `CircleMediaView`
 /// can find them.
+struct DecodedCircleImage: @unchecked Sendable {
+  let image: PlatformImage
+  let cost: Int
+}
+
 actor CircleMediaLoader {
   static let shared = CircleMediaLoader()
+
+  private struct InFlightLoad {
+    let id: UUID
+    let generation: UInt64
+    let accountKey: String
+    let spaceDescription: String
+    let task: Task<DecodedCircleImage, any Error>
+    var waiters: Set<UUID>
+  }
 
   private var service: CircleService?
   private var caches: [String: NSCache<NSString, PlatformImage>] = [:]
   private var cacheKeys: [String: Set<String>] = [:]
   /// accountKey → `space|authorDID|cid` → key ref.
   private var mediaKeys: [String: [String: CircleMediaKeyRef]] = [:]
+  /// `accountKey|cacheKey` → active fetch/decrypt/decode task shared by concurrent callers.
+  private var inFlight: [String: InFlightLoad] = [:]
   private var generation: UInt64 = 0
+  private let imageDecoder: @Sendable (Data, Int) throws -> DecodedCircleImage
 
   private let totalCostLimit: Int = 50 * 1024 * 1024 // 50MB per account
   private let countLimit: Int = 200
 
-  init(service: CircleService? = nil) {
+  init(
+    service: CircleService? = nil,
+    imageDecoder: (@Sendable (Data, Int) throws -> DecodedCircleImage)? = nil
+  ) {
     self.service = service
+    self.imageDecoder = imageDecoder ?? { try Self.decodeImage(from: $0, targetBucket: $1) }
   }
 
   func setService(_ service: CircleService) {
     generation &+= 1
+    cancelInFlight { _ in true }
     self.service = service
+  }
+
+  /// Total waiters currently attached to active in-flight loads.
+  var inFlightWaiterCount: Int {
+    inFlight.values.reduce(0) { $0 + $1.waiters.count }
   }
 
   private func cache(for accountKey: String) -> NSCache<NSString, PlatformImage> {
@@ -81,16 +108,125 @@ actor CircleMediaLoader {
       return cached
     }
 
+    try Task.checkCancellation()
+
     guard let activeService = service ?? self.service else {
       throw CircleMediaError.serviceUnavailable
     }
 
-    let requestGeneration = generation
-    let fetched = try await activeService.media(space: space, authorDID: authorDID, cid: cid)
+    let inFlightKey = "\(accountKey)|\(cacheKey)"
+    let waiterID = UUID()
+    let loadID: UUID
+    let requestGeneration: UInt64
+    let workerTask: Task<DecodedCircleImage, any Error>
+
+    if var existing = inFlight[inFlightKey], existing.generation == generation {
+      existing.waiters.insert(waiterID)
+      inFlight[inFlightKey] = existing
+      loadID = existing.id
+      requestGeneration = existing.generation
+      workerTask = existing.task
+    } else {
+      let currentGeneration = generation
+      let decoder = self.imageDecoder
+      let task = Task.detached(priority: .userInitiated) {
+        try await Self.fetchAndDecode(
+          service: activeService,
+          space: space,
+          authorDID: authorDID,
+          cid: cid,
+          targetBucket: targetBucket,
+          keyRef: keyRef,
+          decoder: decoder
+        )
+      }
+      let id = UUID()
+      inFlight[inFlightKey] = InFlightLoad(
+        id: id,
+        generation: currentGeneration,
+        accountKey: accountKey,
+        spaceDescription: space.description,
+        task: task,
+        waiters: [waiterID]
+      )
+      loadID = id
+      requestGeneration = currentGeneration
+      workerTask = task
+    }
+
+    let decoded: DecodedCircleImage
+    do {
+      decoded = try await withTaskCancellationHandler {
+        try await workerTask.value
+      } onCancel: {
+        Task {
+          await self.cancelWaiter(waiterID, forKey: inFlightKey, loadID: loadID)
+        }
+      }
+      finishInFlight(forKey: inFlightKey, loadID: loadID)
+    } catch {
+      finishInFlight(forKey: inFlightKey, loadID: loadID)
+      throw error
+    }
+
     guard !Task.isCancelled, generation == requestGeneration else {
       throw CancellationError()
     }
-    let data = try keyRef.map { try Self.decrypt(fetched, with: $0) } ?? fetched
+
+    let currentCache = cache(for: accountKey)
+    currentCache.setObject(decoded.image, forKey: cacheKey as NSString, cost: decoded.cost)
+    var keys = cacheKeys[accountKey, default: []]
+    keys.insert(cacheKey)
+    keys = keys.filter { currentCache.object(forKey: $0 as NSString) != nil }
+    cacheKeys[accountKey] = keys
+    return decoded.image
+  }
+
+  private func cancelWaiter(_ waiterID: UUID, forKey key: String, loadID: UUID) {
+    guard var entry = inFlight[key], entry.id == loadID else { return }
+    entry.waiters.remove(waiterID)
+    if entry.waiters.isEmpty {
+      inFlight.removeValue(forKey: key)
+      entry.task.cancel()
+    } else {
+      inFlight[key] = entry
+    }
+  }
+
+  private func finishInFlight(forKey key: String, loadID: UUID) {
+    if inFlight[key]?.id == loadID {
+      inFlight.removeValue(forKey: key)
+    }
+  }
+
+  private func cancelInFlight(where predicate: (InFlightLoad) -> Bool) {
+    let matchingKeys = inFlight.compactMap { key, entry in
+      predicate(entry) ? key : nil
+    }
+    for key in matchingKeys {
+      if let entry = inFlight.removeValue(forKey: key) {
+        entry.task.cancel()
+      }
+    }
+  }
+
+  private static func fetchAndDecode(
+    service: CircleService,
+    space: SpaceRef,
+    authorDID: DID,
+    cid: CID,
+    targetBucket: Int,
+    keyRef: CircleMediaKeyRef?,
+    decoder: @Sendable (Data, Int) throws -> DecodedCircleImage
+  ) async throws -> DecodedCircleImage {
+    let fetched = try await service.media(space: space, authorDID: authorDID, cid: cid)
+    try Task.checkCancellation()
+    let data = try keyRef.map { try decrypt(fetched, with: $0) } ?? fetched
+    try Task.checkCancellation()
+    return try decoder(data, targetBucket)
+  }
+
+  static func decodeImage(from data: Data, targetBucket: Int) throws -> DecodedCircleImage {
     guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
       throw CircleMediaError.invalidImage
     }
@@ -124,13 +260,7 @@ actor CircleMediaLoader {
     let bytesPerRow = cgImage.bytesPerRow
     let height = cgImage.height
     let cost = (bytesPerRow > 0 && height > 0) ? bytesPerRow * height : max(1, cgImage.width * cgImage.height * 4)
-
-    accountCache.setObject(platformImage, forKey: cacheKey as NSString, cost: cost)
-    var keys = cacheKeys[accountKey, default: []]
-    keys.insert(cacheKey)
-    keys = keys.filter { accountCache.object(forKey: $0 as NSString) != nil }
-    cacheKeys[accountKey] = keys
-    return platformImage
+    return DecodedCircleImage(image: platformImage, cost: cost)
   }
 
   /// Verifies the ciphertext's SHA-256 against the key ref, then decrypts it.
@@ -168,6 +298,7 @@ actor CircleMediaLoader {
   /// Purges every cached image for an account (called on logout, switch, removal).
   func purge(accountDID: String) {
     generation &+= 1
+    cancelInFlight { $0.accountKey == accountDID }
     mediaKeys.removeValue(forKey: accountDID)
     caches[accountDID]?.removeAllObjects()
     caches.removeValue(forKey: accountDID)
@@ -177,7 +308,9 @@ actor CircleMediaLoader {
   /// Purges cached images for one account in one Space.
   func purge(accountDID: String, space: SpaceRef) {
     generation &+= 1
-    let prefix = "\(space.description)|"
+    let spaceDescription = space.description
+    cancelInFlight { $0.accountKey == accountDID && $0.spaceDescription == spaceDescription }
+    let prefix = "\(spaceDescription)|"
     mediaKeys[accountDID] = mediaKeys[accountDID]?.filter { !$0.key.hasPrefix(prefix) }
     if let accountCache = caches[accountDID], var keys = cacheKeys[accountDID] {
       for key in keys where key.hasPrefix(prefix) {
@@ -191,7 +324,9 @@ actor CircleMediaLoader {
   /// Purges cached images for a specific Space regardless of account.
   func purge(space: SpaceRef) {
     generation &+= 1
-    let prefix = "\(space.description)|"
+    let spaceDescription = space.description
+    cancelInFlight { $0.spaceDescription == spaceDescription }
+    let prefix = "\(spaceDescription)|"
     for (account, keys) in mediaKeys {
       mediaKeys[account] = keys.filter { !$0.key.hasPrefix(prefix) }
     }
@@ -209,6 +344,7 @@ actor CircleMediaLoader {
   /// Purges all in-memory Circle images.
   func purgeAll() {
     generation &+= 1
+    cancelInFlight { _ in true }
     for cache in caches.values {
       cache.removeAllObjects()
     }

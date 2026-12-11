@@ -221,8 +221,8 @@ struct PostView: View, Identifiable {
 
   // Using design tokens for consistent spacing
   fileprivate static let baseUnit: CGFloat = 3
-  private static let avatarSize: CGFloat = DesignTokens.Size.avatarLG  // 48pt (16 * 3)
-  private static let avatarContainerWidth: CGFloat = DesignTokens.Spacing.custom(18)  // 54pt (18 * 3)
+  private static let avatarSize: CGFloat = AvatarSize.lg  // 48pt
+  private static let avatarContainerWidth: CGFloat = AvatarSize.lg + Space.sm  // 56pt
 
   // MARK: - Initialization
   init(
@@ -474,7 +474,7 @@ struct PostView: View, Identifiable {
     // notifications, quotes), not only feeds and threads. Deferred until after
     // the refresh cycle so cells flying past during a fast scroll do not spawn
     // unstructured background tasks.
-    if #available(iOS 18.0, *), visibilityContext == .public {
+    if visibilityContext == .public {
       let seed = SpotlightDonationModeration.rowSeed(post, policy: appState.moderationPolicy)
       if seed.storesPost || seed.storesAuthor {
         Task(priority: .utility) {
@@ -654,7 +654,7 @@ private struct PostContentLayout: View {
           .padding(.horizontal, PostView.baseUnit)
           .padding(.top, PostView.baseUnit)
         }
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.xs) {
+        HStack(alignment: .top, spacing: Space.xs) {
           postAvatar(concealed: moderation.concealsAvatar)
           postContentColumn(moderation)
         }
@@ -674,7 +674,7 @@ private struct PostContentLayout: View {
   }
 
   private func postContentColumn(_ moderation: PostModerationPresentation) -> some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       if let error = displayError {
         // Show error content
         errorContentView(for: error)
@@ -1013,22 +1013,33 @@ private struct PostContentLayout: View {
       }
 
       if case .public = visibilityContext {
-        Menu {
-          ForEach(TimedMuteDuration.allCases) { duration in
-            Button {
-              postState.requestMuteThread(
-                duration,
-                confirm: DestructiveActionConfirmation.shouldConfirm(
-                  isEnabled: appState.appSettings.confirmBeforeActions
-                ),
-                using: contextMenuViewModel
-              )
-            } label: {
-              Label(duration.menuTitle, systemImage: duration.systemImage)
+        if contextMenuViewModel.isThreadMuted {
+          Button {
+            Task { await contextMenuViewModel.unmuteThread() }
+          } label: {
+            Label("Unmute Thread", systemImage: "bell")
+            if let remaining = contextMenuViewModel.threadMuteRemainingDescription {
+              Text(remaining)
             }
           }
-        } label: {
-          Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+        } else {
+          Menu {
+            ForEach(TimedMuteDuration.allCases) { duration in
+              Button {
+                postState.requestMuteThread(
+                  duration,
+                  confirm: DestructiveActionConfirmation.shouldConfirm(
+                    isEnabled: appState.appSettings.confirmBeforeActions
+                  ),
+                  using: contextMenuViewModel
+                )
+              } label: {
+                Label(duration.menuTitle, systemImage: duration.systemImage)
+              }
+            }
+          } label: {
+            Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+          }
         }
       }
       
@@ -1552,6 +1563,7 @@ extension PostView {
     )
   }
 }
+#if DEBUG
 #Preview("PostView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -1568,6 +1580,7 @@ extension PostView {
     }
   }
 }
+#endif
 
 /// Placeholder authors for blocked and deleted posts, built without `try!` so a
 /// stricter identifier validator can never crash feed rendering.

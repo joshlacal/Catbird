@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 import SwiftData
@@ -40,7 +41,7 @@ struct ComposerMediaRemovalTests {
     case .sharedDrafts:
       defer { try? FileManager.default.removeItem(at: source) }
       let container = try #require(FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+        forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
       ))
       let directory = container.appendingPathComponent("SharedDrafts", isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

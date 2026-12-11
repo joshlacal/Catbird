@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import SwiftUI
 import SwiftData
 import Petrel
@@ -458,7 +459,14 @@ final class ComposerDraftManager {
   func createSavedDraft(_ draft: PostComposerDraft) {
     guard let accountDID = currentAccountDID else { return }
     do { _ = try createSavedDraft(draft, accountDID: accountDID) }
-    catch { draftSyncIssue = error.localizedDescription }
+    catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to save draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a composer draft fails")
+      )
+    }
   }
 
   @discardableResult
@@ -484,7 +492,14 @@ final class ComposerDraftManager {
       try persistence.markDeleted(id: draftId, accountDID: accountDID)
       reloadSavedDrafts()
       scheduleRemoteSync(accountDID: accountDID)
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to delete draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this draft", comment: "Action phrase when deleting a composer draft fails")
+      )
+    }
   }
 
   func enableDraftSync() async {
@@ -498,7 +513,14 @@ final class ComposerDraftManager {
     do {
       _ = try createSavedDraft(content, accountDID: account)
       await performRemoteSync()
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to save recovery copy of draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save a copy of this draft", comment: "Action phrase when saving a recovery copy of a draft fails")
+      )
+    }
   }
 
   var isDraftSyncEnabled: Bool { draftSyncService?.isEnabled ?? false }
@@ -545,7 +567,12 @@ final class ComposerDraftManager {
       loadedAccountDID = accountDID
       draftsLoaded = true
     } catch {
-      draftSyncIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to load saved drafts: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your drafts", comment: "Action phrase when loading saved drafts fails")
+      )
       draftsLoaded = true
     }
   }
@@ -672,7 +699,7 @@ final class ComposerDraftManager {
 
           logger.debug("  Draft ID: \(savedDraft.id.uuidString), Created: \(savedDraft.createdDate)")
 
-          // Migrate to SwiftData using the actor
+          // Migrate to SwiftData
           try await persistence.migrateLegacyDraft(
             id: savedDraft.id,
             draft: savedDraft.draft,

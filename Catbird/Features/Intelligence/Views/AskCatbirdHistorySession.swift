@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Sheet-scoped history work. Every store boundary validates the captured session
 /// before a result can reach the visible conversation or its history menu.
@@ -141,7 +142,15 @@ final class AskCatbirdHistorySession {
       return .loaded(matching, resetConversation: shouldReset)
     } catch {
       guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }
-      return .failed("\(operation.failurePrefix): \(error.localizedDescription)")
+      Logger(subsystem: "blue.catbird", category: "AskCatbirdHistorySession")
+        .error("\(operation.failurePrefix, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      guard let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update Ask Catbird history", comment: "Action phrase when an Ask Catbird history operation fails")
+      ) else {
+        return nil
+      }
+      return .failed(message)
     }
   }
 }

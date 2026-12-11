@@ -468,7 +468,7 @@ struct ConversationManagementView: View {
         }
 
         Button {
-          PlatformApplication.copyToClipboard(inviteURL.absoluteString)
+          PlatformApplication.copySensitiveToClipboard(inviteURL.absoluteString)
         } label: {
           Label("Copy Invite Link", systemImage: "doc.on.doc")
         }
@@ -1092,6 +1092,7 @@ struct ConversationInvitationView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     // Mock conversation for preview
@@ -1111,3 +1112,4 @@ struct ConversationInvitationView: View {
         .environment(AppStateManager.shared)
   }
 }
+#endif

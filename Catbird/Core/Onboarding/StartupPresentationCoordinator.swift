@@ -140,20 +140,18 @@ final class StartupPresentationCoordinator {
     // Never stack or replace an active startup sheet.
     guard activeSheet == nil else { return }
 
-    // Never fire over a composer (from any host), Settings, external intent, or account transition.
+    // Never fire over a composer (from any host), Settings, account switcher, external intent, or account transition.
     guard !isBlockedByOtherModal,
           sceneContext.postComposerRequest == nil,
           sceneContext.settingsRequest == nil,
+          !sceneContext.isAccountSwitcherPresented,
           !appState.isTransitioningAccounts,
           !sceneContext.isInvalidated else {
       return
     }
 
     // 1. Community Standards Gate (highest priority).
-    if CommunityStandards.consumeAcceptanceBeforeSignIn() {
-      CommunityStandards.recordAcceptance(for: did)
-    }
-    if !CommunityStandards.hasAcceptedCurrentVersion(for: did) {
+    if !CommunityStandards.applyPendingAcceptanceIfNeeded(for: did) {
       activeSheet = .communityStandards(accountDID: did)
       return
     }
@@ -165,7 +163,8 @@ final class StartupPresentationCoordinator {
       guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
             activeSheet == nil, !isBlockedByOtherModal,
             sceneContext.postComposerRequest == nil,
-            sceneContext.settingsRequest == nil else {
+            sceneContext.settingsRequest == nil,
+            !sceneContext.isAccountSwitcherPresented else {
         return
       }
     }
@@ -181,35 +180,44 @@ final class StartupPresentationCoordinator {
     if !FirstInstallSetupPolicy.isAutomatedLaunch() {
       let accountHash = ExperimentalSettings.shared.accountHash(for: did)
       if !FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash) {
-        try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
-              activeSheet == nil, !isBlockedByOtherModal,
-              sceneContext.postComposerRequest == nil,
-              sceneContext.settingsRequest == nil else {
-          return
-        }
-
-        if appState.circleCapabilityProbeState != .finished {
-          try? await Task.sleep(for: .milliseconds(900))
+        let completedOnDevice = FirstInstallSetupPolicy.hasCompletedOnDevice()
+        if !completedOnDevice {
+          try? await Task.sleep(for: .milliseconds(350))
           guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
                 activeSheet == nil, !isBlockedByOtherModal,
                 sceneContext.postComposerRequest == nil,
-                sceneContext.settingsRequest == nil else {
+                sceneContext.settingsRequest == nil,
+                !sceneContext.isAccountSwitcherPresented else {
             return
+          }
+
+          if appState.circleCapabilityProbeState != .finished {
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
+                  activeSheet == nil, !isBlockedByOtherModal,
+                  sceneContext.postComposerRequest == nil,
+                  sceneContext.settingsRequest == nil,
+                  !sceneContext.isAccountSwitcherPresented else {
+              return
+            }
           }
         }
 
-        let notificationStatus = await currentNotificationAuthorizationStatus()
+        let notificationStatus = completedOnDevice
+          ? .notDetermined
+          : await currentNotificationAuthorizationStatus()
         guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
               activeSheet == nil, !isBlockedByOtherModal,
               sceneContext.postComposerRequest == nil,
-              sceneContext.settingsRequest == nil else {
+              sceneContext.settingsRequest == nil,
+              !sceneContext.isAccountSwitcherPresented else {
           return
         }
 
         let input = FirstInstallSetupEligibilityInput(
           accountDID: did,
           alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash),
+          hasCompletedOnDevice: completedOnDevice,
           isWelcomeOnboardingShowing: appState.onboardingManager.showWelcomeSheet,
           hasCompletedWelcomeOnboarding: appState.onboardingManager.hasCompletedWelcome(for: did),
           hasAcceptedCommunityStandards: CommunityStandards.hasAcceptedCurrentVersion(for: did),
@@ -251,18 +259,36 @@ final class StartupPresentationCoordinator {
     }
   }
 
+  static func shouldPresentWelcomeOnboarding(
+    isPendingReplay: Bool,
+    isNewAccount: Bool,
+    pendingContext: StarterPackPendingContext?
+  ) -> Bool {
+    if isPendingReplay { return true }
+    if isNewAccount { return true }
+    return pendingContext?.entryIntent == .signup
+  }
+
   private func evaluateWelcomeOnboarding(for appState: AppState) async {
     let did = appState.userDID
     let onboarding = appState.onboardingManager
     let pendingReplay = onboarding.consumePendingWelcomeReplay(for: did)
     guard pendingReplay || !onboarding.hasCompletedWelcome(for: did) else { return }
     let isNewAccount = NewAccountOnboardingMarker.consumeRecentSignup()
+    let pendingContext = StarterPackOnboardingManager.shared.pendingContext
     if pendingReplay {
       onboarding.isManualWelcomeReplay = true
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did, isFirstLogin: true)
-    } else if isNewAccount || StarterPackOnboardingManager.shared.pendingContext != nil {
+    } else if Self.shouldPresentWelcomeOnboarding(
+      isPendingReplay: false,
+      isNewAccount: isNewAccount,
+      pendingContext: pendingContext
+    ) {
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did)
     } else {
+      // For existing accounts (including `.existingAccountLogin` starter packs),
+      // mark welcome onboarding complete while keeping `pendingContext` intact
+      // for main-app starter pack finalization.
       onboarding.completeWelcomeOnboarding(for: did)
     }
   }
@@ -303,6 +329,7 @@ struct StartupPresentationQueueModifier: ViewModifier {
     let activeNuxAnnouncement: NuxID?
     let hasActiveComposer: Bool
     let hasActiveSettings: Bool
+    let isAccountSwitcherPresented: Bool
     let isBlockedByOtherModal: Bool
     let evaluationRevision: UInt64
   }
@@ -320,6 +347,7 @@ struct StartupPresentationQueueModifier: ViewModifier {
       activeNuxAnnouncement: appState.nuxPresenter.activeAnnouncement,
       hasActiveComposer: sceneContext.postComposerRequest != nil,
       hasActiveSettings: sceneContext.settingsRequest != nil,
+      isAccountSwitcherPresented: sceneContext.isAccountSwitcherPresented,
       isBlockedByOtherModal: isBlockedByOtherModal,
       evaluationRevision: coordinator.evaluationRevision
     )
@@ -336,6 +364,11 @@ struct StartupPresentationQueueModifier: ViewModifier {
         }
       }
       .onChange(of: sceneContext.settingsRequest != nil) { wasShowing, isShowing in
+        if wasShowing && !isShowing {
+          coordinator.scheduleReevaluation(delayMilliseconds: 300)
+        }
+      }
+      .onChange(of: sceneContext.isAccountSwitcherPresented) { wasShowing, isShowing in
         if wasShowing && !isShowing {
           coordinator.scheduleReevaluation(delayMilliseconds: 300)
         }
@@ -402,7 +435,10 @@ struct StartupPresentationQueueModifier: ViewModifier {
           let result = await executor.performContinue(
             options: options,
             selection: selection,
-            actions: makeFirstInstallActions(for: accountDID)
+            actions: makeFirstInstallActions(
+              for: accountDID,
+              alsoAuthorizeCircles: selection.enableCircles && options.circlesMode == .needsAuthorization
+            )
           )
           if case .finished = result, coordinator.activeSheet?.accountDID == accountDID {
             coordinator.dismissActiveSheet(appState: appState)
@@ -410,7 +446,9 @@ struct StartupPresentationQueueModifier: ViewModifier {
           return result
         },
         onNotNow: { executor in
-          _ = executor.performNotNow(actions: makeFirstInstallActions(for: accountDID))
+          _ = executor.performNotNow(
+            actions: makeFirstInstallActions(for: accountDID, alsoAuthorizeCircles: false)
+          )
           if coordinator.activeSheet?.accountDID == accountDID {
             coordinator.dismissActiveSheet(appState: appState)
           }
@@ -430,7 +468,12 @@ struct StartupPresentationQueueModifier: ViewModifier {
     }
   }
 
-  private func makeFirstInstallActions(for accountDID: String) -> FirstInstallSetupActions {
+  /// - Parameter alsoAuthorizeCircles: Ask for the Circles permission on the same consent page
+  ///   as encrypted chat, so the person grants everything Continue needs at once.
+  private func makeFirstInstallActions(
+    for accountDID: String,
+    alsoAuthorizeCircles: Bool
+  ) -> FirstInstallSetupActions {
     let accountHash = ExperimentalSettings.shared.accountHash(for: accountDID)
     let activeAppState = appState
     let session = webAuthenticationSession
@@ -440,7 +483,12 @@ struct StartupPresentationQueueModifier: ViewModifier {
         await activeAppState.notificationManager.enableNotifications(expectedAccountDID: accountDID)
       },
       optInToMLSChat: {
-        try await activeAppState.optInToMLSChat()
+        try await activeAppState.setUpEncryptedChatFromSetup(
+          additionalScopes: alsoAuthorizeCircles ? [GatewayPermission.circleSpaces.scopeString] : [],
+          present: { authURL in
+            try await session.presentEncryptedChatConsent(authURL)
+          }
+        )
       },
       optOutOfMLSChat: {
         try await activeAppState.optOutOfMLSChat()
@@ -453,11 +501,6 @@ struct StartupPresentationQueueModifier: ViewModifier {
       },
       markSetupCompleted: {
         FirstInstallSetupPolicy.markCompleted(for: accountDID, accountHash: accountHash)
-      },
-      markMLSIntroSeen: {
-        if ExperimentalSettings.shared.shouldPresentMLSIntro(for: accountDID) {
-          ExperimentalSettings.shared.disableMLSChat(for: accountDID)
-        }
       },
       isCurrentAccountStillActive: {
         AppStateManager.shared.lifecycle.appState === activeAppState

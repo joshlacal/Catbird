@@ -72,7 +72,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.feedsDiscovery)
     case .askCatbird:
       return .screen(.askCatbird)
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts:
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
@@ -82,6 +82,8 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.appearance)
     case .accessibility, .textReadability:
       return .screen(.accessibility)
+    case .supportCatbird:
+      return .screen(.supportCatbird)
     case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses:
       return .screen(.helpAbout)
     case .advanced, .providers, .systemLogs, .cache, .troubleshooting:
@@ -109,6 +111,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
   static func symbol(for screen: SettingsScreenID) -> String {
     if screen == .messages { return "bubble.left.and.bubble.right" }
     if screen == .askCatbird { return "sparkles" }
+    if screen == .supportCatbird { return "heart.fill" }
     switch family(for: screen) {
     case .account: return "person.fill"
     case .privacy: return "hand.raised.fill"
@@ -131,12 +134,12 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .notifications, .activitySubscriptions: return .notifications
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language
     case .appearance, .appIcon: return .appearance
     case .accessibility, .textReadability: return .accessibility
-    case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
+    case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
     case .advanced, .providers, .systemLogs, .cache, .troubleshooting: return .advanced
     }
   }

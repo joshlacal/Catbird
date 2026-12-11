@@ -13,11 +13,11 @@
 
 ## Project Overview
 
-Catbird is a production-ready cross-platform Bluesky client built with SwiftUI and Swift 6 patterns, supporting iOS and macOS. Uses Petrel for AT Protocol communication, CatbirdMLSCore for MLS encrypted messaging, and shared components across platforms (~95% code sharing).
+Catbird is a SwiftUI Bluesky client for iOS, iPadOS and macOS. It uses Petrel for AT Protocol communication and CatbirdMLSCore for encrypted messaging. See the [build guide](README.md#build-the-apple-app) for the sibling packages and Xcode version used by CI.
 
 ### Platform Support
-- **iOS 26.0+**: Full-featured mobile client with Liquid Glass design and UIKit feed optimizations (minimum iOS 18.0+ for legacy support).
-- **macOS Tahoe 26.0+**: Native macOS client with SwiftUI feed implementation and Liquid Glass (minimum macOS 13.0+ for legacy support).
+- The iPhone and iPad app targets iOS 18 and later. It uses UIKit for feed scrolling and adopts Liquid Glass on iOS 26 and later.
+- The Mac app targets macOS 15.6 and later. It uses a SwiftUI feed and adopts Liquid Glass on macOS 26 and later.
 - **Widgets**: `CatbirdNotificationWidget` and `CatbirdFeedWidget` (shares data via App Groups).
 
 ## Build & Test
@@ -45,19 +45,29 @@ swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk iphonesimulator) \
 
 # Full typecheck with macOS SDK
 swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk macosx) \
-  -target arm64-apple-macos13.0 <file.swift>
+  -target arm64-apple-macos15.6 <file.swift>
+
+# Install local git hooks once (runs swift format lint, design_lint.sh --file, and swiftlint in parallel)
+lefthook install
+
+# Manual pre-review hook check (required for jj users since jj does not trigger git hooks automatically)
+lefthook run pre-commit
+
+# Format check & auto-format using Apple's built-in swift format (.swift-format, 2-space indentation)
+xcrun swift format lint --strict --configuration .swift-format <file.swift>
+xcrun swift format --in-place --configuration .swift-format <file.swift>
 
 # Lint (strict design-system gate: SwiftLint design rules + SwiftSyntax AST + monotonic budget ratchet)
 ./scripts/design_lint.sh
 
-# Fast lint on changed files only (vs main)
+# Fast design lint on changed files only (vs main; also run on pre-push via lefthook)
 ./scripts/design_lint.sh --diff
 
-# Single-file lint (used by editor/agent hooks)
+# Single-file design lint (used by editor/agent/pre-commit hooks)
 ./scripts/design_lint.sh --file Catbird/Features/<Path>/<File>.swift
 
-# Legacy full style lint (informational)
-swiftlint lint --baseline .swiftlint-baseline.json
+# Enforced general SwiftLint (all 7 Swift targets against grandfathered baseline; gated in CI)
+swiftlint lint --strict --baseline .swiftlint-baseline.json
 ```
 
 ## Design System Contract (Mandatory for All UI Work)
@@ -100,7 +110,8 @@ Catbird/
 │   ├── Chat/               # MLS encrypted direct messaging
 │   ├── Feed/               # Timelines, FeedTuner, FeedModel, prefetching
 │   ├── Media/              # Image & video handling (ImageLoadingManager, VideoAssetManager)
-│   ├── Migration/          # Account data migration tools
+│   ├── MLSChat/            # Encrypted conversation, device and backup screens
+│   ├── UnifiedChat/        # Shared message rendering and data sources
 │   ├── Moderation/         # Content moderation & filtering
 │   ├── Notifications/      # Push notifications & notification list
 │   ├── Profile/            # User profiles & actor details

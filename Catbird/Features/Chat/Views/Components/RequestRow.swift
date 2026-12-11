@@ -392,15 +392,15 @@ struct RequestRow: View {
   private var isProcessing: Bool { inFlight != nil }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.base) {
-      HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(alignment: .top, spacing: Space.sm) {
         senderButton
-        Spacer(minLength: DesignTokens.Spacing.xs)
+        Spacer(minLength: Space.xs)
         trailingAccessories
       }
 
       Button(action: onOpenDetail) {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           if let context = item.context {
             Label(context, systemImage: "person.2")
               .labelStyle(RequestContextLabelStyle())
@@ -422,7 +422,7 @@ struct RequestRow: View {
         onDecline: onDecline
       )
     }
-    .padding(.vertical, DesignTokens.Spacing.sm)
+    .padding(.vertical, Space.sm)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("messageRequests.row.\(item.id)")
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -465,13 +465,13 @@ struct RequestRow: View {
   }
 
   private var senderLabel: some View {
-    HStack(alignment: .center, spacing: DesignTokens.Spacing.base) {
-      RequestAvatar(item: item, size: DesignTokens.Size.avatarLG)
+    HStack(alignment: .center, spacing: Space.md) {
+      RequestAvatar(item: item, size: AvatarSize.lg)
 
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-        HStack(spacing: DesignTokens.Spacing.xs) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
           Text(item.title)
-            .designCallout()
+            .appFont(AppTextRole.callout)
             .fontWeight(.semibold)
             .foregroundStyle(.primary)
             .lineLimit(1)
@@ -488,7 +488,7 @@ struct RequestRow: View {
         }
         if let handle = item.sender?.secondaryHandle {
           Text(verbatim: handle)
-            .designFootnote()
+            .appFont(AppTextRole.footnote)
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
@@ -500,11 +500,11 @@ struct RequestRow: View {
   // MARK: - Trailing
 
   private var trailingAccessories: some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+    HStack(spacing: Space.sm) {
       if let date = item.date {
         TimelineView(.periodic(from: .now, by: 60)) { context in
           Text(MessageRequestPresentation.relativeTimestamp(for: date, now: context.date))
-            .designCaption()
+            .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
             .monospacedDigit()
             .fixedSize()
@@ -548,13 +548,13 @@ struct RequestRow: View {
     switch item.preview {
     case .message(let text):
       Text(verbatim: text)
-        .designFootnote()
+        .appFont(AppTextRole.footnote)
         .foregroundStyle(.primary)
         .lineLimit(2)
         .multilineTextAlignment(.leading)
     case .description(let text):
       Text(text)
-        .designFootnote()
+        .appFont(AppTextRole.footnote)
         .foregroundStyle(.secondary)
         .lineLimit(2)
         .multilineTextAlignment(.leading)
@@ -569,12 +569,12 @@ struct RequestRow: View {
 /// Small secondary context line ("Follows you") with a leading glyph.
 private struct RequestContextLabelStyle: LabelStyle {
   func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: DesignTokens.Spacing.xs) {
+    HStack(spacing: Space.xs) {
       configuration.icon
         .appFont(AppTextRole.caption2)
         .accessibilityHidden(true)
       configuration.title
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .lineLimit(1)
     }
     .foregroundStyle(.secondary)
@@ -727,7 +727,7 @@ struct RequestDecisionBar<Header: View>: View {
   @ViewBuilder var header: () -> Header
 
   var body: some View {
-    VStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
       header()
       RequestDecisionButtons(
         inFlight: inFlight,
@@ -738,9 +738,9 @@ struct RequestDecisionBar<Header: View>: View {
         onDecline: onDecline
       )
     }
-    .padding(.horizontal, DesignTokens.Spacing.xl)
-    .padding(.top, DesignTokens.Spacing.base)
-    .padding(.bottom, DesignTokens.Spacing.sm)
+    .padding(.horizontal, Space.xl)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
     .modifier(RequestDecisionBarBackground())
   }
 }

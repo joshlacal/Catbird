@@ -13,7 +13,6 @@ import Petrel
 // MARK: - Link Creation Delegate Extension
 // LinkCreationDelegate protocol defined in EnhancedRichTextEditor.swift
 
-@available(iOS 16.0, macOS 13.0, *)
 extension LinkCreationDelegate {
     func requestLinkEdit(for linkFacet: RichTextFacetUtils.LinkFacet) {
         // Default implementation - can be overridden
@@ -25,7 +24,6 @@ extension LinkCreationDelegate {
 
 // MARK: - Enhanced Link Creation Integration
 
-@available(iOS 16.0, macOS 13.0, *)
 extension PostComposerViewModel: LinkCreationDelegate {
     
     // MARK: - Link Creation Request Handling
@@ -79,7 +77,10 @@ extension PostComposerViewModel: LinkCreationDelegate {
     
     private func removeLinkWithAnimation(linkFacet: RichTextFacetUtils.LinkFacet) {
         // Remove link with smooth animation
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             removeLinkFacet(linkFacet)
         }
     }
@@ -268,7 +269,6 @@ struct LinkContextMenuAction {
 
 // MARK: - Link Creation State Manager
 
-@available(iOS 16.0, macOS 13.0, *)
 @MainActor
 @Observable
 final class LinkCreationStateManager {
@@ -293,7 +293,10 @@ final class LinkCreationStateManager {
         self.selectedText = selectedText
         self.selectedRange = range
         
-        withAnimation(LinkCreationPerformanceEnhancer.linkCreationAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkCreationAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkCreationDialogPresented = true
         }
     }
@@ -301,13 +304,19 @@ final class LinkCreationStateManager {
     func presentLinkEditingDialog(linkFacet: RichTextFacetUtils.LinkFacet) {
         self.selectedLinkFacet = linkFacet
         
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkEditingDialogPresented = true
         }
     }
     
     func dismissLinkCreationDialog() {
-        withAnimation(LinkCreationPerformanceEnhancer.linkCreationAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkCreationAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkCreationDialogPresented = false
         }
         
@@ -319,7 +328,10 @@ final class LinkCreationStateManager {
     }
     
     func dismissLinkEditingDialog() {
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkEditingDialogPresented = false
         }
         

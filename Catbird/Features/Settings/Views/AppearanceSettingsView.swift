@@ -471,6 +471,7 @@ private struct AppearanceLivePreviewSurface: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -478,3 +479,4 @@ private struct AppearanceLivePreviewSurface: View {
     }
   }
 }
+#endif

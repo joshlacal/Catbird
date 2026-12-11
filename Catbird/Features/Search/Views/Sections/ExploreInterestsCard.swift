@@ -29,7 +29,7 @@ public struct ExploreInterestsCard: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 6) {
@@ -82,13 +82,13 @@ public struct ExploreInterestsCard: View {
       .buttonStyle(.catbird(.primary, size: .sm))
       .padding(.top, 4)
     }
-    .padding(DesignTokens.Spacing.base)
+    .padding(Space.md)
     .background(
-      RoundedRectangle(cornerRadius: DesignTokens.Size.radiusMD)
+      Radius.sm.shape
         .fill(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
     )
     .overlay(
-      RoundedRectangle(cornerRadius: DesignTokens.Size.radiusMD)
+      Radius.sm.shape
         .stroke(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme), lineWidth: 0.5)
     )
     .padding(.horizontal)

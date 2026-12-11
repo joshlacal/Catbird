@@ -6,7 +6,6 @@ import SwiftUI
 /// Native macOS SwiftUI chat message list — equivalent of the iOS ChatCollectionViewController.
 /// Uses ScrollView + LazyVStack with date separators, typing indicator, history boundaries,
 /// scroll-to-bottom on new messages, and load-more-on-scroll-to-top pagination.
-@available(macOS 13.0, *)
 struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
@@ -441,7 +440,6 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
 
 // MARK: - Typing Indicator (macOS)
 
-@available(macOS 13.0, *)
 private struct MacTypingIndicatorView: View {
   let avatarURL: URL?
   @State private var animate = false

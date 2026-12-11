@@ -5,7 +5,7 @@
 //  Token layer for the Catbird UI kit (docs/execution-plans/2026-11-25-catbird-ui-cohesion.md).
 //  Spacing and motion intent come from CatbirdBrand; the radius scale is local
 //  (decision 1 in the plan: the tuned feed is the reference, not Brand.radius).
-//  New code uses these. `DesignTokens` (3pt grid) is legacy.
+//  Canonical 4pt token scale (Space, Radius, ControlHeight, AvatarSize, Motion).
 //
 
 import CatbirdBrand
@@ -411,29 +411,76 @@ enum Motion {
   ) rethrows -> Result {
     try SwiftUI.withAnimation(intent.animation(reduceMotion: reduceMotion), body)
   }
+
+  /// Resolve a transition under Reduce Motion and Prefer Crossfade semantics.
+  static func resolvedTransition(
+    _ transition: AnyTransition,
+    reduceMotion: Bool,
+    prefersCrossfade: Bool
+  ) -> AnyTransition {
+    guard reduceMotion else { return transition }
+    return prefersCrossfade ? .opacity : .identity
+  }
 }
 
 private struct CatbirdAnimationModifier<V: Equatable>: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let animation: Animation
   let reducedFallback: Animation?
   let value: V
 
   func body(content: Content) -> some View {
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
     content.animation(
-      Motion.resolved(animation, reduceMotion: reduceMotion, reducedFallback: reducedFallback),
+      Motion.resolved(
+        animation,
+        reduceMotion: effectiveReduceMotion,
+        reducedFallback: reducedFallback
+      ),
       value: value
     )
   }
 }
 
 private struct CatbirdMotionIntentModifier<V: Equatable>: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let intent: MotionIntent
   let value: V
 
   func body(content: Content) -> some View {
-    content.animation(intent.animation(reduceMotion: reduceMotion), value: value)
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    content.animation(intent.animation(reduceMotion: effectiveReduceMotion), value: value)
+  }
+}
+
+private struct CatbirdTransitionModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let transition: AnyTransition
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    let effectivePrefersCrossfade = accessibilityPolicy.effectivePrefersCrossfade(
+      systemReduceMotion: systemReduceMotion
+    )
+    content.transition(
+      Motion.resolvedTransition(
+        transition,
+        reduceMotion: effectiveReduceMotion,
+        prefersCrossfade: effectivePrefersCrossfade
+      )
+    )
   }
 }
 
@@ -452,6 +499,11 @@ extension View {
   /// `.animation(_:value:)` for a semantic `MotionIntent` that flattens springs under Reduce Motion.
   func catbirdAnimation<V: Equatable>(_ intent: MotionIntent, value: V) -> some View {
     modifier(CatbirdMotionIntentModifier(intent: intent, value: value))
+  }
+
+  /// `.transition(_:)` that honors Reduce Motion and Prefer Crossfade from system and in-app policy.
+  func catbirdTransition(_ transition: AnyTransition) -> some View {
+    modifier(CatbirdTransitionModifier(transition: transition))
   }
 }
 
