@@ -1,18 +1,15 @@
 # App Intents
 
-Siri / Shortcuts / Spotlight surface for Catbird. Layers:
+Catbird exposes actions and entities to Siri, Shortcuts and Spotlight. The generated intents share a hand-written runtime with the messaging intents.
 
-## Generated/ — DO NOT EDIT
+## Regenerate App Intents
 
-Everything under `Generated/` is emitted by the Petrel lexicon generator from
-the curated manifest at `Catbird/manifests/app-intents.json`. Never hand-edit
-the output: change the manifest (or `generator/app_intents_generator.py` and
-`generator/templates/app_*.jinja` in Petrel), then regenerate. The generator
-lives on the Petrel branch `codex/app-intents-main-20261002`; run it from a
-checkout of that branch:
+Petrel generates `Generated/` from the [Catbird App Intents manifest](../../manifests/app-intents.json). Edit the manifest to change an intent’s inputs or presentation. For a generator change, edit `generator/app_intents_generator.py` or `generator/templates/app_*.jinja` in the pinned Petrel checkout.
 
-```bash
-python3 <petrel-checkout>/run.py --manifest Catbird/manifests/app-intents.json --language swift
+Checkpoint your own changes in both repositories before regenerating. From the Catbird repository root, run:
+
+```sh
+python3 ../Petrel/run.py --manifest manifests/app-intents.json --language swift
 ```
 
 Lexicons resolve to `../../Petrel/generator/lexicons` relative to the
@@ -34,7 +31,6 @@ Curation keys beyond the lexicon shape:
 Dialogs are emitted as `IntentDialog("…")` (localizable
 `LocalizedStringResource` keys), with singular and plural as whole sentences.
 
-Checkpoint (`jj new`) in BOTH the Petrel and Catbird repos before running.
 The generator hard-fails on lexicon shapes that don't map to App Intents
 (unions, `unknown`, composite refs) — that's curation feedback, not a bug.
 See `docs/superpowers/specs/2026-07-07-app-intents-lexicon-codegen-research.md`

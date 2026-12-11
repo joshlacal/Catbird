@@ -33,6 +33,33 @@ struct EncryptedChatPermissionFailure: Equatable, Sendable {
     )
   )
 
+  /// The permissions were granted, but the chat server could not enroll this device.
+  static func enrollmentFailed(detail: String) -> EncryptedChatPermissionFailure {
+    EncryptedChatPermissionFailure(
+      message: String(
+        localized: "Couldn’t finish setting up encrypted chat on this device. Check your connection and try again.",
+        comment: "Encrypted chat setup: the chat server did not enroll this device"
+      ),
+      detail: detail
+    )
+  }
+
+  /// The permissions were granted, but the chat server could not enroll this device.
+  static func enrollmentFailed(error: Error) -> EncryptedChatPermissionFailure {
+    if AppState.isDeviceIdentityMismatchError(error) {
+      return .deviceIdentityMismatch
+    }
+    return .enrollmentFailed(detail: error.localizedDescription)
+  }
+
+  /// This device's chat key no longer matches the one the chat server has for it.
+  static let deviceIdentityMismatch = EncryptedChatPermissionFailure(
+    message: String(
+      localized: "This device’s chat key doesn’t match your account. Open Chat Checkup to reset chat on this device.",
+      comment: "Encrypted chat setup: local device key differs from the server's"
+    )
+  )
+
   /// Sorts a failed permission request into a sentence that says what happened.
   ///
   /// The upgrade flow reports most failures as `GatewayPermissionError.upgradeFailed` with the
@@ -95,4 +122,11 @@ struct EncryptedChatPermissionFailure: Equatable, Sendable {
     }
     self.init(message: message, detail: underlying)
   }
+}
+
+// MARK: - Error
+
+/// Lets setup throw the failure and show its message where errors are shown.
+extension EncryptedChatPermissionFailure: LocalizedError {
+  var errorDescription: String? { message }
 }

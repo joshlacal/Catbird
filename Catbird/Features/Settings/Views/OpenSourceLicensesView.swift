@@ -88,6 +88,7 @@ private struct OpenSourceLicenseDetailView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -95,3 +96,4 @@ private struct OpenSourceLicenseDetailView: View {
     }
   }
 }
+#endif

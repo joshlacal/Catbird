@@ -126,6 +126,7 @@ struct HelpAboutSettingsView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     NavigationStack {
@@ -133,3 +134,4 @@ struct HelpAboutSettingsView: View {
     }
   }
 }
+#endif

@@ -5,6 +5,7 @@
 //  Created for Catbird on-device intent controls.
 //
 
+#if INTENT_CONTROLS_ENABLED
 import Foundation
 import OSLog
 import Petrel
@@ -340,3 +341,4 @@ final class IntentControlCoordinator {
         return normalPosts + demotedPosts
     }
 }
+#endif

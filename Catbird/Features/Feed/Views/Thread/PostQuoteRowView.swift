@@ -71,6 +71,7 @@ struct PostQuoteRowView: View {
     }
 }
 
+#if DEBUG
 #Preview("PostQuoteRowView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -79,3 +80,4 @@ struct PostQuoteRowView: View {
       .padding()
   }
 }
+#endif

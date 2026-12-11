@@ -684,6 +684,7 @@ private extension AllTrendingTopicsView {
   }
 }
 
+#if DEBUG
 #Preview("DiscoveryView") {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -699,3 +700,4 @@ private extension AllTrendingTopicsView {
     }
   }
 }
+#endif
