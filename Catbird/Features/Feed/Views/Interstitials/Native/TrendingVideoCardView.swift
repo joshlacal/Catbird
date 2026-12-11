@@ -151,14 +151,14 @@ final class TrendingVideoCardView: TrendingCardControl {
       title, font: t.caption, color: .secondaryLabel, lineSpacing: t.roleLineSpacing,
       lineHeightFactor: t.lineHeightFactor, kerning: t.kerning, alignment: .center)
     coverLabel.attributedText = text
-    let width = max(0, bounds.width - 2 * DesignTokens.Spacing.sm)
+    let width = max(0, bounds.width - 2 * Space.sm)
     let textHeight = TrendingInterstitialText.height(text, width: width, maximumLines: 2, scale: t.displayScale)
     let iconSize = coverIconView.image?.size ?? .zero
-    let total = iconSize.height + DesignTokens.Spacing.xs + textHeight
+    let total = iconSize.height + Space.xs + textHeight
     let top = (bounds.height - total) / 2
     coverIconView.frame = CGRect(x: 0, y: top, width: bounds.width, height: iconSize.height)
     coverLabel.frame = TrendingInterstitialText.labelFrame(
-      CGRect(x: (bounds.width - width) / 2, y: top + iconSize.height + DesignTokens.Spacing.xs,
+      CGRect(x: (bounds.width - width) / 2, y: top + iconSize.height + Space.xs,
         width: width, height: textHeight),
       for: text)
   }

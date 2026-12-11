@@ -21,8 +21,7 @@ import AppKit
 /// 
 /// ### 1. Traditional Typography (Direct Usage)
 /// - Use `Typography.Size.*` constants for fixed font sizes
-/// - Use view modifiers like `.textStyle()`, `.headlineStyle()`, `.bodyStyle()`
-/// - These provide precise control but don't respond to user font preferences
+/// - Prefer `.appFont(AppTextRole.*)` for readable text so user font preferences apply
 /// 
 /// ### 2. App Font System (Recommended)
 /// - Use `.appBody()`, `.appHeadline()`, `.appTitle()` etc. for automatic scaling
@@ -46,13 +45,9 @@ import AppKit
 /// 
 /// ```swift
 /// // Recommended: Respects all user preferences
-/// Text("Title").appTitle()
-/// Text("Body text").appBody()
+/// Text("Title").appFont(AppTextRole.title1)
+/// Text("Body text").appFont(AppTextRole.body)
 /// Text("Custom").appText(size: 18, weight: .medium)
-/// 
-/// // Traditional: Fixed styling
-/// Text("Fixed headline").headlineStyle()
-/// Text("Fixed body").bodyStyle()
 /// ```
 /// 
 /// The FontManager provides the bridge between user settings and font application.
@@ -156,23 +151,6 @@ extension Font {
 // MARK: - View Extensions for Typography
 
 extension View {
-    /// Applies a custom text style with SF Pro font
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func textStyle(
-        size: CGFloat,
-        weight: Font.Weight = .regular,
-        design: Typography.Design = .default,
-        lineHeight: CGFloat = Typography.LineHeight.normal,
-        letterSpacing: CGFloat = Typography.LetterSpacing.normal,
-        isUppercased: Bool = false
-    ) -> some View {
-        self
-            .font(.system(size: size, weight: weight, design: design.fontDesign))
-            .lineSpacing((lineHeight - 1.0) * size)
-            .tracking(letterSpacing)
-            .textCase(isUppercased ? .uppercase : nil)
-    }
-    
     /// Applies text scaling more precisely than the default `.textScale` modifier
     func customTextScale(_ scale: CGFloat) -> some View {
         self.transformEffect(CGAffineTransform(scaleX: scale, y: scale))
@@ -223,50 +201,6 @@ extension View {
 }
 
 // MARK: - Custom Text Modifiers
-
-/// Applies a modern headline style
-struct HeadlineModifier: ViewModifier {
-    let size: CGFloat
-    let weight: Font.Weight
-    let color: Color
-    
-    func body(content: Content) -> some View {
-        content
-            .font(.sfProDisplay(size: size, weight: weight))
-            .tracking(Typography.LetterSpacing.tight)
-            .lineSpacing((Typography.LineHeight.normal - 1.0) * size)
-            .foregroundColor(color)
-            .textDepth()
-    }
-}
-
-/// Applies a modern body text style
-struct BodyTextModifier: ViewModifier {
-    let size: CGFloat
-    let weight: Font.Weight
-    let lineHeight: CGFloat
-    
-    func body(content: Content) -> some View {
-        content
-            .font(.sfProText(size: size, weight: weight))
-            .tracking(Typography.LetterSpacing.normal)
-            .lineSpacing((lineHeight - 1.0) * size)
-            .allowsTightening(true)
-            .minimumScaleFactor(0.9)
-    }
-}
-
-/// Applies a caption text style
-struct CaptionModifier: ViewModifier {
-    let color: Color
-    
-    func body(content: Content) -> some View {
-        content
-            .font(.sfProText(size: Typography.Size.caption, weight: Typography.Weight.medium))
-            .tracking(Typography.LetterSpacing.wide)
-            .foregroundColor(color)
-    }
-}
 
 /// Custom font modifier that supports width variants and optical sizing (legacy)
 struct CustomFontModifier: ViewModifier {
@@ -366,32 +300,6 @@ struct FontManagerCustomFontModifier: ViewModifier {
 // MARK: - Extension helpers for the modifiers
 
 extension View {
-    /// Applies the headline modifier with default values
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func headlineStyle(
-        size: CGFloat = Typography.Size.headline,
-        weight: Font.Weight = Typography.Weight.semibold,
-        color: Color = .primary
-    ) -> some View {
-        self.modifier(HeadlineModifier(size: size, weight: weight, color: color))
-    }
-    
-    /// Applies the body text modifier with default values - optimized for readability
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func bodyStyle(
-        size: CGFloat = Typography.Size.body,
-        weight: Font.Weight = Typography.Weight.regular,
-        lineHeight: CGFloat = Typography.LineHeight.relaxed  // Better for reading
-    ) -> some View {
-        self.modifier(BodyTextModifier(size: size, weight: weight, lineHeight: lineHeight))
-    }
-    
-    /// Applies the caption modifier with default color
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func captionStyle(color: Color = .secondary) -> some View {
-        self.modifier(CaptionModifier(color: color))
-    }
-    
     // MARK: - App Font Helpers
     
     /// Quick helpers for common text roles using the app font system
@@ -467,64 +375,6 @@ extension View {
             width: width,
             relativeTo: relativeTo
         ))
-    }
-    
-    // MARK: - Design Tokens Integration with FontManager
-    
-    /// Enhanced app body that uses design tokens for consistent typography
-    /// while preserving FontManager scaling and accessibility features
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func enhancedAppBody() -> some View {
-        self.modifier(AppFontModifier(role: AppTextRole.body))
-            .tracking(Typography.LetterSpacing.normal)
-    }
-    
-    /// Enhanced app headline with design token typography principles
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func enhancedAppHeadline() -> some View {
-        self.modifier(AppFontModifier(role: AppTextRole.headline))
-            .tracking(Typography.LetterSpacing.tight)
-    }
-    
-    /// Enhanced app subheadline with consistent letter spacing
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func enhancedAppSubheadline() -> some View {
-        self.modifier(AppFontModifier(role: AppTextRole.subheadline))
-            .tracking(Typography.LetterSpacing.normal)
-    }
-    
-    /// Enhanced app caption with proper letter spacing
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func enhancedAppCaption() -> some View {
-        self.modifier(AppFontModifier(role: AppTextRole.caption))
-            .tracking(Typography.LetterSpacing.wide)
-    }
-    
-    // MARK: - Legacy Token Helpers (for non-accessibility critical areas)
-    
-    /// Quick typography using design tokens - USE SPARINGLY
-    /// Only for decorative text that doesn't need accessibility scaling
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func tokenText(
-        size: CGFloat,
-        weight: Font.Weight = .regular,
-        lineHeight: CGFloat = Typography.LineHeight.normal,
-        letterSpacing: CGFloat = Typography.LetterSpacing.normal
-    ) -> some View {
-        self
-            .font(.system(size: size, weight: weight))
-            .lineSpacing((lineHeight - 1.0) * size)
-            .tracking(letterSpacing)
-    }
-    
-    /// Fixed body text - USE ONLY for decorative elements
-    @available(*, deprecated, message: "Use .appFont(AppTextRole.*)")
-    func tokenBody() -> some View {
-        self.tokenText(
-            size: Typography.Size.body,
-            weight: .regular,
-            lineHeight: Typography.LineHeight.relaxed
-        )
     }
 }
 

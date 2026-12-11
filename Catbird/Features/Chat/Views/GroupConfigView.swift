@@ -72,15 +72,15 @@ struct GroupConfigView: View {
 
       Section {
         TextField(namePlaceholder, text: $groupName)
-          .designBody()
+          .appFont(AppTextRole.body)
           .textFieldStyle(.plain)
           .autocorrectionDisabled()
       } header: {
         Label("Group Name", systemImage: "text.bubble")
-          .designCaption()
+          .appFont(AppTextRole.caption)
       } footer: {
         Text(nameFooter)
-          .designCaption()
+          .appFont(AppTextRole.caption)
       }
 
       Section {
@@ -94,7 +94,7 @@ struct GroupConfigView: View {
           smartSplitBreakdown(smartSplit)
         } else {
           SelectedParticipantsSummaryList(participants: participants)
-            .padding(.vertical, DesignTokens.Spacing.sm)
+            .padding(.vertical, Space.sm)
         }
 
         if truncatedOverflowCount > 0 {
@@ -117,10 +117,10 @@ struct GroupConfigView: View {
         }
       } header: {
         Text("Participants (\(participants.count))", comment: "Section header showing count of selected group participants (%lld = participant count)")
-          .designCaption()
+          .appFont(AppTextRole.caption)
       } footer: {
         Text(participantsFooter)
-          .designCaption()
+          .appFont(AppTextRole.caption)
       }
 
       if let introduction { MLSOptionalGroupIntroductionSection(text: introduction) }
@@ -134,7 +134,7 @@ struct GroupConfigView: View {
 
   @ViewBuilder
   private var groupPreviewCard: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       ZStack {
         Circle()
           .fill(Color.accentColor.opacity(0.2))
@@ -155,7 +155,7 @@ struct GroupConfigView: View {
             .font(.system(size: 12))
             .foregroundColor(kind == .mls ? .green : .accentColor)
           Text(previewSubtitle)
-            .designCaption()
+            .appFont(AppTextRole.caption)
             .foregroundColor(.secondary)
         }
       }
@@ -164,7 +164,7 @@ struct GroupConfigView: View {
     }
     .padding()
     .background(Color.secondary.opacity(0.05))
-    .cornerRadius(DesignTokens.Size.radiusMD)
+    .catbirdClip(.sm)
   }
 
   private var previewSubtitle: String {

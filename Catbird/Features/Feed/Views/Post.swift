@@ -39,6 +39,7 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
     @State private var showLanguageSelection = false
@@ -133,7 +134,7 @@ struct Post: View, Equatable {
         VStack(alignment: .leading, spacing: 6) {
             // Translation action and language metadata
             if shouldShowTranslationButton || indicatorLanguage != nil {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     if shouldShowTranslationButton {
                         translationButton
                     }
@@ -254,7 +255,8 @@ struct Post: View, Equatable {
             // Translation error with enhanced styling
             if let error = translationError {
                 Text(error)
-                    .captionStyle(color: .red)
+                    .appFont(AppTextRole.caption)
+                    .foregroundStyle(catbirdTheme.semantic(.danger))
                     .padding(8)
                     .background(
                         RoundedRectangle(cornerRadius: 8)

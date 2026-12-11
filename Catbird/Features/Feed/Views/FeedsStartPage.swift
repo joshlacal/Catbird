@@ -246,12 +246,12 @@ struct FeedsStartPage: View {
   // Single source of truth for drawer card corner rounding (HIG: consistent shapes).
   private let cardCornerRadius: CGFloat = 12
   // Concentric with the 12pt icon inside `FeedsGridFeedLabel`'s padding.
-  private var gridCellCornerRadius: CGFloat { cardCornerRadius + DesignTokens.Spacing.sm }
+  private var gridCellCornerRadius: CGFloat { cardCornerRadius + Space.sm }
   private var gridSpacing: CGFloat {
-    isNarrowDrawer ? DesignTokens.Spacing.sm : DesignTokens.Spacing.base  // 6 / 12
+    isNarrowDrawer ? Space.sm : Space.md  // 6 / 12
   }
   private var horizontalPadding: CGFloat {
-    isNarrowDrawer ? DesignTokens.Spacing.base : DesignTokens.Spacing.xl  // 12 / 18
+    isNarrowDrawer ? Space.md : Space.xl  // 12 / 18
   }
   private var columns: Int {
     FeedsStartPageLayoutMetrics.columnCount(
@@ -406,7 +406,7 @@ struct FeedsStartPage: View {
 
   @ViewBuilder
   private func sectionHeader(title: LocalizedStringKey, systemImage: String) -> some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+    HStack(spacing: Space.sm) {
       Image(systemName: systemImage)
         .accessibilityHidden(true)
       Text(title)
@@ -415,8 +415,8 @@ struct FeedsStartPage: View {
     .appFont(AppTextRole.headline)
     .foregroundStyle(drawerSecondaryTextColor)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.top, DesignTokens.Spacing.lg)
-    .padding(.bottom, DesignTokens.Spacing.md)
+    .padding(.top, Space.lg)
+    .padding(.bottom, Space.sm)
   }
 
   @ViewBuilder
@@ -480,12 +480,12 @@ struct FeedsStartPage: View {
 
       isDrawerOpen = false
     } label: {
-      HStack(spacing: DesignTokens.Spacing.base) {
+      HStack(spacing: Space.md) {
         FeedsDefaultFeedLabel(
           name: defaultFeedName,
           isSelected: selected
         ) {
-          defaultFeedIcon(iconSize: DesignTokens.Size.avatarLG)
+          defaultFeedIcon(iconSize: AvatarSize.lg)
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
@@ -1591,8 +1591,8 @@ struct FeedsStartPage: View {
   @ViewBuilder
   private var feedsTitleRow: some View {
     let layout = dynamicTypeSize.isAccessibilitySize || drawerWidth < 320
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.base))
-      : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.base))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(spacing: Space.md))
     layout {
         Text("Feeds")
             .font(
@@ -1682,8 +1682,8 @@ struct FeedsStartPage: View {
               feedsTitleRow
             }
           }
-              .padding(.top, DesignTokens.Spacing.sm)
-              .padding(.bottom, DesignTokens.Spacing.base)
+              .padding(.top, Space.sm)
+              .padding(.bottom, Space.md)
 
           VStack(spacing: gridSpacing) {
               if isSearchBarVisible {
@@ -1746,7 +1746,7 @@ struct FeedsStartPage: View {
               manageLibraryShortcut
 
               // Extra space at bottom
-              Spacer(minLength: DesignTokens.Spacing.section * 4)  // 96
+              Spacer(minLength: Space.xxl * 4)  // 96
           }
           .modifier(FeedNativeReorderContainer { sources, category, before in
             Task {
@@ -1767,7 +1767,7 @@ struct FeedsStartPage: View {
           .animation(.easeInOut(duration: 0.25), value: layoutMode)
       }
       .padding(.horizontal, horizontalPadding)
-      .padding(.bottom, DesignTokens.Spacing.xl)
+      .padding(.bottom, Space.xl)
       .frame(maxWidth: .infinity)
       .background(
         inSideDrawer
@@ -1951,16 +1951,16 @@ struct FeedsAccountIdentity<Avatar: View>: View {
 
   var body: some View {
     let layout = dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.base))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: DesignTokens.Spacing.base))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: Space.md))
     layout {
       avatar()
         .frame(width: avatarSize, height: avatarSize)
         .clipShape(Circle())
         .accessibilityHidden(true)
 
-      HStack(spacing: DesignTokens.Spacing.sm) {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+      HStack(spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           Text(name)
             .appFont(AppTextRole.headline)
             .foregroundStyle(.primary)
@@ -1991,9 +1991,9 @@ struct FeedsDefaultFeedLabel<Icon: View>: View {
   @ViewBuilder var icon: () -> Icon
 
   var body: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       icon()
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text("Default Feed")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
@@ -2305,7 +2305,7 @@ struct FeedsGridFeedLabel<Icon: View>: View {
   @ViewBuilder var icon: () -> Icon
 
   var body: some View {
-    VStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
       icon()
         .frame(width: iconSize, height: iconSize)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -2328,7 +2328,7 @@ struct FeedsGridFeedLabel<Icon: View>: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(DesignTokens.Spacing.sm)
+    .padding(Space.sm)
     .frame(width: itemWidth)
   }
 }

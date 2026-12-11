@@ -695,7 +695,6 @@ struct UnifiedProfileView: View {
     }
     .id(viewModelSlot.userDID) // Use stable userDID instead of profile?.did
     .navigationTitle("")
-    .ensureDeepNavigationFonts()
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     .toolbarBackground(.hidden, for: .navigationBar)

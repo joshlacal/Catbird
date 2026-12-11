@@ -75,7 +75,7 @@ struct TrendingTopicsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DiscoverySectionHeader(headerTitle) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
+                HStack(spacing: Space.sm) {
                     if effectiveSource == .global && topics.count > maxItems {
                         Button(action: onSeeAll) {
                             Label("All Topics", systemImage: "chevron.forward")
@@ -170,7 +170,7 @@ struct TrendingTopicsSection: View {
     }
     
     private var loadingView: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
+        HStack(spacing: Space.sm) {
             ProgressView()
             Text("Loading trending topics…")
                 .appFont(AppTextRole.subheadline)
@@ -178,7 +178,7 @@ struct TrendingTopicsSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, DesignTokens.Spacing.base)
+        .padding(.vertical, Space.md)
     }
 
     private var emptyStateView: some View {
@@ -187,7 +187,7 @@ struct TrendingTopicsSection: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .padding(.vertical, DesignTokens.Spacing.base)
+            .padding(.vertical, Space.md)
     }
 
     private var topicsListView: some View {
@@ -239,12 +239,12 @@ struct TrendingTopicsSection: View {
     private func topicLabel(_ topic: AppBskyUnspeccedDefs.TrendView) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+                VStack(alignment: .leading, spacing: Space.sm) {
                     topicMedia(topic)
                     topicText(topic)
                 }
             } else {
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.base) {
+                HStack(alignment: .top, spacing: Space.md) {
                     topicMedia(topic)
                     topicText(topic)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,24 +252,24 @@ struct TrendingTopicsSection: View {
                         .appFont(AppTextRole.caption)
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
-                        .padding(.top, DesignTokens.Spacing.xs)
+                        .padding(.top, Space.xs)
                 }
             }
         }
-        .padding(.vertical, DesignTokens.Spacing.base)
+        .padding(.vertical, Space.md)
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
     }
 
     private func topicMedia(_ topic: AppBskyUnspeccedDefs.TrendView) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.base) {
+        VStack(alignment: .leading, spacing: Space.md) {
             TrendingTopicCategoryMark(category: topic.category, diameter: 40)
             TrendingTopicArtwork(link: topic.link, actors: topic.actors, showParticipants: false)
         }
     }
 
     private func topicText(_ topic: AppBskyUnspeccedDefs.TrendView) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             TrendingTopicHeading(title: topic.displayName, category: topic.category, showsMark: false)
             if topic.status == "hot" {
                 Label("Trending", systemImage: "flame.fill")
@@ -282,7 +282,7 @@ struct TrendingTopicsSection: View {
     }
 
     private func topicDetails(_ topic: AppBskyUnspeccedDefs.TrendView) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             if let description = TrendingTopicPresentation.description(for: topic) {
                 Text(description)
                     .appFont(AppTextRole.subheadline)
@@ -291,8 +291,8 @@ struct TrendingTopicsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: DesignTokens.Spacing.base) { topicMetadata(topic) }
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) { topicMetadata(topic) }
+                HStack(spacing: Space.md) { topicMetadata(topic) }
+                VStack(alignment: .leading, spacing: Space.xs) { topicMetadata(topic) }
             }
             .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
@@ -372,14 +372,14 @@ struct DiscoverySectionHeader<Actions: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       ViewThatFits(in: .horizontal) {
-        HStack(alignment: .center, spacing: DesignTokens.Spacing.base) {
+        HStack(alignment: .center, spacing: Space.md) {
           heading.fixedSize(horizontal: true, vertical: false)
           Spacer(minLength: 0)
           actions.fixedSize(horizontal: true, vertical: false)
         }
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           heading
           actions
         }

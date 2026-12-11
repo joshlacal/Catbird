@@ -54,7 +54,7 @@ struct ChatPostEmbedView: View {
     Button {
       navigateToPost()
     } label: {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         // Author row
         authorRow(
           avatarURL: post.author.finalAvatarURL(),
@@ -66,7 +66,7 @@ struct ChatPostEmbedView: View {
         if let feedPost = post.record.decoded(AppBskyFeedPost.self),
            !feedPost.text.isEmpty {
           Text(feedPost.text)
-            .designBody()
+            .appFont(AppTextRole.body)
             .foregroundStyle(.primary)
             .lineLimit(4)
             .multilineTextAlignment(.leading)
@@ -103,7 +103,7 @@ struct ChatPostEmbedView: View {
     Button {
       navigateToPost()
     } label: {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         // Author row
         authorRow(
           avatarURL: postEmbed.authorAvatar,
@@ -114,7 +114,7 @@ struct ChatPostEmbedView: View {
         // Post text
         if let text = postEmbed.text, !text.isEmpty {
           Text(text)
-            .designBody()
+            .appFont(AppTextRole.body)
             .foregroundStyle(.primary)
             .lineLimit(4)
             .multilineTextAlignment(.leading)
@@ -142,7 +142,7 @@ struct ChatPostEmbedView: View {
 
   @ViewBuilder
   private func authorRow(avatarURL: URL?, displayName: String, handle: String) -> some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+    HStack(spacing: Space.sm) {
       if let avatarURL {
         LazyImage(url: avatarURL) { state in
           if let image = state.image {
@@ -164,13 +164,13 @@ struct ChatPostEmbedView: View {
 
       VStack(alignment: .leading, spacing: 2) {
         Text(displayName)
-          .designBody()
+          .appFont(AppTextRole.body)
           .fontWeight(.semibold)
           .foregroundStyle(.primary)
           .lineLimit(1)
 
         Text(verbatim: "@\(handle)")
-          .designCaption()
+          .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
@@ -270,7 +270,7 @@ struct ChatPostEmbedView: View {
 
   @ViewBuilder
   private func engagementRow(likeCount: Int?, replyCount: Int?, repostCount: Int?, indexedAt: Date?) -> some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       if let replyCount {
         engagementItem(icon: "bubble.left", count: replyCount)
       }
@@ -287,7 +287,7 @@ struct ChatPostEmbedView: View {
 
       if let date = indexedAt {
         Text(date.formatted(date: .abbreviated, time: .omitted))
-          .designCaption()
+          .appFont(AppTextRole.caption)
           .foregroundColor(.secondary)
       }
     }
@@ -301,7 +301,7 @@ struct ChatPostEmbedView: View {
         .foregroundColor(.secondary)
 
       Text(count, format: .number)
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
     }
   }
@@ -310,12 +310,12 @@ struct ChatPostEmbedView: View {
 
   @ViewBuilder
   private var loadingView: some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+    HStack(spacing: Space.sm) {
       ProgressView()
         .scaleEffect(0.8)
 
       Text("Loading post...")
-        .designFootnote()
+        .appFont(AppTextRole.footnote)
         .foregroundColor(.secondary)
     }
     .chatEmbedCardStyle(colorScheme: colorScheme)
@@ -325,20 +325,20 @@ struct ChatPostEmbedView: View {
 
   @ViewBuilder
   private func errorView(_ error: String) -> some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Label("Failed to load post", systemImage: "exclamationmark.triangle")
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.red)
 
       Text(error)
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
         .lineLimit(2)
 
       Button("Tap to retry") {
         Task { await fetchPost() }
       }
-      .designCaption()
+      .appFont(AppTextRole.caption)
       .foregroundStyle(theme.accentText)
     }
     .chatEmbedCardStyle(colorScheme: colorScheme, isError: true)
@@ -348,19 +348,19 @@ struct ChatPostEmbedView: View {
 
   @ViewBuilder
   private var placeholderView: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Label("Bluesky Post", systemImage: "quote.bubble")
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundStyle(theme.accentText)
 
       if let text = postEmbed.text {
         Text(text)
-          .designFootnote()
+          .appFont(AppTextRole.footnote)
           .lineLimit(3)
       }
 
       Text(verbatim: postEmbed.uri)
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
         .lineLimit(1)
     }

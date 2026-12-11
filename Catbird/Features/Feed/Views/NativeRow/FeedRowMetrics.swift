@@ -13,7 +13,7 @@ enum FeedRowMetrics {
   /// The avatar column's frame; the avatar is centered in it (`AuthorAvatarColumn` `.frame(width:)`).
   static let avatarColumnWidth: CGFloat = avatarSize + 6
   static let avatarColumnInset: CGFloat = 3 // AuthorAvatarColumn horizontal and top padding
-  static let columnSpacing: CGFloat = 3     // DesignTokens.Spacing.xs
+  static let columnSpacing: CGFloat = 3     // tight feed column gutter
   static let contentTop: CGFloat = 3        // postContentColumn .padding(.top, baseUnit)
   static let headerHorizontal: CGFloat = 3  // postHeader .padding(.horizontal, baseUnit)
   static let headerSpacing: CGFloat = 8     // PostHeaderView.spacing

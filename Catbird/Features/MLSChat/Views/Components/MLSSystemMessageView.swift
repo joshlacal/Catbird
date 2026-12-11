@@ -24,8 +24,8 @@ struct MLSSystemMessageView: View {
       Text(systemMessage.displayText(profiles: profiles, currentUserDID: currentUserDID ?? ""))
         .appFont(AppTextRole.footnote)
         .foregroundColor(.secondary)
-        .padding(.horizontal, DesignTokens.Spacing.base)
-        .padding(.vertical, DesignTokens.Spacing.xs)
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.xs)
 
       Spacer()
     }

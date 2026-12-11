@@ -1728,7 +1728,6 @@ private struct IPadSidebarLibraryTabView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
   }
 
@@ -1776,7 +1775,6 @@ private struct IPadSidebarFeedTabView: View {
           }
         }
         .navigationTitle(entry.title)
-        .ensureNavigationFonts()
         .toolbarTitleDisplayMode(.large)
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
@@ -1808,7 +1806,6 @@ private struct IPadSidebarFeedTabView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
     .sheet(isPresented: $showingQuickFilter) {
       QuickFilterSheet()

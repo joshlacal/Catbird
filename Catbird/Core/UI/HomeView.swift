@@ -130,7 +130,6 @@ struct HomeView: View {
           )
         }
         .navigationTitle(currentFeedName)
-        .ensureNavigationFonts()
         .modifier(HomeLargeToolbarTitleModifier())
         .modifier(HomeNavigationToolbarModifier(
           showsLeadingDrawerButton: horizontalSizeClass != .regular,
@@ -149,7 +148,6 @@ struct HomeView: View {
         path: detailPath,
         appState: appState
       )
-      .ensureDeepNavigationFonts()
     }
   }
 

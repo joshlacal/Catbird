@@ -202,3 +202,104 @@ struct AsyncProfileImageSourceTests {
     }
   }
 }
+
+@Suite("Moderation: chat profile avatar view source")
+@MainActor
+struct ChatProfileAvatarViewSourceTests {
+  private let avatarURI = URI(uriString: "https://cdn.bsky.app/img/avatar/plain/did:web:alice.test/cid@jpeg")
+
+  private func makeChatProfile(
+    avatar: URI?,
+    labels: [ComAtprotoLabelDefs.Label]?
+  ) throws -> ChatBskyActorDefs.ProfileViewBasic {
+    ChatBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: alice),
+      handle: try Handle(handleString: "alice.test"),
+      displayName: "Alice",
+      avatar: avatar,
+      associated: nil,
+      viewer: nil,
+      labels: labels,
+      createdAt: nil,
+      chatDisabled: nil,
+      verification: nil,
+      kind: nil
+    )
+  }
+
+  @Test("A concealed chat profile builds no image request, with or without an avatar URL")
+  func concealedChatProfileBuildsNoRequest() throws {
+    let labels = [try ModerationFixtures.accountLabel("porn", name: "alice", src: bluesky)]
+    for candidate in [avatarURI, nil] {
+      let profile = try makeChatProfile(avatar: candidate, labels: labels)
+      let source = ChatProfileAvatarView.source(
+        for: profile,
+        sizeInPoints: AvatarSize.md,
+        displayScale: 3,
+        policy: policy(adult: false)
+      )
+      guard case .concealed = source else {
+        Issue.record("Expected a concealed chat avatar, got \(source)")
+        continue
+      }
+    }
+  }
+
+  @Test("A !hide label on a chat profile conceals the avatar regardless of adult content setting")
+  func hiddenChatProfileConcealsAvatar() throws {
+    let labels = [try ModerationFixtures.accountLabel("!hide", name: "alice", src: bluesky)]
+    let profile = try makeChatProfile(avatar: avatarURI, labels: labels)
+    let source = ChatProfileAvatarView.source(
+      for: profile,
+      sizeInPoints: AvatarSize.md,
+      displayScale: 3,
+      policy: policy(adult: true, prefs: [("porn", "ignore")])
+    )
+    guard case .concealed = source else {
+      Issue.record("Expected a concealed chat avatar for !hide label, got \(source)")
+      return
+    }
+  }
+
+  @Test("An allowed chat profile loads its resized request; nil profile or missing URL yields placeholder")
+  func allowedChatProfileLoadsImageOrPlaceholder() throws {
+    let labels = [try ModerationFixtures.accountLabel("porn", name: "alice", src: bluesky)]
+    let on = policy(adult: true, prefs: [("porn", "ignore")])
+
+    let profile = try makeChatProfile(avatar: avatarURI, labels: labels)
+    let loaded = ChatProfileAvatarView.source(
+      for: profile,
+      sizeInPoints: AvatarSize.md,
+      displayScale: 3,
+      policy: on
+    )
+    guard case .image(let request) = loaded else {
+      Issue.record("Expected an image request for allowed chat profile, got \(loaded)")
+      return
+    }
+    #expect(request.url == profile.finalAvatarURL())
+
+    let noAvatarProfile = try makeChatProfile(avatar: nil, labels: nil)
+    let missing = ChatProfileAvatarView.source(
+      for: noAvatarProfile,
+      sizeInPoints: AvatarSize.md,
+      displayScale: 3,
+      policy: on
+    )
+    guard case .placeholder = missing else {
+      Issue.record("Expected placeholder for chat profile without avatar URL, got \(missing)")
+      return
+    }
+
+    let nilSource = ChatProfileAvatarView.source(
+      for: nil,
+      sizeInPoints: AvatarSize.md,
+      displayScale: 3,
+      policy: on
+    )
+    guard case .placeholder = nilSource else {
+      Issue.record("Expected placeholder for nil chat profile, got \(nilSource)")
+      return
+    }
+  }
+}

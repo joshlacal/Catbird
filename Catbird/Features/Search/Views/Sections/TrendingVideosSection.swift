@@ -71,7 +71,7 @@ public struct TrendingVideosSection: View {
 
   public var body: some View {
     let videos = visibleVideos
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       DiscoverySectionHeader(
         "Trending Videos",
         subtitle: presentation == .discovery ? "A preview of The Vids, Bluesky’s video feed." : nil
@@ -87,7 +87,7 @@ public struct TrendingVideosSection: View {
         .accessibilityHint(Text("Open the full-screen Bluesky video feed", comment: "Accessibility hint for Open The Vids button"))
       }
       if videos.isEmpty {
-        HStack(spacing: DesignTokens.Spacing.md) {
+        HStack(spacing: Space.sm) {
           if isLoading { ProgressView() }
           Text(
             isLoading
@@ -108,7 +108,7 @@ public struct TrendingVideosSection: View {
 
   private func carouselView(_ videos: [AppBskyFeedDefs.FeedViewPost]) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(alignment: .top, spacing: DesignTokens.Spacing.base) {
+      LazyHStack(alignment: .top, spacing: Space.md) {
         ForEach(videos, id: \.post.uri) { feedViewPost in
           videoCard(feedViewPost.post)
         }
@@ -117,7 +117,7 @@ public struct TrendingVideosSection: View {
     }
     // A lazy horizontal stack needs an explicit cross-axis size inside the timeline's self-sizing cell.
     // Reserve two scaled author lines from first layout; remote images cannot change the cell height.
-    .frame(height: presentation.thumbnailHeight + DesignTokens.Spacing.sm + authorHeight)
+    .frame(height: presentation.thumbnailHeight + Space.sm + authorHeight)
   }
 
   private func videoCard(_ post: AppBskyFeedDefs.PostView) -> some View {
@@ -131,7 +131,7 @@ public struct TrendingVideosSection: View {
     let coverTitle = cover.blur ? ModerationPresentation.title(for: cover) : nil
 
     return Button { openVideoFeed(startingAt: post) } label: {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         ZStack(alignment: .bottomLeading) {
           if let coverTitle {
             coveredThumbnail(title: coverTitle)
@@ -164,11 +164,11 @@ public struct TrendingVideosSection: View {
               .accessibilityHidden(true)
           }
         }
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Size.radiusMD))
+        .catbirdClip(.sm)
         .videoFeedZoomSource(
           postURI: post.uri.uriString(),
           namespace: videoTransitionNamespace,
-          cornerRadius: DesignTokens.Size.radiusMD
+          cornerRadius: Radius.sm.value
         )
 
         authorRow(post, name: author)
@@ -221,7 +221,7 @@ public struct TrendingVideosSection: View {
     Rectangle()
       .fill(Color.secondary.opacity(0.12))
       .overlay {
-        VStack(spacing: DesignTokens.Spacing.xs) {
+        VStack(spacing: Space.xs) {
           Image(systemName: "eye.slash.fill")
             .appFont(AppTextRole.title2)
             .foregroundStyle(.secondary)
@@ -231,14 +231,14 @@ public struct TrendingVideosSection: View {
             .multilineTextAlignment(.center)
             .lineLimit(2)
         }
-        .padding(.horizontal, DesignTokens.Spacing.sm)
+        .padding(.horizontal, Space.sm)
       }
       .accessibilityIdentifier("moderation.trendingVideoCover")
   }
 
   /// Small avatar beside the creator's name; the row keeps the fixed author height.
   private func authorRow(_ post: AppBskyFeedDefs.PostView, name: String) -> some View {
-    HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+    HStack(alignment: .top, spacing: Space.sm) {
       AsyncProfileImage(
         url: post.author.finalAvatarURL(),
         size: authorAvatarSize,

@@ -1803,11 +1803,11 @@ struct ParticipantRow: View {
 
   var body: some View {
     Button(action: onTap) {
-      HStack(spacing: DesignTokens.Spacing.base) {
+      HStack(spacing: Space.md) {
         ZStack(alignment: .bottomTrailing) {
           AsyncProfileImage(
             url: participant.avatarURL,
-            size: DesignTokens.Size.avatarMD
+            size: AvatarSize.md
           )
 
           if showsEncryptionBadge && isMLSAvailable {
@@ -1830,20 +1830,20 @@ struct ParticipantRow: View {
         VStack(alignment: .leading, spacing: 4) {
           if let displayName = participant.displayName {
             Text(displayName)
-              .designCallout()
+              .appFont(AppTextRole.callout)
               .foregroundColor(.primary)
               .lineLimit(1)
           }
 
           HStack(spacing: 4) {
             Text(verbatim: "@\(participant.handle)")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundColor(.secondary)
               .lineLimit(1)
 
             if !isMLSAvailable {
               Text("• \(unavailableLabel)", comment: "Inline unavailability badge next to a contact handle. %@ is the unavailability reason.")
-                .designCaption()
+                .appFont(AppTextRole.caption)
                 .foregroundColor(.orange)
             }
           }
@@ -1908,24 +1908,24 @@ struct SelectedParticipantsSummaryList: View {
   var body: some View {
     if participants.isEmpty {
       Text("No participants selected")
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
     } else {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         ForEach(participants, id: \.id) { participant in
-          HStack(spacing: DesignTokens.Spacing.base) {
+          HStack(spacing: Space.md) {
             AsyncProfileImage(
               url: participant.avatarURL,
-              size: DesignTokens.Size.avatarSM
+              size: AvatarSize.sm
             )
 
             VStack(alignment: .leading, spacing: 2) {
               Text(participant.displayName ?? participant.handle)
-                .designCallout()
+                .appFont(AppTextRole.callout)
                 .foregroundColor(.primary)
                 .lineLimit(1)
               Text(verbatim: "@\(participant.handle)")
-                .designCaption()
+                .appFont(AppTextRole.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }
@@ -1944,12 +1944,12 @@ struct EmptyStateRow: View {
   var body: some View {
     HStack {
       Spacer()
-      VStack(spacing: DesignTokens.Spacing.sm) {
+      VStack(spacing: Space.sm) {
         Image(systemName: icon)
           .font(.system(size: 32))
           .foregroundColor(.secondary.opacity(0.5))
         Text(message)
-          .designCallout()
+          .appFont(AppTextRole.callout)
           .foregroundColor(.secondary)
           .multilineTextAlignment(.center)
       }

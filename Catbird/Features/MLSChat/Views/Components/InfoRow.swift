@@ -10,11 +10,11 @@ import SwiftUI
             var body: some View {
                 HStack {
                     Text(label)
-                        .designFootnote()
+                        .appFont(AppTextRole.footnote)
                         .foregroundColor(.secondary)
                     Spacer()
                     Text(verbatim: value)
-                        .designFootnote()
+                        .appFont(AppTextRole.footnote)
                         .foregroundColor(.primary)
                 }
             }

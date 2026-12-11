@@ -172,7 +172,7 @@ struct MuteWordsSettingsView: View {
   @ViewBuilder
   private var addWordSection: some View {
     Section {
-      HStack(spacing: DesignTokens.Spacing.sm) {
+      HStack(spacing: Space.sm) {
 #if os(iOS)
         TextField("Add a word or tag", text: $newMuteWord)
           .textFieldStyle(.plain)
@@ -207,7 +207,7 @@ struct MuteWordsSettingsView: View {
       
       if !newMuteWord.isEmpty && muteWords.contains(where: { $0.value.lowercased() == newMuteWord.lowercased() }) {
         Label("This word is already muted", systemImage: "exclamationmark.triangle.fill")
-          .designFootnote()
+          .appFont(AppTextRole.footnote)
           .foregroundStyle(.orange)
       }
 
@@ -252,7 +252,7 @@ struct MuteWordsSettingsView: View {
     } header: {
       if !muteWords.isEmpty {
         Text(hasSearchText ? "Search Results" : "Muted Words")
-          .designCallout()
+          .appFont(AppTextRole.callout)
       }
     }
   }
@@ -274,41 +274,41 @@ struct MuteWordsSettingsView: View {
   @ViewBuilder
   private func muteWordRow(_ word: MutedWord) -> some View {
     let editable = canEdit && hasUniqueIdentifier(word.id)
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       Button {
         if editable {
           editingWord = word
         }
       } label: {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           Text(word.value)
-            .designBody()
+            .appFont(AppTextRole.body)
             .foregroundStyle(.primary)
           
           if !word.targets.isEmpty {
             Text(targetsDescription(word.targets))
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundStyle(.secondary)
           } else {
             Text("Not muting anything")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundStyle(.secondary)
           }
           if let actorTarget = word.actorTarget, actorTarget != "all" {
             Text(actorTarget == "exclude-following" ? "Accounts you follow are excluded"
               : "Set up in another app")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundStyle(.secondary)
           }
           if let expiresAt = word.expiresAt {
             Text(expiresAt <= Date() ? "Expired \(expiresAt.formatted(date: .abbreviated, time: .shortened))"
               : "Expires: \(expiresAt.formatted(date: .abbreviated, time: .shortened))")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundStyle(.secondary)
           }
           if !hasUniqueIdentifier(word.id) {
             Text("This muted word can only be removed from the Bluesky app.")
-              .designCaption()
+              .appFont(AppTextRole.caption)
               .foregroundStyle(.secondary)
           }
         }
@@ -324,7 +324,7 @@ struct MuteWordsSettingsView: View {
       } label: {
         Image(systemName: "trash")
           .foregroundStyle(.red)
-          .frame(width: DesignTokens.Size.iconMD, height: DesignTokens.Size.iconMD)
+          .frame(width: IconSize.md, height: IconSize.md)
           .frame(minWidth: 44, minHeight: 44)
           .contentShape(Rectangle())
       }
@@ -332,7 +332,7 @@ struct MuteWordsSettingsView: View {
       .disabled(!editable)
       .accessibilityLabel("Remove “\(word.value)”")
     }
-    .spacingSM(.vertical)
+    .padding(.vertical, Space.sm)
     #if os(iOS)
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       Button("Remove", role: .destructive) {
@@ -358,31 +358,31 @@ struct MuteWordsSettingsView: View {
   
   @ViewBuilder
   private var loadingView: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       ProgressView()
         .scaleEffect(0.8)
       Text("Loading muted words…")
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundStyle(.secondary)
       Spacer()
     }
-    .spacingBase(.vertical)
+    .padding(.vertical, Space.md)
   }
   
   @ViewBuilder
   private func errorView(_ error: String) -> some View {
-    VStack(spacing: DesignTokens.Spacing.sm) {
-      HStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
         Image(systemName: "exclamationmark.triangle.fill")
           .foregroundStyle(.red)
         Text("Something Went Wrong")
-          .designCallout()
+          .appFont(AppTextRole.callout)
           .foregroundStyle(.red)
         Spacer()
       }
       
       Text(error)
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -397,54 +397,54 @@ struct MuteWordsSettingsView: View {
       .accessibilityIdentifier("settings.mutedWords.retry")
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .spacingBase(.vertical)
+    .padding(.vertical, Space.md)
     .themedElevatedBackground(appState.themeManager, elevation: .low, appSettings: appState.appSettings)
-    .cornerRadiusMD()
-    .spacingSM()
+    .catbirdClip(.sm)
+    .padding(Space.sm)
   }
   
   @ViewBuilder
   private var emptyStateView: some View {
-    VStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
       Image(systemName: hasSearchText ? "magnifyingglass" : "text.badge.minus")
         .font(.title2)
         .foregroundStyle(.tertiary)
       
       Text(hasSearchText ? "No matching words" : "No muted words yet")
-        .designBody()
+        .appFont(AppTextRole.body)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
       
       if !hasSearchText {
         Text("Add words or tags to hide posts that contain them.")
-          .designFootnote()
+          .appFont(AppTextRole.footnote)
           .foregroundStyle(.tertiary)
           .multilineTextAlignment(.center)
       }
     }
-    .spacingLG(.vertical)
+    .padding(.vertical, Space.lg)
     .frame(maxWidth: .infinity)
   }
   
   @ViewBuilder
   private var aboutSection: some View {
     Section {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-        HStack(spacing: DesignTokens.Spacing.xs) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        HStack(spacing: Space.xs) {
           Image(systemName: "info.circle")
             .foregroundStyle(Color.accentColor)
-            .designCaption()
+            .appFont(AppTextRole.caption)
           Text("How Muted Words Work")
-            .designCallout()
+            .appFont(AppTextRole.callout)
             .foregroundStyle(.primary)
         }
         
         Text("Posts matching each rule’s targets are hidden from your feeds. Saved changes sync across your devices.")
-          .designFootnote()
+          .appFont(AppTextRole.footnote)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
-      .spacingBase(.vertical)
+      .padding(.vertical, Space.md)
     }
   }
   
@@ -453,19 +453,19 @@ struct MuteWordsSettingsView: View {
     VStack {
       Spacer()
       
-      HStack(spacing: DesignTokens.Spacing.sm) {
+      HStack(spacing: Space.sm) {
         Image(systemName: "checkmark.circle.fill")
           .foregroundStyle(.green)
         Text("Word muted")
-          .designCallout()
+          .appFont(AppTextRole.callout)
           .foregroundStyle(.primary)
       }
-      .spacingBase(.horizontal)
-      .spacingSM(.vertical)
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.sm)
       .themedElevatedBackground(appState.themeManager, elevation: .medium, appSettings: appState.appSettings)
-      .cornerRadiusLG()
-      .shadowSoft()
-      .spacingBase(.bottom)
+      .catbirdClip(.md)
+      .catbirdElevation(.raised)
+      .padding(.bottom, Space.md)
     }
     .frame(maxHeight: .infinity, alignment: .bottom)
     .allowsHitTesting(false)

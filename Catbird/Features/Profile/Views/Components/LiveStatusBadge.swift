@@ -51,16 +51,17 @@ struct LiveStatusBadge: View {
 
   private var badgeLabel: some View {
     Text("LIVE", comment: "Uppercase badge overlaid on a profile avatar when the user is currently live streaming.")
-      .designFont(
-        size: DesignTokens.FontSize.micro,
+      .appFont(
+        size: Typography.Size.micro,
         weight: .bold,
-        letterSpacing: DesignTokens.LetterSpacing.wide
+        relativeTo: .caption2
       )
+      .tracking(Typography.LetterSpacing.wide)
       .foregroundStyle(.white)
       .padding(.horizontal, 6)
       .padding(.vertical, 2)
       .background(Capsule().fill(Color.red))
-      .padding(DesignTokens.Size.borderBold)
+      .padding(Space.hairline)
       .background(Capsule().fill(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)))
       .contentShape(Capsule())
   }
