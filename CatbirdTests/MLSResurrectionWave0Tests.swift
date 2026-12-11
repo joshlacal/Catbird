@@ -1814,12 +1814,13 @@ struct MLSResurrectionWave0Tests {
         detail: "The actual coordinator reports recovery attention and both recovery readiness rows render Not Ready."
       )
 
-      _ = try #require(
+      let initialAcknowledge = try #require(
         await revealSecurityElement(
           identifier: "labyrinth-acknowledge-generated-recovery-code",
           in: surface
         )
       )
+      #expect(initialAcknowledge.traits.contains(.notEnabled))
       #expect(
         securityLabels(in: surface).contains {
           $0.localizedCaseInsensitiveContains("Save this 40-character recovery code")
@@ -1827,8 +1828,58 @@ struct MLSResurrectionWave0Tests {
       )
       try captureSecuritySurface(
         surface,
+        name: "recovery-code-display-ack-disabled",
+        detail: "The synthetic one-shot code is rendered by the production recovery view and acknowledgement stays disabled until two-group spot-check verification completes."
+      )
+
+      let continueToVerify = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-continue-to-verify-recovery-code",
+          in: surface
+        )
+      )
+      #expect(continueToVerify.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+
+      #expect(
+        !securityElements(in: surface).contains {
+          $0.identifier == "labyrinth-generated-recovery-code"
+        }
+      )
+
+      _ = await revealSecurityElement(
+        identifier: "labyrinth-verify-recovery-code-first",
+        in: surface
+      )
+      _ = await revealSecurityElement(
+        identifier: "labyrinth-verify-recovery-code-second",
+        in: surface
+      )
+      let fieldsReady = await waitForSecuritySurface(in: surface) {
+        self.spotCheckVerificationFields(in: surface).count == 2
+      }
+      #expect(fieldsReady)
+
+      let codeGroups = RecoveryCodeFormatting.format10x4Groups(recoveryCode.code)
+      let verificationFields = spotCheckVerificationFields(in: surface)
+      #expect(verificationFields.count == 2)
+      for (field, groupNumber) in verificationFields {
+        #expect(codeGroups.indices.contains(groupNumber - 1))
+        field.text = codeGroups[groupNumber - 1].lowercased()
+        field.sendActions(for: .editingChanged)
+      }
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await revealSecurityElement(
+          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          in: surface
+        )
+      )
+      try captureSecuritySurface(
+        surface,
         name: "recovery-code-saved-acknowledgement-ready",
-        detail: "The synthetic one-shot code is rendered by the production recovery view and the explicit save acknowledgement is enabled."
+        detail: "After matching both spot-check groups, the explicit save acknowledgement is enabled."
       )
       let acknowledge = try #require(
         await waitForSecurityElement(
@@ -1909,6 +1960,35 @@ struct MLSResurrectionWave0Tests {
     let fields = securityDescendants(of: host.window).compactMap { $0 as? UITextField }
     return fields.first { $0.accessibilityIdentifier == identifier }
       ?? fields.first { $0.placeholder == placeholder }
+  }
+
+  @MainActor
+  private func parseSpotCheckGroupNumber(from textField: UITextField) -> Int? {
+    let candidates = [
+      textField.placeholder,
+      textField.attributedPlaceholder?.string,
+      textField.accessibilityLabel,
+    ].compactMap { $0 }
+    for candidate in candidates {
+      guard let range = candidate.range(of: "Group ") else { continue }
+      let digits = candidate[range.upperBound...].prefix { $0.isNumber }
+      if let number = Int(digits), (1...10).contains(number) {
+        return number
+      }
+    }
+    return nil
+  }
+
+  @MainActor
+  private func spotCheckVerificationFields(
+    in host: SecuritySurfaceHost
+  ) -> [(UITextField, Int)] {
+    securityDescendants(of: host.window)
+      .compactMap { $0 as? UITextField }
+      .compactMap { field in
+        guard let groupNumber = parseSpotCheckGroupNumber(from: field) else { return nil }
+        return (field, groupNumber)
+      }
   }
 
   @MainActor
