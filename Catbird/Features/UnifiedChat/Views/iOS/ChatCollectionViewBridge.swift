@@ -62,6 +62,10 @@ struct InlineComposerConfig {
   /// `onHintShown` lets the owner clear it.
   var hintMessage: String?
   var onHintShown: (() -> Void)?
+
+  /// The chat the keyboard may read to suggest replies (Smart Reply); nil
+  /// gives the keyboard nothing.
+  var smartReply: ChatSmartReplyConversation?
 }
 
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {

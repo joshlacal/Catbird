@@ -537,9 +537,11 @@ private struct LogExportView: View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     SystemLogView()
   }
 }
+#endif
 

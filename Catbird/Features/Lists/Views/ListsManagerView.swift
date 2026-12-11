@@ -706,9 +706,11 @@ private struct ListsManagerTitleDisplayModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("ListsManagerView") {
   NavigationStack {
     ListsManagerView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

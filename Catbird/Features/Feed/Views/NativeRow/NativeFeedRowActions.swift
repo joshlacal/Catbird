@@ -57,10 +57,16 @@ struct NativeFeedRowActions {
   let openLink: (URL) -> Void
   /// A tap on an image inside a native image grid (post or quote), opening `EnhancedImageViewer`.
   let openImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void
+  /// Optional zoom-aware image viewer handler carrying the live UIKit zoom source and decoded
+  /// thumbnails captured at tap time. When `nil`, callers fall back to `openImages`.
+  let openImagesWithZoom: (([AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]) -> Void)?
   /// A tap on an `ALT` badge on an image, presenting the alt text sheet/popover.
   let showAltText: (String) -> Void
   /// A tap on a native video embed, presenting `FullscreenVideoPlayerView`.
   let openFullscreenVideo: (AVPlayer, VideoModel) -> Void
+  /// Optional zoom-aware fullscreen video handler carrying the live UIKit zoom source captured at
+  /// tap time. When `nil`, callers fall back to `openFullscreenVideo`.
+  let openFullscreenVideoWithZoom: ((AVPlayer, VideoModel, NativeRowMediaZoomSource?) -> Void)?
   /// The reply, repost, quote, like and share handlers of the post's action bar.
   let actionBar: (AppBskyFeedDefs.PostView) -> FeedActionBarActions
   /// The options menu's items, built each time the menu opens (`PostOptionsMenuBuilder`).
@@ -86,8 +92,10 @@ struct NativeFeedRowActions {
     openProfile: @escaping (String) -> Void,
     openLink: @escaping (URL) -> Void,
     openImages: @escaping ([AppBskyEmbedImages.ViewImage], Int) -> Void = { _, _ in },
+    openImagesWithZoom: (([AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]) -> Void)? = nil,
     showAltText: @escaping (String) -> Void = { _ in },
     openFullscreenVideo: @escaping (AVPlayer, VideoModel) -> Void = { _, _ in },
+    openFullscreenVideoWithZoom: ((AVPlayer, VideoModel, NativeRowMediaZoomSource?) -> Void)? = nil,
     actionBar: @escaping (AppBskyFeedDefs.PostView) -> FeedActionBarActions,
     optionsMenu: @escaping (AppBskyFeedDefs.PostView) -> [UIMenuElement],
     layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void,
@@ -101,8 +109,10 @@ struct NativeFeedRowActions {
     self.openProfile = openProfile
     self.openLink = openLink
     self.openImages = openImages
+    self.openImagesWithZoom = openImagesWithZoom
     self.showAltText = showAltText
     self.openFullscreenVideo = openFullscreenVideo
+    self.openFullscreenVideoWithZoom = openFullscreenVideoWithZoom
     self.actionBar = actionBar
     self.optionsMenu = optionsMenu
     self.layoutWidthChanged = layoutWidthChanged
@@ -110,6 +120,31 @@ struct NativeFeedRowActions {
     self.optionsMenuForRow = optionsMenuForRow
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
     self.linkPreviewBrowser = linkPreviewBrowser
+  }
+
+  func presentImages(
+    _ images: [AppBskyEmbedImages.ViewImage],
+    index: Int,
+    zoomSource: NativeRowMediaZoomSource?,
+    placeholderImages: [String: UIImage] = [:]
+  ) {
+    if let openImagesWithZoom {
+      openImagesWithZoom(images, index, zoomSource, placeholderImages)
+    } else {
+      openImages(images, index)
+    }
+  }
+
+  func presentFullscreenVideo(
+    player: AVPlayer,
+    model: VideoModel,
+    zoomSource: NativeRowMediaZoomSource?
+  ) {
+    if let openFullscreenVideoWithZoom {
+      openFullscreenVideoWithZoom(player, model, zoomSource)
+    } else {
+      openFullscreenVideo(player, model)
+    }
   }
 }
 

@@ -22,7 +22,18 @@ struct RepositoryConnectionsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Experimental warning header
-                ExperimentalConnectionsHeader(repository: repository)
+                RepositoryExperimentalHeader(
+                    title: "CONNECTIONS ANALYSIS",
+                    subtitle: Text(
+                        "Social connections parsed from \(repository.userHandle)'s repository data. Results may be incomplete.",
+                        comment: "Disclaimer header on connections analysis view. Placeholder is the repository owner's handle."
+                    ),
+                    stats: [
+                        RepositoryExperimentalStat(label: "Connections", value: repository.connectionCount.formatted(.number)),
+                        RepositoryExperimentalStat(label: "Success Rate", value: repository.successRate),
+                        RepositoryExperimentalStat(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
+                    ]
+                )
                     .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
                 
                 // Main content
@@ -111,7 +122,7 @@ struct RepositoryConnectionsView: View {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
                         Text("Loading connections...")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding()
                 }
@@ -128,7 +139,7 @@ struct RepositoryConnectionsView: View {
         VStack(spacing: 20) {
             Image(systemName: "person.2.badge.minus")
                 .appFont(size: 64)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Text("No Connection Data")
                 .appFont(AppTextRole.title2)
@@ -136,7 +147,7 @@ struct RepositoryConnectionsView: View {
             
             Text("No social connections found in this repository. This could indicate parsing issues or no follow/follower records in the backup.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Button("Retry Loading") {
                 viewModel.loadConnections()
@@ -257,44 +268,6 @@ final class ConnectionsViewModel {
 
 // MARK: - Supporting Views
 
-private struct ExperimentalConnectionsHeader: View {
-    let repository: RepositoryRecord
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("CONNECTIONS ANALYSIS")
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.orange)
-                    
-                    Text(
-                        "Social connections parsed from \(repository.userHandle)'s repository data. Results may be incomplete.",
-                        comment: "Disclaimer header on connections analysis view. Placeholder is the repository owner's handle."
-                    )
-                        .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
-                }
-                
-                Spacer()
-            }
-            
-            // Statistics row
-            HStack(spacing: 16) {
-                StatisticBadge(label: "Connections", value: repository.connectionCount.formatted(.number))
-                StatisticBadge(label: "Success Rate", value: repository.successRate)
-                StatisticBadge(label: "Confidence", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(0))))
-                Spacer()
-            }
-        }
-        .padding()
-    }
-}
-
 private struct ConnectionsSummaryView: View {
     var viewModel: ConnectionsViewModel
     
@@ -334,7 +307,7 @@ private struct ConnectionTypeSummary: View {
         VStack(spacing: 8) {
             HStack {
                 Image(systemName: displayInfo.icon)
-                    .foregroundColor(displayInfo.color)
+                    .foregroundStyle(displayInfo.color)
                 Text(displayInfo.name)
                     .appFont(AppTextRole.caption)
                     .fontWeight(.medium)
@@ -345,7 +318,7 @@ private struct ConnectionTypeSummary: View {
                 Text(count, format: .number)
                     .appFont(AppTextRole.title2)
                     .fontWeight(.bold)
-                    .foregroundColor(displayInfo.color)
+                    .foregroundStyle(displayInfo.color)
                 Spacer()
             }
         }
@@ -400,11 +373,11 @@ private struct ConnectionRowView: View {
                         Text(verbatim: shortDID)
                             .appFont(AppTextRole.body)
                             .fontWeight(.medium)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                         
                         Text(connection.ageDescription)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Spacer()
@@ -412,18 +385,18 @@ private struct ConnectionRowView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         if !connection.parseSuccessful {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.orange)
+                                .foregroundStyle(.orange)
                                 .appFont(AppTextRole.caption)
                         }
                         
-                        ConfidenceBadge(confidence: connection.parseConfidence)
+                        RepositoryConfidenceBadge(confidence: connection.parseConfidence)
                     }
                 }
                 
                 if connection.targetUserDID != shortDID {
                     Text(verbatim: connection.targetUserDID)
                         .appFont(AppTextRole.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -449,16 +422,16 @@ private struct ConnectionTypeIcon: View {
             switch type.lowercased() {
             case "follow":
                 Image(systemName: "person.badge.plus.fill")
-                    .foregroundColor(Color.accentColor)
+                    .foregroundStyle(Color.accentColor)
             case "block":
                 Image(systemName: "person.badge.minus.fill")
-                    .foregroundColor(.red)
+                    .foregroundStyle(.red)
             case "mute":
                 Image(systemName: "speaker.slash.fill")
-                    .foregroundColor(.orange)
+                    .foregroundStyle(.orange)
             default:
                 Image(systemName: "person.2.fill")
-                    .foregroundColor(.gray)
+                    .foregroundStyle(.gray)
             }
         }
         .appFont(AppTextRole.caption)
@@ -473,7 +446,7 @@ private struct ConnectionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Connection header
@@ -490,7 +463,7 @@ private struct ConnectionDetailView: View {
                         
                         Text(connection.ageDescription)
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     
                     Divider()
@@ -535,7 +508,7 @@ private struct ConnectionDetailView: View {
                     }
                 }
             }
-            .modifier(ConnectionRawDataSheet(connection: connection))
+            .modifier(RepositoryRawDataSheet(rawCBORData: connection.rawCBORData))
         }
     }
 }
@@ -548,17 +521,17 @@ private struct ConnectionMetadataGrid: View {
             GridItem(.flexible()),
             GridItem(.flexible())
         ], spacing: 12) {
-            MetadataItem(label: "Connection Type", value: connection.connectionType.capitalized)
-            MetadataItem(label: "Record Key", value: connection.recordKey)
-            MetadataItem(label: "Target DID", value: connection.targetUserDID)
-            MetadataItem(label: "Confidence", value: connection.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
-            MetadataItem(
+            RepositoryMetadataItem(label: "Connection Type", value: connection.connectionType.capitalized)
+            RepositoryMetadataItem(label: "Record Key", value: connection.recordKey)
+            RepositoryMetadataItem(label: "Target DID", value: connection.targetUserDID)
+            RepositoryMetadataItem(label: "Confidence", value: connection.parseConfidence.formatted(.percent.precision(.fractionLength(1))))
+            RepositoryMetadataItem(
                 label: "Parse Status",
                 value: connection.parseSuccessful
                     ? String(localized: "Success", comment: "Record parse status when parsing succeeded.")
                     : String(localized: "Failed", comment: "Record parse status when parsing failed.")
             )
-            MetadataItem(label: "Created", value: connection.createdAt.formatted(date: .abbreviated, time: .shortened))
+            RepositoryMetadataItem(label: "Created", value: connection.createdAt.formatted(date: .abbreviated, time: .shortened))
         }
     }
 }
@@ -574,7 +547,7 @@ private struct ConnectionTechnicalDetailsView: View {
                 Spacer()
                 Text(verbatim: connection.recordCID)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             
@@ -584,7 +557,7 @@ private struct ConnectionTechnicalDetailsView: View {
                 Spacer()
                 Text("\(connection.rawCBORData.count) bytes", comment: "Byte size of raw CBOR record data.")
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding()
@@ -593,58 +566,6 @@ private struct ConnectionTechnicalDetailsView: View {
     }
 }
 
-#if DEBUG
-private struct ConnectionRawDataView: View {
-    let connection: ParsedConnection
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Warning
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                        
-                        Text("Raw CBOR data for debugging purposes only")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                    .background(Color.orange.opacity(0.1))
-                    .clipShape(Radius.sm.shape)
-                    
-                    // Raw data
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CBOR Data (\(connection.rawCBORData.count) bytes)", comment: "Section header showing raw CBOR payload size in bytes.")
-                            .appFont(AppTextRole.headline)
-                        
-                        Text(verbatim: connection.rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
-                            .font(.system(.caption, design: .monospaced))
-                            .padding()
-                            .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                            .clipShape(Radius.sm.shape)
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Raw Data")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-#endif
-
 // MARK: - Analytics View
 
 private struct ConnectionsAnalyticsView: View {
@@ -652,7 +573,7 @@ private struct ConnectionsAnalyticsView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Summary statistics
@@ -665,32 +586,32 @@ private struct ConnectionsAnalyticsView: View {
                             GridItem(.flexible()),
                             GridItem(.flexible())
                         ], spacing: 12) {
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Total Connections",
                                 value: viewModel.connections.count.formatted(.number),
                                 icon: "person.2",
-                                color: .blue
+                                tone: .accent
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Connection Types",
                                 value: viewModel.connectionsByType.count.formatted(.number),
                                 icon: "list.bullet",
-                                color: .green
+                                tone: .success
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Parse Success",
                                 value: parseSuccessRate.formatted(.percent.precision(.fractionLength(1))),
                                 icon: "checkmark.circle",
-                                color: .green
+                                tone: .success
                             )
                             
-                            AnalyticsCard(
+                            RepositoryAnalyticsCard(
                                 title: "Avg Confidence",
                                 value: averageConfidence.formatted(.percent.precision(.fractionLength(1))),
                                 icon: "chart.bar",
-                                color: .orange
+                                tone: .warning
                             )
                         }
                     }
@@ -752,34 +673,6 @@ private struct ConnectionsAnalyticsView: View {
         guard !viewModel.connections.isEmpty else { return 0 }
         let total = viewModel.connections.reduce(0) { $0 + $1.parseConfidence }
         return total / Double(viewModel.connections.count)
-    }
-}
-
-private struct AnalyticsCard: View {
-    let title: LocalizedStringResource
-    let value: String
-    let icon: String
-    let color: Color
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundColor(color)
-                Text(title)
-                    .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
-                Spacer()
-            }
-            
-            Text(verbatim: value)
-                .appFont(AppTextRole.title2)
-                .fontWeight(.bold)
-                .foregroundColor(color)
-        }
-        .padding()
-        .background(color.opacity(0.1))
-        .clipShape(Radius.sm.shape)
     }
 }
 
@@ -846,65 +739,6 @@ enum ConnectionSortOrder: String, CaseIterable {
     }
 }
 
-// Reuse some components from other views
-private struct StatisticBadge: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .center, spacing: 2) {
-            Text(verbatim: value)
-                .appFont(AppTextRole.caption)
-                .fontWeight(.semibold)
-            Text(label)
-                .appFont(AppTextRole.caption2)
-                .foregroundColor(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-private struct ConfidenceBadge: View {
-    let confidence: Double
-
-    private var tone: CatbirdBadgeTone {
-        if confidence >= 0.9 {
-            return .success
-        } else if confidence >= 0.7 {
-            return .warning
-        } else {
-            return .danger
-        }
-    }
-
-    var body: some View {
-        CatbirdBadge(Text(confidence, format: .percent.precision(.fractionLength(0))), tone: tone)
-    }
-}
-
-private struct MetadataItem: View {
-    let label: LocalizedStringResource
-    let value: String
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            Text(verbatim: value)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
-    }
-}
-
 #Preview {
     let sampleRepository = RepositoryRecord(
         backupRecordID: UUID(),
@@ -915,33 +749,4 @@ private struct MetadataItem: View {
     
     return RepositoryConnectionsView(repository: sampleRepository)
         .modelContainer(for: [RepositoryRecord.self, ParsedConnection.self], inMemory: true)
-}
-
-// MARK: - Debug Raw Data
-
-/// Adds the "Raw Data" toolbar button and its sheet in debug builds only.
-/// Release builds get the content unchanged.
-private struct ConnectionRawDataSheet: ViewModifier {
-    let connection: ParsedConnection
-    #if DEBUG
-    @State private var showingRawData = false
-    #endif
-
-    func body(content: Content) -> some View {
-        #if DEBUG
-        content
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Raw Data") {
-                        showingRawData = true
-                    }
-                }
-            }
-            .sheet(isPresented: $showingRawData) {
-                ConnectionRawDataView(connection: connection)
-            }
-        #else
-        content
-        #endif
-    }
 }
