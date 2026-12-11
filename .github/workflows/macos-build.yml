@@ -1,7 +1,8 @@
 name: macOS Build
 
 # The other workflows build Catbird for iOS only, so a change that breaks the
-# Mac app could merge unnoticed. This compiles the Catbird scheme for macOS.
+# Mac app or macOS unit tests could merge unnoticed. This builds and runs the
+# MacOSTests test plan for macOS.
 
 on:
   pull_request:
@@ -13,6 +14,7 @@ on:
       - "SharedDraftImporter/**"
       - "CatbirdTests/**"
       - "Catbird.xcodeproj/**"
+      - "TestPlans/**"
       - "Packages/**"
       - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
       - ".github/actions/setup-xcode-workspace/**"
@@ -29,6 +31,7 @@ on:
       - "SharedDraftImporter/**"
       - "CatbirdTests/**"
       - "Catbird.xcodeproj/**"
+      - "TestPlans/**"
       - "Packages/**"
       - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
       - ".github/actions/setup-xcode-workspace/**"
@@ -38,7 +41,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: macos-build-${{ github.ref }}
+  group: macos-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -73,25 +76,66 @@ jobs:
           cache_derived_data: "true"
           platform: macos
 
-      - name: Build Catbird for macOS
+      - name: Build and run macOS unit tests
         run: |
           set -euo pipefail
-          xcodebuild build \
+          result_bundle="$VALIDATION_DIR/macos-tests.xcresult"
+          set +e
+          xcodebuild test \
             -project Catbird.xcodeproj \
             -scheme Catbird \
+            -testPlan MacOSTests \
             -configuration Debug \
-            -destination 'generic/platform=macOS' \
+            -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath "$result_bundle" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -enableCodeCoverage YES \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
             DEBUG_INFORMATION_FORMAT=dwarf \
-            2>&1 | tee "$VALIDATION_DIR/macos-build.log"
+            2>&1 | tee "$VALIDATION_DIR/macos-tests.log"
+          xcode_status=${PIPESTATUS[0]}
+          set -e
 
-      - name: Preserve build logs
+          if [[ ! -d "$result_bundle" ]]; then
+            echo "xcodebuild produced no macOS xcresult bundle at $result_bundle" >&2
+            exit 1
+          fi
+
+          xcrun xcresulttool get test-results tests \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/macos-tests.json"
+          if ! jq empty "$VALIDATION_DIR/macos-tests.json"; then
+            echo "macOS xcresult test report was not valid JSON" >&2
+            exit 1
+          fi
+
+          xcrun xccov view --report --json "$result_bundle" > "$VALIDATION_DIR/macos-coverage.json" || true
+
+          if [[ "$xcode_status" -ne 0 ]]; then
+            echo "macOS xcodebuild test failed with status $xcode_status" >&2
+            exit "$xcode_status"
+          fi
+
+          # Verify both macOS-configured suites executed and passed.
+          for suite in MLSCleanSlateDataSourceAndGateTests MacOSNavigationAndCommandsTests; do
+            total="$(jq --arg p "$suite/" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)))] | length' "$VALIDATION_DIR/macos-tests.json")"
+            passed="$(jq --arg p "$suite/" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)) and .result == "Passed")] | length' "$VALIDATION_DIR/macos-tests.json")"
+            echo "macOS suite $suite: discovered=$total passed=$passed"
+            if [[ "$total" -eq 0 || "$total" -ne "$passed" ]]; then
+              echo "macOS suite $suite did not fully pass (discovered=$total, passed=$passed)" >&2
+              exit 1
+            fi
+          done
+
+      - name: Preserve macOS test and build validation reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-build-validation
-          path: macos-build-validation/
+          path: ${{ env.VALIDATION_DIR }}/
           if-no-files-found: warn

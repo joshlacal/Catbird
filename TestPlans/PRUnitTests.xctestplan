@@ -1,0 +1,29 @@
+{
+  "configurations" : [
+    {
+      "id" : "A4F6B8D2-1E3C-4A9B-8F7E-2C5D9A1B3E01",
+      "name" : "PR Unit Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "skippedTests" : [
+
+      ],
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E94102D60132A00D3E1DD",
+        "name" : "CatbirdTests"
+      }
+    }
+  ],
+  "version" : 1
+}
