@@ -9,37 +9,68 @@ import Petrel
 /// with a 50 MB per-blob cap and 150 MB LRU disk budget.
 actor TileResourceLoader {
   typealias BlobFetcher = @Sendable (URL) async throws -> Data
+  typealias IntegrityVerifier = @Sendable (Data, String, Int?) async throws -> Void
 
   static let shared = TileResourceLoader()
   static let defaultMaxBlobBytes: Int = 50 * 1024 * 1024
   static let defaultMaxCacheBytes: Int = 150 * 1024 * 1024
+  static let defaultTouchThrottleInterval: Duration = .seconds(30)
+
+  private struct DiskLedgerEntry {
+    var size: Int
+    var lastAccessed: Date
+  }
+
+  private enum ColdLoadOutcome: Sendable {
+    case disk(Data)
+    case network(Data)
+  }
 
   private let logger = Logger(subsystem: "blue.catbird", category: "TileResourceLoader")
-  private let diskCache: TileBlobDiskCache
+  private let diskStorage: any TileBlobDiskStoring
   private let maxBlobBytes: Int
   private let maxCacheBytes: Int
   private let fetcher: BlobFetcher?
+  private let integrityVerifier: IntegrityVerifier
+  private let touchThrottleInterval: Duration
 
   private var memoryCache: [String: Data] = [:]
   private var memoryAccessOrder: [String] = []
   private var memoryCacheBytes: Int = 0
   private var inFlightTasks: [String: Task<Data, Error>] = [:]
 
+  private var diskLedger: [String: DiskLedgerEntry] = [:]
+  private var diskLedgerBytes: Int = 0
+  private var isDiskLedgerSeeded: Bool = false
+  private var diskLedgerSeedTask: Task<[DiskBlobMetadata], Never>?
+  private var diskLedgerGeneration: Int = 0
+  private var lastTouchTimes: [String: ContinuousClock.Instant] = [:]
+
   init(
     cacheDirectory: URL? = nil,
     maxBlobBytes: Int = TileResourceLoader.defaultMaxBlobBytes,
     maxCacheBytes: Int = TileResourceLoader.defaultMaxCacheBytes,
-    fetcher: BlobFetcher? = nil
+    fetcher: BlobFetcher? = nil,
+    diskStorage: (any TileBlobDiskStoring)? = nil,
+    integrityVerifier: @escaping IntegrityVerifier = { data, cid, expectedSize in
+      try TileResourceLoader.verifyIntegrity(data: data, expectedCID: cid, expectedSize: expectedSize)
+    },
+    touchThrottleInterval: Duration = TileResourceLoader.defaultTouchThrottleInterval
   ) {
     self.maxBlobBytes = maxBlobBytes
     self.maxCacheBytes = maxCacheBytes
     self.fetcher = fetcher
-    let resolvedDir = cacheDirectory ?? FileManager.default
-      .urls(for: .cachesDirectory, in: .userDomainMask)
-      .first?
-      .appendingPathComponent("TileCache", isDirectory: true)
-    self.diskCache = TileBlobDiskCache(directory: resolvedDir, maxCacheBytes: maxCacheBytes)
-    self.diskCache.ensureDirectoryExists()
+    self.integrityVerifier = integrityVerifier
+    self.touchThrottleInterval = touchThrottleInterval
+    if let diskStorage {
+      self.diskStorage = diskStorage
+    } else {
+      let resolvedDir = cacheDirectory ?? FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?
+        .appendingPathComponent("TileCache", isDirectory: true)
+      self.diskStorage = TileBlobDiskCache(directory: resolvedDir)
+    }
   }
 
   /// Verifies that `data` matches `expectedCID` (SHA-256 CIDv1) and optional `expectedSize`.
@@ -76,8 +107,11 @@ actor TileResourceLoader {
   ) async throws -> CachedTileResource {
     try validateExpectedSize(expectedSize)
 
-    if let cachedData = try cachedRawData(forCID: cid, expectedSize: expectedSize) {
-      return CachedTileResource(cid: cid, data: cachedData, contentType: contentType)
+    if let memData = memoryCache[cid] {
+      if let expectedSize, memData.count != expectedSize { throw TileResourceError.cidMismatch }
+      recordMemoryAccess(cid: cid)
+      scheduleThrottledTouch(cid: cid)
+      return CachedTileResource(cid: cid, data: memData, contentType: contentType)
     }
 
     if let existingTask = inFlightTasks[cid] {
@@ -86,13 +120,13 @@ actor TileResourceLoader {
       return CachedTileResource(cid: cid, data: data, contentType: contentType)
     }
 
-    let verifiedData = try await fetchAndCacheBlob(
+    let data = try await loadColdBlob(
       cid: cid,
-      expectedSize: expectedSize,
       authorDID: authorDID,
       pdsURL: pdsURL
     )
-    return CachedTileResource(cid: cid, data: verifiedData, contentType: contentType)
+    if let expectedSize, data.count != expectedSize { throw TileResourceError.cidMismatch }
+    return CachedTileResource(cid: cid, data: data, contentType: contentType)
   }
 
   /// Builds the HTTPS `com.atproto.sync.getBlob` URL on `pdsURL`.
@@ -118,11 +152,18 @@ actor TileResourceLoader {
   }
 
   /// Clear all memory and disk cached tile blobs.
-  func clearCache() {
+  func clearCache() async {
     memoryCache.removeAll()
     memoryAccessOrder.removeAll()
     memoryCacheBytes = 0
-    diskCache.clear()
+    diskLedger.removeAll()
+    diskLedgerBytes = 0
+    diskLedgerGeneration += 1
+    isDiskLedgerSeeded = true
+    diskLedgerSeedTask?.cancel()
+    diskLedgerSeedTask = nil
+    lastTouchTimes.removeAll()
+    await diskStorage.clear()
   }
 
   private func validateExpectedSize(_ expectedSize: Int?) throws {
@@ -133,65 +174,178 @@ actor TileResourceLoader {
     }
   }
 
-  private func cachedRawData(forCID cid: String, expectedSize: Int?) throws -> Data? {
-    if let memData = memoryCache[cid] {
-      if let expectedSize, memData.count != expectedSize { throw TileResourceError.cidMismatch }
-      recordMemoryAccess(cid: cid)
-      diskCache.touch(cid: cid)
-      return memData
-    }
-
-    guard let diskData = diskCache.read(cid: cid) else { return nil }
-    if diskData.count > maxBlobBytes {
-      diskCache.remove(cid: cid)
-      throw TileResourceError.blobTooLarge(size: diskData.count, limit: maxBlobBytes)
-    }
-    guard (try? Self.verifyIntegrity(data: diskData, expectedCID: cid, expectedSize: nil)) != nil else {
-      logger.warning("Purging corrupted disk cache entry for CID: \(cid, privacy: .public)")
-      diskCache.remove(cid: cid)
-      return nil
-    }
-    if let expectedSize, diskData.count != expectedSize { throw TileResourceError.cidMismatch }
-    storeInMemoryCache(diskData, forCID: cid)
-    diskCache.touch(cid: cid)
-    return diskData
-  }
-
-  private func fetchAndCacheBlob(
+  private func loadColdBlob(
     cid: String,
-    expectedSize: Int?,
     authorDID: String,
     pdsURL: URL
   ) async throws -> Data {
-    guard let url = blobURL(cid: cid, authorDID: authorDID, pdsURL: pdsURL) else {
-      throw TileResourceError.invalidURL
-    }
+    let resolvedURL = blobURL(cid: cid, authorDID: authorDID, pdsURL: pdsURL)
+    let storage = diskStorage
     let maxBytes = maxBlobBytes
     let customFetcher = fetcher
-    let fetchTask = Task<Data, Error> {
+    let verifier = integrityVerifier
+    let log = logger
+
+    let offActorTask = Self.startColdBlobTask(
+      cid: cid,
+      resolvedURL: resolvedURL,
+      maxBlobBytes: maxBytes,
+      storage: storage,
+      customFetcher: customFetcher,
+      verifier: verifier,
+      logger: log
+    )
+
+    let coalescedTask = Task<Data, Error> {
+      do {
+        let outcome = try await offActorTask.value
+        switch outcome {
+        case .disk(let diskData):
+          self.storeInMemoryCache(diskData, forCID: cid)
+          self.scheduleThrottledTouch(cid: cid)
+          return diskData
+        case .network(let networkData):
+          self.storeInMemoryCache(networkData, forCID: cid)
+          await self.persistAndEvict(data: networkData, cid: cid)
+          return networkData
+        }
+      } catch {
+        self.removeFromDiskLedger(cid: cid)
+        throw error
+      }
+    }
+
+    inFlightTasks[cid] = coalescedTask
+    defer { inFlightTasks.removeValue(forKey: cid) }
+    return try await coalescedTask.value
+  }
+
+  private nonisolated static func startColdBlobTask(
+    cid: String,
+    resolvedURL: URL?,
+    maxBlobBytes: Int,
+    storage: any TileBlobDiskStoring,
+    customFetcher: BlobFetcher?,
+    verifier: @escaping IntegrityVerifier,
+    logger: Logger
+  ) -> Task<ColdLoadOutcome, Error> {
+    Task.detached(priority: Task.currentPriority) {
+      if let diskData = await storage.read(cid: cid) {
+        if diskData.count > maxBlobBytes {
+          await storage.remove(cid: cid)
+          throw TileResourceError.blobTooLarge(size: diskData.count, limit: maxBlobBytes)
+        }
+        if (try? await verifier(diskData, cid, nil)) != nil {
+          return .disk(diskData)
+        }
+        logger.warning("Purging corrupted disk cache entry for CID: \(cid, privacy: .public)")
+        await storage.remove(cid: cid)
+      }
+
+      guard let url = resolvedURL else {
+        throw TileResourceError.invalidURL
+      }
       let data: Data
       if let customFetcher {
         data = try await customFetcher(url)
       } else {
-        data = try await Self.defaultFetchBlob(from: url, maxBlobBytes: maxBytes)
+        data = try await Self.defaultFetchBlob(from: url, maxBlobBytes: maxBlobBytes)
       }
-      guard data.count <= maxBytes else {
-        throw TileResourceError.blobTooLarge(size: data.count, limit: maxBytes)
+      guard data.count <= maxBlobBytes else {
+        throw TileResourceError.blobTooLarge(size: data.count, limit: maxBlobBytes)
       }
-      try Self.verifyIntegrity(data: data, expectedCID: cid, expectedSize: expectedSize)
-      return data
+      try await verifier(data, cid, nil)
+      return .network(data)
     }
+  }
 
-    inFlightTasks[cid] = fetchTask
-    defer { inFlightTasks.removeValue(forKey: cid) }
+  private func persistAndEvict(data: Data, cid: String) async {
+    await ensureDiskLedgerSeeded()
+    let writeDate = Date()
+    await diskStorage.write(data, cid: cid)
+    recordDiskWrite(cid: cid, size: data.count, accessedAt: writeDate)
 
-    let verifiedData = try await fetchTask.value
-    storeInMemoryCache(verifiedData, forCID: cid)
-    diskCache.write(verifiedData, cid: cid)
-    for evictedCID in diskCache.evictIfNeeded() {
-      removeFromMemoryCache(cid: evictedCID)
+    let evictedCIDs = selectEvictionsIfNeeded()
+    guard !evictedCIDs.isEmpty else { return }
+    let storage = diskStorage
+    for evictedCID in evictedCIDs {
+      await storage.remove(cid: evictedCID)
     }
-    return verifiedData
+  }
+
+  private func ensureDiskLedgerSeeded() async {
+    if isDiskLedgerSeeded { return }
+    if let existingSeed = diskLedgerSeedTask {
+      _ = await existingSeed.value
+      return
+    }
+    let generation = diskLedgerGeneration
+    let storage = diskStorage
+    let seedTask = Task<[DiskBlobMetadata], Never> {
+      await storage.scanAll()
+    }
+    diskLedgerSeedTask = seedTask
+    let existingEntries = await seedTask.value
+    diskLedgerSeedTask = nil
+    guard generation == diskLedgerGeneration, !isDiskLedgerSeeded else { return }
+    for entry in existingEntries {
+      if diskLedger[entry.cid] == nil {
+        diskLedger[entry.cid] = DiskLedgerEntry(size: entry.size, lastAccessed: entry.modified)
+        diskLedgerBytes += entry.size
+      }
+    }
+    isDiskLedgerSeeded = true
+  }
+
+  private func recordDiskWrite(cid: String, size: Int, accessedAt: Date) {
+    if let existing = diskLedger[cid] {
+      diskLedgerBytes -= existing.size
+    }
+    diskLedger[cid] = DiskLedgerEntry(size: size, lastAccessed: accessedAt)
+    diskLedgerBytes += size
+  }
+
+  private func removeFromDiskLedger(cid: String) {
+    if let removed = diskLedger.removeValue(forKey: cid) {
+      diskLedgerBytes -= removed.size
+    }
+    lastTouchTimes.removeValue(forKey: cid)
+  }
+
+  private func selectEvictionsIfNeeded() -> [String] {
+    guard diskLedgerBytes > maxCacheBytes else { return [] }
+    let sorted = diskLedger.sorted { lhs, rhs in
+      if lhs.value.lastAccessed != rhs.value.lastAccessed {
+        return lhs.value.lastAccessed < rhs.value.lastAccessed
+      }
+      return lhs.key < rhs.key
+    }
+    var evicted: [String] = []
+    for (cid, entry) in sorted where diskLedgerBytes > maxCacheBytes {
+      diskLedger.removeValue(forKey: cid)
+      diskLedgerBytes -= entry.size
+      lastTouchTimes.removeValue(forKey: cid)
+      removeFromMemoryCache(cid: cid)
+      evicted.append(cid)
+    }
+    return evicted
+  }
+
+  private func scheduleThrottledTouch(cid: String) {
+    let touchDate = Date()
+    if var entry = diskLedger[cid] {
+      entry.lastAccessed = touchDate
+      diskLedger[cid] = entry
+    }
+    let nowInstant = ContinuousClock.now
+    if let lastTouch = lastTouchTimes[cid], nowInstant - lastTouch < touchThrottleInterval {
+      return
+    }
+    lastTouchTimes[cid] = nowInstant
+    let storage = diskStorage
+    Task.detached(priority: .utility) {
+      await storage.touch(cid: cid, at: touchDate)
+    }
   }
 
   /// The PDS is chosen by the tile's author, so blob fetches are untrusted: HTTPS only, every
@@ -254,76 +408,82 @@ actor TileResourceLoader {
 
 // MARK: - TileBlobDiskCache
 
-private struct TileBlobDiskCache: Sendable {
-  private struct DiskBlobEntry {
-    let url: URL
-    let cid: String
-    let size: Int
-    let modified: Date
-  }
+struct DiskBlobMetadata: Sendable {
+  let cid: String
+  let size: Int
+  let modified: Date
+}
 
+protocol TileBlobDiskStoring: Sendable {
+  func read(cid: String) async -> Data?
+  func write(_ data: Data, cid: String) async
+  func touch(cid: String, at date: Date) async
+  func remove(cid: String) async
+  func clear() async
+  func scanAll() async -> [DiskBlobMetadata]
+}
+
+struct TileBlobDiskCache: TileBlobDiskStoring, Sendable {
   let directory: URL?
-  let maxCacheBytes: Int
 
-  func ensureDirectoryExists() {
-    guard let directory else { return }
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  func read(cid: String) async -> Data? {
+    guard let path = diskPath(for: cid) else { return nil }
+    return await Task.detached(priority: .utility) {
+      try? Data(contentsOf: path)
+    }.value
   }
 
-  func read(cid: String) -> Data? {
-    diskPath(for: cid).flatMap { try? Data(contentsOf: $0) }
+  func write(_ data: Data, cid: String) async {
+    guard let directory, let path = diskPath(for: cid) else { return }
+    await Task.detached(priority: .utility) {
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try? data.write(to: path, options: .atomic)
+    }.value
   }
 
-  func write(_ data: Data, cid: String) {
+  func touch(cid: String, at date: Date) async {
     guard let path = diskPath(for: cid) else { return }
-    try? data.write(to: path, options: .atomic)
+    await Task.detached(priority: .utility) {
+      guard FileManager.default.fileExists(atPath: path.path) else { return }
+      try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path.path)
+    }.value
   }
 
-  func touch(cid: String) {
-    guard let path = diskPath(for: cid), FileManager.default.fileExists(atPath: path.path) else { return }
-    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path.path)
-  }
-
-  func remove(cid: String) {
+  func remove(cid: String) async {
     guard let path = diskPath(for: cid) else { return }
-    try? FileManager.default.removeItem(at: path)
+    await Task.detached(priority: .utility) {
+      try? FileManager.default.removeItem(at: path)
+    }.value
   }
 
-  func clear() {
+  func clear() async {
     guard let directory else { return }
-    try? FileManager.default.removeItem(at: directory)
-    ensureDirectoryExists()
+    await Task.detached(priority: .utility) {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }.value
   }
 
-  func evictIfNeeded() -> [String] {
+  func scanAll() async -> [DiskBlobMetadata] {
     guard let directory else { return [] }
-    let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
-    guard let urls = try? FileManager.default.contentsOfDirectory(
-      at: directory,
-      includingPropertiesForKeys: keys,
-      options: [.skipsHiddenFiles]
-    ) else { return [] }
+    return await Task.detached(priority: .utility) {
+      let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+      guard let urls = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: keys,
+        options: [.skipsHiddenFiles]
+      ) else { return [] }
 
-    var entries: [DiskBlobEntry] = []
-    var totalBytes = 0
-    for url in urls where url.pathExtension == "blob" {
-      guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-      let size = values.fileSize ?? 0
-      let modified = values.contentModificationDate ?? .distantPast
-      entries.append(DiskBlobEntry(url: url, cid: url.deletingPathExtension().lastPathComponent, size: size, modified: modified))
-      totalBytes += size
-    }
-
-    guard totalBytes > maxCacheBytes else { return [] }
-    entries.sort { $0.modified != $1.modified ? $0.modified < $1.modified : $0.cid < $1.cid }
-
-    var evicted: [String] = []
-    for entry in entries where totalBytes > maxCacheBytes {
-      try? FileManager.default.removeItem(at: entry.url)
-      evicted.append(entry.cid)
-      totalBytes -= entry.size
-    }
-    return evicted
+      var entries: [DiskBlobMetadata] = []
+      entries.reserveCapacity(urls.count)
+      for url in urls where url.pathExtension == "blob" {
+        guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+        let size = values.fileSize ?? 0
+        let modified = values.contentModificationDate ?? .distantPast
+        entries.append(DiskBlobMetadata(cid: url.deletingPathExtension().lastPathComponent, size: size, modified: modified))
+      }
+      return entries
+    }.value
   }
 
   private func diskPath(for cid: String) -> URL? {
