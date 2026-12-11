@@ -72,7 +72,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.feedsDiscovery)
     case .askCatbird:
       return .screen(.askCatbird)
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts:
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
@@ -131,7 +131,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .notifications, .activitySubscriptions: return .notifications
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language
     case .appearance, .appIcon: return .appearance

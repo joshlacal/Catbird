@@ -144,6 +144,9 @@ final class GraphManager {
   @MainActor private(set) var followingCache: [String: ATProtocolURI] = [:]
   @MainActor private(set) var muteCache: Set<String> = []
   @MainActor private(set) var blockCache: Set<String> = []
+  /// Live in-memory thread mute overrides keyed by thread root URI string so all visible posts
+  /// sharing a thread root reflect mute/unmute actions immediately without waiting for a reload.
+  @MainActor private(set) var threadMuteOverrides: [String: Bool] = [:]
 
   // Last update timestamps for caches
   @MainActor private var lastFollowingUpdate: Date?
@@ -166,6 +169,26 @@ final class GraphManager {
   /// so a timed mute's end date is cleared when the subject is muted or unmuted some other way.
   @ObservationIgnored var muteStateDidChange: (@MainActor (TimedMute.Kind, String) -> Void)?
 
+  /// Optional test seams for thread mute/unmute network calls.
+  @ObservationIgnored var muteThreadOverride: (@MainActor (ATProtocolURI) async throws -> Bool)?
+  @ObservationIgnored var unmuteThreadOverride: (@MainActor (ATProtocolURI) async throws -> Bool)?
+
+  /// Returns the live in-memory mute override for `rootURI`, or `nil` if not mutated this session.
+  @MainActor
+  func threadMuteOverride(for rootURI: String) -> Bool? {
+    threadMuteOverrides[rootURI]
+  }
+
+  /// Sets or clears the live in-memory mute override for `rootURI`.
+  @MainActor
+  func setThreadMuteOverride(_ muted: Bool?, for rootURI: String) {
+    if let muted {
+      threadMuteOverrides[rootURI] = muted
+    } else {
+      threadMuteOverrides.removeValue(forKey: rootURI)
+    }
+  }
+
   init(atProtoClient: ATProtoClient?) {
     self.atProtoClient = atProtoClient
   }
@@ -187,6 +210,7 @@ final class GraphManager {
         
       case .mutes:
         muteCache.removeAll()
+        threadMuteOverrides.removeAll()
         lastMutesUpdate = nil
         
       case .blocks:
@@ -197,6 +221,7 @@ final class GraphManager {
         followingCache.removeAll()
         muteCache.removeAll()
         blockCache.removeAll()
+        threadMuteOverrides.removeAll()
         lastFollowingUpdate = nil
         lastMutesUpdate = nil
         lastBlocksUpdate = nil
@@ -1169,6 +1194,19 @@ final class GraphManager {
   /// - Returns: A boolean indicating success or failure
   @discardableResult
   func muteThread(threadRootUri: ATProtocolURI) async throws -> Bool {
+    if let override = muteThreadOverride {
+      let muted = try await override(threadRootUri)
+      if muted {
+        let rootURI = threadRootUri.uriString()
+        await MainActor.run {
+          threadMuteOverrides[rootURI] = true
+        }
+        await muteStateDidChange?(.thread, rootURI)
+        NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+      }
+      return muted
+    }
+
     // Ensure client exists
     guard let client = atProtoClient else {
       logger.error("ATProtoClient is nil, cannot mute thread")
@@ -1187,7 +1225,11 @@ final class GraphManager {
         return false
       }
 
-      await muteStateDidChange?(.thread, threadRootUri.uriString())
+      let rootURI = threadRootUri.uriString()
+      await MainActor.run {
+        threadMuteOverrides[rootURI] = true
+      }
+      await muteStateDidChange?(.thread, rootURI)
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
       logger.debug("Successfully muted thread")
       return true
@@ -1202,6 +1244,19 @@ final class GraphManager {
   /// - Returns: A boolean indicating success or failure
   @discardableResult
   func unmuteThread(threadRootUri: ATProtocolURI) async throws -> Bool {
+    if let override = unmuteThreadOverride {
+      let unmuted = try await override(threadRootUri)
+      if unmuted {
+        let rootURI = threadRootUri.uriString()
+        await MainActor.run {
+          threadMuteOverrides[rootURI] = false
+        }
+        await muteStateDidChange?(.thread, rootURI)
+        NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+      }
+      return unmuted
+    }
+
     // Ensure client exists
     guard let client = atProtoClient else {
       logger.error("ATProtoClient is nil, cannot unmute thread")
@@ -1220,7 +1275,11 @@ final class GraphManager {
         return false
       }
 
-      await muteStateDidChange?(.thread, threadRootUri.uriString())
+      let rootURI = threadRootUri.uriString()
+      await MainActor.run {
+        threadMuteOverrides[rootURI] = false
+      }
+      await muteStateDidChange?(.thread, rootURI)
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
       logger.debug("Successfully unmuted thread")
       return true
@@ -1651,13 +1710,20 @@ extension AppState {
     return muted
   }
 
-  /// Mutes a thread. A mute with a length ends on its own when that time passes.
+  /// Mutes a thread. A mute with a length ends on its own when that time passes; an indefinite
+  /// mute is recorded in local per-account storage without touching Bluesky's NUX preference list.
   @MainActor
   @discardableResult
   func muteThread(threadRootUri: ATProtocolURI, for duration: TimedMuteDuration) async throws -> Bool {
     let muted = try await graphManager.muteThread(threadRootUri: threadRootUri)
-    if muted, let expiresAt = duration.expirationDate(from: Date()) {
-      timedMuteManager.record(.thread, subject: threadRootUri.uriString(), expiresAt: expiresAt)
+    if muted {
+      let rootURI = threadRootUri.uriString()
+      if let expiresAt = duration.expirationDate(from: Date()) {
+        mutedThreadsStore.remove(rootURI)
+        timedMuteManager.record(.thread, subject: rootURI, expiresAt: expiresAt)
+      } else {
+        mutedThreadsStore.record(rootURI)
+      }
     }
     return muted
   }
@@ -1668,15 +1734,21 @@ extension AppState {
   }
 
   /// Mutes a thread to prevent notifications
+  @MainActor
   @discardableResult
   func muteThread(threadRootUri: ATProtocolURI) async throws -> Bool {
-    try await graphManager.muteThread(threadRootUri: threadRootUri)
+    try await muteThread(threadRootUri: threadRootUri, for: .indefinite)
   }
 
-  /// Unmutes a thread to re-enable notifications
+  /// Unmutes a thread to re-enable notifications and clears any local timed or indefinite record.
+  @MainActor
   @discardableResult
   func unmuteThread(threadRootUri: ATProtocolURI) async throws -> Bool {
-    try await graphManager.unmuteThread(threadRootUri: threadRootUri)
+    let unmuted = try await graphManager.unmuteThread(threadRootUri: threadRootUri)
+    if unmuted {
+      mutedThreadsStore.remove(threadRootUri.uriString())
+    }
+    return unmuted
   }
   /// Batched follow operation using `com.atproto.repo.applyWrites` in groups of ≤50.
   @discardableResult

@@ -39,6 +39,7 @@ struct SettingsDestinationView: View {
         case .moderationInboxNotifications: ModerationInboxNotificationSettingsView()
         case .labelers: LabelerSettingsView(initialFocus: target.control)
         case .mutedAccounts: ModeratedAccountsSettingsView(kind: .muted)
+        case .mutedThreads: MutedThreadsSettingsView()
         case .blockedAccounts: ModeratedAccountsSettingsView(kind: .blocked)
         case .mediaLinks: MediaLinksSettingsView(initialFocus: target.control)
         case .externalMedia: ExternalMediaPreferencesView(initialFocus: target.control)
