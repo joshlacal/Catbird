@@ -25,6 +25,7 @@ enum UserFacingError {
 
   static func kind(of error: Error) -> Kind {
     if error is CancellationError { return .cancelled }
+    if case AuthenticationError.sessionExpired = error { return .signInRequired }
     if let urlError = error as? URLError { return kind(ofURLErrorCode: urlError.code.rawValue) }
     let nsError = error as NSError
     if nsError.domain == NSURLErrorDomain { return kind(ofURLErrorCode: nsError.code) }
