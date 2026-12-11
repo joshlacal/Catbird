@@ -45,28 +45,11 @@ enum AskCatbirdThreadDigestPolicy {
   }
 
   static func navigationDestination(for url: URL) -> NavigationDestination? {
-    navigationDestination(forRawURI: url.absoluteString)
+    AskCatbirdLinkRouter.navigationDestination(for: url)
   }
 
   static func navigationDestination(forRawURI raw: String) -> NavigationDestination? {
-    if raw.hasPrefix("at://"), let atURI = try? ATProtocolURI(uriString: raw) {
-      switch atURI.collection {
-      case "app.bsky.feed.post":
-        return .post(atURI)
-      case "app.bsky.feed.generator":
-        return .feed(atURI)
-      case "app.bsky.graph.list":
-        return .list(atURI)
-      case "app.bsky.graph.starterpack":
-        return .starterPack(atURI)
-      default:
-        return nil
-      }
-    }
-    if raw.hasPrefix("did:") {
-      return .profile(raw)
-    }
-    return nil
+    AskCatbirdLinkRouter.navigationDestination(forRawURI: raw)
   }
 
   static func permittedPreviewAvatarURL(
@@ -87,10 +70,12 @@ enum AskCatbirdThreadDigestPolicy {
   static func seedTurnsForHandoff(
     digestText: String,
     sources: [CopilotSource],
+    allowedLinkKeys: Set<String> = [],
     route: CopilotModelRoute?
   ) -> [CopilotStoredTurn] {
     let trimmed = digestText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return [] }
+    let sortedKeys = Array(allowedLinkKeys).sorted()
     return [
       CopilotStoredTurn(
         role: .user,
@@ -103,7 +88,8 @@ enum AskCatbirdThreadDigestPolicy {
         role: .assistant,
         text: trimmed,
         route: route,
-        sources: sources.isEmpty ? nil : sources
+        sources: sources.isEmpty ? nil : sources,
+        allowedLinkKeys: sortedKeys.isEmpty ? nil : sortedKeys
       )
     ]
   }
@@ -129,6 +115,7 @@ struct AskCatbirdThreadDigestCard: View {
   @State private var isStreaming = false
   @State private var digestText = ""
   @State private var sources: [CopilotSource] = []
+  @State private var allowedLinkKeys: Set<String> = []
   @State private var resolvedRoute: CopilotModelRoute?
   @State private var activeRoute: CopilotModelRoute = .onDevice
   @State private var errorMessage: String?
@@ -276,9 +263,10 @@ struct AskCatbirdThreadDigestCard: View {
       } else if !digestText.isEmpty {
         AskCatbirdMarkdownText(
           text: digestText,
-          sources: sources
+          sources: sources,
+          allowedLinkKeys: effectiveAllowedLinkKeys
         )
-        .environment(\.openURL, OpenURLAction(handler: handleDigestURL))
+        .modifier(AskCatbirdURLRouting(onOpenURL: handleDigestURL))
       }
 
       if !isStreaming, errorMessage == nil, !digestText.isEmpty {
@@ -329,6 +317,7 @@ struct AskCatbirdThreadDigestCard: View {
     if wasStreaming {
       digestText = ""
       sources = []
+      allowedLinkKeys = []
       resolvedRoute = nil
     }
     isExpanded = false
@@ -342,9 +331,17 @@ struct AskCatbirdThreadDigestCard: View {
     isStreaming = false
     digestText = ""
     sources = []
+    allowedLinkKeys = []
     resolvedRoute = nil
     errorMessage = nil
     canRetryOnDevice = false
+  }
+
+  private var effectiveAllowedLinkKeys: Set<String> {
+    AskCatbirdLinkRegistry.effectiveAllowedKeys(
+      explicitKeys: allowedLinkKeys,
+      sources: sources
+    )
   }
 
   private func openFollowUpInCopilot() {
@@ -355,6 +352,7 @@ struct AskCatbirdThreadDigestCard: View {
     let seedTurns = AskCatbirdThreadDigestPolicy.seedTurnsForHandoff(
       digestText: digestText,
       sources: sources,
+      allowedLinkKeys: effectiveAllowedLinkKeys,
       route: resolvedRoute ?? activeRoute
     )
     sceneContext?.presentCopilot(
@@ -365,14 +363,13 @@ struct AskCatbirdThreadDigestCard: View {
   }
 
   private func handleDigestURL(_ url: URL) -> OpenURLAction.Result {
-    if let destination = AskCatbirdThreadDigestPolicy.navigationDestination(for: url) {
-      path.append(destination)
-      return .handled
-    }
-    if let urlHandler = sceneContext?.urlHandler {
-      return urlHandler.handle(url)
-    }
-    return .systemAction
+    AskCatbirdLinkRouter.open(
+      url,
+      allowedLinkKeys: effectiveAllowedLinkKeys,
+      navigate: { destination in
+        path.append(destination)
+      }
+    )
   }
 
   private func notifyHeightChanged(force: Bool = false) {
@@ -393,6 +390,7 @@ struct AskCatbirdThreadDigestCard: View {
     canRetryOnDevice = false
     digestText = ""
     sources = []
+    allowedLinkKeys = []
     resolvedRoute = nil
     isStreaming = true
     notifyHeightChanged(force: true)
@@ -456,6 +454,8 @@ struct AskCatbirdThreadDigestCard: View {
               if !sources.contains(source) {
                 sources.append(source)
               }
+            case .allowedLinks(let keys):
+              allowedLinkKeys.formUnion(keys)
             case .completed:
               break
             default:
