@@ -1779,18 +1779,8 @@ private struct IPadSidebarFeedTabView: View {
         .navigationTitle(entry.title)
         .ensureNavigationFonts()
         .toolbarTitleDisplayMode(.large)
+        .modifier(HomeFeedTitleMenuModifier(fetchType: entry.fetchType, model: feedContext))
         .toolbar {
-          ToolbarItem(placement: .primaryAction) {
-            HomeFeedContextMenuButton(
-              fetchType: entry.fetchType,
-              feedTitle: entry.title,
-              model: feedContext,
-              navigationPath: listPath,
-              onOpenQuickFilters: {
-                showingQuickFilter = true
-              }
-            )
-          }
           ToolbarItem(placement: .primaryAction) {
             SettingsAvatarToolbarButton(
               onOpenQuickFilters: {
@@ -1830,8 +1820,10 @@ private struct IPadSidebarFeedTabView: View {
 }
 #endif
 
+#if DEBUG
 #Preview("ContentView") {
   AsyncPreviewContent { _ in
     MainContentView(selectedTab: .constant(0))
   }
 }
+#endif

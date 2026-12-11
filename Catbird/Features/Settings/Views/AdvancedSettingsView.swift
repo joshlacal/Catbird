@@ -528,6 +528,7 @@ struct AdvancedSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -535,4 +536,5 @@ struct AdvancedSettingsView: View {
       }
   }
 }
+#endif
 

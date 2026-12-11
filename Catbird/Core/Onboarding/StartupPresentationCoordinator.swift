@@ -417,7 +417,10 @@ struct StartupPresentationQueueModifier: ViewModifier {
           let result = await executor.performContinue(
             options: options,
             selection: selection,
-            actions: makeFirstInstallActions(for: accountDID)
+            actions: makeFirstInstallActions(
+              for: accountDID,
+              alsoAuthorizeCircles: selection.enableCircles && options.circlesMode == .needsAuthorization
+            )
           )
           if case .finished = result, coordinator.activeSheet?.accountDID == accountDID {
             coordinator.dismissActiveSheet(appState: appState)
@@ -425,7 +428,9 @@ struct StartupPresentationQueueModifier: ViewModifier {
           return result
         },
         onNotNow: { executor in
-          _ = executor.performNotNow(actions: makeFirstInstallActions(for: accountDID))
+          _ = executor.performNotNow(
+            actions: makeFirstInstallActions(for: accountDID, alsoAuthorizeCircles: false)
+          )
           if coordinator.activeSheet?.accountDID == accountDID {
             coordinator.dismissActiveSheet(appState: appState)
           }
@@ -445,7 +450,12 @@ struct StartupPresentationQueueModifier: ViewModifier {
     }
   }
 
-  private func makeFirstInstallActions(for accountDID: String) -> FirstInstallSetupActions {
+  /// - Parameter alsoAuthorizeCircles: Ask for the Circles permission on the same consent page
+  ///   as encrypted chat, so the person grants everything Continue needs at once.
+  private func makeFirstInstallActions(
+    for accountDID: String,
+    alsoAuthorizeCircles: Bool
+  ) -> FirstInstallSetupActions {
     let accountHash = ExperimentalSettings.shared.accountHash(for: accountDID)
     let activeAppState = appState
     let session = webAuthenticationSession
@@ -455,7 +465,12 @@ struct StartupPresentationQueueModifier: ViewModifier {
         await activeAppState.notificationManager.enableNotifications(expectedAccountDID: accountDID)
       },
       optInToMLSChat: {
-        try await activeAppState.optInToMLSChat()
+        try await activeAppState.setUpEncryptedChatFromSetup(
+          additionalScopes: alsoAuthorizeCircles ? [GatewayPermission.circleSpaces.scopeString] : [],
+          present: { authURL in
+            try await session.presentEncryptedChatConsent(authURL)
+          }
+        )
       },
       optOutOfMLSChat: {
         try await activeAppState.optOutOfMLSChat()
@@ -468,11 +483,6 @@ struct StartupPresentationQueueModifier: ViewModifier {
       },
       markSetupCompleted: {
         FirstInstallSetupPolicy.markCompleted(for: accountDID, accountHash: accountHash)
-      },
-      markMLSIntroSeen: {
-        if ExperimentalSettings.shared.shouldPresentMLSIntro(for: accountDID) {
-          ExperimentalSettings.shared.disableMLSChat(for: accountDID)
-        }
       },
       isCurrentAccountStillActive: {
         AppStateManager.shared.lifecycle.appState === activeAppState

@@ -401,7 +401,7 @@ struct FirstInstallSetupPolicyTests {
 
   // MARK: - Default Toggle States
 
-  @Test("Default toggles: Push ON, Encrypted Chat OFF, Circles hidden/OFF/ON by capability")
+  @Test("Default toggles: everything offered starts on, so one Continue sets the account up")
   func defaultToggleStatesMatchSpec() {
     let standard = FirstInstallSetupOptions(
       showPushNotifications: true,
@@ -412,7 +412,7 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       standard.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
+        enableEncryptedChat: true,
         enableCircles: false
       )
     )
@@ -426,8 +426,8 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       spacesNeedsAuth.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
-        enableCircles: false
+        enableEncryptedChat: true,
+        enableCircles: true
       )
     )
 
@@ -440,7 +440,7 @@ struct FirstInstallSetupPolicyTests {
     #expect(
       spacesEnabled.defaultSelection == FirstInstallSetupSelection(
         enablePushNotifications: true,
-        enableEncryptedChat: false,
+        enableEncryptedChat: true,
         enableCircles: true
       )
     )
@@ -451,7 +451,14 @@ struct FirstInstallSetupPolicyTests {
       circlesMode: .hidden
     )
     #expect(!pushAlreadyDetermined.defaultSelection.enablePushNotifications)
-    #expect(!pushAlreadyDetermined.defaultSelection.enableEncryptedChat)
+    #expect(pushAlreadyDetermined.defaultSelection.enableEncryptedChat)
+
+    let chatAlreadyDecided = FirstInstallSetupOptions(
+      showPushNotifications: true,
+      showEncryptedChat: false,
+      circlesMode: .hidden
+    )
+    #expect(!chatAlreadyDecided.defaultSelection.enableEncryptedChat)
   }
 
   // MARK: - Automated Launch Detection

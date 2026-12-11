@@ -626,6 +626,10 @@ final class AppState {
     /// from `mls-ds` and cannot be safely auto-recovered without explicit user confirmation.
     var mlsDeviceIdentityMismatch: Bool = false
 
+    /// Why the last attempt to enroll this device for encrypted chat failed, or `nil` after it
+    /// enrolled. Lets first-run setup say what went wrong instead of finishing silently.
+    private(set) var mlsEnrollmentFailureDetail: String?
+
     /// Account DIDs whose one automatic identity-mismatch recovery has been claimed in this
     /// launch. A claim is made before the first suspension point of the recovery decision;
     /// see `claimIdentityMismatchAutoRecovery`.
@@ -1207,6 +1211,7 @@ final class AppState {
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1384,6 +1389,7 @@ final class AppState {
         _circleNotificationsModel = nil
         _circleNotificationService = nil
         _circleService = nil
+        resetModerationInboxModel()
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
         circleCapabilityProbeID = nil
@@ -1748,6 +1754,40 @@ final class AppState {
         set {
             _circleNotificationsModel = newValue
         }
+    }
+
+    @ObservationIgnored private var _moderationInboxModel: ModerationInboxModel?
+
+    /// Incremented whenever the cached moderation inbox model is reset or replaced so
+    /// mounted SwiftUI views re-evaluate even when `userDID` stays the same.
+    private(set) var moderationInboxGeneration: Int = 0
+
+    /// Model owning the Moderation Inbox state for this active account.
+    /// Created lazily on first access; reset on cleanup, account switch refresh, and client replacement.
+    @MainActor
+    var moderationInboxModel: ModerationInboxModel? {
+        get {
+            _ = moderationInboxGeneration
+            if let model = _moderationInboxModel {
+                return model
+            }
+            guard let model = ModerationInboxModel.live(client: atProtoClient) else {
+                return nil
+            }
+            _moderationInboxModel = model
+            return model
+        }
+        set {
+            _moderationInboxModel = newValue
+            moderationInboxGeneration &+= 1
+        }
+    }
+
+    /// Discards the cached Moderation Inbox model and notifies observers to re-evaluate.
+    @MainActor
+    func resetModerationInboxModel() {
+        _moderationInboxModel = nil
+        moderationInboxGeneration &+= 1
     }
 
 #if DEBUG
@@ -4944,6 +4984,7 @@ final class AppState {
             do {
                 _ = try await coordinator.enrollDevice(grantedScopes: grantedScopes)
                 mlsDeviceIdentityMismatch = false
+                mlsEnrollmentFailureDetail = nil
                 ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
                 logger.info("MLS: Device enrolled with post-quantum credentials (I16)")
                 await reconcilePendingMLSDeviceRetirements(using: coordinator)
@@ -4971,6 +5012,7 @@ final class AppState {
                     mlsDeviceIdentityMismatch = true
                 } else {
                     logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
+                    mlsEnrollmentFailureDetail = error.localizedDescription
                 }
             }
         }
@@ -4990,11 +5032,16 @@ final class AppState {
     /// re-checks Spaces eligibility and enrolls this device (`I15`).
     /// Explicitly invoked from the user-facing Spaces gate button after an opt-in attempt.
     ///
-    /// - Parameter present: Shows the server's consent page and returns its callback URL.
-    /// - Returns: What to show when the permissions were not granted; `nil` when they were,
-    ///   or when the user closed the consent page.
+    /// - Parameters:
+    ///   - additionalScopes: Other permissions to ask for on the same consent page, so the
+    ///     person sees one page instead of several. Asked for only when encrypted chat itself
+    ///     is missing permissions.
+    ///   - present: Shows the server's consent page and returns its callback URL.
+    /// - Returns: What to show when the permissions were not granted or this device could not
+    ///   be enrolled; `nil` when it was, or when the user closed the consent page.
     @MainActor
     func reauthorizeSpacesForMLS(
+        additionalScopes: Set<String> = [],
         present: @escaping @MainActor (URL) async throws -> URL
     ) async -> EncryptedChatPermissionFailure? {
         // Re-authorizing is an explicit request to use encrypted chat.
@@ -5016,7 +5063,7 @@ final class AppState {
         if !missing.isEmpty {
             do {
                 let granted = try await AppStateManager.shared.authentication.requestGatewayScopes(
-                    missing,
+                    missing.union(additionalScopes),
                     label: "encrypted chat",
                     present: present
                 )
@@ -5058,12 +5105,63 @@ final class AppState {
         guard spacesEligibility?.eligible == true else {
             return failure
         }
-        if (try? await coordinator.enrollDevice(grantedScopes: scopes)) != nil {
-            ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
-            await reconcilePendingMLSDeviceRetirements(using: coordinator)
+        do {
+            _ = try await coordinator.enrollDevice(grantedScopes: scopes)
+        } catch {
+            logger.error("MLS: Enrollment after granting permissions failed: \(error.localizedDescription)")
+            if Self.isDeviceIdentityMismatchError(error) {
+                mlsDeviceIdentityMismatch = true
+            }
+            mlsEnrollmentFailureDetail = error.localizedDescription
+            await reloadMLSConversations()
+            return .enrollmentFailed(error: error)
         }
+        mlsDeviceIdentityMismatch = false
+        mlsEnrollmentFailureDetail = nil
+        ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
+        await reconcilePendingMLSDeviceRetirements(using: coordinator)
         await reloadMLSConversations()
+        // The device can register for chat notifications only once the server knows it.
+        await notificationManager.syncMLSPushGatewayRegistration()
         return nil
+    }
+
+    /// Turns encrypted chat on from first-run setup and finishes everything it needs in one
+    /// pass: asks the account's server for any permissions it lacks (together with
+    /// `additionalScopes`, so the person sees a single consent page), enrolls this device and
+    /// registers chat notifications.
+    ///
+    /// Throws `CancellationError` when the person closed the consent page, and an error that
+    /// says what to do when this device could not be set up, so setup can stay open and let
+    /// Continue try again. Returns normally when the account's server doesn't offer encrypted
+    /// chat; Messages explains that case where it applies.
+    @MainActor
+    func setUpEncryptedChatFromSetup(
+        additionalScopes: Set<String>,
+        present: @escaping @MainActor (URL) async throws -> URL
+    ) async throws {
+        try await optInToMLSChat()
+
+        if case .missingOAuthScopes? = spacesEligibility?.reason {
+            if let failure = await reauthorizeSpacesForMLS(
+                additionalScopes: additionalScopes,
+                present: present
+            ) {
+                throw failure
+            }
+            guard spacesEligibility?.eligible == true else {
+                throw CancellationError()
+            }
+            return
+        }
+
+        guard spacesEligibility?.eligible == true else { return }
+        if mlsDeviceIdentityMismatch {
+            throw EncryptedChatPermissionFailure.deviceIdentityMismatch
+        }
+        if let detail = mlsEnrollmentFailureDetail {
+            throw EncryptedChatPermissionFailure.enrollmentFailed(detail: detail)
+        }
     }
 
     /// Fire-and-forget block reconciliation against pending direct requests, guarded once per day per user.
@@ -5385,6 +5483,7 @@ final class AppState {
         _circleNotificationService = nil
         _circleNotificationsModel = nil
         client = newClient
+        resetModerationInboxModel()
         ageAccess.startPreflight()
         #if DEBUG
         if let transport = e2eCircleTransport { installE2ECircleFixture(transport: transport) }

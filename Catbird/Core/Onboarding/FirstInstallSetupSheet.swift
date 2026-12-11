@@ -6,7 +6,6 @@
 //  Encrypted Chat, and optional Circles (only when the account's PDS supports Spaces).
 //
 
-import AuthenticationServices
 import OSLog
 import SwiftUI
 import UserNotifications
@@ -17,22 +16,14 @@ import UserNotifications
 enum FirstInstallCirclesOptionMode: Equatable, Sendable {
   /// Account's PDS does not offer Circles/Spaces (e.g. standard `bsky.social`). Row is hidden.
   case hidden
-  /// Circles are already confirmed supported for this account. Toggle defaults ON.
+  /// Circles are already confirmed supported for this account.
   case alreadyEnabled
-  /// Account may use Circles after granting the Spaces OAuth permission. Toggle defaults OFF.
+  /// Account may use Circles after granting the Spaces OAuth permission. Continue asks for it
+  /// on the same consent page as encrypted chat when both need permission.
   case needsAuthorization
 
   var isVisible: Bool {
     self != .hidden
-  }
-
-  var defaultToggleValue: Bool {
-    switch self {
-    case .hidden, .needsAuthorization:
-      return false
-    case .alreadyEnabled:
-      return true
-    }
   }
 }
 
@@ -50,12 +41,13 @@ struct FirstInstallSetupOptions: Equatable, Sendable {
     showPushNotifications || showEncryptedChat || showCircles
   }
 
-  /// Default toggle selections when the sheet opens (zero side effects until the user taps Continue).
+  /// Default toggle selections when the sheet opens: everything offered is on, so one tap on
+  /// Continue sets the account up. Nothing happens until the user taps Continue.
   var defaultSelection: FirstInstallSetupSelection {
     FirstInstallSetupSelection(
       enablePushNotifications: showPushNotifications,
-      enableEncryptedChat: false,
-      enableCircles: circlesMode.defaultToggleValue
+      enableEncryptedChat: showEncryptedChat,
+      enableCircles: showCircles
     )
   }
 }
@@ -293,7 +285,6 @@ struct FirstInstallSetupActions {
   let persistShowCirclesEntry: @MainActor (Bool) -> Void
   let enableCircles: @MainActor () async throws -> CircleEnablement.Outcome
   let markSetupCompleted: @MainActor () -> Void
-  let markMLSIntroSeen: @MainActor () -> Void
   let isCurrentAccountStillActive: @MainActor () -> Bool
 
   init(
@@ -303,7 +294,6 @@ struct FirstInstallSetupActions {
     persistShowCirclesEntry: @escaping @MainActor (Bool) -> Void,
     enableCircles: @escaping @MainActor () async throws -> CircleEnablement.Outcome,
     markSetupCompleted: @escaping @MainActor () -> Void,
-    markMLSIntroSeen: @escaping @MainActor () -> Void = {},
     isCurrentAccountStillActive: @escaping @MainActor () -> Bool = { true }
   ) {
     self.enablePushNotifications = enablePushNotifications
@@ -312,7 +302,6 @@ struct FirstInstallSetupActions {
     self.persistShowCirclesEntry = persistShowCirclesEntry
     self.enableCircles = enableCircles
     self.markSetupCompleted = markSetupCompleted
-    self.markMLSIntroSeen = markMLSIntroSeen
     self.isCurrentAccountStillActive = isCurrentAccountStillActive
   }
 }
@@ -338,11 +327,11 @@ final class FirstInstallSetupExecutor {
   private var didApplyPush = false
   private var appliedMLSChoice: Bool?
 
-  /// Dismisses immediately with zero OS prompts, zero MLS network calls, and zero Spaces OAuth calls,
-  /// marking the MLS intro seen so Messages does not immediately re-prompt Encrypted Chat.
+  /// Dismisses immediately with zero OS prompts, zero MLS network calls, and zero Spaces OAuth calls.
+  /// Encrypted chat stays undecided rather than turned off, so Messages offers it again the first
+  /// time the person opens a chat.
   func performNotNow(actions: FirstInstallSetupActions) -> FirstInstallSetupExecutionResult {
     if actions.isCurrentAccountStillActive() {
-      actions.markMLSIntroSeen()
       actions.markSetupCompleted()
     }
     return .finished
@@ -426,15 +415,6 @@ final class FirstInstallSetupExecutor {
     actions.markSetupCompleted()
     return .finished
   }
-}
-
-// MARK: - Sheet Session Model
-
-private struct FirstInstallSetupSession: Identifiable, Equatable {
-  let accountDID: String
-  let options: FirstInstallSetupOptions
-
-  var id: String { accountDID }
 }
 
 // MARK: - Sheet View
@@ -695,258 +675,4 @@ private struct FirstInstallSetupSheetFrame: ViewModifier {
     content
     #endif
   }
-}
-
-// MARK: - Host View
-
-/// Evaluates and presents `FirstInstallSetupSheet` at most once per signed-in account,
-/// coordinating cleanly with `CommunityStandardsGate`, `WelcomeOnboardingView`, and Spaces probes.
-struct FirstInstallSetupSheetHost: View {
-  @Environment(AppState.self) private var appState
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-
-  @State private var presentedSession: FirstInstallSetupSession?
-  @State private var communityStandardsAccepted = false
-
-  private struct EvaluationTrigger: Equatable {
-    let accountDID: String
-    let isTransitioningAccounts: Bool
-    let showWelcomeSheet: Bool
-    let hasCompletedWelcome: Bool
-    let communityStandardsAccepted: Bool
-    let allowsGeneralContent: Bool
-    let hasActiveNuxAnnouncement: Bool
-    let isCircleProbeFinished: Bool
-    let circlesEnabled: Bool
-    let circleSetupOffered: Bool
-  }
-
-  private var evaluationTrigger: EvaluationTrigger {
-    EvaluationTrigger(
-      accountDID: appState.userDID,
-      isTransitioningAccounts: appState.isTransitioningAccounts,
-      showWelcomeSheet: appState.onboardingManager.showWelcomeSheet,
-      hasCompletedWelcome: appState.onboardingManager.hasCompletedWelcome,
-      communityStandardsAccepted: communityStandardsAccepted,
-      allowsGeneralContent: appState.ageAccess.allows(.generalContent),
-      hasActiveNuxAnnouncement: appState.nuxPresenter.activeAnnouncement != nil,
-      isCircleProbeFinished: appState.circleCapabilityProbeState == .finished,
-      circlesEnabled: appState.circlesEnabled,
-      circleSetupOffered: appState.circleSetupOffered
-    )
-  }
-
-  var body: some View {
-    Color.clear
-      .frame(width: 0, height: 0)
-      .accessibilityHidden(true)
-      .onAppear {
-        refreshCommunityStandardsState()
-      }
-      .onChange(of: appState.userDID) { _, newDID in
-        if presentedSession?.accountDID != newDID {
-          presentedSession = nil
-        }
-        refreshCommunityStandardsState()
-      }
-      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-        guard presentedSession == nil, !communityStandardsAccepted else { return }
-        refreshCommunityStandardsState()
-      }
-      .task(id: evaluationTrigger) {
-        await evaluateIfNeeded()
-      }
-      .sheet(item: $presentedSession) { session in
-        FirstInstallSetupSheet(
-          options: session.options,
-          onContinue: { selection, executor in
-            await applyContinue(
-              for: session,
-              selection: selection,
-              executor: executor
-            )
-          },
-          onNotNow: { executor in
-            applyNotNow(for: session, executor: executor)
-          }
-        )
-        .applyAppStateEnvironment(appState)
-        .fontManager(appState.fontManager)
-      }
-  }
-
-  private func refreshCommunityStandardsState() {
-    let accepted = CommunityStandards.hasAcceptedCurrentVersion(for: appState.userDID)
-    if communityStandardsAccepted != accepted {
-      communityStandardsAccepted = accepted
-    }
-  }
-
-  @MainActor
-  private static func isAccountActive(_ appState: AppState, expectedDID: String) -> Bool {
-    AppStateManager.shared.lifecycle.appState === appState
-      && !appState.isTransitioningAccounts
-      && appState.userDID == expectedDID
-  }
-
-  @MainActor
-  private func evaluateIfNeeded() async {
-    guard presentedSession == nil else { return }
-    guard !FirstInstallSetupPolicy.isAutomatedLaunch() else { return }
-
-    let did = appState.userDID
-    let accountHash = ExperimentalSettings.shared.accountHash(for: did)
-    guard !FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash) else { return }
-
-    // Wait briefly for initial CommunityStandardsGate consumption, welcome-onboarding
-    // evaluation, or a just-dismissed sheet transition to settle cleanly.
-    try? await Task.sleep(for: .milliseconds(350))
-    guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
-
-    refreshCommunityStandardsState()
-
-    guard communityStandardsAccepted,
-          !appState.isTransitioningAccounts,
-          appState.onboardingManager.hasCompletedWelcome(for: did),
-          !appState.onboardingManager.showWelcomeSheet,
-          appState.ageAccess.allows(.generalContent),
-          appState.nuxPresenter.activeAnnouncement == nil
-    else {
-      return
-    }
-
-    // Give the fast startup Circles/Spaces capability probe a short bounded window to finish
-    // so Spaces-capable PDS accounts include the Circles row on first paint without stalling.
-    if appState.circleCapabilityProbeState != .finished {
-      try? await Task.sleep(for: .milliseconds(900))
-      guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
-    }
-
-    let notificationStatus = await currentNotificationAuthorizationStatus()
-    guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
-
-    let input = FirstInstallSetupEligibilityInput(
-      accountDID: did,
-      alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash),
-      hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(),
-      isWelcomeOnboardingShowing: appState.onboardingManager.showWelcomeSheet,
-      hasCompletedWelcomeOnboarding: appState.onboardingManager.hasCompletedWelcome(for: did),
-      hasAcceptedCommunityStandards: CommunityStandards.hasAcceptedCurrentVersion(for: did),
-      isAutomatedTest: FirstInstallSetupPolicy.isAutomatedLaunch(),
-      isTransitioningAccounts: appState.isTransitioningAccounts,
-      allowsGeneralContent: appState.ageAccess.allows(.generalContent),
-      hasActiveNuxAnnouncement: appState.nuxPresenter.activeAnnouncement != nil,
-      isCircleProbeFinished: appState.circleCapabilityProbeState == .finished,
-      notificationAuthorizationStatus: notificationStatus,
-      isMLSRuntimeAllowed: appState.isMLSRuntimeAllowed,
-      shouldPresentMLSIntro: ExperimentalSettings.shared.shouldPresentMLSIntro(for: did),
-      circlesEnabled: appState.circlesEnabled,
-      circleSetupOffered: appState.circleSetupOffered
-    )
-
-    switch FirstInstallSetupPolicy.evaluate(input) {
-    case .alreadyCompleted, .deferPresentation:
-      return
-    case .skipAndMarkCompleted:
-      FirstInstallSetupPolicy.markCompleted(for: did, accountHash: accountHash)
-    case .present(let options):
-      presentedSession = FirstInstallSetupSession(accountDID: did, options: options)
-    }
-  }
-
-  private func currentNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
-    guard Bundle.main.bundleIdentifier != nil else { return .notDetermined }
-    let settings = await UNUserNotificationCenter.current().notificationSettings()
-    return settings.authorizationStatus
-  }
-
-  @MainActor
-  private func makeActions(for accountDID: String) -> FirstInstallSetupActions {
-    let accountHash = ExperimentalSettings.shared.accountHash(for: accountDID)
-    let activeAppState = appState
-    let session = webAuthenticationSession
-
-    return FirstInstallSetupActions(
-      enablePushNotifications: {
-        await activeAppState.notificationManager.enableNotifications(expectedAccountDID: accountDID)
-      },
-      optInToMLSChat: {
-        try await activeAppState.optInToMLSChat()
-      },
-      optOutOfMLSChat: {
-        try await activeAppState.optOutOfMLSChat()
-      },
-      persistShowCirclesEntry: { enabled in
-        UserDefaults.standard.set(enabled, forKey: FeedsDrawerPreferences.showCirclesEntryKey)
-      },
-      enableCircles: {
-        try await CircleEnablement.enable(appState: activeAppState, using: session)
-      },
-      markSetupCompleted: {
-        FirstInstallSetupPolicy.markCompleted(for: accountDID, accountHash: accountHash)
-      },
-      markMLSIntroSeen: {
-        if ExperimentalSettings.shared.shouldPresentMLSIntro(for: accountDID) {
-          ExperimentalSettings.shared.disableMLSChat(for: accountDID)
-        }
-      },
-      isCurrentAccountStillActive: {
-        Self.isAccountActive(activeAppState, expectedDID: accountDID)
-      }
-    )
-  }
-
-  @MainActor
-  private func applyContinue(
-    for session: FirstInstallSetupSession,
-    selection: FirstInstallSetupSelection,
-    executor: FirstInstallSetupExecutor
-  ) async -> FirstInstallSetupExecutionResult {
-    let result = await executor.performContinue(
-      options: session.options,
-      selection: selection,
-      actions: makeActions(for: session.accountDID)
-    )
-    if case .finished = result, presentedSession?.accountDID == session.accountDID {
-      presentedSession = nil
-    }
-    return result
-  }
-
-  @MainActor
-  private func applyNotNow(
-    for session: FirstInstallSetupSession,
-    executor: FirstInstallSetupExecutor
-  ) {
-    _ = executor.performNotNow(actions: makeActions(for: session.accountDID))
-    if presentedSession?.accountDID == session.accountDID {
-      presentedSession = nil
-    }
-  }
-}
-
-// MARK: - Previews
-
-#Preview("Standard Bluesky Account") {
-  FirstInstallSetupSheet(
-    options: FirstInstallSetupOptions(
-      showPushNotifications: true,
-      showEncryptedChat: true,
-      circlesMode: .hidden
-    ),
-    onContinue: { _, _ in .finished },
-    onNotNow: { _ in }
-  )
-}
-
-#Preview("Spaces-Capable Account") {
-  FirstInstallSetupSheet(
-    options: FirstInstallSetupOptions(
-      showPushNotifications: true,
-      showEncryptedChat: true,
-      circlesMode: .needsAuthorization
-    ),
-    onContinue: { _, _ in .finished },
-    onNotNow: { _ in }
-  )
 }

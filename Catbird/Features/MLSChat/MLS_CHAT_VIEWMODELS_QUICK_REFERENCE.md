@@ -1,5 +1,7 @@
 # MLS Chat View Models Quick Reference
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](MLS_README.md).
+
 ## Import and Initialize
 
 ```swift

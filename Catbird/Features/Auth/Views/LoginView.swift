@@ -1905,6 +1905,7 @@ struct LoginView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     // Preview provider for LoginView
@@ -1912,6 +1913,7 @@ struct LoginView: View {
         LoginView()
   }
 }
+#endif
 
 // MARK: - View Modifiers
 
