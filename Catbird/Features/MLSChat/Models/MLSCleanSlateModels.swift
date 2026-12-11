@@ -1346,8 +1346,10 @@ final class MLSVoiceSender {
   var voiceError: String?
 
   @ObservationIgnored private let audioSession: any AudioRecordingSession
+  @ObservationIgnored private let tempFileStore: SensitiveTempFileStore
   @ObservationIgnored private let requestPermission: @MainActor () async -> Bool
   @ObservationIgnored private let makeRecorder: @MainActor (URL, [String: Any]) throws -> any AudioRecordingDevice
+  @ObservationIgnored private let prepareVoice: @MainActor (String, UInt32) async throws -> VoicePrepareResult
   @ObservationIgnored private var recorder: (any AudioRecordingDevice)?
   @ObservationIgnored private var recordingSessionOwner: UUID?
   @ObservationIgnored private var pendingStartID: UUID?
@@ -1363,14 +1365,20 @@ final class MLSVoiceSender {
 
   init(
     audioSession: any AudioRecordingSession = AudioSessionManager.shared,
+    tempFileStore: SensitiveTempFileStore = .shared,
     requestPermission: @escaping @MainActor () async -> Bool = { await MLSVoiceSender.requestMicrophonePermission() },
     makeRecorder: @escaping @MainActor (URL, [String: Any]) throws -> any AudioRecordingDevice = {
       try AVAudioRecorder(url: $0, settings: $1)
+    },
+    prepareVoice: @escaping @MainActor (String, UInt32) async throws -> VoicePrepareResult = {
+      try await MLSClientCoordinator.prepareVoiceMessage(pcmPath: $0, sampleRate: $1)
     }
   ) {
     self.audioSession = audioSession
+    self.tempFileStore = tempFileStore
     self.requestPermission = requestPermission
     self.makeRecorder = makeRecorder
+    self.prepareVoice = prepareVoice
   }
 
   isolated deinit {
@@ -1384,6 +1392,10 @@ final class MLSVoiceSender {
       recordingSessionOwner = nil
       audioSession.resetAfterRecording(owner: owner)
     }
+    tempFileStore.removeFile(at: activeWavURL)
+    tempFileStore.removeFile(at: activePcmURL)
+    activeWavURL = nil
+    activePcmURL = nil
   }
 
   func startRecording() {
@@ -1441,9 +1453,10 @@ final class MLSVoiceSender {
         return
       }
 
+      var allocatedWavURL: URL?
       do {
-        let wavURL = FileManager.default.temporaryDirectory
-          .appendingPathComponent("catbird-mls-voice-\(UUID().uuidString.lowercased()).wav")
+        let wavURL = try self.tempFileStore.makeFileURL(prefix: "catbird-mls-voice", fileExtension: "wav")
+        allocatedWavURL = wavURL
         let settings: [String: Any] = [
           AVFormatIDKey: Int(kAudioFormatLinearPCM),
           AVSampleRateKey: Self.sampleRate,
@@ -1456,7 +1469,7 @@ final class MLSVoiceSender {
         let newRecorder = try self.makeRecorder(wavURL, settings)
         guard newRecorder.prepareToRecord(), newRecorder.record() else {
           newRecorder.stop()
-          self.archiveTempFile(wavURL)
+          self.tempFileStore.removeFile(at: wavURL)
           self.releaseRecordingSession(owner: owner)
           if self.pendingStartID == startID {
             self.pendingStartID = nil
@@ -1465,6 +1478,7 @@ final class MLSVoiceSender {
           self.voiceError = String(localized: "Couldn't start voice recording.", comment: "Error when audio recorder fails to start")
           return
         }
+        self.tempFileStore.protectFile(at: wavURL)
         self.recorder = newRecorder
         self.activeWavURL = wavURL
         self.recordingStartDate = Date()
@@ -1476,6 +1490,7 @@ final class MLSVoiceSender {
         #endif
         self.startDurationTimer()
       } catch {
+        self.tempFileStore.removeFile(at: allocatedWavURL)
         self.releaseRecordingSession(owner: owner)
         if self.pendingStartID == startID {
           self.pendingStartID = nil
@@ -1512,12 +1527,15 @@ final class MLSVoiceSender {
     }
 
     do {
-      let pcmURL = try Self.writeRawS16LEPcmFile(fromWavURL: wavURL)
+      let pcmURL = try Self.writeRawS16LEPcmFile(fromWavURL: wavURL, tempFileStore: tempFileStore)
       activePcmURL = pcmURL
-      let prepared = try await MLSClientCoordinator.prepareVoiceMessage(
-        pcmPath: pcmURL.path,
-        sampleRate: UInt32(Self.sampleRate)
-      )
+      defer {
+        tempFileStore.removeFile(at: pcmURL)
+        if activePcmURL == pcmURL {
+          activePcmURL = nil
+        }
+      }
+      let prepared = try await prepareVoice(pcmURL.path, UInt32(Self.sampleRate))
       preparedVoice = prepared
       voicePreviewURL = wavURL
       let durationSeconds = max(elapsed, Double(prepared.durationMs) / 1_000.0)
@@ -1547,8 +1565,8 @@ final class MLSVoiceSender {
     voiceMode = .compose
     #endif
     releaseRecordingSession()
-    archiveTempFile(activeWavURL)
-    archiveTempFile(activePcmURL)
+    tempFileStore.removeFile(at: activeWavURL)
+    tempFileStore.removeFile(at: activePcmURL)
     activeWavURL = nil
     activePcmURL = nil
   }
@@ -1634,13 +1652,17 @@ final class MLSVoiceSender {
     return wavData
   }
 
-  nonisolated private static func writeRawS16LEPcmFile(fromWavURL wavURL: URL) throws -> URL {
+  nonisolated private static func writeRawS16LEPcmFile(
+    fromWavURL wavURL: URL,
+    tempFileStore: SensitiveTempFileStore
+  ) throws -> URL {
     let wavData = try Data(contentsOf: wavURL)
     let rawPcm = extractRawPcmBytes(fromWavData: wavData)
-    let pcmURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("catbird-mls-voice-\(UUID().uuidString.lowercased()).pcm")
-    try rawPcm.write(to: pcmURL, options: .atomic)
-    return pcmURL
+    return try tempFileStore.writeProtected(
+      rawPcm,
+      prefix: "catbird-mls-voice",
+      fileExtension: "pcm"
+    )
   }
 
   private func startDurationTimer() {
@@ -1656,15 +1678,6 @@ final class MLSVoiceSender {
   private func stopDurationTimer() {
     durationTimer?.invalidate()
     durationTimer = nil
-  }
-
-  private func archiveTempFile(_ url: URL?) {
-    guard let url, FileManager.default.fileExists(atPath: url.path) else { return }
-    let trashDir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("catbird-voice-trash", isDirectory: true)
-    try? FileManager.default.createDirectory(at: trashDir, withIntermediateDirectories: true)
-    let dest = trashDir.appendingPathComponent("\(UUID().uuidString.lowercased())-\(url.lastPathComponent)")
-    try? FileManager.default.moveItem(at: url, to: dest)
   }
 
   private static func requestMicrophonePermission() async -> Bool {

@@ -990,6 +990,8 @@ struct CatbirdApp: App {
     // Removes the plaintext encrypted-chat drafts older builds left in the App Group defaults,
     // and Keychain drafts that expired unclaimed.
     ChatDraftHandoff.sweepStoredDraftsInBackground()
+    // Sweeps orphaned voice recordings, chat exports, and legacy temp folders off the main thread.
+    SensitiveTempFileStore.purgeAllInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)

@@ -953,6 +953,7 @@ final class AppStateManager {
         userInfo: ["did": currentUserDID]
       )
     }
+    SensitiveTempFileStore.purgeAll()
     await authManager.logout(isManual: isManual)
     lifecycle = .unauthenticated
 
@@ -1582,6 +1583,7 @@ final class AppStateManager {
     }
 
     await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
+    SensitiveTempFileStore.purgeAll()
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
