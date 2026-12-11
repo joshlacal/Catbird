@@ -61,6 +61,7 @@ struct MacOSMainView: View {
       .sheet(isPresented: $showingAccountSwitcher) {
         AccountSwitcherView()
           .environment(appStateManager)
+          .environment(sceneContext)
       }
   }
 

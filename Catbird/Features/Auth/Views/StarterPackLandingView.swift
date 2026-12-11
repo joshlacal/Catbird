@@ -467,6 +467,7 @@ public struct StarterPackLandingView: View {
 
     private func presentAuthFlow(_ target: PendingAuthSheet) {
         if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
+            CommunityStandards.recordAcceptanceBeforeSignIn()
             activeSheet = .login(target)
         } else {
             activeSheet = .communityStandards(next: target)
