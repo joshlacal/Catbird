@@ -77,6 +77,24 @@ final class ChatComposerView: UIView {
   /// Change through `setMode(_:animated:)`, which also swaps the visible panel.
   internal(set) var mode: ComposerMode = .compose
 
+  /// Colours the attachment menu drawn over the keyboard, which lives outside the app's
+  /// views and inherits no theme.
+  weak var themeManager: ThemeManager?
+
+  /// Whether the plus button opens the glass menu over the keyboard rather than the
+  /// system menu. Read from `ExperimentalSettings` when the composer is made.
+  var usesKeyboardMenu = ExperimentalSettings.shared.composerKeyboardMenuEnabled {
+    didSet {
+      guard oldValue != usesKeyboardMenu else { return }
+      applyCapabilities()
+    }
+  }
+
+  let keyboardMenu = KeyboardMenuController()
+  /// Whether the glass menu over the keyboard is open. The plus button steps aside
+  /// meanwhile, since the menu grows out of it.
+  var isKeyboardMenuOpen = false
+
   // MARK: - Subviews
 
   let glassView = ChatComposerGlass.makeView()
@@ -291,6 +309,12 @@ final class ChatComposerView: UIView {
       button.configuration = config
     }
     updateTextHeight(animated: false)
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // The glass menu is drawn in another window; it must not outlive the composer.
+    if window == nil { keyboardMenu.tearDown() }
   }
 
   override func layoutSubviews() {

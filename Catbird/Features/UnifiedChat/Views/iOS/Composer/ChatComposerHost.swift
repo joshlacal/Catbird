@@ -33,6 +33,10 @@ final class ChatComposerHost: NSObject {
   private var untouchedRestoredDraft: String?
   private var lastHintMessage: String?
   private let draftStore: ChatComposerDraftStore
+  /// Passed to the composer for its glass menu over the keyboard.
+  weak var themeManager: ThemeManager? {
+    didSet { composer?.themeManager = themeManager }
+  }
 
   init(
     containerView: UIView,
@@ -161,6 +165,7 @@ final class ChatComposerHost: NSObject {
 
   private func mountComposer(fontManager: FontManager) -> ChatComposerView {
     let composer = ChatComposerView(fontManager: fontManager)
+    composer.themeManager = themeManager
     composer.delegate = self
     install(composer)
     self.composer = composer

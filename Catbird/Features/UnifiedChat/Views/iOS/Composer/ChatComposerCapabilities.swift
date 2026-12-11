@@ -59,16 +59,26 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
   }
 
   /// Plus-menu action title for kinds that are picked from the menu.
-  var menuTitle: String? {
+  var menuTitle: LocalizedStringResource? {
     switch self {
     case .photo:
-      return String(localized: "Send Image", comment: "Chat attachment menu action to pick and send an image")
+      return LocalizedStringResource("Send Image", comment: "Chat attachment menu action to pick and send an image")
     case .gif:
-      return String(localized: "Add GIF", comment: "Chat attachment menu action to pick and send a GIF")
+      return LocalizedStringResource("Add GIF", comment: "Chat attachment menu action to pick and send a GIF")
     case .post:
-      return String(localized: "Share Post", comment: "Chat attachment menu action to share a Bluesky post")
+      return LocalizedStringResource("Share Post", comment: "Chat attachment menu action to share a Bluesky post")
     case .voice:
       return nil
+    }
+  }
+
+  /// Brand palette of the kind's icon in the glass menu over the keyboard.
+  var menuTint: AccentColorOption {
+    switch self {
+    case .photo: return .catbird
+    case .gif: return .lavender
+    case .post: return .twilight
+    case .voice: return .sunrise
     }
   }
 }

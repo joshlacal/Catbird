@@ -55,7 +55,8 @@ struct AdvancedSettingsHubView: View {
 }
 
 #if DEBUG && os(iOS)
-/// Turns on the composer's glass attachment menu that covers the top of the keyboard.
+/// Turns on the glass attachment menu that covers the top of the keyboard, in the post
+/// and chat composers.
 private struct ComposerKeyboardMenuToggle: View {
   @State private var isOn = ExperimentalSettings.shared.composerKeyboardMenuEnabled
 
