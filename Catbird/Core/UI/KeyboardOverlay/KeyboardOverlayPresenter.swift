@@ -107,16 +107,37 @@ private struct KeyboardOverlayRoot<Panel: View>: View {
         .onTapGesture { model.requestDismiss() }
         .accessibilityHidden(true)
 
-      VStack(spacing: 0) {
-        Spacer(minLength: 0)
+      KeyboardOverlayPanelPlacement(layout: model.layout) {
         panel
       }
-      .frame(width: model.layout.width, height: model.layout.maxHeight, alignment: .bottom)
-      .offset(x: model.layout.leading, y: model.layout.topLimit)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .ignoresSafeArea()
     .accessibilityAction(.escape) { model.requestDismiss() }
+  }
+}
+
+/// Places the panel at its natural height, no taller than `layout.maxHeight`, with its
+/// bottom edge where `KeyboardOverlayLayout.panelBottom(forHeight:)` puts it, so a short
+/// panel still grows out of its button.
+private struct KeyboardOverlayPanelPlacement: Layout {
+  let layout: KeyboardOverlayLayout
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for subview in subviews {
+      let natural = subview.sizeThatFits(ProposedViewSize(width: layout.width, height: layout.maxHeight))
+      let height = min(natural.height, layout.maxHeight)
+      let bottom = layout.panelBottom(forHeight: height)
+      subview.place(
+        at: CGPoint(x: bounds.minX + layout.leading, y: bounds.minY + bottom - height),
+        anchor: .topLeading,
+        proposal: ProposedViewSize(width: layout.width, height: height)
+      )
+    }
   }
 }
 

@@ -958,9 +958,7 @@ struct CatbirdApp: App {
     #if os(iOS)
     // The composer's glass menu over the keyboard can only cover the keys once the keyboard
     // has come on screen while it was being followed, so that starts with the app.
-    if UserDefaults.standard.bool(forKey: ExperimentalSettings.composerKeyboardMenuEnabledKey) {
-      KeyboardOverlayKeyboardTracker.shared.start()
-    }
+    KeyboardOverlayKeyboardTracker.shared.start()
     #endif
     if isPresentationUIFixture { return }
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
