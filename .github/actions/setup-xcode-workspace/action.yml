@@ -152,7 +152,7 @@ runs:
 
     - name: Cache SwiftPM SourcePackages
       id: source-packages-cache
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/SourcePackages
         key: spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', '.github/ci/ios-dependencies.json') || hashFiles(format('{0}/Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', inputs.working_directory), format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}
@@ -162,7 +162,7 @@ runs:
     - name: Cache DerivedData
       if: inputs.cache_derived_data == 'true'
       id: derived-data-cache
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/DerivedData
         key: derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ github.sha }}

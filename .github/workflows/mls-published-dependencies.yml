@@ -76,7 +76,7 @@ jobs:
           python3 scripts/verify_mls_published_dependencies.py resolved
       - name: Preserve validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mls-published-dependency-validation
           path: validation/
