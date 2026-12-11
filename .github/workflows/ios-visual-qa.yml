@@ -160,7 +160,7 @@ jobs:
 
       - name: Run Tier-2 CatbirdDesignCatalogUITests (performAccessibilityAudit)
         id: tier2
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_ui_tests != false }}
+        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_ui_tests != false) }}
         env:
           CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
           CATBIRD_VISUAL_BASELINE_DIR: ${{ env.VISUAL_QA_DIR }}/baselines
