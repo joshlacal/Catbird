@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
+import CatbirdMLSCore
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -189,4 +190,146 @@ struct MLSImageCacheTests {
     #expect(scrollView?.contentOffset == CGPoint(x: 15, y: 25))
   }
 #endif
+
+  @Test("Memory thumbnail hits and revision checks succeed concurrently with disk writes")
+  func testMemoryHitsAndRevisionsConcurrentWithDiskWrites() async {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mls-cache-concurrent-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let cache = MLSImageCache(baseCacheDir: tempDir)
+    let userDID = "did:plc:concurrent_\(UUID().uuidString)"
+    let warmBlobID = "blob_warm_\(UUID().uuidString)"
+    let thumbData = createTestImageData(width: 200, height: 200)
+
+    let expectedRevision = await cache.revision(for: userDID)
+    let warmThumb = await cache.getThumbnailCGImage(
+      blobId: warmBlobID,
+      userDID: userDID,
+      maxPixelSize: 100,
+      knownData: thumbData,
+      expectedRevision: expectedRevision
+    )
+    #expect(warmThumb != nil)
+
+    let writePayload = Data(repeating: 0x5A, count: 64 * 1024)
+
+    await withTaskGroup(of: Void.self) { group in
+      for index in 0..<12 {
+        group.addTask {
+          await cache.put(
+            blobId: "blob_write_\(index)",
+            userDID: userDID,
+            imageData: writePayload,
+            expectedRevision: expectedRevision
+          )
+        }
+      }
+
+      for _ in 0..<24 {
+        group.addTask {
+          let hit = await cache.getThumbnailCGImage(
+            blobId: warmBlobID,
+            userDID: userDID,
+            maxPixelSize: 100,
+            expectedRevision: expectedRevision
+          )
+          #expect(hit != nil)
+          let rev = await cache.revision(for: userDID)
+          #expect(rev == expectedRevision)
+        }
+      }
+    }
+
+    await cache.waitForBackgroundMaintenance()
+  }
+
+  @Test("Coalesced background eviction trims disk cache to maxSizeBytes budget")
+  func testCoalescedBackgroundEvictionTrimsToBudget() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mls-cache-evict-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let budget: Int64 = 20_000
+    let cache = MLSImageCache(baseCacheDir: tempDir, maxSizeBytes: budget)
+    let userDID = "did:plc:evict_\(UUID().uuidString)"
+    let chunk = Data(repeating: 0xEE, count: 8_000)
+
+    // Write 5 blobs (40,000 bytes total > 20,000 byte budget)
+    for index in 0..<5 {
+      let accepted = await cache.put(blobId: "blob_\(index)", userDID: userDID, imageData: chunk)
+      #expect(accepted)
+      // Brief yield so modification timestamps remain ordered for LRU eviction
+      try await Task.sleep(for: .milliseconds(15))
+    }
+
+    await cache.waitForBackgroundMaintenance()
+
+    // Measure actual remaining bytes on disk
+    var totalDiskBytes: Int64 = 0
+    if let enumerator = FileManager.default.enumerator(
+      at: tempDir,
+      includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
+      options: [.skipsHiddenFiles]
+    ) {
+      for case let fileURL as URL in enumerator {
+        let values = try fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+        if values.isDirectory == false, let size = values.fileSize {
+          totalDiskBytes += Int64(size)
+        }
+      }
+    }
+
+    #expect(totalDiskBytes <= budget)
+    // Most recently written blob should survive LRU eviction
+    let newest = await cache.getOriginalData(blobId: "blob_4", userDID: userDID)
+    #expect(newest == chunk)
+    // Oldest blob should have been evicted
+    let oldest = await cache.getOriginalData(blobId: "blob_0", userDID: userDID)
+    #expect(oldest == nil)
+  }
+
+  @Test("MLSImageCache decodes full-resolution CGImage off @MainActor")
+  @MainActor
+  func testDecodeFullResolutionImageOffMainActor() async {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mls-cache-decode-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let cache = MLSImageCache(baseCacheDir: tempDir)
+    let imageData = createTestImageData(width: 320, height: 240)
+
+    let cgImage = await cache.decodeFullResolutionImage(from: imageData)
+    #expect(cgImage != nil)
+    if let cgImage {
+      #expect(cgImage.width >= 320)
+      #expect(cgImage.height >= 240)
+      let wrapped = PlatformImage.image(from: cgImage)
+      #expect(wrapped != nil)
+    }
+  }
+
+  @Test("BlobCrypto.decryptAsync decrypts off @MainActor and preserves errors")
+  @MainActor
+  func testBlobCryptoDecryptAsyncFromMainActor() async throws {
+    let plaintext = createTestImageData(width: 120, height: 80)
+    let encrypted = try BlobCrypto.encrypt(plaintext: plaintext)
+
+    let decrypted = try await BlobCrypto.decryptAsync(
+      ciphertext: encrypted.ciphertext,
+      key: encrypted.key,
+      iv: encrypted.iv,
+      expectedSHA256: encrypted.sha256
+    )
+    #expect(decrypted == plaintext)
+
+    await #expect(throws: BlobCryptoError.integrityCheckFailed) {
+      _ = try await BlobCrypto.decryptAsync(
+        ciphertext: encrypted.ciphertext,
+        key: encrypted.key,
+        iv: encrypted.iv,
+        expectedSHA256: String(repeating: "0", count: 64)
+      )
+    }
+  }
 }

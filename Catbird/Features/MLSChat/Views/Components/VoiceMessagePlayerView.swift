@@ -172,17 +172,29 @@ struct VoiceMessagePlayerView: View {
       return
     }
 
-    // Step 2: Decrypt blob
+    guard !Task.isCancelled else {
+      isLoading = false
+      return
+    }
+
+    // Step 2: Decrypt blob off @MainActor
     voicePlayerLogger.info("[play] decrypt: key=\(audioData.key.count)B iv=\(audioData.iv.count)B sha256=\(audioData.sha256.prefix(16))...")
     let decrypted: Data
     do {
-      decrypted = try BlobCrypto.decrypt(
+      decrypted = try await BlobCrypto.decryptAsync(
         ciphertext: encryptedData,
         key: audioData.key,
         iv: audioData.iv,
         expectedSHA256: audioData.sha256
       )
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
       voicePlayerLogger.info("[play] decrypted: \(decrypted.count) bytes")
+    } catch is CancellationError {
+      isLoading = false
+      return
     } catch {
       voicePlayerLogger.error("[play] decrypt failed: \(error)")
       loadError = String(localized: "Couldn’t verify audio: \(error.localizedDescription)", comment: "Error when decrypting a voice message fails. %@ is the error description.")
