@@ -173,4 +173,42 @@ struct KeyboardOverlayLayoutTests {
     #expect(layout.morphScale == 1)
     #expect(layout.morphOrigin == CGPoint(x: 0, y: 1))
   }
+
+  @Test("A panel taller than the space above the button sits on the bottom edge, over the keys")
+  func tallPanelSitsOverKeys() {
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: barButton, keyboard: keyboard, bounds: bounds, safeArea: safeArea, preferredWidth: 280, margin: 8
+    )
+    let tall = layout.bottomEdge - (barButton.minY - 8) + 40
+    #expect(layout.panelBottom(forHeight: tall) == layout.bottomEdge)
+  }
+
+  @Test("A one-row panel rises to surround its button instead of sinking over the keys")
+  func shortPanelSurroundsButton() {
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: barButton, keyboard: keyboard, bounds: bounds, safeArea: safeArea, preferredWidth: 280, margin: 8
+    )
+    let height: CGFloat = 76
+    let bottom = layout.panelBottom(forHeight: height)
+    #expect(bottom < layout.bottomEdge)
+    #expect(bottom - height == barButton.minY - 8)
+    #expect(bottom >= barButton.maxY)
+  }
+
+  @Test("A panel shorter than its button still covers the button")
+  func tinyPanelCoversButton() {
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: barButton, keyboard: keyboard, bounds: bounds, safeArea: safeArea, preferredWidth: 280, margin: 8
+    )
+    #expect(layout.panelBottom(forHeight: 20) == barButton.maxY + 8)
+  }
+
+  @Test("With no keyboard every panel sits above its button")
+  func noKeyboardKeepsBottomEdge() {
+    let anchor = CGRect(x: 16, y: 800, width: 48, height: 48)
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: anchor, keyboard: nil, bounds: bounds, safeArea: safeArea, preferredWidth: 280, margin: 8
+    )
+    #expect(layout.panelBottom(forHeight: 76) == layout.bottomEdge)
+  }
 }

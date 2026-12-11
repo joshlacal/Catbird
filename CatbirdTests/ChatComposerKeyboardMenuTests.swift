@@ -5,23 +5,19 @@ import UIKit
 @testable import Catbird
 
 /// The chat composer's plus button with the glass menu drawn over the keyboard
-/// (`KeyboardMenu`, shared with the post composer) and with the system menu.
+/// (`KeyboardMenu`, shared with the post composer).
 @MainActor
 @Suite("Chat composer keyboard menu")
 struct ChatComposerKeyboardMenuTests {
-  private func makeComposer(
-    capabilities: ChatComposerCapabilities,
-    usesKeyboardMenu: Bool
-  ) -> ChatComposerView {
+  private func makeComposer(capabilities: ChatComposerCapabilities) -> ChatComposerView {
     let composer = ChatComposerView(fontManager: FontManager())
-    composer.usesKeyboardMenu = usesKeyboardMenu
     composer.capabilities = capabilities
     return composer
   }
 
   @Test("With the glass menu the plus button opens no system menu")
   func glassMenuReplacesSystemMenu() {
-    let composer = makeComposer(capabilities: .encrypted, usesKeyboardMenu: true)
+    let composer = makeComposer(capabilities: .encrypted)
     #expect(composer.attachButton.menu == nil)
     #expect(!composer.attachButton.showsMenuAsPrimaryAction)
     #expect(composer.attachButton.isEnabled)
@@ -29,19 +25,19 @@ struct ChatComposerKeyboardMenuTests {
 
   @Test("The glass menu lists the chat's attachments with the first nearest the button")
   func glassMenuRows() {
-    let encrypted = makeComposer(capabilities: .encrypted, usesKeyboardMenu: true)
+    let encrypted = makeComposer(capabilities: .encrypted)
     let sections = encrypted.keyboardMenuSections
     #expect(sections.count == 1)
     #expect(sections.first?.iconStyle == .filled)
     #expect(sections.first?.entries.map(\.id) == ["post", "gif", "photo"])
 
-    let bluesky = makeComposer(capabilities: .bluesky(characterLimit: 1000), usesKeyboardMenu: true)
+    let bluesky = makeComposer(capabilities: .bluesky(characterLimit: 1000))
     #expect(bluesky.keyboardMenuSections.first?.entries.map(\.id) == ["post"])
   }
 
   @Test("A glass menu row reports its attachment kind to the delegate")
   func glassMenuRowActions() throws {
-    let composer = makeComposer(capabilities: .encrypted, usesKeyboardMenu: true)
+    let composer = makeComposer(capabilities: .encrypted)
     let spy = AttachmentPickSpy()
     composer.delegate = spy
     let entries = try #require(composer.keyboardMenuSections.first?.entries)
@@ -49,28 +45,9 @@ struct ChatComposerKeyboardMenuTests {
     #expect(spy.picks == ["post", "gif", "photo"])
   }
 
-  @Test("Without the glass menu the system menu keeps the chat's attachments in order")
-  func systemMenuStays() throws {
-    let composer = makeComposer(capabilities: .encrypted, usesKeyboardMenu: false)
-    let menu = try #require(composer.attachButton.menu)
-    #expect(composer.attachButton.showsMenuAsPrimaryAction)
-    #expect(menu.children.count == 3)
-    let photoTitle = try #require(ChatComposerAttachmentKind.photo.menuTitle)
-    #expect(menu.children.first?.title == String(localized: photoTitle))
-  }
-
-  @Test("Turning the glass menu on later swaps out the system menu")
-  func switchingMenus() {
-    let composer = makeComposer(capabilities: .encrypted, usesKeyboardMenu: false)
-    #expect(composer.attachButton.menu != nil)
-    composer.usesKeyboardMenu = true
-    #expect(composer.attachButton.menu == nil)
-    #expect(!composer.attachButton.showsMenuAsPrimaryAction)
-  }
-
   @Test("A composer off screen opens no glass menu")
   func noMenuWithoutWindow() {
-    let composer = makeComposer(capabilities: .encrypted, usesKeyboardMenu: true)
+    let composer = makeComposer(capabilities: .encrypted)
     composer.attachTapped()
     #expect(!composer.keyboardMenu.isPresented)
     #expect(!composer.isKeyboardMenuOpen)
