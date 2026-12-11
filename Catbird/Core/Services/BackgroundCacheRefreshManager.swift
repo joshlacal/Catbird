@@ -13,7 +13,6 @@ import OSLog
 #if os(iOS)
 import BackgroundTasks
 import UIKit
-@available(iOS 13.0, *)
 enum BackgroundCacheRefreshManager {
   private static let taskIdentifier = "blue.catbird.cache.refresh"
   private static let logger = Logger(subsystem: "blue.catbird", category: "BackgroundCacheRefresh")

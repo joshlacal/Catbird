@@ -15,6 +15,11 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   private let convoID: String
   private let currentUserDID: String
   private weak var appState: AppState?
+  private let pendingSendStore: ChatPendingSendStore?
+
+  private var pendingSendKey: ChatPendingSendKey {
+    ChatPendingSendKey(accountDID: currentUserDID, conversationID: convoID)
+  }
 
   struct PendingBlueskySend: Equatable {
     let id: String
@@ -41,9 +46,41 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   /// Prefix of the local ID an optimistic send carries until the server confirms it.
   static let pendingIDPrefix = "pending-"
 
+  private struct CachedUserAdapter {
+    let messageView: ChatBskyConvoDefs.MessageView
+    let senderProfile: ChatBskyActorDefs.ProfileViewBasic?
+    let reactions: [ChatBskyConvoDefs.ReactionView]
+    let diffableID: String?
+    let adapter: BlueskyMessageAdapter
+  }
+
+  private struct CachedSystemAdapter {
+    let systemMessageView: ChatBskyConvoDefs.SystemMessageView
+    let referencedDIDs: [String]
+    let referencedProfiles: [String: ChatBskyActorDefs.ProfileViewBasic]
+    let adapter: BlueskyMessageAdapter
+  }
+
   private(set) var messages: [BlueskyMessageAdapter] = []
+  /// O(1) lookup index mapping both `diffableID` and `id` to the row's index in `messages`.
+  @ObservationIgnored private var messagesIndexByID: [String: Int] = [:]
   private(set) var pendingSends: [PendingBlueskySend] = []
   private var confirmedDiffableIDByMessageID: [String: String] = [:]
+  @ObservationIgnored private var userAdapterCache: [String: CachedUserAdapter] = [:]
+  @ObservationIgnored private var systemAdapterCache: [String: CachedSystemAdapter] = [:]
+  @ObservationIgnored private var lastSeededOriginalMessages: [String: ChatBskyConvoDefs.MessageView]?
+  @ObservationIgnored private var lastSeededHydrations: [String: ChatManager.SharedPostHydration]?
+  @ObservationIgnored private var cachedConversationMembers: [ChatBskyActorDefs.ProfileViewBasic]?
+  @ObservationIgnored private var cachedMemberProfiles: [String: ChatBskyActorDefs.ProfileViewBasic] = [:]
+  @ObservationIgnored private var cachedRelatedProfiles: [String: ChatBskyActorDefs.ProfileViewBasic]?
+  @ObservationIgnored private var cachedAllProfiles: [String: ChatBskyActorDefs.ProfileViewBasic] = [:]
+  @ObservationIgnored private var hasCompletedInitialSync = false
+  @ObservationIgnored private var lastOriginalMessages: [String: ChatBskyConvoDefs.MessageView] = [:]
+  @ObservationIgnored private var lastSystemMessages: [String: ChatBskyConvoDefs.SystemMessageView] = [:]
+  @ObservationIgnored private var lastPendingSends: [PendingBlueskySend] = []
+  @ObservationIgnored private var lastConfirmedDiffableIDByMessageID: [String: String] = [:]
+  @ObservationIgnored private var lastExpandedSystemGroupIDs: Set<String> = []
+  @ObservationIgnored private var lastAllProfiles: [String: ChatBskyActorDefs.ProfileViewBasic] = [:]
   private let messageSender: MessageSender
   /// The send queued last. Each send waits for the one queued before it, so
   /// messages reach the server in the order they were sent even when an earlier
@@ -81,12 +118,15 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     convoID: String,
     currentUserDID: String,
     appState: AppState? = nil,
-    messageSender: MessageSender? = nil
+    messageSender: MessageSender? = nil,
+    pendingSendStore: ChatPendingSendStore? = nil
   ) {
     self.chatManager = chatManager
     self.convoID = convoID
     self.currentUserDID = currentUserDID
     self.appState = appState
+    let resolvedStore = pendingSendStore ?? (appState != nil ? .shared : nil)
+    self.pendingSendStore = resolvedStore
     self.messageSender = messageSender ?? { [chatManager] convoID, text, embed, replyTo, onConfirmed in
       await chatManager.sendMessage(
         convoId: convoID,
@@ -96,6 +136,10 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         onConfirmedMessage: onConfirmed
       )
     }
+    if let resolvedStore {
+      let key = ChatPendingSendKey(accountDID: currentUserDID, conversationID: convoID)
+      self.pendingSends = resolvedStore.blueskyPendingSends(for: key).map { $0.toPendingBlueskySend() }
+    }
     updateMessagesFromManager()
     hasReceivedInitialMessages = false
     startObservingChatManager()
@@ -104,7 +148,9 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   // MARK: - UnifiedChatDataSource
 
   func message(for id: String) -> BlueskyMessageAdapter? {
-    messages.first { $0.diffableID == id || $0.id == id }
+    let currentMessages = messages
+    guard let idx = messagesIndexByID[id], idx < currentMessages.count else { return nil }
+    return currentMessages[idx]
   }
 
   func loadMessages() async {
@@ -217,6 +263,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     var pending = pendingSends.remove(at: index)
     pending.sendState = .sending
     pendingSends.append(pending)
+    syncPendingSendsToStore()
     updateMessagesFromManager()
     scrollToBottomTrigger &+= 1
     _ = await enqueueSend(id: pendingID).value
@@ -303,7 +350,24 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       sendState: .sending
     )
     pendingSends.append(pending)
-    updateMessagesFromManager()
+    syncPendingSendsToStore()
+    let allProfiles = resolveAllProfiles(
+      relatedProfiles: chatManager.relatedProfilesMap[convoID] ?? [:]
+    )
+    let adapter = BlueskyMessageAdapter(
+      pendingID: pending.id,
+      text: pending.text,
+      currentUserDID: currentUserDID,
+      senderProfile: allProfiles[currentUserDID],
+      sentAt: pending.sentAt,
+      sendState: pending.sendState,
+      embed: pending.unifiedEmbed,
+      replyContext: pending.replyContext
+    )
+    let newIndex = messages.count
+    messagesIndexByID[adapter.diffableID] = newIndex
+    messages.append(adapter)
+    lastPendingSends = pendingSends
     scrollToBottomTrigger &+= 1
     return pendingID
   }
@@ -311,6 +375,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   func completePendingSend(id pendingID: String, realMessageID: String) {
     confirmedDiffableIDByMessageID[realMessageID] = pendingID
     pendingSends.removeAll { $0.id == pendingID }
+    syncPendingSendsToStore()
   }
 
   func failPendingSend(
@@ -319,7 +384,14 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   ) {
     guard let index = pendingSends.firstIndex(where: { $0.id == pendingID }) else { return }
     pendingSends[index].sendState = .failed(reason)
+    syncPendingSendsToStore()
     updateMessagesFromManager()
+  }
+
+  private func syncPendingSendsToStore() {
+    guard let pendingSendStore else { return }
+    let persisted = pendingSends.compactMap(PersistedBlueskyPendingSend.init(from:))
+    pendingSendStore.replaceBlueskyPendingSends(persisted, for: pendingSendKey)
   }
 
   private func performPendingSend(id pendingID: String) async -> Bool {
@@ -337,6 +409,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     if success {
       // Ensure any pending row is cleaned up if originalMessagesMap was already updated
       pendingSends.removeAll { $0.id == pendingID }
+      syncPendingSendsToStore()
       updateMessagesFromManager()
     } else if !Task.isCancelled, pendingSends.contains(where: { $0.id == pendingID }) {
       let failureDetail = chatManager.errorState?.localizedDescription
@@ -417,6 +490,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       // which is neither, is discarded.
       guard case .failed = pending.sendState else { return }
       pendingSends.removeAll { $0.id == messageID }
+      syncPendingSendsToStore()
       updateMessagesFromManager()
       return
     }
@@ -472,28 +546,30 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       .map(\.seed)
   }
 
-  private func updateMessagesFromManager() {
-    let existingIDs = Set(messages.map { $0.id })
-    let maxExistingTimestamp = messages.map { $0.sentAt }.max() ?? .distantPast
-
-    // Get original messages and system messages from ChatManager
-    let originalMessages = chatManager.originalMessagesMap[convoID] ?? [:]
-    let systemMessages = chatManager.systemMessagesMap[convoID] ?? [:]
-    let relatedProfiles = chatManager.relatedProfilesMap[convoID] ?? [:]
-
-    // Seed ChatRecordEmbedStore from hydrated record embeds in getMessages (P135)
-    if let state = appState ?? AppStateManager.shared.lifecycle.appState {
-      ChatRecordEmbedStore.shared.seed(
-        Self.hydratedSharedPosts(
-          in: originalMessages.values, hydrations: chatManager.sharedPostHydrations(for: convoID)),
-        conversation: convoID, appState: state)
+  private func applyMessages(_ newMessages: [BlueskyMessageAdapter]) {
+    var index: [String: Int] = [:]
+    index.reserveCapacity(newMessages.count + confirmedDiffableIDByMessageID.count)
+    for (idx, adapter) in newMessages.enumerated() {
+      index[adapter.diffableID] = idx
+      if adapter.id != adapter.diffableID {
+        index[adapter.id] = idx
+      }
     }
-    // Get member profiles from the conversation
+    messagesIndexByID = index
+    messages = newMessages
+  }
+
+  private func resolveAllProfiles(
+    relatedProfiles: [String: ChatBskyActorDefs.ProfileViewBasic]
+  ) -> [String: ChatBskyActorDefs.ProfileViewBasic] {
     let conversation = chatManager.conversations.first { $0.id == convoID }
-    let memberProfiles: [String: ChatBskyActorDefs.ProfileViewBasic] = {
-      guard let convo = conversation else { return [:] }
+    let members = conversation?.members ?? []
+    let membersChanged = cachedConversationMembers != members
+    if membersChanged {
+      cachedConversationMembers = members
       var profiles: [String: ChatBskyActorDefs.ProfileViewBasic] = [:]
-      for member in convo.members {
+      profiles.reserveCapacity(members.count)
+      for member in members {
         profiles[member.did.didString()] = ChatBskyActorDefs.ProfileViewBasic(
           did: member.did,
           handle: member.handle,
@@ -508,27 +584,206 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
           kind: nil
         )
       }
-      return profiles
-    }()
-
-    let allProfiles = memberProfiles.merging(relatedProfiles) { current, _ in current }
-
-    // 1. Convert user messages to BlueskyMessageAdapter (preserving stable diffableID across pending→confirmed handover)
-    let userAdapters = originalMessages.values.map { messageView in
-      let senderDID = messageView.sender.did.didString()
-      let profile = allProfiles[senderDID]
-      let reactions = messageView.reactions ?? []
-      let stableDiffableID = confirmedDiffableIDByMessageID[messageView.id]
-
-      return BlueskyMessageAdapter(
-        messageView: messageView,
-        currentUserDID: currentUserDID,
-        senderProfile: profile,
-        reactions: reactions,
-        diffableID: stableDiffableID,
-        sendState: .sent
-      )
+      cachedMemberProfiles = profiles
     }
+
+    if membersChanged || cachedRelatedProfiles != relatedProfiles {
+      cachedRelatedProfiles = relatedProfiles
+      cachedAllProfiles = cachedMemberProfiles.merging(relatedProfiles) { current, _ in current }
+    }
+
+    return cachedAllProfiles
+  }
+
+  private func makeOrReuseUserAdapter(
+    for messageView: ChatBskyConvoDefs.MessageView,
+    allProfiles: [String: ChatBskyActorDefs.ProfileViewBasic]
+  ) -> CachedUserAdapter {
+    let senderDID = messageView.sender.did.didString()
+    let profile = allProfiles[senderDID]
+    let reactions = messageView.reactions ?? []
+    let stableDiffableID = confirmedDiffableIDByMessageID[messageView.id]
+
+    if let cached = userAdapterCache[messageView.id],
+       cached.messageView == messageView,
+       cached.senderProfile == profile,
+       cached.reactions == reactions,
+       cached.diffableID == stableDiffableID
+    {
+      return cached
+    }
+
+    let adapter = BlueskyMessageAdapter(
+      messageView: messageView,
+      currentUserDID: currentUserDID,
+      senderProfile: profile,
+      reactions: reactions,
+      diffableID: stableDiffableID,
+      sendState: .sent
+    )
+    return CachedUserAdapter(
+      messageView: messageView,
+      senderProfile: profile,
+      reactions: reactions,
+      diffableID: stableDiffableID,
+      adapter: adapter
+    )
+  }
+
+  private func makeOrReuseSystemAdapter(
+    for systemMessageView: ChatBskyConvoDefs.SystemMessageView,
+    allProfiles: [String: ChatBskyActorDefs.ProfileViewBasic]
+  ) -> CachedSystemAdapter {
+    if let cached = systemAdapterCache[systemMessageView.id],
+       cached.systemMessageView == systemMessageView,
+       cached.referencedDIDs.allSatisfy({ allProfiles[$0] == cached.referencedProfiles[$0] })
+    {
+      return cached
+    }
+
+    let adapter = BlueskyMessageAdapter(
+      systemMessageView: systemMessageView,
+      relatedProfiles: allProfiles
+    )
+    let referencedDIDs = adapter.systemEvent?.referencedDIDs ?? []
+    var referencedProfiles: [String: ChatBskyActorDefs.ProfileViewBasic] = [:]
+    referencedProfiles.reserveCapacity(referencedDIDs.count)
+    for did in referencedDIDs {
+      if let profile = allProfiles[did] {
+        referencedProfiles[did] = profile
+      }
+    }
+    return CachedSystemAdapter(
+      systemMessageView: systemMessageView,
+      referencedDIDs: referencedDIDs,
+      referencedProfiles: referencedProfiles,
+      adapter: adapter
+    )
+  }
+
+  private func updateMessagesFromManager() {
+    // Get original messages and system messages from ChatManager
+    let originalMessages = chatManager.originalMessagesMap[convoID] ?? [:]
+    let systemMessages = chatManager.systemMessagesMap[convoID] ?? [:]
+    let relatedProfiles = chatManager.relatedProfilesMap[convoID] ?? [:]
+
+    // Seed ChatRecordEmbedStore from hydrated record embeds in getMessages (P135)
+    let hydrations = chatManager.sharedPostHydrations(for: convoID)
+    if let state = appState ?? AppStateManager.shared.lifecycle.appState,
+       lastSeededOriginalMessages != originalMessages || lastSeededHydrations != hydrations
+    {
+      ChatRecordEmbedStore.shared.seed(
+        Self.hydratedSharedPosts(in: originalMessages.values, hydrations: hydrations),
+        conversation: convoID,
+        appState: state
+      )
+      lastSeededOriginalMessages = originalMessages
+      lastSeededHydrations = hydrations
+    }
+
+    // Resolve member + related profiles (cached when inputs are unchanged)
+    let allProfiles = resolveAllProfiles(relatedProfiles: relatedProfiles)
+    let profilesChanged = lastAllProfiles != allProfiles
+    let systemMessagesChanged = systemMessages != lastSystemMessages
+    let pendingSendsChanged = pendingSends != lastPendingSends
+    let confirmedIDsChanged = confirmedDiffableIDByMessageID != lastConfirmedDiffableIDByMessageID
+    let expandedGroupsChanged = expandedSystemGroupIDs != lastExpandedSystemGroupIDs
+
+    // Fast path 1: nothing changed since the previous sync
+    if hasCompletedInitialSync,
+       !profilesChanged,
+       !systemMessagesChanged,
+       !pendingSendsChanged,
+       !confirmedIDsChanged,
+       !expandedGroupsChanged,
+       originalMessages == lastOriginalMessages
+    {
+      hasMoreMessages = chatManager.hasMoreMessages(for: convoID)
+      hasReceivedInitialMessages = true
+      return
+    }
+
+    let maxExistingTimestamp = messages.map(\.sentAt).max() ?? .distantPast
+
+    // Fast path 2: tail-only live arrival of new confirmed user message(s)
+    if hasCompletedInitialSync,
+       pendingSends.isEmpty,
+       !profilesChanged,
+       !systemMessagesChanged,
+       !pendingSendsChanged,
+       !confirmedIDsChanged,
+       !expandedGroupsChanged,
+       originalMessages.count > lastOriginalMessages.count
+    {
+      var addedMessages: [ChatBskyConvoDefs.MessageView] = []
+      var existingModified = false
+      for (id, messageView) in originalMessages {
+        if let previous = lastOriginalMessages[id] {
+          if previous != messageView {
+            existingModified = true
+            break
+          }
+        } else {
+          addedMessages.append(messageView)
+        }
+      }
+
+      if !existingModified,
+         !addedMessages.isEmpty,
+         originalMessages.count - addedMessages.count == lastOriginalMessages.count
+      {
+        var addedEntries = addedMessages.map {
+          makeOrReuseUserAdapter(for: $0, allProfiles: allProfiles)
+        }
+        if addedEntries.count > 1 {
+          addedEntries.sort { $0.adapter.sentAt < $1.adapter.sentAt }
+        }
+        let tailThreshold = max(maxExistingTimestamp, messages.last?.sentAt ?? .distantPast)
+        if let firstAdded = addedEntries.first, firstAdded.adapter.sentAt >= tailThreshold {
+          var nextIndex = messages.count
+          var appendedAdapters: [BlueskyMessageAdapter] = []
+          appendedAdapters.reserveCapacity(addedEntries.count)
+          for entry in addedEntries {
+            userAdapterCache[entry.messageView.id] = entry
+            let adapter = entry.adapter
+            messagesIndexByID[adapter.diffableID] = nextIndex
+            if adapter.id != adapter.diffableID {
+              messagesIndexByID[adapter.id] = nextIndex
+            }
+            nextIndex += 1
+            appendedAdapters.append(adapter)
+          }
+          messages.append(contentsOf: appendedAdapters)
+          lastOriginalMessages = originalMessages
+          hasMoreMessages = chatManager.hasMoreMessages(for: convoID)
+
+          if hasReceivedInitialMessages {
+            let incomingSentAt = appendedAdapters.lazy
+              .filter { !$0.isFromCurrentUser && $0.sentAt > maxExistingTimestamp }
+              .map(\.sentAt)
+            if arrivalFeedback.shouldSignal(incomingSentAt: incomingSentAt) {
+              CatbirdFeedback.play(.messageReceived)
+            }
+          }
+          hasReceivedInitialMessages = true
+          return
+        }
+      }
+    }
+
+    let existingIDs = Set(messages.map(\.id))
+
+    // 1. Convert user messages to BlueskyMessageAdapter (reusing unchanged adapters to preserve cached renderSignature)
+    var nextUserCache: [String: CachedUserAdapter] = [:]
+    nextUserCache.reserveCapacity(originalMessages.count)
+    var userAdapters: [BlueskyMessageAdapter] = []
+    userAdapters.reserveCapacity(originalMessages.count)
+    for messageView in originalMessages.values {
+      let entry = makeOrReuseUserAdapter(for: messageView, allProfiles: allProfiles)
+      nextUserCache[messageView.id] = entry
+      userAdapters.append(entry.adapter)
+    }
+    userAdapterCache = nextUserCache
 
     // 1b. Convert optimistic pending/failed sends not yet confirmed in originalMessages
     let currentUserProfile = allProfiles[currentUserDID]
@@ -548,13 +803,17 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         )
       }
 
-    // 2. Convert system messages to BlueskyMessageAdapter
-    let systemAdapters = systemMessages.values.map { systemMessageView in
-      BlueskyMessageAdapter(
-        systemMessageView: systemMessageView,
-        relatedProfiles: allProfiles
-      )
+    // 2. Convert system messages to BlueskyMessageAdapter (reusing unchanged adapters)
+    var nextSystemCache: [String: CachedSystemAdapter] = [:]
+    nextSystemCache.reserveCapacity(systemMessages.count)
+    var systemAdapters: [BlueskyMessageAdapter] = []
+    systemAdapters.reserveCapacity(systemMessages.count)
+    for systemMessageView in systemMessages.values {
+      let entry = makeOrReuseSystemAdapter(for: systemMessageView, allProfiles: allProfiles)
+      nextSystemCache[systemMessageView.id] = entry
+      systemAdapters.append(entry.adapter)
     }
+    systemAdapterCache = nextSystemCache
 
     // 3. Confirmed, system and failed rows sort chronologically by sentAt. Sends
     // still queued or in flight stay at the bottom in queue order, which is the
@@ -571,10 +830,20 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     ) + inFlightAdapters
 
     // 4. Group consecutive same-day system messages (1-3 separate, 4+ collapsed)
-    self.messages = BlueskySystemMessageGrouper.group(
+    let grouped = BlueskySystemMessageGrouper.group(
       messages: combined,
       expandedGroupIDs: expandedSystemGroupIDs
     )
+    applyMessages(grouped)
+
+    hasCompletedInitialSync = true
+    lastOriginalMessages = originalMessages
+    lastSystemMessages = systemMessages
+    lastPendingSends = pendingSends
+    lastConfirmedDiffableIDByMessageID = confirmedDiffableIDByMessageID
+    lastExpandedSystemGroupIDs = expandedSystemGroupIDs
+    lastAllProfiles = allProfiles
+
     // Update hasMoreMessages based on ChatManager's cursor system
     // Check if there's a cursor for this conversation - if there is, more messages may be available
     hasMoreMessages = chatManager.hasMoreMessages(for: convoID)

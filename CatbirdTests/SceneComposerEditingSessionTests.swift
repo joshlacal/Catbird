@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 import SwiftData
@@ -1368,7 +1369,7 @@ struct SceneComposerEditingSessionTests {
 
   private func makeSharedImageFile() throws -> URL {
     let container = try #require(FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+      forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
     ))
     let directory = container.appendingPathComponent("SharedDrafts", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

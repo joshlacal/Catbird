@@ -62,9 +62,16 @@ extension PostComposerViewUIKit {
       dismissReason = .discard
       dismiss()
     } catch {
-      appState.toastManager.show(
-        ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
-      )
+      Logger(subsystem: "blue.catbird", category: "PostComposerActions")
+        .error("Failed to save draft before dismiss: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a draft before dismissing the composer fails")
+      ) {
+        appState.toastManager.show(
+          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+        )
+      }
     }
   }
 
@@ -186,12 +193,34 @@ extension PostComposerViewUIKit {
     isSubmitting = true
     
     Task { @MainActor in
+      let isPublicDestination = vm.destination == .public
+      let preassignedRKeys: [String] = isPublicDestination ? await vm.preassignRecordKeys() : []
+
+      if isPublicDestination, !appState.networkMonitor.isConnected, !appState.userDID.isEmpty {
+        do {
+          try appState.ageAccess.require(.generalContent)
+          try vm.ensureDraftReferencesReadyForPosting()
+        } catch {
+          isSubmitting = false
+          pcActionsLogger.error("PostComposerActions: Offline enqueue blocked by preflight - error: \(String(describing: error), privacy: .public)")
+          vm.saveDraftIfNeeded()
+          if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
+            appState.toastManager.show(ToastItem(
+              message: message, icon: "exclamationmark.triangle.fill", duration: 4
+            ))
+          }
+          return
+        }
+        await enqueueToOutboxAndDismiss(vm: vm, recordKeys: preassignedRKeys)
+        return
+      }
+
       do {
         let completed: Bool
         if vm.isThreadMode {
-          completed = try await vm.createThread()
+          completed = try await vm.createThread(recordKeys: preassignedRKeys.isEmpty ? nil : preassignedRKeys)
         } else {
-          completed = try await vm.createPost()
+          completed = try await vm.createPost(recordKey: preassignedRKeys.first)
         }
         guard completed else {
           isSubmitting = false
@@ -206,16 +235,73 @@ extension PostComposerViewUIKit {
         dismissReason = .submit
         dismiss()
       } catch {
-        isSubmitting = false
-        pcActionsLogger.error("PostComposerActions: Submit failed - error: \(String(describing: error), privacy: .public)")
-        vm.saveDraftIfNeeded()
-        if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
-          appState.toastManager.show(ToastItem(
-            message: message, icon: "exclamationmark.triangle.fill", duration: 4
-          ))
+        let disposition = PostComposerErrorClassifier.classify(
+          error,
+          isOffline: !appState.networkMonitor.isConnected
+        )
+        switch disposition {
+        case .cancelled:
+          isSubmitting = false
+          return
+        case .transient where isPublicDestination && !appState.userDID.isEmpty:
+          pcActionsLogger.info("PostComposerActions: Transient submit failure; queueing in ComposerOutbox - error: \(String(describing: error), privacy: .public)")
+          await enqueueToOutboxAndDismiss(vm: vm, recordKeys: preassignedRKeys)
+        case .transient, .terminal:
+          isSubmitting = false
+          pcActionsLogger.error("PostComposerActions: Submit failed - error: \(String(describing: error), privacy: .public)")
+          vm.saveDraftIfNeeded()
+          if let message = PostComposerErrorCopy.message(for: error, isThread: vm.isThreadMode) {
+            appState.toastManager.show(ToastItem(
+              message: message, icon: "exclamationmark.triangle.fill", duration: 4
+            ))
+          }
         }
       }
     }
+  }
+
+  private func enqueueToOutboxAndDismiss(vm: PostComposerViewModel, recordKeys: [String]) async {
+    let draft = vm.saveDraftState()
+    let accountDID = appState.userDID
+    let isThread = vm.isThreadMode
+    let item = await ComposerOutbox.shared.enqueue(
+      draft: draft,
+      accountDID: accountDID,
+      recordKeys: recordKeys
+    )
+
+    // Clear the composer's editing session after the outbox owns the draft and its media URLs.
+    if let snapshot = vm.captureEditingSnapshot() {
+      _ = vm.completeEditingSubmission(snapshot, content: vm.editingContent())
+    } else {
+      _ = vm.discardEditingDraft()
+    }
+    suppressAutoSaveOnDismiss = true
+    isSubmitting = false
+    vm.clearAll()
+
+    #if os(iOS)
+    BGTaskSchedulerManager.schedule()
+    #endif
+
+    let toastMessage = isThread
+      ? String(localized: "Thread queued — will send when online.", comment: "Toast shown when a thread is queued in the outbox for offline retry.")
+      : String(localized: "Post queued — will send when online.", comment: "Toast shown when a post is queued in the outbox for offline retry.")
+    let capturedAppState = appState
+    appState.toastManager.show(ToastItem(
+      message: toastMessage,
+      icon: "icloud.and.arrow.up",
+      duration: 4.0,
+      actionTitle: String(localized: "Retry", comment: "Toast action button to retry a queued outbox post immediately."),
+      action: {
+        Task { @MainActor in
+          await ComposerOutbox.shared.retryNow(id: item.id, appState: capturedAppState)
+        }
+      }
+    ))
+
+    dismissReason = .submit
+    dismiss()
   }
   
   func canSubmit(vm: PostComposerViewModel) -> Bool {

@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import OSLog
 import SwiftUI
 
 struct ComposerWritingToolsRequest: Identifiable, Equatable, Sendable {
@@ -439,7 +440,7 @@ struct ComposerWritingToolsPreviewSheet: View {
             appState.userDID == request.expectedAccountDID,
             !appState.isAccountSwitchSuspended,
             request.isPublicDestination else {
-        errorMessage = CopilotProposalError.accountChanged.localizedDescription
+        errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
         canRetryOnDevice = false
         result = nil
         return
@@ -480,13 +481,13 @@ struct ComposerWritingToolsPreviewSheet: View {
             appState.userDID == request.expectedAccountDID,
             !appState.isAccountSwitchSuspended else {
         isLoading = false
-        errorMessage = CopilotProposalError.accountChanged.localizedDescription
+        errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
         return
       }
 
       guard request.isPublicDestination else {
         isLoading = false
-        errorMessage = AskCatbirdAmbientError.privateContentExcluded.localizedDescription
+        errorMessage = UserFacingError.message(for: AskCatbirdAmbientError.privateContentExcluded)
         return
       }
 
@@ -494,7 +495,12 @@ struct ComposerWritingToolsPreviewSheet: View {
         try appState.ageAccess.require(.generalContent)
       } catch {
         isLoading = false
-        errorMessage = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "WritingTools")
+          .error("Age access check failed for Writing Tools: \(error.localizedDescription, privacy: .public)")
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(localized: "use Writing Tools", comment: "Action phrase when age verification blocks Writing Tools")
+        )
         return
       }
 
@@ -533,7 +539,12 @@ struct ComposerWritingToolsPreviewSheet: View {
                 appState.userDID == request.expectedAccountDID,
                 !appState.isAccountSwitchSuspended else { return }
           isLoading = false
-          errorMessage = error.localizedDescription
+          Logger(subsystem: "blue.catbird", category: "WritingTools")
+            .error("Writing Tools rewrite failed: \(error.localizedDescription, privacy: .public)")
+          errorMessage = UserFacingError.message(
+            for: error,
+            action: String(localized: "rewrite your draft", comment: "Action phrase when Writing Tools draft rewrite fails")
+          )
           canRetryOnDevice = route == .privateCloudCompute
             && (error is CopilotCloudTurnError || error is CopilotCloudUnavailableError)
         }

@@ -209,11 +209,11 @@ struct TrendingTopicHeading: View {
   var showsMark = true
 
   var body: some View {
-    HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+    HStack(alignment: .top, spacing: Space.sm) {
       if showsMark {
         TrendingTopicCategoryMark(category: category)
       }
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         if let category {
           Text(TrendingTopicCategoryStyle.name(for: category))
             .appFont(AppTextRole.caption.weight(.medium))

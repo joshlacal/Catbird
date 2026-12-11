@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "DesignLintCore", targets: ["DesignLintCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "600.0.0"),
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     ],
     targets: [
         .target(

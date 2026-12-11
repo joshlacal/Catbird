@@ -278,14 +278,14 @@ struct MessageRequestsScreen: View {
           NavigationLink {
             MLSGroupInvitationNotesView(batch: batch) { onClose() }
           } label: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            VStack(alignment: .leading, spacing: Space.xs) {
               Text(
                 "Review notes for \(batch.recipients.count) invitees",
                 comment: "Row title for pending group invitation notes (%lld = invitee count)"
               )
-              .designCallout()
+              .appFont(AppTextRole.callout)
               Text(verbatim: batch.text)
-                .designFootnote()
+                .appFont(AppTextRole.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             }
@@ -297,7 +297,7 @@ struct MessageRequestsScreen: View {
       Section("Saved invitation notes") {
         ForEach(store.savedInvitationNotes) { draft in
           Button { noteDraft = draft } label: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            VStack(alignment: .leading, spacing: Space.xs) {
               Group {
                 if draft.noteAttempted == true {
                   Label("Check note delivery", systemImage: "square.and.pencil")
@@ -305,7 +305,7 @@ struct MessageRequestsScreen: View {
                   Label("Unsent invitation note", systemImage: "square.and.pencil")
                 }
               }
-              .designCallout()
+              .appFont(AppTextRole.callout)
               Group {
                 if draft.text.isEmpty {
                   Text("Write a separate encrypted note")
@@ -313,7 +313,7 @@ struct MessageRequestsScreen: View {
                   Text(verbatim: draft.text)
                 }
               }
-              .designFootnote()
+              .appFont(AppTextRole.footnote)
               .foregroundStyle(.secondary)
               .lineLimit(2)
             }
@@ -521,7 +521,7 @@ struct MessageRequestsSectionHeader: View {
   let count: Int
 
   var body: some View {
-    HStack(spacing: DesignTokens.Spacing.xs) {
+    HStack(spacing: Space.xs) {
       if source == .encrypted {
         Image(systemName: "lock.fill")
           .imageScale(.small)
@@ -601,7 +601,7 @@ struct MessageRequestDetailView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.section) {
+      VStack(alignment: .leading, spacing: Space.xxl) {
         header
         messageCard
         if item.participants.count > 1 || item.isGroup {
@@ -611,15 +611,15 @@ struct MessageRequestDetailView: View {
           safetySection
         }
       }
-      .padding(.horizontal, DesignTokens.Spacing.xl)
-      .padding(.vertical, DesignTokens.Spacing.xl)
+      .padding(.horizontal, Space.xl)
+      .padding(.vertical, Space.xl)
       .frame(maxWidth: .infinity, alignment: .leading)
       .catbirdMeasure(.wide)
     }
     .safeAreaInset(edge: .bottom) {
       RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
         Text("Accepting moves this chat to your inbox so you can reply.")
-          .designCaption()
+          .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
       }
@@ -634,12 +634,12 @@ struct MessageRequestDetailView: View {
   }
 
   private var header: some View {
-    VStack(spacing: DesignTokens.Spacing.base) {
-      RequestAvatar(item: item, size: DesignTokens.Size.avatarXL)
-      VStack(spacing: DesignTokens.Spacing.xs) {
-        HStack(spacing: DesignTokens.Spacing.xs) {
+    VStack(spacing: Space.md) {
+      RequestAvatar(item: item, size: AvatarSize.xl)
+      VStack(spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
           Text(item.title)
-            .designHeadline()
+            .appFont(AppTextRole.headline)
             .multilineTextAlignment(.center)
           if let badge = item.sender?.badge {
             VerificationBadgeView(kind: badge)
@@ -648,12 +648,12 @@ struct MessageRequestDetailView: View {
         }
         if let handle = item.sender?.secondaryHandle {
           Text(verbatim: handle)
-            .designFootnote()
+            .appFont(AppTextRole.footnote)
             .foregroundStyle(.secondary)
         }
         if let context = item.context {
           Text(context)
-            .designCaption()
+            .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
         }
@@ -668,38 +668,38 @@ struct MessageRequestDetailView: View {
   }
 
   private var messageCard: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       if case .message = item.preview, let groupTitle = item.groupTitle {
         Label(groupTitle, systemImage: "person.3")
-          .designCallout()
+          .appFont(AppTextRole.callout)
           .fontWeight(.semibold)
       }
       switch item.preview {
       case .message(let text):
         Text(verbatim: text)
-          .designBody()
+          .appFont(AppTextRole.body)
           .textSelection(.enabled)
           .catbirdMeasure(.prose, alignment: .leading)
           .accessibilityIdentifier("messageRequests.detail.message")
       case .description(let text):
         Text(text)
-          .designBody()
+          .appFont(AppTextRole.body)
           .foregroundStyle(.secondary)
           .catbirdMeasure(.prose, alignment: .leading)
       }
       if let date = item.date {
         Text(date.formatted(date: .abbreviated, time: .shortened))
-          .designCaption()
+          .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(DesignTokens.Spacing.lg)
+    .padding(Space.lg)
     .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 18))
   }
 
   private var participantsSection: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       Group {
         if let memberCount = item.memberCount {
           Text(
@@ -710,7 +710,7 @@ struct MessageRequestDetailView: View {
           Text("In this chat", comment: "Section header for participants in a message request")
         }
       }
-      .designFootnote()
+      .appFont(AppTextRole.footnote)
       .fontWeight(.semibold)
       .foregroundStyle(.secondary)
       VStack(spacing: 0) {
@@ -718,7 +718,7 @@ struct MessageRequestDetailView: View {
           participantRow(participant)
           if participant.id != item.participants.last?.id {
             Divider()
-              .padding(.leading, DesignTokens.Size.avatarMD + DesignTokens.Spacing.base)
+              .padding(.leading, AvatarSize.md + Space.md)
           }
         }
       }
@@ -727,8 +727,8 @@ struct MessageRequestDetailView: View {
 
   @ViewBuilder
   private func participantRow(_ participant: RequestParticipant) -> some View {
-    let label = HStack(spacing: DesignTokens.Spacing.base) {
-      AsyncProfileImage(url: participant.avatarURL, size: DesignTokens.Size.avatarMD)
+    let label = HStack(spacing: Space.md) {
+      AsyncProfileImage(url: participant.avatarURL, size: AvatarSize.md)
       VStack(alignment: .leading, spacing: 2) {
         Group {
           if let name = participant.name {
@@ -740,12 +740,12 @@ struct MessageRequestDetailView: View {
             )
           }
         }
-        .designCallout()
+        .appFont(AppTextRole.callout)
         .foregroundStyle(.primary)
         .lineLimit(1)
         if let handle = participant.secondaryHandle {
           Text(verbatim: handle)
-            .designFootnote()
+            .appFont(AppTextRole.footnote)
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
@@ -757,7 +757,7 @@ struct MessageRequestDetailView: View {
           .foregroundStyle(.tertiary)
       }
     }
-    .padding(.vertical, DesignTokens.Spacing.sm)
+    .padding(.vertical, Space.sm)
     .contentShape(Rectangle())
 
     if participant.canOpenProfile {
@@ -770,7 +770,7 @@ struct MessageRequestDetailView: View {
   }
 
   private var safetySection: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       Button(action: onReport) {
         Label("Report", systemImage: "exclamationmark.bubble")
       }
@@ -779,7 +779,7 @@ struct MessageRequestDetailView: View {
       }
     }
     .buttonStyle(.borderless)
-    .designFootnote()
+    .appFont(AppTextRole.footnote)
     .disabled(inFlight != nil)
     .frame(maxWidth: .infinity)
   }

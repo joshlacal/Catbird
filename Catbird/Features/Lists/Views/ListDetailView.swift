@@ -80,8 +80,13 @@ final class ListDetailViewModel {
       logger.info("Loaded list data: \(self.listDetails?.name ?? "unknown")")
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this list", comment: "Action phrase when loading list details fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
     
     isLoading = false
@@ -106,8 +111,13 @@ final class ListDetailViewModel {
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
     } catch {
       logger.error("Failed to load initial members: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load list members", comment: "Action phrase when loading initial list members fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -155,8 +165,13 @@ final class ListDetailViewModel {
       logger.info("Refreshed list data")
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh this list", comment: "Action phrase when refreshing list details fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   // MARK: - Member Actions
@@ -993,8 +1008,15 @@ struct ListDetailView: View {
         encryptedGroupPrefill = prefill
       }
     } catch {
-      viewModel.errorMessage = error.localizedDescription
-      viewModel.showingError = true
+      Logger(subsystem: "blue.catbird", category: "ListDetailView")
+        .error("Failed to prepare encrypted group from list: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "start a group chat from this list", comment: "Action phrase when loading list members to start an encrypted group chat fails")
+      ) {
+        viewModel.errorMessage = message
+        viewModel.showingError = true
+      }
     }
   }
 }

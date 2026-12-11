@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct FeedGeneratorEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Feed"
     static var defaultQuery = FeedGeneratorEntityQuery()
@@ -42,7 +41,6 @@ struct FeedGeneratorEntity: AppEntity {
 
 }
 
-@available(iOS 18.0, *)
 struct FeedGeneratorEntityQuery: EntityQuery, EntityStringQuery {
     init() {}
 

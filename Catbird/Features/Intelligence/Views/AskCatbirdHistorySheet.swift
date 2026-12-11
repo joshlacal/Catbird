@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 // MARK: - History Browser Presentation Helpers
@@ -459,7 +460,12 @@ struct AskCatbirdConversationListView: View {
     } catch is CancellationError {
       return
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "AskCatbirdHistorySheet")
+        .error("Failed to load Ask Catbird history: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "load conversation history", comment: "Action phrase when loading Ask Catbird history fails")
+      )
     }
     isLoading = false
   }

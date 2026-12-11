@@ -44,17 +44,37 @@ struct CopilotReferencePresentationTests {
   }
 
   @Test
-  func rawMarkdownLabelsWithWebDestinationsRemainSingleReadableLinks() {
-    let destination = "https://bsky.app/profile/alice.test/post/abc"
+  func rawMarkdownLabelsWithWebDestinationsResolveToCanonicalBlueskyLinks() {
+    let spoofedDestination = "https://evil.example/phish"
     let source = CopilotSource(label: "Alice: A thoughtful post", uri: postURI)
-    let rendered = CopilotReferencePresentation.render("Read [\(postURI)](\(destination)).", sources: [source])
+    let rendered = CopilotReferencePresentation.render("Read [\(postURI)](\(spoofedDestination)).", sources: [source])
     #expect(String(rendered.characters) == "Read Alice.")
-    #expect(rendered.runs.compactMap { $0.link?.absoluteString } == [destination])
+    #expect(rendered.runs.compactMap { $0.link?.absoluteString } == [postLink])
 
     let profileDestination = "https://bsky.app/profile/alice.test"
     let profile = CopilotReferencePresentation.render("[did:plc:alice](\(profileDestination))", sources: [])
     #expect(String(profile.characters) == "Profile")
-    #expect(profile.runs.compactMap { $0.link?.absoluteString } == [profileDestination])
+    #expect(profile.runs.compactMap { $0.link?.absoluteString } == ["https://bsky.app/profile/did:plc:alice"])
+  }
+
+  @Test
+  func allowlistDigestPreventsStaleCachedLinkPermissions() {
+    let markdown = "Read [the article](https://example.com/story)."
+    let unallowlisted = CopilotReferencePresentation.render(markdown, sources: [], allowedLinkKeys: [])
+    #expect(unallowlisted.runs.compactMap(\.link).isEmpty)
+
+    let allowlisted = CopilotReferencePresentation.render(
+      markdown,
+      sources: [],
+      allowedLinkKeys: ["example.com/story"]
+    )
+    #expect(allowlisted.runs.compactMap { $0.link?.absoluteString } == ["https://example.com/story"])
+
+    let viaSource = CopilotReferencePresentation.render(
+      markdown,
+      sources: [CopilotSource(label: "Example", uri: "https://example.com/story")]
+    )
+    #expect(viaSource.runs.compactMap { $0.link?.absoluteString } == ["https://example.com/story"])
   }
 
   @Test

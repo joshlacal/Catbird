@@ -7,6 +7,7 @@
 
 #if os(iOS)
 import UIKit
+import UniformTypeIdentifiers
 #elseif os(macOS)
 import AppKit
 #endif
@@ -264,10 +265,10 @@ public struct PlatformApplication {
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
     #endif
-    
-    platformSystemLogger.info("Copied text to clipboard: \(text.prefix(50))...")
+
+    platformSystemLogger.info("Copied text to clipboard")
   }
-  
+
   /// Copy URL to the system pasteboard/clipboard
   public static func copyToClipboard(_ url: URL) {
     #if os(iOS)
@@ -277,9 +278,80 @@ public struct PlatformApplication {
     pasteboard.clearContents()
     pasteboard.setString(url.absoluteString, forType: .string)
     #endif
-    
-    platformSystemLogger.info("Copied URL to clipboard: \(url.absoluteString)")
+
+    platformSystemLogger.info("Copied URL to clipboard")
   }
+
+  #if os(iOS)
+  #if DEBUG
+  /// Internal test hook to inspect items and options passed to `UIPasteboard.setItems(_:options:)`.
+  static var sensitivePasteboardWriterForTesting: (([[String: Any]], [UIPasteboard.OptionsKey: Any]) -> Void)?
+  #endif
+  #elseif os(macOS)
+  public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+  public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+  private static var macOSClipboardClearTask: Task<Void, Never>?
+  #endif
+
+  /// Copy sensitive text (such as recovery codes or encrypted invite URLs) to the system
+  /// pasteboard with local-only, concealed, and expiring protections. Logs no copied content.
+  public static func copySensitiveToClipboard(_ text: String, expiry: TimeInterval = 120) {
+    #if os(iOS)
+    let items: [[String: Any]] = [[UTType.utf8PlainText.identifier: text]]
+    let options: [UIPasteboard.OptionsKey: Any] = [
+      .localOnly: true,
+      .expirationDate: Date().addingTimeInterval(expiry),
+    ]
+    #if DEBUG
+    if let writer = sensitivePasteboardWriterForTesting {
+      writer(items, options)
+      return
+    }
+    #endif
+    UIPasteboard.general.setItems(items, options: options)
+    #elseif os(macOS)
+    copySensitiveToClipboard(text, expiry: expiry, pasteboard: .general)
+    #endif
+  }
+
+  /// Copy a sensitive URL to the system pasteboard with local-only, concealed, and expiring
+  /// protections. Logs no copied content.
+  public static func copySensitiveToClipboard(_ url: URL, expiry: TimeInterval = 120) {
+    copySensitiveToClipboard(url.absoluteString, expiry: expiry)
+  }
+
+  #if os(macOS)
+  static func copySensitiveToClipboard(
+    _ text: String,
+    expiry: TimeInterval = 120,
+    pasteboard: NSPasteboard
+  ) {
+    macOSClipboardClearTask?.cancel()
+    macOSClipboardClearTask = nil
+
+    let item = NSPasteboardItem()
+    item.setString(text, forType: .string)
+    item.setData(Data(), forType: transientPasteboardType)
+    item.setData(Data(), forType: concealedPasteboardType)
+
+    pasteboard.clearContents()
+    pasteboard.writeObjects([item])
+
+    let expectedChangeCount = pasteboard.changeCount
+    guard expiry > 0 else { return }
+
+    let pasteboardNameRaw = pasteboard.name.rawValue
+    macOSClipboardClearTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(expiry))
+      guard !Task.isCancelled else { return }
+      let targetPasteboard = pasteboardNameRaw == NSPasteboard.Name.general.rawValue
+        ? NSPasteboard.general
+        : NSPasteboard(name: NSPasteboard.Name(pasteboardNameRaw))
+      guard targetPasteboard.changeCount == expectedChangeCount else { return }
+      targetPasteboard.clearContents()
+    }
+  }
+  #endif
   
 }
 

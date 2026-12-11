@@ -2,9 +2,9 @@
 // Source: app.bsky.feed.getAuthorFeed
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct AuthorPostsIntent: AppIntent {
     static let title: LocalizedStringResource = "Author's Posts"
     static let description = IntentDescription("Get the posts and reposts authored by a Bluesky account.")

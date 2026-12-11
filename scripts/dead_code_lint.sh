@@ -12,6 +12,7 @@
 #   ./scripts/dead_code_lint.sh --index-store-path <path>         # Reuse prebuilt Xcode index store (--skip-build)
 #   ./scripts/dead_code_lint.sh --periphery-json <file>           # Evaluate a captured Periphery JSON report
 #   ./scripts/dead_code_lint.sh --write-baseline                  # Regenerate sorted .dead-code-baseline.json
+#   ./scripts/dead_code_lint.sh --write-candidate-baseline <file> # Also write a candidate seeded baseline JSON
 #   ./scripts/dead_code_lint.sh --diff-baselines <base> <head>    # Fail if <head> adds any baselined dead code
 set -euo pipefail
 
@@ -23,6 +24,7 @@ MODE="check"
 CHECK_SHRINK=1
 INDEX_STORE_PATH=""
 PERIPHERY_JSON=""
+CANDIDATE_BASELINE=""
 SCOPE_PREFIX="Catbird/Features/"
 DIFF_BASE=""
 DIFF_HEAD=""
@@ -40,6 +42,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --write-baseline)
       MODE="write-baseline"
+      shift
+      ;;
+    --write-candidate-baseline)
+      shift
+      [[ $# -gt 0 ]] || { echo "error: --write-candidate-baseline requires a path" >&2; exit 2; }
+      CANDIDATE_BASELINE="$1"
       shift
       ;;
     --diff-baselines)
@@ -137,7 +145,7 @@ trap cleanup EXIT
 
 if [[ -z "$PERIPHERY_JSON" ]]; then
   if ! command -v periphery >/dev/null 2>&1; then
-    echo "error: periphery not found on PATH (install via 'brew install peripheryapp/periphery/periphery')" >&2
+    echo "error: periphery not found on PATH (download the pinned macOS release archive from https://github.com/peripheryapp/periphery/releases)" >&2
     exit 2
   fi
   if [[ ! -f "$PERIPHERY_CONFIG" ]]; then
@@ -160,10 +168,10 @@ if [[ ! -f "$PERIPHERY_JSON" ]]; then
   exit 2
 fi
 
-python3 - "$REPO_ROOT" "$PERIPHERY_JSON" "$BASELINE_FILE" "$MODE" "$CHECK_SHRINK" "$SCOPE_PREFIX" <<'PY'
+python3 - "$REPO_ROOT" "$PERIPHERY_JSON" "$BASELINE_FILE" "$MODE" "$CHECK_SHRINK" "$SCOPE_PREFIX" "$CANDIDATE_BASELINE" <<'PY'
 import collections, json, os, sys
 
-repo_root, report_path, baseline_path, mode, check_shrink_str, scope_prefix = sys.argv[1:7]
+repo_root, report_path, baseline_path, mode, check_shrink_str, scope_prefix, candidate_path = sys.argv[1:8]
 check_shrink = check_shrink_str == "1"
 repo_root_real = os.path.realpath(repo_root)
 
@@ -211,16 +219,25 @@ for rel_file in sorted(by_file.keys()):
     sorted_files[rel_file] = entries
     total += len(entries)
 
-if mode == "write-baseline":
+def write_baseline_json(dest_path):
     payload = {
         "files": sorted_files,
         "schemaVersion": 1,
+        "seeded": True,
         "totalFindings": total,
     }
-    with open(baseline_path, "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    with open(dest_path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(payload, indent=2, sort_keys=True, separators=(",", " : "), ensure_ascii=False) + "\n")
+
+if mode == "write-baseline":
+    write_baseline_json(baseline_path)
     print(f"dead-code-lint: wrote {total} finding(s) across {len(sorted_files)} file(s) to {baseline_path}")
     sys.exit(0)
+
+if candidate_path:
+    write_baseline_json(candidate_path)
+    print(f"dead-code-lint: wrote candidate baseline ({total} finding(s) across {len(sorted_files)} file(s)) to {candidate_path}")
 
 if not os.path.exists(baseline_path):
     print(f"error: missing baseline file {baseline_path} (generate with ./scripts/dead_code_lint.sh --write-baseline)", file=sys.stderr)
@@ -228,6 +245,14 @@ if not os.path.exists(baseline_path):
 
 with open(baseline_path, "r", encoding="utf-8") as fh:
     baseline = json.load(fh)
+
+if baseline.get("seeded", True) is False:
+    print(
+        f"dead-code-lint: SKIP ratchet (.dead-code-baseline.json is unseeded; observed {total} finding(s) "
+        f"across {len(sorted_files)} file(s) under {scope_prefix}). "
+        "Seed with './scripts/dead_code_lint.sh --write-baseline' on macOS or commit the candidate baseline artifact."
+    )
+    sys.exit(0)
 
 def to_counter(files_map):
     c = collections.Counter()

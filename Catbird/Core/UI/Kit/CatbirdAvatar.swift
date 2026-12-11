@@ -80,7 +80,7 @@ struct CatbirdAvatar: View {
     return .image(request)
   }
 
-  static func resizedRequest(for url: URL?, sizeInPoints: CGFloat, displayScale: CGFloat) -> ImageRequest? {
+  nonisolated static func resizedRequest(for url: URL?, sizeInPoints: CGFloat, displayScale: CGFloat) -> ImageRequest? {
     guard let url else { return nil }
     let effectiveScale = displayScale > 0 ? displayScale : 1.0
     let pixelDimension = max(1, (sizeInPoints * effectiveScale).rounded(.toNearestOrAwayFromZero))

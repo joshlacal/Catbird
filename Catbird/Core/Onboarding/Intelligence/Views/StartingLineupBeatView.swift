@@ -12,7 +12,6 @@ import SwiftUI
 ///   `"Pin 3 Feeds, Follow N Accounts & Finish"` when N selected.
 struct StartingLineupBeatView: View {
   @Bindable var viewModel: SceneOnboardingViewModel
-  var starterPackBanner: AnyView?
   var onCommitAndLaunch: (() -> Void)?
   let onSkipAll: (() -> Void)?
 
@@ -32,10 +31,6 @@ struct StartingLineupBeatView: View {
         summaryHeroCard
 
         AutoSeededScenesBanner(viewModel: viewModel)
-
-        if let starterPackBanner {
-          starterPackBanner
-        }
 
         if let errorMsg = viewModel.errorBannerMessage {
           CatbirdNotice(

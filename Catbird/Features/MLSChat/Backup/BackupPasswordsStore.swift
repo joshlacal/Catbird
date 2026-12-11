@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Security
 import SwiftUI
 
@@ -101,6 +102,8 @@ struct SaveRecoveryCodeToPasswordsButton: View {
     }
   }
 
+  private static let logger = Logger(subsystem: "blue.catbird", category: "BackupPasswordsStore")
+
   private func save() {
     isSaving = true
     Task { @MainActor in
@@ -113,7 +116,16 @@ struct SaveRecoveryCodeToPasswordsButton: View {
         )
         saved = result == .saved
       } catch {
-        onError(error.localizedDescription)
+        Self.logger.error("Failed to save recovery code to Passwords: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "save the recovery code to Passwords",
+            comment: "Error action when saving an encrypted chat recovery code to Apple Passwords fails"
+          )
+        ) {
+          onError(message)
+        }
       }
     }
   }

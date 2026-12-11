@@ -14,6 +14,8 @@ import AppKit
 #endif
 
 struct WaveformView: View {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let samples: [Float]
   let currentLevel: Float
   let isRecording: Bool
@@ -24,6 +26,10 @@ struct WaveformView: View {
   private let barCount: Int = 50
   private let maxBarHeight: CGFloat = 60
   private let minBarHeight: CGFloat = 4
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   
   init(samples: [Float], currentLevel: Float = 0, isRecording: Bool = false, accentColor: Color = .accentColor) {
     self.samples = samples
@@ -60,7 +66,7 @@ struct WaveformView: View {
     return RoundedRectangle(cornerRadius: 2)
       .fill(accentColor.opacity(opacity))
       .frame(width: 4, height: height)
-      .animation(.easeInOut(duration: 0.1), value: height)
+      .catbirdAnimation(Motion.instant, reducedFallback: nil, value: height)
   }
   
   private func calculateBarHeight(for index: Int) -> CGFloat {
@@ -111,13 +117,17 @@ struct WaveformView: View {
   }
   
   private func startAnimation() {
-    withAnimation(.linear(duration: 0.1).repeatForever(autoreverses: false)) {
+    Motion.withAnimation(
+      .linear(duration: 0.1).repeatForever(autoreverses: false),
+      reduceMotion: effectiveReduceMotion,
+      reducedFallback: nil
+    ) {
       animationPhase = 2 * .pi
     }
   }
   
   private func stopAnimation() {
-    withAnimation(.easeOut(duration: 0.5)) {
+    Motion.withAnimation(Motion.exit, reduceMotion: effectiveReduceMotion) {
       animationPhase = 0
     }
   }
@@ -187,11 +197,17 @@ struct StaticWaveformView: View {
 // MARK: - Frequency Visualization
 
 struct FrequencyVisualizerView: View {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let frequencyBins: [Float]
   let accentColor: Color
   
   @State private var animationOffset: Double = 0
   private let binCount: Int = 32
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   
   var body: some View {
     HStack(alignment: .bottom, spacing: 2) {
@@ -220,7 +236,7 @@ struct FrequencyVisualizerView: View {
         )
       )
       .frame(width: 8, height: height)
-      .animation(.easeOut(duration: 0.1), value: height)
+      .catbirdAnimation(Motion.instant, reducedFallback: nil, value: height)
   }
   
   private func calculateFrequencyBarHeight(for index: Int) -> CGFloat {
@@ -237,7 +253,11 @@ struct FrequencyVisualizerView: View {
   }
   
   private func startFrequencyAnimation() {
-    withAnimation(.linear(duration: 2.0).repeatForever(autoreverses: false)) {
+    Motion.withAnimation(
+      .linear(duration: 2.0).repeatForever(autoreverses: false),
+      reduceMotion: effectiveReduceMotion,
+      reducedFallback: nil
+    ) {
       animationOffset = 2 * .pi
     }
   }

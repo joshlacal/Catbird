@@ -96,7 +96,10 @@ final class PostManager {
     selfLabels: ComAtprotoLabelDefs.SelfLabels,
     embed: AppBskyFeedPost.AppBskyFeedPostEmbedUnion? = nil,
     threadgateAllowRules: [AppBskyFeedThreadgate.AppBskyFeedThreadgateAllowUnion]? = nil,
-    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil
+    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
+    preassignedRKey: String? = nil,
+    expectedAccountDID: String? = nil,
+    playFeedback: Bool = true
   ) async throws -> ATProtocolURI {
     logger.info(
       "Creating \(parentPost == nil ? "post" : "reply") with text length: \(postText.count)")
@@ -108,7 +111,13 @@ final class PostManager {
       // Ensure client exists
       guard let client = client else {
         let error = AuthError.clientNotInitialized
-        status = .error(error.localizedDescription)
+        logger.error("Failed to create post: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+        ) {
+          status = .error(message)
+        }
         throw error
       }
 
@@ -117,13 +126,19 @@ final class PostManager {
 
       // Get user DID
       let source = appState
-      let did = try await requirePostingAccess(client: client, source: source)
+      let did = try await requirePostingAccess(client: client, source: source, expectedDID: expectedAccountDID)
 
-      // Generate TID for the post
-      let tid = await TIDGenerator.nextTID()
+      // Use caller-supplied TID for idempotent retries, or generate a new one.
+      let rkeyString: String
+      if let preassignedRKey, !preassignedRKey.isEmpty {
+        rkeyString = preassignedRKey
+      } else {
+        rkeyString = await TIDGenerator.nextTID().description
+      }
+      let recordKey = try RecordKey(keyString: rkeyString)
 
       // Create the post URI
-      let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(tid)")
+      let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkeyString)")
       logger.debug("Generated post URI: \(postURI)")
 
       // Prepare reply reference if this is a reply
@@ -200,7 +215,7 @@ final class PostManager {
       
       let createPost = ComAtprotoRepoApplyWrites.Create(
         collection: AppBskyFeedPost.typeNSID,
-        rkey: try RecordKey(keyString: tid.description),
+        rkey: recordKey,
         value: valueContainer
       )
       writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPost))
@@ -215,10 +230,10 @@ final class PostManager {
           hiddenReplies: nil
         )
 
-        // Create threadgate with standard "gate" record key
+        // Create threadgate with matching record key
         let createThreadgate = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedThreadgate.typeNSID,
-          rkey: try RecordKey(keyString: tid.description),
+          rkey: recordKey,
           value: ATProtocolUnknown.record(threadgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
@@ -234,7 +249,7 @@ final class PostManager {
         )
         let createPostgate = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedPostgate.typeNSID,
-          rkey: try RecordKey(keyString: tid.description),
+          rkey: recordKey,
           value: ATProtocolUnknown.record(postgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
@@ -251,13 +266,33 @@ final class PostManager {
       // Execute the batch operation
       logger.info("Executing batch write operation with \(writes.count) operations")
       _ = try await requirePostingAccess(client: client, source: source, expectedDID: did)
-      let (responseCode, _) = try await client.com.atproto.repo.applyWrites(input: input)
+      do {
+        let (responseCode, _) = try await client.com.atproto.repo.applyWrites(input: input)
 
-      // Handle the response
-      if responseCode != 200 {
-        let error = AuthError.badResponse(responseCode)
-        status = .error(error.localizedDescription)
-        throw error
+        // Handle the response
+        if responseCode != 200 {
+          if preassignedRKey != nil,
+             await verifyExistingPostRecord(repo: did, rkey: recordKey) {
+            logger.info("Idempotent post retry detected already-published record at \(postURI)")
+          } else {
+            let error = AuthError.badResponse(responseCode)
+            logger.error("Failed to create post (HTTP \(responseCode)): \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+              for: error,
+              action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+            ) {
+              status = .error(message)
+            }
+            throw error
+          }
+        }
+      } catch {
+        if preassignedRKey != nil,
+           await verifyExistingPostRecord(repo: did, rkey: recordKey) {
+          logger.info("Idempotent post retry confirmed already-published record at \(postURI) after error: \(error.localizedDescription)")
+        } else {
+          throw error
+        }
       }
 
       // Update status on success
@@ -296,7 +331,9 @@ final class PostManager {
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootUri))
             
             // Show reply success toast with tap to view
-            CatbirdFeedback.play(.postPublished)
+            if playFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Reply posted", comment: "Toast shown when a reply is published"),
@@ -312,7 +349,9 @@ final class PostManager {
             }
             
             // Show post success toast with tap to view
-            CatbirdFeedback.play(.postPublished)
+            if playFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Post published", comment: "Toast shown when a new post is published"),
@@ -339,8 +378,15 @@ final class PostManager {
 
     } catch {
       // Update status on error
-      status = .error(error.localizedDescription)
       logger.error("Failed to create post: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+      ) {
+        status = .error(message)
+      } else {
+        status = .idle
+      }
       throw error
     }
   }
@@ -617,7 +663,10 @@ final class PostManager {
     threadgateAllowRules: [AppBskyFeedThreadgate.AppBskyFeedThreadgateAllowUnion]? = nil,
     postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
     perPostLanguages: [[LanguageCodeContainer]]? = nil,
-    perPostHashtags: [[String]]? = nil
+    perPostHashtags: [[String]]? = nil,
+    preassignedRKeys: [String]? = nil,
+    expectedAccountDID: String? = nil,
+    playFeedback: Bool = true
   ) async throws {
     logger.info("Starting thread creation with \(posts.count) posts, isReply: \(parentPost != nil)")
 
@@ -639,15 +688,25 @@ final class PostManager {
       // Get user DID
       logger.debug("Fetching user DID")
       let source = appState
-      let did = try await requirePostingAccess(client: client, source: source)
+      let did = try await requirePostingAccess(client: client, source: source, expectedDID: expectedAccountDID)
       logger.info("Using DID: \(did)")
 
       let currentDate = Date()
 
-      // Generate TIDs for all posts
-      logger.debug("Generating record keys (TIDs) for \(posts.count) posts")
-      let rkeys = try await generateRKeys(count: posts.count)
-      logger.debug("Generated keys: \(rkeys)")
+      // Use caller-supplied TIDs for idempotent retries when count matches, else generate new ones.
+      let rkeyStrings: [String]
+      let usingPreassignedRKeys: Bool
+      if let preassignedRKeys, preassignedRKeys.count == posts.count,
+         preassignedRKeys.allSatisfy({ !$0.isEmpty }) {
+        rkeyStrings = preassignedRKeys
+        usingPreassignedRKeys = true
+      } else {
+        logger.debug("Generating record keys (TIDs) for \(posts.count) posts")
+        rkeyStrings = try await generateRKeys(count: posts.count).map(\.description)
+        usingPreassignedRKeys = false
+      }
+      let recordKeys = try rkeyStrings.map { try RecordKey(keyString: $0) }
+      logger.debug("Using keys: \(rkeyStrings)")
 
       // Create an array to hold all write operations
       var writes: [ComAtprotoRepoApplyWrites.InputWritesUnion] = []
@@ -684,7 +743,7 @@ final class PostManager {
         logger.debug("Processing post #\(index+1) with \(postText.count) characters")
 
         // Create post URI
-        let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkeys[index])")
+        let postURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkeyStrings[index])")
         logger.debug("Post #\(index+1) URI: \(postURI)")
 
         // Create post object
@@ -761,7 +820,7 @@ final class PostManager {
         // Create write operation for this post
         let create = ComAtprotoRepoApplyWrites.Create(
           collection: AppBskyFeedPost.typeNSID,
-          rkey: try RecordKey(keyString: rkeys[index].description),
+          rkey: recordKeys[index],
           value: ATProtocolUnknown.record(post)
         )
         logger.debug("Created write operation for post #\(index+1)")
@@ -778,10 +837,10 @@ final class PostManager {
             hiddenReplies: nil
           )
 
-          // Create threadgate with standard "gate" record key
+          // Create threadgate with matching record key
           let createThreadgate = ComAtprotoRepoApplyWrites.Create(
             collection: AppBskyFeedThreadgate.typeNSID,
-            rkey: try RecordKey(keyString: rkeys[index].description),
+            rkey: recordKeys[index],
             value: ATProtocolUnknown.record(threadgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
@@ -797,7 +856,7 @@ final class PostManager {
           )
           let createPostgate = ComAtprotoRepoApplyWrites.Create(
             collection: AppBskyFeedPostgate.typeNSID,
-            rkey: try RecordKey(keyString: rkeys[index].description),
+            rkey: recordKeys[index],
             value: ATProtocolUnknown.record(postgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
@@ -816,15 +875,34 @@ final class PostManager {
       // Execute the batch operation
       logger.info("Executing batch write operation")
       _ = try await requirePostingAccess(client: client, source: source, expectedDID: did)
-      let (responseCode, _) = try await client.com.atproto.repo.applyWrites(input: input)
-      logger.debug("Batch write response code: \(responseCode)")
+      do {
+        let (responseCode, _) = try await client.com.atproto.repo.applyWrites(input: input)
+        logger.debug("Batch write response code: \(responseCode)")
 
-      // Handle the response
-      if responseCode != 200 {
-        logger.error("Error response from server: \(responseCode)")
-        let error = AuthError.badResponse(responseCode)
-        status = .error(error.localizedDescription)
-        throw error
+        // Handle the response
+        if responseCode != 200 {
+          if usingPreassignedRKeys, let firstKey = recordKeys.first,
+             await verifyExistingPostRecord(repo: did, rkey: firstKey) {
+            logger.info("Idempotent thread retry detected already-published root record")
+          } else {
+            logger.error("Error response from server: \(responseCode)")
+            let error = AuthError.badResponse(responseCode)
+            if let message = UserFacingError.message(
+              for: error,
+              action: String(localized: "publish your thread", comment: "Action phrase when publishing a thread fails")
+            ) {
+              status = .error(message)
+            }
+            throw error
+          }
+        }
+      } catch {
+        if usingPreassignedRKeys, let firstKey = recordKeys.first,
+           await verifyExistingPostRecord(repo: did, rkey: firstKey) {
+          logger.info("Idempotent thread retry confirmed already-published root record after error: \(error.localizedDescription)")
+        } else {
+          throw error
+        }
       }
 
       // Update status on success
@@ -857,7 +935,9 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.replyCreated(tempPost, parentUri: parentPost.uri.uriString()))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
-            CatbirdFeedback.play(.postPublished)
+            if playFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Replies posted", comment: "Toast shown when a multi-post reply thread is published"),
@@ -870,7 +950,9 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.postCreated(tempPost))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
-            CatbirdFeedback.play(.postPublished)
+            if playFeedback {
+              CatbirdFeedback.play(.postPublished)
+            }
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Thread published", comment: "Toast shown when a multi-post thread is published"),
@@ -893,8 +975,15 @@ final class PostManager {
 
     } catch {
       // Update status on error
-      status = .error(error.localizedDescription)
       logger.error("Failed to create thread: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "publish your thread", comment: "Action phrase when publishing a thread fails")
+      ) {
+        status = .error(message)
+      } else {
+        status = .idle
+      }
       throw error
     }
   }
@@ -907,6 +996,21 @@ final class PostManager {
       rkeys.append(tid)
     }
     return rkeys
+  }
+
+  /// Checks whether a post record with the given pre-assigned `rkey` already exists on the PDS.
+  /// Used for idempotent outbox retries after an ambiguous network timeout.
+  private func verifyExistingPostRecord(repo: String, rkey: RecordKey) async -> Bool {
+    do {
+      let (existing, _): (AppBskyFeedPost?, CIDString?) = try await getOptionalRecord(
+        repo: repo,
+        collection: "app.bsky.feed.post",
+        rkey: rkey
+      )
+      return existing != nil
+    } catch {
+      return false
+    }
   }
   /// Fetches the authenticated user's profile record and writes back a copy
   /// with the given pinned post applied.

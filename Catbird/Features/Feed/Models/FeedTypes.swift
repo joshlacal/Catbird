@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 1/31/25.
 //
 
+import CatbirdShared
 import Foundation
 import Petrel
 
@@ -144,7 +145,7 @@ extension FetchType {
   static func lookupCachedGeneratorName(for uri: ATProtocolURI) -> String? {
     let uriString = uri.uriString()
     // Try shared app group defaults where generators are stored
-    guard let defaults = UserDefaults(suiteName: "group.blue.catbird.shared"),
+    guard let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName),
       let data = defaults.data(forKey: "feedGenerators")
     else {
       return nil
