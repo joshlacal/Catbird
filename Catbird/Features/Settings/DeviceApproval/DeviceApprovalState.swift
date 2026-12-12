@@ -58,9 +58,9 @@ enum DeviceApprovalState: Equatable, Sendable {
     }
   }
 
-  /// True when this device is the only approved one and others wait on it, so signing out
-  /// here would leave them with no approver.
-  var signOutStrandsWaitingDevices: Bool {
+  /// True when this device is the only approved one and others wait on it, so erasing its
+  /// chats would leave them with no approver. A plain sign-out keeps this device approved.
+  var erasingChatsStrandsWaitingDevices: Bool {
     if case .approved(let waiting, let otherApproved) = self {
       return otherApproved == 0 && !waiting.isEmpty
     }
@@ -100,11 +100,13 @@ enum DeviceApprovalState: Equatable, Sendable {
       return .noApprover(holdEndsAt: selfApprovesAt)
     }
 
-    let approvers = approved
+    let approvers =
+      approved
       .sorted { ($0.lastActiveAt ?? .distantPast) > ($1.lastActiveAt ?? .distantPast) }
       .map(DeviceApprovalPeer.init)
     let latestApproverActivity = approved.compactMap(\.lastActiveAt).max()
-    let anyApproverAwake = latestApproverActivity
+    let anyApproverAwake =
+      latestApproverActivity
       .map { $0.addingTimeInterval(recentApproverWindow) > now } ?? false
     if anyApproverAwake {
       return .askApprover(approvers: approvers, selfApprovesAt: selfApprovesAt)
@@ -188,10 +190,10 @@ struct OwnDeviceApprovalRow: Equatable, Sendable {
   /// Decodes the JSON form of a `deviceView`, so new or unknown fields never break it.
   init?(wireDeviceJSON: Data) {
     guard let wire = try? JSONDecoder().decode(WireDevice.self, from: wireDeviceJSON),
-          let deviceId = wire.deviceId,
-          !deviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-          let rawStatus = wire.status,
-          let status = Status(rawValue: rawStatus)
+      let deviceId = wire.deviceId,
+      !deviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let rawStatus = wire.status,
+      let status = Status(rawValue: rawStatus)
     else {
       return nil
     }
@@ -230,7 +232,7 @@ struct OwnDeviceApprovalRow: Equatable, Sendable {
   /// Names that say which app enrolled a device but not which device it is. The chat
   /// engine enrolls with "Catbird" on every platform.
   static let genericDeviceNames: Set<String> = [
-    "catbird", "catbird ios", "catbird web", "catbird device", "catmos", "device",
+    "catbird", "catbird ios", "catbird web", "catbird device", "catmos", "device"
   ]
 
   private struct WireDevice: Decodable {
