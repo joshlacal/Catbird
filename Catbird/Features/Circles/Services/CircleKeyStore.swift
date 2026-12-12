@@ -141,7 +141,7 @@ actor CircleKeyStore {
 
   func versionMeta(spaceURI: String, keyVersion: UInt64) async throws -> (createdAt: Date, reason: String)? {
     guard let entry = try load(spaceURI).versions[String(keyVersion)],
-          let date = Self.parseDate(entry.createdAt)
+      let date = Self.parseDate(entry.createdAt)
     else { return nil }
     return (createdAt: date, reason: entry.reason)
   }
@@ -273,7 +273,7 @@ actor CircleKeyStore {
     return accounts.contains { $0.lowercased().hasPrefix(lowerPrefix) }
   }
 
-  /// Deletes every Circle key item belonging to `accountDID` (sign-out, I8).
+  /// Deletes every Circle key item belonging to `accountDID` (erasing chats, account removal).
   /// A DID never contains `|`, so the account prefix is unambiguous.
   static func wipe(accountDID: String, keychain: any CircleKeychain) throws {
     let prefix = accountDID + "|"
@@ -390,7 +390,8 @@ actor CircleKeyStore {
     var blob = try load(spaceURI)
     change(&blob)
     if blob.versions.isEmpty && blob.pending.isEmpty && blob.members.isEmpty && blob.lastRewrapAt == nil
-      && blob.migration == nil && blob.alphaRekeyAfterVersion == nil {
+      && blob.migration == nil && blob.alphaRekeyAfterVersion == nil
+    {
       try keychain.delete(service: Self.keychainService, account: account(spaceURI))
       return
     }
