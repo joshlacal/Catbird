@@ -17,7 +17,18 @@ final class PreferencesManager {
   private let sharedDefaults: UserDefaults
 
   // Add cache for server preferences to maintain consistency
-  private var cachedServerPreferences: Preferences?
+  // Every path that caches preferences (including a launch that only reads the saved local row)
+  // refreshes the account's topics header, so it never waits for the next save.
+  private var cachedServerPreferences: Preferences? {
+    didSet {
+      if let cachedServerPreferences {
+        let did = cachedServerPreferences.accountDID.isEmpty ? accountDID : cachedServerPreferences.accountDID
+        if !did.isEmpty {
+          BlueskyTopicsHeader.update(accountDID: did, interests: cachedServerPreferences.interests)
+        }
+      }
+    }
+  }
   private var feedLibraryWriteRevision: UInt64 = 0
   /// Nil until this account's accepted-labeler header has finished applying to its current client.
   @MainActor private(set) var appliedAcceptLabelerDIDs: [String]?

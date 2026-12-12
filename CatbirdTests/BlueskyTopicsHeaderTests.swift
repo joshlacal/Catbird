@@ -1,3 +1,6 @@
+import Foundation
+import Petrel
+import SwiftData
 import Testing
 @testable import Catbird
 
@@ -34,5 +37,32 @@ struct BlueskyTopicsHeaderTests {
     #expect(!BlueskyTopicsHeader.appliesToFeed(
       "at://did:plc:someoneelse0000000000000/app.bsky.feed.generator/cats"))
     #expect(!BlueskyTopicsHeader.appliesToFeed("not a uri"))
+  }
+
+  @Test("is set on launch from complete saved preferences, before any save")
+  @MainActor
+  func launchFromSavedPreferences() async throws {
+    let container = try ModelContainer(
+      for: Preferences.self,
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    let context = ModelContext(container)
+    let did = "did:plc:topics-launch-fixture"
+    let local = Preferences(accountDID: did)
+    let feed = "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/discover"
+    local.updateFeeds(pinned: [feed], saved: [feed])
+    local.interests = ["music", "art"]
+    context.insert(local)
+    try context.save()
+    // The server is never asked: a complete local row is used as is.
+    let transport = PreferencesManager.SpecificPreferencesTransport(
+      getPreferences: { throw URLError(.notConnectedToInternet) },
+      putPreferences: { _ in 500 })
+    let manager = PreferencesManager(modelContext: context, specificPreferencesTransport: transport)
+    manager.configure(accountDID: did)
+    #expect(BlueskyTopicsHeader.headerValue(accountDID: did) == nil)
+
+    try await manager.fetchPreferences(forceRefresh: false)
+
+    #expect(BlueskyTopicsHeader.headerValue(accountDID: did) == "music,art")
   }
 }
