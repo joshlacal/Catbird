@@ -1226,7 +1226,12 @@ final class BackupHubViewModel {
     defer { isWorking = false }
 
     do {
-      let material = try await coordinator.setupRecoveryCodeWithReceipt()
+      let material = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await coordinator.setupRecoveryCodeWithReceipt()
+      }
       let receipt: AppState.PendingMLSRecoveryCodeReceipt
       if let appState {
         receipt = try appState.retainGeneratedMLSRecoveryCode(
@@ -1635,17 +1640,22 @@ final class BackupHubViewModel {
     let displayName = accountHandleOnly(appState: appState)
 
     do {
-      let outcome = try await passkeyService.registerPasskey(
-        accountDid: coordinator.accountDid,
-        displayName: displayName,
-        currentStatus: status,
-        allowingAdditional: allowingAdditional,
-        onNeedsConfirmationStep: { [weak self] in
-          self?.workingMessage = String(
-            localized: "Confirm once more with Face ID to finish linking your passkey…"
-          )
-        }
-      )
+      let outcome = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await passkeyService.registerPasskey(
+          accountDid: coordinator.accountDid,
+          displayName: displayName,
+          currentStatus: status,
+          allowingAdditional: allowingAdditional,
+          onNeedsConfirmationStep: { [weak self] in
+            self?.workingMessage = String(
+              localized: "Confirm once more with Face ID to finish linking your passkey…"
+            )
+          }
+        )
+      }
       switch outcome {
       case .registered(let latest):
         applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)
@@ -2022,6 +2032,45 @@ final class BackupHubViewModel {
     return String(localized: "New Catbird device")
   }
 
+  static func retryAfterEnrollingDeviceSigner<T>(
+    operation: () async throws -> T,
+    enroll: () async -> AppState.MLSDeviceReenrollmentOutcome
+  ) async throws -> T {
+    do {
+      return try await operation()
+    } catch {
+      guard AppState.isUnenrolledSignerError(error) else {
+        throw error
+      }
+      let outcome = await enroll()
+      guard outcome == .reenrolled else {
+        throw error
+      }
+      return try await operation()
+    }
+  }
+
+  private func withEnrolledDeviceSigner<T>(
+    appState: AppState?,
+    coordinator: MLSClientCoordinator,
+    operation: () async throws -> T
+  ) async throws -> T {
+    try await Self.retryAfterEnrollingDeviceSigner(
+      operation: operation,
+      enroll: { [weak self] in
+        guard let appState else { return .skipped }
+        let outcome = await appState.attemptUnregisteredMLSDeviceReenrollment(
+          using: coordinator,
+          force: true
+        )
+        if outcome == .identityMismatch {
+          self?.isDeviceIdentityMismatch = true
+        }
+        return outcome
+      }
+    )
+  }
+
   // MARK: - Honest Back Up Now (Advanced & Diagnostics)
 
   func runBackUpNow(appState: AppState?) async -> String? {
@@ -2034,14 +2083,24 @@ final class BackupHubViewModel {
 
     do {
       if status?.archiveEstablished != true {
-        let prepared = try await coordinator.prepareLabyrinthArchive()
+        let prepared = try await withEnrolledDeviceSigner(
+          appState: appState,
+          coordinator: coordinator
+        ) {
+          try await coordinator.prepareLabyrinthArchive()
+        }
         guard let prepared else {
           warningBanner = BackupCopy.protectionUnavailable
           return warningBanner
         }
         applyRecoveryStatus(prepared, accountDid: coordinator.accountDid, appState: appState)
       }
-      let report = try await coordinator.flushLabyrinthQueueReport()
+      let report = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await coordinator.flushLabyrinthQueueReport()
+      }
       lastFlushOutcome = coordinator.lastBackupFlushOutcome
       if let latest = try? await coordinator.labyrinthStatus() {
         applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)
