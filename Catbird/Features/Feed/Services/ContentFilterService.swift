@@ -216,11 +216,6 @@ actor ContentFilterService {
       return false
     }
 
-    // "Slow down" runs last so only posts that would otherwise show count toward the daily limit.
-    if let pacing = settings.timelinePacing, !isOwnPost, !pacing.admits(TimelineItemOwner(post)) {
-      return false
-    }
-
     return true
   }
 

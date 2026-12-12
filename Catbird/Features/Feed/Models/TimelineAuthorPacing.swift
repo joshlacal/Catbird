@@ -46,14 +46,24 @@ struct TimelineItemOwner: Equatable, Sendable {
   let date: Date
 
   init(_ item: AppBskyFeedDefs.FeedViewPost) {
-    if case .appBskyFeedDefsReasonRepost(let repost) = item.reason {
+    self.init(post: item.post, reason: item.reason)
+  }
+
+  /// The owner of a tuned slice: its repost, or the post it is shown for.
+  init?(slice: FeedSlice) {
+    guard let post = slice.mainPost else { return nil }
+    self.init(post: post, reason: slice.reason)
+  }
+
+  private init(post: AppBskyFeedDefs.PostView, reason: AppBskyFeedDefs.FeedViewPostReasonUnion?) {
+    if case .appBskyFeedDefsReasonRepost(let repost) = reason {
       did = repost.by.did.didString()
-      itemKey = "repost:\(did):\(item.post.uri.uriString())"
+      itemKey = "repost:\(did):\(post.uri.uriString())"
       date = repost.indexedAt.date
     } else {
-      did = item.post.author.did.didString()
-      itemKey = item.post.uri.uriString()
-      date = item.post.indexedAt.date
+      did = post.author.did.didString()
+      itemKey = post.uri.uriString()
+      date = post.indexedAt.date
     }
   }
 }
@@ -118,6 +128,18 @@ final class TimelinePacingLedger: Sendable {
     }
     if changed { persist() }
     return admitted
+  }
+
+  /// Keeps the slices that fit each slowed-down account's daily limit, in order.
+  ///
+  /// Run this after every other filter, so only slices that would otherwise show count toward
+  /// the limit. The viewer's own posts and reposts always stay.
+  func pace(_ slices: [FeedSlice], viewerDID: String?) -> [FeedSlice] {
+    guard !isEmpty else { return slices }
+    return slices.filter { slice in
+      guard let owner = TimelineItemOwner(slice: slice), owner.did != viewerDID else { return true }
+      return admits(owner)
+    }
   }
 
   /// Forgets what was shown for one account, for example after it stops being slowed down.

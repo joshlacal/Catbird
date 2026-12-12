@@ -98,6 +98,10 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Background fetch for the current custom feed's generator interaction metadata.
   @ObservationIgnored private var generatorInfoTask: Task<Void, Never>?
   @ObservationIgnored private var smartFilterRefreshTask: Task<Void, Never>?
+  /// Timeline posts a Smart Filter hid, kept so they return if the rule is edited or removed.
+  @ObservationIgnored private var smartFilterHeldPosts: [CachedFeedViewPost] = []
+  @ObservationIgnored private var smartFilterHeldGeneration: UInt64 = 0
+  private static let smartFilterHeldLimit = 300
 
   @MainActor
   @inline(__always)
@@ -165,9 +169,26 @@ final class FeedModel: StateInvalidationSubscriber {
     } else {
       smartFilterDecisions = [:]
     }
-    let visibleSlices = smartFilterDecisions.isEmpty ? slices : slices.filter { slice in
-      if case .hidden = smartFilterDecisions[slice.id] { return false }
-      return true
+    var visibleSlices: [FeedSlice] = []
+    var hiddenSlices: [FeedSlice] = []
+    for slice in slices {
+      if case .hidden = smartFilterDecisions[slice.id] {
+        hiddenSlices.append(slice)
+      } else {
+        visibleSlices.append(slice)
+      }
+    }
+    if !hiddenSlices.isEmpty {
+      let held = try await prepareSlices(hiddenSlices)
+      try checkPublication(publication)
+      holdSmartFilterHidden(
+        held.map { CachedFeedViewPost(prepared: $0, feedType: publication.feedKey) },
+        generation: publication.generation
+      )
+    }
+    // Slow Down counts only what is left after every other filter, Smart Filters included.
+    if let pacing = timelinePacing(for: publication) {
+      visibleSlices = pacing.pace(visibleSlices, viewerDID: appState.userDID)
     }
     let prepared = try await prepareSlices(visibleSlices)
     try checkPublication(publication)
@@ -185,6 +206,56 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     return cachedPosts
   }
+
+  /// The Slow Down ledger when it applies to this publication (Following, feeds and lists).
+  @MainActor
+  private func timelinePacing(for publication: PublicationIdentity) -> TimelinePacingLedger? {
+    guard lastFeedType.identifier == publication.fetchIdentifier, lastFeedType.appliesTimelineAuthorChoices
+    else { return nil }
+    let ledger = appState.feedFilterSettings.timelinePacingLedger
+    return ledger.isEmpty ? nil : ledger
+  }
+
+  @MainActor
+  private func holdSmartFilterHidden(_ hidden: [CachedFeedViewPost], generation: UInt64) {
+    if smartFilterHeldGeneration != generation {
+      smartFilterHeldGeneration = generation
+      smartFilterHeldPosts = []
+    }
+    let newIDs = Set(hidden.map(\.id))
+    smartFilterHeldPosts.removeAll { newIDs.contains($0.id) }
+    smartFilterHeldPosts.append(contentsOf: hidden)
+    if smartFilterHeldPosts.count > Self.smartFilterHeldLimit {
+      smartFilterHeldPosts.removeFirst(smartFilterHeldPosts.count - Self.smartFilterHeldLimit)
+    }
+  }
+
+  /// The loaded timeline plus posts Smart Filters held back, newest first, for a full re-filter.
+  @MainActor
+  private func feedViewPostsForRefilter(generation: UInt64) -> [AppBskyFeedDefs.FeedViewPost] {
+    let loaded = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+    guard smartFilterHeldGeneration == generation, !smartFilterHeldPosts.isEmpty else { return loaded }
+    let loadedIDs = Set(posts.map(\.id))
+    let held = smartFilterHeldPosts
+      .filter { !loadedIDs.contains($0.id) }
+      .compactMap { (try? $0.feedViewPostBox)?.value }
+      .sorted { TimelineItemOwner($0).date > TimelineItemOwner($1).date }
+    guard !held.isEmpty else { return loaded }
+    var merged: [AppBskyFeedDefs.FeedViewPost] = []
+    merged.reserveCapacity(loaded.count + held.count)
+    var heldIndex = held.startIndex
+    for item in loaded {
+      let date = TimelineItemOwner(item).date
+      while heldIndex < held.endIndex, TimelineItemOwner(held[heldIndex]).date > date {
+        merged.append(held[heldIndex])
+        heldIndex += 1
+      }
+      merged.append(item)
+    }
+    // Held posts older than everything loaded wait for paging to reach them.
+    return merged
+  }
+
   // Navigation state
   @MainActor var isReturningFromNavigation = false
 
@@ -1443,7 +1514,7 @@ final class FeedModel: StateInvalidationSubscriber {
     while !Task.isCancelled {
       guard (try? checkPublication(publication)) != nil, !posts.isEmpty else { return }
       let revision = contentRevision
-      let validFeedViewPosts = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+      let validFeedViewPosts = feedViewPostsForRefilter(generation: publication.generation)
       guard !validFeedViewPosts.isEmpty else { return }
 
       let tunedSlices = await feedTuner.tune(validFeedViewPosts, filterSettings: filterSettings)
@@ -1477,6 +1548,8 @@ final class FeedModel: StateInvalidationSubscriber {
         posts = finalReprocessed
         logger.debug("Feed content updated after social graph/intent change: \(currentIds.count) -> \(newIds.count) posts")
       }
+      let shownIDs = Set(newIds)
+      smartFilterHeldPosts.removeAll { shownIDs.contains($0.id) }
       return
     }
   }

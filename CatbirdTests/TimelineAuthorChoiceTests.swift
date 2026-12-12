@@ -32,53 +32,52 @@ struct TimelineAuthorChoiceTests {
   }
 
   @Test("Your own posts are never hidden or slowed down")
-  func ownPostsAlwaysShow() throws {
+  func ownPostsAlwaysShow() async throws {
     let ownPost = try feedItem(did: Self.viewerDID, rkey: "me1")
     var settings = makeSettings()
     settings.timelineHiddenAuthors = [Self.viewerDID]
+    #expect(ContentFilterService().shouldShowFeedViewPost(ownPost, settings: settings))
+
     let ledger = TimelinePacingLedger(storageKey: nil, defaults: nil)
     ledger.setLimits([Self.viewerDID: 0])
-    settings.timelinePacing = ledger
-    #expect(ContentFilterService().shouldShowFeedViewPost(ownPost, settings: settings))
+    let slices = await FeedTuner().tune([ownPost], filterSettings: makeSettings())
+    #expect(ledger.pace(slices, viewerDID: Self.viewerDID).count == 1)
   }
 
   @Test("Slow down shows the first posts of the day, keeps showing them, and hides the rest")
-  func slowDownCapsPerDay() throws {
+  func slowDownCapsPerDay() async throws {
     let ledger = TimelinePacingLedger(storageKey: nil, defaults: nil, calendar: utcCalendar())
     ledger.setLimits([Self.aliceDID: 2])
-    var settings = makeSettings()
-    settings.timelinePacing = ledger
-    let service = ContentFilterService()
 
-    let first = try feedItem(did: Self.aliceDID, rkey: "p1", indexedAt: Self.day)
+    let first = try feedItem(did: Self.aliceDID, rkey: "p1", indexedAt: Self.day.addingTimeInterval(120))
     let second = try feedItem(did: Self.aliceDID, rkey: "p2", indexedAt: Self.day.addingTimeInterval(60))
-    let third = try feedItem(did: Self.aliceDID, rkey: "p3", indexedAt: Self.day.addingTimeInterval(120))
-    let nextDay = try feedItem(did: Self.aliceDID, rkey: "p4", indexedAt: Self.day.addingTimeInterval(86_400))
+    let third = try feedItem(did: Self.aliceDID, rkey: "p3", indexedAt: Self.day)
     let bob = try feedItem(did: Self.bobDID, rkey: "b1", indexedAt: Self.day)
+    let slices = await FeedTuner().tune([first, second, third, bob], filterSettings: makeSettings())
 
-    #expect(service.shouldShowFeedViewPost(first, settings: settings))
-    #expect(service.shouldShowFeedViewPost(second, settings: settings))
-    #expect(!service.shouldShowFeedViewPost(third, settings: settings))
-    // A refresh re-filters the same posts: the ones already shown stay.
-    #expect(service.shouldShowFeedViewPost(first, settings: settings))
-    #expect(service.shouldShowFeedViewPost(second, settings: settings))
-    #expect(!service.shouldShowFeedViewPost(third, settings: settings))
-    #expect(service.shouldShowFeedViewPost(nextDay, settings: settings))
-    #expect(service.shouldShowFeedViewPost(bob, settings: settings))
+    let shown = ledger.pace(slices, viewerDID: Self.viewerDID).map(\.id)
+    let expected = [first, second, bob].map { $0.post.uri.uriString() }
+    #expect(shown == expected)
+    // A refresh re-filters the same posts: the ones already shown stay, the rest stay hidden.
+    #expect(ledger.pace(slices, viewerDID: Self.viewerDID).map(\.id) == expected)
+
+    let nextDay = try feedItem(did: Self.aliceDID, rkey: "p4", indexedAt: Self.day.addingTimeInterval(86_400))
+    let nextSlices = await FeedTuner().tune([nextDay], filterSettings: makeSettings())
+    #expect(ledger.pace(nextSlices, viewerDID: Self.viewerDID).count == 1)
   }
 
   @Test("Posts hidden by another filter don't use up the daily limit")
-  func filteredPostsDoNotCount() throws {
+  func filteredPostsDoNotCount() async throws {
     let ledger = TimelinePacingLedger(storageKey: nil, defaults: nil, calendar: utcCalendar())
     ledger.setLimits([Self.aliceDID: 1])
-    var settings = makeSettings(hiddenPosts: ["at://\(Self.aliceDID)/app.bsky.feed.post/hidden"])
-    settings.timelinePacing = ledger
-    let service = ContentFilterService()
+    let settings = makeSettings(hiddenPosts: ["at://\(Self.aliceDID)/app.bsky.feed.post/hidden"])
 
-    let hidden = try feedItem(did: Self.aliceDID, rkey: "hidden", indexedAt: Self.day)
-    let visible = try feedItem(did: Self.aliceDID, rkey: "visible", indexedAt: Self.day.addingTimeInterval(30))
-    #expect(!service.shouldShowFeedViewPost(hidden, settings: settings))
-    #expect(service.shouldShowFeedViewPost(visible, settings: settings))
+    let hidden = try feedItem(did: Self.aliceDID, rkey: "hidden", indexedAt: Self.day.addingTimeInterval(30))
+    let visible = try feedItem(did: Self.aliceDID, rkey: "visible", indexedAt: Self.day)
+    // The tuner drops the hidden post first; pacing then admits the next one.
+    let slices = await FeedTuner().tune([hidden, visible], filterSettings: settings)
+    let shown = ledger.pace(slices, viewerDID: Self.viewerDID).map(\.id)
+    #expect(shown == [visible.post.uri.uriString()])
   }
 
   @Test("The slow-down ledger survives relaunch")
