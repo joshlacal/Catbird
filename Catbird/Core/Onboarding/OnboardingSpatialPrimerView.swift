@@ -264,7 +264,7 @@ public struct OnboardingSpatialPrimerView: View {
           .minimumScaleFactor(0.75)
           .lineLimit(2)
 
-        Text("Catbird Intelligence sorts topics and tames loud reposts right on your device. You turn the dial; nothing is sold.")
+        Text("Catbird Intelligence sorts topics and cuts down on reposts right on your device. You choose how much, and nothing is sold.")
           .appFont(AppTextRole.body)
           .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(2)

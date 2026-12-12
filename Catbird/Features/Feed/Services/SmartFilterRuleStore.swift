@@ -23,7 +23,7 @@ struct CompiledSmartFilterRules: Sendable {
             grouped.reserveCapacity(rules.count)
             var homeWide: [FeedFilterRule] = []
             for rule in rules where rule.isEnabled {
-                if rule.targetActorDID == rule.accountDID {
+                if rule.isHomeWide {
                     homeWide.append(rule)
                 } else {
                     grouped[rule.targetActorDID, default: []].append(rule)
@@ -178,7 +178,7 @@ actor SmartFilterRuleStore {
             let rule = FeedFilterRule(
                 accountDID: accountDID,
                 rawText: "Onboarding Quiet: \(title) [\(clusterID)]",
-                targetActorDID: "*",
+                targetActorDID: accountDID,
                 actorRoles: [.contentAuthor, .repostActor],
                 postKinds: Set(FeedFilterPostKind.allCases),
                 semanticGroups: [
@@ -193,7 +193,7 @@ actor SmartFilterRuleStore {
             let coolRule = FeedFilterRule(
                 accountDID: accountDID,
                 rawText: "Onboarding Discourse: Cool Makers & Craft",
-                targetActorDID: "*",
+                targetActorDID: accountDID,
                 actorRoles: [.contentAuthor, .repostActor],
                 postKinds: [.quote, .reply, .repost],
                 semanticGroups: [
