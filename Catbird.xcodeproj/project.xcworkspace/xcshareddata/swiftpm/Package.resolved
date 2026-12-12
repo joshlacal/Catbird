@@ -1,5 +1,5 @@
 {
-  "originHash" : "042360d013e06c1bb93f830ecdee6a15ec383603e093b0531de35339a3d5c851",
+  "originHash" : "5a929a716e98a8b01e8598419019b50cf69ccad9bf295d6d407484cbf2be7419",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -177,8 +177,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/swift-serialization-simd.git",
       "state" : {
-        "revision" : "d56b7964f8e30043886419aa1058eb522d94a6ff",
-        "version" : "0.3.0"
+        "revision" : "03183f7a5149f8d2baf9bfb19ce6b85deabebe6e",
+        "version" : "0.2.1"
       }
     },
     {
