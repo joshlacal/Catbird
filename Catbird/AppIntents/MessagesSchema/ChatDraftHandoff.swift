@@ -11,8 +11,8 @@
 //  it, it expires, or the account's local chat data is wiped.
 //
 
-import Foundation
 import CatbirdMLSCore
+import Foundation
 
 struct PendingChatDraft: Codable, Sendable, Equatable {
   let id: UUID
@@ -175,9 +175,11 @@ final class ChatDraftHandoff {
     conversationID: String,
     expectedID: UUID
   ) -> PendingChatDraft? {
-    guard let draft = peek(
-      sceneID: sceneID, accountDID: accountDID, conversationID: conversationID
-    ), draft.id == expectedID else { return nil }
+    guard
+      let draft = peek(
+        sceneID: sceneID, accountDID: accountDID, conversationID: conversationID
+      ), draft.id == expectedID
+    else { return nil }
     entries.removeValue(forKey: expectedID)
     order.removeAll { $0 == expectedID }
     consumedDrafts[expectedID] = draft
@@ -230,7 +232,8 @@ final class ChatDraftHandoff {
       return nil
     }
     if let target = pending.conversationID,
-       !MLSConversationIdentityBoundary.isCanonicalStableID(target) {
+      !MLSConversationIdentityBoundary.isCanonicalStableID(target)
+    {
       return nil
     }
     guard pending.conversationID == nil || pending.conversationID == conversationID else {
@@ -284,7 +287,7 @@ final class ChatDraftHandoff {
 
   /// Erases every MLS draft kept for `accountDID`: the Keychain item, any
   /// plaintext copy an older build left in defaults, and the in-memory copy.
-  /// Runs wherever the account's local chat data is wiped (sign-out, account
+  /// Runs wherever the account's local chat data is wiped (erasing chats at sign-out, account
   /// removal, account deletion), from any thread.
   nonisolated static func purgeStoredDrafts(accountDID: String) {
     ChatDraftVault().purge(accountDID: accountDID)
