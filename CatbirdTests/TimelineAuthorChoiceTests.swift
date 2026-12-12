@@ -144,6 +144,16 @@ struct TimelineAuthorChoiceTests {
     #expect(service.shouldShowFeedViewPost(try feedItem(did: Self.aliceDID, rkey: "a1"), settings: settings))
   }
 
+  @Test("Hide Reposts hides reposts but keeps pinned posts")
+  func hideRepostsKeepsPinnedPosts() throws {
+    let settings = makeSettings(hideReposts: true)
+    let service = ContentFilterService()
+    let repost = try feedItem(did: Self.bobDID, rkey: "r1", repostedBy: Self.aliceDID)
+    let pinned = try feedItem(did: Self.bobDID, rkey: "p1", reason: .appBskyFeedDefsReasonPin(.init()))
+    #expect(!service.shouldShowFeedViewPost(repost, settings: settings))
+    #expect(service.shouldShowFeedViewPost(pinned, settings: settings))
+  }
+
   // MARK: - Fixtures
 
   private func utcCalendar() -> Calendar {
@@ -152,10 +162,10 @@ struct TimelineAuthorChoiceTests {
     return calendar
   }
 
-  private func makeSettings(hiddenPosts: Set<String> = []) -> FeedTunerSettings {
+  private func makeSettings(hiddenPosts: Set<String> = [], hideReposts: Bool = false) -> FeedTunerSettings {
     var settings = FeedTunerSettings(
       hideReplies: false, hideRepliesByUnfollowed: false, hideRepliesByLikeCount: nil,
-      hideReposts: false, hideQuotePosts: false, hideNonPreferredLanguages: false,
+      hideReposts: hideReposts, hideQuotePosts: false, hideNonPreferredLanguages: false,
       preferredLanguages: [], mutedUsers: [], blockedUsers: [],
       hideLinks: false, onlyTextPosts: false, onlyMediaPosts: false,
       hiddenPosts: hiddenPosts, currentUserDid: Self.viewerDID
@@ -176,7 +186,11 @@ struct TimelineAuthorChoiceTests {
   }
 
   private func feedItem(
-    did: String, rkey: String, repostedBy: String? = nil, indexedAt: Date = Self.day
+    did: String,
+    rkey: String,
+    repostedBy: String? = nil,
+    reason explicitReason: AppBskyFeedDefs.FeedViewPostReasonUnion? = nil,
+    indexedAt: Date = Self.day
   ) throws -> AppBskyFeedDefs.FeedViewPost {
     let record = AppBskyFeedPost(
       text: "Post \(rkey)", entities: nil, facets: nil, reply: nil, embed: nil,
@@ -189,7 +203,7 @@ struct TimelineAuthorChoiceTests {
       bookmarkCount: nil, replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: nil,
       indexedAt: ATProtocolDate(date: indexedAt), viewer: nil, labels: [], threadgate: nil, debug: nil
     )
-    let reason: AppBskyFeedDefs.FeedViewPostReasonUnion? = try repostedBy.map {
+    let reason: AppBskyFeedDefs.FeedViewPostReasonUnion? = try explicitReason ?? repostedBy.map {
       .appBskyFeedDefsReasonRepost(.init(by: try profile($0), indexedAt: ATProtocolDate(date: indexedAt)))
     }
     return AppBskyFeedDefs.FeedViewPost(post: post, reply: nil, reason: reason, feedContext: nil, reqId: nil)

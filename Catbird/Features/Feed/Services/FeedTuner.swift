@@ -45,6 +45,8 @@ struct FeedTunerSettings {
   var timelineHiddenAuthors: Set<String> = []
   /// Accounts whose reposts are hidden ("Hidden Reposts"); their own posts still show.
   var hiddenRepostAuthors: Set<String> = []
+  /// When false, FeedTuner still deduplicates identical slice IDs but leaves repeated parent posts visible.
+  var hideDuplicateParents: Bool = true
 
   // Current user DID for self-reply detection
   let currentUserDid: String?
@@ -251,7 +253,7 @@ actor FeedTuner {
       }
     }
 
-    return deduplicateSlicesOptimized(allSlices)
+    return deduplicateSlicesOptimized(allSlices, hideDuplicateParents: filterSettings.hideDuplicateParents)
   }
 
   // MARK: - Slice Item Filtering
@@ -594,27 +596,31 @@ actor FeedTuner {
   // MARK: - Deduplication
 
   /// Zero-temporary-allocation deduplication over slices and slice item URIs.
-  private func deduplicateSlicesOptimized(_ slices: [FeedSlice]) -> [FeedSlice] {
+  private func deduplicateSlicesOptimized(_ slices: [FeedSlice], hideDuplicateParents: Bool) -> [FeedSlice] {
     var results: [FeedSlice] = []
     results.reserveCapacity(slices.count)
 
     seenKeys.reserveCapacity(seenKeys.count + slices.count)
-    seenUris.reserveCapacity(seenUris.count + slices.count * 2)
+    if hideDuplicateParents {
+      seenUris.reserveCapacity(seenUris.count + slices.count * 2)
+    }
 
     for slice in slices {
       guard !seenKeys.contains(slice.id) else { continue }
 
-      var hasUnseen = false
-      for item in slice.items where !seenUris.contains(item.id) {
-        hasUnseen = true
-        break
+      if hideDuplicateParents {
+        var hasUnseen = false
+        for item in slice.items where !seenUris.contains(item.id) {
+          hasUnseen = true
+          break
+        }
+        guard hasUnseen else { continue }
+        for item in slice.items {
+          seenUris.insert(item.id)
+        }
       }
-      guard hasUnseen else { continue }
 
       seenKeys.insert(slice.id)
-      for item in slice.items {
-        seenUris.insert(item.id)
-      }
       results.append(slice)
     }
 

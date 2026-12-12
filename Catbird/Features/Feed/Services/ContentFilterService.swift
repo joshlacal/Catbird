@@ -146,14 +146,12 @@ actor ContentFilterService {
       return false
     }
 
-    // Check repost filtering early before heavier text/record inspection
-    if post.reason != nil {
-      if let reposterDID = repostByDID {
-        if hasBlocked && settings.blockedUsers.contains(reposterDID) { return false }
-        if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
-      }
+    // Check repost filtering early before heavier text/record inspection (reasonPin is not a repost)
+    if let reposterDID = repostByDID {
+      if hasBlocked && settings.blockedUsers.contains(reposterDID) { return false }
+      if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
       if settings.hideReposts { return false }
-      if let repostByDID, settings.hiddenRepostAuthors.contains(repostByDID) { return false }
+      if settings.hiddenRepostAuthors.contains(reposterDID) { return false }
     }
 
     // Unwrap post record once for reply, quote, language, and link checks

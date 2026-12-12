@@ -435,17 +435,27 @@ final class FeedModel: StateInvalidationSubscriber {
       return
     }
     
-    self.posts = posts
+    let settings = appState.makeFilterSettings(
+      snapshot: retainedFilterPreferenceSnapshot(),
+      localFilters: appState.feedFilterSettings,
+      feedType: lastFeedType
+    )
+    let visiblePosts = filterCachedPosts(
+      posts,
+      settings: settings,
+      hideDuplicateParents: appState.feedFilterSettings.isFilterEnabled(name: "Hide Duplicate Posts")
+    )
+    self.posts = visiblePosts
     markPersisted()
     // Without a cursor, loadMore reloads the head instead of appending page 1.
     self.hasMore = cursor != nil || !posts.isEmpty
     self.cursor = cursor
     self.restoredRowsLackCursor = cursor == nil && !posts.isEmpty
     
-    logger.debug("Restored \(posts.count) persisted posts to FeedModel")
+    logger.debug("Restored \(visiblePosts.count) persisted posts to FeedModel (from \(posts.count) cached)")
 
     // Refresh shadows for restored posts
-    let feedViewPosts = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+    let feedViewPosts = visiblePosts.compactMap { (try? $0.feedViewPostBox)?.value }
     await refreshPostShadows(feedViewPosts, authoritative: false)
   }
   
