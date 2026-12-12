@@ -27,17 +27,19 @@ struct SupportCatbirdSettingsView: View {
 private struct InlineNavigationTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
+      content.toolbarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }
 
-#Preview {
-  AsyncPreviewContent { _ in
-    NavigationStack {
-      SupportCatbirdSettingsView()
+#if DEBUG
+  #Preview {
+    AsyncPreviewContent { _ in
+      NavigationStack {
+        SupportCatbirdSettingsView()
+      }
     }
   }
-}
+#endif
