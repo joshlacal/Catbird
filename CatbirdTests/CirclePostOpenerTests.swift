@@ -15,6 +15,7 @@ import Petrel
 import PetrelCatbird
 import Testing
 import UniformTypeIdentifiers
+
 @testable import Catbird
 
 // MARK: - Fixtures
@@ -53,10 +54,12 @@ enum CircleOpenFixtures {
   static let mediaCID = "bafyreigkbxzmswvbita5b7zp6pepsz75yhpj54geciftojsbm4a3kgowde"
 
   static func payloadJSON(text: String = secretText, withMedia: Bool = true) -> String {
-    let media = withMedia
+    let media =
+      withMedia
       ? "[{\"alt\":\"a heron\",\"cid\":\"\(mediaCID)\",\"height\":800,\"iv\":[36,36,36,36,36,36,36,36,36,36,36,36],\"key\":[66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66],\"mime_type\":\"image/jpeg\",\"sha256\":\"\(String(repeating: "ab", count: 32))\",\"width\":1200}]"
       : "[]"
-    return "{\"created_at\":\"2026-10-26T07:33:20.301Z\",\"media\":\(media),\"post\":{\"$type\":\"app.bsky.feed.post\",\"createdAt\":\"2026-10-26T07:33:20.301Z\",\"langs\":[],\"text\":\"\(text)\"}}"
+    return
+      "{\"created_at\":\"2026-10-26T07:33:20.301Z\",\"media\":\(media),\"post\":{\"$type\":\"app.bsky.feed.post\",\"createdAt\":\"2026-10-26T07:33:20.301Z\",\"langs\":[],\"text\":\"\(text)\"}}"
   }
 
   static func envelope(keyVersion: Int = 1) -> BlueCatbirdCirclePost {
@@ -125,14 +128,15 @@ enum CircleOpenFixtures {
   static func keyEntry(version: Int) throws -> BlueCatbirdCircleGetKeys.KeyEntry {
     let headB64 = Data(repeating: 0xA1, count: 32).base64EncodedString()
     let json = """
-    {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(version),\
-    "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
-    "recipients":[{"$bytes":"AAEC"}],"reason":"created",\
-    "createdAt":"\(ATProtocolDate(date: Date()).iso8601String)"}
-    """
+      {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(version),\
+      "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+      "recipients":[{"$bytes":"AAEC"}],"reason":"created",\
+      "createdAt":"\(ATProtocolDate(date: Date()).iso8601String)"}
+      """
     let record = try JSONDecoder().decode(BlueCatbirdCircleKey.self, from: Data(json.utf8))
     return BlueCatbirdCircleGetKeys.KeyEntry(
-      uri: try ATProtocolURI(uriString: "at://did:plc:owner/blue.catbird.circle.key/\(String(format: "%06d", version))"),
+      uri: try ATProtocolURI(
+        uriString: "at://did:plc:owner/blue.catbird.circle.key/\(String(format: "%06d", version))"),
       cid: CIDString(CID.fromDAGCBOR(Data("open-key-\(version)".utf8))),
       keyVersion: version,
       record: record
@@ -140,10 +144,11 @@ enum CircleOpenFixtures {
   }
 
   static func jpeg(width: Int = 64, height: Int = 32) throws -> Data {
-    let context = try #require(CGContext(
-      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-    ))
+    let context = try #require(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+      ))
     context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     let image = try #require(context.makeImage())
@@ -202,9 +207,11 @@ actor OpenScriptedCrypto: CircleCrypto {
   func openPost(
     recordJSON: String, postURI: String, authorDID: String, circleKey: Data, authorEpochJSON: String
   ) async throws -> String {
-    openCalls.append(OpenCall(
-      postURI: postURI, authorDID: authorDID, circleKey: circleKey, authorEpochJSON: authorEpochJSON, recordJSON: recordJSON
-    ))
+    openCalls.append(
+      OpenCall(
+        postURI: postURI, authorDID: authorDID, circleKey: circleKey, authorEpochJSON: authorEpochJSON,
+        recordJSON: recordJSON
+      ))
     inFlight += 1
     maxInFlight = max(maxInFlight, inFlight)
     if holdNanoseconds > 0 { try? await Task.sleep(nanoseconds: holdNanoseconds) }
@@ -231,7 +238,8 @@ actor FakeAuthorEpochResolver: AuthorEpochResolver {
   func epochJSON(did: DID, epochHead: Data) async throws -> String {
     calls += 1
     guard known.contains(epochHead) else { throw AuthorEpochResolverError.unknownEpochHead }
-    return "{\"current\":{\"epochNumber\":3,\"epochHead\":{\"$bytes\":\"\(epochHead.base64EncodedString())\"}},\"did\":\"\(did.didString())\"}"
+    return
+      "{\"current\":{\"epochNumber\":3,\"epochHead\":{\"$bytes\":\"\(epochHead.base64EncodedString())\"}},\"did\":\"\(did.didString())\"}"
   }
 }
 
@@ -255,27 +263,52 @@ actor OpenerKeyTransport: CircleTransport {
     CircleCapability(enabled: true, protocolRevision: CircleConfiguration.protocolRevision, supportsImages: true)
   }
   func listCircles(cursor: String?) async throws -> CircleListPage { CircleListPage(circles: [], cursor: nil) }
-  func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage { CircleFeedPage(items: [], cursor: nil) }
-  func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage { throw CircleError.invalidResponse }
-  func listNotifications(cursor: String?) async throws -> CircleNotificationPage { CircleNotificationPage(notifications: [], cursor: nil) }
+  func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage {
+    CircleFeedPage(items: [], cursor: nil)
+  }
+  func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage {
+    throw CircleError.invalidResponse
+  }
+  func listNotifications(cursor: String?) async throws -> CircleNotificationPage {
+    CircleNotificationPage(notifications: [], cursor: nil)
+  }
   func media(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data { Data() }
   func updatePreferences(space: SpaceRef, muted: Bool) async throws -> Bool { muted }
-  func report(post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?) async throws -> UUID { UUID() }
+  func report(
+    post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?
+  ) async throws -> UUID { UUID() }
   func activateCircle(space: SpaceRef) async throws -> CircleSummary { CircleOpenFixtures.circle }
-  func publishPost(destination: CircleSummary, draft: CirclePostDraft) async throws -> ATProtocolURI { throw CircleError.invalidResponse }
-  func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI { throw CircleError.invalidResponse }
+  func publishPost(destination: CircleSummary, draft: CirclePostDraft) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
+  func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
   func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
   func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
-  func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary { CircleOpenFixtures.circle }
+  func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary {
+    CircleOpenFixtures.circle
+  }
   func deleteSpace(space: SpaceRef) async throws {}
   func addMember(space: SpaceRef, did: DID) async throws {}
   func removeMember(space: SpaceRef, did: DID) async throws {}
   func listMembers(space: SpaceRef) async throws -> [CircleMember] { [] }
 }
 
+/// A clock the tests move forward by hand.
+final class OpenerTestClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var current = Date()
+
+  func now() -> Date { lock.withLock { current } }
+
+  func advance(by interval: TimeInterval) { lock.withLock { current += interval } }
+}
+
 /// One reader's opener stack, fresh per test.
 struct OpenerHarness {
   let crypto = OpenScriptedCrypto()
+  let clock = OpenerTestClock()
   let epochs = FakeAuthorEpochResolver()
   let keyTransport = OpenerKeyTransport()
   let store: CircleKeyStore
@@ -288,11 +321,13 @@ struct OpenerHarness {
   init(resolver: (any AuthorEpochResolver)? = nil) {
     store = CircleKeyStore(accountDID: CircleOpenFixtures.accountDID, keychain: InMemoryCircleKeychain())
     keys = CircleKeyManager(
-      crypto: crypto, store: store, transport: keyTransport, ownerDID: try! DID(didString: CircleOpenFixtures.accountDID)
+      crypto: crypto, store: store, transport: keyTransport,
+      ownerDID: try! DID(didString: CircleOpenFixtures.accountDID)
     )
     opener = CirclePostOpener(
       crypto: crypto, keys: keys, epochs: resolver ?? epochs,
-      accountDID: CircleOpenFixtures.accountDID, cache: cache, mediaLoader: mediaLoader
+      accountDID: CircleOpenFixtures.accountDID, cache: cache, mediaLoader: mediaLoader,
+      now: { [clock] in clock.now() }
     )
   }
 
@@ -309,7 +344,8 @@ struct OpenerHarness {
 
 private func postText(_ item: CircleOpenedItem) -> String? {
   guard case .post(let feedViewPost, _) = item,
-        let post = feedViewPost.post.record.decoded(AppBskyFeedPost.self) else { return nil }
+    let post = feedViewPost.post.record.decoded(AppBskyFeedPost.self)
+  else { return nil }
   return post.text
 }
 
@@ -358,10 +394,11 @@ struct CirclePostOpenerTests {
     #expect(calls.first?.circleKey == CircleOpenFixtures.key(1))
     #expect(calls.first?.authorEpochJSON.contains("epochHead") == true)
     // The media key is handed to the media loader (memory only), not re-derived later.
-    #expect(await harness.mediaLoader.registeredKey(
-      accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI,
-      authorDID: CircleOpenFixtures.author, cid: ref.cid
-    ) != nil)
+    #expect(
+      await harness.mediaLoader.registeredKey(
+        accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI,
+        authorDID: CircleOpenFixtures.author, cid: ref.cid
+      ) != nil)
   }
 
   @Test("An envelope naming a key version this device lacks is held as pendingKey, without throwing or opening")
@@ -555,7 +592,8 @@ struct CirclePostOpenerTests {
     let did = CircleOpenFixtures.author
     func epochJSON(_ number: Int) -> String {
       let head = Data(repeating: UInt8(number), count: 32).base64EncodedString()
-      return "{\"$type\":\"blue.catbird.labyrinth.mailboxKeys\",\"current\":{\"epochNumber\":\(number),\"epochHead\":{\"$bytes\":\"\(head)\"}}}"
+      return
+        "{\"$type\":\"blue.catbird.labyrinth.mailboxKeys\",\"current\":{\"epochNumber\":\(number),\"epochHead\":{\"$bytes\":\"\(head)\"}}}"
     }
     let fetched = FetchLog()
     let resolver = RepoAuthorEpochResolver { requestDID, rkey in
@@ -571,7 +609,10 @@ struct CirclePostOpenerTests {
     // Rounds of 2 then 4 copies: self, {8, 7}, {6, 5, 4, 3}.
     let firstWalk = await fetched.rkeys
     #expect(firstWalk.first == "self")
-    #expect(Set(firstWalk.dropFirst()) == ["000000000008", "000000000007", "000000000006", "000000000005", "000000000004", "000000000003"])
+    #expect(
+      Set(firstWalk.dropFirst()) == [
+        "000000000008", "000000000007", "000000000006", "000000000005", "000000000004", "000000000003"
+      ])
 
     _ = try await resolver.epochJSON(did: did, epochHead: Data(repeating: 6, count: 32))
     #expect(await fetched.rkeys.count == firstWalk.count)
@@ -597,7 +638,7 @@ struct CirclePostOpenerTests {
     await #expect(throws: AuthorEpochResolverError.self) {
       _ = try await resolver.epochJSON(did: CircleOpenFixtures.author, epochHead: Data(repeating: 0xEE, count: 32))
     }
-    #expect(await fetched.rkeys.count == 65) // self + 64 immutable copies
+    #expect(await fetched.rkeys.count == 65)  // self + 64 immutable copies
   }
 }
 
