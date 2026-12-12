@@ -465,7 +465,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     do {
       let trends = try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) { [appState] in
         let input = AppBskyUnspeccedGetTrends.Parameters(limit: 10)
-        let (_, response) = try await client.app.bsky.unspecced.getTrends(input: input)
+        let (_, response) = try await BlueskyTopicsHeader.perform(client: client) {
+          try await client.app.bsky.unspecced.getTrends(input: input)
+        }
         guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
           throw CancellationError()
         }
@@ -562,7 +564,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         category: catParam?.isEmpty == false ? catParam : nil,
         limit: 25
       )
-      let (statusCode, response) = try await client.app.bsky.unspecced.getSuggestedUsers(input: input)
+      let (statusCode, response) = try await BlueskyTopicsHeader.perform(client: client) {
+        try await client.app.bsky.unspecced.getSuggestedUsers(input: input)
+      }
       guard generation == self.suggestedUsersGeneration else { return }
       if statusCode == 200, let actorsResponse = response {
         suggestedProfiles = actorsResponse.actors

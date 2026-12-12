@@ -743,6 +743,7 @@ final class PreferencesManager {
 
     // Second priority: load from SwiftData
     if let preferences = try await loadPreferences() {
+      BlueskyTopicsHeader.update(accountDID: accountDID, interests: preferences.interests)
       // If these are complete preferences (not just default following), cache them
       if !preferences.pinnedFeeds.isEmpty && preferences.pinnedFeeds.count > 1
         || !preferences.pinnedFeeds.allSatisfy({ SystemFeedTypes.isTimelineFeed($0) }) {
@@ -799,6 +800,7 @@ final class PreferencesManager {
     }
     try modelContext.save()
     localRowCache = targetPreferences
+    BlueskyTopicsHeader.update(accountDID: accountDID, interests: targetPreferences.interests)
     logger.debug("Preferences saved successfully")
   }
 

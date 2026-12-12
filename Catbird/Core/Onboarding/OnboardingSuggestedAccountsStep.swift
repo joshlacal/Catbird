@@ -238,7 +238,9 @@ public struct OnboardingSuggestedAccountsStep: View {
             limit: limit
           )
           do {
-            let (code, output) = try await client.app.bsky.unspecced.getSuggestedOnboardingUsers(input: params)
+            let (code, output) = try await BlueskyTopicsHeader.perform(interests: interestIDs) {
+              try await client.app.bsky.unspecced.getSuggestedOnboardingUsers(input: params)
+            }
             if code == 200, let data = output {
               return (index: index, actors: data.actors)
             }
