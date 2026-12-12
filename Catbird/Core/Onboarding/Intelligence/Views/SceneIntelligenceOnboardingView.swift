@@ -128,12 +128,15 @@ public struct SceneIntelligenceOnboardingView: View {
       ZStack {
         switch vm.currentBeat {
         case .explorer:
-          SceneExplorerBeatView(viewModel: vm)
-        case .calibration:
-          TasteCalibrationBeatView(viewModel: vm)
-        case .preview:
-          TimelinePreviewBeatView(viewModel: vm)
-        case .lineup, .celebration:
+          // Warm-start accounts with a detected orbit land straight on the unified focus surface.
+          if vm.cohortBranch.isWarmStart && !vm.detectedOrbitClusters.isEmpty {
+            unifiedFocusSurface(vm: vm)
+          } else {
+            SceneExplorerBeatView(viewModel: vm)
+          }
+        case .calibration, .preview, .lineup:
+          unifiedFocusSurface(vm: vm)
+        case .celebration:
           StartingLineupBeatView(
             viewModel: vm,
             onCommitAndLaunch: {
@@ -146,6 +149,58 @@ public struct SceneIntelligenceOnboardingView: View {
       .catbirdAnimation(Motion.enter, value: vm.currentBeat)
     }
     .modifier(WelcomeOnboardingSheetsModifier(viewModel: vm))
+  }
+
+  /// Pillar 2: taste duels, signal dials, live preview and the starting lineup on one surface.
+  private func unifiedFocusSurface(vm: SceneOnboardingViewModel) -> some View {
+    UnifiedFocusPreviewBeatView(
+      viewModel: vm,
+      onCommit: {
+        Task { await commitCalibration(vm: vm) }
+      },
+      onSkipToTimeline: { (onSkip ?? onComplete)() }
+    )
+    .task { await vm.prepareUnifiedFocusSurface() }
+    .transition(.opacity)
+  }
+
+  /// Saves interests, then hands the lens settings and follow writes to `OnboardingManager`, which
+  /// finishes them in detached batches so dismissing the sheet never drops a follow.
+  @MainActor
+  private func commitCalibration(vm: SceneOnboardingViewModel) async {
+    let payload = await vm.commitCalibrationAndDismiss(
+      appState: appState,
+      onboardingManager: appState.onboardingManager,
+      userDID: appState.userDID,
+      persistInterests: { interests in
+        try await self.appState.preferencesManager.updateInterests(interests)
+      },
+      onDismiss: nil
+    )
+    guard let payload else { return }
+    if mode == .tuneExistingFeed {
+      let pinned = payload.pinnedFeedURIs.count
+      let followed = payload.didsToFollow.count
+      let msg: String
+      if pinned > 0 && followed > 0 {
+        msg = String(
+          localized: "Pinned \(pinned) feeds and followed \(followed) accounts.",
+          comment: "Toast message after saving feeds and accounts in Settings."
+        )
+      } else if pinned > 0 {
+        msg = String(
+          localized: "Pinned \(pinned) feeds to your home bar.",
+          comment: "Toast message after pinning feeds in Settings."
+        )
+      } else {
+        msg = String(
+          localized: "Followed \(followed) accounts.",
+          comment: "Toast message after following accounts in Settings."
+        )
+      }
+      appState.toastManager.show(ToastItem(message: msg, icon: "checkmark.circle.fill"))
+    }
+    onComplete()
   }
 
   private func compactBackBar(vm: SceneOnboardingViewModel) -> some View {

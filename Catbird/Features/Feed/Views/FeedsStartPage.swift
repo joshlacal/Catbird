@@ -1971,6 +1971,8 @@ struct FeedsAccountIdentity<Avatar: View>: View {
 }
 
 struct FeedsDefaultFeedLabel<Icon: View>: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.launchpadSelectionOnAccent) private var isOnAccentSurface
   let name: String
   let isSelected: Bool
   @ViewBuilder var icon: () -> Icon
@@ -1991,10 +1993,24 @@ struct FeedsDefaultFeedLabel<Icon: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.forward")
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+        .foregroundStyle(checkmarkStyle)
         .accessibilityHidden(true)
     }
     .multilineTextAlignment(.leading)
+    .foregroundStyle(labelStyle)
+  }
+
+  private var isOnAccent: Bool { isSelected && isOnAccentSurface }
+
+  /// On the solid accent selection surface the caption and title take the
+  /// on-accent ink; `.primary` and `.secondary` above resolve against it.
+  private var labelStyle: AnyShapeStyle {
+    isOnAccent ? AnyShapeStyle(catbirdTheme.onAccent) : AnyShapeStyle(.primary)
+  }
+
+  private var checkmarkStyle: AnyShapeStyle {
+    if isOnAccent { return AnyShapeStyle(catbirdTheme.onAccent) }
+    return isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary)
   }
 }
 
@@ -2284,6 +2300,7 @@ extension View {
 
 struct FeedsGridFeedLabel<Icon: View>: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.launchpadSelectionOnAccent) private var isOnAccentSurface
   let title: String
   let isSelected: Bool
   let iconSize: CGFloat
@@ -2308,7 +2325,7 @@ struct FeedsGridFeedLabel<Icon: View>: View {
       Text(title)
         .appFont(AppTextRole.footnote)
         .fontWeight(isSelected ? .semibold : .regular)
-        .foregroundStyle(.primary)
+        .foregroundStyle(titleStyle)
         .lineLimit(2)
         .frame(minHeight: 32, alignment: .top)
         .multilineTextAlignment(.center)
@@ -2316,6 +2333,12 @@ struct FeedsGridFeedLabel<Icon: View>: View {
     }
     .padding(Space.sm)
     .frame(width: itemWidth)
+  }
+
+  /// The selected cell in the drawer sits on the accent surface, where primary text
+  /// would vanish into the accent colour.
+  private var titleStyle: AnyShapeStyle {
+    isSelected && isOnAccentSurface ? AnyShapeStyle(catbirdTheme.onAccent) : AnyShapeStyle(.primary)
   }
 }
 

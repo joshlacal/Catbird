@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Catbird
 
 /// The Circle AppView's consent screen is a full sign-in on the account's server. A
@@ -238,5 +239,34 @@ struct CircleAppViewConsentTests {
     #expect(coordinator.state == .authorized)
     #expect(coordinator.authorizedDID == did)
     #expect(coordinator.authorizingDID == nil)
+  }
+
+  @Test func freshAuthorizationAttemptIsNotRequestedAgain() {
+    let clock = Clock()
+    let coordinator = makeCoordinator(clock: clock)
+    coordinator.beginAuthorizationForTesting(did: did)
+
+    #expect(coordinator.needsAuthorization(for: did) == false)
+    clock.now = clock.now.addingTimeInterval(CircleAppViewAuthCoordinator.duplicateRequestWindow - 1)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+  }
+
+  @Test func unfinishedAuthorizationAttemptCanBeRetried() {
+    let clock = Clock()
+    let coordinator = makeCoordinator(clock: clock)
+    coordinator.beginAuthorizationForTesting(did: did)
+
+    // A browser that was dismissed without a callback leaves the attempt unfinished. Once
+    // it is older than a double tap, recovery must offer consent again instead of waiting.
+    clock.now = clock.now.addingTimeInterval(CircleAppViewAuthCoordinator.duplicateRequestWindow + 1)
+    #expect(coordinator.state == .authorizing)
+    #expect(coordinator.needsAuthorization(for: did) == true)
+
+    // A retry replaces the abandoned attempt and completes normally.
+    coordinator.beginAuthorizationForTesting(did: did)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+    let callback = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    #expect(coordinator.complete(callback: callback, expectedDID: did))
+    #expect(coordinator.state == .authorized)
   }
 }
