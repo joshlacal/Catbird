@@ -17,7 +17,18 @@ final class PreferencesManager {
   private let sharedDefaults: UserDefaults
 
   // Add cache for server preferences to maintain consistency
-  private var cachedServerPreferences: Preferences?
+  // Every path that caches preferences (including a launch that only reads the saved local row)
+  // refreshes the account's topics header, so it never waits for the next save.
+  private var cachedServerPreferences: Preferences? {
+    didSet {
+      if let cachedServerPreferences {
+        let did = cachedServerPreferences.accountDID.isEmpty ? accountDID : cachedServerPreferences.accountDID
+        if !did.isEmpty {
+          BlueskyTopicsHeader.update(accountDID: did, interests: cachedServerPreferences.interests)
+        }
+      }
+    }
+  }
   private var feedLibraryWriteRevision: UInt64 = 0
   /// Nil until this account's accepted-labeler header has finished applying to its current client.
   @MainActor private(set) var appliedAcceptLabelerDIDs: [String]?
@@ -743,6 +754,7 @@ final class PreferencesManager {
 
     // Second priority: load from SwiftData
     if let preferences = try await loadPreferences() {
+      BlueskyTopicsHeader.update(accountDID: accountDID, interests: preferences.interests)
       // If these are complete preferences (not just default following), cache them
       if !preferences.pinnedFeeds.isEmpty && preferences.pinnedFeeds.count > 1
         || !preferences.pinnedFeeds.allSatisfy({ SystemFeedTypes.isTimelineFeed($0) }) {
@@ -799,6 +811,7 @@ final class PreferencesManager {
     }
     try modelContext.save()
     localRowCache = targetPreferences
+    BlueskyTopicsHeader.update(accountDID: accountDID, interests: targetPreferences.interests)
     logger.debug("Preferences saved successfully")
   }
 

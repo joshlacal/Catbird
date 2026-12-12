@@ -588,7 +588,9 @@ extension AppState {
         try Task.checkCancellation()
         guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended,
               self.userDID == viewerDID else { throw CancellationError() }
-        let (status, response) = try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: 12))
+        let (status, response) = try await BlueskyTopicsHeader.performFeed(feedURI: uri.uriString(), client: client) {
+          try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: 12))
+        }
         guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended, self.userDID == viewerDID, self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent else { throw CancellationError() }
         guard status == 200, let response else { throw FeedPreviewError.fetchFailed(status) }
         return response.feed

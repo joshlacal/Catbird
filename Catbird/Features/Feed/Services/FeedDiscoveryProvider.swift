@@ -163,7 +163,10 @@ struct FeedDiscoveryProvider: FeedDiscoveryProviding, FeedStorefrontProviding {
 
   private func fetchSuggestedFeeds() async -> [AppBskyFeedDefs.GeneratorView] {
     let params = AppBskyFeedGetSuggestedFeeds.Parameters(limit: 24)
-    guard let (status, output) = try? await client.app.bsky.feed.getSuggestedFeeds(input: params),
+    let client = self.client
+    guard let (status, output) = try? await BlueskyTopicsHeader.perform(client: client, {
+      try await client.app.bsky.feed.getSuggestedFeeds(input: params)
+    }),
           status == 200, let output
     else {
       return []
