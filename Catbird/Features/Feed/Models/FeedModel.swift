@@ -97,6 +97,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
   /// Background fetch for the current custom feed's generator interaction metadata.
   @ObservationIgnored private var generatorInfoTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterRefreshTask: Task<Void, Never>?
 
   @MainActor
   @inline(__always)
@@ -148,13 +149,27 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Serialization runs on the concurrent executor; SwiftData models are
   /// created only after returning to the main actor and checking ownership.
   @MainActor
+  /// Every load, page, cache restore and re-filter publishes through here, so Smart Filters
+  /// (Home only) apply on all of them. Hidden slices are dropped; collapsed and pending ones are flagged.
   private func prepareCachedPosts(
     _ slices: [FeedSlice],
     publication: PublicationIdentity,
-    smartFilterDecisions: [String: FeedFilterDecision] = [:]
+    smartFilterDecisions suppliedDecisions: [String: FeedFilterDecision]? = nil
   ) async throws -> [CachedFeedViewPost] {
     try checkPublication(publication)
-    let prepared = try await prepareSlices(slices)
+    let smartFilterDecisions: [String: FeedFilterDecision]
+    if let suppliedDecisions {
+      smartFilterDecisions = suppliedDecisions
+    } else if publication.fetchIdentifier == FetchType.timeline.identifier {
+      smartFilterDecisions = await SmartFilterCoordinator.shared.decisions(for: slices, accountDID: appState.userDID)
+    } else {
+      smartFilterDecisions = [:]
+    }
+    let visibleSlices = smartFilterDecisions.isEmpty ? slices : slices.filter { slice in
+      if case .hidden = smartFilterDecisions[slice.id] { return false }
+      return true
+    }
+    let prepared = try await prepareSlices(visibleSlices)
     try checkPublication(publication)
     let cachedPosts = prepared.map { preparedSlice in
       let cached = CachedFeedViewPost(prepared: preparedSlice, feedType: publication.feedKey)
@@ -267,6 +282,15 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
     settingsObservers.append(rulesToken)
+
+    // Smart Filter edits and finished on-device classifications re-run Home's rules on loaded posts.
+    for name in [Notification.Name.smartFiltersDidChange, .smartFilterFeaturesDidChange] {
+      settingsObservers.append(NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.scheduleSmartFilterRefresh() }
+      })
+    }
 
     #if INTENT_CONTROLS_ENABLED
     // Subscribe to intent control feature flag changes
@@ -1077,25 +1101,8 @@ final class FeedModel: StateInvalidationSubscriber {
     let slices = await feedTuner.tune(fetchedPosts, filterSettings: tunerSettings)
     logger.debug("🔍 processAndFilterPosts: FeedTuner returned \(slices.count) slices")
 
-    // Smart Filters are intentionally scoped to Home in v0. Non-candidates pay
-    // only the DID-index lookup; semantic misses remain visible while classified.
-    let smartFilterDecisions: [String: FeedFilterDecision]
-    if feedType == .timeline {
-      smartFilterDecisions = await SmartFilterCoordinator.shared.decisions(
-        for: slices,
-        accountDID: appState.userDID
-      )
-    } else {
-      smartFilterDecisions = [:]
-    }
-    let visibleSlices = slices.filter { slice in
-      if case .hidden = smartFilterDecisions[slice.id] { return false }
-      return true
-    }
-    
-    let newCachedPosts = try await prepareCachedPosts(
-      visibleSlices, publication: publication, smartFilterDecisions: smartFilterDecisions
-    )
+    // Smart Filters (Home only) are applied inside prepareCachedPosts.
+    let newCachedPosts = try await prepareCachedPosts(slices, publication: publication)
 
     #if INTENT_CONTROLS_ENABLED
     if feedType == .timeline {
@@ -1413,6 +1420,19 @@ final class FeedModel: StateInvalidationSubscriber {
     }
   }
   
+  /// Classifications finish one post at a time; coalesce them into one re-filter.
+  @MainActor
+  private func scheduleSmartFilterRefresh() {
+    guard lastFeedType == .timeline, smartFilterRefreshTask == nil else { return }
+    smartFilterRefreshTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(400))
+      guard let self else { return }
+      self.smartFilterRefreshTask = nil
+      guard !Task.isCancelled else { return }
+      await self.handleSocialGraphChange()
+    }
+  }
+
   /// Handle social graph changes (mute/block/follow state changes)
   @MainActor
   func handleSocialGraphChange() async {
@@ -1451,7 +1471,9 @@ final class FeedModel: StateInvalidationSubscriber {
       let newIds = finalReprocessed.map { $0.id }
       let currentHidden = posts.map { $0.intentHiddenRuleText }
       let newHidden = finalReprocessed.map { $0.intentHiddenRuleText }
-      if currentIds != newIds || currentHidden != newHidden {
+      let currentSmart = posts.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
+      let newSmart = finalReprocessed.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
+      if currentIds != newIds || currentHidden != newHidden || currentSmart != newSmart {
         posts = finalReprocessed
         logger.debug("Feed content updated after social graph/intent change: \(currentIds.count) -> \(newIds.count) posts")
       }

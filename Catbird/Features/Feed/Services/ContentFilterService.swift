@@ -121,6 +121,15 @@ actor ContentFilterService {
       }
     }
 
+    // "Hide from timeline": like a mute, but only in Following, feeds and lists.
+    if !settings.timelineHiddenAuthors.isEmpty && !isOwnPost {
+      let hidden = settings.timelineHiddenAuthors
+      if hidden.contains(authorDID) { return false }
+      if let repostByDID, hidden.contains(repostByDID) { return false }
+      if let parentPost = replyParentPost, hidden.contains(parentPost.author.did.didString()) { return false }
+      if let rootPost = replyRootPost, hidden.contains(rootPost.author.did.didString()) { return false }
+    }
+
     if settings.hideBlockedEmbeds && !isOwnPost {
       if Self.containsBlockedEmbed(post.post, blockedUsers: settings.blockedUsers) { return false }
       if let parentPost = replyParentPost,
@@ -144,6 +153,7 @@ actor ContentFilterService {
         if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
       }
       if settings.hideReposts { return false }
+      if let repostByDID, settings.hiddenRepostAuthors.contains(repostByDID) { return false }
     }
 
     // Unwrap post record once for reply, quote, language, and link checks
@@ -203,6 +213,11 @@ actor ContentFilterService {
 
     // Label moderation: only run when at least one post/author in the slice carries labels.
     if hasAnySliceLabels, Self.listFilterSubject(of: post, policy: settings.moderationPolicy) != nil {
+      return false
+    }
+
+    // "Slow down" runs last so only posts that would otherwise show count toward the daily limit.
+    if let pacing = settings.timelinePacing, !isOwnPost, !pacing.admits(TimelineItemOwner(post)) {
       return false
     }
 

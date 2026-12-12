@@ -6018,6 +6018,11 @@ final class AppState {
     )
     settings.mutedWords = preferences?.mutedWords ?? []
     settings.moderationPolicy = moderationPolicy
+    if feedType?.appliesTimelineAuthorChoices == true {
+      settings.timelineHiddenAuthors = filters.timelineHiddenAuthorDIDs
+      settings.hiddenRepostAuthors = filters.mutedRepostAuthorDIDs
+      settings.timelinePacing = filters.timelinePacingLedger.isEmpty ? nil : filters.timelinePacingLedger
+    }
     return settings
   }
 

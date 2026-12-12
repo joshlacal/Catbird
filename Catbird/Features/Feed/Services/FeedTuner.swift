@@ -41,6 +41,13 @@ struct FeedTunerSettings {
   // Post hiding
   let hiddenPosts: Set<String>
 
+  /// Accounts kept out of this timeline (Following, feeds, lists only). Empty elsewhere.
+  var timelineHiddenAuthors: Set<String> = []
+  /// Daily limits for slowed-down accounts (Following, feeds, lists only). `nil` elsewhere.
+  var timelinePacing: TimelinePacingLedger?
+  /// Accounts whose reposts are hidden ("Hidden Reposts"); their own posts still show.
+  var hiddenRepostAuthors: Set<String> = []
+
   // Current user DID for self-reply detection
   let currentUserDid: String?
 
