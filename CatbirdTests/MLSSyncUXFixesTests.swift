@@ -83,6 +83,62 @@ struct MLSSyncUXFixesTests {
     #expect(leafFormatted.technicalDetail == leafMismatchRaw)
   }
 
+  @Test("Unenrolled MLS device signer maps to consistent friendly copy for both Recovery Code and Passkey")
+  func unenrolledDeviceSignerFormatting() {
+    let rawRust = MlsError.InvalidState(message: "MLS device signer is not enrolled")
+    let formattedDirect = BackupDiagnosticErrorFormatter.format(error: rawRust)
+    #expect(formattedDirect.summary.contains("isn’t enrolled for encrypted chats yet"))
+    #expect(!formattedDirect.summary.contains("MLS device signer"))
+    #expect(formattedDirect.technicalDetail?.contains("MLS device signer is not enrolled") == true)
+
+    let wrappedPasskey = BackupPasskeyError.unreachableBackup(rawRust.localizedDescription)
+    let formattedPasskey = BackupDiagnosticErrorFormatter.format(error: wrappedPasskey)
+    #expect(formattedPasskey.summary == formattedDirect.summary)
+    #expect(!formattedPasskey.summary.contains("couldn’t finish right now"))
+  }
+
+  @Test("BackupHubViewModel retries once after enrolling when MLS device signer is not enrolled")
+  @MainActor
+  func retryAfterEnrollingDeviceSignerRetriesOnce() async throws {
+    var attempts = 0
+    var enrollCalls = 0
+    let result = try await BackupHubViewModel.retryAfterEnrollingDeviceSigner(
+      operation: {
+        attempts += 1
+        if attempts == 1 {
+          throw MlsError.InvalidState(message: "MLS device signer is not enrolled")
+        }
+        return "ok"
+      },
+      enroll: {
+        enrollCalls += 1
+        return .reenrolled
+      }
+    )
+    #expect(result == "ok")
+    #expect(attempts == 2)
+    #expect(enrollCalls == 1)
+
+    var failedEnrollCalls = 0
+    do {
+      _ = try await BackupHubViewModel.retryAfterEnrollingDeviceSigner(
+        operation: {
+          throw BackupPasskeyError.unreachableBackup(
+            MlsError.InvalidState(message: "MLS device signer is not enrolled").localizedDescription
+          )
+        },
+        enroll: {
+          failedEnrollCalls += 1
+          return .failed
+        }
+      )
+      Issue.record("Expected error when re-enrollment fails")
+    } catch {
+      #expect(AppState.isUnenrolledSignerError(error))
+      #expect(failedEnrollCalls == 1)
+    }
+  }
+
   @Test("BackupHealthState reports .backupUnsupportedOnServer instead of .settingUp or .needsProtection when #atproto_kem is missing")
   @MainActor
   func backupHealthStateReflectsUnavailableServerBackup() {
