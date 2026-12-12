@@ -4,10 +4,11 @@
 //
 
 import Foundation
-import SwiftUI
 import Petrel
 import PetrelCatbird
+import SwiftUI
 import Testing
+
 @testable import Catbird
 
 @Suite("Circle feed model and media loading", .serialized)
@@ -246,7 +247,7 @@ struct CircleFeedModelTests {
 
     let model = CircleFeedModel(
       service: service,
-      space: nil, // Unified feed
+      space: nil,  // Unified feed
       accountDID: "did:plc:alice",
       cache: cache
     )
@@ -408,15 +409,20 @@ struct CircleFeedModelTests {
     #expect(!model.items.contains(where: { $0.circle.uri == familyCircle.uri }))
   }
 
-  @Test("Barrier test: in-flight cache restore overlapped with account invalidation discards old cache and retains sibling")
+  @Test(
+    "Barrier test: in-flight cache restore overlapped with account invalidation discards old cache and retains sibling")
   func inFlightCacheRestoreOverlappedWithAccountInvalidationDiscardsOldCacheAndRetainsSibling() async throws {
     let familyCircle = CircleTestFixtures.family
     let itemFamily = makeFeedItem(circle: familyCircle, rkey: "post_family", text: "Family post")
     let itemBob = makeFeedItem(circle: familyCircle, rkey: "post_bob", text: "Bob post")
 
     let cache = CircleFeedCache()
-    await cache.store(CircleFeedPage(items: [itemFamily], cursor: "cursor_alice"), accountDID: "did:plc:alice", space: familyCircle.uri, generation: cache.generation(accountDID: "did:plc:alice"))
-    await cache.store(CircleFeedPage(items: [itemBob], cursor: "cursor_bob"), accountDID: "did:plc:bob", space: familyCircle.uri, generation: cache.generation(accountDID: "did:plc:bob"))
+    await cache.store(
+      CircleFeedPage(items: [itemFamily], cursor: "cursor_alice"), accountDID: "did:plc:alice", space: familyCircle.uri,
+      generation: cache.generation(accountDID: "did:plc:alice"))
+    await cache.store(
+      CircleFeedPage(items: [itemBob], cursor: "cursor_bob"), accountDID: "did:plc:bob", space: familyCircle.uri,
+      generation: cache.generation(accountDID: "did:plc:bob"))
 
     let transport = MockCircleTransport(feedItems: [])
     let service = CircleService(transport: transport)
@@ -477,14 +483,18 @@ struct CircleFeedModelTests {
     #expect(bobCached?.items.first?.post.feedViewPost!.post.uri == itemBob.post.feedViewPost!.post.uri)
   }
 
-  @Test("Barrier test: in-flight feed network refresh overlapped with account switch discards old response and retains sibling")
+  @Test(
+    "Barrier test: in-flight feed network refresh overlapped with account switch discards old response and retains sibling"
+  )
   func inFlightFeedNetworkRefreshOverlappedWithAccountSwitchDiscardsOldResponseAndRetainsSibling() async throws {
     let familyCircle = CircleTestFixtures.family
     let itemAlice = makeFeedItem(circle: familyCircle, rkey: "post_alice", text: "Alice post")
     let itemBob = makeFeedItem(circle: familyCircle, rkey: "post_bob", text: "Bob post")
 
     let cache = CircleFeedCache()
-    await cache.store(CircleFeedPage(items: [itemBob], cursor: "cursor_bob"), accountDID: "did:plc:bob", space: familyCircle.uri, generation: cache.generation(accountDID: "did:plc:bob"))
+    await cache.store(
+      CircleFeedPage(items: [itemBob], cursor: "cursor_bob"), accountDID: "did:plc:bob", space: familyCircle.uri,
+      generation: cache.generation(accountDID: "did:plc:bob"))
 
     let transport = MockCircleTransport(feedItems: [itemAlice])
     let service = CircleService(transport: transport)
@@ -599,7 +609,9 @@ extension CircleFeedModelTests {
     )
   }
 
-  @Test("A pendingKey item triggers one key refresh per Circle per load and flips to a post once the version arrives")
+  @Test(
+    "A pendingKey item triggers one key refresh per Circle per refresh window and flips to a post once the version arrives"
+  )
   func feedModelRetriesPendingAfterKeyRefresh() async throws {
     let harness = OpenerHarness()
     try await harness.holdKeys([1])
@@ -617,10 +629,15 @@ extension CircleFeedModelTests {
       return
     }
     #expect(version == 2)
-    #expect(await harness.keyTransport.getKeysCalls == 1) // one refresh for the Circle, not one per item
+    #expect(await harness.keyTransport.getKeysCalls == 1)  // one refresh for the Circle, not one per item
     #expect(model.ownerHandle(for: CircleOpenFixtures.circle) == "owner.test")
     #expect(await harness.crypto.openCalls.isEmpty)
 
+    // Inside the refresh window a reload does not sync the Circle again.
+    try await model.load()
+    #expect(await harness.keyTransport.getKeysCalls == 1)
+
+    harness.clock.advance(by: CirclePostOpener.keyRefreshInterval)
     try await model.load()
 
     guard case .post(let feedViewPost, _)? = model.opened[uri] else {
@@ -652,19 +669,28 @@ extension CircleFeedModelTests {
       return
     }
     // The shared cache has no entry for the URI, opened or paged.
-    #expect(CircleFeedCache.shared.openedPayload(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) == nil)
-    #expect(await CircleFeedCache.shared.page(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI) == nil)
+    #expect(
+      CircleFeedCache.shared.openedPayload(
+        accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) == nil)
+    #expect(
+      await CircleFeedCache.shared.page(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI)
+        == nil)
 
     // The account's page stores the envelope only; plaintext never enters it.
-    let page = try #require(await harness.cache.page(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI))
+    let page = try #require(
+      await harness.cache.page(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI))
     #expect(page.items.allSatisfy { $0.post.isEncrypted })
     let pageJSON = String(decoding: try JSONEncoder().encode(page.items), as: UTF8.self)
     #expect(!pageJSON.contains(CircleOpenFixtures.secretText))
 
     // The decrypted post sits in the per-account opened store, and logout purges it.
-    #expect(harness.cache.openedPayload(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) != nil)
+    #expect(
+      harness.cache.openedPayload(
+        accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) != nil)
     await harness.cache.purge(accountDID: CircleOpenFixtures.accountDID)
-    #expect(harness.cache.openedPayload(accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) == nil)
+    #expect(
+      harness.cache.openedPayload(
+        accountDID: CircleOpenFixtures.accountDID, space: CircleOpenFixtures.spaceURI, uri: uri, cid: cid) == nil)
   }
 
   @Test("Plaintext items pass through unchanged and are never sent to the opener")
