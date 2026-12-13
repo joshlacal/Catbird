@@ -181,14 +181,35 @@ struct ChatSmartReplyContextTests {
     #expect(ChatSmartReplyContextBuilder.suggestionText(for: decrypted) == "Hello")
   }
 
-  @Test("Smart Reply in encrypted chats is off until turned on")
+  @Test("Smart Reply in encrypted chats is off until turned on per account and ignores legacy global key")
   func encryptedChatsPreferenceDefaultsOff() throws {
     let suiteName = "ChatSmartReplyContextTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
-    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(in: defaults))
+    let accountA = "did:plc:account-a"
+    let accountB = "did:plc:account-b"
+
+    // Legacy global key must not grant consent to any account.
     defaults.set(true, forKey: ChatSmartReplyPreference.encryptedChatsKey)
-    #expect(ChatSmartReplyPreference.allowsEncryptedChats(in: defaults))
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: defaults))
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountB, in: defaults))
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: "", in: defaults))
+
+    // One-time legacy migration removes the unscoped global key.
+    LegacySmartReplyPreferenceMigration.runIfNeeded(defaults: defaults)
+    #expect(defaults.object(forKey: ChatSmartReplyPreference.encryptedChatsKey) == nil)
+    #expect(defaults.bool(forKey: LegacySmartReplyPreferenceMigration.completedDefaultsKey))
+
+    // Enabling for Account A leaves Account B off.
+    ChatSmartReplyPreference.setAllowsEncryptedChats(true, for: accountA, in: defaults)
+    #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: defaults))
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountB, in: defaults))
+
+    // Clearing Account A does not affect Account B.
+    ChatSmartReplyPreference.setAllowsEncryptedChats(true, for: accountB, in: defaults)
+    ChatSmartReplyPreference.clear(for: accountA, in: defaults)
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: defaults))
+    #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountB, in: defaults))
   }
 }
