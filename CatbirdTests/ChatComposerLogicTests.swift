@@ -19,13 +19,13 @@ struct ChatComposerLogicTests {
     #expect(caps.characterLimit == 1000)
   }
 
-  @Test("Encrypted chats offer images, GIFs, posts, voice and edit")
+  @Test("Encrypted chats offer images, GIFs, posts, voice, edit, and replies")
   func encryptedCapabilities() {
     let caps = ChatComposerCapabilities.encrypted
     #expect(caps.attachments == [.photo, .gif, .post])
     #expect(caps.allowsVoice)
     #expect(caps.allowsEdit)
-    #expect(!caps.allowsReply)
+    #expect(caps.allowsReply)
     #expect(caps.allowsImages)
     #expect(caps.characterLimit == nil)
   }

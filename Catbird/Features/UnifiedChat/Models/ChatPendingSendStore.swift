@@ -222,6 +222,7 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
   let clientMessageID: String
   let text: String
   let embed: MLSEmbedData?
+  let replyToMessageID: String?
   let createdAt: Date
   var state: PersistedPendingSendState
 
@@ -230,6 +231,7 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
     clientMessageID: String,
     text: String,
     embed: MLSEmbedData? = nil,
+    replyToMessageID: String? = nil,
     createdAt: Date,
     state: PersistedPendingSendState
   ) {
@@ -237,6 +239,7 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
     self.clientMessageID = clientMessageID
     self.text = text
     self.embed = embed
+    self.replyToMessageID = replyToMessageID
     self.createdAt = createdAt
     self.state = state
   }
@@ -250,6 +253,7 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
     self.clientMessageID = pending.clientMessageID
     self.text = pending.text
     self.embed = pending.embed
+    self.replyToMessageID = pending.replyToMessageID
     self.createdAt = pending.createdAt
     self.state = persistedState
   }
@@ -260,6 +264,7 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
       clientMessageID: clientMessageID,
       text: text,
       embed: embed,
+      replyToMessageID: replyToMessageID,
       createdAt: createdAt,
       state: state.messageSendState,
       confirmedMessageID: nil

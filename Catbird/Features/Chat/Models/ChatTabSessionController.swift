@@ -40,12 +40,12 @@ final class ChatTabSessionController {
   let logger = Logger(subsystem: "blue.catbird", category: "ChatTabSession")
 
   init(
-    coordinator: UnifiedChatCoordinator = UnifiedChatCoordinator(),
-    mlsController: MLSUnifiedListController = MLSUnifiedListController(),
+    coordinator: UnifiedChatCoordinator? = nil,
+    mlsController: MLSUnifiedListController? = nil,
     userDefaults: UserDefaults = .standard
   ) {
-    self.coordinator = coordinator
-    self.mlsController = mlsController
+    self.coordinator = coordinator ?? UnifiedChatCoordinator()
+    self.mlsController = mlsController ?? MLSUnifiedListController()
     self.userDefaults = userDefaults
   }
 
@@ -227,7 +227,7 @@ extension ChatTabSessionController {
       refresh: true,
       userInitiated: true
     )
-    async let mlsRefresh: Void = {
+    async let mlsRefresh: Void = { @MainActor in
       guard appState.isMLSRuntimeAllowed else { return }
       await appState.reloadMLSConversations()
       guard appState.userDID == expectedUserDID else { return }
@@ -269,16 +269,14 @@ extension ChatTabSessionController {
     }
     startMLSPolling(appState: appState, behavior: behavior)
 
+    let onCanonicalIDsLoaded = staleSelectionHandler(enabled: behavior.clearStaleMLSSelection)
+
     Task { @MainActor [weak self] in
       guard let self, appState.userDID == expectedUserDID else { return }
       let errorMessage = await self.mlsController.initializeMLSIfNeeded(
         appState: appState,
         coordinator: self.coordinator,
-        onCanonicalIDsLoaded: behavior.clearStaleMLSSelection
-          ? { [weak self] canonicalIDs in
-            self?.clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-          }
-          : nil
+        onCanonicalIDsLoaded: onCanonicalIDsLoaded
       )
       guard appState.userDID == expectedUserDID, let errorMessage else { return }
       if let onMLSInitError {
@@ -289,15 +287,20 @@ extension ChatTabSessionController {
     }
   }
 
+  private func staleSelectionHandler(
+    enabled: Bool
+  ) -> (@MainActor @Sendable (Set<String>) -> Void)? {
+    guard enabled else { return nil }
+    return { [weak self] canonicalIDs in
+      self?.clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
+    }
+  }
+
   private func loadMLSConversations(appState: AppState, clearStaleSelection: Bool) async {
     await mlsController.loadConversations(
       appState: appState,
       coordinator: coordinator,
-      onCanonicalIDsLoaded: clearStaleSelection
-        ? { [weak self] canonicalIDs in
-          self?.clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-        }
-        : nil
+      onCanonicalIDsLoaded: staleSelectionHandler(enabled: clearStaleSelection)
     )
   }
 
@@ -306,11 +309,7 @@ extension ChatTabSessionController {
       appState: appState,
       coordinator: coordinator,
       reloadBeforeFallbackPoll: behavior.reloadBeforeMLSFallbackPoll,
-      onCanonicalIDsLoaded: behavior.clearStaleMLSSelection
-        ? { [weak self] canonicalIDs in
-          self?.clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-        }
-        : nil
+      onCanonicalIDsLoaded: staleSelectionHandler(enabled: behavior.clearStaleMLSSelection)
     )
   }
 }

@@ -93,7 +93,6 @@ struct AccountSwitcherView: View {
   @State private var error: String?
   @State private var isLoading = false
   @State private var isSwitchingAccount = false
-  @State private var showConfirmRemove: AccountViewModel?
   @State private var signOutPreflight = SignOutPreflightCoordinator()
 
   @State private var authenticationCancelled = false
@@ -209,13 +208,6 @@ struct AccountSwitcherView: View {
           )
           .environment(appStateManager)
         }
-        .alert(
-          "Remove Account",
-          isPresented: showConfirmRemoveBinding,
-          presenting: showConfirmRemove,
-          actions: removeAccountAlertActions,
-          message: removeAccountAlertMessage
-        )
         .signOutPreflight(
           coordinator: signOutPreflight,
           appState: appStateManager.lifecycle.appState
@@ -276,13 +268,6 @@ struct AccountSwitcherView: View {
     isSwitchingAccount || signOutPreflight.isBusy
   }
 
-  private var showConfirmRemoveBinding: Binding<Bool> {
-    Binding(
-      get: { showConfirmRemove != nil },
-      set: { if !$0 { showConfirmRemove = nil } }
-    )
-  }
-
   @ToolbarContentBuilder
   private var toolbarContent: some ToolbarContent {
     #if os(iOS)
@@ -335,26 +320,6 @@ struct AccountSwitcherView: View {
       .disabled(isInteractionLocked)
     }
     #endif
-  }
-
-  @ViewBuilder
-  private func removeAccountAlertActions(_ account: AccountViewModel) -> some View {
-    Button("Remove", role: .destructive) {
-      Task {
-        await removeAccount(account)
-      }
-    }
-    Button("Cancel", role: .cancel) {
-      showConfirmRemove = nil
-    }
-  }
-
-  @ViewBuilder
-  private func removeAccountAlertMessage(_ account: AccountViewModel) -> some View {
-    Text(
-      "Remove @\(account.handle) from Catbird? This doesn’t delete the account, and you can add it again later.",
-      comment: "Confirmation alert message when removing a saved account. Placeholder is the account handle."
-    )
   }
 
   // MARK: - onChange Handlers
@@ -488,6 +453,7 @@ struct AccountSwitcherView: View {
             if signOutPreflight.isPreparing { ProgressView("Checking your devices…") }
             if signOutPreflight.isApproving { ProgressView("Approving…") }
             if signOutPreflight.isSigningOut { ProgressView("Signing out…") }
+            if signOutPreflight.isRemovingInactiveAccount { ProgressView("Removing account…") }
           }
 
           if let errorMessage = error {
@@ -531,7 +497,7 @@ struct AccountSwitcherView: View {
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       if !account.isActive {
         Button(role: .destructive) {
-          showConfirmRemove = account
+          beginRemoveInactiveAccount(account)
         } label: {
           Label("Remove", systemImage: "person.crop.circle.badge.minus")
         }
@@ -557,7 +523,7 @@ struct AccountSwitcherView: View {
         .disabled(isInteractionLocked)
 
         Button(role: .destructive) {
-          showConfirmRemove = account
+          beginRemoveInactiveAccount(account)
         } label: {
           Label("Remove Account", systemImage: "person.crop.circle.badge.minus")
         }
@@ -727,20 +693,17 @@ struct AccountSwitcherView: View {
       await applyReauthenticationResult(result)
     }
 
-    private func removeAccount(_ account: AccountViewModel) async {
-      isLoading = true
-      defer { isLoading = false }
-
-      do {
-        try await appStateManager.authentication.removeAccount(did: account.did)
-        // Refresh account list
-        await loadAccounts()
-      } catch {
-        logger.error("Failed to remove account \(account.did): \(error.localizedDescription)")
-        self.error = String(
-          localized: "Couldn’t remove this account. Try again.",
-          comment: "Error when removing an account from the switcher fails."
-        )
+    @MainActor
+    private func beginRemoveInactiveAccount(_ account: AccountViewModel) {
+      guard !account.isActive, !isInteractionLocked else { return }
+      error = nil
+      signOutPreflight.beginInactiveAccountRemoval(
+        did: account.did,
+        handle: account.handle
+      ) {
+        Task { @MainActor in
+          await loadAccounts()
+        }
       }
     }
 

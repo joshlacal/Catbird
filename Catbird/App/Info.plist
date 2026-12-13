@@ -43,6 +43,8 @@
 	</array>
 	<key>SupportURL</key>
 	<string>https://catbird.blue/support</string>
+	<key>SupportEmail</key>
+	<string>support@catbird.blue</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

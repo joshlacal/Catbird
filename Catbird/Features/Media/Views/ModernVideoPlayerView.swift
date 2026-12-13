@@ -180,7 +180,8 @@ struct ModernVideoPlayerView: View {
             .font(.title2)
             .foregroundStyle(.white)
             .frame(width: 52, height: 52)
-            .background(.ultraThinMaterial, in: Circle())
+            .catbirdGlass(.clear, in: Circle())
+            .catbirdForcedDarkTheme()
             .accessibilityHidden(true)
             .allowsHitTesting(false)  // Let taps pass through to the player
         }
@@ -315,7 +316,8 @@ struct ModernVideoPlayerView: View {
               .font(.title2)
               .foregroundStyle(.white)
               .frame(width: 52, height: 52)
-              .background(.ultraThinMaterial, in: Circle())
+              .catbirdGlass(.clear, in: Circle())
+              .catbirdForcedDarkTheme()
               .accessibilityHidden(true)
           }
         }

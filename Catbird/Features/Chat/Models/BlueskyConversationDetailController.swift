@@ -24,6 +24,8 @@ final class BlueskyConversationDetailController {
   var isInitialized: Bool = false
   var showingDeleteAlert: Bool = false
   var messageToDelete: String?
+  var showingReportSheet: Bool = false
+  var messageToReport: String?
 
   private var readGate = ChatReadGate()
   private var readSettleTask: Task<Void, Never>?
@@ -63,6 +65,8 @@ final class BlueskyConversationDetailController {
       return
     }
     cancelReadGate()
+    cancelDeleteMessage()
+    dismissReportMessage()
     boundAccountDID = currentDID
     isInitialized = false
     dataSource = BlueskyConversationDataSource(

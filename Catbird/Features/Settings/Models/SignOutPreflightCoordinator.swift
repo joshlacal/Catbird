@@ -17,16 +17,23 @@ final class SignOutPreflightCoordinator {
   }
 
   private(set) var approvalState: DeviceApprovalState?
-  private(set) var isPreparing = false
+  var isPreparing = false
   private(set) var isApproving = false
   private(set) var isSigningOut = false
+  var isRemovingInactiveAccount = false
 
-  var isBusy: Bool { isPreparing || isApproving || isSigningOut }
+  var isBusy: Bool { isPreparing || isApproving || isSigningOut || isRemovingInactiveAccount }
 
   var isConfirmingSignOut = false
+  var isConfirmingInactiveRemoval = false
   var isShowingDevices = false
   var isConfirmingPendingSettings = false
   var alert: AlertMessage?
+
+  var inactiveRemovalTarget: InactiveRemovalTarget?
+  var inactiveApprovalState: DeviceApprovalState?
+  var inactiveHasLocalMLSArtifacts = false
+  var pendingInactiveRemovalCompletion: (@MainActor () -> Void)?
 
   private var signOutDID: String?
   private var signOutRevision: UInt64 = 0
@@ -74,7 +81,7 @@ final class SignOutPreflightCoordinator {
   private static var deviceKind: String { namedDeviceKind ?? "device" }
 
   /// The product name for this kind of device, or nil where there is none to show.
-  private static var namedDeviceKind: String? {
+  static var namedDeviceKind: String? {
     switch PlatformDeviceInfo.userInterfaceIdiom {
     case .phone, .pad, .mac, .vision:
       return PlatformDeviceInfo.userInterfaceIdiom.description
@@ -347,6 +354,7 @@ struct SignOutPreflightModifier: ViewModifier {
       } message: { item in
         Text(item.message)
       }
+      .modifier(InactiveAccountRemovalPreflightModifier(coordinator: coordinator))
   }
 }
 

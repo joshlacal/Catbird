@@ -176,8 +176,8 @@ actor IntentClientProvider {
   }
   // MARK: - Client Bootstrap
 
-  private func makeStandaloneClient(for did: String) async throws -> ATProtoClient {
-    logger.info("🔐 [Intents] Creating standalone ATProtoClient for: \(did.prefix(24))...")
+  func makeStandaloneClient(for did: String) async throws -> ATProtoClient {
+    logger.info("🔐 [Intents] Creating pinned standalone ATProtoClient for: \(did.prefix(24))...")
 
     #if targetEnvironment(simulator)
       let accessGroup: String? = nil
@@ -193,28 +193,30 @@ actor IntentClientProvider {
       client = try await ATProtoClient(
         oauthConfig: oauthConfig,
         namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: CatbirdGatewayConfiguration.current.origin)),
+        authMode: .gateway(
+          try CatbirdGatewayConfiguration.petrelGateway(
+            origin: CatbirdGatewayConfiguration.current.origin)),
         userAgent: "Catbird/1.0",
         bskyAppViewDID: "did:web:api.bsky.app#bsky_appview",
         bskyChatDID: "did:web:api.bsky.chat#bsky_chat",
-        accessGroup: accessGroup
+        accessGroup: accessGroup,
+        accountSelectionMode: .pinned(did: did)
       )
       await client.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
     } catch {
       logger.error(
-        "❌ [Intents] Failed to create ATProtoClient: \(error.localizedDescription)")
+        "❌ [Intents] Failed to create pinned ATProtoClient: \(error.localizedDescription)")
       throw IntentError.accountUnavailable(did)
     }
 
-    do {
-      try await client.switchToAccount(did: did)
-      logger.info("✅ [Intents] Standalone client switched to: \(did.prefix(24))...")
-      return client
-    } catch {
+    guard await client.getCurrentAccount()?.did == did else {
       logger.error(
-        "❌ [Intents] Failed to switch standalone client to account: \(error.localizedDescription)"
+        "❌ [Intents] Pinned standalone client account unavailable in storage: \(did.prefix(24))..."
       )
       throw IntentError.accountUnavailable(did)
     }
+
+    logger.info("✅ [Intents] Standalone client pinned to: \(did.prefix(24))...")
+    return client
   }
 }

@@ -191,7 +191,7 @@ final class StartupPresentationCoordinator {
             return
           }
 
-          if appState.circleCapabilityProbeState != .finished {
+          if appState.circleCapabilityProbeState == .running {
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did),
                   activeSheet == nil, !isBlockedByOtherModal,
@@ -225,7 +225,7 @@ final class StartupPresentationCoordinator {
           isTransitioningAccounts: appState.isTransitioningAccounts,
           allowsGeneralContent: appState.ageAccess.allows(.generalContent),
           hasActiveNuxAnnouncement: false,
-          isCircleProbeFinished: appState.circleCapabilityProbeState == .finished,
+          isCircleProbeFinished: appState.circleCapabilityProbeState != .running,
           notificationAuthorizationStatus: notificationStatus,
           isMLSRuntimeAllowed: appState.isMLSRuntimeAllowed,
           shouldPresentMLSIntro: ExperimentalSettings.shared.shouldPresentMLSIntro(for: did),
@@ -341,7 +341,7 @@ struct StartupPresentationQueueModifier: ViewModifier {
       allowsGeneralContent: appState.ageAccess.allows(.generalContent),
       showWelcomeSheet: appState.onboardingManager.showWelcomeSheet,
       hasCompletedWelcome: appState.onboardingManager.hasCompletedWelcome,
-      isCircleProbeFinished: appState.circleCapabilityProbeState == .finished,
+      isCircleProbeFinished: appState.circleCapabilityProbeState != .running,
       circlesEnabled: appState.circlesEnabled,
       circleSetupOffered: appState.circleSetupOffered,
       activeNuxAnnouncement: appState.nuxPresenter.activeAnnouncement,

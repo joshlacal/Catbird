@@ -22,11 +22,11 @@ struct ChatComposerCapabilities: Equatable, Sendable {
       allowsReply: true, characterLimit: characterLimit)
   }
 
-  /// Encrypted chats carry images, GIFs, posts and voice inside the MLS payload,
-  /// and support editing. Replies are not part of the encrypted payload today.
+  /// Encrypted chats carry images, GIFs, posts, voice, edits, and quoted replies
+  /// inside the MLS payload.
   static let encrypted = ChatComposerCapabilities(
     attachments: [.photo, .gif, .post], allowsVoice: true, allowsEdit: true,
-    allowsReply: false, characterLimit: nil)
+    allowsReply: true, characterLimit: nil)
 }
 
 /// A staged attachment kind, named in the attached-content row.

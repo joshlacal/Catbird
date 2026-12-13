@@ -130,6 +130,7 @@ struct MacOSDetailRouter: View {
     let pathBinding = localPathBinding(for: .bookmarks)
     return NavigationStack(path: pathBinding) {
       BookmarksView(path: pathBinding)
+        .id(appState.userDID)
         .navigationDestination(for: NavigationDestination.self) { destination in
           NavigationHandler.viewForDestination(
             destination,

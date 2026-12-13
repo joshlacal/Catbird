@@ -544,6 +544,43 @@ final class CachedFeedViewPost: Identifiable {
         (try? resolvedMemo())?.postURIString
     }
 
+    /// Accessor for post CID string avoiding JSON decoding when `_decodedMemo` is warm or `id`
+    /// uses the length-delimited format produced by `computeId`.
+    var postCIDString: String? {
+        if let memo = _decodedMemo, memo.sourceData == serializedPost {
+            return memo.box.value.post.cid.string
+        }
+        if let extracted = Self.extractCID(fromEntryID: id) {
+            return extracted
+        }
+        return (try? resolvedMemo())?.box.value.post.cid.string
+    }
+
+    private static func extractCID(fromEntryID entryID: String) -> String? {
+        let utf8 = entryID.utf8
+        var index = utf8.startIndex
+        for _ in 0..<2 {
+            guard let colon = utf8[index...].firstIndex(of: UInt8(ascii: ":")),
+                  let length = Int(String(decoding: utf8[index..<colon], as: UTF8.self)),
+                  length >= 0 else {
+                return nil
+            }
+            let contentStart = utf8.index(after: colon)
+            guard let contentEnd = utf8.index(contentStart, offsetBy: length, limitedBy: utf8.endIndex),
+                  contentEnd < utf8.endIndex,
+                  utf8[contentEnd] == UInt8(ascii: "|") else {
+                return nil
+            }
+            index = utf8.index(after: contentEnd)
+        }
+        guard index < utf8.endIndex else { return nil }
+        let suffix = String(decoding: utf8[index...], as: UTF8.self)
+        if let repostRange = suffix.range(of: "-repost-") {
+            return String(suffix[..<repostRange.lowerBound])
+        }
+        return suffix
+    }
+
     /// Whether this row's thread display mode renders `sliceItems`.
     /// Standard and unspecified rows never display slice items.
     var usesSliceItems: Bool {
