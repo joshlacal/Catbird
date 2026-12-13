@@ -950,10 +950,8 @@
       "swiftlint.no_raw_text_style_font" : 14
     },
     "Catbird/Features/Feed/Views/ViewImageGridView.swift" : {
-      "raw_animation" : 2,
-      "raw_color" : 22,
+      "raw_color" : 20,
       "raw_font" : 4,
-      "raw_spacing" : 2,
       "raw_transition" : 1,
       "swiftlint.no_raw_text_style_font" : 3
     },
@@ -1551,12 +1549,12 @@
   "ruleTotals" : {
     "legacy_material" : 28,
     "off_grid_spacing" : 193,
-    "raw_animation" : 70,
-    "raw_color" : 812,
+    "raw_animation" : 68,
+    "raw_color" : 810,
     "raw_corner_radius" : 175,
     "raw_error_copy" : 64,
     "raw_font" : 329,
-    "raw_spacing" : 1327,
+    "raw_spacing" : 1325,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
@@ -1570,5 +1568,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3432
+  "totalViolations" : 3426
 }
