@@ -1632,18 +1632,27 @@ final class AppStateManager {
     )
   }
 
-  /// Remove a specific account completely and destroy all persisted MLS data
-  func removeAccount(_ userDID: String) async throws {
-    logger.info("🗑️ Removing account state and completely destroying MLS data: \(userDID)")
+  /// Remove a specific account from local state.
+  ///
+  /// Keeps encrypted chats, MLS keys, Circle keys, and on-device Ask Catbird history by default
+  /// so signing back in resumes them. Pass `erasingChats: true` to retire the MLS device and wipe
+  /// all local data for this account.
+  func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws {
+    logger.info("🗑️ Removing account state: \(userDID) (erasingChats: \(erasingChats))")
 
     if let appState = authenticatedStates[userDID] {
-      await appState.eraseMLSFromThisDevice()
+      if erasingChats {
+        await appState.eraseMLSFromThisDevice()
+      } else {
+        await appState.closeMLSForSignOut()
+      }
       appState.cleanup()
-    } else {
+    } else if erasingChats {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
+    let purgeScope: AccountLocalDataPurgeScope = erasingChats ? .allLocalData : .rebuildableCachesOnly
+    await AccountLocalDataPurger.purge(accountDID: userDID, scope: purgeScope)
     SensitiveTempFileStore.purgeAll()
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     await ChatPendingSendStore.shared.removeAllAndWait(accountDID: userDID)
