@@ -102,7 +102,7 @@ extension CirclePostOpenerTests {
     let host = "redirect.example.com"
     EpochFetchStubProtocol.install(
       host: host,
-      route: .redirect(to: "http://127.0.0.1:8080/xrpc/com.atproto.repo.getRecord")
+      route: .redirect(target: "http://127.0.0.1:8080/xrpc/com.atproto.repo.getRecord")
     )
     let pdsURL = try #require(URL(string: "https://\(host)"))
     let resolver = RepoAuthorEpochResolver.live(resolvePDS: { _ in pdsURL }, fetcher: makeEpochStubFetcher())
@@ -282,7 +282,7 @@ private func makeEpochStubFetcher(peer: String = "93.184.216.34") -> HardenedURL
 private final class EpochFetchStubProtocol: URLProtocol, @unchecked Sendable {
   enum Route: Sendable {
     case response(statusCode: Int, body: Data, contentType: String = "application/json")
-    case redirect(to: String)
+    case redirect(target: String)
   }
 
   private struct Entry {
