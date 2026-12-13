@@ -10393,242 +10393,242 @@
     }
   },
   {
-    "text": "actor CopilotHistoryStore {",
     "violation": {
       "ruleIdentifier": "type_body_length",
-      "ruleName": "Type Body Length",
+      "severity": "error",
+      "reason": "Actor body should span 350 lines or less excluding comments and whitespace: currently spans 691 lines",
+      "ruleDescription": "Type bodies should not span too many lines",
       "location": {
         "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 1,
-        "line": 81
+        "line": 81,
+        "character": 1
       },
-      "reason": "Actor body should span 350 lines or less excluding comments and whitespace: currently spans 634 lines",
-      "severity": "error",
-      "ruleDescription": "Type bodies should not span too many lines"
-    }
+      "ruleName": "Type Body Length"
+    },
+    "text": "actor CopilotHistoryStore {"
   },
   {
-    "text": "        return try await pool.read { db in",
     "violation": {
       "ruleName": "Identifier Name",
       "severity": "warning",
+      "location": {
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "character": 34,
+        "line": 133
+      },
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "location": {
-        "line": 131,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 38
-      },
       "ruleIdentifier": "identifier_name"
-    }
+    },
+    "text": "    return try await pool.read { db in"
   },
   {
-    "text": "    func summaries(",
+    "violation": {
+      "ruleDescription": "Function bodies should not span too many lines",
+      "location": {
+        "character": 3,
+        "line": 188,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift"
+      },
+      "severity": "error",
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 126 lines"
+    },
+    "text": "  func summaries("
+  },
+  {
+    "violation": {
+      "location": {
+        "character": 34,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "line": 198
+      },
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name"
+    },
+    "text": "    return try await pool.read { db in"
+  },
+  {
+    "violation": {
+      "severity": "warning",
+      "location": {
+        "character": 34,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "line": 331
+      },
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name"
+    },
+    "text": "    return try await pool.read { db in"
+  },
+  {
+    "violation": {
+      "location": {
+        "character": 28,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "line": 356
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "ruleIdentifier": "identifier_name",
+      "severity": "warning",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long"
+    },
+    "text": "    try await pool.write { db in"
+  },
+  {
+    "violation": {
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "location": {
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "character": 28,
+        "line": 367
+      },
+      "severity": "warning"
+    },
+    "text": "    try await pool.write { db in"
+  },
+  {
+    "violation": {
+      "location": {
+        "character": 28,
+        "line": 418,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift"
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "severity": "warning",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long"
+    },
+    "text": "    try await pool.write { db in"
+  },
+  {
+    "violation": {
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "location": {
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "line": 456,
+        "character": 22
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
+      "severity": "warning"
+    },
+    "text": "    try pool.write { db in"
+  },
+  {
+    "violation": {
+      "location": {
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "character": 39,
+        "line": 520
+      },
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "severity": "warning"
+    },
+    "text": "  private static func createSchema(in db: Database) throws {"
+  },
+  {
     "violation": {
       "ruleName": "Function Body Length",
       "location": {
-        "character": 5,
+        "character": 11,
         "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 149
+        "line": 575
       },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 57 lines",
       "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 125 lines",
-      "severity": "error",
+      "severity": "warning",
       "ruleDescription": "Function bodies should not span too many lines"
-    }
-  },
-  {
-    "text": "        return try await pool.read { db in",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "location": {
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 159,
-        "character": 38
-      },
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "        return try await pool.read { db in",
-    "violation": {
-      "location": {
-        "character": 38,
-        "line": 291,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift"
-      },
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        try await pool.write { db in",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "location": {
-        "character": 32,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 314
-      }
-    }
-  },
-  {
-    "text": "        try await pool.write { db in",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "location": {
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 325,
-        "character": 32
-      },
-      "reason": "Variable name 'db' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "        try await pool.write { db in",
-    "violation": {
-      "location": {
-        "line": 376,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 32
-      },
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        try pool.write { db in",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
-      "location": {
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 414,
-        "character": 26
-      }
-    }
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 41,
-        "line": 426
-      },
-      "severity": "warning",
-      "reason": "Variable name 'db' should be between 3 and 40 characters long"
     },
-    "text": "    private static func createSchema(in db: Database) throws {"
+    "text": "  private func prepareWriteRecord(for conversation: CopilotConversation) throws -> PreparedConversation {"
   },
   {
     "violation": {
+      "severity": "warning",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
       "ruleName": "Function Body Length",
       "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
-      "ruleIdentifier": "function_body_length",
       "location": {
-        "character": 13,
-        "line": 527,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift"
+        "character": 18,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "line": 641
+      },
+      "ruleIdentifier": "function_body_length"
+    },
+    "text": "  private static func upsertPreparedRecord("
+  },
+  {
+    "violation": {
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "severity": "warning",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "location": {
+        "line": 643,
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "character": 8
       }
     },
-    "text": "    private func prepareWriteRecord(for conversation: CopilotConversation) throws -> PreparedConversation {"
+    "text": "    in db: Database,"
   },
   {
     "violation": {
       "location": {
-        "character": 20,
+        "line": 724,
         "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "line": 589
+        "character": 55
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
-      "ruleIdentifier": "function_body_length",
-      "severity": "warning",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length"
-    },
-    "text": "    private static func upsertPreparedRecord("
-  },
-  {
-    "violation": {
-      "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
       "severity": "warning",
-      "location": {
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 12,
-        "line": 591
-      }
-    },
-    "text": "        in db: Database,"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "location": {
-        "line": 672,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
-        "character": 57
-      },
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'db' should be between 3 and 40 characters long"
-    },
-    "text": "    private static func pruneLRU(accountDID: String, in db: Database) throws {"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "line": 697,
-        "character": 12,
-        "file": "Catbird/Core/Services/CopilotHistoryStore.swift"
-      },
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
       "ruleIdentifier": "identifier_name",
-      "severity": "warning"
+      "ruleName": "Identifier Name"
     },
-    "text": "        in db: Database,"
+    "text": "  private static func pruneLRU(accountDID: String, in db: Database) throws {"
   },
   {
     "violation": {
+      "location": {
+        "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
+        "character": 8,
+        "line": 749
+      },
+      "severity": "warning",
+      "reason": "Variable name 'db' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name"
+    },
+    "text": "    in db: Database,"
+  },
+  {
+    "violation": {
+      "reason": "File should contain 400 lines or less: currently contains 839",
       "ruleIdentifier": "file_length",
-      "ruleName": "File Length",
-      "severity": "warning",
       "ruleDescription": "Files should not span too many lines.",
       "location": {
-        "line": 780,
+        "line": 839,
         "file": "Catbird/Core/Services/CopilotHistoryStore.swift",
         "character": 1
       },
-      "reason": "File should contain 400 lines or less: currently contains 780"
+      "severity": "warning",
+      "ruleName": "File Length"
     },
     "text": "}"
   },
@@ -14328,10 +14328,10 @@
       "ruleIdentifier": "type_body_length",
       "location": {
         "character": 7,
-        "line": 105,
+        "line": 112,
         "file": "Catbird/Core/State/OnboardingManager.swift"
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 499 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 501 lines",
       "ruleName": "Type Body Length",
       "ruleDescription": "Type bodies should not span too many lines"
     }
@@ -14358,10 +14358,10 @@
       "ruleIdentifier": "file_length",
       "location": {
         "character": 1,
-        "line": 752,
+        "line": 761,
         "file": "Catbird/Core/State/OnboardingManager.swift"
       },
-      "reason": "File should contain 400 lines or less: currently contains 752",
+      "reason": "File should contain 400 lines or less: currently contains 761",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines."
     }
@@ -44380,30 +44380,30 @@
   },
   {
     "violation": {
-      "severity": "error",
+      "reason": "Function should have complexity 10 or less; currently complexity is 20",
+      "severity": "warning",
+      "ruleName": "Cyclomatic Complexity",
+      "ruleIdentifier": "cyclomatic_complexity",
       "location": {
-        "line": 91,
         "file": "Catbird/Features/Intelligence/Views/AskCatbirdHistorySession.swift",
+        "line": 92,
         "character": 3
       },
-      "reason": "Function should have complexity 10 or less; currently complexity is 21",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity"
+      "ruleDescription": "Complexity of function bodies should be limited."
     },
     "text": "  func perform("
   },
   {
     "violation": {
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines",
-      "ruleName": "Function Body Length",
-      "severity": "warning",
       "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "warning",
+      "ruleName": "Function Body Length",
       "location": {
         "file": "Catbird/Features/Intelligence/Views/AskCatbirdHistorySession.swift",
-        "line": 91,
+        "line": 92,
         "character": 3
       },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 65 lines",
       "ruleIdentifier": "function_body_length"
     },
     "text": "  func perform("
@@ -44664,214 +44664,214 @@
     }
   },
   {
-    "text": "struct CatbirdCopilotSheet: View {",
     "violation": {
+      "ruleDescription": "Type bodies should not span too many lines",
       "severity": "error",
-      "ruleIdentifier": "type_body_length",
       "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
         "character": 1,
-        "line": 13,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
+        "line": 14
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1985 lines",
       "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines"
-    }
+      "ruleIdentifier": "type_body_length",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 2065 lines"
+    },
+    "text": "struct CatbirdCopilotSheet: View {"
   },
   {
-    "text": "    @State private var undoableProposal: (",
     "violation": {
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleIdentifier": "large_tuple",
-      "location": {
-        "character": 42,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "line": 73
-      },
-      "reason": "Tuples should have at most 2 members",
       "ruleName": "Large Tuple",
-      "severity": "error"
-    }
+      "severity": "error",
+      "location": {
+        "line": 77,
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "character": 5
+      },
+      "ruleIdentifier": "large_tuple",
+      "reason": "Tuples should have at most 2 members"
+    },
+    "text": "    ("
   },
   {
-    "text": "        ) { turn in",
     "violation": {
-      "ruleIdentifier": "multiple_closures_with_trailing_closure",
+      "ruleName": "Multiple Closures with Trailing Closure",
+      "severity": "warning",
+      "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 489,
+        "character": 7
+      },
+      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
+      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
+      "ruleIdentifier": "multiple_closures_with_trailing_closure"
+    },
+    "text": "    ) { turn in"
+  },
+  {
+    "violation": {
+      "ruleDescription": "Function bodies should not span too many lines",
+      "ruleIdentifier": "function_body_length",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 59 lines",
+      "location": {
+        "line": 883,
+        "character": 11,
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
+      },
+      "ruleName": "Function Body Length",
+      "severity": "warning"
+    },
+    "text": "  private func startThreadHydrationIfNeeded(for targetContext: CopilotContext, accountDID: String) {"
+  },
+  {
+    "violation": {
+      "location": {
+        "character": 11,
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 1219
+      },
+      "ruleIdentifier": "cyclomatic_complexity",
+      "ruleName": "Cyclomatic Complexity",
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "reason": "Function should have complexity 10 or less; currently complexity is 56",
+      "severity": "error"
+    },
+    "text": "  private func send("
+  },
+  {
+    "violation": {
+      "ruleName": "Function Body Length",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 348 lines",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "error",
+      "ruleIdentifier": "function_body_length",
+      "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 1219,
+        "character": 11
+      }
+    },
+    "text": "  private func send("
+  },
+  {
+    "violation": {
+      "severity": "warning",
+      "ruleIdentifier": "function_body_length",
+      "location": {
+        "line": 1608,
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "character": 11
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
+      "ruleName": "Function Body Length",
+      "ruleDescription": "Function bodies should not span too many lines"
+    },
+    "text": "  private func confirmProposal("
+  },
+  {
+    "violation": {
+      "severity": "error",
+      "ruleIdentifier": "cyclomatic_complexity",
       "location": {
         "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
         "character": 11,
-        "line": 474
-      },
-      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "ruleName": "Multiple Closures with Trailing Closure",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func startThreadHydrationIfNeeded(for targetContext: CopilotContext, accountDID: String) {",
-    "violation": {
-      "severity": "warning",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length",
-      "location": {
-        "character": 13,
-        "line": 856,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
-      },
-      "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines"
-    }
-  },
-  {
-    "text": "    private func send(",
-    "violation": {
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "character": 13,
-        "line": 1182
+        "line": 1732
       },
       "ruleName": "Cyclomatic Complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 56",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
-    }
-  },
-  {
-    "text": "    private func send(",
-    "violation": {
-      "severity": "error",
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 340 lines",
-      "location": {
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "character": 13,
-        "line": 1182
-      }
-    }
-  },
-  {
-    "text": "    private func confirmProposal(",
-    "violation": {
-      "ruleDescription": "Function bodies should not span too many lines",
-      "location": {
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "character": 13,
-        "line": 1563
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 64 lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    private func continueDedicatedProposal(",
-    "violation": {
-      "location": {
-        "character": 13,
-        "line": 1682,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
-      },
-      "severity": "error",
-      "reason": "Function should have complexity 10 or less; currently complexity is 25",
-      "ruleIdentifier": "cyclomatic_complexity",
       "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity"
-    }
-  },
-  {
-    "text": "    private func continueDedicatedProposal(",
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "location": {
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "character": 13,
-        "line": 1682
-      },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 107 lines",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "        for i in stride(from: 0, to: turns.count, by: 2) {",
-    "violation": {
-      "location": {
-        "character": 13,
-        "line": 2128,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
-      },
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'i' should be between 3 and 40 characters long",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "    static func contextLabel(_ context: CopilotContext) -> String {",
-    "violation": {
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning",
-      "location": {
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "line": 2301,
-        "character": 5
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 12"
-    }
-  },
-  {
-    "violation": {
-      "reason": "Function should have complexity 10 or less; currently complexity is 14",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity",
-      "location": {
-        "character": 5,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "line": 2354
-      },
-      "severity": "warning"
+      "reason": "Function should have complexity 10 or less; currently complexity is 25"
     },
-    "text": "    static func render("
+    "text": "  private func continueDedicatedProposal("
   },
   {
     "violation": {
-      "location": {
-        "character": 12,
-        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
-        "line": 2354
-      },
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 59 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleName": "Function Body Length",
+      "severity": "error",
+      "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 1732,
+        "character": 11
+      },
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 113 lines",
       "ruleIdentifier": "function_body_length"
     },
-    "text": "    static func render("
+    "text": "  private func continueDedicatedProposal("
   },
   {
-    "text": "}",
     "violation": {
+      "reason": "Variable name 'i' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
       "severity": "error",
-      "ruleIdentifier": "file_length",
       "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 2216,
+        "character": 9
+      }
+    },
+    "text": "    for i in stride(from: 0, to: turns.count, by: 2) {"
+  },
+  {
+    "violation": {
+      "ruleIdentifier": "cyclomatic_complexity",
+      "severity": "warning",
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "reason": "Function should have complexity 10 or less; currently complexity is 12",
+      "ruleName": "Cyclomatic Complexity",
+      "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "line": 2391,
+        "character": 3
+      }
+    },
+    "text": "  static func contextLabel(_ context: CopilotContext) -> String {"
+  },
+  {
+    "violation": {
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "reason": "Function should have complexity 10 or less; currently complexity is 14",
+      "location": {
+        "line": 2444,
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "character": 3
+      },
+      "ruleIdentifier": "cyclomatic_complexity",
+      "severity": "warning",
+      "ruleName": "Cyclomatic Complexity"
+    },
+    "text": "  static func render("
+  },
+  {
+    "violation": {
+      "ruleIdentifier": "function_body_length",
+      "location": {
+        "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift",
+        "character": 10,
+        "line": 2444
+      },
+      "severity": "warning",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "ruleName": "Function Body Length",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 65 lines"
+    },
+    "text": "  static func render("
+  },
+  {
+    "violation": {
+      "ruleIdentifier": "file_length",
+      "ruleDescription": "Files should not span too many lines.",
+      "ruleName": "File Length",
+      "location": {
+        "line": 2522,
         "character": 1,
-        "line": 2432,
         "file": "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift"
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2432",
-      "ruleName": "File Length",
-      "ruleDescription": "Files should not span too many lines."
-    }
+      "reason": "File should contain 1000 lines or less: currently contains 2522",
+      "severity": "error"
+    },
+    "text": "}"
   },
   {
     "violation": {
@@ -53630,124 +53630,124 @@
     "text": "}"
   },
   {
+    "text": "@Observable final class RefinedSearchViewModel: StateInvalidationSubscriber {",
     "violation": {
+      "location": {
+        "line": 37,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 19
+      },
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1357 lines",
       "ruleName": "Type Body Length",
       "ruleIdentifier": "type_body_length",
       "severity": "error",
-      "location": {
-        "character": 19,
-        "line": 37,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Type bodies should not span too many lines",
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1357 lines"
-    },
-    "text": "@Observable final class RefinedSearchViewModel: StateInvalidationSubscriber {"
+      "ruleDescription": "Type bodies should not span too many lines"
+    }
   },
   {
+    "text": "  public var selectedSuggestedCategory: String? = nil",
     "violation": {
+      "location": {
+        "line": 84,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 14
+      },
+      "reason": "Optional should be implicitly initialized without nil",
       "ruleName": "Implicit Optional Initialization",
       "ruleIdentifier": "implicit_optional_initialization",
       "severity": "warning",
-      "location": {
-        "character": 14,
-        "line": 84,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
-      "reason": "Optional should be implicitly initialized without nil"
-    },
-    "text": "  public var selectedSuggestedCategory: String? = nil"
+      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without."
+    }
   },
   {
+    "text": "  private var hasLoadedLocalPreferencesAndStoredSearches = false",
     "violation": {
+      "location": {
+        "line": 129,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 15
+      },
+      "reason": "Variable name 'hasLoadedLocalPreferencesAndStoredSearches' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
       "ruleIdentifier": "identifier_name",
       "severity": "warning",
-      "location": {
-        "character": 15,
-        "line": 129,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'hasLoadedLocalPreferencesAndStoredSearches' should be between 3 and 40 characters long"
-    },
-    "text": "  private var hasLoadedLocalPreferencesAndStoredSearches = false"
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+    }
   },
   {
+    "text": "  public func fetchTrendingTopics(client: ATProtoClient, displayScale: CGFloat, force: Bool = false) async {",
     "violation": {
-      "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "severity": "warning",
       "location": {
-        "character": 10,
         "line": 439,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 10
       },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines"
-    },
-    "text": "  public func fetchTrendingTopics(client: ATProtoClient, displayScale: CGFloat, force: Bool = false) async {"
-  },
-  {
-    "violation": {
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines",
       "ruleName": "Function Body Length",
       "ruleIdentifier": "function_body_length",
       "severity": "warning",
-      "location": {
-        "character": 10,
-        "line": 591,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines"
-    },
-    "text": "  public func fetchTrendingVideos(client: ATProtoClient, force: Bool = false) async {"
+      "ruleDescription": "Function bodies should not span too many lines"
+    }
   },
   {
+    "text": "  public func fetchTrendingVideos(client: ATProtoClient, force: Bool = false) async {",
     "violation": {
+      "location": {
+        "line": 591,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 10
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
+      "severity": "warning",
+      "ruleDescription": "Function bodies should not span too many lines"
+    }
+  },
+  {
+    "text": "  public func updateSearch(query: String, client: ATProtoClient) {",
+    "violation": {
+      "location": {
+        "line": 655,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 10
+      },
+      "reason": "Function should have complexity 10 or less; currently complexity is 16",
       "ruleName": "Cyclomatic Complexity",
       "ruleIdentifier": "cyclomatic_complexity",
       "severity": "warning",
-      "location": {
-        "character": 10,
-        "line": 655,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "reason": "Function should have complexity 10 or less; currently complexity is 16"
-    },
-    "text": "  public func updateSearch(query: String, client: ATProtoClient) {"
+      "ruleDescription": "Complexity of function bodies should be limited."
+    }
   },
   {
+    "text": "  private func searchPosts(",
     "violation": {
+      "location": {
+        "line": 873,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 11
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines",
       "ruleName": "Function Body Length",
       "ruleIdentifier": "function_body_length",
       "severity": "warning",
-      "location": {
-        "character": 11,
-        "line": 873,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines"
-    },
-    "text": "  private func searchPosts("
+      "ruleDescription": "Function bodies should not span too many lines"
+    }
   },
   {
+    "text": "}",
     "violation": {
+      "location": {
+        "line": 1617,
+        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift",
+        "character": 1
+      },
+      "reason": "File should contain 1000 lines or less: currently contains 1617",
       "ruleName": "File Length",
       "ruleIdentifier": "file_length",
       "severity": "error",
-      "location": {
-        "character": 1,
-        "line": 1617,
-        "file": "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift"
-      },
-      "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 1000 lines or less: currently contains 1617"
-    },
-    "text": "}"
+      "ruleDescription": "Files should not span too many lines."
+    }
   },
   {
     "violation": {
@@ -54138,64 +54138,64 @@
     "text": "#endif"
   },
   {
+    "text": "struct ResultsView: View {",
     "violation": {
+      "location": {
+        "line": 14,
+        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift",
+        "character": 1
+      },
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 445 lines",
       "ruleName": "Type Body Length",
       "ruleIdentifier": "type_body_length",
       "severity": "error",
-      "location": {
-        "character": 1,
-        "line": 14,
-        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift"
-      },
-      "ruleDescription": "Type bodies should not span too many lines",
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 445 lines"
-    },
-    "text": "struct ResultsView: View {"
+      "ruleDescription": "Type bodies should not span too many lines"
+    }
   },
   {
+    "text": "      ) { post in",
     "violation": {
+      "location": {
+        "line": 145,
+        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift",
+        "character": 9
+      },
+      "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
       "ruleName": "Multiple Closures with Trailing Closure",
       "ruleIdentifier": "multiple_closures_with_trailing_closure",
       "severity": "warning",
-      "location": {
-        "character": 9,
-        "line": 145,
-        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift"
-      },
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
-      "reason": "Trailing closure syntax should not be used when passing more than one closure argument"
-    },
-    "text": "      ) { post in"
+      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument"
+    }
   },
   {
+    "text": "  private func loadMoreSectionIfNeeded(cursor: String?) -> some View {",
     "violation": {
+      "location": {
+        "line": 356,
+        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift",
+        "character": 11
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
       "ruleName": "Function Body Length",
       "ruleIdentifier": "function_body_length",
       "severity": "warning",
-      "location": {
-        "character": 11,
-        "line": 356,
-        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift"
-      },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines"
-    },
-    "text": "  private func loadMoreSectionIfNeeded(cursor: String?) -> some View {"
+      "ruleDescription": "Function bodies should not span too many lines"
+    }
   },
   {
+    "text": "}",
     "violation": {
+      "location": {
+        "line": 541,
+        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift",
+        "character": 1
+      },
+      "reason": "File should contain 400 lines or less: currently contains 541",
       "ruleName": "File Length",
       "ruleIdentifier": "file_length",
       "severity": "warning",
-      "location": {
-        "character": 1,
-        "line": 541,
-        "file": "Catbird/Features/Search/Views/MainViews/ResultsView.swift"
-      },
-      "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 400 lines or less: currently contains 541"
-    },
-    "text": "}"
+      "ruleDescription": "Files should not span too many lines."
+    }
   },
   {
     "violation": {
@@ -61017,46 +61017,31 @@
   },
   {
     "violation": {
-      "ruleName": "Type Body Length",
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 275 lines",
-      "ruleIdentifier": "type_body_length",
-      "severity": "warning",
       "ruleDescription": "Type bodies should not span too many lines",
+      "ruleIdentifier": "type_body_length",
       "location": {
-        "line": 6,
         "file": "CatbirdTests/AskCatbirdHistorySessionTests.swift",
+        "line": 7,
         "character": 1
-      }
+      },
+      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 347 lines",
+      "severity": "warning",
+      "ruleName": "Type Body Length"
     },
     "text": "struct AskCatbirdHistorySessionTests {"
   },
   {
     "violation": {
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "severity": "warning",
-      "ruleName": "Function Body Length",
-      "location": {
-        "file": "CatbirdTests/AskCatbirdHistorySessionTests.swift",
-        "character": 3,
-        "line": 126
-      }
-    },
-    "text": "  func loadSummariesSearchAndStaleSuppression() async throws {"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
-      "reason": "Types should be nested at most 1 level deep",
-      "ruleName": "Nesting",
-      "ruleIdentifier": "nesting",
       "location": {
         "character": 5,
         "file": "CatbirdTests/AskCatbirdHistorySessionTests.swift",
-        "line": 293
-      }
+        "line": 377
+      },
+      "reason": "Types should be nested at most 1 level deep",
+      "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
+      "ruleName": "Nesting",
+      "severity": "warning",
+      "ruleIdentifier": "nesting"
     },
     "text": "    enum Failure: Error { case expected }"
   },
@@ -68635,34 +68620,34 @@
     "text": "        for i in 1...count {"
   },
   {
-    "text": "final class CopilotHistoryStoreTests: XCTestCase {",
     "violation": {
-      "ruleName": "Type Body Length",
       "severity": "error",
+      "ruleName": "Type Body Length",
       "location": {
+        "line": 5,
         "file": "CatbirdTests/CopilotHistoryStoreTests.swift",
-        "character": 7,
-        "line": 4
+        "character": 7
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 430 lines",
-      "ruleIdentifier": "type_body_length",
-      "ruleDescription": "Type bodies should not span too many lines"
-    }
+      "ruleDescription": "Type bodies should not span too many lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 557 lines",
+      "ruleIdentifier": "type_body_length"
+    },
+    "text": "final class CopilotHistoryStoreTests: XCTestCase {"
   },
   {
-    "text": "}",
     "violation": {
-      "reason": "File should contain 400 lines or less: currently contains 507",
       "ruleDescription": "Files should not span too many lines.",
+      "reason": "File should contain 400 lines or less: currently contains 648",
+      "severity": "warning",
       "ruleIdentifier": "file_length",
+      "ruleName": "File Length",
       "location": {
-        "line": 507,
+        "line": 648,
         "file": "CatbirdTests/CopilotHistoryStoreTests.swift",
         "character": 1
-      },
-      "ruleName": "File Length",
-      "severity": "warning"
-    }
+      }
+    },
+    "text": "}"
   },
   {
     "text": "  private typealias F = RenderingFixtures",
@@ -83136,51 +83121,6 @@
     }
   },
   {
-    "text": "struct OnboardingTwoPillarTests {",
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "type_body_length",
-      "location": {
-        "character": 1,
-        "line": 9,
-        "file": "CatbirdTests/OnboardingTwoPillarTests.swift"
-      },
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 338 lines",
-      "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines"
-    }
-  },
-  {
-    "text": "      let c1 = BlueCatbirdIntelDefs.CommunitySummary(",
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 11,
-        "line": 143,
-        "file": "CatbirdTests/OnboardingTwoPillarTests.swift"
-      },
-      "reason": "Variable name 'c1' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "      let c2 = BlueCatbirdIntelDefs.CommunitySummary(",
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 11,
-        "line": 162,
-        "file": "CatbirdTests/OnboardingTwoPillarTests.swift"
-      },
-      "reason": "Variable name 'c2' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
     "text": "    let vm = SceneOnboardingViewModel(service: service, mode: .newAccountOnboarding)",
     "violation": {
       "severity": "warning",
@@ -83193,21 +83133,6 @@
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "}",
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "file_length",
-      "location": {
-        "character": 1,
-        "line": 410,
-        "file": "CatbirdTests/OnboardingTwoPillarTests.swift"
-      },
-      "reason": "File should contain 400 lines or less: currently contains 410",
-      "ruleName": "File Length",
-      "ruleDescription": "Files should not span too many lines."
     }
   },
   {

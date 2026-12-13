@@ -61,20 +61,13 @@ struct ChatTabView: View {
   @Environment(\.composerTransitionNamespace) private var composerNamespace
   @Environment(\.scenePhase) private var scenePhase
 
-  @State private var selectedConvoId: String?
+  @State private var session = ChatTabSessionController()
   /// A first message's new conversation, held while a destination (such as the person's
   /// profile) is pushed over its draft screen, so finishing the send doesn't pop it.
   @State private var pendingDraftHandoff: (selection: String, conversation: String)?
-  @State private var searchText = ""
-  @State private var isShowingErrorAlert = false
-  @State private var lastErrorMessage: String?
   @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
   @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
   @State private var showingNewMessageSheet = false
-  @State private var dismissedSpacesNoticeKey: String?
-  @State private var coordinator = UnifiedChatCoordinator()
-  @State private var mlsController = MLSUnifiedListController()
-  @State private var isTabVisible = false
   @State private var hasAppearedInSession = false
   fileprivate let logger = Logger(subsystem: "blue.catbird", category: "ChatUI")
   @State private var mlsConversationPrompt: MLSConversationPrompt?
@@ -83,6 +76,10 @@ struct ChatTabView: View {
   /// Per-account MLS chat enabled state
   private var mlsChatEnabledForCurrentAccount: Bool {
     appState.isMLSRuntimeAllowed
+  }
+
+  private var coordinator: UnifiedChatCoordinator {
+    session.coordinator
   }
 
   /// Retained for backwards compatibility.
@@ -121,13 +118,15 @@ struct ChatTabView: View {
   var body: some View {
     chatContainer
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-      .background(MLSIntroSheetHost(isActive: isTabVisible))
+      .background(MLSIntroSheetHost(isActive: session.isTabVisible))
       .onAppear(perform: handleOnAppear)
       .onDisappear(perform: handleOnDisappear)
       .onChange(of: scenePhase) { oldPhase, newPhase in
-        handleScenePhaseChange(from: oldPhase, to: newPhase)
+        if newPhase == .active, oldPhase != .active {
+          session.handleSceneBecameActive(appState: appState)
+        }
       }
-      .onChange(of: selectedConvoId) { oldValue, newValue in
+      .onChange(of: session.selectedConvoId) { oldValue, newValue in
         handleConversationChange(oldValue: oldValue, newValue: newValue)
         publishOpenConversation()
         if shouldUseSplitView {
@@ -135,18 +134,21 @@ struct ChatTabView: View {
         }
       }
       .onChange(of: sceneContext.navigationManager.reselectionCount(for: AppNavigationManager.chatTabIndex)) { _, _ in
-        guard isTabVisible else { return }
+        guard session.isTabVisible else { return }
         sceneContext.navigationManager.requestChatRoot()
         consumeNavigationRequests()
       }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
-      guard isTabVisible else { return }
-      resetUnifiedListForCurrentAccountIfNeeded()
-      guard mlsController.accountDID == appState.userDID else { return }
-      coordinator.blueskyConversations = newValue
+      guard session.isTabVisible else { return }
+      session.syncAcceptedConversations(newValue, appState: appState)
     }
     .onChange(of: appState.userDID) { _, _ in
-      handleAccountContextChanged()
+      session.handleAccountContextChanged(
+        appState: appState,
+        onSelectionCleared: {
+          chatNavigationPath.wrappedValue = NavigationPath()
+        }
+      )
     }
     .onChange(of: sceneContext.navigationManager.targetConversationId) { _, _ in
       consumeNavigationRequests()
@@ -158,27 +160,13 @@ struct ChatTabView: View {
       consumeNavigationRequests()
     }
     .onChange(of: appState.chatManager.errorState) { oldError, newError in
-      handleErrorStateChange(oldError: oldError, newError: newError)
+      session.handleErrorStateChange(oldError: oldError, newError: newError)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationLeft"))) { note in
-      // MLSConversationDetailView/MLSGroupDetailView post this after a successful
-      // leave. Its own `dismiss()` is a no-op here since this view is hosted inline
-      // (driven by `selectedConvoId`), not sheet-presented — without this, leaving
-      // via the Chat Info sheet left the just-left conversation's detail screen
-      // stuck on screen showing a "couldn't load messages" error.
-      if let convoID = note.object as? String, convoID == selectedConvoId {
-        selectedConvoId = nil
-      }
+      session.handleMLSConversationLeftNotification(note)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
-      guard let convoID = note.object as? String else { return }
-      if let noteDID = note.userInfo?["userDID"] as? String {
-        guard noteDID == appState.userDID else { return }
-      }
-      mlsController.removeConversationLocally(convoID, appState: appState, from: coordinator)
-      if convoID == selectedConvoId {
-        selectedConvoId = nil
-      }
+      session.handleMLSConversationDeletedNotification(note, appState: appState)
     }
     // One alert layer, not three: this body sits inside the eagerly-built
     // MainContentView tab tree, where each extra modifier layer grows the
@@ -211,7 +199,7 @@ struct ChatTabView: View {
     } message: { prompt in
       Text(prompt.message)
     }
-    .alert(isPresented: $isShowingErrorAlert, content: createErrorAlert)
+    .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
     .sheet(isPresented: $showingNewMessageSheet) {
       NewConversationView()
         .composerZoomTransition(namespace: composerNamespace)
@@ -225,7 +213,7 @@ struct ChatTabView: View {
           newMessageAction: {
             showingNewMessageSheet = true
           },
-          matchedSourceID: isTabVisible ? "compose" : "compose.inactive.chat"
+          matchedSourceID: session.isTabVisible ? "compose" : "compose.inactive.chat"
         )
         .nuxNudge(id: .groupChatsAnnouncement)
         .padding(.bottom, 20)
@@ -252,7 +240,7 @@ struct ChatTabView: View {
     } else {
       NavigationStack(path: chatNavigationPath) {
         unifiedSidebarContent
-          .navigationDestination(item: $selectedConvoId) { convoId in
+          .navigationDestination(item: $session.selectedConvoId) { convoId in
             conversationDetailContent(for: convoId)
           }
           .navigationDestination(for: NavigationDestination.self) { destination in
@@ -274,7 +262,7 @@ struct ChatTabView: View {
   @ViewBuilder
   private var conversationList: some View {
     if shouldUseSplitView {
-      List(selection: $selectedConvoId) {
+      List(selection: $session.selectedConvoId) {
         conversationListRows
       }
     } else {
@@ -286,7 +274,7 @@ struct ChatTabView: View {
 
   @ViewBuilder
   private var conversationListRows: some View {
-    if !searchText.isEmpty {
+    if !session.searchText.isEmpty {
       searchResultsContent
     } else {
       if coordinator.shouldShowLabyrinthBackupBanner {
@@ -305,7 +293,7 @@ struct ChatTabView: View {
       if mlsChatEnabledForCurrentAccount,
          let eligibility = appState.spacesEligibility,
          !eligibility.eligible,
-         !isSpacesNoticeDismissed(for: eligibility) {
+         !session.isSpacesNoticeDismissed(for: eligibility, userDID: appState.userDID) {
         Section {
           MLSSpacesNoticeCard(
             eligibility: eligibility,
@@ -321,7 +309,7 @@ struct ChatTabView: View {
               }
             },
             onDismiss: {
-              dismissSpacesNotice(for: eligibility)
+              session.dismissSpacesNotice(for: eligibility, userDID: appState.userDID)
             }
           )
           .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
@@ -353,7 +341,7 @@ struct ChatTabView: View {
               comment: "Retry button on inline encrypted chat load failure banner"
             )
           ) {
-            Task { await retryAllConversations() }
+            Task { await session.refreshAllConversations(appState: appState) }
           }
           .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
           .listRowSeparator(.hidden)
@@ -370,7 +358,7 @@ struct ChatTabView: View {
             .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
         }
 
-        if shouldShowPagination {
+        if session.shouldShowPagination(for: appState.chatManager) {
           paginationView
         }
 
@@ -395,18 +383,18 @@ struct ChatTabView: View {
     // A conversation that moves (new message, send) slides to its new place.
     .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
     .scrollContentBackground(.hidden)
-    .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: isTabVisible))
+    .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: session.isTabVisible))
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-    .onChange(of: searchText) { _, newValue in
+    .searchable(text: $session.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+    .onChange(of: session.searchText) { _, newValue in
       appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
     }
-    .onChange(of: blueskyLoadSnapshot) { _, newValue in
-      guard isTabVisible else { return }
+    .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
+      guard session.isTabVisible else { return }
       coordinator.syncBlueskyLoadState(newValue)
     }
     .refreshable {
-      await retryAllConversations()
+      await session.refreshAllConversations(appState: appState)
     }
     .overlay {
       listOverlay
@@ -444,32 +432,14 @@ struct ChatTabView: View {
 
   // MARK: - Empty, Loading and Error States
 
-  private var blueskyLoadSnapshot: UnifiedChatCoordinator.BlueskyLoadSnapshot {
-    UnifiedChatCoordinator.BlueskyLoadSnapshot(
-      isLoading: appState.chatManager.loadingConversations,
-      hasAttemptedLoad: appState.chatManager.hasAttemptedConversationsLoad,
-      lastLoadFailed: appState.chatManager.lastConversationsLoadFailed
-    )
-  }
-
-  @MainActor
-  private func retryAllConversations() async {
-    async let bsky: Void = appState.chatManager.loadConversations(refresh: true, userInitiated: true)
-    async let mls: Void = {
-      if mlsChatEnabledForCurrentAccount {
-        await appState.reloadMLSConversations()
-        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
-      }
-    }()
-    _ = await (bsky, mls)
-  }
-
   @ViewBuilder
   private var listOverlay: some View {
     let chatManager = appState.chatManager
-    if !searchText.isEmpty {
-      if chatManager.filteredProfiles.isEmpty && filteredUnifiedConversations.isEmpty {
-        ContentUnavailableView.search(text: searchText)
+    if !session.searchText.isEmpty {
+      if chatManager.filteredProfiles.isEmpty
+        && session.filteredUnifiedConversations(currentUserDID: appState.userDID).isEmpty
+      {
+        ContentUnavailableView.search(text: session.searchText)
       }
     } else {
       switch coordinator.inboxLoadStatus {
@@ -483,7 +453,7 @@ struct ChatTabView: View {
             .appFont(AppTextRole.body)
         } actions: {
           Button("Try Again") {
-            Task { await retryAllConversations() }
+            Task { await session.refreshAllConversations(appState: appState) }
           }
           .buttonStyle(.catbird(.primary, size: .md))
         }
@@ -625,7 +595,7 @@ struct ChatTabView: View {
       DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
         // The send can finish after they have moved on; only replace this screen, and
         // wait until anything pushed over it has been popped.
-        guard selectedConvoId == convoId else { return }
+        guard session.selectedConvoId == convoId else { return }
         if chatNavigationPath.wrappedValue.isEmpty {
           showConversation(conversationID)
         } else {
@@ -633,7 +603,7 @@ struct ChatTabView: View {
         }
       }
       .id("\(convoId):\(appState.userDID)")
-    } else if isMLSConversation(convoId) {
+    } else if session.isMLSConversation(convoId) {
       // MLSConversationDetailView already gates pending requests internally via MLSRequestConversationGate.
       MLSConversationDetailView(conversationId: convoId)
         .id("\(convoId):\(appState.userDID)")
@@ -647,7 +617,7 @@ struct ChatTabView: View {
   private var unifiedDetailContent: some View {
     NavigationStack(path: chatNavigationPath) {
       Group {
-        if let convoId = selectedConvoId {
+        if let convoId = session.selectedConvoId {
           conversationDetailContent(for: convoId)
         } else {
           EmptyConversationView()
@@ -674,7 +644,7 @@ struct ChatTabView: View {
     publishOpenConversation()
     if isEmpty, let handoff = pendingDraftHandoff {
       pendingDraftHandoff = nil
-      if selectedConvoId == handoff.selection {
+      if session.selectedConvoId == handoff.selection {
         showConversation(handoff.conversation)
       }
     }
@@ -682,14 +652,9 @@ struct ChatTabView: View {
 
   // MARK: - Search Results
 
-  private var filteredUnifiedConversations: [UnifiedConversation] {
-    coordinator.conversations.filter {
-      $0.matchesSearch(searchText, currentUserDID: appState.userDID)
-    }
-  }
-
   @ViewBuilder
   private var searchResultsContent: some View {
+    let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
     if !appState.chatManager.filteredProfiles.isEmpty {
       Section("Contacts") {
         ForEach(appState.chatManager.filteredProfiles, id: \.did) { profileBasic in
@@ -698,9 +663,9 @@ struct ChatTabView: View {
       }
     }
 
-    if !filteredUnifiedConversations.isEmpty {
+    if !filteredConversations.isEmpty {
       Section("Conversations") {
-        ForEach(filteredUnifiedConversations) { item in
+        ForEach(filteredConversations) { item in
           unifiedRow(for: item)
         }
       }
@@ -709,6 +674,7 @@ struct ChatTabView: View {
 
   @ViewBuilder
   private func contactRow(for profileBasic: ChatBskyActorDefs.ProfileViewBasic) -> some View {
+    let isDisabled = session.isContactChatDisabled(profileBasic)
     Button {
       startConversation(with: profileBasic)
     } label: {
@@ -721,7 +687,7 @@ struct ChatTabView: View {
           Text(verbatim: "@\(profileBasic.handle.description)")
             .appSubheadline()
             .foregroundColor(.secondary)
-          if profileBasic.chatDisabled == true {
+          if isDisabled {
             Text("Can’t be messaged")
               .appCaption()
               .foregroundColor(.secondary)
@@ -731,8 +697,8 @@ struct ChatTabView: View {
       .padding(.vertical, Space.sm)
     }
     .buttonStyle(.plain)
-    .disabled(profileBasic.chatDisabled == true)
-    .opacity(profileBasic.chatDisabled == true ? 0.5 : 1)
+    .disabled(isDisabled)
+    .opacity(isDisabled ? 0.5 : 1)
     .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 
@@ -743,14 +709,8 @@ struct ChatTabView: View {
   /// Once mounted after the first Messages visit, keep it resident across tab
   /// switches so Liquid Glass chrome and tab-bar clearance probes aren't rebuilt.
   private var shouldShowChatFAB: Bool {
-    guard (isTabVisible || hasAppearedInSession), !shouldUseSplitView else { return false }
-    return selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
-  }
-
-  private var shouldShowPagination: Bool {
-    !appState.chatManager.acceptedConversations.isEmpty &&
-    appState.chatManager.conversationsCursor != nil &&
-    !appState.chatManager.loadingConversations
+    guard (session.isTabVisible || hasAppearedInSession), !shouldUseSplitView else { return false }
+    return session.selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
   }
 
   @ViewBuilder
@@ -770,64 +730,29 @@ struct ChatTabView: View {
   // MARK: - Event Handlers
 
   private func handleOnAppear() {
-    isTabVisible = true
     hasAppearedInSession = true
-    appState.chatManager.setChatTabVisible(true)
-    resetUnifiedListForCurrentAccountIfNeeded()
-
+    session.handleOnAppear(
+      appState: appState,
+      hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty,
+      onMLSInitError: { errorMessage in
+        mlsConversationPrompt = .status(
+          title: String(localized: "Encrypted Chat", comment: "Alert title when encrypted chat setup fails"),
+          message: errorMessage
+        )
+      }
+    )
     // A root request or conversation link can arrive before this tab mounts.
     consumeNavigationRequests()
-    // Bluesky DMs
-    Task {
-      if appState.chatManager.acceptedConversations.isEmpty && !appState.chatManager.loadingConversations {
-        await appState.chatManager.loadConversations(refresh: true, userInitiated: true)
-      }
-    }
-    appState.chatManager.startConversationsPolling()
-    coordinator.blueskyConversations = appState.chatManager.acceptedConversations
-    coordinator.syncBlueskyLoadState(blueskyLoadSnapshot)
-
-    // MLS
-    coordinator.mlsEnabled = mlsChatEnabledForCurrentAccount
-    if mlsChatEnabledForCurrentAccount {
-      Task {
-        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
-      }
-      mlsController.startPolling(appState: appState, coordinator: coordinator)
-
-      Task {
-        if let errorMessage = await mlsController.initializeMLSIfNeeded(
-          appState: appState,
-          coordinator: coordinator
-        ) {
-          mlsConversationPrompt = .status(
-            title: String(localized: "Encrypted Chat", comment: "Alert title when encrypted chat setup fails"),
-            message: errorMessage
-          )
-        }
-      }
-    }
-    publishOpenConversation()
   }
 
   private func handleOnDisappear() {
-    isTabVisible = false
-    appState.chatManager.setChatTabVisible(false)
-    publishOpenConversation()
-    mlsController.stopPolling()
+    session.handleOnDisappear(appState: appState)
   }
 
-  /// Tells ChatManager which Bluesky conversation this tab shows. Its polling follows this
-  /// selection rather than ConversationView's appearance, which a split view can report out
-  /// of order. MLS conversations poll through their own detail view.
   private func publishOpenConversation() {
-    appState.chatManager.setChatTabConversation(
-      Self.shownConversation(
-        selection: selectedConvoId,
-        isTabVisible: isTabVisible,
-        hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty,
-        isMLS: { isMLSConversation($0) }
-      )
+    session.publishOpenConversation(
+      appState: appState,
+      hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty
     )
   }
 
@@ -837,51 +762,12 @@ struct ChatTabView: View {
   static func shownConversation(
     selection: String?, isTabVisible: Bool, hasPushedDestination: Bool, isMLS: (String) -> Bool
   ) -> String? {
-    guard isTabVisible, !hasPushedDestination, let selection, !isMLS(selection) else { return nil }
-    return selection
-  }
-
-  @MainActor
-  private func resetUnifiedListForCurrentAccountIfNeeded() {
-    if mlsController.resetForAccountIfNeeded(appState: appState, coordinator: coordinator) {
-      selectedConvoId = nil
-      searchText = ""
-    }
-  }
-
-  private func handleAccountContextChanged() {
-    mlsController.stopPolling()
-    Task { @MainActor in
-      resetUnifiedListForCurrentAccountIfNeeded()
-      if let convoId = selectedConvoId {
-        if !coordinator.conversations.contains(where: { $0.id == convoId }) {
-          selectedConvoId = nil
-          chatNavigationPath.wrappedValue = NavigationPath()
-        }
-      }
-      // Hidden tabs reload in `handleOnAppear()` when selected; don't fetch or
-      // start an orphaned MLS polling loop while Messages isn't on screen.
-      guard isTabVisible else { return }
-      await appState.chatManager.loadConversations(refresh: true)
-      guard isTabVisible else { return }
-      if mlsChatEnabledForCurrentAccount {
-        await mlsController.loadConversations(appState: appState, coordinator: coordinator)
-        guard isTabVisible else { return }
-        mlsController.startPolling(appState: appState, coordinator: coordinator)
-      }
-    }
-  }
-
-  private func handleScenePhaseChange(from oldPhase: ScenePhase, to newPhase: ScenePhase) {
-    // Only react when transitioning into the active phase while Messages is on screen;
-    // hidden tabs reconcile in `handleOnAppear()` when opened.
-    guard newPhase == .active, oldPhase != .active else { return }
-    guard isTabVisible, mlsChatEnabledForCurrentAccount else { return }
-    Task {
-      // The notification extension can update the local projection while the app is backgrounded.
-      // AppState owns foreground network reconciliation for the account.
-      await mlsController.loadConversations(appState: appState, coordinator: coordinator)
-    }
+    ChatTabSessionController.shownConversation(
+      selection: selection,
+      isTabVisible: isTabVisible,
+      hasPushedDestination: hasPushedDestination,
+      isMLS: isMLS
+    )
   }
 
   private func handleConversationChange(oldValue: String?, newValue: String?) {
@@ -905,24 +791,14 @@ struct ChatTabView: View {
   }
 
   private func showConversation(_ convoId: String) {
-    selectedConvoId = convoId
+    session.selectedConvoId = convoId
     if shouldUseSplitView {
       preferredCompactColumn = .detail
     }
   }
 
-  /// Routes by the coordinator's merged list once the row is present, and by id
-  /// shape for deep links that arrive before the lists load.
-  private func isMLSConversation(_ convoId: String) -> Bool {
-    if MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) != nil { return true }
-    if let item = coordinator.conversations.first(where: { $0.id == convoId }) {
-      return item.isMLS
-    }
-    return UnifiedConversation.idLooksLikeMLSConversation(convoId)
-  }
-
   private func returnToConversationList() {
-    selectedConvoId = nil
+    session.selectedConvoId = nil
     sceneContext.navigationManager.targetConversationId = nil
     sceneContext.navigationManager.targetMLSConversationId = nil
     chatNavigationPath.wrappedValue = NavigationPath()
@@ -932,21 +808,8 @@ struct ChatTabView: View {
     }
   }
 
-  private func handleErrorStateChange(oldError: ChatManager.ChatError?, newError: ChatManager.ChatError?) {
-    if let error = newError, !isShowingErrorAlert {
-      let errorMessage = error.localizedDescription
-      if lastErrorMessage != errorMessage {
-        lastErrorMessage = errorMessage
-        isShowingErrorAlert = true
-      }
-    } else if newError == nil {
-      isShowingErrorAlert = false
-      lastErrorMessage = nil
-    }
-  }
-
   private func createErrorAlert() -> Alert {
-    let messageView: Text = if let lastErrorMessage {
+    let messageView: Text = if let lastErrorMessage = session.lastErrorMessage {
       Text(lastErrorMessage)
     } else {
       Text("Something went wrong. Try again.")
@@ -955,73 +818,25 @@ struct ChatTabView: View {
       title: Text("Messages"),
       message: messageView,
       dismissButton: .default(Text("OK")) {
-        appState.chatManager.errorState = nil
-        lastErrorMessage = nil
+        session.dismissErrorAlert(appState: appState)
       }
     )
   }
 
   private func startConversation(with profile: ChatBskyActorDefs.ProfileViewBasic) {
-    let targetDID = profile.did.didString()
     let viewerDID = appState.userDID
-    let recipient = NewConversationRecipient(
-      did: targetDID,
-      handle: profile.handle.description,
-      displayName: profile.displayName,
-      avatarURL: profile.finalAvatarURL()
-    )
     Task { @MainActor in
-      logger.debug("Routing inbox search tap for user: \(profile.handle.description)")
-      let existingBluesky = await appState.chatManager.existingProfileConversation(
-        with: targetDID,
-        expectedViewerDID: viewerDID
-      )
-      let existingEncrypted = await ExistingConversationFinder.encryptedDirect(
-        with: targetDID,
-        appState: appState
-      )
-      guard appState.userDID == viewerDID else { return }
-
-      let destination = ChatEntryRouter.destination(
-        for: recipient,
-        bluesky: ExistingConversationFinder.blueskyDirect(existingBluesky),
-        encrypted: existingEncrypted
-      )
-      searchText = ""
-      switch destination {
-      case .bluesky(let convoID):
+      let outcome = await session.resolveContactRoute(for: profile, appState: appState)
+      switch outcome {
+      case .openConversation(let convoID):
         showConversation(convoID)
-      case .encrypted(let convoID):
-        ExistingConversationFinder.revealIfHidden(convoID, accountDID: viewerDID)
-        showConversation(convoID)
-      case .newConversation(let newRecipient):
+      case .startNewConversation(let newRecipient):
         MLSDirectDraftRoute.rememberRecipient(newRecipient, accountDID: viewerDID)
         showConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
+      case .blockedDisabled, .ignoredAccountSwitch:
+        break
       }
     }
-  }
-
-  // MARK: - Spaces Notice Dismissal
-
-  private func spacesNoticeKey(for eligibility: SpacesEligibilityStatus) -> String {
-    let reason: String
-    switch eligibility.reason {
-    case .pdsDoesNotSupportSpaces: reason = "unsupportedPDS"
-    case .missingOAuthScopes: reason = "missingScopes"
-    case .available: reason = "available"
-    }
-    return "mls.spacesNoticeDismissed.\(appState.userDID.lowercased()).\(reason)"
-  }
-
-  private func isSpacesNoticeDismissed(for eligibility: SpacesEligibilityStatus) -> Bool {
-    let key = spacesNoticeKey(for: eligibility)
-    return dismissedSpacesNoticeKey == key || UserDefaults.standard.bool(forKey: key)
-  }
-
-  private func dismissSpacesNotice(for eligibility: SpacesEligibilityStatus) {
-    let key = spacesNoticeKey(for: eligibility)
-    dismissedSpacesNoticeKey = key
-    UserDefaults.standard.set(true, forKey: key)
   }
 
   private func openMLSConversationInfo(_ convoID: String) {
@@ -1036,11 +851,7 @@ struct ChatTabView: View {
 
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
     Task {
-      if let errorMessage = await mlsController.markAsRead(
-        conversation,
-        appState: appState,
-        coordinator: coordinator
-      ) {
+      if let errorMessage = await session.markMLSConversationAsRead(conversation, appState: appState) {
         mlsConversationPrompt = .status(
           title: String(
             localized: "Couldn’t Mark as Read",
@@ -1053,31 +864,13 @@ struct ChatTabView: View {
   }
 
   private func deleteMLSConversationForMe(_ conversation: MLSConversationModel, targetDID: String) {
-    if mlsController.deleteForMe(
-      conversation,
-      targetDID: targetDID,
-      appState: appState,
-      coordinator: coordinator
-    ), selectedConvoId == conversation.conversationID {
-      selectedConvoId = nil
-    }
+    session.deleteMLSConversationForMe(conversation, targetDID: targetDID, appState: appState)
   }
 
   private func leaveMLSConversation(_ conversation: MLSConversationModel) {
     Task {
-      let outcome = await mlsController.leave(
-        conversation,
-        appState: appState,
-        coordinator: coordinator
-      )
-      switch outcome {
-      case .succeeded:
-        if selectedConvoId == conversation.conversationID {
-          selectedConvoId = nil
-        }
-      case .ignoredAccountSwitch:
-        break
-      case .failed(let errorMessage):
+      let outcome = await session.leaveMLSConversation(conversation, appState: appState)
+      if case .failed(let errorMessage) = outcome {
         mlsConversationPrompt = .status(
           title: String(
             localized: "Couldn’t Leave Conversation",
@@ -1090,7 +883,7 @@ struct ChatTabView: View {
   }
 
   private func toggleMLSMute(_ conversation: MLSConversationModel) {
-    mlsController.toggleMute(conversation, appState: appState, coordinator: coordinator)
+    session.toggleMLSMute(conversation, appState: appState)
   }
 }
 

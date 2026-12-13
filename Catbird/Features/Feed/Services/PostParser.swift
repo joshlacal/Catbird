@@ -257,24 +257,93 @@ struct PostParser {
 }
 
 class URLCardService {
-    static func fetchURLCard(for url: String) async throws -> URLCardResponse {
-        guard let encodedURL = url.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let requestURL = URL(string: "https://cardyb.bsky.app/v1/extract?url=\(encodedURL)")
-        else {
-            throw URLError(.badURL)
-        }
-        
-        // Create a URL request with custom headers
-        var request = URLRequest(url: requestURL)
-        request.setValue("blue.catbird/1.0 (iOS; Swift)", forHTTPHeaderField: "User-Agent")
-        
-        // Use the request with URLSession instead of just the URL
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
-        
-        return try JSONDecoder().decode(URLCardResponse.self, from: data)
+  /// Returns `true` when `url` is an encrypted MLS group invite link or route.
+  static func isEncryptedInviteURL(_ url: URL) -> Bool {
+    if ExternalURLIntent.parseEncryptedGroupJoinFragment(from: url) != nil {
+      return true
     }
+
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+      return false
+    }
+
+    let scheme = (components.scheme ?? "").lowercased()
+    let host = (components.host ?? "").lowercased()
+    let trimmedPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+
+    if scheme == "https" || scheme == "http" {
+      return ExternalURLIntent.encryptedInviteAllowedHTTPSHosts.contains(host)
+        && (trimmedPath == "join" || trimmedPath.hasPrefix("join/"))
+    }
+
+    if scheme == "blue.catbird" {
+      return host == "join"
+    }
+
+    return false
+  }
+
+  /// Returns `true` when `urlString` parses to an encrypted MLS invite URL or route.
+  static func isEncryptedInviteURL(_ urlString: String) -> Bool {
+    guard let url = URL(string: urlString) else { return false }
+    return isEncryptedInviteURL(url)
+  }
+
+  /// Builds the sanitized `cardyb.bsky.app` extract request URL for `urlString`.
+  ///
+  /// Rejects non-HTTP(S) schemes and encrypted MLS invite links, strips any `#fragment`,
+  /// and encodes query characters including `&`, `=`, and `+`.
+  static func makeExtractRequestURL(for urlString: String) -> URL? {
+    guard let url = URL(string: urlString),
+          var targetComponents = URLComponents(url: url, resolvingAgainstBaseURL: true),
+          let scheme = targetComponents.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = targetComponents.host,
+          !host.isEmpty,
+          !isEncryptedInviteURL(url)
+    else {
+      return nil
+    }
+
+    targetComponents.fragment = nil
+    guard let sanitizedTargetURL = targetComponents.url?.absoluteString else {
+      return nil
+    }
+
+    var requestComponents = URLComponents()
+    requestComponents.scheme = "https"
+    requestComponents.host = "cardyb.bsky.app"
+    requestComponents.path = "/v1/extract"
+    requestComponents.queryItems = [URLQueryItem(name: "url", value: sanitizedTargetURL)]
+
+    if let encodedQuery = requestComponents.percentEncodedQuery,
+       encodedQuery.hasPrefix("url=")
+    {
+      let encodedValue = String(encodedQuery.dropFirst(4))
+        .replacingOccurrences(of: "+", with: "%2B")
+        .replacingOccurrences(of: "=", with: "%3D")
+      requestComponents.percentEncodedQuery = "url=\(encodedValue)"
+    }
+
+    return requestComponents.url
+  }
+
+  static func fetchURLCard(for url: String) async throws -> URLCardResponse {
+    guard let requestURL = makeExtractRequestURL(for: url) else {
+      throw URLError(.badURL)
+    }
+
+    // Create a URL request with custom headers
+    var request = URLRequest(url: requestURL)
+    request.setValue("blue.catbird/1.0 (iOS; Swift)", forHTTPHeaderField: "User-Agent")
+
+    // Use the request with URLSession instead of just the URL
+    let (data, response) = try await URLSession.shared.data(for: request)
+
+    guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+
+    return try JSONDecoder().decode(URLCardResponse.self, from: data)
+  }
 }

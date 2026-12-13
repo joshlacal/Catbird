@@ -1,0 +1,26 @@
+{
+  "configurations" : [
+    {
+      "id" : "B7E2C9F4-3A5D-4B8E-9C1A-4D6E8F2A5B02",
+      "name" : "macOS Unit Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E94102D60132A00D3E1DD",
+        "name" : "CatbirdTests"
+      }
+    }
+  ],
+  "version" : 1
+}

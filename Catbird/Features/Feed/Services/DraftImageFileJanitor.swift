@@ -193,8 +193,7 @@ extension DraftImageFileJanitor {
   ///   (DraftPersistence.storedMediaReferenceData);
   /// - every scene's recovery envelope and the legacy minimized draft (`recoveryDefaults`);
   /// - the App Group handoff slot the share extension and the Draft Post intent fill;
-  /// - the composer outbox queue. It holds no media today; it is searched so that an outbox
-  ///   that starts carrying photos keeps them without another change here;
+  /// - the composer outbox queue (and any un-migrated legacy outbox file in Documents);
   /// - open editors, scene sessions, and account handoffs both queued and claimed by a window
   ///   that has not opened them yet (LiveDraftMediaReferences).
   static func standard(
@@ -225,8 +224,17 @@ extension DraftImageFileJanitor {
           guard let bytes = slot as? Data else { throw ReferenceStoreError.unreadable(handoffSlotName) }
           stored.append(bytes)
         }
-        if let outboxQueueURL, FileManager.default.fileExists(atPath: outboxQueueURL.path) {
-          stored.append(try Data(contentsOf: outboxQueueURL))
+        if let outboxQueueURL {
+          if FileManager.default.fileExists(atPath: outboxQueueURL.path) {
+            stored.append(try Data(contentsOf: outboxQueueURL))
+          }
+          if outboxQueueURL.standardizedFileURL == ComposerOutbox.queueFileURL.standardizedFileURL,
+            let legacyURL = ComposerOutbox.legacyQueueFileURL,
+            legacyURL.standardizedFileURL != outboxQueueURL.standardizedFileURL,
+            FileManager.default.fileExists(atPath: legacyURL.path)
+          {
+            stored.append(try Data(contentsOf: legacyURL))
+          }
         }
         return stored
       },
