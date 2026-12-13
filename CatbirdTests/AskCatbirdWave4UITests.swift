@@ -310,7 +310,7 @@ struct AskCatbirdWave4UITests {
       now: now
     ))
 
-    settings.offerCatchUpAfterTimeAway = true
+    settings.setOfferCatchUpAfterTimeAway(true, for: accountDID)
     #expect(AskCatbirdCatchUpPolicy.isEligible(
       isCopilotAvailable: true,
       settings: settings,

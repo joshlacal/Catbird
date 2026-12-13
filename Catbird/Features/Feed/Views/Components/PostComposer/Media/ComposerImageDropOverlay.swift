@@ -84,24 +84,16 @@ struct ComposerImageDropOverlay: View {
     canAddMoreMedia ? theme.accentText : theme.text(.secondary)
   }
 
-  private static let iconBadgeWashOpacity: Double = 0.15
-  private static let dropTintOpacity: Double = 0.08
-  private static let disabledSurfaceOpacity: Double = 0.85
-
   private var iconBadgeFill: Color {
-    canAddMoreMedia ? theme.accentChrome.opacity(Self.iconBadgeWashOpacity) : theme.surface(.elevated)
+    theme.surface(.elevated)
   }
 
   var body: some View {
     let contentCopy = resolvedCopy
     ZStack {
       Radius.md.shape
-        .fill(
-          canAddMoreMedia
-            ? theme.accentChrome.opacity(Self.dropTintOpacity)
-            : theme.surface(.elevated).opacity(Self.disabledSurfaceOpacity)
-        )
-        .catbirdGlass(.clear, in: Radius.md.shape, tinted: canAddMoreMedia)
+        .fill(canAddMoreMedia ? .clear : theme.surface(.elevated))
+        .catbirdGlass(canAddMoreMedia ? .clear : .regular, in: Radius.md.shape, tinted: canAddMoreMedia)
         .overlay {
           Radius.md.shape
             .strokeBorder(
@@ -114,6 +106,7 @@ struct ComposerImageDropOverlay: View {
         ZStack {
           Radius.md.shape
             .fill(iconBadgeFill)
+            .catbirdGlass(.regular, in: Radius.md.shape, tinted: canAddMoreMedia)
           Image(systemName: iconName)
             .appFont(AppTextRole.title2)
             .foregroundStyle(iconForeground)
