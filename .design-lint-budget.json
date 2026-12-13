@@ -540,9 +540,6 @@
       "swiftlint.no_cornerradius_modifier" : 3,
       "swiftlint.no_raw_corner_radius" : 2
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Media/ComposerImageDropOverlay.swift" : {
-      "raw_color" : 3
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaGalleryView.swift" : {
       "raw_color" : 1,
       "raw_corner_radius" : 2,
@@ -1468,7 +1465,7 @@
     "legacy_material" : 25,
     "off_grid_spacing" : 192,
     "raw_animation" : 75,
-    "raw_color" : 775,
+    "raw_color" : 772,
     "raw_corner_radius" : 162,
     "raw_error_copy" : 63,
     "raw_font" : 322,
@@ -1484,5 +1481,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3287
+  "totalViolations" : 3284
 }

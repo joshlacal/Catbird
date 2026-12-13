@@ -85,14 +85,14 @@ struct ComposerImageDropOverlay: View {
   }
 
   private var iconBadgeFill: Color {
-    canAddMoreMedia ? theme.accentChrome.opacity(0.15) : theme.surface(.elevated)
+    canAddMoreMedia ? theme.surface(.card) : theme.surface(.elevated)
   }
 
   var body: some View {
     let contentCopy = resolvedCopy
     ZStack {
       Radius.md.shape
-        .fill(canAddMoreMedia ? theme.accentChrome.opacity(0.08) : theme.surface(.elevated).opacity(0.85))
+        .fill(canAddMoreMedia ? theme.surface(.card) : theme.surface(.elevated))
         .catbirdGlass(.clear, in: Radius.md.shape, tinted: canAddMoreMedia)
         .overlay {
           Radius.md.shape
