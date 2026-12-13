@@ -31,12 +31,14 @@ enum AccountLocalDataPurger {
     profileCache: ProfileCacheDatabase = .shared,
     imageCache: MLSImageCache = .shared,
     chatAvatars: ChatAvatarStore = .shared,
+    circleKeyStoreRegistry: CircleKeyStoreRegistry = .shared,
     deleteSiriInteractions: @Sendable (String) async -> Void = Self.defaultDeleteSiriInteractions
   ) async {
     guard !accountDID.isEmpty else { return }
     await imageCache.purge(for: accountDID)
     await profileCache.clear(accountDID: accountDID)
     await chatAvatars.clear(accountDID: accountDID)
+    await circleKeyStoreRegistry.invalidate(accountDID: accountDID)
     if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
       await deleteSiriInteractions(accountDidHash)
     }
@@ -49,7 +51,8 @@ enum AccountLocalDataPurger {
     do {
       try await INInteraction.delete(with: accountDidHash)
     } catch {
-      logger.debug("Could not delete Siri interactions for departed account: \(error.localizedDescription, privacy: .public)")
+      logger.debug(
+        "Could not delete Siri interactions for departed account: \(error.localizedDescription, privacy: .public)")
     }
   }
 }
@@ -83,7 +86,8 @@ enum ChatAvatarPrivacyMigration {
           try FileManager.default.removeItem(at: legacyDir)
         } catch {
           legacyRemoved = false
-          logger.error("Failed to remove legacy chat-avatars directory: \(error.localizedDescription, privacy: .public)")
+          logger.error(
+            "Failed to remove legacy chat-avatars directory: \(error.localizedDescription, privacy: .public)")
         }
       }
     }
