@@ -67,7 +67,7 @@
       _controller = State(initialValue: MLSConversationDetailController(conversationId: conversationId))
     }
 
-    var chatNavigationPath: Binding<NavigationPath> {
+    var chatNavigationPath: Binding<CatbirdNavigationPath> {
       sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
     }
 

@@ -162,7 +162,7 @@ final class SocialComponentLayoutTests: XCTestCase {
       )
       model.selectedProfileTab = .media
       let navigation = ProfileLayoutState()
-      navigation.path.append("retained-profile-destination")
+      navigation.path.append(NavigationDestination.profile("retained-profile-destination"))
       let profile = ProfileLayoutContent(state: state, model: model, navigation: navigation)
       try await self.captureSizes(
         component: "profile-germ", state: state, content: profile,
@@ -552,7 +552,7 @@ private struct ObservedLayoutContent<Content: View>: View {
 @MainActor
 @Observable
 private final class ProfileLayoutState {
-  var path = NavigationPath()
+  var path = CatbirdNavigationPath()
   var editing = false
 }
 

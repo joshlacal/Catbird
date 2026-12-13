@@ -24,7 +24,7 @@ struct FeedPostRow: View, Identifiable {
     // MARK: - Properties
     
     var viewModel: FeedPostViewModel
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var feedTypeIdentifier: String
     var tracksVisibilityForFeedback: Bool = true
     var visibilityContext: PostVisibilityContext = .public
@@ -41,7 +41,7 @@ struct FeedPostRow: View, Identifiable {
 
     init(
         viewModel: FeedPostViewModel,
-        navigationPath: Binding<NavigationPath>,
+        navigationPath: Binding<CatbirdNavigationPath>,
         feedTypeIdentifier: String,
         tracksVisibilityForFeedback: Bool = true,
         visibilityContext: PostVisibilityContext = .public,

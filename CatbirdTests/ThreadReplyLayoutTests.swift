@@ -569,14 +569,14 @@ struct ThreadReplyLayoutTests {
     #expect(identity(tapped, index: 1, count: 3) != identity(tapped))
 
     let cell = MainPostCell(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
-    cell.configure(post: tapped, appState: appState, sceneContext: scene, path: .constant(NavigationPath()))
+    cell.configure(post: tapped, appState: appState, sceneContext: scene, path: .constant(CatbirdNavigationPath()))
     let tappedIdentity = try #require(cell.configuredIdentity)
     cell.layoutIfNeeded()
     let initialHostingView = descendants(of: cell).first { String(describing: type(of: $0)).contains("Hosting") }
     #expect(initialHostingView != nil)
 
     cell.configure(
-      post: loaded, appState: appState, sceneContext: scene, path: .constant(NavigationPath()),
+      post: loaded, appState: appState, sceneContext: scene, path: .constant(CatbirdNavigationPath()),
       opThreadPostIndex: 1, opThreadPostCount: 3)
     #expect(cell.configuredIdentity != tappedIdentity)
     cell.layoutIfNeeded()
@@ -592,7 +592,7 @@ struct ThreadReplyLayoutTests {
     let tapped = try tappedPost("anchor", parent: nil)
 
     func view(_ post: AppBskyFeedDefs.PostView) -> ThreadViewMainPostView {
-      ThreadViewMainPostView(post: post, showLine: false, path: .constant(NavigationPath()), appState: appState)
+      ThreadViewMainPostView(post: post, showLine: false, path: .constant(CatbirdNavigationPath()), appState: appState)
     }
     #expect(view(tapped) == view(tapped))
     #expect(view(threadCopy(of: tapped, likes: 7)) != view(tapped))
@@ -625,7 +625,7 @@ struct ThreadReplyLayoutTests {
       parentAuthor: nil,
       appState: appState,
       sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()),
-      path: .constant(NavigationPath())
+      path: .constant(CatbirdNavigationPath())
     )
     #expect(cell.contentConfiguration != nil)
     #expect(!(cell.contentConfiguration is UIListContentConfiguration))
@@ -656,7 +656,7 @@ struct ThreadReplyLayoutTests {
       parentAuthor: nil,
       appState: appState,
       sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()),
-      path: .constant(NavigationPath())
+      path: .constant(CatbirdNavigationPath())
     )
     #expect(cell.contentConfiguration != nil)
     #expect(!(cell.contentConfiguration is UIListContentConfiguration))
@@ -711,7 +711,7 @@ struct ThreadReplyLayoutTests {
     func show(_ reply: (row: ThreadRow, item: AppBskyUnspeccedGetPostThreadV2.ThreadItem), in cell: ThreadRowCell) {
       cell.configure(
         row: reply.row, threadItem: reply.item, parentAuthor: nil, appState: appState,
-        sceneContext: scene, path: .constant(NavigationPath()))
+        sceneContext: scene, path: .constant(CatbirdNavigationPath()))
     }
     // No await between configuring and measuring, so PostView's async post swap can't run first.
     func height(of cell: ThreadRowCell) -> CGFloat {

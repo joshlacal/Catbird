@@ -94,7 +94,7 @@ struct SceneRuntimeFixture: View {
             )) {
               Text(verbatim: "Local route root")
                 .navigationTitle(Text(verbatim: "Scene root"))
-                .navigationDestination(for: NavigationDestination.self) { _ in
+                .navigationDestination(for: CatbirdRoute.self) { _ in
                   Text(verbatim: "Local route in \(scene.sceneID.uuidString)")
                     .accessibilityIdentifier("scene-runtime.destination")
                     .navigationTitle(Text(verbatim: "Scene marker"))

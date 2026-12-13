@@ -20,7 +20,7 @@ struct CirclesFeedView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @State private var model: CircleFeedModel?
   @State private var circles: [CircleSummary] = []
   @State private var isLoadingCircles = false
@@ -34,7 +34,7 @@ struct CirclesFeedView: View {
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
-  init(path: Binding<NavigationPath>) {
+  init(path: Binding<CatbirdNavigationPath>) {
     self._path = path
   }
 

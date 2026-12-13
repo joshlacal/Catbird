@@ -319,11 +319,11 @@ struct ListDetailView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   @State private var starterPackSourceList: AppBskyGraphDefs.ListView?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   
   let listURIString: String
   
-  init(listURIString: String, path: Binding<NavigationPath>) {
+  init(listURIString: String, path: Binding<CatbirdNavigationPath>) {
     self.listURIString = listURIString
     self._path = path
   }
@@ -1023,7 +1023,7 @@ struct ListDetailView: View {
 
 #if DEBUG
 #Preview("ListDetailView") {
-  @Previewable @State var path = NavigationPath()
+  @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ListDetailView(
       listURIString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.graph.list/example",

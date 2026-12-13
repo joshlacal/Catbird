@@ -343,7 +343,7 @@ struct CircleMediaLoaderTests {
 
     let postEmbed = PostEmbed(
       embed: .appBskyEmbedRecordWithMediaView(recordWithMediaView),
-      path: .constant(NavigationPath()),
+      path: .constant(CatbirdNavigationPath()),
       visibilityContext: .circle(circle),
       authorDID: memberDID
     )

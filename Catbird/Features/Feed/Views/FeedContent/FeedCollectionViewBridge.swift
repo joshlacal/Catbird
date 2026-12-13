@@ -18,7 +18,7 @@ import os
 struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     var headerView: AnyView?
     var trendingContent: TrendingFeedContent
@@ -75,7 +75,7 @@ struct FeedCollectionViewIntegrated: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     var body: some View {
@@ -115,7 +115,7 @@ struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     var headerView: AnyView? = nil
 
@@ -149,7 +149,7 @@ struct FeedCollectionViewWrapper: View {
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     var headerView: AnyView? = nil
 
@@ -349,7 +349,7 @@ struct FeedCollectionViewWrapper: View {
 struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     func makeUIViewController(context: Context) -> FeedCollectionViewControllerIntegrated {
@@ -378,7 +378,7 @@ struct FeedCollectionViewLegacy: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
     @Bindable var stateManager: FeedStateManager
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     var body: some View {

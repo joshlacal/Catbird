@@ -23,7 +23,7 @@ private let moderationFixtureLogger = Logger(subsystem: "blue.catbird", category
 @MainActor
 struct ModerationUIFixture: View {
   @State private var phase: Phase = .preparing
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var draftGuard = SettingsDraftGuard()
 
   private enum Phase {

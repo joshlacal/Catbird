@@ -666,7 +666,7 @@ struct CircleDestinationTests {
     #expect(deletedPosts.first?.circle == family)
 
     // PostView factory from FeedItem
-    let binding = Binding.constant(NavigationPath())
+    let binding = Binding.constant(CatbirdNavigationPath())
     let rowView = PostView.circleRow(item: feedItem, path: binding, appState: appState)!
     #expect(rowView.visibilityContext == .circle(family))
 
@@ -722,7 +722,7 @@ struct CircleDestinationTests {
     let family = CircleTestFixtures.family
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = await writableTestAppState(client: client)
-    let binding = Binding.constant(NavigationPath())
+    let binding = Binding.constant(CatbirdNavigationPath())
 
     if #available(iOS 18.0, *) {
       // Default initialization is public
@@ -761,7 +761,7 @@ struct CircleDestinationTests {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = await writableTestAppState(client: client)
     appState.circleService = service
-    let binding = Binding.constant(NavigationPath())
+    let binding = Binding.constant(CatbirdNavigationPath())
 
     // 1. ThreadRowView (ancestor and reply rows) with circle visibility context vs default public
     let threadItemPost = AppBskyUnspeccedDefs.ThreadItemPost(

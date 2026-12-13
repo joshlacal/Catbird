@@ -16,7 +16,7 @@ struct CircleDetailView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @State private var model: CircleFeedModel?
   @State private var ownerHandle: String?
   @State private var errorMessage: String?
@@ -27,7 +27,7 @@ struct CircleDetailView: View {
   @State private var accessRecovery = CircleAccessRecoveryHelper()
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
-  init(circle: CircleSummary, path: Binding<NavigationPath>) {
+  init(circle: CircleSummary, path: Binding<CatbirdNavigationPath>) {
     self.circle = circle
     self._path = path
   }

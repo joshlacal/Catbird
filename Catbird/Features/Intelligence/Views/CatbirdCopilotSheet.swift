@@ -70,7 +70,7 @@ struct CatbirdCopilotSheet: View {
   @State private var historyRefreshToken: Int = 0
   @State private var addToListTarget: AddToListTarget?
   @State private var editingSmartFilterRule: FeedFilterRule?
-  @State private var navigationPath = NavigationPath()
+  @State private var navigationPath = CatbirdNavigationPath()
   @State private var selectedTab: Int = 0
   @State private var successMessage: String?
   @State private var undoableProposal:
@@ -512,14 +512,7 @@ struct CatbirdCopilotSheet: View {
     .modifier(AskCatbirdURLRouting(onOpenURL: handleCopilotURL))
     .navigationTitle("Ask Catbird")
     .platformInlineNavigationTitle()
-    .navigationDestination(for: NavigationDestination.self) { destination in
-      NavigationHandler.viewForDestination(
-        destination,
-        path: $navigationPath,
-        appState: appState,
-        selectedTab: $selectedTab
-      )
-    }
+    .modifier(CatbirdRouteDestinationModifier(appState: appState, path: $navigationPath, selectedTab: $selectedTab))
     .toolbar {
       if isInspector {
         ToolbarItem(placement: .navigation) {

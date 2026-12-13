@@ -116,7 +116,7 @@ struct NativeFeedRowControllerTests {
     defer { sceneContext.invalidate() }
     // A row decided by a coordinator whose settings are resolved.
     let deciding = NativeFeedRowCoordinator(
-      navigationPath: .constant(NavigationPath()), appState: appState, sceneContext: sceneContext)
+      navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
     let post = try FeedRowTestPosts.cachedPost(postKey: "bailout")
     let byID = [post.id: post]
     deciding.beginSnapshot(
@@ -132,7 +132,7 @@ struct NativeFeedRowControllerTests {
     defer { state.cleanup() }
     let controller = FeedCollectionViewControllerIntegrated(
       stateManager: state, viewportState: viewport, sceneContext: sceneContext,
-      navigationPath: .constant(NavigationPath()))
+      navigationPath: .constant(CatbirdNavigationPath()))
     controller.loadViewIfNeeded()
     try #require(controller.nativeRowsForTesting.typography == nil)
 

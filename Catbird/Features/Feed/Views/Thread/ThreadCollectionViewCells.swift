@@ -40,7 +40,7 @@ final class ThreadRowCell: UICollectionViewCell {
     parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
     appState: AppState,
     sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     visibilityContext: PostVisibilityContext = .public,
     isActionLoading: Bool = false,
     onAction: (() -> Void)? = nil,
@@ -150,7 +150,7 @@ final class MainPostCell: UICollectionViewCell {
     post: AppBskyFeedDefs.PostView,
     appState: AppState,
     sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     opThreadPostIndex: Int? = nil,
     opThreadPostCount: Int? = nil,
     visibilityContext: PostVisibilityContext = .public,
@@ -290,7 +290,7 @@ final class BlockedAnchorCell: UICollectionViewCell {
     anchorURI: ATProtocolURI,
     appState: AppState,
     sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     onInvalidateHeight: (() -> Void)? = nil
   ) {
     backgroundColor = .clear

@@ -137,7 +137,7 @@ struct AdaptiveDetailNavigationTests {
   // MARK: - AdaptiveDetailListPathRelay
 
   @Test func compactModeReadsAppendsAndClearsBackingPath() {
-    var path = NavigationPath()
+    var path = CatbirdNavigationPath()
     let backing = Binding(get: { path }, set: { path = $0 })
     let relay = AdaptiveDetailListPathRelay()
     let listPath = relay.update(splitsDetail: false, backing: backing)
@@ -151,12 +151,12 @@ struct AdaptiveDetailNavigationTests {
     listPath.wrappedValue.append(NavigationDestination.profile("did:plc:bob"))
     #expect(path.count == 2)
 
-    listPath.wrappedValue = NavigationPath()
+    listPath.wrappedValue = CatbirdNavigationPath()
     #expect(path.isEmpty)
   }
 
   @Test func splitModeReadsEmptyReplacesDetailAndIgnoresEmptyWrites() {
-    var path = NavigationPath()
+    var path = CatbirdNavigationPath()
     path.append(NavigationDestination.profile("did:plc:alice"))
     path.append(NavigationDestination.profile("did:plc:bob"))
     let backing = Binding(get: { path }, set: { path = $0 })
@@ -167,7 +167,7 @@ struct AdaptiveDetailNavigationTests {
     #expect(listPath.wrappedValue.isEmpty)
 
     // Spurious empty write (e.g. compact→split stack teardown) must not wipe detail.
-    listPath.wrappedValue = NavigationPath()
+    listPath.wrappedValue = CatbirdNavigationPath()
     #expect(path.count == 2)
 
     // Navigating from the leading pane replaces the entire detail stack.
@@ -177,7 +177,7 @@ struct AdaptiveDetailNavigationTests {
   }
 
   @Test func preCapturedBindingFollowsCompactSplitCompactTransitions() {
-    var path = NavigationPath()
+    var path = CatbirdNavigationPath()
     let backing = Binding(get: { path }, set: { path = $0 })
     let relay = AdaptiveDetailListPathRelay()
 
@@ -202,7 +202,7 @@ struct AdaptiveDetailNavigationTests {
     #expect(path.count == 1)
 
     // Leading teardown writing empty while split leaves the detail intact.
-    captured.wrappedValue = NavigationPath()
+    captured.wrappedValue = CatbirdNavigationPath()
     #expect(path.count == 1)
 
     // Fold back to compact: the pre-captured binding sees the active detail path again.
@@ -210,13 +210,13 @@ struct AdaptiveDetailNavigationTests {
     #expect(captured.wrappedValue.count == 1)
 
     // Popping in compact clears the backing path.
-    captured.wrappedValue = NavigationPath()
+    captured.wrappedValue = CatbirdNavigationPath()
     #expect(path.isEmpty)
   }
 
   @Test func rebindingBackingPathRoutesCapturedRelayToNewPath() {
-    var firstPath = NavigationPath()
-    var secondPath = NavigationPath()
+    var firstPath = CatbirdNavigationPath()
+    var secondPath = CatbirdNavigationPath()
     let relay = AdaptiveDetailListPathRelay()
     let captured = relay.update(
       splitsDetail: true,
@@ -246,7 +246,7 @@ struct AdaptiveDetailNavigationTests {
     let manager = AppNavigationManager()
     manager.navigate(to: .hashtag("catbird"), in: 0)
 
-    var capturedEnvironmentPath: Binding<NavigationPath>?
+    var capturedEnvironmentPath: Binding<CatbirdNavigationPath>?
     let probe = AdaptiveNavigationTestHost(
       navigationManager: manager,
       onRootEnvironment: { envPath in capturedEnvironmentPath = envPath }
@@ -298,7 +298,7 @@ struct AdaptiveDetailNavigationTests {
 
 private struct AdaptiveNavigationTestHost: View {
   let navigationManager: AppNavigationManager
-  let onRootEnvironment: (Binding<NavigationPath>?) -> Void
+  let onRootEnvironment: (Binding<CatbirdNavigationPath>?) -> Void
 
   var body: some View {
     AdaptiveDetailNavigationStack(path: navigationManager.pathBinding(for: 0)) { _ in
@@ -311,7 +311,7 @@ private struct AdaptiveNavigationTestHost: View {
 
 private struct RootEnvironmentReader: View {
   @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
-  let onRead: (Binding<NavigationPath>?) -> Void
+  let onRead: (Binding<CatbirdNavigationPath>?) -> Void
 
   var body: some View {
     let _ = onRead(tabRootNavigationPath)

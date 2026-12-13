@@ -25,7 +25,7 @@
       _controller = State(initialValue: BlueskyConversationDetailController(convoId: convoId))
     }
 
-    private var chatNavigationPath: Binding<NavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
       sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
     }
 

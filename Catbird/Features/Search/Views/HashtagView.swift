@@ -3,7 +3,7 @@ import Petrel
 import SwiftUI
 struct HashtagView: View {
     let tag: String
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.colorScheme) private var colorScheme
@@ -568,7 +568,7 @@ struct HashtagFilterView: View {
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
-            HashtagView(tag: "bluesky", path: .constant(NavigationPath()))
+            HashtagView(tag: "bluesky", path: .constant(CatbirdNavigationPath()))
         }
   }
 }

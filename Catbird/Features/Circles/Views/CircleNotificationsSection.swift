@@ -11,9 +11,9 @@ import SwiftUI
 /// Section displaying private Circle notifications inside `NotificationsView`.
 struct CircleNotificationsSection: View {
   let appState: AppState
-  let navigationPath: Binding<NavigationPath>
+  let navigationPath: Binding<CatbirdNavigationPath>
 
-  init(appState: AppState, navigationPath: Binding<NavigationPath>) {
+  init(appState: AppState, navigationPath: Binding<CatbirdNavigationPath>) {
     self.appState = appState
     self.navigationPath = navigationPath
   }

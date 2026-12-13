@@ -127,7 +127,7 @@
       )
       return Controller(
         dataSource: source,
-        navigationPath: .constant(NavigationPath()),
+        navigationPath: .constant(CatbirdNavigationPath()),
         appState: appState,
         sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
       )

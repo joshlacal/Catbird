@@ -1174,7 +1174,7 @@ struct CachedFeedViewPostIdentityTests {
   @MainActor
   func rawFeedViewPostInitializerRendersWithoutCacheWrapper() async throws {
     let rawPost = try makeFeedViewPost(rkey: "raw-post-render-test")
-    let enhanced = EnhancedFeedPost(feedViewPost: rawPost, path: .constant(NavigationPath()))
+    let enhanced = EnhancedFeedPost(feedViewPost: rawPost, path: .constant(CatbirdNavigationPath()))
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: "did:plc:testuser", client: client)
     let renderer = ImageRenderer(content: enhanced.environment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID())).frame(width: 402))
@@ -1199,7 +1199,7 @@ struct CachedFeedViewPostIdentityTests {
       let slice = try #require(slices.first)
       #expect(slice.items.count == count)
       let cached = try #require(CachedFeedViewPost(from: slice, feedType: "timeline"))
-      let content = EnhancedFeedPost(cachedPost: cached, path: .constant(NavigationPath()))
+      let content = EnhancedFeedPost(cachedPost: cached, path: .constant(CatbirdNavigationPath()))
         .applyAppStateEnvironment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID()))
         .environment(\.fontManager, appState.fontManager)
         .environment(\.horizontalSizeClass, .compact)
@@ -1291,7 +1291,7 @@ struct CachedFeedViewPostIdentityTests {
   func enhancedFeedPostDoesNotSnapshotCachedPayloadInInitializer() throws {
     let post = try makeFeedViewPost(rkey: "lazy-payload-test")
     let cached = try #require(CachedFeedViewPost(from: post, feedType: "timeline"))
-    let enhanced = EnhancedFeedPost(cachedPost: cached, path: .constant(NavigationPath()))
+    let enhanced = EnhancedFeedPost(cachedPost: cached, path: .constant(CatbirdNavigationPath()))
 
     cached.serializedPost = Data("invalid-payload".utf8)
 

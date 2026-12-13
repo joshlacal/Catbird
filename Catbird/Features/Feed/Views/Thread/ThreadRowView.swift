@@ -27,7 +27,7 @@ struct ThreadRowView: View {
   /// Author of the row's parent, shown as "in reply to" when the parent is not
   /// the row directly above.
   private let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let measureRole: MeasureRole?
@@ -40,7 +40,7 @@ struct ThreadRowView: View {
     row: ThreadRow,
     threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem?,
     parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     measureRole: MeasureRole? = nil,
@@ -256,7 +256,7 @@ private struct ThreadReplyPostRow: View {
   let isReply: Bool
   let usesTreeGeometry: Bool
   let indentLevel: Int
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
@@ -307,7 +307,7 @@ private struct ThreadReplyPostRow: View {
 /// A blocked, missing or unreadable thread item in place of a post.
 private struct ThreadTombstoneRow: View {
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -376,7 +376,7 @@ private struct ThreadBlockedTombstone: View {
   let relationship: BlockRelationship
   let authorDID: String
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -394,7 +394,7 @@ private struct ThreadBlockedTombstone: View {
 /// The not-found tombstone, in its own view so the tombstone's branches stay small.
 private struct ThreadNotFoundTombstone: View {
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -479,7 +479,7 @@ struct ThreadAnchorPostView: View {
   /// otherwise carry a copy of it.
   private let post: EquatableBox<AppBskyFeedDefs.PostView>
   let showsLineFromParent: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let opThreadPostIndex: Int?
@@ -488,7 +488,7 @@ struct ThreadAnchorPostView: View {
   init(
     post: AppBskyFeedDefs.PostView,
     showsLineFromParent: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,

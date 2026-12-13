@@ -19,7 +19,7 @@ struct ThreadViewMainPostView: View, Equatable {
   let showLine: Bool
   let appState: AppState
   let visibilityContext: PostVisibilityContext
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
   @State private var viewModel: PostViewModel
@@ -33,7 +33,7 @@ struct ThreadViewMainPostView: View, Equatable {
   init(
     post: AppBskyFeedDefs.PostView,
     showLine: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,
@@ -55,7 +55,7 @@ struct ThreadViewMainPostView: View, Equatable {
   init(
     post: EquatableBox<AppBskyFeedDefs.PostView>,
     showLine: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,
@@ -468,7 +468,7 @@ private struct ThreadMainPostLayout: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let appState: AppState
   let visibilityContext: PostVisibilityContext
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
   let viewModel: PostViewModel
@@ -580,7 +580,7 @@ private struct ThreadMainPostHeader: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let appState: AppState
   let visibilityContext: PostVisibilityContext
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
   let viewModel: PostViewModel
@@ -1042,7 +1042,7 @@ private struct ThreadMainPostOptionsMenu: View {
 /// The post text, large and selectable.
 private struct ThreadMainPostText: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     if let feedPost = post.value.record.decoded(AppBskyFeedPost.self) {
@@ -1077,7 +1077,7 @@ private struct ThreadMainPostEmbed: View {
   /// The post's `ui(.contentMedia)`.
   let mediaModeration: ModerationUI
   let visibilityContext: PostVisibilityContext
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     if let embed = post.value.embed {
@@ -1098,7 +1098,7 @@ private struct ThreadMainPostEmbed: View {
 /// The tombstone shown when the record failed typed decoding.
 private struct ThreadMainPostNotFound: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     PostNotFoundView(uri: post.value.uri, reason: .parseError, path: $path)
@@ -1108,7 +1108,7 @@ private struct ThreadMainPostNotFound: View {
 /// Reply, repost, like and quote counts and known likers.
 private struct ThreadMainPostStats: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     PostStatsView(post: post.value, path: $path)
@@ -1121,7 +1121,7 @@ private struct ThreadMainPostStats: View {
 private struct ThreadMainPostActions: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let viewModel: PostViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     ActionButtonsView(
@@ -1156,7 +1156,7 @@ extension String {
       ThreadViewMainPostView(
         post: postView,
         showLine: false,
-        path: .constant(NavigationPath()),
+        path: .constant(CatbirdNavigationPath()),
         appState: appState
       )
     }

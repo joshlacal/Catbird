@@ -9,10 +9,10 @@ import SwiftUI
 import Petrel
 import OSLog
 
-public struct ContextualSuggestedFollowsSheet: View {
+struct ContextualSuggestedFollowsSheet: View {
     let actorDID: String
     let actorHandle: String
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -25,10 +25,10 @@ public struct ContextualSuggestedFollowsSheet: View {
     
     /// - Parameter initialSuggestions: Suggestions the caller already fetched. When provided,
     ///   the sheet shows them immediately instead of loading its own.
-    public init(
+    init(
         actorDID: String,
         actorHandle: String,
-        path: Binding<NavigationPath>,
+        path: Binding<CatbirdNavigationPath>,
         initialSuggestions: [AppBskyActorDefs.ProfileView]? = nil
     ) {
         self.actorDID = actorDID
@@ -38,7 +38,7 @@ public struct ContextualSuggestedFollowsSheet: View {
         self._isLoading = State(initialValue: initialSuggestions == nil)
     }
     
-    public var body: some View {
+    var body: some View {
         NavigationStack {
             Group {
                 if isLoading {

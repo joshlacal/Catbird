@@ -29,7 +29,7 @@ extension View {
 
 private struct ListLocalDestinationView: View {
   let destination: ListLocalDestination
-  @State private var unusedPath = NavigationPath()
+  @State private var unusedPath = CatbirdNavigationPath()
 
   var body: some View {
     switch destination {

@@ -24,7 +24,7 @@ struct FeedCollectionView: View {
     @Bindable var stateManager: FeedStateManager
     
     /// Navigation path for SwiftUI navigation
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     
     /// Optional callback for scroll offset changes
     let onScrollOffsetChanged: ((CGFloat) -> Void)?
@@ -36,7 +36,7 @@ struct FeedCollectionView: View {
     
     init(
         stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
+        navigationPath: Binding<CatbirdNavigationPath>,
         onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
         headerView: AnyView? = nil
     ) {
@@ -77,7 +77,7 @@ extension FeedCollectionView {
     /// Creates a feed collection view with just the essential parameters
     init(
         stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
+        navigationPath: Binding<CatbirdNavigationPath>,
         headerView: AnyView? = nil
     ) {
         self.init(
@@ -112,7 +112,7 @@ extension FeedCollectionView {
     static func create(
         for feedType: FetchType,
         appState: AppState,
-        navigationPath: Binding<NavigationPath>
+        navigationPath: Binding<CatbirdNavigationPath>
     ) -> some View {
         // Use a wrapper view that manages the persistence and state
         FeedCollectionWrapper(
@@ -127,7 +127,7 @@ extension FeedCollectionView {
 struct SimpleFeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false
@@ -184,7 +184,7 @@ struct SimpleFeedCollectionWrapper: View {
 struct FeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false

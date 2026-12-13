@@ -7,7 +7,7 @@ import SwiftUI
 struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   @Environment(AppState.self) private var appState
   @Bindable var dataSource: DataSource
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   var title: String = String(localized: "Chat", comment: "Default navigation title for a chat conversation")
   /// The conversation kind; an encrypted chat shows a lock beside its title.
   var kind: ChatConversationKind = .bluesky

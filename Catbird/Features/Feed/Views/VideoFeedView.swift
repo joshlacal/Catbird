@@ -17,7 +17,7 @@ public struct VideoFeedView: View {
 
   public let feedURI: String
   public let initialPost: AppBskyFeedDefs.PostView?
-  @Binding public var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
@@ -45,14 +45,14 @@ public struct VideoFeedView: View {
   private var contentVisibilityObserver: ((VideoFeedItem) -> Void)?
   @Environment(\.moderationPolicy) private var moderationPolicy
 
-  public init(
+  init(
     feedURI: String = VideoFeedView.thevidsURI,
     initialPost: AppBskyFeedDefs.PostView? = nil,
-    path: Binding<NavigationPath>? = nil
+    path: Binding<CatbirdNavigationPath>? = nil
   ) {
     self.feedURI = feedURI
     self.initialPost = initialPost
-    self._path = path ?? .constant(NavigationPath())
+    self._path = path ?? .constant(CatbirdNavigationPath())
   }
 
   /// Exercise the production fetch/publication/remount path with local players.

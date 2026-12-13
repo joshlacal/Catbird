@@ -150,7 +150,12 @@ struct MessageRequestsScreen: View {
           destination(for: route)
         }
         .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: $path, appState: appState, selectedTab: $sheetTab)
+          NavigationHandler.viewForDestination(
+            destination,
+            path: CatbirdNavigationPath.bridging(to: $path),
+            appState: appState,
+            selectedTab: $sheetTab
+          )
         }
     }
     .modifier(MessageRequestsSheetFrame())

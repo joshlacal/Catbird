@@ -5,7 +5,7 @@ import SwiftUI
 // MARK: - Profile Tab Selector
 
 struct ProfileTabSelector: View {
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Binding var selectedTab: ProfileTab
   var onTabChange: ((ProfileTab) -> Void)?
   let isLabeler: Bool
@@ -94,7 +94,7 @@ struct ListRow: View {
 #Preview("ProfileTabSelector") {
   @Previewable @State var tab = ProfileTab.posts
   ProfileTabSelector(
-    path: .constant(NavigationPath()),
+    path: .constant(CatbirdNavigationPath()),
     selectedTab: $tab,
     isLabeler: false
   )

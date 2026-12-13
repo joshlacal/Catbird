@@ -14,7 +14,7 @@ import SwiftUI
 struct CatalogNotificationsSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var selectedFilter = 0
 
   var body: some View {

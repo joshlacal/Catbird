@@ -243,7 +243,11 @@ extension FeedProductPageView {
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(preview.posts, id: \.id) { post in
               VStack(spacing: 0) {
-                EnhancedFeedPost(feedViewPost: post, path: $path, isReadOnly: true)
+                EnhancedFeedPost(
+                  feedViewPost: post,
+                  path: CatbirdNavigationPath.bridging(to: $path),
+                  isReadOnly: true
+                )
                   .padding(.horizontal, 8)
                 Divider()
               }

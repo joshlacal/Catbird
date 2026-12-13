@@ -12,7 +12,7 @@ import SwiftUI
 /// Screen for viewing posts associated with a specific topic (queried via searchPostsV2).
 public struct TopicFeedView: View {
   public let topic: String
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(AppState.self) private var appState
 
   public enum Tab: String, CaseIterable, Identifiable {
@@ -40,7 +40,7 @@ public struct TopicFeedView: View {
   @State private var visitedTabs: Set<Tab> = [.top]
   @State private var topTabState = TopicTabState(sort: "top")
   @State private var latestTabState = TopicTabState(sort: "latest")
-  init(topic: String, path: Binding<NavigationPath>) {
+  init(topic: String, path: Binding<CatbirdNavigationPath>) {
     self.topic = topic
     self._path = path
   }
@@ -115,7 +115,7 @@ public struct TopicFeedView: View {
 private struct TopicTabContentView: View {
   let topic: String
   @Bindable var state: TopicTabState
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let scrollsToTop: Bool
 

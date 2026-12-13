@@ -51,20 +51,13 @@ struct ActivitySubscriptionsView: View {
       } else {
         Section("Subscriptions") {
           ForEach(service.subscriptions) { entry in
-            Group {
-              if settingsDraftGuard == nil {
-                NavigationLink(value: NavigationDestination.profile(entry.profile.did)) {
-                  ActivitySubscriptionRow(entry: entry, onOpenProfile: nil)
-                }
-              } else {
-                ActivitySubscriptionRow(
-                  entry: entry,
-                  onOpenProfile: sceneContext.map { ctx in
-                    { ctx.navigationManager.navigate(to: .profile(entry.profile.did)) }
-                  }
-                )
+            ActivitySubscriptionRow(
+              entry: entry,
+              showsDisclosureChevron: settingsDraftGuard == nil,
+              onOpenProfile: sceneContext.map { ctx in
+                { ctx.navigationManager.navigate(to: .profile(entry.profile.did)) }
               }
-            }
+            )
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
         }
@@ -132,6 +125,7 @@ private struct ActivitySubscriptionRow: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
   let entry: ActivitySubscriptionService.SubscriptionEntry
+  let showsDisclosureChevron: Bool
   let onOpenProfile: (() -> Void)?
   @State private var actionError: String?
 
@@ -142,7 +136,15 @@ private struct ActivitySubscriptionRow: View {
       HStack(spacing: Space.md) {
         if let onOpenProfile {
           Button(action: onOpenProfile) {
-            profileSummaryContent
+            HStack(spacing: Space.sm) {
+              profileSummaryContent
+              if showsDisclosureChevron {
+                Image(systemName: "chevron.forward")
+                  .appFont(AppTextRole.caption.weight(.semibold))
+                  .foregroundStyle(theme.text(.tertiary))
+                  .accessibilityHidden(true)
+              }
+            }
           }
           .buttonStyle(.plain)
           .accessibilityHint(

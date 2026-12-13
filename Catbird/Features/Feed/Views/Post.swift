@@ -24,7 +24,7 @@ struct Post: View, Equatable {
     let post: AppBskyFeedPost
     let isSelectable: Bool
     let useUIKitSelectableText: Bool
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @State private var showTranslation = false
     @State private var translatedText: String?
     @State private var translationConfig: Any? // Use Any instead of specific type for cross-platform compatibility
@@ -52,7 +52,7 @@ struct Post: View, Equatable {
     private let letterSpacing: CGFloat
 
     // public initalizer
-    public init(post: AppBskyFeedPost, isSelectable: Bool, path: Binding<NavigationPath>,
+    init(post: AppBskyFeedPost, isSelectable: Bool, path: Binding<CatbirdNavigationPath>,
 //                textSize: CGFloat = 17,
 //                textStyle: Font.TextStyle = .body,
 //                textDesign: Font.Design = .default,

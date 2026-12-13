@@ -14,7 +14,7 @@ struct MacOSDetailRouter: View {
   @Binding var selection: SidebarItem?
 
   /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
-  @Binding var navigationPaths: [SidebarItem: NavigationPath]
+  @Binding var navigationPaths: [SidebarItem: CatbirdNavigationPath]
 
   /// Feed display names resolved by the sidebar so window/nav titles never show raw AT URIs.
   var resolvedFeedTitles: [String: String] = [:]
@@ -61,7 +61,7 @@ struct MacOSDetailRouter: View {
   @ViewBuilder
   private func feedDetail(fetchType: FetchType) -> some View {
     let sidebarItem = SidebarItem.feed(fetchType)
-    let pathBinding: Binding<NavigationPath> = {
+    let pathBinding: Binding<CatbirdNavigationPath> = {
       if case .timeline = fetchType {
         return sceneContext.navigationManager.pathBinding(for: 0)
       }
@@ -74,13 +74,7 @@ struct MacOSDetailRouter: View {
         path: pathBinding
       )
       .navigationTitle(feedName(for: fetchType))
-      .navigationDestination(for: NavigationDestination.self) { destination in
-        NavigationHandler.viewForDestination(
-          destination,
-          path: pathBinding,
-          appState: appState
-        )
-      }
+      .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
     }
   }
 
@@ -114,13 +108,7 @@ struct MacOSDetailRouter: View {
         path: pathBinding
       )
       .id(appState.userDID)
-      .navigationDestination(for: NavigationDestination.self) { destination in
-        NavigationHandler.viewForDestination(
-          destination,
-          path: pathBinding,
-          appState: appState
-        )
-      }
+      .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
     }
   }
 
@@ -131,13 +119,7 @@ struct MacOSDetailRouter: View {
     return NavigationStack(path: pathBinding) {
       BookmarksView(path: pathBinding)
         .id(appState.userDID)
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(
-            destination,
-            path: pathBinding,
-            appState: appState
-          )
-        }
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: pathBinding))
     }
   }
 
@@ -150,9 +132,9 @@ struct MacOSDetailRouter: View {
 
   // MARK: - Path & Tab Selection Management
 
-  private func localPathBinding(for item: SidebarItem) -> Binding<NavigationPath> {
+  private func localPathBinding(for item: SidebarItem) -> Binding<CatbirdNavigationPath> {
     Binding(
-      get: { navigationPaths[item] ?? NavigationPath() },
+      get: { navigationPaths[item] ?? CatbirdNavigationPath() },
       set: { navigationPaths[item] = $0 }
     )
   }

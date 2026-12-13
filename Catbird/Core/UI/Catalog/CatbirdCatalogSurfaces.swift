@@ -101,7 +101,7 @@ struct CatbirdCatalogSurfaceView: View {
 struct CatalogFeedSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var selectedFeedChip = 0
 
   private static let shapes: [PreviewFixtures.PostShape] = [
@@ -192,7 +192,7 @@ private struct CatalogComposeFABOverlay: ViewModifier {
 struct CatalogThreadSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
 
   var body: some View {
     NavigationStack(path: $path) {
@@ -252,7 +252,7 @@ struct CatalogThreadSurface: View {
 struct CatalogProfileSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var followState: FollowButtonState = .following
   @State private var isSubscribed = false
   @State private var selectedTab = 0
@@ -381,7 +381,7 @@ struct CatalogProfileSurface: View {
 struct CatalogSearchSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var query = ""
   @State private var selectedScope = 0
 

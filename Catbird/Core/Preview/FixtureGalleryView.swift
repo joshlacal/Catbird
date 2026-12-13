@@ -15,7 +15,7 @@ import SwiftUI
 struct FixtureGalleryView: View {
   @State private var appState: AppState?
   @State private var sceneContext: SceneNavigationContext?
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
 
   private static let postShapes: [PreviewFixtures.PostShape] = [
     .textShort, .facets, .images4, .externalThumb, .gallery6, .recordWithMedia, .selfLabels

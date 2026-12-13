@@ -11,7 +11,7 @@ import Petrel
 /// Card component for displaying a starter pack preview in feeds
 struct StarterPackCardView: View {
     let starterPack: AppBskyGraphDefs.StarterPackViewBasic
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.embedCornerRadius) private var embedCornerRadius

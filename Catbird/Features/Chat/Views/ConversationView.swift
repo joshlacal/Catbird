@@ -22,7 +22,7 @@ struct ConversationView: View {
   @State private var draftSceneID: UUID?
   @State private var shareAwaitingReplacement: PendingChatShare?
   @State private var showShareReplacement = false
-  private var chatNavigationPath: Binding<NavigationPath> {
+  private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
   }
 

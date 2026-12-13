@@ -29,7 +29,7 @@ struct ConversationManagementView: View {
   @State private var editedName = ""
   /// The sheet's own stack, so member and profile taps push here whether the
   /// sheet was opened from a conversation or from the conversation list.
-  @State private var sheetPath = NavigationPath()
+  @State private var sheetPath = CatbirdNavigationPath()
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ConversationManagementView")
 
@@ -146,14 +146,13 @@ struct ConversationManagementView: View {
           }
         }
       }
-      .navigationDestination(for: NavigationDestination.self) { destination in
-        NavigationHandler.viewForDestination(
-          destination,
-          path: $sheetPath,
+      .modifier(
+        CatbirdRouteDestinationModifier(
           appState: appState,
+          path: $sheetPath,
           selectedTab: .constant(AppNavigationManager.chatTabIndex)
         )
-      }
+      )
       .sheet(isPresented: $showingAddMembers) {
         AddGroupMembersSheet(convoId: convo.id, existingMemberDIDs: Set(memberIDs))
       }
@@ -435,7 +434,7 @@ struct ConversationManagementView: View {
     if isCurrentUser || member.isDeletedBlueskyChatAccount {
       GroupMemberRow(member: member, isCurrentUser: isCurrentUser)
     } else {
-      NavigationLink(value: NavigationDestination.profile(member.did.didString())) {
+      NavigationLink(value: CatbirdRoute.destination(.profile(member.did.didString()))) {
         GroupMemberRow(member: member, isCurrentUser: false)
       }
     }

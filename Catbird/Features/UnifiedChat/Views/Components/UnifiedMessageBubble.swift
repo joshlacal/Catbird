@@ -67,7 +67,7 @@ enum UnifiedMessageGrouping {
 /// Unified message bubble component with Liquid Glass support for iOS 26+
 struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   let message: Message
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   var onReactionTapped: ((String) -> Void)?
   var onAddReaction: ((String) -> Void)?
   var onRequestEmojiPicker: ((String) -> Void)?
@@ -956,14 +956,14 @@ private extension Color {
   return VStack(spacing: 16) {
     UnifiedMessageBubble(
       message: PreviewMessage(),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
     UnifiedMessageBubble(
       message: PreviewMessage(
         text: "This is my reply!",
         isFromCurrentUser: true
       ),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
   }
   .padding()

@@ -126,7 +126,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
       controller = FeedCollectionViewControllerIntegrated(
         stateManager: state, viewportState: viewportState,
         sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()),
-        navigationPath: .constant(NavigationPath()))
+        navigationPath: .constant(CatbirdNavigationPath()))
       controller.enableUpdateDiagnostics()
       let topic = AppBskyUnspeccedDefs.TrendView(
         topic: "fixture", displayName: "Fixture Trending", description: "Local layout fixture",
@@ -233,7 +233,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
       self.sceneContext = SceneNavigationContext(appState: state.appState, sceneID: UUID())
       controller = FeedCollectionViewControllerIntegrated(stateManager: state,
         viewportState: viewportState, sceneContext: sceneContext,
-        navigationPath: .constant(NavigationPath()))
+        navigationPath: .constant(CatbirdNavigationPath()))
       window = UIWindow(windowScene: scene)
       window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)
       window.backgroundColor = .systemBackground
@@ -279,7 +279,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
       // UIKit owns the outgoing/incoming appearance callbacks during root replacement.
       let replacement = FeedCollectionViewControllerIntegrated(stateManager: state,
         viewportState: viewportState, sceneContext: sceneContext,
-        navigationPath: .constant(NavigationPath()))
+        navigationPath: .constant(CatbirdNavigationPath()))
       controller = replacement
       window.rootViewController = replacement
       await replacement.performUpdate()
@@ -476,7 +476,7 @@ final class FeedLoadPerformanceTests: XCTestCase {
     let controller = FeedCollectionViewControllerIntegrated(
       stateManager: state, viewportState: FeedViewportState(),
       sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()),
-      navigationPath: .constant(NavigationPath()))
+      navigationPath: .constant(CatbirdNavigationPath()))
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)

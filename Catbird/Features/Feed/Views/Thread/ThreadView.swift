@@ -17,7 +17,7 @@ struct ThreadView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     let visibilityContext: PostVisibilityContext
     @State private var circleUnavailable = false
     @State private var anchorPost: AppBskyFeedDefs.PostView?
@@ -25,7 +25,7 @@ struct ThreadView: View {
     
     init(
         postURI: ATProtocolURI,
-        path: Binding<NavigationPath>,
+        path: Binding<CatbirdNavigationPath>,
         visibilityContext: PostVisibilityContext = .public
     ) {
         self.postURI = postURI
@@ -218,7 +218,7 @@ struct ThreadView: View {
 /// iOS wrapper around the high-performance UIKit thread view
 private struct UIKitThreadViewWrapper: View {
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     let appState: AppState
     let visibilityContext: PostVisibilityContext
     let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
@@ -245,7 +245,7 @@ private struct SwiftUIThreadView: View {
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     let visibilityContext: PostVisibilityContext
     let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
     @State private var threadManager: ThreadManager?
@@ -686,7 +686,7 @@ extension ThreadView {
   public static func circleThread(
     uri: ATProtocolURI,
     circle: CircleSummary,
-    path: Binding<NavigationPath>
+    path: Binding<CatbirdNavigationPath>
   ) -> ThreadView {
     ThreadView(
       postURI: uri,
@@ -698,7 +698,7 @@ extension ThreadView {
 
 #if DEBUG
 #Preview("ThreadView") {
-  @Previewable @State var path = NavigationPath()
+  @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ThreadView(
       postURI: #atURI("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c"),

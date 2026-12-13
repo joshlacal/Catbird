@@ -31,7 +31,7 @@ struct UnifiedEmbedView: View {
   let embed: UnifiedEmbed
   var isOwnMessage: Bool = false
   var mlsConversationID: String?
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -525,7 +525,7 @@ private struct ChatMediaAspectLayout: Layout {
 private struct RecordEmbedContainer: View {
   let card: ChatSharedPostCard
   let accountDID: String
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
 
   private var uriString: String { card.uri }
 
@@ -783,7 +783,7 @@ extension View {
           description: "This is a description of the linked content.",
           thumbnailURL: nil
         )),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
 
     UnifiedEmbedView(
@@ -792,19 +792,19 @@ extension View {
           uri: "at://did:plc:123/app.bsky.feed.post/abc",
           cid: "bafyreib..."
         )),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
 
     UnifiedEmbedView(
       embed: .groupInvite(
         .preview(name: "Bird Watchers", memberCount: 12, memberLimit: 50, code: "abc123")
       ),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
 
     UnifiedEmbedView(
       embed: .groupInvite(.unavailable(code: "abc123")),
-      navigationPath: .constant(NavigationPath())
+      navigationPath: .constant(CatbirdNavigationPath())
     )
   }
   .padding()

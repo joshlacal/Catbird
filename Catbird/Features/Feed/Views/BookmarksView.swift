@@ -18,7 +18,7 @@ struct BookmarksView: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @State private var viewModel = BookmarksViewModel()
 
@@ -350,7 +350,7 @@ struct BookmarksView: View {
 
 #if DEBUG
 #Preview("BookmarksView") {
-  @Previewable @State var path = NavigationPath()
+  @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     BookmarksView(path: $path)
   }

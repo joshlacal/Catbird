@@ -11,7 +11,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private var appState: AppState
   private var sceneContext: SceneNavigationContext
   private let postURI: ATProtocolURI
-  private var path: Binding<NavigationPath>
+  private var path: Binding<CatbirdNavigationPath>
   let visibilityContext: PostVisibilityContext
 
   private var threadManager: ThreadManager?
@@ -226,7 +226,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     appState: AppState,
     sceneContext: SceneNavigationContext,
     postURI: ATProtocolURI,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     visibilityContext: PostVisibilityContext = .public
   ) {
     self.appState = appState

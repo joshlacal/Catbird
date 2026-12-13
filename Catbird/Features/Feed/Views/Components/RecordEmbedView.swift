@@ -9,7 +9,7 @@ import Nuke
 /// post never adds a second gate for these causes.
 struct RecordEmbedView: View {
     let record: AppBskyEmbedRecord.ViewRecordUnion
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @Environment(\.postID) var postID
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(AppState.self) private var appState
@@ -99,7 +99,7 @@ struct RecordEmbedView: View {
     /// record; callers pass none.
     init(
         record: AppBskyEmbedRecord.ViewRecordUnion,
-        path: Binding<NavigationPath>,
+        path: Binding<CatbirdNavigationPath>,
         useFullPostStyle: Bool = false,
         enclosingAuthorDID: String? = nil
     ) {

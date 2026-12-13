@@ -302,7 +302,7 @@ struct MainContentView: View {
   @State private var showingGroupChatCode: String?
   @State private var showingEncryptedGroupInviteFragment: String?
   @State private var isRestoringFeed = false // Prevent saving during account switch
-  @State private var drawerNavigationPath = NavigationPath()
+  @State private var drawerNavigationPath = CatbirdNavigationPath()
 
   private var navigationManager: AppNavigationManager {
     sceneContext.navigationManager
@@ -637,7 +637,7 @@ struct MainContentView: View {
     .onChange(of: isDrawerOpen) { _, newValue in
       // When drawer closes, reset the drawer navigation path to prevent stale state
       if !newValue {
-        drawerNavigationPath = NavigationPath()
+        drawerNavigationPath = CatbirdNavigationPath()
       }
     }
     .onChange(of: drawerNavigationPath) { _, newPath in
@@ -668,7 +668,7 @@ struct MainContentView: View {
 
       // Clear drawer state
       isDrawerOpen = false
-      drawerNavigationPath = NavigationPath()
+      drawerNavigationPath = CatbirdNavigationPath()
 
       // THEN restore last feed for new account asynchronously
       Task {
@@ -1487,7 +1487,7 @@ private struct MainTabBarPlatformModifier: ViewModifier {
 private struct MainDrawerContent: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
-  @Binding var drawerNavigationPath: NavigationPath
+  @Binding var drawerNavigationPath: CatbirdNavigationPath
   @Binding var selectedFeed: FetchType
   @Binding var currentFeedName: String
   @Binding var isDrawerOpen: Bool
@@ -1507,13 +1507,7 @@ private struct MainDrawerContent: View {
       }
       .equatable()
       .containerBackground(.clear, for: .navigation)
-      .navigationDestination(for: NavigationDestination.self) { destination in
-        NavigationHandler.viewForDestination(
-          destination,
-          path: $drawerNavigationPath,
-          appState: appState
-        )
-      }
+      .modifier(CatbirdRouteDestinationModifier(appState: appState, path: $drawerNavigationPath))
       // Native toolbar items for the drawer. These are ALWAYS present in
       // the view tree — visibility is driven by opacity / hit-testing /
       // accessibility, never by conditional structural insertion. Toggling
@@ -1719,7 +1713,7 @@ private struct IPadSidebarLibraryTabView: View {
 
   let kind: Kind
 
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
 
   var body: some View {
     AdaptiveDetailNavigationStack(path: $path) { listPath in
@@ -1743,7 +1737,7 @@ private struct IPadSidebarLibraryTabView: View {
   }
 
   @ViewBuilder
-  private func rootContent(path: Binding<NavigationPath>) -> some View {
+  private func rootContent(path: Binding<CatbirdNavigationPath>) -> some View {
     switch kind {
     case .bookmarks:
       BookmarksView(path: path)
@@ -1765,7 +1759,7 @@ private struct IPadSidebarFeedTabView: View {
 
   let entry: IPadSidebarFeedEntry
 
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
   @State private var showingQuickFilter = false
   @State private var feedContext = HomeFeedContextModel()
 

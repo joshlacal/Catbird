@@ -576,7 +576,7 @@ struct ContentWarningCellResizeTests {
       )
     )
 
-    var path = NavigationPath()
+    var path = CatbirdNavigationPath()
     let pathBinding = Binding(get: { path }, set: { path = $0 })
     var mainPostInvalidateCount = 0
     var threadRowInvalidateCount = 0

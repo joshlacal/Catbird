@@ -444,7 +444,7 @@ struct CircleNotificationTests {
     let missingSubjectNotif = makeNotification(id: "n3", reason: .value_reply, circle: familyCircle, subjectRkey: nil)
     let inviteNotif = makeNotification(id: "n4", reason: .value_invite, circle: familyCircle, subjectRkey: nil)
 
-    var navigationPath = NavigationPath()
+    var navigationPath = CatbirdNavigationPath()
 
     // Test reply with subject
     if case .value_reply = replyNotif.reason, let subject = replyNotif.subject {

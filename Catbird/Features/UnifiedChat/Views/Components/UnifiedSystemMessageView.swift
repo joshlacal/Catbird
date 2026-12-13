@@ -3,7 +3,7 @@ import SwiftUI
 /// Component for rendering system events and grouped system updates in unified chat streams
 struct UnifiedSystemMessageView: View {
   let message: BlueskyMessageAdapter
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   var onToggleGroup: (() -> Void)? = nil
   var onInviteLinkAction: (() -> Void)? = nil
 

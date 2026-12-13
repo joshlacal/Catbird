@@ -316,7 +316,7 @@ struct RefinedSearchView: View {
     
     // MARK: - Computed Properties
     
-    private var navigationPath: Binding<NavigationPath> {
+    private var navigationPath: Binding<CatbirdNavigationPath> {
         sceneContext.navigationManager.pathBinding(for: 1)
     }
 
@@ -402,15 +402,13 @@ struct RefinedSearchView: View {
         #else
         NavigationStack(path: navigationPath) {
             mainContentContainer(navigationPath: navigationPath)
-                .navigationDestination(for: NavigationDestination.self) { destination in
-                    destinationView(for: destination, path: navigationPath)
-                }
+                .modifier(CatbirdRouteDestinationModifier(appState: appState, path: navigationPath))
         }
         #endif
     }
 
     @ViewBuilder
-    private func mainContentContainer(navigationPath: Binding<NavigationPath>) -> some View {
+    private func mainContentContainer(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         ZStack {
             // Full-width semantic background layer (respects Dim and Black themes)
             Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
@@ -541,7 +539,7 @@ struct RefinedSearchView: View {
     
     // Custom contentTypeSegment removed in favor of native .searchScopes
     
-    private func mainContentArea(navigationPath: Binding<NavigationPath>) -> some View {
+    private func mainContentArea(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         Group {
             switch viewModel.searchState {
             case .idle:
@@ -579,7 +577,7 @@ struct RefinedSearchView: View {
         }
     }
     
-    private func discoveryView(navigationPath: Binding<NavigationPath>) -> some View {
+    private func discoveryView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         DiscoveryView(
             viewModel: viewModel,
             path: navigationPath,
@@ -619,7 +617,7 @@ struct RefinedSearchView: View {
     /// interactive rows (especially the `arrow.up.left` refill button) never race
     /// UIKit's UISearchController suggestion table dismissal (ctl #13).
     @ViewBuilder
-    private func ipadSearchOverlay(navigationPath: Binding<NavigationPath>) -> some View {
+    private func ipadSearchOverlay(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         List {
             if !trimmedSearchText.isEmpty {
                 typeaheadSuggestions(navigationPath: navigationPath)
@@ -733,7 +731,7 @@ struct RefinedSearchView: View {
         }
     }
     
-    private func typeaheadView(navigationPath: Binding<NavigationPath>) -> some View {
+    private func typeaheadView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         TypeaheadView(
             viewModel: viewModel,
             path: navigationPath,
@@ -741,7 +739,7 @@ struct RefinedSearchView: View {
         )
     }
     
-    private func resultsView(navigationPath: Binding<NavigationPath>) -> some View {
+    private func resultsView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         @Bindable var bindableViewModel = viewModel
         return ResultsView(
             viewModel: viewModel,
@@ -857,7 +855,7 @@ struct RefinedSearchView: View {
     /// the page, on macOS they drop down from the toolbar field. Three distinct
     /// states: typing (query + typeahead), history, and no history yet.
     @ViewBuilder
-    private func searchSuggestionsContent(navigationPath: Binding<NavigationPath>) -> some View {
+    private func searchSuggestionsContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         if !trimmedSearchText.isEmpty {
             typeaheadSuggestions(navigationPath: navigationPath)
         } else if hasSearchHistory {
@@ -884,7 +882,7 @@ struct RefinedSearchView: View {
     }
 
     @ViewBuilder
-    private func typeaheadSuggestions(navigationPath: Binding<NavigationPath>) -> some View {
+    private func typeaheadSuggestions(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         let trimmed = trimmedSearchText
         let matchingRecent = matchingRecentSearches
         let profiles = viewModel.typeaheadProfiles
@@ -994,7 +992,7 @@ struct RefinedSearchView: View {
     }
 
     @ViewBuilder
-    private func searchHistorySuggestions(navigationPath: Binding<NavigationPath>) -> some View {
+    private func searchHistorySuggestions(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
         if !viewModel.recentProfileSearches.isEmpty {
             RecentProfilesSection(
                 profiles: viewModel.recentProfileSearches,
@@ -1244,7 +1242,7 @@ struct RefinedSearchView: View {
     // MARK: - Navigation Handling
     
     @ViewBuilder
-    private func destinationView(for destination: NavigationDestination, path: Binding<NavigationPath>) -> some View {
+    private func destinationView(for destination: NavigationDestination, path: Binding<CatbirdNavigationPath>) -> some View {
         NavigationHandler.viewForDestination(
             destination,
             path: path,
@@ -1261,7 +1259,7 @@ struct RefinedSearchView: View {
             // Reselecting a deeper destination returns to Search first.
             // Keep the query and results available when the root reappears.
             isSearchFieldFocused = false
-            navigationPath.wrappedValue = NavigationPath()
+            navigationPath.wrappedValue = CatbirdNavigationPath()
         } else {
             // Ordinary tab reselection focuses search; no timed double tap is needed.
             isSearchFieldFocused = true
@@ -1358,7 +1356,7 @@ struct RefinedSearchView: View {
         }
     }
     
-    private func handleProfileSelection(_ profile: AppBskyActorDefs.ProfileViewBasic, navigationPath: Binding<NavigationPath>) {
+    private func handleProfileSelection(_ profile: AppBskyActorDefs.ProfileViewBasic, navigationPath: Binding<CatbirdNavigationPath>) {
         isSearchFieldFocused = false
         viewModel.addRecentProfileSearchBasic(profile: profile)
         navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))

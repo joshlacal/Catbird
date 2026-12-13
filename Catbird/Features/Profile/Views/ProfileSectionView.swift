@@ -5,7 +5,7 @@ import SwiftUI
 struct ProfileSectionView: View {
     let viewModel: ProfileViewModel
     let tab: ProfileTab
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var isInitialLoading = true
@@ -494,14 +494,14 @@ private struct SectionTitleDisplayModifier: ViewModifier {
 /// registered the navigation destination.
 struct ProfileSectionHostView: View {
     let tab: ProfileTab
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     @State private var viewModel: ProfileViewModel
 
     /// - Parameter profileViewModel: The view model of the profile screen that opened this
     ///   section, reused when it is for `did` and this account; otherwise this view loads the
     ///   profile itself.
     init(
-        did: String, tab: ProfileTab, appState: AppState, path: Binding<NavigationPath>,
+        did: String, tab: ProfileTab, appState: AppState, path: Binding<CatbirdNavigationPath>,
         profileViewModel: ProfileViewModel? = nil
     ) {
         self.tab = tab
@@ -576,7 +576,7 @@ struct ProfileSectionHostView: View {
             currentUserDID: "did:example:current"
           ),
           tab: .likes,
-          path: .constant(NavigationPath())
+          path: .constant(CatbirdNavigationPath())
         )
       }
   }

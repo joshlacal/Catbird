@@ -98,17 +98,17 @@ public enum NewskieHelper {
 }
 
 /// A badge displayed beside the handle of an account that joined within the last 7 days.
-public struct NewskieBadge: View {
+struct NewskieBadge: View {
     let profile: AppBskyActorDefs.ProfileViewDetailed
     let isSelf: Bool
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     
     @State private var showingDialog: Bool = false
     
-    public init(
+    init(
         profile: AppBskyActorDefs.ProfileViewDetailed,
         isSelf: Bool,
-        path: Binding<NavigationPath>
+        path: Binding<CatbirdNavigationPath>
     ) {
         self.profile = profile
         self.isSelf = isSelf
@@ -120,7 +120,7 @@ public struct NewskieBadge: View {
         return NewskieHelper.isNewskie(createdAt: createdAtDate)
     }
     
-    public var body: some View {
+    var body: some View {
         if isEligible {
             Button {
                 showingDialog = true
@@ -146,15 +146,15 @@ public struct NewskieBadge: View {
 }
 
 /// Informational dialog opened when tapping the Newskie badge.
-public struct NewskieDialog: View {
+struct NewskieDialog: View {
     let profile: AppBskyActorDefs.ProfileViewDetailed
     let isSelf: Bool
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     
-    public var body: some View {
+    var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
                 // Sprout Header Icon

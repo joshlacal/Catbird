@@ -13,7 +13,7 @@ import SwiftUI
 /// View displaying segmented search results (G01).
 struct ResultsView: View {
   var viewModel: RefinedSearchViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Binding var selectedContentType: ContentType
   /// Clears the search field and returns to Discovery.
   let onReset: () -> Void
@@ -25,7 +25,7 @@ struct ResultsView: View {
 
   init(
     viewModel: RefinedSearchViewModel,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     selectedContentType: Binding<ContentType>,
     onReset: @escaping () -> Void
   ) {
@@ -506,7 +506,7 @@ struct ResultsView: View {
 private struct SearchPostResultRow: View {
   let post: AppBskyFeedDefs.PostView
   let viewModel: RefinedSearchViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let baseUnit: CGFloat
 

@@ -202,7 +202,7 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private func navigationStack(using navigationPath: Binding<NavigationPath>) -> some View {
+  private func navigationStack(using navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     #if os(iOS)
     AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
       notificationRoot(navigationPath: listPath)
@@ -212,15 +212,13 @@ struct NotificationsView: View {
     #else
     NavigationStack(path: navigationPath) {
       notificationRoot(navigationPath: navigationPath)
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: navigationPath, appState: appState)
-        }
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: navigationPath))
     }
     #endif
   }
 
   @ViewBuilder
-  private func notificationRoot(navigationPath: Binding<NavigationPath>) -> some View {
+  private func notificationRoot(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
       notificationContent(navigationPath: navigationPath)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle("Notifications")
@@ -241,7 +239,7 @@ struct NotificationsView: View {
   }
 
   @ToolbarContentBuilder
-  private func notificationsToolbar(navigationPath: Binding<NavigationPath>) -> some ToolbarContent {
+  private func notificationsToolbar(navigationPath: Binding<CatbirdNavigationPath>) -> some ToolbarContent {
     ToolbarItem(placement: notificationsLeadingPlacement) {
       Menu {
         Button("Notification Settings", systemImage: "gearshape") {
@@ -312,7 +310,7 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private func notificationContent(navigationPath: Binding<NavigationPath>) -> some View {
+  private func notificationContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     if !appState.circlesEnabled {
       if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
         ErrorStateView(
@@ -401,7 +399,7 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private func notificationsList(navigationPath: Binding<NavigationPath>) -> some View {
+  private func notificationsList(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     // The view model's list already excludes the groups the policy filters
     // (`NotificationModeration`), so row indexes match its pagination threshold.
     let indexedGroups = viewModel.indexedGroupedNotifications
@@ -653,7 +651,7 @@ struct NotificationsView: View {
 struct NotificationCard: View, Equatable {
   let group: GroupedNotification
   let onTap: (NavigationDestination) -> Void
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   /// Whether this grouped-follow card's follower rows are shown (owned by the list).
   var isFollowExpanded: Bool = false
   var onToggleFollowExpanded: () -> Void = {}
@@ -1683,7 +1681,7 @@ struct AvatarStack: View {
   @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
   #endif
 
-  private var avatarNavigationPath: Binding<NavigationPath> {
+  private var avatarNavigationPath: Binding<CatbirdNavigationPath> {
     #if os(iOS)
     tabRootNavigationPath ?? sceneContext.navigationManager.pathBinding(for: 2)
     #else

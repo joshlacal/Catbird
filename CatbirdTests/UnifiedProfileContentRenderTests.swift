@@ -49,7 +49,7 @@ struct UnifiedProfileContentRenderTests {
       hasAttemptedLoadReplies: false,
       hasAttemptedLoadMedia: false,
       isEditingProfile: .constant(false),
-      navigationPath: .constant(NavigationPath()),
+      navigationPath: .constant(CatbirdNavigationPath()),
       refreshAllContent: {},
       onTabChange: { _ in },
       requestUnblock: {}
@@ -117,7 +117,7 @@ struct UnifiedProfileContentRenderTests {
     let card = InlineSuggestedFollowsCard(
       actorHandle: "eriskii.net",
       suggestions: suggestions,
-      path: .constant(NavigationPath()),
+      path: .constant(CatbirdNavigationPath()),
       onSeeAll: {},
       onDismiss: {}
     )

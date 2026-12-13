@@ -110,7 +110,7 @@ struct AskCatbirdThreadDigestCard: View {
   let post: AppBskyFeedDefs.PostView
   let visibilityContext: PostVisibilityContext
   let opThreadPostCount: Int?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @State private var isExpanded = false
   @State private var isStreaming = false

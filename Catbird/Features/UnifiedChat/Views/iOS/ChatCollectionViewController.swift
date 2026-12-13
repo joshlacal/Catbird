@@ -84,7 +84,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   /// recomputed through Calendar on every update.
   private var dayStartCache = ChatDayStartCache()
 
-  private var navigationPath: Binding<NavigationPath>
+  private var navigationPath: Binding<CatbirdNavigationPath>
   let dataSource: DataSource
   private weak var appState: AppState?
   private var sceneContext: SceneNavigationContext
@@ -200,7 +200,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   init(
     dataSource: DataSource,
-    navigationPath: Binding<NavigationPath>,
+    navigationPath: Binding<CatbirdNavigationPath>,
     appState: AppState,
     sceneContext: SceneNavigationContext
   ) {
@@ -1119,7 +1119,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return max(0, view.bounds.maxY - mounted.frame.minY)
   }
 
-  func updateNavigationBinding(_ binding: Binding<NavigationPath>) {
+  func updateNavigationBinding(_ binding: Binding<CatbirdNavigationPath>) {
     navigationPath = binding
   }
 
