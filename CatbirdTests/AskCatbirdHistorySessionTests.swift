@@ -15,12 +15,12 @@ struct AskCatbirdHistorySessionTests {
       let identity = try #require(session.current)
       let gate = Suspension()
       var reads: [String] = []
-      let store = AskCatbirdHistorySession.Store(
+      let store = makeStore(
         latestConversation: { did, _ in
           reads.append(did)
           return nil
         },
-        save: { _ in try await gate.wait() }, delete: { _, _ in }, clear: { _ in })
+        save: { _ in try await gate.wait() })
       let conversation = CopilotConversation(id: identity.conversationID, accountDID: account, context: context)
       let task = Task {
         await session.perform(
@@ -43,18 +43,15 @@ struct AskCatbirdHistorySessionTests {
     var activeAccount = account
     var mutations: [String] = []
     var reads: [String] = []
-    let store = AskCatbirdHistorySession.Store(
+    let store = makeStore(
       latestConversation: { did, _ in
         reads.append(did)
         return nil
       },
-      save: { _ in },
       delete: { id, did in
         mutations.append("\(did)/\(id)")
         try await gate.wait()
-      },
-      clear: { _ in }
-    )
+      })
     let task = Task {
       await session.perform(
         .delete, identity: identity, store: store,
@@ -76,13 +73,11 @@ struct AskCatbirdHistorySessionTests {
     let gate = Suspension()
     var reads: [(String, CopilotContext)] = []
     let old = CopilotConversation(id: identity.conversationID, accountDID: account, context: context)
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { did, targetContext in
-        reads.append((did, targetContext))
-        try await gate.wait()
-        return old
-      },
-      save: { _ in }, delete: { _, _ in }, clear: { _ in })
+    let store = makeStore(latestConversation: { did, targetContext in
+      reads.append((did, targetContext))
+      try await gate.wait()
+      return old
+    })
     let task = Task {
       await session.perform(
         .load, identity: identity, store: store,
@@ -104,12 +99,12 @@ struct AskCatbirdHistorySessionTests {
       let identity = try #require(session.current)
       let gate = Suspension()
       let old = CopilotConversation(id: identity.conversationID, accountDID: account, context: context)
-      let store = AskCatbirdHistorySession.Store(
+      let store = makeStore(
         latestConversation: { _, _ in
           if !saving { try await gate.wait() }
           return nil
         },
-        save: { _ in try await gate.wait() }, delete: { _, _ in }, clear: { _ in })
+        save: { _ in try await gate.wait() })
       let operation: AskCatbirdHistorySession.Operation = saving ? .save(old, isMigration: false) : .load
       let task = Task {
         await session.perform(
@@ -128,9 +123,7 @@ struct AskCatbirdHistorySessionTests {
     let session = makeSession()
     let identity = try #require(session.current)
     let gate = Suspension()
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in nil }, save: { _ in },
-      delete: { _, _ in }, clear: { _ in try? await gate.wait() })
+    let store = makeStore(clear: { _ in try? await gate.wait() })
     let task = Task {
       await session.perform(
         .clear, identity: identity, store: store,
@@ -148,12 +141,10 @@ struct AskCatbirdHistorySessionTests {
     let identity = try #require(session.current)
     let conversation = CopilotConversation(id: identity.conversationID, accountDID: account, context: context)
     var readCount = 0
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in
-        readCount += 1
-        return conversation
-      },
-      save: { _ in }, delete: { _, _ in }, clear: { _ in })
+    let store = makeStore(latestConversation: { _, _ in
+      readCount += 1
+      return conversation
+    })
 
     let cases: [(AskCatbirdHistorySession.Operation, Bool)] = [
       (.save(conversation, isMigration: false), false),
@@ -191,12 +182,10 @@ struct AskCatbirdHistorySessionTests {
 
     var returnedConversation: CopilotConversation? = legacyMatch
     var readCount = 0
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in
-        readCount += 1
-        return returnedConversation
-      },
-      save: { _ in }, delete: { _, _ in }, clear: { _ in })
+    let store = makeStore(latestConversation: { _, _ in
+      readCount += 1
+      return returnedConversation
+    })
 
     let matchedOutcome = await session.perform(.load, identity: identity, store: store, activeAccountDID: { account })
     guard case .loaded(let loaded?) = matchedOutcome else {
@@ -225,40 +214,17 @@ struct AskCatbirdHistorySessionTests {
   func loadSummariesSearchAndStaleSuppression() async throws {
     let session = makeSession()
     let identity = try #require(session.current)
-    let mine = CopilotConversationSummary(
-      id: UUID(),
-      accountDID: account,
-      contextKind: .thread,
-      contextTitle: "Thread",
-      title: "Swift concurrency question",
-      snippet: "Actors isolate mutable state",
-      turnCount: 2,
-      lastRoute: .privateCloudCompute,
-      updatedAt: Date()
-    )
-    let foreign = CopilotConversationSummary(
-      id: UUID(),
-      accountDID: "did:plc:other",
-      contextKind: .thread,
-      contextTitle: "Thread",
-      title: "Foreign Swift thread",
-      snippet: "Should never leak",
-      turnCount: 2,
-      lastRoute: .onDevice,
-      updatedAt: Date()
-    )
+    let mine = makeSummary(
+      title: "Swift concurrency question", snippet: "Actors isolate mutable state")
+    let foreign = makeSummary(
+      accountDID: "did:plc:other", title: "Foreign Swift thread",
+      snippet: "Should never leak", lastRoute: .onDevice)
 
     var recordedFilters: [CopilotHistoryFilter] = []
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in nil },
-      save: { _ in },
-      delete: { _, _ in },
-      clear: { _ in },
-      summaries: { _, filter in
-        recordedFilters.append(filter)
-        return [mine, foreign]
-      }
-    )
+    let store = makeStore(summaries: { _, filter in
+      recordedFilters.append(filter)
+      return [mine, foreign]
+    })
 
     let filter = CopilotHistoryFilter.search(query: "Swift", kind: .thread)
     let outcome = await session.perform(
@@ -273,16 +239,10 @@ struct AskCatbirdHistorySessionTests {
     // Verify stale suppression on invalidate() and account switch.
     let gate = Suspension()
     var activeAccount = account
-    let slowStore = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in nil },
-      save: { _ in },
-      delete: { _, _ in },
-      clear: { _ in },
-      summaries: { _, _ in
-        try await gate.wait()
-        return [mine]
-      }
-    )
+    let slowStore = makeStore(summaries: { _, _ in
+      try await gate.wait()
+      return [mine]
+    })
     let task = Task {
       await session.perform(
         .loadSummaries(.all), identity: identity, store: slowStore, activeAccountDID: { activeAccount })
@@ -313,17 +273,11 @@ struct AskCatbirdHistorySessionTests {
     let foreignID = UUID()
     let foreign = CopilotConversation(id: foreignID, accountDID: "did:plc:other", context: context)
 
-    let store = AskCatbirdHistorySession.Store(
-      latestConversation: { _, _ in nil },
-      save: { _ in },
-      delete: { _, _ in },
-      clear: { _ in },
-      conversation: { id, _ in
-        if id == ownedID { return owned }
-        if id == foreignID { return foreign }
-        return nil
-      }
-    )
+    let store = makeStore(conversation: { id, _ in
+      if id == ownedID { return owned }
+      if id == foreignID { return foreign }
+      return nil
+    })
 
     let okOutcome = await session.perform(
       .openConversation(ownedID), identity: identity, store: store, activeAccountDID: { account })
@@ -350,17 +304,9 @@ struct AskCatbirdHistorySessionTests {
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
 
     func summary(_ kind: CopilotContextKind, offsetDays: Int = 0) -> CopilotConversationSummary {
-      CopilotConversationSummary(
-        id: UUID(),
-        accountDID: account,
-        contextKind: kind,
-        contextTitle: kind.rawValue,
-        title: "Title",
-        snippet: "Snippet",
-        turnCount: 2,
-        lastRoute: .privateCloudCompute,
-        updatedAt: now.addingTimeInterval(TimeInterval(-offsetDays * 86_400))
-      )
+      makeSummary(
+        kind: kind, contextTitle: kind.rawValue,
+        updatedAt: now.addingTimeInterval(TimeInterval(-offsetDays * 86_400)))
     }
 
     // Fewer than 6 chats -> filter chips hidden even across multiple categories.
@@ -396,6 +342,30 @@ struct AskCatbirdHistorySessionTests {
     let session = AskCatbirdHistorySession()
     session.activate(accountDID: account, context: context, conversationID: UUID())
     return session
+  }
+
+  private func makeSummary(
+    accountDID: String? = nil, kind: CopilotContextKind = .thread, contextTitle: String = "Thread",
+    title: String = "Title", snippet: String = "Snippet",
+    lastRoute: CopilotExecutionRoute? = .privateCloudCompute, updatedAt: Date = Date()
+  ) -> CopilotConversationSummary {
+    CopilotConversationSummary(
+      id: UUID(), accountDID: accountDID ?? account, contextKind: kind, contextTitle: contextTitle,
+      title: title, snippet: snippet, turnCount: 2, lastRoute: lastRoute, updatedAt: updatedAt)
+  }
+
+  private func makeStore(
+    latestConversation: (@Sendable (String, CopilotContext) async throws -> CopilotConversation?)? = nil,
+    save: (@Sendable (CopilotConversation) async throws -> Void)? = nil,
+    delete: (@Sendable (UUID, String) async throws -> Void)? = nil,
+    clear: (@Sendable (String) async throws -> Void)? = nil,
+    summaries: (@Sendable (String, CopilotHistoryFilter) async throws -> [CopilotConversationSummary])? = nil,
+    conversation: (@Sendable (UUID, String) async throws -> CopilotConversation?)? = nil
+  ) -> AskCatbirdHistorySession.Store {
+    AskCatbirdHistorySession.Store(
+      latestConversation: latestConversation ?? { _, _ in nil }, save: save ?? { _ in },
+      delete: delete ?? { _, _ in }, clear: clear ?? { _ in },
+      summaries: summaries ?? { _, _ in [] }, conversation: conversation ?? { _, _ in nil })
   }
 
   private func expectSuppressed(_ outcome: AskCatbirdHistorySession.Outcome?) {

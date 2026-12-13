@@ -2046,6 +2046,22 @@ struct CatbirdCopilotSheet: View {
   }
 
   @MainActor
+  private func resolveLoadTargetContext(
+    for conversation: CopilotConversation, allowContextSwitch: Bool
+  ) -> (CopilotContext, Bool)? {
+    if conversation.context.matchesHistoryContext(activeContext) {
+      return (activeContext, conversation.context != activeContext)
+    }
+    if allowContextSwitch {
+      return (conversation.context, false)
+    }
+    errorMessage = String(
+      localized: "Cannot load conversation from a different account.",
+      comment: "Error when loading an Ask Catbird conversation belonging to another account.")
+    return nil
+  }
+
+  @MainActor
   private func loadConversation(_ conversation: CopilotConversation, allowContextSwitch: Bool = false) async {
     guard !Task.isCancelled, activeHistoryIdentity != nil else { return }
     guard conversation.accountDID == appState.userDID, conversation.accountDID == conversationAccountDID else {
@@ -2054,20 +2070,10 @@ struct CatbirdCopilotSheet: View {
         comment: "Error when loading an Ask Catbird conversation belonging to another account.")
       return
     }
-    let targetContext: CopilotContext
-    let needsMigration: Bool
-    if conversation.context.matchesHistoryContext(activeContext) {
-      targetContext = activeContext
-      needsMigration = conversation.context != activeContext
-    } else if allowContextSwitch {
-      targetContext = conversation.context
-      needsMigration = false
-    } else {
-      errorMessage = String(
-        localized: "Cannot load conversation from a different account.",
-        comment: "Error when loading an Ask Catbird conversation belonging to another account.")
-      return
-    }
+    guard
+      let (targetContext, needsMigration) = resolveLoadTargetContext(
+        for: conversation, allowContextSwitch: allowContextSwitch)
+    else { return }
     stopGeneration(restorePrompt: false, preservePartial: false)
     photoLoadTask?.cancel()
     photoLoadTask = nil

@@ -465,62 +465,62 @@ actor CopilotHistoryStore {
     return pool
   }
 
+  private static let schemaStatements: [String] = [
+    """
+    CREATE TABLE IF NOT EXISTS copilot_conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        account_did TEXT NOT NULL,
+        context_kind TEXT NOT NULL,
+        context_key TEXT NOT NULL,
+        context_title TEXT NOT NULL,
+        context_json BLOB NOT NULL,
+        title TEXT NOT NULL,
+        snippet TEXT NOT NULL,
+        turn_count INTEGER NOT NULL,
+        last_route TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_copilot_conversations_account_updated
+    ON copilot_conversations(account_did, updated_at DESC)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_copilot_conversations_account_context
+    ON copilot_conversations(account_did, context_kind, context_key, updated_at DESC)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS copilot_turns (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL REFERENCES copilot_conversations(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at REAL NOT NULL,
+        route TEXT,
+        turn_json BLOB NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_copilot_turns_conv_ordinal
+    ON copilot_turns(conversation_id, ordinal ASC)
+    """,
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS copilot_search_fts USING fts5(
+        conversation_id UNINDEXED,
+        title,
+        context_title,
+        body_text,
+        tokenize='unicode61 remove_diacritics 2'
+    )
+    """
+  ]
+
   private static func createSchema(in db: Database) throws {
-    try db.execute(
-      sql: """
-        CREATE TABLE IF NOT EXISTS copilot_conversations (
-            id TEXT PRIMARY KEY NOT NULL,
-            account_did TEXT NOT NULL,
-            context_kind TEXT NOT NULL,
-            context_key TEXT NOT NULL,
-            context_title TEXT NOT NULL,
-            context_json BLOB NOT NULL,
-            title TEXT NOT NULL,
-            snippet TEXT NOT NULL,
-            turn_count INTEGER NOT NULL,
-            last_route TEXT,
-            created_at REAL NOT NULL,
-            updated_at REAL NOT NULL
-        )
-        """)
-    try db.execute(
-      sql: """
-        CREATE INDEX IF NOT EXISTS idx_copilot_conversations_account_updated
-        ON copilot_conversations(account_did, updated_at DESC)
-        """)
-    try db.execute(
-      sql: """
-        CREATE INDEX IF NOT EXISTS idx_copilot_conversations_account_context
-        ON copilot_conversations(account_did, context_kind, context_key, updated_at DESC)
-        """)
-    try db.execute(
-      sql: """
-        CREATE TABLE IF NOT EXISTS copilot_turns (
-            id TEXT PRIMARY KEY NOT NULL,
-            conversation_id TEXT NOT NULL REFERENCES copilot_conversations(id) ON DELETE CASCADE,
-            ordinal INTEGER NOT NULL,
-            role TEXT NOT NULL,
-            text TEXT NOT NULL,
-            created_at REAL NOT NULL,
-            route TEXT,
-            turn_json BLOB NOT NULL
-        )
-        """)
-    try db.execute(
-      sql: """
-        CREATE INDEX IF NOT EXISTS idx_copilot_turns_conv_ordinal
-        ON copilot_turns(conversation_id, ordinal ASC)
-        """)
-    try db.execute(
-      sql: """
-        CREATE VIRTUAL TABLE IF NOT EXISTS copilot_search_fts USING fts5(
-            conversation_id UNINDEXED,
-            title,
-            context_title,
-            body_text,
-            tokenize='unicode61 remove_diacritics 2'
-        )
-        """)
+    for sql in schemaStatements {
+      try db.execute(sql: sql)
+    }
   }
 
   // MARK: - Persistence Helpers
