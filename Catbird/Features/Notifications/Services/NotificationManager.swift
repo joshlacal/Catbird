@@ -590,15 +590,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   @ObservationIgnored
   private var shouldPersistChatPreference = false
 
-  /// Cache of muted users
-  private(set) var mutedUsers = Set<String>()
-
-  /// Cache of blocked users
-  private(set) var blockedUsers = Set<String>()
-
-  /// When the relationship data was last synced with the server
-  private var lastRelationshipSync: Date?
-
   /// Maximum number of `listNotifications` pages scanned during client-side unread reconciliation.
   static let unreadReconciliationPageLimit = 5
   /// Page size requested when scanning unread notifications for client-side visibility filtering.
@@ -615,7 +606,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   @ObservationIgnored private var foregroundCheckTask: Task<Void, Never>?
   @ObservationIgnored private var resumeUnreadChecking = false
   @ObservationIgnored private var lastUnreadCheckAt: Date?
-  @ObservationIgnored private var didRegisterGraphObservers = false
 
   @MainActor
   func suspendForAccountSwitch() async {
@@ -742,9 +732,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     guard !pollingBarrier.isSuspended else { return }
     self.appState = appState
     notificationLogger.debug("NotificationManager configured with AppState reference")
-
-    // Set up observers
-    setupGraphObservers()
 
     // Initialize widget data with current count
     updateWidgetUnreadCount(unreadCount)
@@ -1431,8 +1418,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     priorConfirmedPreferences = nil
     priorConfirmedServerSnapshot = nil
     activePreferenceMutationTask = nil
-    blockedUsers.removeAll()
-    lastRelationshipSync = nil
     lastRegisteredDeviceToken = nil
 
     // Clear app badge
@@ -1625,83 +1610,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  // MARK: - Relationship Sync Methods
-
-  /// Synchronizes muted and blocked users with the notification server
-  @MainActor
-  func syncRelationships() async {
-    guard let pollingTicket = pollingBarrier.begin(accountDID: currentAccountDID) else { return }
-    defer { pollingBarrier.finish(pollingTicket) }
-
-    guard notificationsEnabled else {
-      notificationLogger.info("Not syncing relationships - notifications are disabled")
-      return
-    }
-
-    await gatherRelationships()
-    guard !Task.isCancelled, pollingBarrier.isCurrent(pollingTicket, accountDID: currentAccountDID) else { return }
-    lastRelationshipSync = Date()
-  }
-
-  /// Gathers current relationships from the graph manager
-  @MainActor
-  private func gatherRelationships() async {
-    guard let pollingTicket = pollingBarrier.begin(accountDID: currentAccountDID) else { return }
-    defer { pollingBarrier.finish(pollingTicket) }
-
-    guard let appState = appState else {
-      notificationLogger.warning("Cannot gather relationships - no AppState reference")
-      return
-    }
-
-    do {
-      // Use existing graph manager to refresh caches
-      try await appState.graphManager.refreshMuteCache()
-      guard !Task.isCancelled, pollingBarrier.isCurrent(pollingTicket, accountDID: currentAccountDID) else { return }
-      try await appState.graphManager.refreshBlockCache()
-
-      // Get muted and blocked users
-      await MainActor.run {
-        guard !Task.isCancelled, pollingBarrier.isCurrent(pollingTicket, accountDID: currentAccountDID) else { return }
-        // Access GraphManager's cached values
-        mutedUsers = appState.graphManager.muteCache
-        blockedUsers = appState.graphManager.blockCache
-      }
-
-      notificationLogger.info(
-        "Gathered relationships: \(self.mutedUsers.count) mutes, \(self.blockedUsers.count) blocks")
-    } catch {
-      notificationLogger.error("Error gathering relationships: \(error.localizedDescription)")
-    }
-  }
-
-  /// Updates relationships on the notification server
-  private func updateRelationshipsOnServer() async {
-    notificationLogger.debug(
-      "Skipping legacy relationship upload; Nest now owns mute/block filtering server-side")
-  }
-
-  /// Set up observers for graph changes. `configure(with:)` runs more than once
-  /// per AppState, and a second registration would sync relationships twice.
-  private func setupGraphObservers() {
-    guard !didRegisterGraphObservers else { return }
-    didRegisterGraphObservers = true
-    // Observe changes to mutes and blocks
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(handleGraphChange),
-      name: NSNotification.Name("UserGraphChanged"),
-      object: nil
-    )
-  }
-
-  @objc private func handleGraphChange() {
-    Task {
-      await syncRelationships()
-    }
-  }
-
-  /// Syncs all user data (preferences and relationships) with the notification server
+  /// Syncs notification preferences and activity subscriptions with the server
   @MainActor
   func syncAllUserData() async {
     guard let pollingTicket = pollingBarrier.begin(accountDID: currentAccountDID) else { return }
@@ -1719,7 +1628,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     await refreshNotificationPreferences(reusingRecentLoad: true)
     guard !Task.isCancelled, pollingBarrier.isCurrent(pollingTicket, accountDID: currentAccountDID) else { return }
-    await syncRelationships()
     if let appState {
       let service = await MainActor.run { appState.activitySubscriptionService }
       guard !Task.isCancelled, pollingBarrier.isCurrent(pollingTicket, accountDID: currentAccountDID) else { return }
@@ -2118,10 +2026,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         status = .registered
         lastRegisteredDeviceToken = token
         await refreshNotificationPreferences(reusingRecentLoad: true)
-        guard !Task.isCancelled,
-          isCurrentNotificationClient(client, generation: generation, accountDID: did)
-        else { return }
-        await syncRelationships()
       default:
         status = .registrationFailed(
           NSError(
@@ -2318,10 +2222,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard !Task.isCancelled, self.pollingBarrier.isCurrent(ticket, accountDID: self.currentAccountDID) else { return }
       self.scheduleUnreadCheck()
       guard !Task.isCancelled, self.pollingBarrier.isCurrent(ticket, accountDID: self.currentAccountDID) else { return }
-      if let lastSync = self.lastRelationshipSync, Date().timeIntervalSince(lastSync) > 3600 {
-        await self.syncRelationships()
-      }
-      guard !Task.isCancelled, self.pollingBarrier.isCurrent(ticket, accountDID: self.currentAccountDID) else { return }
       self.updateWidgetUnreadCount(self.unreadCount)
     }
   }
@@ -2508,7 +2408,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     // Handle non-MLS notifications (standard Bluesky notifications)
-    if let uriString = userInfo["uri"] as? String,
+    let foregroundRecipient = foregroundRecipientDID(from: userInfo)
+    let isSpamCloaked = Self.isSuppressedForSpamCloak(
+      userInfo: userInfo,
+      recipientDID: foregroundRecipient
+    )
+    if !isSpamCloaked,
+      let uriString = userInfo["uri"] as? String,
       let typeString = userInfo["type"] as? String {
       Task {
         await prefetchNotificationContent(uri: uriString, type: typeString)
@@ -2519,13 +2425,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // the user is already reading it; the thread updates live via polling.
     let options = Self.foregroundPresentationOptions(
       userInfo: userInfo,
-      recipientDID: foregroundRecipientDID(from: userInfo),
+      recipientDID: foregroundRecipient,
       presence: presence,
       sessionEndedAccountDIDs: SignedOutPushSuppression.sessionEndedAccountDIDs(in: notificationDefaults),
       openConversationID: appState?.chatManager.activeConversationId
     )
     if options.isEmpty {
-      notificationLogger.info("Suppressing foreground chat banner for open conversation")
+      notificationLogger.info(
+        "\(isSpamCloaked ? "Suppressing foreground banner for spam/cloaked social push" : "Suppressing foreground chat banner for open conversation")"
+      )
     }
     completionHandler(options)
   }
@@ -3308,8 +3216,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     )
   }
 
-  /// Foreground presentation for a standard push: nothing for an account that is not signed in
-  /// or for the chat conversation already on screen, otherwise a banner with sound.
+  /// Whether a push should be suppressed because it carries a Catbird/Bluesky spam label
+  /// or local zero-latency structural reply-cloak signal (V1 self-URI or V2 own-repo cold mention).
+  nonisolated static func isSuppressedForSpamCloak(
+    userInfo: [AnyHashable: Any],
+    recipientDID: String?
+  ) -> Bool {
+    NotificationSpamShield.evaluatePushUserInfo(
+      userInfo,
+      recipientDID: recipientDID
+    ).isSuppressed
+  }
+
+  /// Foreground presentation for a standard push: nothing for an account that is not signed in,
+  /// a spam/cloaked social push, or the chat conversation already on screen, otherwise a banner with sound.
   nonisolated static func foregroundPresentationOptions(
     userInfo: [AnyHashable: Any],
     recipientDID: String?,
@@ -3323,6 +3243,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       presence: presence,
       sessionEndedAccountDIDs: sessionEndedAccountDIDs
     ) {
+      return []
+    }
+
+    if isSuppressedForSpamCloak(userInfo: userInfo, recipientDID: recipientDID) {
       return []
     }
 

@@ -7,7 +7,7 @@ let package = Package(
   name: "CatbirdMacros",
   platforms: [
     .iOS(.v18),
-    .macOS(.v15),
+    .macOS(.v15)
   ],
   products: [
     .library(
@@ -26,7 +26,7 @@ let package = Package(
         .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
         .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
         .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
-        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftDiagnostics", package: "swift-syntax")
       ]
     ),
     .target(
@@ -38,8 +38,8 @@ let package = Package(
       dependencies: [
         "CatbirdMacros",
         "CatbirdMacrosPlugin",
-        .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax")
       ]
-    ),
+    )
   ]
 )

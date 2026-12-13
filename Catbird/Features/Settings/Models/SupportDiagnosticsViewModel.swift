@@ -39,6 +39,7 @@ final class SupportDiagnosticsViewModel {
   private(set) var copyFeedback: CopyFeedback?
 
   private let builder: DiagnosticsBundleBuilder
+  private let tempFileStore: SensitiveTempFileStore
   private let supportURLProvider: () -> URL?
   private let supportEmailProvider: () -> String?
   private var buildTask: Task<Void, Never>?
@@ -52,6 +53,7 @@ final class SupportDiagnosticsViewModel {
     defaultIncludeMLSDiagnostics: Bool = false,
     environment: DiagnosticEnvironmentMetadata? = nil,
     builder: DiagnosticsBundleBuilder = DiagnosticsBundleBuilder(),
+    tempFileStore: SensitiveTempFileStore = .shared,
     supportURLProvider: @escaping () -> URL? = { LegalConfig.supportURL },
     supportEmailProvider: @escaping () -> String? = { LegalConfig.supportEmail }
   ) {
@@ -59,6 +61,7 @@ final class SupportDiagnosticsViewModel {
     self.category = initialCategory
     self.includeMLSDiagnostics = mlsRuntimeAllowed && defaultIncludeMLSDiagnostics
     self.builder = builder
+    self.tempFileStore = tempFileStore
     self.supportURLProvider = supportURLProvider
     self.supportEmailProvider = supportEmailProvider
   }
@@ -135,6 +138,10 @@ final class SupportDiagnosticsViewModel {
   func cancelPendingTasks() {
     buildTask?.cancel()
     feedbackTask?.cancel()
+  }
+
+  func cleanupExportedFiles() {
+    tempFileStore.purgeDiagnosticBundles()
   }
 
   // MARK: - Private Helpers
