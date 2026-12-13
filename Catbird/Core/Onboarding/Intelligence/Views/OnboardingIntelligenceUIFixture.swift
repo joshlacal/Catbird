@@ -245,8 +245,6 @@ struct OnboardingIntelligenceUIFixture: View {
 
       if initialBeatArg == "lineup" || initialBeatArg == "setup" {
         await vm.advanceFromExplorerToSetup()
-      } else if initialBeatArg == "calibration" {
-        await vm.openOptionalTasteTuneSheet()
       }
 
       if let peekCid = openPeekArg {
@@ -318,7 +316,7 @@ struct OnboardingIntelligenceUIFixture: View {
 private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing {
   private static let interiorCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
     let dids: [DID] = [
-      #did("did:plc:showcasehome1"), #did("did:plc:showcasehome2"), #did("did:plc:showcasehome3"),
+      #did("did:plc:showcasehome1"), #did("did:plc:showcasehome2"), #did("did:plc:showcasehome3")
     ]
     let post = #atURI("at://did:plc:showcasehome1/app.bsky.feed.post/home1")
     return BlueCatbirdIntelDefs.CommunitySummary(
@@ -345,7 +343,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
 
   private static let homesteadCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
     let dids: [DID] = [
-      #did("did:plc:showcasehen1"), #did("did:plc:showcasehen2"), #did("did:plc:showcasehen3"),
+      #did("did:plc:showcasehen1"), #did("did:plc:showcasehen2"), #did("did:plc:showcasehen3")
     ]
     let post = #atURI("at://did:plc:showcasehen1/app.bsky.feed.post/hen1")
     return BlueCatbirdIntelDefs.CommunitySummary(
@@ -372,7 +370,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
 
   private static let streamingCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
     let dids: [DID] = [
-      #did("did:plc:showcasetv1"), #did("did:plc:showcasetv2"), #did("did:plc:showcasetv3"),
+      #did("did:plc:showcasetv1"), #did("did:plc:showcasetv2"), #did("did:plc:showcasetv3")
     ]
     let post = #atURI("at://did:plc:showcasetv1/app.bsky.feed.post/tv1")
     return BlueCatbirdIntelDefs.CommunitySummary(
@@ -399,7 +397,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
 
   private static let cozyTVCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
     let dids: [DID] = [
-      #did("did:plc:showcasecozy1"), #did("did:plc:showcasecozy2"),
+      #did("did:plc:showcasecozy1"), #did("did:plc:showcasecozy2")
     ]
     let post = #atURI("at://did:plc:showcasecozy1/app.bsky.feed.post/cozy1")
     return BlueCatbirdIntelDefs.CommunitySummary(
@@ -491,7 +489,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
       displayName: " Costume & Period Drama Club",
       bio: "Costume breakdowns from Bridgerton, The Diplomat, and Masterpiece.",
       followersCount: 3890
-    ),
+    )
   ]
 
   private static let postsByURI: [String: HydratedSamplePost] = [
@@ -546,7 +544,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
       communityId: 1639,
       communityTitle: "Streaming Drama, Mysteries & Bridgerton",
       authorRole: .conversationalist
-    ),
+    )
   ]
 
   func fetchSeedFollowDIDs(limit: Int) async -> [String] { [] }

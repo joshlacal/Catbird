@@ -82,9 +82,6 @@
     "Catbird/Core/Navigation/VideoFeedZoomSource.swift" : {
       "raw_corner_radius" : 1
     },
-    "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift" : {
-      "raw_error_copy" : 1
-    },
     "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift" : {
       "raw_error_copy" : 1
     },
@@ -1521,7 +1518,7 @@
     "raw_animation" : 77,
     "raw_color" : 818,
     "raw_corner_radius" : 175,
-    "raw_error_copy" : 64,
+    "raw_error_copy" : 63,
     "raw_font" : 329,
     "raw_spacing" : 1327,
     "small_tap_target" : 1,
@@ -1535,5 +1532,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3408
+  "totalViolations" : 3407
 }
