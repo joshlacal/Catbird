@@ -29,16 +29,18 @@ extension SignOutPreflightCoordinator {
       let clampedTimeout = min(max(0.05, timeoutSeconds), 3.0)
       self.timeoutSeconds = clampedTimeout
       self.lookupCachedAppState = lookupCachedAppState ?? { AppStateManager.shared.getState(for: $0) }
-      self.hasLocalArtifacts = hasLocalArtifacts ?? {
-        AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: $0, storageRoot: storageRoot)
-      }
-      self.loadSecondaryApprovalState = loadSecondaryApprovalState ?? { targetDID in
-        await AppState.loadSecondaryAccountDeviceApprovalState(
-          for: targetDID,
-          timeoutSeconds: clampedTimeout,
-          context: AppState.SecondaryApprovalLookupContext(storageRoot: storageRoot)
-        )
-      }
+      self.hasLocalArtifacts =
+        hasLocalArtifacts ?? {
+          AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: $0, storageRoot: storageRoot)
+        }
+      self.loadSecondaryApprovalState =
+        loadSecondaryApprovalState ?? { targetDID in
+          await AppState.loadSecondaryAccountDeviceApprovalState(
+            for: targetDID,
+            timeoutSeconds: clampedTimeout,
+            context: AppState.SecondaryApprovalLookupContext(storageRoot: storageRoot)
+          )
+        }
     }
   }
 
@@ -121,9 +123,10 @@ extension SignOutPreflightCoordinator {
     isRemovingInactiveAccount = true
     let completion = pendingInactiveRemovalCompletion
     pendingInactiveRemovalCompletion = nil
-    let action = removeAccountAction ?? { did, erase in
-      try await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: erase)
-    }
+    let action =
+      removeAccountAction ?? { did, erase in
+        try await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: erase)
+      }
     Task { @MainActor in
       defer { isRemovingInactiveAccount = false }
       do {
