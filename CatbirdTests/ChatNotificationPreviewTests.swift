@@ -230,6 +230,42 @@ struct ChatNotificationPreviewTests {
     #expect(generic.userInfo["convo_id"] as? String == wake.conversationId)
     #expect(generic.userInfo["recipient_account"] as? String == hash)
     #expect(generic.userInfo["message_id"] == nil)
+    #expect(generic.threadIdentifier == "mls-\(hash.lowercased().prefix(16))-\(wake.conversationId)")
+  }
+
+  @Test("MLS threadIdentifier is scoped per recipient account hash prefix across accounts")
+  func mlsThreadIdentifierIsScopedPerRecipientAccount() throws {
+    let hashA = try MLSAppGroupStorage.accountDidHash(for: Self.accountDID)
+    let hashB = try MLSAppGroupStorage.accountDidHash(for: "did:plc:previewaccount02")
+    let wakeA = wake(recipientHash: hashA.uppercased())
+    let wakeB = wake(recipientHash: hashB)
+
+    let previewA = decryptedPreview(conversationId: wakeA.conversationId, senderDisplayName: "Robin")
+    let previewB = decryptedPreview(conversationId: wakeB.conversationId, senderDisplayName: "Robin")
+
+    let shownA = NotificationService.buildCommunicationNotification(
+      base: UNMutableNotificationContent(),
+      preview: previewA,
+      wake: wakeA,
+      recipientAccountDID: Self.accountDID
+    )
+    let shownB = NotificationService.buildCommunicationNotification(
+      base: UNMutableNotificationContent(),
+      preview: previewB,
+      wake: wakeB,
+      recipientAccountDID: "did:plc:previewaccount02"
+    )
+    let fallbackA = NotificationService.genericChatNotification(
+      base: UNMutableNotificationContent(),
+      wake: wakeA
+    )
+
+    let expectedA = "mls-\(hashA.lowercased().prefix(16))-\(wakeA.conversationId)"
+    let expectedB = "mls-\(hashB.lowercased().prefix(16))-\(wakeB.conversationId)"
+    #expect(shownA.threadIdentifier == expectedA)
+    #expect(fallbackA.threadIdentifier == expectedA)
+    #expect(shownB.threadIdentifier == expectedB)
+    #expect(shownA.threadIdentifier != shownB.threadIdentifier)
   }
 
   @Test("A new device on the account is announced with what the app needs to open its chats")
