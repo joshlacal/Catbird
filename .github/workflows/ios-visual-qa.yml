@@ -1,24 +1,7 @@
 name: iOS Visual QA Screen Wall
 
+# On-demand visual QA screen wall (also runnable locally via ./scripts/visual-qa/screen-wall.sh).
 on:
-  pull_request:
-    paths:
-      - "Catbird/Core/UI/**"
-      - "Catbird/Features/**/Views/**"
-      - "Catbird/Core/State/ThemeManager.swift"
-      - "Catbird/Core/State/FontManager.swift"
-      - "Catbird/Core/Preview/**"
-      - "Catbird/Resources/Preview Content/**"
-      - "CatbirdFeedWidget/**"
-      - "CatbirdNotificationWidget/**"
-      - "CatbirdTests/DesignConsistencySnapshotTests.swift"
-      - "CatbirdTests/Support/CatbirdSnapshotOracle.swift"
-      - "CatbirdUITests/CatbirdDesignCatalogUITests.swift"
-      - "scripts/visual-qa/**"
-      - ".github/actions/setup-xcode-workspace/**"
-      - ".github/workflows/ios-visual-qa.yml"
-      - "ci_scripts/macros.json"
-      - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
     inputs:
       fail_on_violations:

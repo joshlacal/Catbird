@@ -1352,7 +1352,14 @@ struct FeedsStartPage: View {
       }
       profile = nil
       guard appState.isAuthenticated else { return }
+      if !inSideDrawer || isDrawerOpen {
+        await appState.probeCircleCapabilitiesIfNeeded()
+      }
       await loadUserProfile()
+    }
+    .onChange(of: isDrawerOpen) { _, opened in
+      guard opened, appState.isAuthenticated else { return }
+      Task { await appState.probeCircleCapabilitiesIfNeeded() }
     }
     .confirmationDialog(
       String(

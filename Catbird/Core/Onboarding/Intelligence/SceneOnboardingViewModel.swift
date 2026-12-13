@@ -131,7 +131,6 @@ public final class SceneOnboardingViewModel {
     case calibration = 1
     case preview = 2
     case lineup = 3
-    case celebration = 4
 
     public var id: Int { rawValue }
 
@@ -141,7 +140,6 @@ public final class SceneOnboardingViewModel {
       case .calibration: String(localized: "Feed Pace", comment: "Onboarding optional feed pace title.")
       case .preview: String(localized: "Sample Posts", comment: "Onboarding sample post preview title.")
       case .lineup: String(localized: "Feeds & Accounts", comment: "Onboarding feeds and optional accounts setup title.")
-      case .celebration: String(localized: "Setup Saved", comment: "Onboarding completion title.")
       }
     }
 
@@ -281,17 +279,8 @@ public final class SceneOnboardingViewModel {
 
   // MARK: - Optional Taste Calibration & Rhythm Controls
 
-  private struct TasteTuneSnapshot {
-    let pace: BlueCatbirdOnboardingDefs.BundleControlsPace
-    let originalsOnlyForHeavyReposters: Bool
-    let swipeAnswers: [BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer]
-    let activeDuelIndex: Int
-  }
-
-  @ObservationIgnored private var tasteTuneSnapshot: TasteTuneSnapshot?
   public private(set) var didAutoSeedDefaultScenes: Bool = false
 
-  public var isShowingTasteTuneSheet: Bool = false
   public private(set) var isLoadingSwipes: Bool = false
   public private(set) var calibrationCards: [BlueCatbirdOnboardingDefs.CalibrationSwipeCard] = []
   public private(set) var activeDuelIndex: Int = 0
@@ -361,7 +350,6 @@ public final class SceneOnboardingViewModel {
   // MARK: - Commit State
 
   public private(set) var isCommitting: Bool = false
-  public private(set) var commitReceipt: OnboardingCommitReceipt?
 
   // MARK: - Init
 
@@ -687,33 +675,6 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  /// Plain factual completion line stating what was saved.
-  public var celebrationSummaryLine: String {
-    guard let receipt = commitReceipt else {
-      return String(
-        localized: "Feeds and optional accounts ready to save.",
-        comment: "Default completion summary before commit receipt is available."
-      )
-    }
-    switch receipt.followedCount {
-    case 0:
-      return String(
-        localized: "Pinned feeds saved to your home bar.",
-        comment: "Completion summary when onboarding saved feeds with zero new follows."
-      )
-    case 1:
-      return String(
-        localized: "Followed 1 account.",
-        comment: "Completion summary stating that 1 account was followed."
-      )
-    default:
-      return String(
-        localized: "Followed \(receipt.followedCount) accounts.",
-        comment: "Completion summary stating how many accounts were followed — variable is followed count."
-      )
-    }
-  }
-
   /// Plain factual count: "1 account" or "N accounts".
   public nonisolated static func accountCount(_ count: Int) -> String {
     if count == 1 {
@@ -927,8 +888,6 @@ public final class SceneOnboardingViewModel {
     currentBeat = .explorer
     visitedIntermediateBeat = false
     didAutoSeedDefaultScenes = false
-    tasteTuneSnapshot = nil
-    isShowingTasteTuneSheet = false
     errorBannerMessage = nil
     shouldFallbackToLegacySuggested = false
     searchQuery = ""
@@ -971,7 +930,6 @@ public final class SceneOnboardingViewModel {
     originalsOnlyDIDs = []
     selectedFeedURIs = []
     isFeedsOnlyMode = false
-    commitReceipt = nil
     if catalogVersion.isEmpty {
       await loadInitialCatalog()
     } else {
@@ -1426,38 +1384,6 @@ public final class SceneOnboardingViewModel {
     await advanceToStartingLineup()
   }
 
-  public func openOptionalTasteTuneSheet() async {
-    tasteTuneSnapshot = TasteTuneSnapshot(
-      pace: pace,
-      originalsOnlyForHeavyReposters: originalsOnlyForHeavyReposters,
-      swipeAnswers: swipeAnswers,
-      activeDuelIndex: activeDuelIndex
-    )
-    isShowingTasteTuneSheet = true
-    if calibrationCards.isEmpty && !currentSelectionsPayload.isEmpty {
-      await loadCalibrationSwipes()
-    }
-  }
-
-  public func cancelOptionalTasteTuneSheet() {
-    if let snapshot = tasteTuneSnapshot {
-      pace = snapshot.pace
-      originalsOnlyForHeavyReposters = snapshot.originalsOnlyForHeavyReposters
-      swipeAnswers = snapshot.swipeAnswers
-      activeDuelIndex = snapshot.activeDuelIndex
-    }
-    tasteTuneSnapshot = nil
-    isShowingTasteTuneSheet = false
-  }
-
-  public func closeOptionalTasteTuneSheetAndRefresh() async {
-    tasteTuneSnapshot = nil
-    isShowingTasteTuneSheet = false
-    if currentBeat == .lineup && !currentSelectionsPayload.isEmpty {
-      await solveStartingLineup()
-    }
-  }
-
   public func advanceFromExplorerToCalibration() async {
     guard canAdvanceFromExplorer else { return }
     visitedIntermediateBeat = true
@@ -1513,11 +1439,7 @@ public final class SceneOnboardingViewModel {
 
   public func answerCurrentDuel(_ choice: BlueCatbirdOnboardingDefs.CalibrationSwipeAnswerChoice) async {
     guard let card = activeDuelCard else {
-      if isShowingTasteTuneSheet {
-        await closeOptionalTasteTuneSheetAndRefresh()
-      } else {
-        await advanceToPreview()
-      }
+      await advanceToPreview()
       return
     }
     let answer = BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer(
@@ -1533,19 +1455,13 @@ public final class SceneOnboardingViewModel {
     if activeDuelIndex + 1 < calibrationCards.count {
       activeDuelIndex += 1
       rerankPreviewPostsLocally()
-    } else if isShowingTasteTuneSheet {
-      await closeOptionalTasteTuneSheetAndRefresh()
     } else {
       await advanceToPreview()
     }
   }
 
   public func skipCalibrationDuels() async {
-    if isShowingTasteTuneSheet {
-      await closeOptionalTasteTuneSheetAndRefresh()
-    } else {
-      await advanceToPreview()
-    }
+    await advanceToPreview()
   }
 
   public func advanceToPreview() async {
@@ -1596,9 +1512,6 @@ public final class SceneOnboardingViewModel {
     pace = newPace
     OnboardingHaptics.selection()
     rerankPreviewPostsLocally()
-    if isShowingTasteTuneSheet {
-      return
-    }
     if currentBeat == .preview || currentBeat == .calibration {
       await loadTimelinePreview()
     }
@@ -1614,14 +1527,28 @@ public final class SceneOnboardingViewModel {
     rerankPreviewPostsLocally()
   }
 
+  /// Pre-seeds lens calibration controls from Pillar 1's 3-detent Optical Focus slider
+  /// (`0 = Unfiltered`, `1 = Balanced`, `2 = Crisp Originals`).
+  public func applyPrimerFocusDetent(_ detent: Int) {
+    switch detent {
+    case 0:
+      selectedTemperature = .unfiltered
+      originalsOnlyForHeavyReposters = false
+    case 1:
+      selectedTemperature = .warm
+      originalsOnlyForHeavyReposters = true
+    default:
+      selectedTemperature = .cool
+      originalsOnlyForHeavyReposters = true
+    }
+    rerankPreviewPostsLocally()
+  }
+
   public func setSmartRepostTamer(_ enabled: Bool) async {
     guard originalsOnlyForHeavyReposters != enabled else { return }
     originalsOnlyForHeavyReposters = enabled
     OnboardingHaptics.selection()
     rerankPreviewPostsLocally()
-    if isShowingTasteTuneSheet {
-      return
-    }
     if currentBeat == .preview {
       await loadTimelinePreview()
     } else if currentBeat == .lineup {
@@ -1670,7 +1597,7 @@ public final class SceneOnboardingViewModel {
 
   public var previousBeat: Beat? {
     switch currentBeat {
-    case .explorer, .celebration:
+    case .explorer:
       nil
     case .calibration:
       .explorer
@@ -2186,60 +2113,6 @@ public final class SceneOnboardingViewModel {
     return lineup
   }
 
-  // MARK: - Commit Action
-
-  @discardableResult
-  public func commitStartingLineup(
-    advanceToCelebration: Bool = true,
-    persistInterests: (@MainActor ([String]) async throws -> Void)? = nil
-  ) async -> OnboardingCommitReceipt? {
-    guard solvedBundle != nil || hasPreparedSetup || !hydratedFeeds.isEmpty, !isCommitting else {
-      return nil
-    }
-    isCommitting = true
-    errorBannerMessage = nil
-    defer { isCommitting = false }
-
-    // Preserve deterministic bundle rank order
-    let orderedFollows = lineupFollows
-      .map { $0.did.didString() }
-      .filter { enabledFollowDIDs.contains($0) }
-    let orderedFeeds = hydratedFeeds
-      .map(\.uri)
-      .filter { selectedFeedURIs.contains($0) }
-
-    if let persistInterests {
-      do {
-        try await persistInterests(interestsToPersist)
-      } catch {
-        logger.error("Failed to save onboarding interests: \(error.localizedDescription)")
-        errorBannerMessage = String(
-          localized: "Couldn’t save your interests. Try finishing again.",
-          comment: "Error shown when onboarding interests could not be saved."
-        )
-        return nil
-      }
-    }
-    guard !Task.isCancelled else { return nil }
-
-    do {
-      let receipt = try await service.commitLineup(
-        followDIDs: orderedFollows,
-        originalsOnlyDIDs: originalsOnlyDIDs.intersection(Set(orderedFollows)),
-        pinnedFeedURIs: orderedFeeds
-      )
-      self.commitReceipt = receipt
-      if advanceToCelebration {
-        self.currentBeat = .celebration
-      }
-      return receipt
-    } catch {
-      logger.error("Failed to commit starting lineup: \(error.localizedDescription)")
-      errorBannerMessage = error.localizedDescription
-      return nil
-    }
-  }
-
   // MARK: - Warm-Start Orbit X-Ray, Hardware vDSP Cosine Affinity & Local Re-Ranking
 
   /// Computes cosine similarity between the user's 256-d neighborhood vector and N contiguous 256-d centroids
@@ -2538,17 +2411,6 @@ public final class SceneOnboardingViewModel {
     }
 
     let quietedClusters = detectedOrbitClusters.filter { $0.disposition == .quiet }
-    let boostedClusters = detectedOrbitClusters.filter { $0.disposition == .boost }
-
-    var boostedIDs = boostedClusters.map(\.id)
-    var boostedTitles = boostedClusters.map(\.title)
-    for cid in orderedSelectedCommunityIds where (selectionWeights[cid] ?? 0) >= 2 {
-      let idStr = String(cid)
-      if !boostedIDs.contains(idStr) {
-        boostedIDs.append(idStr)
-        boostedTitles.append(knownCommunitiesById[cid]?.title ?? "Scene \(cid)")
-      }
-    }
 
     let orderedFeeds = hydratedFeeds
       .map(\.uri)
@@ -2560,8 +2422,6 @@ public final class SceneOnboardingViewModel {
       originalsOnlyDIDs: effectiveOriginalsOnly,
       quietedClusterIDs: quietedClusters.map(\.id),
       quietedClusterTitles: quietedClusters.map(\.title),
-      boostedClusterIDs: boostedIDs,
-      boostedClusterTitles: boostedTitles,
       pinnedFeedURIs: orderedFeeds,
       pace: pace,
       temperature: selectedTemperature
@@ -2596,7 +2456,7 @@ public final class SceneOnboardingViewModel {
 
   /// Hands off atomic persistence + chunked `applyWrites` to `OnboardingManager` and dismisses.
   /// Interests are saved first (when `persistInterests` is given); if that fails the commit is aborted and
-  /// `errorBannerMessage` explains why, matching `commitStartingLineup`.
+  /// `errorBannerMessage` explains why.
   @discardableResult
   func commitCalibrationAndDismiss(
     appState: AppState? = nil,

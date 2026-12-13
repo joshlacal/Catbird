@@ -30,6 +30,12 @@ final class MLSConversationDetailController {
   var hasLocalConversationRow: Bool = true
   var isSavingDetails: Bool = false
   var didSaveDetails: Bool = false
+  var editSession = MLSMessageEditSession()
+  var deleteForMeMessageID: String?
+  var reportTarget: MLSConversationModerationTarget?
+  var imageSender: MLSImageSender?
+  var imageSenderAccountDID: String?
+  @ObservationIgnored weak var imageSenderCoordinator: MLSClientCoordinator?
 
   let operations: MLSConversationDetailOperations
   let userDefaults: UserDefaults
@@ -124,6 +130,8 @@ final class MLSConversationDetailController {
   func handleOnDisappear() {
     activeTracker.setInactive(conversationId)
     dataSource?.stopObserving()
+    editSession.cancel()
+    resetImageSender()
   }
 
   func handleChatTabActiveChange(_ isActive: Bool) {

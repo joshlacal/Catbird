@@ -151,9 +151,10 @@ struct FeedStateStoreRefreshPriorityTests {
   ) throws -> FeedSceneLifecycle.Transition {
     _ = probe.lifecycle.register(scene, phase: .active, now: start)
     _ = probe.lifecycle.update(.background, for: scene, now: start)
-    return try #require(
-      probe.lifecycle.update(.active, for: scene, now: start.addingTimeInterval(backgroundDuration))
+    let transition = probe.lifecycle.update(
+      .active, for: scene, now: start.addingTimeInterval(backgroundDuration)
     )
+    return try #require(transition)
   }
 
   @Test("Superseding scene transition cancels in-flight refreshes and skips queued feeds")

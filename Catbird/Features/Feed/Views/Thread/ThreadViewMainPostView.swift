@@ -838,7 +838,7 @@ private struct ThreadMainPostOptionsMenu: View {
         Divider()
       }
 
-      if !postState.isOwnPost {
+      if visibilityContext == .public, !postState.isOwnPost {
         Button {
           contextMenuViewModel.addAuthorToList()
         } label: {
@@ -868,16 +868,18 @@ private struct ThreadMainPostOptionsMenu: View {
       }
       #endif
 
-      Button {
-        contextMenuViewModel.toggleBookmark()
-      } label: {
-        Label(
-          viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
-          systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-        )
-      }
+      if visibilityContext == .public {
+        Button {
+          contextMenuViewModel.toggleBookmark()
+        } label: {
+          Label(
+            viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
+            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+          )
+        }
 
-      Divider()
+        Divider()
+      }
 
       if !postState.isOwnPost {
         Menu {
@@ -937,19 +939,21 @@ private struct ThreadMainPostOptionsMenu: View {
       }
 
       if !postState.isOwnPost {
-        Button {
-          Task {
-            if contextMenuViewModel.isPostHidden {
-              await contextMenuViewModel.unhidePost()
-            } else {
-              await contextMenuViewModel.hidePost()
+        if visibilityContext == .public {
+          Button {
+            Task {
+              if contextMenuViewModel.isPostHidden {
+                await contextMenuViewModel.unhidePost()
+              } else {
+                await contextMenuViewModel.hidePost()
+              }
             }
+          } label: {
+            Label(
+              contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
+              systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
+            )
           }
-        } label: {
-          Label(
-            contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
-            systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
-          )
         }
 
         Button {
@@ -958,61 +962,65 @@ private struct ThreadMainPostOptionsMenu: View {
           Label("Report Post", systemImage: "flag")
         }
 
-        if contextMenuViewModel.isRootAuthor {
-          Button {
-            Task {
-              if contextMenuViewModel.isReplyHiddenByThreadgate {
-                await contextMenuViewModel.unhideReplyForEveryone()
-              } else {
-                await contextMenuViewModel.hideReplyForEveryone()
+        if visibilityContext == .public {
+          if contextMenuViewModel.isRootAuthor {
+            Button {
+              Task {
+                if contextMenuViewModel.isReplyHiddenByThreadgate {
+                  await contextMenuViewModel.unhideReplyForEveryone()
+                } else {
+                  await contextMenuViewModel.hideReplyForEveryone()
+                }
               }
+            } label: {
+              Label(
+                contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
+                systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
+              )
             }
-          } label: {
-            Label(
-              contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
-              systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
-            )
           }
-        }
 
-        if contextMenuViewModel.quotedPostURI != nil {
-          Button {
-            Task {
-              if contextMenuViewModel.isQuoteDetached {
-                await contextMenuViewModel.reattachQuote()
-              } else {
-                await contextMenuViewModel.detachQuote()
+          if contextMenuViewModel.quotedPostURI != nil {
+            Button {
+              Task {
+                if contextMenuViewModel.isQuoteDetached {
+                  await contextMenuViewModel.reattachQuote()
+                } else {
+                  await contextMenuViewModel.detachQuote()
+                }
               }
+            } label: {
+              Label(
+                contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
+                systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
+              )
             }
-          } label: {
-            Label(
-              contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
-              systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
-            )
           }
         }
       }
 
       if postState.isOwnPost {
-        Button {
-          Task { await contextMenuViewModel.togglePin() }
-        } label: {
-          Label(
-            contextMenuViewModel.isPinned ? "Unpin from Profile" : "Pin to Profile",
-            systemImage: contextMenuViewModel.isPinned ? "pin.slash" : "pin"
-          )
-        }
+        if visibilityContext == .public {
+          Button {
+            Task { await contextMenuViewModel.togglePin() }
+          } label: {
+            Label(
+              contextMenuViewModel.isPinned ? "Unpin from Profile" : "Pin to Profile",
+              systemImage: contextMenuViewModel.isPinned ? "pin.slash" : "pin"
+            )
+          }
 
-        Button {
-          postState.showingInteractionSettings = true
-        } label: {
-          Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
-        }
+          Button {
+            postState.showingInteractionSettings = true
+          } label: {
+            Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
+          }
 
-        Button {
-          postState.showingLabelsOnPost = true
-        } label: {
-          Label("View Labels", systemImage: "tag")
+          Button {
+            postState.showingLabelsOnPost = true
+          } label: {
+            Label("View Labels", systemImage: "tag")
+          }
         }
 
         Button(role: .destructive) {

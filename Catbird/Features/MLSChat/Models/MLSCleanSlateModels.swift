@@ -1423,6 +1423,7 @@ final class MLSVoiceSender {
   #if os(iOS)
   private(set) var voiceMode: ComposerMode = .compose
   #endif
+  private(set) var isRecording = false
   private(set) var voicePreviewURL: URL?
   private(set) var recordingDuration: TimeInterval = 0
   private(set) var isUploading = false
@@ -1569,6 +1570,7 @@ final class MLSVoiceSender {
         self.recordingDuration = 0
         self.pendingStartID = nil
         self.startRecordingTask = nil
+        self.isRecording = true
         #if os(iOS)
         self.voiceMode = .recording(locked: false)
         #endif
@@ -1606,6 +1608,7 @@ final class MLSVoiceSender {
     let elapsed = recordingStartDate.map { Date().timeIntervalSince($0) } ?? recordingDuration
     recorder?.stop()
     recorder = nil
+    isRecording = false
     releaseRecordingSession()
 
     guard let wavURL = activeWavURL else {
@@ -1657,6 +1660,7 @@ final class MLSVoiceSender {
     stopDurationTimer()
     recorder?.stop()
     recorder = nil
+    isRecording = false
     recordingStartDate = nil
     recordingDuration = 0
     preparedVoice = nil

@@ -178,17 +178,9 @@ struct ConcentricLiquidGlassPanel<Content: View>: View {
         content
       }
     } else {
-      ZStack {
-        RoundedRectangle(cornerRadius: 34, style: .continuous)
-          .fill(.ultraThinMaterial)
-
         content
-      }
+          .catbirdGlass(.regular, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 34, style: .continuous)
-            .stroke(.white.opacity(0.38), lineWidth: outlineWidth)
-        }
         .shadow(color: .black.opacity(0.14), radius: 20, x: 0, y: 8)
     }
   }
@@ -232,7 +224,7 @@ private struct ConcentricLiquidGlassDrawerPanelIOS26<Content: View>: View {
 
       content
     }
-      .glassEffect(.regular, in: shape)
+      .catbirdGlass(.regular, in: shape)
       .clipShape(shape)
       .contentShape(shape)
   }

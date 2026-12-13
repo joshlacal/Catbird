@@ -37,6 +37,7 @@ struct DraftImageFileCleanupTests {
     #expect(exists(draftFile(for: first)) && exists(draftFile(for: second)), "fixture: picking writes draft files")
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(!exists(draftFile(for: first)))
     #expect(!exists(draftFile(for: second)))
@@ -56,6 +57,7 @@ struct DraftImageFileCleanupTests {
     #expect(exists(draftFile(for: removed)), "removing an attachment never unlinks its file")
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(!exists(draftFile(for: removed)))
     #expect(!exists(draftFile(for: kept)))
   }
@@ -71,6 +73,7 @@ struct DraftImageFileCleanupTests {
 
     await fixture.pick(photo, into: editor)
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(exists(leftover))
   }
@@ -97,6 +100,7 @@ struct DraftImageFileCleanupTests {
     try reopened.startEditing(claim: try #require(first.editingClaim))
     #expect(reopened.mediaItems.count == 1, "fixture: the reopened editor shows the kept photo")
     #expect(reopened.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(!exists(draftFile(for: a)))
     #expect(!exists(draftFile(for: b)), "a photo removed before minimizing is still the composition's")
@@ -120,6 +124,7 @@ struct DraftImageFileCleanupTests {
     // Minimized draft dismiss button and ContentView's clearDraftAction.
     let claim = try #require(session.activeClaim)
     #expect(session.discard(claim: claim))
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(!exists(draftFile(for: photo)))
   }
@@ -139,6 +144,7 @@ struct DraftImageFileCleanupTests {
 
     // X on an empty reply, and swiping it away, minimize it; an empty reply then simply ends.
     #expect(editor.minimizeEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(editor.editingSession?.currentDraft == nil, "fixture: the reply ended")
 
     #expect(!exists(draftFile(for: photo)))
@@ -171,6 +177,7 @@ struct DraftImageFileCleanupTests {
     // envelope replaces the old one before the cleanup reads the stores.
     let next = PostComposerViewModel(appState: fixture.state, editingSession: session)
     try next.startEditing()
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(try fixture.persistence.allDrafts(for: fixture.accountDID).isEmpty, "fixture: nothing to archive")
     #expect(!exists(draftFile(for: photo)))
@@ -190,6 +197,7 @@ struct DraftImageFileCleanupTests {
 
     let next = PostComposerViewModel(appState: fixture.state, editingSession: session)
     try next.startEditing()
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     let recovery = try #require(try fixture.persistence.allDrafts(for: fixture.accountDID).first)
     #expect(try fixture.persistence.allDrafts(for: fixture.accountDID).count == 1, "fixture: a recovery copy")
@@ -212,6 +220,7 @@ struct DraftImageFileCleanupTests {
     let snapshot = try #require(author.captureEditingSnapshot())
     let rowID = try #require(author.editingSession).stash(snapshot)
     author.clearAll()
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(draftFile(for: saved)))
 
     let row = try #require(try fixture.persistence.fetchDraftModel(id: rowID))
@@ -219,6 +228,7 @@ struct DraftImageFileCleanupTests {
     try reopened.restoreSavedDraft(DraftPostViewModel(draftPost: row))
     await fixture.pick(addedLater, into: reopened)
     #expect(reopened.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(try fixture.persistence.syncState(for: row).deletedAt != nil, "fixture: the row is tombstoned")
     #expect(exists(draftFile(for: saved)), "the restored composition did not create the row's own photo")
@@ -262,6 +272,7 @@ struct DraftImageFileCleanupTests {
     }
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
   }
 
@@ -278,6 +289,7 @@ struct DraftImageFileCleanupTests {
     try fixture.persistence.markDeleted(id: id, accountDID: fixture.accountDID)
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(!exists(file), "nothing shows, restores or re-imports a confirmed tombstone")
   }
 
@@ -296,6 +308,7 @@ struct DraftImageFileCleanupTests {
     editor.removeMediaItem(withId: await fixture.pick(removed, into: editor))
 
     #expect(fixture.post(editor))
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(editor.editingSession?.currentDraft == nil, "fixture: the composition ended")
     #expect(!exists(draftFile(for: posted)), "uploads are done and nothing reopens the composition")
@@ -313,6 +326,7 @@ struct DraftImageFileCleanupTests {
     await fixture.pick(saved, into: author)
     let rowID = try #require(author.editingSession).stash(try #require(author.captureEditingSnapshot()))
     author.clearAll()
+    await fixture.manager.waitForPendingDraftImageCleanup()
     let row = try #require(try fixture.persistence.fetchDraftModel(id: rowID))
 
     let reopened = PostComposerViewModel(
@@ -326,6 +340,7 @@ struct DraftImageFileCleanupTests {
     #expect(names(row, draftFile(for: added)), "fixture: the restored row names the added photo")
 
     #expect(fixture.post(reopened))
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(try fixture.persistence.syncState(for: row).deletedAt != nil, "fixture: the row is tombstoned")
     #expect(!exists(draftFile(for: added)))
@@ -347,6 +362,7 @@ struct DraftImageFileCleanupTests {
 
     #expect(!editor.completeEditingSubmission(snapshot, content: content))
     editor.endSubmission()
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(editor.editingSession?.currentDraft != nil, "fixture: the composition is still open")
     #expect(exists(draftFile(for: photo)))
@@ -398,6 +414,7 @@ struct DraftImageFileCleanupTests {
     }
 
     #expect(fixture.post(editor))
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
     withExtendedLifetime(otherEditor) {}
     withExtendedLifetime(queue) {}
@@ -418,6 +435,7 @@ struct DraftImageFileCleanupTests {
     // Save Draft, and the New post and camera stashes.
     let rowID = try #require(editor.editingSession).stash(try #require(editor.captureEditingSnapshot()))
     editor.clearAll()
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     let row = try #require(try fixture.persistence.fetchDraftModel(id: rowID))
     #expect(names(row, draftFile(for: kept)), "fixture: the saved row names the kept photo")
@@ -435,6 +453,7 @@ struct DraftImageFileCleanupTests {
     await fixture.pick(saved, into: author)
     let rowID = try #require(author.editingSession).stash(try #require(author.captureEditingSnapshot()))
     author.clearAll()
+    await fixture.manager.waitForPendingDraftImageCleanup()
     let row = try #require(try fixture.persistence.fetchDraftModel(id: rowID))
 
     let reopened = PostComposerViewModel(appState: fixture.state, editingSession: fixture.session())
@@ -443,6 +462,7 @@ struct DraftImageFileCleanupTests {
     await fixture.pick(added, into: reopened)
     #expect(try reopened.editingSession?.stash(try #require(reopened.captureEditingSnapshot())) == rowID)
     reopened.clearAll()
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(names(row, draftFile(for: saved)) && names(row, draftFile(for: added)), "fixture: the row's photos")
     #expect(exists(draftFile(for: saved)))
@@ -483,9 +503,11 @@ struct DraftImageFileCleanupTests {
     await fixture.pick(photo, into: second)
 
     #expect(first.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
     // The second composition did not create the file, so its own discard keeps it as well.
     #expect(second.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
   }
 
@@ -512,6 +534,7 @@ struct DraftImageFileCleanupTests {
     }
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
     withExtendedLifetime(queue) {}
   }
@@ -533,6 +556,7 @@ struct DraftImageFileCleanupTests {
     )
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
     withExtendedLifetime(claimed) {}
   }
@@ -558,6 +582,7 @@ struct DraftImageFileCleanupTests {
       withUnsafeCurrentTask { $0?.cancel() }
       writer.releaseUnusedDraftImageFile(write)
     }.value
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(exists(file))
   }
@@ -576,6 +601,7 @@ struct DraftImageFileCleanupTests {
     await fixture.pick(photo, into: editor)
 
     #expect(editor.discardEditingDraft())
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(file))
   }
 
@@ -599,6 +625,7 @@ struct DraftImageFileCleanupTests {
     let write = try #require(CodableMediaItem.writeImageData(photo))
     #expect(write.created)
     editor.rememberDraftImageFile(write, for: UUID(), data: photo, claim: staleClaim)
+    await fixture.manager.waitForPendingDraftImageCleanup()
 
     #expect(exists(file) == namedBySavedDraft)
   }
@@ -614,8 +641,10 @@ struct DraftImageFileCleanupTests {
     defer { removeIfPresent(url) }
 
     editor.releaseUnusedDraftImageFile(DraftImageWrite(urlString: write.urlString, created: false))
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(exists(url), "a write that found the file already there owns nothing")
     editor.releaseUnusedDraftImageFile(write)
+    await fixture.manager.waitForPendingDraftImageCleanup()
     #expect(!exists(url))
   }
 }
