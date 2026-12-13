@@ -76,10 +76,13 @@ enum AccountLocalDataPurger {
     let persistence = AppStateManager.shared.modelContainerState.container.map {
       DraftPersistence(modelContext: $0.mainContext)
     }
-    _ = DraftImageFileJanitor.standard(
+    let janitor = DraftImageFileJanitor.standard(
       persistence: persistence,
       recoveryDefaults: .standard
-    ).removeUnreferenced(mediaURLs)
+    )
+    Task.detached(priority: .utility) {
+      _ = await janitor.removeUnreferenced(mediaURLs)
+    }
   }
 
   @MainActor

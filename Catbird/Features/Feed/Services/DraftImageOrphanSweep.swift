@@ -18,8 +18,10 @@ enum DraftImageOrphanSweepGate {
     /// Saved drafts live in an in-memory store (safe mode), so the rows that name photos are not
     /// all present.
     case storeNotDurable
-    /// The app is in the foreground. The sweep reads every draft store on the main actor, so it
-    /// runs only in the background.
+    /// The app is in the foreground.
+    ///
+    /// The sweep runs only in the background to avoid competing with active foreground work and
+    /// draft edits.
     case appInForeground
     /// A Bluesky draft sync is running and may import a draft that names a file.
     case draftSyncRunning
@@ -64,11 +66,13 @@ enum DraftImageOrphanSweepGate {
 /// `batchSize`. It reclaims what composition-end cleanup cannot: files left by earlier versions,
 /// files a composition reused by content hash, and a deleted draft's own photos.
 ///
-/// Each batch runs DraftImageFileJanitor's reference check and unlink in one main-actor turn and
-/// re-reads every file's modification date right before its unlink; CodableMediaItem
-/// .writeImageData refreshes that date whenever it reuses a file. Between batches the sweep stops
-/// when its task is cancelled (background time ran out), when `interruption` names a reason (a
-/// draft sync started, the app came back to the foreground), or when a store cannot be read.
+/// A sweep run collects the stored and live reference snapshot once off `@MainActor`, then
+/// reuses that snapshot across batches of `batchSize`, re-verifying the main-actor mutation
+/// counter, `LiveDraftMediaReferences`, and each file's modification and birth dates right before
+/// unlinking. Between batches the sweep stops when its task is cancelled (background time ran
+/// out), when `interruption` names a reason (a draft sync started, the app came back to the
+/// foreground), when a concurrent draft mutation invalidates the snapshot, or when a store cannot
+/// be read.
 ///
 /// Files first written before the newest store quarantine or reset are never taken: the rows that
 /// named them may still come back, from the quarantined store or as Bluesky drafts re-imported
@@ -93,6 +97,7 @@ struct DraftImageOrphanSweep {
     case cancelled
     case draftSyncStarted
     case returnedToForeground
+    case draftStoreMutated
     case storeUnreadable
     case folderUnreadable
     case quarantineUnreadable
@@ -124,7 +129,7 @@ struct DraftImageOrphanSweep {
   let storeResetDate: Date?
   var minimumUnusedAge: TimeInterval = Self.minimumUnusedAge
   var batchSize: Int = Self.batchSize
-  /// A janitor over every draft store, built for each batch.
+  /// A janitor over every draft store, built once per sweep run.
   let janitor: @MainActor () -> DraftImageFileJanitor
   /// Why the sweep must stop before its next batch, if it must.
   let interruption: @MainActor () -> StopReason?
@@ -153,6 +158,34 @@ struct DraftImageOrphanSweep {
       return report
     }
 
+    guard !discovery.candidates.isEmpty else {
+      Self.log(report)
+      return report
+    }
+    if Task.isCancelled {
+      report.stopReason = .cancelled
+      Self.log(report)
+      return report
+    }
+
+    let activeJanitor = janitor()
+    guard let snapshot = await activeJanitor.collectReferenceSnapshot() else {
+      report.stopReason = .storeUnreadable
+      Self.log(report)
+      return report
+    }
+
+    await sweepCandidates(in: discovery, using: activeJanitor, snapshot: snapshot, report: &report)
+    Self.log(report)
+    return report
+  }
+
+  private func sweepCandidates(
+    in discovery: Discovery,
+    using activeJanitor: DraftImageFileJanitor,
+    snapshot: DraftImageFileJanitor.ReferenceSnapshot,
+    report: inout Report
+  ) async {
     let batchSize = max(1, batchSize)
     var start = discovery.candidates.startIndex
     while start < discovery.candidates.endIndex {
@@ -166,9 +199,16 @@ struct DraftImageOrphanSweep {
       }
       let end = min(start + batchSize, discovery.candidates.endIndex)
       let batch = Set(discovery.candidates[start..<end].map(\.absoluteString))
-      let outcome = janitor().removeUnreferenced(
-        batch, eligibleModificationDates: discovery.eligible, createdAfter: discovery.createdAfter
+      let outcome = await activeJanitor.removeUnreferenced(
+        batch,
+        using: snapshot,
+        eligibleModificationDates: discovery.eligible,
+        createdAfter: discovery.createdAfter
       )
+      if outcome.cancelledByMutation {
+        report.stopReason = .draftStoreMutated
+        break
+      }
       if outcome.cancelled {
         report.stopReason = .storeUnreadable
         break
@@ -180,8 +220,6 @@ struct DraftImageOrphanSweep {
       start = end
       await Task.yield()
     }
-    Self.log(report)
-    return report
   }
 
   /// Lists the managed files directly in `directory` last modified at least `minimumUnusedAge`

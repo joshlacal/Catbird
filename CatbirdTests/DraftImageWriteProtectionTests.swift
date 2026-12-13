@@ -42,14 +42,13 @@ struct DraftImageWriteProtectionTests {
   }
 
   @Test("An unknown first-write date is retained when a lost-row fence applies")
-  func unknownBirthIsProtected() throws {
+  func unknownBirthIsProtected() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile(modifiedAt: Date(timeIntervalSince1970: 1_700_000_000))
-    var janitor = sandbox.janitor()
-    janitor.fileManager = UnknownBirthFileManager()
+    let janitor = sandbox.janitor(fileManager: { UnknownBirthFileManager() })
 
-    let outcome = janitor.removeUnreferenced(
+    let outcome = await janitor.removeUnreferenced(
       [file.absoluteString], eligibleModificationDates: Date.distantPast..<Date(),
       createdAfter: Date(timeIntervalSince1970: 1_600_000_000)
     )
