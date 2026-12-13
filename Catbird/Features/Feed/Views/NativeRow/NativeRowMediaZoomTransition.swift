@@ -221,45 +221,7 @@ enum NativeRowMediaZoomSupport {
   }
 }
 
-// MARK: - Hosting Controller & State
-
-@MainActor
-@Observable
-private final class NativeRowImageViewerState {
-  var currentIndex: Int
-
-  init(currentIndex: Int) {
-    self.currentIndex = currentIndex
-  }
-}
-
-private struct NativeRowZoomImageViewerRoot: View {
-  let images: [AppBskyEmbedImages.ViewImage]
-  let initialImageID: String
-  @Bindable var state: NativeRowImageViewerState
-  let usesNativeZoomDismiss: Bool
-  let placeholderImages: [String: UIImage]
-  let onClose: @MainActor () -> Void
-
-  var body: some View {
-    EnhancedImageViewer(
-      images: images,
-      initialImageId: initialImageID,
-      currentIndex: $state.currentIndex,
-      isPresented: Binding(
-        get: { true },
-        set: { newValue in
-          if !newValue {
-            onClose()
-          }
-        }
-      ),
-      namespace: nil,
-      usesNativeZoomDismiss: usesNativeZoomDismiss,
-      placeholderImages: placeholderImages
-    )
-  }
-}
+// MARK: - Hosting Controller
 
 /// Full-screen hosting controller whose dismissal callback fires strictly once when the modal
 /// finishes leaving the screen (never on cancelled interactive zoom dismissals or child sheets).
@@ -301,24 +263,23 @@ final class NativeRowMediaHostingController: UIHostingController<AnyView> {
 // MARK: - Media Zoom Presenter
 
 /// Presents native feed rows' fullscreen image and video viewers directly from the owning UIKit
-/// feed controller using iOS 18+ `UIViewController.Transition.zoom`, restoring the fluid zoom
-/// open/dismiss transitions that SwiftUI `ViewImageGridView`, `GalleryEmbedView`, and
-/// `ModernVideoPlayerView` provided.
+/// feed controller using iOS 18+ `UIViewController.Transition.zoom`, delegating image galleries
+/// directly to `MediaZoomCoordinator` / `MediaPagerViewController`.
 @MainActor
 final class NativeRowMediaZoomPresenter {
+  private let imageZoomCoordinator = MediaZoomCoordinator(imageLoader: .catbird)
   private(set) weak var activeViewerController: UIViewController?
-  /// Exposed for unit tests to inspect the active image viewer index tracked for dynamic zoom return.
-  private var activeImageState: NativeRowImageViewerState?
 
+  /// Exposed for unit tests to inspect the active image viewer index tracked for dynamic zoom return.
   var currentImageIndexForTesting: Int? {
-    activeImageState?.currentIndex
+    (activeViewerController as? MediaPagerViewController)?.currentIndex
   }
 
   func setCurrentImageIndexForTesting(_ index: Int) {
-    activeImageState?.currentIndex = index
+    (activeViewerController as? MediaPagerViewController)?.setCurrentIndexForTesting(index)
   }
 
-  /// Presents `EnhancedImageViewer` from `presenter` with a native zoom transition tied to
+  /// Presents `MediaPagerViewController` from `presenter` with a native zoom transition tied to
   /// `zoomSource`. Returns `true` if presentation started via UIKit, or `false` if the caller
   /// should fall back (e.g. `presenter` is not attached to a window).
   @discardableResult
@@ -340,65 +301,38 @@ final class NativeRowMediaZoomPresenter {
       return false
     }
 
-    let clamped = min(max(0, initialIndex), images.count - 1)
-    let initialID = images[clamped].id
-    let canUseZoom = !reduceMotion && zoomSource?.sourceView(forIndex: clamped) != nil
-
-    let state = NativeRowImageViewerState(currentIndex: clamped)
-    activeImageState = state
-
-    let host = NativeRowMediaHostingController(
-      rootView: AnyView(EmptyView()),
-      onDidDismiss: { [weak self] in
-        self?.activeViewerController = nil
-        self?.activeImageState = nil
+    let scopeID = "native-\(UUID().uuidString)"
+    let items = MediaViewerItem.makeItems(from: images, scopeID: scopeID)
+    var mappedPlaceholders: [String: UIImage] = [:]
+    mappedPlaceholders.reserveCapacity(placeholderImages.count)
+    for (index, image) in images.enumerated() where items.indices.contains(index) {
+      if let placeholder = placeholderImages[image.id] {
+        mappedPlaceholders[items[index].id] = placeholder
       }
-    )
-
-    host.rootView = AnyView(
-      NativeRowZoomImageViewerRoot(
-        images: images,
-        initialImageID: initialID,
-        state: state,
-        usesNativeZoomDismiss: canUseZoom,
-        placeholderImages: placeholderImages,
-        onClose: { [weak host] in
-          host?.dismiss(animated: true)
-        }
-      )
-      .trackingModerationPolicy(of: appState)
-      .applyAppStateEnvironment(appState)
-      .environment(sceneContext)
-      .environment(\.fontManager, appState.fontManager)
-    )
-
-    host.modalPresentationStyle = .fullScreen
-    host.overrideUserInterfaceStyle = .dark
-    if canUseZoom, let zoomSource {
-      let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
-        zoomedViewProvider: { [weak host] in host?.view },
-        mediaSizeProvider: {
-          let idx = min(max(0, state.currentIndex), images.count - 1)
-          let current = images[idx]
-          if let ar = current.aspectRatio, ar.width > 0, ar.height > 0 {
-            return CGSize(width: ar.width, height: ar.height)
-          }
-          if let placeholder = placeholderImages[current.id],
-             placeholder.size.width > 0, placeholder.size.height > 0 {
-            return placeholder.size
-          }
-          return nil
-        }
-      )
-      host.preferredTransition = .zoom(options: options) { _ in
-        zoomSource.sourceView(forIndex: state.currentIndex)
-      }
-    } else {
-      host.modalTransitionStyle = .crossDissolve
     }
 
-    activeViewerController = host
-    presenter.present(host, animated: animated)
+    let viewerTheme = MediaZoomCoordinator.defaultDarkViewerTheme(
+      accent: appState.themeManager.currentAccentColor
+    )
+    let viewer = imageZoomCoordinator.presentViewer(
+      items: items,
+      initialIndex: initialIndex,
+      from: presenter,
+      placeholderImages: mappedPlaceholders,
+      sourceViewResolver: zoomSource.map { source in
+        { _, index in source.sourceView(forIndex: index) }
+      },
+      fontManager: appState.fontManager,
+      theme: viewerTheme,
+      reduceMotion: reduceMotion,
+      animated: animated,
+      onDidDismiss: { [weak self] in
+        self?.activeViewerController = nil
+      }
+    )
+
+    guard let viewer else { return false }
+    activeViewerController = viewer
     return true
   }
 
