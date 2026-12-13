@@ -22,7 +22,7 @@ struct SocialNotificationPresentationTests {
       #expect(NotificationService.isSpeechSocialReason(speech), "\(speech)")
       #expect(!NotificationService.isPassiveReactionReason(speech), "\(speech)")
     }
-    for reaction in ["like", "via_like", "repost", "via_repost", "follow"] {
+    for reaction in ["like", "via_like", "like-via-repost", "repost", "via_repost", "repost-via-repost", "follow"] {
       #expect(NotificationService.isPassiveReactionReason(reaction), "\(reaction)")
       #expect(!NotificationService.isSpeechSocialReason(reaction), "\(reaction)")
     }
@@ -83,8 +83,10 @@ struct SocialNotificationPresentationTests {
     arguments: [
       ("like", "big al liked your post", "Your post", "\u{201C}can you change your language from russian...\u{201D}"),
       ("via_like", "big al liked your repost", "Your repost", "\u{201C}quoted thought\u{201D}"),
+      ("like-via-repost", "big al liked your repost", "Your repost", "\u{201C}quoted thought\u{201D}"),
       ("repost", "big al reposted your post", "Your post", "\u{201C}can you change your language from russian...\u{201D}"),
       ("via_repost", "big al reposted your repost", "Your repost", "\u{201C}quoted thought\u{201D}"),
+      ("repost-via-repost", "big al reposted your repost", "Your repost", "\u{201C}quoted thought\u{201D}"),
       ("follow", "big al", "", "Followed you"),
     ]
   )

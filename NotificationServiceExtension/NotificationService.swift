@@ -76,6 +76,49 @@ class NotificationService: UNNotificationServiceExtension {
     return endedDIDs.contains(recipientDID)
   }
 
+  /// Folds a social push carrying a spam label or structural reply-cloak signal into a
+  /// passive, silent, zero-attachment notification (or empty drop when the managed filtering
+  /// entitlement is provisioned) so spam bursts never wake the screen or show scammer copy.
+  static func suppressedForSpamCloak(
+    _ original: UNMutableNotificationContent,
+    verdict: NotificationSpamVerdict,
+    hasFilteringEntitlement: Bool = NotificationService.hasManagedNotificationFilteringEntitlement
+  ) -> UNNotificationContent {
+    if hasFilteringEntitlement {
+      return UNNotificationContent()
+    }
+    let content = UNMutableNotificationContent()
+    content.title = "Catbird"
+    content.subtitle = ""
+    content.body = String(
+      localized: "Filtered activity",
+      comment: "Passive notification body when a push notification is folded by local anti-spam protection."
+    )
+    content.sound = nil
+    content.badge = nil
+    content.interruptionLevel = .passive
+    content.relevanceScore = 0
+    content.attachments = []
+    content.threadIdentifier = NotificationSpamShield.foldedThreadIdentifier
+    content.categoryIdentifier = ""
+    content.targetContentIdentifier = nil
+    #if os(iOS)
+    content.launchImageName = ""
+    #endif
+
+    var userInfo: [AnyHashable: Any] = [
+      NotificationSpamShield.suppressedForSpamCloakKey: true,
+      "silentDropRequiresManagedFilteringEntitlement": true,
+    ]
+    if let reasonCode = verdict.reasonCode {
+      userInfo[NotificationSpamShield.spamCloakReasonKey] = reasonCode
+    }
+    if let reason = original.userInfo["reason"] as? String { userInfo["reason"] = reason }
+    if let type = original.userInfo["type"] as? String { userInfo["type"] = type }
+    content.userInfo = userInfo
+    return content
+  }
+
   private static func neutralizedForSignedOutAccount(_ original: UNMutableNotificationContent)
     -> UNMutableNotificationContent
   {
@@ -162,6 +205,16 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     guard let wake else {
+      // A like, reply or other social push. Fold suspected spam labels or zero-latency
+      // structural reply cloaks before fetching any image attachment, avatar, or alerting the user.
+      let spamVerdict = NotificationSpamShield.evaluatePushUserInfo(
+        userInfo,
+        recipientDID: resolvedRecipientDID
+      )
+      if spamVerdict.isSuppressed {
+        contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict))
+        return
+      }
       Task {
         let enriched = await Self.enrichSocialPush(
           mutable,
@@ -408,7 +461,7 @@ class NotificationService: UNNotificationServiceExtension {
 
   private static let speechSocialReasons: Set<String> = ["reply", "mention", "quote"]
   private static let passiveReactionReasons: Set<String> = [
-    "like", "via_like", "repost", "via_repost", "follow",
+    "like", "via_like", "like-via-repost", "repost", "via_repost", "repost-via-repost", "follow",
   ]
 
   static func isSpeechSocialReason(_ reason: String?) -> Bool {

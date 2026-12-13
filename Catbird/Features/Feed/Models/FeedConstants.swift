@@ -36,7 +36,7 @@ struct FeedConstants {
     /// Debounce delay for load more triggers in milliseconds  
     static let loadMoreDebounceDelay: UInt64 = 10_000_000 // 10ms
     
-    /// Debounce delay for LoadMoreTrigger component in milliseconds
+    /// Debounce delay for feed pagination trigger in milliseconds
     static let triggerDebounceDelay: UInt64 = 200_000_000 // 200ms
     
     /// Brief delay to prevent UI flickering on fast filter operations
