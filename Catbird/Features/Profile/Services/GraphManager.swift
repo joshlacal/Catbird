@@ -97,11 +97,22 @@ actor RelationshipCache {
     }
 }
 
-enum GraphError: Error, LocalizedError {
+enum GraphError: Error, LocalizedError, HTTPStatusCarrying {
   case clientNotInitialized
   case invalidResponse
+  case serverError(statusCode: Int)
+  case recordNotFound
   case networkError(Error)
   case unknown(Error)
+
+  var httpStatusCode: Int {
+    switch self {
+    case .serverError(let statusCode):
+      return statusCode
+    case .clientNotInitialized, .invalidResponse, .recordNotFound, .networkError, .unknown:
+      return 0
+    }
+  }
 
   var errorDescription: String? {
     switch self {
@@ -114,6 +125,13 @@ enum GraphError: Error, LocalizedError {
       return String(
         localized: "Invalid response from server",
         comment: "Error message when the server returns an unexpected response for a social graph request."
+      )
+    case .serverError(let statusCode):
+      return "Server returned HTTP status \(statusCode)"
+    case .recordNotFound:
+      return String(
+        localized: "Social graph record not found",
+        comment: "Error message when a follow or block record cannot be found for a social graph action."
       )
     case .networkError(let error):
       return String(
@@ -191,6 +209,15 @@ final class GraphManager {
   /// Optional test seams for thread mute/unmute network calls.
   @ObservationIgnored var muteThreadOverride: (@MainActor (ATProtocolURI) async throws -> Bool)?
   @ObservationIgnored var unmuteThreadOverride: (@MainActor (ATProtocolURI) async throws -> Bool)?
+
+  /// Optional test seams returning raw HTTP response tuples so unit tests can exercise
+  /// GraphManager's status-code validation, record-not-found handling, and duplicate-tap
+  /// deduplication without live network I/O.
+  @ObservationIgnored var createFollowRecordOverride: (@Sendable (String) async throws -> (Int, ATProtocolURI?))?
+  @ObservationIgnored var deleteFollowRecordOverride: (@Sendable (ATProtocolURI) async throws -> Int)?
+  @ObservationIgnored var fetchProfileViewerOverride:
+    (@Sendable (String) async throws -> (Int, following: ATProtocolURI?, blocking: ATProtocolURI?))?
+  @ObservationIgnored var deleteBlockRecordOverride: (@Sendable (ATProtocolURI) async throws -> Int)?
 
   /// Returns the live in-memory mute override for `rootURI`, or `nil` if not mutated this session.
   @MainActor
@@ -366,10 +393,10 @@ final class GraphManager {
 
   // MARK: - Following Methods
 
-  /// Follows a user by their DID
-  /// - Parameter did: The decentralized identifier of the user to follow
-  /// - Returns: A boolean indicating success or failure
-  @discardableResult
+  /// Follows a user by their DID.
+  /// - Parameter did: The decentralized identifier of the user to follow.
+  /// - Returns: `true` if the follow succeeded, or `false` if a follow/unfollow for `did` is already in progress.
+  /// - Throws: `GraphError` on missing client, non-2xx HTTP status, or invalid server response.
   func follow(did: String) async throws -> Bool {
     // Avoid duplicate follow operations for the same DID
     guard !inProgressFollowOperations.contains(did) else {
@@ -377,8 +404,8 @@ final class GraphManager {
       return false
     }
 
-    // Ensure client exists
-    guard let client = atProtoClient else {
+    // Ensure client exists (unless overridden in tests)
+    if createFollowRecordOverride == nil && atProtoClient == nil {
       logger.error("ATProtoClient is nil, cannot follow user")
       throw GraphError.clientNotInitialized
     }
@@ -389,37 +416,54 @@ final class GraphManager {
     logger.debug("Following user: \(did)")
 
     do {
-      // Create the follow record
-      let userDID = try await client.getDid()
+      let responseCode: Int
+      let responseURI: ATProtocolURI?
 
-      // Convert string to DID type
-      let subjectDID = try DID(didString: did)
+      if let override = createFollowRecordOverride {
+        (responseCode, responseURI) = try await override(did)
+      } else {
+        guard let client = atProtoClient else {
+          throw GraphError.clientNotInitialized
+        }
+        // Create the follow record
+        let userDID = try await client.getDid()
 
-      let follow = AppBskyGraphFollow(
-        subject: subjectDID,
-        createdAt: ATProtocolDate(date: Date()), via: nil
-      )
+        // Convert string to DID type
+        let subjectDID = try DID(didString: did)
 
-      // Wrap the follow in a value container
-      let record = ATProtocolUnknown.record(follow)
+        let follow = AppBskyGraphFollow(
+          subject: subjectDID,
+          createdAt: ATProtocolDate(date: Date()), via: nil
+        )
 
-      // Create the record
-      let input = ComAtprotoRepoCreateRecord.Input(
-        repo: try ATIdentifier(string: userDID),
-        collection: AppBskyGraphFollow.typeNSID,
-        record: record
-      )
+        // Wrap the follow in a value container
+        let record = ATProtocolUnknown.record(follow)
 
-      let (responseCode, response) = try await client.com.atproto.repo.createRecord(input: input)
+        // Create the record
+        let input = ComAtprotoRepoCreateRecord.Input(
+          repo: try ATIdentifier(string: userDID),
+          collection: AppBskyGraphFollow.typeNSID,
+          record: record
+        )
 
-      guard responseCode >= 200 && responseCode < 300, let response = response else {
+        let (code, response) = try await client.com.atproto.repo.createRecord(input: input)
+        responseCode = code
+        responseURI = response?.uri
+      }
+
+      guard (200..<300).contains(responseCode) else {
         logger.error("Failed to follow user: \(did) with response code \(responseCode)")
-        return false
+        throw GraphError.serverError(statusCode: responseCode)
+      }
+
+      guard let responseURI else {
+        logger.error("Failed to follow user: \(did) — missing record URI in response")
+        throw GraphError.invalidResponse
       }
 
       // Update cache with new relationship
-      await updateFollowingCache(did: did, uri: response.uri)
-      
+      await updateFollowingCache(did: did, uri: responseURI)
+
       if let targetDid = try? DID(didString: did) {
         await relationshipCache.removeAll(target: targetDid)
       }
@@ -432,13 +476,12 @@ final class GraphManager {
     }
   }
 
-  /// Unfollows a user by their viewer.following record URI
-  /// - Parameter followingUri: The URI of the follow record to delete
-  /// - Returns: A boolean indicating success or failure
-  @discardableResult
-  func unfollowByUri(followingUri: ATProtocolURI) async throws -> Bool {
-    // Ensure client exists
-    guard let client = atProtoClient else {
+  /// Unfollows a user by their `viewer.following` record URI.
+  /// - Parameter followingUri: The URI of the follow record to delete.
+  /// - Throws: `GraphError` or `GraphManagerError` on missing client, invalid URI, or non-2xx HTTP status.
+  func unfollowByUri(followingUri: ATProtocolURI) async throws {
+    // Ensure client exists (unless overridden in tests)
+    if deleteFollowRecordOverride == nil && atProtoClient == nil {
       logger.error("ATProtoClient is nil, cannot unfollow user")
       throw GraphError.clientNotInitialized
     }
@@ -452,17 +495,26 @@ final class GraphManager {
     }
 
     do {
-      let input = ComAtprotoRepoDeleteRecord.Input(
-        repo: try ATIdentifier(string: repoString),
-        collection: AppBskyGraphFollow.typeNSID,
-        rkey: try RecordKey(keyString: rkey)
-      )
+      let responseCode: Int
+      if let override = deleteFollowRecordOverride {
+        responseCode = try await override(followingUri)
+      } else {
+        guard let client = atProtoClient else {
+          throw GraphError.clientNotInitialized
+        }
+        let input = ComAtprotoRepoDeleteRecord.Input(
+          repo: try ATIdentifier(string: repoString),
+          collection: AppBskyGraphFollow.typeNSID,
+          rkey: try RecordKey(keyString: rkey)
+        )
 
-      let (responseCode, _) = try await client.com.atproto.repo.deleteRecord(input: input)
+        let (code, _) = try await client.com.atproto.repo.deleteRecord(input: input)
+        responseCode = code
+      }
 
-      guard responseCode >= 200 && responseCode < 300 else {
+      guard (200..<300).contains(responseCode) else {
         logger.error("Failed to unfollow user with response code \(responseCode)")
-        return false
+        throw GraphError.serverError(statusCode: responseCode)
       }
 
       // Remove from cache
@@ -470,7 +522,6 @@ final class GraphManager {
       await relationshipCache.removeAll()
 
       logger.debug("Successfully unfollowed user using URI")
-      return true
     } catch {
       logger.error("Error unfollowing user: \(error.localizedDescription)")
       throw error
@@ -566,10 +617,10 @@ final class GraphManager {
     return followedMap
   }
 
-  /// Unfollows a user by their DID - requires looking up the follow record first
-  /// - Parameter did: The decentralized identifier of the user to unfollow
-  /// - Returns: A boolean indicating success or failure
-  @discardableResult
+  /// Unfollows a user by their DID — looks up the follow record first when not cached.
+  /// - Parameter did: The decentralized identifier of the user to unfollow.
+  /// - Returns: `true` if the unfollow succeeded, or `false` if a follow/unfollow for `did` is already in progress.
+  /// - Throws: `GraphError` on missing client, non-2xx HTTP status, or missing follow record.
   func unfollow(did: String) async throws -> Bool {
     // Avoid duplicate unfollow operations for the same DID
     guard !inProgressFollowOperations.contains(did) else {
@@ -577,8 +628,8 @@ final class GraphManager {
       return false
     }
 
-    // Ensure client exists
-    guard let client = atProtoClient else {
+    // Ensure client exists (unless overridden in tests)
+    if fetchProfileViewerOverride == nil && deleteFollowRecordOverride == nil && atProtoClient == nil {
       logger.error("ATProtoClient is nil, cannot unfollow user")
       throw GraphError.clientNotInitialized
     }
@@ -590,25 +641,42 @@ final class GraphManager {
 
     // Check cache first
     if let followingUri = await followingCache[did] {
-      return try await unfollowByUri(followingUri: followingUri)
+      try await unfollowByUri(followingUri: followingUri)
+      return true
     }
 
     do {
-      // First, get the user's profile to get the follow record URI
-        let params = AppBskyActorGetProfile.Parameters(actor: try ATIdentifier(string: did))
-      let (profileCode, profile) = try await client.app.bsky.actor.getProfile(input: params)
+      let profileCode: Int
+      let followingUri: ATProtocolURI?
 
-      guard profileCode == 200,
-        let profile = profile,
-        let viewer = profile.viewer,
-        let followingUri = viewer.following
-      else {
-        logger.error("Failed to get profile or follow record for \(did)")
-        return false
+      if let override = fetchProfileViewerOverride {
+        let result = try await override(did)
+        profileCode = result.0
+        followingUri = result.following
+      } else {
+        guard let client = atProtoClient else {
+          throw GraphError.clientNotInitialized
+        }
+        // First, get the user's profile to get the follow record URI
+        let params = AppBskyActorGetProfile.Parameters(actor: try ATIdentifier(string: did))
+        let (code, profile) = try await client.app.bsky.actor.getProfile(input: params)
+        profileCode = code
+        followingUri = profile?.viewer?.following
+      }
+
+      guard (200..<300).contains(profileCode) else {
+        logger.error("Failed to get profile for \(did) with response code \(profileCode)")
+        throw GraphError.serverError(statusCode: profileCode)
+      }
+
+      guard let followingUri else {
+        logger.error("Failed to get follow record for \(did)")
+        throw GraphError.recordNotFound
       }
 
       // Now unfollow using the record URI
-      return try await unfollowByUri(followingUri: followingUri)
+      try await unfollowByUri(followingUri: followingUri)
+      return true
     } catch {
       if let targetDid = try? DID(didString: did) {
         await relationshipCache.removeAll(target: targetDid)
@@ -790,13 +858,12 @@ final class GraphManager {
     }
   }
 
-  /// Unblocks a user by their block record URI
-  /// - Parameter blockUri: The URI of the block record to delete
-  /// - Returns: A boolean indicating success or failure
-  @discardableResult
-  private func unblockByUri(blockUri: ATProtocolURI) async throws -> Bool {
-    // Ensure client exists
-    guard let client = atProtoClient else {
+  /// Unblocks a user by their block record URI.
+  /// - Parameter blockUri: The URI of the block record to delete.
+  /// - Throws: `GraphError` or `GraphManagerError` on missing client, invalid URI, or non-2xx HTTP status.
+  private func unblockByUri(blockUri: ATProtocolURI) async throws {
+    // Ensure client exists (unless overridden in tests)
+    if deleteBlockRecordOverride == nil && atProtoClient == nil {
       logger.error("ATProtoClient is nil, cannot unblock user")
       throw GraphError.clientNotInitialized
     }
@@ -809,32 +876,40 @@ final class GraphManager {
     }
 
     do {
-      let input = ComAtprotoRepoDeleteRecord.Input(
-        repo: try ATIdentifier(string: repoString),
-        collection: AppBskyGraphBlock.typeNSID,
-        rkey: try RecordKey(keyString: rkey)
-      )
+      let responseCode: Int
+      if let override = deleteBlockRecordOverride {
+        responseCode = try await override(blockUri)
+      } else {
+        guard let client = atProtoClient else {
+          throw GraphError.clientNotInitialized
+        }
+        let input = ComAtprotoRepoDeleteRecord.Input(
+          repo: try ATIdentifier(string: repoString),
+          collection: AppBskyGraphBlock.typeNSID,
+          rkey: try RecordKey(keyString: rkey)
+        )
 
-      let (responseCode, _) = try await client.com.atproto.repo.deleteRecord(input: input)
+        let (code, _) = try await client.com.atproto.repo.deleteRecord(input: input)
+        responseCode = code
+      }
 
-      guard responseCode >= 200 && responseCode < 300 else {
+      guard (200..<300).contains(responseCode) else {
         logger.error("Failed to unblock user with response code \(responseCode)")
-        return false
+        throw GraphError.serverError(statusCode: responseCode)
       }
 
       logger.debug("Successfully unblocked user using URI")
       await relationshipCache.removeAll()
-      return true
     } catch {
       logger.error("Error unblocking user: \(error.localizedDescription)")
       throw error
     }
   }
 
-  /// Unblocks a user by their DID - requires finding the block record first
-  /// - Parameter did: The decentralized identifier of the user to unblock
-  /// - Returns: A boolean indicating success or failure
-  @discardableResult
+  /// Unblocks a user by their DID — looks up the block record first.
+  /// - Parameter did: The decentralized identifier of the user to unblock.
+  /// - Returns: `true` if the unblock succeeded, or `false` if a block/unblock for `did` is already in progress.
+  /// - Throws: `GraphError` on missing client, non-2xx HTTP status, or missing block record.
   func unblock(did: String) async throws -> Bool {
     // Avoid duplicate unblock operations for the same DID
     guard !inProgressBlockOperations.contains(did) else {
@@ -842,8 +917,8 @@ final class GraphManager {
       return false
     }
 
-    // Ensure client exists
-    guard let client = atProtoClient else {
+    // Ensure client exists (unless overridden in tests)
+    if fetchProfileViewerOverride == nil && atProtoClient == nil {
       logger.error("ATProtoClient is nil, cannot unblock user")
       throw GraphError.clientNotInitialized
     }
@@ -854,33 +929,46 @@ final class GraphManager {
     logger.debug("Unblocking user: \(did)")
 
     do {
-      // Get the profile to get the block URI
-      let params = AppBskyActorGetProfile.Parameters(actor: try ATIdentifier(string: did))
-      let (profileCode, profile) = try await client.app.bsky.actor.getProfile(input: params)
+      let profileCode: Int
+      let blockUri: ATProtocolURI?
 
-      guard profileCode == 200,
-        let profile = profile,
-        let viewer = profile.viewer,
-        let blockUri = viewer.blocking
-      else {
-        logger.error("Failed to get profile or block record for \(did)")
-        return false
-      }
-
-      let success = try await unblockByUri(blockUri: blockUri)
-
-      if success {
-        // Remove from block cache
-        await removeFromBlockCache(did: did)
-        
-        if let targetDid = try? DID(didString: did) {
-          await relationshipCache.removeAll(target: targetDid)
+      if let override = fetchProfileViewerOverride {
+        let result = try await override(did)
+        profileCode = result.0
+        blockUri = result.blocking
+      } else {
+        guard let client = atProtoClient else {
+          throw GraphError.clientNotInitialized
         }
-        // Notify that graph has changed
-        NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+        // Get the profile to get the block URI
+        let params = AppBskyActorGetProfile.Parameters(actor: try ATIdentifier(string: did))
+        let (code, profile) = try await client.app.bsky.actor.getProfile(input: params)
+        profileCode = code
+        blockUri = profile?.viewer?.blocking
       }
 
-      return success
+      guard (200..<300).contains(profileCode) else {
+        logger.error("Failed to get profile for \(did) with response code \(profileCode)")
+        throw GraphError.serverError(statusCode: profileCode)
+      }
+
+      guard let blockUri else {
+        logger.error("Failed to get block record for \(did)")
+        throw GraphError.recordNotFound
+      }
+
+      try await unblockByUri(blockUri: blockUri)
+
+      // Remove from block cache
+      await removeFromBlockCache(did: did)
+
+      if let targetDid = try? DID(didString: did) {
+        await relationshipCache.removeAll(target: targetDid)
+      }
+      // Notify that graph has changed
+      NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+
+      return true
     } catch {
       logger.error("Error unblocking user: \(error.localizedDescription)")
       throw error
@@ -1814,7 +1902,6 @@ extension AppState {
   }
 
   /// Unblocks a user by their DID
-  @discardableResult
   func unblock(did: String) async throws -> Bool {
     try await graphManager.unblock(did: did)
   }

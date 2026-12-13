@@ -28,6 +28,7 @@ enum NotificationImageAttachment {
 
   static let maxAddressLength = 512
   static let maxBytes = 8 * 1024 * 1024
+  static let maxAvatarBytes = 2 * 1024 * 1024
   static let timeout: TimeInterval = 8
 
   /// The picture's address, when the push carries one this device is willing to fetch.
@@ -77,7 +78,18 @@ enum NotificationImageAttachment {
     }
   }
 
-  private static func download(_ url: URL) async -> Data? {
+  static func downloadData(from rawURL: String?, timeout: TimeInterval = 3) async -> Data? {
+    guard let rawURL,
+          let url = imageURL(from: [userInfoKey: rawURL]),
+          let data = await download(url, timeout: timeout),
+          !data.isEmpty,
+          data.count <= maxAvatarBytes,
+          fileExtension(for: data) != nil
+    else { return nil }
+    return data
+  }
+
+  private static func download(_ url: URL, timeout: TimeInterval = Self.timeout) async -> Data? {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = timeout
     configuration.timeoutIntervalForResource = timeout

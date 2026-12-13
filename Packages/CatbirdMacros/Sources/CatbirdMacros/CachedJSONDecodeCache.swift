@@ -27,15 +27,13 @@ public final class CachedJSONDecodeCache<Value: Sendable>: Sendable {
   /// Returns the cached decoded value for `raw`, or decodes and caches it on a miss.
   public func value(for raw: String, decode: (String) -> Value) -> Value {
     if let hit = state.withLock({ state -> Value? in
-      for idx in state.entries.indices.reversed() {
-        if state.entries[idx].raw == raw {
-          let value = state.entries[idx].value
-          if idx != state.entries.count - 1 {
-            let entry = state.entries.remove(at: idx)
-            state.entries.append(entry)
-          }
-          return value
+      for idx in state.entries.indices.reversed() where state.entries[idx].raw == raw {
+        let value = state.entries[idx].value
+        if idx != state.entries.count - 1 {
+          let entry = state.entries.remove(at: idx)
+          state.entries.append(entry)
         }
+        return value
       }
       return nil
     }) {
@@ -75,17 +73,17 @@ public final class CachedJSONDecodeCache<Value: Sendable>: Sendable {
   }
 }
 
-private struct _UncheckedFoundationCoderBox<T>: @unchecked Sendable {
+private struct UncheckedFoundationCoderBox<T>: @unchecked Sendable {
   let value: T
 }
 
 /// Thread-safe shared Foundation JSON coders used when `@CachedJSON(..., coder: .foundation)` is selected.
 public enum CachedJSONFoundationCoders: Sendable {
   private static let decoder = OSAllocatedUnfairLock(
-    initialState: _UncheckedFoundationCoderBox(value: JSONDecoder())
+    initialState: UncheckedFoundationCoderBox(value: JSONDecoder())
   )
   private static let encoder = OSAllocatedUnfairLock(
-    initialState: _UncheckedFoundationCoderBox(value: JSONEncoder())
+    initialState: UncheckedFoundationCoderBox(value: JSONEncoder())
   )
 
   public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
