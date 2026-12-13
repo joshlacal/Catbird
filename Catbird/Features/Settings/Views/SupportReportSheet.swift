@@ -57,21 +57,11 @@ struct SupportReportSheet: View {
       .catbirdSheetToolbar(cancelTitle: "Close", onCancel: { dismiss() })
     }
     .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
-    .task {
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.category) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.includeAppLogs) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.includeMLSDiagnostics) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.logTimeRange) { _, _ in
-      viewModel.rebuildBundle()
-    }
+    .task { viewModel.rebuildBundle() }
+    .onChange(of: viewModel.category) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.includeAppLogs) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.includeMLSDiagnostics) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.logTimeRange) { _, _ in viewModel.rebuildBundle() }
     .onDisappear {
       viewModel.cancelPendingTasks()
       viewModel.cleanupExportedFiles()
@@ -84,7 +74,10 @@ struct SupportReportSheet: View {
     CatbirdNotice(
       tone: .info,
       title: "Prepared On This Device",
-      message: "Account IDs, auth tokens, cookies, and private message contents are automatically redacted before anything is shown or shared."
+      message: """
+        Account IDs, auth tokens, cookies, and private message contents are \
+        automatically redacted before anything is shown or shared.
+        """
     )
   }
 
@@ -153,12 +146,8 @@ struct SupportReportSheet: View {
       .padding(Space.md)
       .frame(minHeight: ControlHeight.minHitTarget, alignment: .topLeading)
       .catbirdCard(.embed)
-      .onSubmit {
-        viewModel.rebuildBundle()
-      }
-      .onChange(of: viewModel.userNotes) { _, _ in
-        viewModel.scheduleNotesRebuild()
-      }
+      .onSubmit { viewModel.rebuildBundle() }
+      .onChange(of: viewModel.userNotes) { _, _ in viewModel.scheduleNotesRebuild() }
     }
   }
 
@@ -221,8 +210,10 @@ struct SupportReportSheet: View {
       .catbirdCard(.embed)
     }
   }
+}
 
-  private var previewSection: some View {
+private extension SupportReportSheet {
+  var previewSection: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.sm) {
         VStack(alignment: .leading, spacing: Space.hairline) {
@@ -273,7 +264,7 @@ struct SupportReportSheet: View {
     }
   }
 
-  private var handoffActionsSection: some View {
+  var handoffActionsSection: some View {
     VStack(alignment: .leading, spacing: Space.md) {
       CatbirdSectionHeader(
         "Share or Contact Support",
@@ -328,9 +319,7 @@ struct SupportReportSheet: View {
       }
 
       if let mailtoURL = viewModel.supportMailtoURL {
-        Button {
-          openURL(mailtoURL)
-        } label: {
+        Button { openURL(mailtoURL) } label: {
           Label("Email Catbird Support", systemImage: "envelope")
         }
         .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
@@ -342,24 +331,20 @@ struct SupportReportSheet: View {
   // MARK: - Helpers
 
   @ViewBuilder
-  private var copyActionButtons: some View {
-    Button {
-      viewModel.copySummaryToClipboard()
-    } label: {
+  var copyActionButtons: some View {
+    Button { viewModel.copySummaryToClipboard() } label: {
       Label("Copy Summary", systemImage: "doc.on.doc")
     }
     .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
 
-    Button {
-      viewModel.copyFullBundleToClipboard()
-    } label: {
+    Button { viewModel.copyFullBundleToClipboard() } label: {
       Label("Copy Full Bundle", systemImage: "doc.plaintext")
     }
     .buttonStyle(.catbird(.muted, size: .md, fullWidth: true))
     .disabled(viewModel.bundle == nil)
   }
 
-  private var previewSubtitle: String {
+  var previewSubtitle: String {
     if viewModel.isBuilding {
       return String(localized: "Refreshing redacted diagnostics…", comment: "Status subtitle while building diagnostic bundle.")
     }
@@ -378,7 +363,7 @@ struct SupportReportSheet: View {
     )
   }
 
-  private func summaryRow(label: LocalizedStringKey, value: String) -> some View {
+  func summaryRow(label: LocalizedStringKey, value: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
       Text(label)
         .appFont(AppTextRole.subheadline)
