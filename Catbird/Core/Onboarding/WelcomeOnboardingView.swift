@@ -583,7 +583,7 @@ private struct WelcomeInlineToolbarTitleModifier: ViewModifier {
   }
 }
 
-/// Shared sheet presenter for `ScenePeekSheet` and the optional `Feed Pace & Filters` sheet.
+/// Shared sheet presenter for `ScenePeekSheet`.
 struct WelcomeOnboardingSheetsModifier: ViewModifier {
   let viewModel: SceneOnboardingViewModel?
 
@@ -616,41 +616,6 @@ struct WelcomeOnboardingSheetsModifier: ViewModifier {
             onMemberAppear: { did in vm.requestPeekProfiles(aroundMember: did) },
             onClose: { vm.closePeek() }
           )
-          .catbirdSheetChrome(detents: [.medium, .large])
-        }
-      }
-      .sheet(
-        isPresented: Binding(
-          get: { viewModel?.isShowingTasteTuneSheet ?? false },
-          set: { presented in
-            if !presented, let vm = viewModel, vm.isShowingTasteTuneSheet {
-              vm.cancelOptionalTasteTuneSheet()
-            }
-          }
-        )
-      ) {
-        if let vm = viewModel {
-          NavigationStack {
-            TasteCalibrationBeatView(
-              viewModel: vm,
-              isPresentedAsOptionalSheet: true,
-              onDoneSheet: {
-                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
-              }
-            )
-            .navigationTitle(Text("Feed Pace & Filters", comment: "Modal sheet title for optional feed pace and repost filters."))
-            .modifier(WelcomeInlineToolbarTitleModifier())
-            .catbirdSheetToolbar(
-              cancelTitle: "Cancel",
-              onCancel: {
-                vm.cancelOptionalTasteTuneSheet()
-              },
-              confirmTitle: "Apply",
-              onConfirm: {
-                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
-              }
-            )
-          }
           .catbirdSheetChrome(detents: [.medium, .large])
         }
       }

@@ -6571,120 +6571,120 @@
   {
     "text": "  static func rank(",
     "violation": {
+      "ruleName": "Function Parameter Count",
       "severity": "warning",
       "ruleIdentifier": "function_parameter_count",
+      "ruleDescription": "Number of function parameters should be low.",
       "location": {
-        "character": 10,
         "line": 74,
+        "character": 10,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
       },
-      "reason": "Function should have 5 parameters or less: it currently has 8",
-      "ruleName": "Function Parameter Count",
-      "ruleDescription": "Number of function parameters should be low."
+      "reason": "Function should have 5 parameters or less: it currently has 8"
     }
   },
   {
     "text": "public final class SceneOnboardingViewModel {",
     "violation": {
-      "severity": "error",
-      "ruleIdentifier": "type_body_length",
       "location": {
-        "character": 14,
         "line": 115,
+        "character": 14,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2204 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2073 lines",
+      "severity": "error",
       "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines"
+      "ruleDescription": "Type bodies should not span too many lines",
+      "ruleIdentifier": "type_body_length"
     }
   },
   {
     "text": "        guard let w = selectionWeights[cid], w > 0 else { return nil }",
     "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
       "location": {
+        "character": 19,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
-        "line": 390,
-        "character": 19
+        "line": 521
       },
-      "ruleName": "Identifier Name",
       "reason": "Variable name 'w' should be between 3 and 40 characters long",
-      "severity": "error",
-      "ruleIdentifier": "identifier_name"
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "severity": "error"
     }
   },
   {
     "text": "  public func resetSession() async {",
     "violation": {
-      "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
-      "severity": "warning",
       "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines",
       "location": {
-        "line": 765,
+        "line": 885,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
         "character": 10
-      }
+      },
+      "severity": "warning",
+      "ruleIdentifier": "function_body_length",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines"
     }
   },
   {
     "text": "  func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {",
     "violation": {
-      "location": {
-        "line": 982,
-        "character": 3,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleIdentifier": "cyclomatic_complexity",
       "ruleName": "Cyclomatic Complexity",
       "severity": "warning",
-      "reason": "Function should have complexity 10 or less; currently complexity is 19"
+      "reason": "Function should have complexity 10 or less; currently complexity is 19",
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "line": 1099,
+        "character": 3
+      },
+      "ruleIdentifier": "cyclomatic_complexity"
     }
   },
   {
     "text": "  func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {",
     "violation": {
-      "location": {
-        "line": 982,
-        "character": 3,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
+      "ruleDescription": "Function bodies should not span too many lines",
+      "ruleName": "Function Body Length",
       "severity": "error",
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 101 lines"
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "line": 1099,
+        "character": 3
+      },
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 101 lines",
+      "ruleIdentifier": "function_body_length"
     }
   },
   {
     "text": "  public func solveStartingLineup() async {",
     "violation": {
       "ruleIdentifier": "cyclomatic_complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 13",
       "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity",
       "severity": "warning",
+      "ruleName": "Cyclomatic Complexity",
       "location": {
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
-        "line": 1597,
-        "character": 10
-      }
+        "character": 10,
+        "line": 1687
+      },
+      "reason": "Function should have complexity 10 or less; currently complexity is 13"
     }
   },
   {
     "text": "  public func solveStartingLineup() async {",
     "violation": {
+      "ruleIdentifier": "function_body_length",
+      "severity": "error",
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 159 lines",
-      "ruleIdentifier": "function_body_length",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleName": "Function Body Length",
-      "severity": "error",
       "location": {
+        "character": 10,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
-        "line": 1597,
-        "character": 10
+        "line": 1687
       }
     }
   },
@@ -6694,13 +6694,13 @@
       "location": {
         "character": 9,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
-        "line": 1690
+        "line": 1780
       },
-      "reason": "`where` clauses are preferred over a single `if` inside a `for`",
-      "ruleIdentifier": "for_where",
-      "ruleDescription": "`where` clauses are preferred over a single `if` inside a `for`",
       "ruleName": "Prefer For-Where",
-      "severity": "warning"
+      "severity": "warning",
+      "ruleDescription": "`where` clauses are preferred over a single `if` inside a `for`",
+      "reason": "`where` clauses are preferred over a single `if` inside a `for`",
+      "ruleIdentifier": "for_where"
     }
   },
   {
@@ -6708,148 +6708,148 @@
     "violation": {
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines",
       "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
       "location": {
         "character": 10,
-        "line": 1939,
+        "line": 2029,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      }
+      },
+      "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "warning",
+      "ruleIdentifier": "function_body_length"
     }
   },
   {
     "text": "    for (idx, _) in source.enumerated() {",
     "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "unused_enumerated",
       "location": {
+        "line": 2172,
         "character": 15,
-        "line": 2316,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
       },
+      "ruleIdentifier": "unused_enumerated",
       "reason": "When the item is not used, `.indices` should be used instead of `.enumerated()`",
       "ruleName": "Unused Enumerated",
-      "ruleDescription": "When the index or the item is not used, `.enumerated()` can be removed."
+      "ruleDescription": "When the index or the item is not used, `.enumerated()` can be removed.",
+      "severity": "warning"
     }
   },
   {
     "text": "  public func rerankPreviewPostsLocally() {",
     "violation": {
+      "ruleName": "Cyclomatic Complexity",
+      "ruleDescription": "Complexity of function bodies should be limited.",
       "severity": "error",
+      "reason": "Function should have complexity 10 or less; currently complexity is 25",
       "ruleIdentifier": "cyclomatic_complexity",
       "location": {
+        "line": 2243,
         "character": 10,
-        "line": 2387,
         "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 25",
-      "ruleName": "Cyclomatic Complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
+      }
     }
   },
   {
     "text": "  public func rerankPreviewPostsLocally() {",
     "violation": {
-      "severity": "error",
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "character": 10,
-        "line": 2387,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 113 lines",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "error",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "character": 10,
+        "line": 2243
+      },
       "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines"
+      "ruleIdentifier": "function_body_length"
     }
   },
   {
     "text": "        if let cid = post.communityId, let d = dispositionByCommID[cid] { return d }",
     "violation": {
-      "severity": "error",
+      "reason": "Variable name 'd' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleIdentifier": "identifier_name",
       "location": {
         "character": 44,
-        "line": 2448,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "line": 2304
       },
-      "reason": "Variable name 'd' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "severity": "error"
     }
   },
   {
     "text": "        if let title = post.communityTitle?.lowercased(), let d = dispositionByTitle[title] { return d }",
     "violation": {
-      "severity": "error",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 63,
-        "line": 2449,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "reason": "Variable name 'd' should be between 3 and 40 characters long",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "line": 2305,
+        "character": 63
+      },
+      "ruleIdentifier": "identifier_name",
       "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "severity": "error"
     }
   },
   {
     "text": "}",
     "violation": {
-      "severity": "error",
       "ruleIdentifier": "file_length",
-      "location": {
-        "character": 1,
-        "line": 2639,
-        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift"
-      },
-      "reason": "File should contain 1000 lines or less: currently contains 2639",
       "ruleName": "File Length",
+      "severity": "error",
+      "location": {
+        "line": 2495,
+        "file": "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift",
+        "character": 1
+      },
+      "reason": "File should contain 1000 lines or less: currently contains 2495",
       "ruleDescription": "Files should not span too many lines."
     }
   },
   {
     "text": "struct OnboardingIntelligenceUIFixture: View {",
     "violation": {
-      "ruleIdentifier": "type_body_length",
-      "ruleName": "Type Body Length",
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 265 lines",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "severity": "warning",
       "location": {
-        "line": 16,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "line": 16,
         "character": 1
-      }
+      },
+      "ruleName": "Type Body Length",
+      "severity": "warning",
+      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 263 lines",
+      "ruleIdentifier": "type_body_length",
+      "ruleDescription": "Type bodies should not span too many lines"
     }
   },
   {
     "text": "  private func prepare() async {",
     "violation": {
       "ruleName": "Cyclomatic Complexity",
+      "ruleDescription": "Complexity of function bodies should be limited.",
       "severity": "warning",
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "line": 134,
-        "character": 11
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 19",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
-    }
-  },
-  {
-    "text": "  private func prepare() async {",
-    "violation": {
-      "ruleDescription": "Function bodies should not span too many lines",
       "location": {
         "character": 11,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
         "line": 134
       },
+      "reason": "Function should have complexity 10 or less; currently complexity is 18",
+      "ruleIdentifier": "cyclomatic_complexity"
+    }
+  },
+  {
+    "text": "  private func prepare() async {",
+    "violation": {
       "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
       "severity": "error",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 124 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines",
+      "location": {
+        "character": 11,
+        "line": 134,
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
+      },
       "ruleName": "Function Body Length"
     }
   },
@@ -6857,165 +6857,165 @@
     "text": "      let vm = SceneOnboardingViewModel(",
     "violation": {
       "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "location": {
-        "line": 212,
         "character": 11,
+        "line": 212,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
       },
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "severity": "warning"
     }
   },
   {
     "text": "private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing {",
     "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "line": 318,
-        "character": 9
-      },
-      "ruleName": "Type Body Length",
-      "severity": "error",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 445 lines",
       "ruleIdentifier": "type_body_length",
       "ruleDescription": "Type bodies should not span too many lines",
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 445 lines"
+      "severity": "error",
+      "ruleName": "Type Body Length",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "character": 9,
+        "line": 316
+      }
     }
   },
   {
     "text": "      #did(\"did:plc:showcasehome1\"), #did(\"did:plc:showcasehome2\"), #did(\"did:plc:showcasehome3\"),",
     "violation": {
       "severity": "warning",
+      "reason": "Collection literals should not have trailing commas",
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleName": "Trailing Comma",
-      "reason": "Collection literals should not have trailing commas",
+      "ruleIdentifier": "trailing_comma",
       "location": {
+        "line": 319,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "character": 98,
-        "line": 321
-      },
-      "ruleIdentifier": "trailing_comma"
+        "character": 98
+      }
     }
   },
   {
     "text": "      #did(\"did:plc:showcasehen1\"), #did(\"did:plc:showcasehen2\"), #did(\"did:plc:showcasehen3\"),",
     "violation": {
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "severity": "warning",
       "ruleIdentifier": "trailing_comma",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma",
+      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "location": {
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "character": 95,
-        "line": 348
-      }
+        "line": 346,
+        "character": 95
+      },
+      "reason": "Collection literals should not have trailing commas",
+      "severity": "warning",
+      "ruleName": "Trailing Comma"
     }
   },
   {
     "text": "      #did(\"did:plc:showcasetv1\"), #did(\"did:plc:showcasetv2\"), #did(\"did:plc:showcasetv3\"),",
     "violation": {
-      "location": {
-        "character": 92,
-        "line": 375,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
-      },
-      "ruleName": "Trailing Comma",
       "ruleIdentifier": "trailing_comma",
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "line": 373,
+        "character": 92
+      },
       "severity": "warning",
-      "reason": "Collection literals should not have trailing commas"
+      "reason": "Collection literals should not have trailing commas",
+      "ruleName": "Trailing Comma"
     }
   },
   {
     "text": "      #did(\"did:plc:showcasecozy1\"), #did(\"did:plc:showcasecozy2\"),",
     "violation": {
-      "reason": "Collection literals should not have trailing commas",
-      "location": {
-        "line": 402,
-        "character": 67,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
-      },
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
+      "ruleName": "Trailing Comma",
       "ruleIdentifier": "trailing_comma",
       "severity": "warning",
-      "ruleName": "Trailing Comma"
+      "reason": "Collection literals should not have trailing commas",
+      "location": {
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "line": 400,
+        "character": 67
+      }
     }
   },
   {
     "text": "    ),",
     "violation": {
-      "reason": "Collection literals should not have trailing commas",
-      "severity": "warning",
+      "ruleName": "Trailing Comma",
       "location": {
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
         "character": 6,
-        "line": 494
+        "line": 492
       },
-      "ruleIdentifier": "trailing_comma",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
+      "severity": "warning",
+      "reason": "Collection literals should not have trailing commas",
+      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
+      "ruleIdentifier": "trailing_comma"
     }
   },
   {
     "text": "    ),",
     "violation": {
+      "reason": "Collection literals should not have trailing commas",
+      "severity": "warning",
+      "ruleName": "Trailing Comma",
       "ruleIdentifier": "trailing_comma",
       "location": {
+        "character": 6,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "line": 549,
-        "character": 6
+        "line": 547
       },
-      "severity": "warning",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma"
+      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
     }
   },
   {
     "text": "      let q = query.lowercased()",
     "violation": {
       "severity": "error",
-      "reason": "Variable name 'q' should be between 3 and 40 characters long",
       "location": {
-        "line": 579,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "character": 11
+        "line": 577,
+        "character": 11,
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
       },
-      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'q' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
+      "ruleIdentifier": "identifier_name"
     }
   },
   {
     "text": "  func solveBundle(",
     "violation": {
-      "ruleName": "Function Body Length",
       "ruleIdentifier": "function_body_length",
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
-        "line": 664,
-        "character": 3
-      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines",
       "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines"
+      "location": {
+        "character": 3,
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "line": 662
+      },
+      "ruleName": "Function Body Length",
+      "severity": "warning"
     }
   },
   {
     "text": "#endif",
     "violation": {
-      "ruleDescription": "Files should not span too many lines.",
-      "severity": "warning",
       "location": {
-        "line": 784,
         "character": 1,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift"
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift",
+        "line": 782
       },
+      "ruleDescription": "Files should not span too many lines.",
       "ruleName": "File Length",
-      "reason": "File should contain 400 lines or less: currently contains 784",
-      "ruleIdentifier": "file_length"
+      "reason": "File should contain 400 lines or less: currently contains 782",
+      "ruleIdentifier": "file_length",
+      "severity": "warning"
     }
   },
   {
@@ -7079,184 +7079,79 @@
     "text": "}"
   },
   {
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
-        "character": 14,
-        "line": 43
-      },
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "      if let vm = viewModel {"
-  },
-  {
+    "text": "      if let vm = viewModel {",
     "violation": {
       "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "severity": "warning",
       "location": {
-        "character": 37,
-        "line": 122,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift"
+        "character": 14,
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
+        "line": 43
       }
-    },
-    "text": "  private func activeExperienceBody(vm: SceneOnboardingViewModel) -> some View {"
+    }
   },
   {
+    "text": "  private func activeExperienceBody(vm: SceneOnboardingViewModel) -> some View {",
     "violation": {
-      "ruleName": "Identifier Name",
       "severity": "warning",
+      "ruleIdentifier": "identifier_name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
       "location": {
         "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
-        "line": 151,
-        "character": 31
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "  private func compactBackBar(vm: SceneOnboardingViewModel) -> some View {"
+        "character": 37,
+        "line": 122
+      }
+    }
   },
   {
     "text": "  private func unifiedFocusSurface(vm: SceneOnboardingViewModel) -> some View {",
     "violation": {
       "severity": "warning",
       "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 36,
-        "line": 155,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift"
-      },
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name",
       "location": {
-        "line": 169,
+        "line": 147,
         "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
-        "character": 34
-      },
-      "ruleName": "Identifier Name"
-    },
-    "text": "  private func commitAndComplete(vm: SceneOnboardingViewModel) async {"
+        "character": 36
+      }
+    }
   },
   {
     "text": "  private func commitCalibration(vm: SceneOnboardingViewModel) async {",
     "violation": {
       "severity": "warning",
       "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
-        "character": 34,
-        "line": 170,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift"
+        "line": 162,
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
+        "character": 34
       },
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "ruleName": "Identifier Name"
     }
   },
   {
+    "text": "  private func compactBackBar(vm: SceneOnboardingViewModel) -> some View {",
     "violation": {
-      "ruleName": "Type Body Length",
-      "severity": "error",
       "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/StartingLineupBeatView.swift",
-        "line": 13,
-        "character": 1
-      },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 417 lines",
-      "ruleIdentifier": "type_body_length",
-      "ruleDescription": "Type bodies should not span too many lines"
-    },
-    "text": "struct StartingLineupBeatView: View {"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleName": "Function Body Length",
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/StartingLineupBeatView.swift",
-        "line": 241,
-        "character": 11
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 79 lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines"
-    },
-    "text": "  private func sceneAccountGroup(_ section: SceneOnboardingViewModel.LineupSceneSection) -> some View {"
-  },
-  {
-    "violation": {
-      "ruleName": "File Length",
-      "location": {
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/StartingLineupBeatView.swift",
-        "line": 618,
-        "character": 1
+        "file": "Catbird/Core/Onboarding/Intelligence/Views/SceneIntelligenceOnboardingView.swift",
+        "line": 198,
+        "character": 31
       },
       "severity": "warning",
-      "ruleIdentifier": "file_length",
-      "reason": "File should contain 400 lines or less: currently contains 618",
-      "ruleDescription": "Files should not span too many lines."
-    },
-    "text": "}"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "type_body_length",
-      "location": {
-        "line": 7,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/TasteCalibrationBeatView.swift",
-        "character": 1
-      },
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 295 lines",
-      "ruleName": "Type Body Length",
-      "severity": "warning",
-      "ruleDescription": "Type bodies should not span too many lines"
-    },
-    "text": "struct TasteCalibrationBeatView: View {"
-  },
-  {
-    "violation": {
-      "ruleDescription": "Files should not span too many lines.",
-      "location": {
-        "line": 519,
-        "character": 1,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/TasteCalibrationBeatView.swift"
-      },
-      "reason": "File should contain 400 lines or less: currently contains 519",
-      "severity": "warning",
-      "ruleName": "File Length",
-      "ruleIdentifier": "file_length"
-    },
-    "text": "}"
-  },
-  {
-    "violation": {
-      "location": {
-        "line": 109,
-        "character": 68,
-        "file": "Catbird/Core/Onboarding/Intelligence/Views/TimelinePreviewBeatView.swift"
-      },
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleIdentifier": "trailing_comma",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma",
-      "severity": "warning"
-    },
-    "text": "          GridItem(.flexible(), spacing: Space.md, alignment: .top),"
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
+    }
   },
   {
     "text": "struct UnifiedFocusPreviewBeatView: View {",
@@ -7302,951 +7197,6 @@
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines."
     }
-  },
-  {
-    "violation": {
-      "location": {
-        "character": 10,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 78
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 16",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
-    },
-    "text": "  public func path(in rect: CGRect) -> Path {"
-  },
-  {
-    "text": "      let s = min(rect.width, rect.height)",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "line": 139,
-        "character": 11,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "reason": "Variable name 's' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {",
-    "violation": {
-      "location": {
-        "character": 15,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 145
-      },
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'x' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {",
-    "violation": {
-      "reason": "Variable name 'y' should be between 3 and 40 characters long",
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 29,
-        "line": 145
-      }
-    }
-  },
-  {
-    "text": "    c1: CGPoint,",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "reason": "Variable name 'c1' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 5,
-        "line": 156
-      }
-    }
-  },
-  {
-    "text": "    r1: CGFloat,",
-    "violation": {
-      "reason": "Variable name 'r1' should be between 3 and 40 characters long",
-      "location": {
-        "character": 5,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 157
-      },
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    c2: CGPoint,",
-    "violation": {
-      "reason": "Variable name 'c2' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "line": 158,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 5
-      },
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    r2: CGFloat",
-    "violation": {
-      "severity": "warning",
-      "location": {
-        "line": 159,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 5
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'r2' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    let dx = c2.x - c1.x",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 161
-      },
-      "severity": "warning",
-      "reason": "Variable name 'dx' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "    let dy = c2.y - c1.y",
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 9,
-        "line": 162
-      },
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'dy' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    let d = hypot(dx, dy)",
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 163,
-        "character": 9
-      },
-      "reason": "Variable name 'd' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "    let a = (r1 * r1 - r2 * r2 + d * d) / (2 * d)",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 165,
-        "character": 9
-      },
-      "reason": "Variable name 'a' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "    let h = sqrt(hSq)",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'h' should be between 3 and 40 characters long",
-      "location": {
-        "line": 167,
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleName": "Identifier Name",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "    let xm = c1.x + a * dx / d",
-    "violation": {
-      "severity": "warning",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 168,
-        "character": 9
-      },
-      "reason": "Variable name 'xm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    let ym = c1.y + a * dy / d",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "ruleName": "Identifier Name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 169,
-        "character": 9
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'ym' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "    let rx = -dy * (h / d)",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'rx' should be between 3 and 40 characters long",
-      "location": {
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 170
-      },
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "    let ry = dx * (h / d)",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'ry' should be between 3 and 40 characters long",
-      "severity": "warning",
-      "location": {
-        "line": 171,
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    rx: CGFloat,",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'rx' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 5,
-        "line": 199
-      },
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "    ry: CGFloat,",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'ry' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 200,
-        "character": 5
-      }
-    }
-  },
-  {
-    "text": "    let c = outerRadius * innerControlRatio",
-    "violation": {
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "line": 220,
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "  static func catbirdPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "severity": "error",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "location": {
-        "line": 231,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 30
-      },
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "  static func crescentPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 281,
-        "character": 31
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "severity": "error",
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "    let c1 = c.pt(0.47, 0.52)",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 9,
-        "line": 283
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'c1' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    let r1 = c.len(0.37)",
-    "violation": {
-      "reason": "Variable name 'r1' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "location": {
-        "line": 284,
-        "character": 9,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    let c2 = c.pt(0.61, 0.42)",
-    "violation": {
-      "reason": "Variable name 'c2' should be between 3 and 40 characters long",
-      "location": {
-        "line": 285,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 9
-      },
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "    let r2 = c.len(0.30)",
-    "violation": {
-      "reason": "Variable name 'r2' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 286,
-        "character": 9
-      },
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "    if let (pA, pB) = circleIntersections(c1: c1, r1: r1, c2: c2, r2: r2) {",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'pA' should be between 3 and 40 characters long",
-      "severity": "warning",
-      "location": {
-        "character": 13,
-        "line": 288,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "    if let (pA, pB) = circleIntersections(c1: c1, r1: r1, c2: c2, r2: r2) {",
-    "violation": {
-      "reason": "Variable name 'pB' should be between 3 and 40 characters long",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 17,
-        "line": 288
-      },
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name"
-    }
-  },
-  {
-    "text": "  static func sunburstPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "error",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 31,
-        "line": 327
-      }
-    }
-  },
-  {
-    "text": "  static func fourPointStarPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "location": {
-        "character": 36,
-        "line": 361,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleIdentifier": "identifier_name",
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "text": "  static func leafPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "location": {
-        "line": 373,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 27
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  static func wavePath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 402,
-        "character": 27
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "severity": "error",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "      let y0 = yOffset",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "line": 405,
-        "character": 11,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "reason": "Variable name 'y0' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "  static func mountainPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 456,
-        "character": 31
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "  static func prismPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 486,
-        "character": 28
-      },
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  static func boltPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 27,
-        "line": 530
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name"
-    }
-  },
-  {
-    "text": "  static func blossomPath(in c: SquareCanvas) -> Path {",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "location": {
-        "line": 543,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 30
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "location": {
-        "line": 557,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 9
-      },
-      "reason": "Variable name 'i' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    },
-    "text": "    for i in 0..<petalCount {"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'a0' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 11,
-        "line": 558
-      },
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "      let a0 = startAngle + CGFloat(i) * step"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "line": 559,
-        "character": 11,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'a1' should be between 3 and 40 characters long"
-    },
-    "text": "      let a1 = a0 + step"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "character": 28,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 580
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "severity": "error"
-    },
-    "text": "  static func heartPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "character": 28,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 608
-      },
-      "severity": "error",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long"
-    },
-    "text": "  static func vinylPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 27,
-        "line": 612
-      },
-      "reason": "Variable name 'r' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    },
-    "text": "    func addCircle(radius r: CGFloat) {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 28,
-        "line": 646
-      }
-    },
-    "text": "  static func cometPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
-        "line": 684,
-        "character": 26,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "severity": "error",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "  static func pawPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "location": {
-        "character": 30,
-        "line": 719,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "error",
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "  static func compassPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "reason": "Variable name 'c' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "location": {
-        "character": 28,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 748
-      }
-    },
-    "text": "  static func cloudPath(in c: SquareCanvas) -> Path {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "location": {
-        "character": 11,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 848
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long"
-    },
-    "text": "      let p = Brand.color.catbird"
-  },
-  {
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 855,
-        "character": 11
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "severity": "error"
-    },
-    "text": "      let p = Brand.color.twilight"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 11,
-        "line": 861
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long"
-    },
-    "text": "      let p = Brand.color.lavender"
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 11,
-        "line": 868
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long"
-    },
-    "text": "      let p = Brand.color.sunrise"
-  },
-  {
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 874,
-        "character": 11
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "error",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'p' should be between 3 and 40 characters long"
-    },
-    "text": "      let p = Brand.color.aurora"
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "location": {
-        "character": 11,
-        "line": 880,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name"
-    },
-    "text": "      let p = Brand.color.dusk"
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "line": 886,
-        "character": 11
-      },
-      "reason": "Variable name 'p' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "      let p = Brand.color.midnight"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length",
-      "location": {
-        "line": 1024,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 17
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 66 lines",
-      "ruleIdentifier": "function_body_length"
-    },
-    "text": "  public static func renderCGImage("
-  },
-  {
-    "violation": {
-      "location": {
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift",
-        "character": 112,
-        "line": 1195
-      },
-      "ruleIdentifier": "trailing_comma",
-      "ruleName": "Trailing Comma",
-      "reason": "Collection literals should not have trailing commas",
-      "severity": "warning",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    },
-    "text": "        kCTKernAttributeName: text.count > 1 ? NSNumber(value: Double(canvasSize * 0.012)) : NSNumber(value: 0),"
-  },
-  {
-    "violation": {
-      "ruleName": "File Length",
-      "reason": "File should contain 1000 lines or less: currently contains 1279",
-      "location": {
-        "character": 1,
-        "line": 1279,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarEmblems.swift"
-      },
-      "severity": "error",
-      "ruleDescription": "Files should not span too many lines.",
-      "ruleIdentifier": "file_length"
-    },
-    "text": "}"
-  },
-  {
-    "violation": {
-      "ruleName": "Type Body Length",
-      "ruleIdentifier": "type_body_length",
-      "severity": "error",
-      "location": {
-        "character": 8,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift",
-        "line": 11
-      },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 580 lines",
-      "ruleDescription": "Type bodies should not span too many lines"
-    },
-    "text": "public struct OnboardingAvatarStep: View {"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "reason": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
-      "ruleIdentifier": "control_statement",
-      "location": {
-        "character": 12,
-        "line": 286,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift"
-      },
-      "ruleDescription": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
-      "ruleName": "Control Statement"
-    },
-    "text": "    } else if (!hasCustomizedAvatar || avatarMode == .photo), let existingAvatarURL {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 72 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "location": {
-        "line": 568,
-        "character": 11,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift"
-      }
-    },
-    "text": "  private func saveAndContinue() {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleName": "Trailing Comma",
-      "location": {
-        "character": 39,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift",
-        "line": 656
-      },
-      "reason": "Collection literals should not have trailing commas"
-    },
-    "text": "      kCGImageSourceShouldCache: false,"
-  },
-  {
-    "violation": {
-      "ruleName": "Trailing Comma",
-      "ruleIdentifier": "trailing_comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "severity": "warning",
-      "location": {
-        "character": 56,
-        "line": 665,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift"
-      },
-      "reason": "Collection literals should not have trailing commas"
-    },
-    "text": "      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "file_length",
-      "ruleName": "File Length",
-      "reason": "File should contain 400 lines or less: currently contains 678",
-      "ruleDescription": "Files should not span too many lines.",
-      "severity": "warning",
-      "location": {
-        "line": 678,
-        "file": "Catbird/Core/Onboarding/OnboardingAvatarStep.swift",
-        "character": 1
-      }
-    },
-    "text": "}"
   },
   {
     "text": "public struct OnboardingSpatialPrimerView: View {",
@@ -8581,106 +7531,106 @@
   {
     "text": "public struct WelcomeOnboardingView: View {",
     "violation": {
-      "severity": "error",
+      "ruleName": "Type Body Length",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 496 lines",
       "ruleIdentifier": "type_body_length",
       "location": {
-        "character": 8,
         "line": 15,
+        "character": 8,
         "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 496 lines",
-      "ruleName": "Type Body Length",
+      "severity": "error",
       "ruleDescription": "Type bodies should not span too many lines"
     }
   },
   {
     "text": "            if let vm = sceneViewModel {",
     "violation": {
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "severity": "warning",
       "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 20,
-        "line": 154,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "location": {
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "line": 154,
+        "character": 20
+      }
     }
   },
   {
+    "text": "    if let vm = sceneViewModel {",
     "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "location": {
         "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
-        "character": 12,
-        "line": 205
+        "line": 211,
+        "character": 12
       },
       "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
       "severity": "warning"
-    },
-    "text": "    if let vm = sceneViewModel {"
+    }
   },
   {
+    "text": "    if manager.status != .idle,",
     "violation": {
-      "ruleDescription": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
-      "ruleName": "Control Statement",
-      "reason": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
       "ruleIdentifier": "control_statement",
-      "severity": "warning",
+      "ruleDescription": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
+      "reason": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
+      "ruleName": "Control Statement",
+      "location": {
+        "line": 265,
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "character": 5
+      },
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "    if let pending = manager.pendingContext,",
+    "violation": {
       "location": {
         "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
         "character": 5,
-        "line": 252
-      }
-    },
-    "text": "    if manager.status != .idle,"
-  },
-  {
-    "violation": {
-      "reason": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
-      "ruleName": "Control Statement",
+        "line": 270
+      },
       "ruleIdentifier": "control_statement",
-      "ruleDescription": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
+      "ruleName": "Control Statement",
       "severity": "warning",
-      "location": {
-        "character": 5,
-        "line": 257,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
-      }
-    },
-    "text": "    if let pending = manager.pendingContext,"
+      "reason": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses",
+      "ruleDescription": "`if`, `for`, `guard`, `switch`, `while`, and `catch` statements shouldn't unnecessarily wrap their conditionals or arguments in parentheses"
+    }
   },
   {
     "text": "  private func ensureSceneViewModelPrepared() async {",
     "violation": {
-      "severity": "warning",
+      "ruleDescription": "Complexity of function bodies should be limited.",
       "ruleIdentifier": "cyclomatic_complexity",
-      "location": {
-        "character": 11,
-        "line": 331,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
-      },
       "reason": "Function should have complexity 10 or less; currently complexity is 17",
       "ruleName": "Cyclomatic Complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
+      "location": {
+        "line": 331,
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "character": 11
+      },
+      "severity": "warning"
     }
   },
   {
     "text": "  private func ensureSceneViewModelPrepared() async {",
     "violation": {
-      "severity": "warning",
       "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 70 lines",
+      "severity": "warning",
       "location": {
         "character": 11,
-        "line": 331,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "line": 331
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 70 lines",
-      "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines"
+      "ruleName": "Function Body Length"
     }
   },
   {
@@ -8688,104 +7638,59 @@
     "violation": {
       "severity": "warning",
       "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
         "character": 19,
-        "line": 448,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    }
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 66 lines",
-      "ruleName": "Function Body Length",
-      "location": {
-        "character": 3,
         "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
-        "line": 490
-      }
-    },
-    "text": "  func body(content: Content) -> some View {"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
-        "character": 16,
-        "line": 502
+        "line": 448
       },
       "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "        if let vm = viewModel {"
+    }
   },
   {
     "text": "  private func commitLens(vm: SceneOnboardingViewModel) async {",
     "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "character": 27,
-        "line": 508,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
-      },
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "location": {
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "character": 27,
+        "line": 508
+      },
+      "ruleIdentifier": "identifier_name",
       "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "severity": "warning"
     }
   },
   {
+    "text": "        if let vm = viewModel {",
     "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "severity": "warning",
       "location": {
-        "character": 32,
         "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
-        "line": 526
-      },
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "            if !presented, let vm = viewModel, vm.isShowingTasteTuneSheet {"
-  },
-  {
-    "violation": {
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
         "character": 16,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
-        "line": 532
+        "line": 602
       },
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleIdentifier": "identifier_name",
-      "severity": "warning"
-    },
-    "text": "        if let vm = viewModel {"
+      "ruleName": "Identifier Name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+    }
   },
   {
     "text": "}",
     "violation": {
       "severity": "warning",
+      "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "location": {
         "character": 1,
-        "line": 658,
-        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift"
+        "file": "Catbird/Core/Onboarding/WelcomeOnboardingView.swift",
+        "line": 623
       },
-      "reason": "File should contain 400 lines or less: currently contains 658",
-      "ruleName": "File Length",
-      "ruleDescription": "Files should not span too many lines."
+      "reason": "File should contain 400 lines or less: currently contains 623",
+      "ruleName": "File Length"
     }
   },
   {
@@ -70555,49 +69460,19 @@
     "text": "}"
   },
   {
+    "text": "  func reply(for url: URL, bodyData: Data?) -> (status: Int, body: Data) {",
     "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "location": {
-        "character": 63,
-        "line": 20,
-        "file": "CatbirdTests/EditProfileValidationTests.swift"
-      },
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    },
-    "text": "      (\"HTTPS://EXAMPLE.COM/Path\", \"HTTPS://EXAMPLE.COM/Path\"),"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "ruleIdentifier": "trailing_comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleName": "Trailing Comma",
-      "location": {
-        "line": 52,
-        "character": 29,
-        "file": "CatbirdTests/EditProfileValidationTests.swift"
-      },
-      "reason": "Collection literals should not have trailing commas"
-    },
-    "text": "      \"https://-example.com\","
-  },
-  {
-    "violation": {
-      "location": {
-        "line": 248,
-        "file": "CatbirdTests/EditProfileValidationTests.swift",
-        "character": 3
-      },
       "ruleIdentifier": "function_body_length",
       "ruleDescription": "Function bodies should not span too many lines",
+      "ruleName": "Function Body Length",
       "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleName": "Function Body Length"
-    },
-    "text": "  func reply(for url: URL, bodyData: Data?) -> (status: Int, body: Data) {"
+      "location": {
+        "file": "CatbirdTests/EditProfileValidationTests.swift",
+        "line": 248,
+        "character": 3
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines"
+    }
   },
   {
     "violation": {
@@ -81921,186 +80796,6 @@
     "text": "}"
   },
   {
-    "violation": {
-      "severity": "error",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleName": "Type Body Length",
-      "location": {
-        "character": 1,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "line": 22
-      },
-      "ruleIdentifier": "type_body_length",
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 419 lines"
-    },
-    "text": "struct OnboardingAvatarGeneratorTests {"
-  },
-  {
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "line": 37,
-        "character": 53,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      },
-      "severity": "error",
-      "reason": "Variable name 'x' should be between 3 and 40 characters long"
-    },
-    "text": "  private func samplePixelRGBA(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "severity": "error",
-      "reason": "Variable name 'y' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
-        "line": 37,
-        "character": 61,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      }
-    },
-    "text": "  private func samplePixelRGBA(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {"
-  },
-  {
-    "violation": {
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleName": "Large Tuple",
-      "severity": "error",
-      "location": {
-        "line": 37,
-        "character": 72,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      },
-      "reason": "Tuples should have at most 2 members",
-      "ruleIdentifier": "large_tuple"
-    },
-    "text": "  private func samplePixelRGBA(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {"
-  },
-  {
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "line": 83
-      },
-      "reason": "Variable name 'y' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "error"
-    },
-    "text": "    for y in startY..<endY {"
-  },
-  {
-    "violation": {
-      "severity": "error",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "location": {
-        "line": 85,
-        "character": 11,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      },
-      "reason": "Variable name 'x' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "      for x in startX..<endX {"
-  },
-  {
-    "text": "  func existingAvatarPreservationPolicy() {",
-    "violation": {
-      "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "location": {
-        "character": 3,
-        "line": 278,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      },
-      "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 72 lines"
-    }
-  },
-  {
-    "text": "  func onboardingAvatarStepHostedLayout() async throws {",
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "line": 371,
-        "character": 3
-      },
-      "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 128 lines",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "    let configurations: [(name: String, mode: OnboardingAvatarStep.AvatarCreationMode, emblem: OnboardingAvatarEmblem, gradient: OnboardingAvatarGradient, monogram: String, scheme: ColorScheme)] = [",
-    "violation": {
-      "ruleName": "Large Tuple",
-      "location": {
-        "line": 393,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "character": 26
-      },
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "severity": "error",
-      "ruleIdentifier": "large_tuple",
-      "reason": "Tuples should have at most 2 members"
-    }
-  },
-  {
-    "text": "      (\"onboarding-avatar-initials-dark\", .initials, .catbird, .sunrise, \"JL\", .dark),",
-    "violation": {
-      "ruleName": "Trailing Comma",
-      "severity": "warning",
-      "location": {
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "line": 397,
-        "character": 86
-      },
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleIdentifier": "trailing_comma"
-    }
-  },
-  {
-    "text": "        (\"export-1000-monogram-jl.png\", .initials(\"JL\", gradient: .twilight)),",
-    "violation": {
-      "severity": "warning",
-      "ruleName": "Trailing Comma",
-      "location": {
-        "line": 502,
-        "character": 78,
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift"
-      },
-      "reason": "Collection literals should not have trailing commas",
-      "ruleIdentifier": "trailing_comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    }
-  },
-  {
-    "text": "}",
-    "violation": {
-      "severity": "warning",
-      "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 400 lines or less: currently contains 513",
-      "ruleName": "File Length",
-      "location": {
-        "file": "CatbirdTests/OnboardingAvatarGeneratorTests.swift",
-        "character": 1,
-        "line": 513
-      },
-      "ruleIdentifier": "file_length"
-    }
-  },
-  {
     "text": "struct OnboardingGrowthTests {",
     "violation": {
       "severity": "warning",
@@ -82163,74 +80858,59 @@
   {
     "text": "struct OnboardingIntelligenceTests {",
     "violation": {
+      "ruleIdentifier": "type_body_length",
       "severity": "error",
-      "ruleDescription": "Type bodies should not span too many lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1838 lines",
       "ruleName": "Type Body Length",
       "location": {
-        "line": 12,
         "character": 1,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 12
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1860 lines",
-      "ruleIdentifier": "type_body_length"
-    }
-  },
-  {
-    "text": "      ),",
-    "violation": {
-      "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleIdentifier": "trailing_comma",
-      "location": {
-        "character": 8,
-        "line": 93,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "ruleName": "Trailing Comma"
+      "ruleDescription": "Type bodies should not span too many lines"
     }
   },
   {
     "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: mode)",
     "violation": {
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
       "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
+        "line": 106,
         "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 106
-      }
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
     }
   },
   {
     "text": "  static func search(_ vm: SceneOnboardingViewModel, _ query: String) async {",
     "violation": {
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
       "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "location": {
-        "character": 24,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "character": 24,
         "line": 112
-      }
+      },
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name"
     }
   },
   {
     "text": "  final class MockIntelligenceService: @unchecked Sendable, CatbirdIntelligenceServicing {",
     "violation": {
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 118,
-        "character": 9
-      },
       "ruleName": "Type Body Length",
-      "severity": "warning",
+      "location": {
+        "character": 9,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 118
+      },
       "reason": "Class body should span 250 lines or less excluding comments and whitespace: currently spans 350 lines",
+      "severity": "warning",
       "ruleIdentifier": "type_body_length",
       "ruleDescription": "Type bodies should not span too many lines"
     }
@@ -82239,45 +80919,15 @@
     "text": "    var benchFollows: [(did: String, communityId: Int, title: String)] = []",
     "violation": {
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleName": "Large Tuple",
       "severity": "warning",
-      "ruleIdentifier": "large_tuple",
       "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "line": 133,
-        "character": 24
-      },
-      "reason": "Tuples should have at most 2 members"
-    }
-  },
-  {
-    "text": "      let c1 = try OnboardingIntelligenceTests.makeCommunity(",
-    "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "location": {
-        "character": 11,
-        "line": 163,
+        "character": 24,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
       },
-      "reason": "Variable name 'c1' should be between 3 and 40 characters long"
-    }
-  },
-  {
-    "text": "      let c2 = try OnboardingIntelligenceTests.makeCommunity(",
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'c2' should be between 3 and 40 characters long",
-      "severity": "warning",
-      "location": {
-        "line": 168,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 11
-      }
+      "ruleName": "Large Tuple",
+      "reason": "Tuples should have at most 2 members",
+      "ruleIdentifier": "large_tuple"
     }
   },
   {
@@ -82286,12 +80936,12 @@
       "ruleName": "Identifier Name",
       "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
       "location": {
-        "line": 195,
+        "line": 163,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 11
       },
+      "severity": "warning",
       "reason": "Variable name 'c1' should be between 3 and 40 characters long"
     }
   },
@@ -82299,375 +80949,360 @@
     "text": "      let c2 = try OnboardingIntelligenceTests.makeCommunity(",
     "violation": {
       "reason": "Variable name 'c2' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
       "ruleName": "Identifier Name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleIdentifier": "identifier_name",
       "severity": "warning",
       "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 11,
-        "line": 200
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 168
       }
+    }
+  },
+  {
+    "text": "      let c1 = try OnboardingIntelligenceTests.makeCommunity(",
+    "violation": {
+      "severity": "warning",
+      "reason": "Variable name 'c1' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "location": {
+        "character": 11,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 195
+      },
+      "ruleIdentifier": "identifier_name"
+    }
+  },
+  {
+    "text": "      let c2 = try OnboardingIntelligenceTests.makeCommunity(",
+    "violation": {
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 200,
+        "character": 11
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
+      "reason": "Variable name 'c2' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name"
     }
   },
   {
     "text": "    func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {",
     "violation": {
-      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
+      "severity": "warning",
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
       "location": {
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 5,
         "line": 223
       },
-      "ruleIdentifier": "function_body_length",
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
-      "ruleName": "Function Body Length"
+      "ruleDescription": "Function bodies should not span too many lines"
     }
   },
   {
     "text": "    func solveBundle(",
     "violation": {
       "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
       "ruleName": "Function Body Length",
       "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
       "location": {
-        "character": 5,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "line": 335,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      }
+        "character": 5
+      },
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines"
     }
   },
   {
+    "text": "      let candidates: [(String, String, String, Bool, Int)] = [",
     "violation": {
-      "location": {
-        "line": 341,
-        "character": 24,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "reason": "Tuples should have at most 2 members",
-      "ruleIdentifier": "large_tuple",
       "severity": "error",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleName": "Large Tuple"
-    },
-    "text": "      let candidates: [(String, String, String, Bool, Int)] = ["
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "character": 24,
+        "line": 341
+      },
+      "ruleName": "Large Tuple",
+      "reason": "Tuples should have at most 2 members",
+      "ruleIdentifier": "large_tuple"
+    }
   },
   {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)",
     "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "warning",
       "location": {
-        "character": 9,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "character": 9,
         "line": 505
       },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)"
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "severity": "warning"
+    }
   },
   {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)",
     "violation": {
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
       "severity": "warning",
+      "ruleName": "Identifier Name",
       "location": {
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 9,
-        "line": 517
+        "line": 517,
+        "character": 9
       },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)"
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name"
+    }
   },
   {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)",
     "violation": {
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
         "line": 548,
-        "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "severity": "warning"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 9,
-        "line": 644
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)"
-  },
-  {
-    "violation": {
-      "location": {
-        "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 716
-      },
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "location": {
-        "line": 739,
-        "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
-    "violation": {
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "location": {
-        "line": 769,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 9
       },
       "severity": "warning",
+      "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleName": "Identifier Name"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
+    }
   },
   {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "location": {
-        "line": 802,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 9
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)",
     "violation": {
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "ruleName": "Identifier Name",
-      "location": {
-        "line": 831,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 9
-      },
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "severity": "warning",
       "location": {
+        "line": 642,
         "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 866
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
       },
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
       "severity": "warning",
-      "location": {
-        "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 920
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name"
+    }
   },
   {
     "text": "    let vm = SceneOnboardingViewModel(service: mock)",
     "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleIdentifier": "identifier_name",
       "location": {
+        "line": 714,
+        "character": 9,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "severity": "warning",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "location": {
+        "line": 737,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 945,
         "character": 9
       },
-      "ruleName": "Identifier Name",
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "severity": "warning",
+      "ruleName": "Identifier Name"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "location": {
+        "line": 767,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "character": 9
+      },
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name",
       "severity": "warning"
     }
   },
   {
     "text": "    let vm = SceneOnboardingViewModel(service: mock)",
     "violation": {
+      "severity": "warning",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleName": "Identifier Name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "location": {
+        "line": 800,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "character": 9
+      },
+      "ruleIdentifier": "identifier_name"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 829,
+        "character": 9
+      },
+      "ruleIdentifier": "identifier_name",
+      "severity": "warning",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
+      "location": {
+        "line": 864,
+        "character": 9,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleIdentifier": "identifier_name",
       "location": {
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 971,
+        "line": 918,
         "character": 9
       },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "severity": "warning",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+      "ruleName": "Identifier Name"
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 943,
+        "character": 9
+      },
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name"
     }
   },
   {
     "text": "  func staleOutOfOrderSearchResponsesAreDiscarded() async throws {",
     "violation": {
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 1007,
-        "character": 3
-      },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "ruleName": "Function Body Length",
       "ruleDescription": "Function bodies should not span too many lines",
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 967,
+        "character": 3
+      },
+      "ruleIdentifier": "function_body_length",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "severity": "error"
     }
   },
   {
     "text": "    let vm = SceneOnboardingViewModel(service: svc, mode: .newAccountOnboarding)",
     "violation": {
-      "ruleName": "Identifier Name",
-      "severity": "warning",
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
       "location": {
-        "line": 1100,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "ruleIdentifier": "identifier_name"
+        "line": 1060
+      }
     }
   },
   {
     "text": "  func accountContextGuardAndCollisionTrapCopy() {",
     "violation": {
+      "severity": "warning",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
+      "ruleName": "Function Body Length",
       "ruleDescription": "Function bodies should not span too many lines",
       "location": {
-        "line": 1125,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 3
+        "character": 3,
+        "line": 1085
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines",
-      "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "severity": "warning"
+      "ruleIdentifier": "function_body_length"
     }
   },
   {
     "text": "    let vm = SceneOnboardingViewModel(service: svc, mode: .tuneExistingFeed)",
     "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
       "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "severity": "warning",
       "location": {
-        "line": 1205,
+        "line": 1156,
         "character": 9,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "severity": "warning"
+      }
     }
   },
   {
     "text": "    let vm = try Self.everydayViewModel(mock, mode: .newAccountOnboarding)",
     "violation": {
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
       "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 1194,
         "character": 9,
-        "line": 1244
-      },
-      "ruleName": "Identifier Name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "      Self.cozyTVFeedURI,",
-    "violation": {
-      "severity": "warning",
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 1270,
-        "character": 25
-      },
-      "ruleIdentifier": "trailing_comma",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    }
-  },
-  {
-    "text": "      ),",
-    "violation": {
-      "location": {
-        "character": 8,
-        "line": 1310,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
       },
-      "ruleIdentifier": "trailing_comma",
       "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleName": "Trailing Comma"
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name"
     }
   },
   {
     "text": "    let vm = try Self.everydayViewModel(mock)",
     "violation": {
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
-      "severity": "warning",
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
       "location": {
         "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 1322
-      }
+        "line": 1274,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
+      "ruleIdentifier": "identifier_name",
+      "severity": "warning"
     }
   },
   {
@@ -82675,180 +81310,180 @@
     "violation": {
       "ruleName": "Identifier Name",
       "location": {
+        "line": 1337,
         "character": 9,
-        "line": 1385,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
       },
-      "ruleIdentifier": "identifier_name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
+      "ruleIdentifier": "identifier_name",
+      "severity": "warning"
     }
   },
   {
     "text": "    let vm = try Self.everydayViewModel()",
     "violation": {
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 1358,
+        "character": 9
+      },
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "severity": "warning"
+    }
+  },
+  {
+    "text": "    let vm = try Self.everydayViewModel()",
+    "violation": {
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "ruleName": "Identifier Name",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "severity": "warning",
+      "ruleIdentifier": "identifier_name",
       "location": {
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
         "character": 9,
-        "line": 1406
+        "line": 1383
+      }
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: mock)",
+    "violation": {
+      "severity": "warning",
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "ruleName": "Identifier Name",
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 1430,
+        "character": 9
       },
       "ruleIdentifier": "identifier_name",
-      "ruleName": "Identifier Name",
+      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
+    }
+  },
+  {
+    "text": "  func commitLineupPinsMultipleFeedsInSingleServerPreferencesRoundTrip() async throws {",
+    "violation": {
+      "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
+      "severity": "warning",
+      "ruleName": "Function Body Length",
+      "location": {
+        "line": 2003,
+        "character": 3,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      }
+    }
+  },
+  {
+    "text": "    let vm = SceneOnboardingViewModel(service: service)",
+    "violation": {
       "reason": "Variable name 'vm' should be between 3 and 40 characters long",
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
+      "ruleName": "Identifier Name",
+      "location": {
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 2088,
+        "character": 9
+      },
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
     }
   },
   {
-    "violation": {
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 9,
-        "line": 1431
-      },
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleIdentifier": "identifier_name",
-      "severity": "warning",
-      "ruleName": "Identifier Name",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long"
-    },
-    "text": "    let vm = try Self.everydayViewModel()"
-  },
-  {
-    "violation": {
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 1478,
-        "character": 9
-      },
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleName": "Identifier Name",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "severity": "warning"
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: mock)"
-  },
-  {
-    "violation": {
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
-      "location": {
-        "line": 2030,
-        "character": 3,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      },
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning"
-    },
-    "text": "  func commitLineupPinsMultipleFeedsInSingleServerPreferencesRoundTrip() async throws {"
-  },
-  {
+    "text": "    let c1 = try OnboardingIntelligenceTests.makeCommunity(id: 497, title: \"Cached One\")",
     "violation": {
       "ruleName": "Identifier Name",
-      "severity": "warning",
-      "reason": "Variable name 'vm' should be between 3 and 40 characters long",
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "location": {
-        "character": 9,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 2115
-      }
-    },
-    "text": "    let vm = SceneOnboardingViewModel(service: service)"
-  },
-  {
-    "violation": {
-      "ruleName": "Identifier Name",
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name",
       "reason": "Variable name 'c1' should be between 3 and 40 characters long",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
+      "severity": "warning",
+      "ruleIdentifier": "identifier_name",
       "location": {
-        "line": 2206,
+        "line": 2179,
         "character": 9,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
-      }
-    },
-    "text": "    let c1 = try OnboardingIntelligenceTests.makeCommunity(id: 497, title: \"Cached One\")"
+      },
+      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short."
+    }
   },
   {
+    "text": "    let c2 = try OnboardingIntelligenceTests.makeCommunity(id: 2421, title: \"Cached Two\")",
     "violation": {
+      "severity": "warning",
       "reason": "Variable name 'c2' should be between 3 and 40 characters long",
+      "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "ruleName": "Identifier Name",
       "location": {
-        "line": 2207,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
+        "line": 2180,
         "character": 9
-      },
-      "severity": "warning",
-      "ruleIdentifier": "identifier_name"
-    },
-    "text": "    let c2 = try OnboardingIntelligenceTests.makeCommunity(id: 2421, title: \"Cached Two\")"
+      }
+    }
   },
   {
+    "text": "  func buildResponse(path: String, queryItems: [URLQueryItem]) -> (Int, Data) {",
     "violation": {
-      "ruleName": "Function Body Length",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "location": {
+        "character": 3,
+        "line": 2321,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 66 lines",
       "severity": "warning",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "line": 2348,
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "character": 3
-      }
-    },
-    "text": "  func buildResponse(path: String, queryItems: [URLQueryItem]) -> (Int, Data) {"
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length"
+    }
   },
   {
+    "text": "  override class func canInit(with request: URLRequest) -> Bool {",
     "violation": {
+      "reason": "Prefer `static` over `class` in a final class",
+      "ruleIdentifier": "static_over_final_class",
       "ruleName": "Static Over Final Class",
       "location": {
-        "line": 2440,
+        "line": 2413,
         "character": 3,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
       },
-      "reason": "Prefer `static` over `class` in a final class",
       "severity": "warning",
-      "ruleIdentifier": "static_over_final_class",
       "ruleDescription": "Prefer `static` over `class` when the declaration is not allowed to be overridden in child classes due to its context being final. Likewise, the compiler complains about `open` being used in `final` classes."
-    },
-    "text": "  override class func canInit(with request: URLRequest) -> Bool {"
+    }
   },
   {
+    "text": "  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }",
     "violation": {
       "location": {
+        "line": 2417,
         "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 2444,
         "character": 3
       },
-      "ruleDescription": "Prefer `static` over `class` when the declaration is not allowed to be overridden in child classes due to its context being final. Likewise, the compiler complains about `open` being used in `final` classes.",
-      "severity": "warning",
-      "ruleIdentifier": "static_over_final_class",
       "reason": "Prefer `static` over `class` in a final class",
-      "ruleName": "Static Over Final Class"
-    },
-    "text": "  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }"
+      "ruleDescription": "Prefer `static` over `class` when the declaration is not allowed to be overridden in child classes due to its context being final. Likewise, the compiler complains about `open` being used in `final` classes.",
+      "ruleIdentifier": "static_over_final_class",
+      "ruleName": "Static Over Final Class",
+      "severity": "warning"
+    }
   },
   {
+    "text": "}",
     "violation": {
-      "severity": "error",
+      "location": {
+        "character": 1,
+        "line": 2479,
+        "file": "CatbirdTests/OnboardingIntelligenceTests.swift"
+      },
+      "reason": "File should contain 1000 lines or less: currently contains 2479",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines.",
-      "location": {
-        "file": "CatbirdTests/OnboardingIntelligenceTests.swift",
-        "line": 2506,
-        "character": 1
-      },
       "ruleIdentifier": "file_length",
-      "reason": "File should contain 1000 lines or less: currently contains 2506"
-    },
-    "text": "}"
+      "severity": "error"
+    }
   },
   {
     "violation": {

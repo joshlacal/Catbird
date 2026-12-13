@@ -136,14 +136,6 @@ public struct SceneIntelligenceOnboardingView: View {
           }
         case .calibration, .preview, .lineup:
           unifiedFocusSurface(vm: vm)
-        case .celebration:
-          StartingLineupBeatView(
-            viewModel: vm,
-            onCommitAndLaunch: {
-              Task { await commitAndComplete(vm: vm) }
-            },
-            onSkipAll: onSkip
-          )
         }
       }
       .catbirdAnimation(Motion.enter, value: vm.currentBeat)
@@ -218,34 +210,5 @@ public struct SceneIntelligenceOnboardingView: View {
     }
     .padding(.horizontal, Space.screenMargin)
     .padding(.vertical, Space.xs)
-  }
-
-  @MainActor
-  private func commitAndComplete(vm: SceneOnboardingViewModel) async {
-    let receipt = await vm.commitStartingLineup(advanceToCelebration: false) { interests in
-      try await self.appState.preferencesManager.updateInterests(interests)
-    }
-    guard let receipt else { return }
-    if mode == .tuneExistingFeed {
-      let msg: String
-      if receipt.pinnedFeedsCount > 0 && receipt.followedCount > 0 {
-        msg = String(
-          localized: "Pinned \(receipt.pinnedFeedsCount) feeds and followed \(receipt.followedCount) accounts.",
-          comment: "Toast message after saving feeds and accounts in Settings."
-        )
-      } else if receipt.pinnedFeedsCount > 0 {
-        msg = String(
-          localized: "Pinned \(receipt.pinnedFeedsCount) feeds to your home bar.",
-          comment: "Toast message after pinning feeds in Settings."
-        )
-      } else {
-        msg = String(
-          localized: "Followed \(receipt.followedCount) accounts.",
-          comment: "Toast message after following accounts in Settings."
-        )
-      }
-      appState.toastManager.show(ToastItem(message: msg, icon: "checkmark.circle.fill"))
-    }
-    onComplete()
   }
 }

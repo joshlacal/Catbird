@@ -90,7 +90,7 @@ struct OnboardingIntelligenceTests {
         sceneSlug: "kitchen-crafts",
         category: "cities_craft_food",
         feedGeneratorUris: [cookingFeedURI, "at://did:plc:someoneelse/app.bsky.feed.generator/recipes"]
-      ),
+      )
     ]
   }
 
@@ -599,13 +599,11 @@ struct OnboardingIntelligenceTests {
       mock.lastSolveInput?.pinnedDids?.map { $0.didString() } == ["did:plc:synthpreview1"]
     )
 
-    // Commit -> commits explicitly selected accounts + Catbird Discover + SwiftUI Craft Feed
-    await vm.commitStartingLineup()
-    #expect(vm.currentBeat == .celebration)
-    #expect(vm.commitReceipt?.followedCount == 3)
-    #expect(vm.commitReceipt?.originalsOnlyCount == 1)
-    #expect(vm.commitReceipt?.pinnedFeedsCount == 2)
-    #expect(mock.committedOriginalsOnly == Set(["did:plc:synthcurator1"]))
+    // Commit -> builds payload with explicitly selected accounts + Catbird Discover + SwiftUI Craft Feed
+    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow.count == 3)
+    #expect(payload?.originalsOnlyDIDs == Set(["did:plc:synthcurator1"]))
+    #expect(payload?.pinnedFeedURIs.count == 2)
   }
 
   @Test("FeedFilterSettings MutedRepostAuthorProcessor persists per-author Originals-Only DIDs")
@@ -781,10 +779,10 @@ struct OnboardingIntelligenceTests {
     #expect(vm.activeFollowCount == 3)
     #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
 
-    await vm.commitStartingLineup()
-    #expect(!mock.committedFollows.contains("did:plc:synthanchor1"))
-    #expect(!mock.committedFollows.contains("did:plc:synthconvo1"))
-    #expect(vm.commitReceipt?.followedCount == mock.committedFollows.count)
+    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow.contains("did:plc:synthanchor1") == false)
+    #expect(payload?.didsToFollow.contains("did:plc:synthconvo1") == false)
+    #expect(payload?.didsToFollow.count == 3)
   }
 
   @Test("A blocked or muted pick is replaced by the first usable bench account from its own scene")
@@ -843,9 +841,9 @@ struct OnboardingIntelligenceTests {
     vm.toggleSelectTopAccounts(inScene: 497)
     #expect(vm.activeFollowCount == 3)
 
-    await vm.commitStartingLineup()
-    #expect(!mock.committedFollows.contains("did:plc:synthmaker1"))
-    #expect(vm.commitReceipt?.followedCount == 3)
+    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow.contains("did:plc:synthmaker1") == false)
+    #expect(payload?.didsToFollow.count == 3)
   }
 
   @Test("Account counts read as singular for one account and plural otherwise")
@@ -962,44 +960,6 @@ struct OnboardingIntelligenceTests {
 
     await vm.resetSession()
     #expect(vm.alreadyFollowedInLineupScenes == 0)
-  }
-
-  @Test("The celebration line states the number of accounts the commit actually followed")
-  @MainActor
-  func celebrationLineStatesTrueFollowCount() async throws {
-    let mock = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: mock)
-    await vm.loadInitialCatalog()
-    let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
-    vm.toggleCommunity(scene)
-    await vm.advanceToStartingLineup()
-    #expect(vm.celebrationSummaryLine == "Feeds and optional accounts ready to save.")
-
-    vm.toggleFollowAccount("did:plc:synthanchor1")
-    await vm.commitStartingLineup()
-    #expect(vm.commitReceipt?.followedCount == 1)
-    #expect(vm.celebrationSummaryLine == "Followed 1 account.")
-
-    let fullMock = MockIntelligenceService()
-    let fullVM = SceneOnboardingViewModel(service: fullMock)
-    await fullVM.loadInitialCatalog()
-    let fullScene = try #require(fullVM.featuredCommunities.first { $0.communityId == 497 })
-    fullVM.toggleCommunity(fullScene)
-    await fullVM.advanceToStartingLineup()
-    fullVM.toggleSelectTopAccounts(inScene: 497)
-    await fullVM.commitStartingLineup()
-    #expect(fullVM.commitReceipt?.followedCount == 3)
-    #expect(fullVM.celebrationSummaryLine == "Followed 3 accounts.")
-
-    let feedsMock = MockIntelligenceService()
-    let feedsVM = SceneOnboardingViewModel(service: feedsMock)
-    await feedsVM.loadInitialCatalog()
-    let feedsScene = try #require(feedsVM.featuredCommunities.first { $0.communityId == 497 })
-    feedsVM.toggleCommunity(feedsScene)
-    await feedsVM.advanceToStartingLineup()
-    await feedsVM.commitStartingLineup()
-    #expect(feedsVM.commitReceipt?.followedCount == 0)
-    #expect(feedsVM.celebrationSummaryLine == "Pinned feeds saved to your home bar.")
   }
 
   @Test("Out-of-order listCommunities responses cannot overwrite newer search queries or resets")
@@ -1121,7 +1081,7 @@ struct OnboardingIntelligenceTests {
     #expect(vm.isSearching == false)
   }
 
-  @Test("Account context guard fails closed across account switches and collision_trap duel copy matches backend")
+  @Test("Account context guard fails closed across account switches")
   func accountContextGuardAndCollisionTrapCopy() {
     #expect(
       LiveCatbirdIntelligenceService.isAccountContextActive(
@@ -1177,15 +1137,6 @@ struct OnboardingIntelligenceTests {
         clientDID: "did:plc:synthacct2"
       ) == false
     )
-
-    #expect(
-      TasteCalibrationBeatView.duelKindSubtitle(for: "collision_trap")
-        .contains("Disambiguates lookalike search terms")
-    )
-    #expect(
-      TasteCalibrationBeatView.duelKindSubtitle(for: "subscene_split")
-        .contains("neighboring sub-communities")
-    )
   }
 
   @Test("Intel service DID carries #catbird_intel fragment accepted by Nest proxy validation")
@@ -1213,7 +1164,6 @@ struct OnboardingIntelligenceTests {
     #expect(vm.orderedSelectedCommunityIds.isEmpty)
     #expect(vm.calibrationCards.isEmpty)
     #expect(vm.solvedBundle == nil)
-    #expect(vm.commitReceipt == nil)
     #expect(!vm.displayedCommunities.isEmpty)
 
     await vm.startEntry(.lineup)
@@ -1264,15 +1214,17 @@ struct OnboardingIntelligenceTests {
     await vm.advanceFromExplorerToSetup()
     #expect(vm.currentBeat == .lineup)
     #expect(vm.activeFollowCount == 0)
-    #expect(vm.hydratedFeeds.map(\.uri) == [
-      OnboardingFirstPartyFeeds.discoverFeedURI,
-      Self.chickensFeedURI,
-      Self.cozyTVFeedURI,
-    ])
+    #expect(
+      vm.hydratedFeeds.map(\.uri) == [
+        OnboardingFirstPartyFeeds.discoverFeedURI,
+        Self.chickensFeedURI,
+        Self.cozyTVFeedURI
+      ]
+    )
 
-    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
-    #expect(receipt?.followedCount == 0)
-    #expect(receipt?.pinnedFeedsCount == 3)
+    let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow.isEmpty == true)
+    #expect(payload?.pinnedFeedURIs.count == 3)
   }
 
   @Test("Topic feeds come only from Catbird generators attached to groups, once each")
@@ -1307,7 +1259,7 @@ struct OnboardingIntelligenceTests {
         uri: try ATProtocolURI(uriString: OnboardingFirstPartyFeeds.forYouFeedURI),
         communityId: 0,
         communityTitle: "Catbird Personal"
-      ),
+      )
     ]
     let hydrated = await fallbackSvc.hydrateFeeds(recommended: recommended)
     #expect(hydrated.count == 2)
@@ -1425,7 +1377,7 @@ struct OnboardingIntelligenceTests {
     #expect(vm.selectedTopicFeeds.map(\.uri) == [Self.cookingFeedURI])
   }
 
-  @Test("Explicitly deselected first-party feeds remain off across pace sheet refreshes and topic re-solves")
+  @Test("Explicitly deselected first-party feeds remain off across lineup refreshes and topic re-solves")
   @MainActor
   func explicitlyDeselectedFeedsRemainOffAcrossRefreshes() async throws {
     let vm = try Self.everydayViewModel()
@@ -1458,7 +1410,7 @@ struct OnboardingIntelligenceTests {
     vm.togglePinnedFeed(Self.cozyTVFeedURI)
     #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
 
-    await vm.closeOptionalTasteTuneSheetAndRefresh()
+    await vm.solveStartingLineup()
     #expect(!vm.selectedFeedURIs.contains(discover))
     #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
     #expect(vm.selectedFeedURIs.contains(Self.cookingFeedURI))
@@ -1492,9 +1444,9 @@ struct OnboardingIntelligenceTests {
     #expect(vm.pinnedDIDs.isEmpty)
     #expect(!vm.isAccountSelected("did:plc:synthanchor1"))
 
-    // Select a different account (exiting feeds-only mode) and refresh through Feed Pace & Filters
+    // Select a different account (exiting feeds-only mode) and re-solve the lineup
     vm.toggleFollowAccount("did:plc:synthconvo1")
-    await vm.closeOptionalTasteTuneSheetAndRefresh()
+    await vm.solveStartingLineup()
     #expect(vm.enabledFollowDIDs == ["did:plc:synthconvo1"])
     #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
     #expect((mock.lastSolveInput?.pinnedDids ?? []).isEmpty)
@@ -1553,9 +1505,8 @@ struct OnboardingIntelligenceTests {
     #expect(model.enabledFollowDIDs == [pickedDID])
     #expect(model.lineupFollows.map { $0.did.didString() } == [pickedDID])
 
-    let receipt = await model.commitStartingLineup(advanceToCelebration: false)
-    #expect(receipt?.followedCount == 1)
-    #expect(service.committedFollows == [pickedDID])
+    let payload = await model.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow == [pickedDID])
   }
 
   @Test("Finishing owns the commit before saving interests and ignores a duplicate Finish")
@@ -1566,19 +1517,28 @@ struct OnboardingIntelligenceTests {
     model.addCustomTopic("Netflix")
     await model.advanceFromExplorerToSetup()
     var interestSaves = 0
+    var dismissals = 0
 
-    let receipt = await model.commitStartingLineup(advanceToCelebration: false) { _ in
-      interestSaves += 1
-      #expect(model.isCommitting)
-      let duplicate = await model.commitStartingLineup(advanceToCelebration: false) { _ in
+    let payload = await model.commitCalibrationAndDismiss(
+      userDID: "did:plc:synthviewer",
+      persistInterests: { _ in
         interestSaves += 1
-      }
-      #expect(duplicate == nil)
-      #expect(service.committedPinnedFeeds.isEmpty)
-    }
+        #expect(model.isCommitting)
+        let duplicate = await model.commitCalibrationAndDismiss(
+          userDID: "did:plc:synthviewer",
+          persistInterests: { _ in
+            interestSaves += 1
+          }
+        )
+        #expect(duplicate == nil)
+        #expect(dismissals == 0)
+      },
+      onDismiss: { dismissals += 1 }
+    )
 
-    #expect(receipt != nil)
+    #expect(payload != nil)
     #expect(interestSaves == 1)
+    #expect(dismissals == 1)
     #expect(!model.isCommitting)
   }
 
@@ -1610,8 +1570,11 @@ struct OnboardingIntelligenceTests {
     #expect(model.canCommitSetup)
 
     var saved: [String]?
-    let receipt = await model.commitStartingLineup(advanceToCelebration: false) { saved = $0 }
-    #expect(receipt != nil)
+    let payload = await model.commitCalibrationAndDismiss(
+      userDID: "did:plc:synthviewer",
+      persistInterests: { saved = $0 }
+    )
+    #expect(payload != nil)
     if removeLastSavedInterest {
       #expect(saved == [])
     } else {
@@ -1639,8 +1602,8 @@ struct OnboardingIntelligenceTests {
     model.closePeek()
     await model.advanceFromExplorerToSetup()
     #expect(!model.enabledFollowDIDs.contains(pickedDID))
-    _ = await model.commitStartingLineup(advanceToCelebration: false)
-    #expect(service.committedFollows.isEmpty)
+    let payload = await model.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.didsToFollow.isEmpty == true)
   }
 
   @Test("An interest save failure holds setup open and allows retry")
@@ -1651,22 +1614,32 @@ struct OnboardingIntelligenceTests {
     let model = SceneOnboardingViewModel(service: service)
     model.addCustomTopic("Netflix")
     await model.advanceFromExplorerToSetup()
+    var dismissals = 0
 
-    let failed = await model.commitStartingLineup(advanceToCelebration: false) { _ in
-      throw SaveFailure.offline
-    }
+    let failed = await model.commitCalibrationAndDismiss(
+      userDID: "did:plc:synthviewer",
+      persistInterests: { _ in
+        throw SaveFailure.offline
+      },
+      onDismiss: { dismissals += 1 }
+    )
     #expect(failed == nil)
     #expect(model.errorBannerMessage != nil)
     #expect(model.currentBeat == .lineup)
-    #expect(service.committedPinnedFeeds.isEmpty)
+    #expect(dismissals == 0)
     #expect(!model.isCommitting)
 
-    let retry = await model.commitStartingLineup(advanceToCelebration: false) { interests in
-      #expect(interests.contains("Netflix"))
-    }
+    let retry = await model.commitCalibrationAndDismiss(
+      userDID: "did:plc:synthviewer",
+      persistInterests: { interests in
+        #expect(interests.contains("Netflix"))
+      },
+      onDismiss: { dismissals += 1 }
+    )
     #expect(retry != nil)
     #expect(model.errorBannerMessage == nil)
-    #expect(!service.committedPinnedFeeds.isEmpty)
+    #expect(dismissals == 1)
+    #expect(retry?.pinnedFeedURIs.isEmpty == false)
   }
 
   @Test("Resumed setup retains the final-step choices to uncheck, select, and clear accounts")
@@ -1738,8 +1711,8 @@ struct OnboardingIntelligenceTests {
     await resumed.advanceFromExplorerToSetup()
     #expect(resumedService.lastSolveInput?.excludedDids?.map { $0.didString() } == [replaced])
     #expect(resumed.originalsOnlyDIDs == [anchor])
-    _ = await resumed.commitStartingLineup(advanceToCelebration: false)
-    #expect(resumedService.committedOriginalsOnly == [anchor])
+    let payload = await resumed.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
+    #expect(payload?.originalsOnlyDIDs == [anchor])
   }
 
   @Test("A manual repost choice survives resuming account-only setup")
