@@ -438,7 +438,7 @@ private struct DrawerDismissBackdrop: View, Animatable {
   let metrics: ConcentricDrawerBackdropMetrics
   let close: () -> Void
 
-  @Environment(\.themeManager) private var themeManager
+    @Environment(\.themeManager) private var themeManager
 
   var animatableData: CGFloat {
     get { progress }
@@ -447,10 +447,10 @@ private struct DrawerDismissBackdrop: View, Animatable {
 
   var body: some View {
     ZStack {
-      ProgressiveBlurView(
-        fraction: metrics.blurFraction(for: progress),
-        themeManager: themeManager
-      )
+        ProgressiveBlurView(
+          fraction: metrics.blurFraction(for: progress),
+          themeManager: themeManager
+        )
 
       Color.black
         .opacity(metrics.scrimOpacity(for: progress))
@@ -465,7 +465,7 @@ private struct DrawerDismissBackdrop: View, Animatable {
 }
 
 /// Tuning for the drawer's dismiss backdrop. The blur is expressed as a
-/// fraction of a full blur (0–1) scrubbed via a paused
+  /// fraction of a full blur (0–1) scrubbed via a paused
 /// `UIViewPropertyAnimator` — the same technique Control Center uses — so the
 /// root content never re-renders while the drawer animates.
 struct ConcentricDrawerBackdropMetrics: Equatable, Sendable {
@@ -482,18 +482,18 @@ struct ConcentricDrawerBackdropMetrics: Equatable, Sendable {
 }
 
 /// Hosts a `UIVisualEffectView` whose blur is scrubbed by pausing a
-/// `UIViewPropertyAnimator` mid-flight in standard mode, or animates an opaque
-/// themed surface fill when Reduce Transparency or True Black is enabled.
+  /// `UIViewPropertyAnimator` mid-flight in standard mode, or animates an opaque
+  /// themed surface fill when Reduce Transparency or True Black is enabled.
 private struct ProgressiveBlurView: UIViewRepresentable {
   var fraction: CGFloat
-  var themeManager: ThemeManager?
+    var themeManager: ThemeManager?
 
   func makeUIView(context: Context) -> ProgressiveBlurUIView {
-    ProgressiveBlurUIView(themeManager: themeManager)
+      ProgressiveBlurUIView(themeManager: themeManager)
   }
 
   func updateUIView(_ uiView: ProgressiveBlurUIView, context: Context) {
-    uiView.themeManager = themeManager
+      uiView.themeManager = themeManager
     uiView.fraction = fraction
   }
 }
@@ -501,26 +501,26 @@ private struct ProgressiveBlurView: UIViewRepresentable {
 final class ProgressiveBlurUIView: UIView {
   private let effectView = UIVisualEffectView(effect: nil)
   private var animator: UIViewPropertyAnimator?
-  private var backdropObserver: CatbirdUIKitBackdropObserver?
+    private var backdropObserver: CatbirdUIKitBackdropObserver?
 
   /// The drawer backdrop blur, shared by the static open state and the
-  /// scrubbing animator.
-  private static let drawerBlur = CatbirdUIKitBackdrop.blurEffect(style: .regular)
+    /// scrubbing animator.
+    private static let drawerBlur = CatbirdUIKitBackdrop.blurEffect(style: .regular)
 
-  weak var themeManager: ThemeManager? {
-    didSet {
-      if oldValue !== themeManager {
-        applyFraction()
+    weak var themeManager: ThemeManager? {
+      didSet {
+        if oldValue !== themeManager {
+          applyFraction()
+        }
       }
     }
-  }
 
   var fraction: CGFloat = 0 {
     didSet { applyFraction() }
   }
 
-  init(themeManager: ThemeManager? = nil, frame: CGRect = .zero) {
-    self.themeManager = themeManager
+    init(themeManager: ThemeManager? = nil, frame: CGRect = .zero) {
+      self.themeManager = themeManager
     super.init(frame: frame)
     // Touches must fall through to the SwiftUI tap-to-dismiss gesture behind
     // this view.
@@ -530,9 +530,9 @@ final class ProgressiveBlurUIView: UIView {
     effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(effectView)
 
-    backdropObserver = CatbirdUIKitBackdropObserver { [weak self] in
-      self?.applyFraction()
-    }
+      backdropObserver = CatbirdUIKitBackdropObserver { [weak self] in
+        self?.applyFraction()
+      }
 
     // Stop a paused animator before background scene teardown. Waiting until
     // the view detaches is too late when UIKit destroys the entire
@@ -594,24 +594,24 @@ final class ProgressiveBlurUIView: UIView {
 
     let clamped = min(max(fraction, 0), 1)
 
-    if CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
-      themeManager: themeManager,
-      traitCollection: traitCollection
-    ) {
-      if animator != nil || effectView.effect != nil {
-        teardownAnimator()
-      }
-      effectView.contentView.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+      if CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
         themeManager: themeManager,
-        traitCollection: traitCollection,
-        surface: .canvas
-      )
-      effectView.alpha = clamped
-      return
-    }
+        traitCollection: traitCollection
+      ) {
+        if animator != nil || effectView.effect != nil {
+          teardownAnimator()
+        }
+        effectView.contentView.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+          themeManager: themeManager,
+          traitCollection: traitCollection,
+          surface: .canvas
+        )
+        effectView.alpha = clamped
+        return
+      }
 
-    effectView.contentView.backgroundColor = nil
-    effectView.alpha = 1
+      effectView.contentView.backgroundColor = nil
+      effectView.alpha = 1
 
     // Keep the animator alive only while the drawer is actually revealing —
     // an idle paused animator at fraction 0 still pins UIKit animation state

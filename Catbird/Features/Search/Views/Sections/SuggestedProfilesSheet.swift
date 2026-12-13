@@ -61,7 +61,7 @@ struct SuggestedProfilesSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .catbirdPresentationBackground()
+    .catbirdPresentationBackground()
     }
     
     private var loadingView: some View {

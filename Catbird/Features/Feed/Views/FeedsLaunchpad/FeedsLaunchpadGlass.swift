@@ -138,12 +138,12 @@ struct LaunchpadSelectionGlass: ViewModifier {
         radius.shape.fill(theme.surface(.elevated))
       }
     } else {
-      content.catbirdGlass(
-        .regular,
-        in: radius.shape,
-        interactive: true,
-        glassEffectID: (id: "selected-feed", namespace: namespace)
-      )
+        content.catbirdGlass(
+          .regular,
+          in: radius.shape,
+          interactive: true,
+          glassEffectID: (id: "selected-feed", namespace: namespace)
+        )
     }
   }
 }

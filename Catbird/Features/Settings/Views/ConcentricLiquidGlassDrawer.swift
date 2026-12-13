@@ -178,8 +178,8 @@ struct ConcentricLiquidGlassPanel<Content: View>: View {
         content
       }
     } else {
-      content
-        .catbirdGlass(.regular, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+        content
+          .catbirdGlass(.regular, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .shadow(color: .black.opacity(0.14), radius: 20, x: 0, y: 8)
     }

@@ -237,7 +237,7 @@ struct LoginView: View {
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .catbirdGlass(.clear)
+                .catbirdGlass(.clear)
                             .padding(.bottom, Space.xs)
                         }
 

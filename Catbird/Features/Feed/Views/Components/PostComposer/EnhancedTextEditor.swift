@@ -373,8 +373,8 @@ struct ModernTextEditor: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .catbirdGlass(.regular, in: Radius.lg.shape)
-        .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+      .catbirdGlass(.regular, in: Radius.lg.shape)
+      .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
         .transition(.opacity.combined(with: .scale(scale: 0.95)))
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: selectionHasNonEmptyRange())
     }

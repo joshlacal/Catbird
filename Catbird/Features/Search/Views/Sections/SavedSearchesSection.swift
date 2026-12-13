@@ -142,7 +142,7 @@ struct SavedSearchesSection: View {
 private struct SavedSearchesGlassEffectModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .catbirdGlass(.regular, in: Radius.md.shape, interactive: true)
+      .catbirdGlass(.regular, in: Radius.md.shape, interactive: true)
     }
 }
 

@@ -111,23 +111,23 @@ private enum CatbirdGlassResolution {
   }
 
   #if compiler(>=6.2)
-  @available(iOS 26.0, macOS 26.0, *)
-  static func nativeGlass(
-    style: CatbirdGlassStyle,
-    tint: Color?,
-    interactive: Bool
-  ) -> Glass {
-    let base: Glass
-    switch style {
-    case .regular:
-      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-    case .clear:
-      base = tint.map { Glass.clear.tint($0) } ?? Glass.clear
-    case .prominent:
-      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+    @available(iOS 26.0, macOS 26.0, *)
+    static func nativeGlass(
+      style: CatbirdGlassStyle,
+      tint: Color?,
+      interactive: Bool
+    ) -> Glass {
+      let base: Glass
+      switch style {
+      case .regular:
+        base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+      case .clear:
+        base = tint.map { Glass.clear.tint($0) } ?? Glass.clear
+      case .prominent:
+        base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+      }
+      return interactive ? base.interactive() : base
     }
-    return interactive ? base.interactive() : base
-  }
   #endif
 }
 
@@ -148,26 +148,26 @@ private struct CatbirdPresentationBackgroundModifier: ViewModifier {
 }
 
 #if compiler(>=6.2)
-@available(iOS 26.0, macOS 26.0, *)
-private struct CatbirdNativeGlassCompositingModifier: ViewModifier {
-  let glassEffectUnion: (id: String, namespace: Namespace.ID)?
-  let glassEffectID: (id: String, namespace: Namespace.ID)?
+  @available(iOS 26.0, macOS 26.0, *)
+  private struct CatbirdNativeGlassCompositingModifier: ViewModifier {
+    let glassEffectUnion: (id: String, namespace: Namespace.ID)?
+    let glassEffectID: (id: String, namespace: Namespace.ID)?
 
-  @ViewBuilder
-  func body(content: Content) -> some View {
-    if let union = glassEffectUnion, let effectID = glassEffectID {
-      content
-        .glassEffectUnion(id: union.id, namespace: union.namespace)
-        .glassEffectID(effectID.id, in: effectID.namespace)
-    } else if let union = glassEffectUnion {
-      content.glassEffectUnion(id: union.id, namespace: union.namespace)
-    } else if let effectID = glassEffectID {
-      content.glassEffectID(effectID.id, in: effectID.namespace)
-    } else {
-      content
+    @ViewBuilder
+    func body(content: Content) -> some View {
+      if let union = glassEffectUnion, let effectID = glassEffectID {
+        content
+          .glassEffectUnion(id: union.id, namespace: union.namespace)
+          .glassEffectID(effectID.id, in: effectID.namespace)
+      } else if let union = glassEffectUnion {
+        content.glassEffectUnion(id: union.id, namespace: union.namespace)
+      } else if let effectID = glassEffectID {
+        content.glassEffectID(effectID.id, in: effectID.namespace)
+      } else {
+        content
+      }
     }
   }
-}
 #endif
 
 private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier {
@@ -231,17 +231,17 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
-        tint: resolvedTint,
+          tint: resolvedTint,
         interactive: interactive
       )
-      content
-        .glassEffect(resolved, in: shape)
-        .modifier(
-          CatbirdNativeGlassCompositingModifier(
-            glassEffectUnion: glassEffectUnion,
-            glassEffectID: glassEffectID
+        content
+          .glassEffect(resolved, in: shape)
+          .modifier(
+            CatbirdNativeGlassCompositingModifier(
+              glassEffectUnion: glassEffectUnion,
+              glassEffectID: glassEffectID
+            )
           )
-        )
     } else {
       legacyMaterialSurface(content)
     }
@@ -341,17 +341,17 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
-        tint: resolvedTint,
+          tint: resolvedTint,
         interactive: interactive
       )
-      content
-        .glassEffect(resolved, in: shape)
-        .modifier(
-          CatbirdNativeGlassCompositingModifier(
-            glassEffectUnion: glassEffectUnion,
-            glassEffectID: glassEffectID
+        content
+          .glassEffect(resolved, in: shape)
+          .modifier(
+            CatbirdNativeGlassCompositingModifier(
+              glassEffectUnion: glassEffectUnion,
+              glassEffectID: glassEffectID
+            )
           )
-        )
     } else {
       legacyMaterialSurface(content)
     }

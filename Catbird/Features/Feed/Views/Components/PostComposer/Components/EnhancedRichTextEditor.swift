@@ -921,11 +921,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Photos")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             Button(action: { self.onVideo?() }) {
@@ -935,11 +935,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Video")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             if allowTenor {
@@ -958,11 +958,11 @@ struct KeyboardToolbarView: View {
                   .contentShape(Rectangle())
               }
               .accessibilityLabel("Add GIF")
-              .catbirdGlass(
-                .regular,
-                interactive: true,
-                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
-              )
+                .catbirdGlass(
+                  .regular,
+                  interactive: true,
+                  glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+                )
               .catalystPlainButtons()
             }
 
@@ -973,11 +973,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Record Audio")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
           }
           .padding(Space.xs)
@@ -1005,11 +1005,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Post Settings")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
 
             Button(action: { self.onThread?() }) {
               Image(systemName: "plus")
@@ -1018,11 +1018,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Post to Thread")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             Button(action: { self.onLink?() }) {
@@ -1032,11 +1032,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Insert Link")
-            .catbirdGlass(
-              .regular,
-              interactive: true,
-              glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
-            )
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
           }
           .padding(Space.xs)
