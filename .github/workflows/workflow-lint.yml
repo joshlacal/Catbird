@@ -9,6 +9,7 @@ name: Workflow Lint
 on:
   pull_request:
     paths:
+      - ".github/actions/**"
       - ".github/workflows/**"
       - ".github/actionlint.yaml"
       - "scripts/check_workflow_guardrails.py"
@@ -20,6 +21,7 @@ on:
   push:
     branches: [main, staging]
     paths:
+      - ".github/actions/**"
       - ".github/workflows/**"
       - ".github/actionlint.yaml"
       - "scripts/check_workflow_guardrails.py"
