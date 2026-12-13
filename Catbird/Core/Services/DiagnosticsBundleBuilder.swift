@@ -286,6 +286,22 @@ enum DiagnosticBundleRedactor: Sendable {
   }
 }
 
+struct DiagnosticCollectedPayload: Sendable, Equatable {
+  enum AppLogsResult: Sendable, Equatable {
+    case omitted
+    case collected([String])
+    case failed(String)
+  }
+
+  enum MLSDiagnosticsResult: Sendable, Equatable {
+    case omitted
+    case collected(String?)
+  }
+
+  let appLogs: AppLogsResult
+  let mlsDiagnostics: MLSDiagnosticsResult
+}
+
 // MARK: - Diagnostics Bundle Builder Actor
 
 actor DiagnosticsBundleBuilder {
@@ -308,7 +324,54 @@ actor DiagnosticsBundleBuilder {
     self.mlsDiagnosticsProvider = mlsDiagnosticsProvider
   }
 
+  func collectPayload(
+    includeAppLogs: Bool,
+    logTimeRange: LogTimeRange,
+    includeMLSDiagnostics: Bool,
+    mlsRuntimeAllowed: Bool
+  ) async -> DiagnosticCollectedPayload {
+    let appLogs: DiagnosticCollectedPayload.AppLogsResult
+    if includeAppLogs {
+      do {
+        let rawLines = try await logLinesProvider(logTimeRange)
+        let redactedLines = rawLines.map { DiagnosticBundleRedactor.redact($0) }
+        appLogs = .collected(redactedLines)
+      } catch {
+        let safeError = DiagnosticBundleRedactor.redact(error.localizedDescription)
+        appLogs = .failed(safeError)
+      }
+    } else {
+      appLogs = .omitted
+    }
+
+    let mlsDiagnostics: DiagnosticCollectedPayload.MLSDiagnosticsResult
+    if mlsRuntimeAllowed && includeMLSDiagnostics {
+      if let rawMLS = await mlsDiagnosticsProvider() {
+        mlsDiagnostics = .collected(DiagnosticBundleRedactor.redact(rawMLS))
+      } else {
+        mlsDiagnostics = .collected(nil)
+      }
+    } else {
+      mlsDiagnostics = .omitted
+    }
+
+    return DiagnosticCollectedPayload(appLogs: appLogs, mlsDiagnostics: mlsDiagnostics)
+  }
+
   func buildBundle(for request: DiagnosticBundleRequest) async -> DiagnosticBundle {
+    let payload = await collectPayload(
+      includeAppLogs: request.includeAppLogs,
+      logTimeRange: request.logTimeRange,
+      includeMLSDiagnostics: request.includeMLSDiagnostics,
+      mlsRuntimeAllowed: request.environment.mlsRuntimeAllowed
+    )
+    return Self.formatBundle(for: request, payload: payload)
+  }
+
+  nonisolated static func formatBundle(
+    for request: DiagnosticBundleRequest,
+    payload: DiagnosticCollectedPayload
+  ) -> DiagnosticBundle {
     let summary = buildSummaryText(for: request)
     var sections: [String] = [
       "=== Catbird Diagnostic Bundle ===",
@@ -326,54 +389,56 @@ actor DiagnosticsBundleBuilder {
     }
 
     var appLogLineCount = 0
-    if request.includeAppLogs {
-      do {
-        let rawLines = try await logLinesProvider(request.logTimeRange)
-        let redactedLines = rawLines.map { DiagnosticBundleRedactor.redact($0) }
-        appLogLineCount = redactedLines.count
-        let logBody = redactedLines.isEmpty
-          ? "No recent app log entries were recorded for the selected time window."
-          : redactedLines.joined(separator: "\n")
-        sections.append(
-          [
-            "=== Recent App Logs (\(redactedLines.count) lines) ===",
-            logBody,
-          ].joined(separator: "\n")
-        )
-      } catch {
-        let safeError = DiagnosticBundleRedactor.redact(error.localizedDescription)
-        sections.append(
-          [
-            "=== Recent App Logs ===",
-            "Unable to read OSLogStore entries: \(safeError)",
-          ].joined(separator: "\n")
-        )
-      }
+    switch payload.appLogs {
+    case .omitted:
+      break
+    case .collected(let redactedLines):
+      appLogLineCount = redactedLines.count
+      let logBody = redactedLines.isEmpty
+        ? "No recent app log entries were recorded for the selected time window."
+        : redactedLines.joined(separator: "\n")
+      sections.append(
+        [
+          "=== Recent App Logs (\(redactedLines.count) lines) ===",
+          logBody
+        ].joined(separator: "\n")
+      )
+    case .failed(let safeError):
+      sections.append(
+        [
+          "=== Recent App Logs ===",
+          "Unable to read OSLogStore entries: \(safeError)"
+        ].joined(separator: "\n")
+      )
     }
 
     var includedMLS = false
-    if request.environment.mlsRuntimeAllowed && request.includeMLSDiagnostics {
-      includedMLS = true
-      if let rawMLS = await mlsDiagnosticsProvider() {
-        let redactedMLS = DiagnosticBundleRedactor.redact(rawMLS)
-        sections.append(
-          [
-            "=== Encrypted Chat Diagnostics ===",
-            redactedMLS,
-          ].joined(separator: "\n")
-        )
-      } else {
-        sections.append(
-          [
-            "=== Encrypted Chat Diagnostics ===",
-            "No encrypted chat diagnostic events recorded on this device.",
-          ].joined(separator: "\n")
-        )
+    if request.environment.mlsRuntimeAllowed {
+      switch payload.mlsDiagnostics {
+      case .omitted:
+        break
+      case .collected(let redactedMLS):
+        includedMLS = true
+        if let redactedMLS {
+          sections.append(
+            [
+              "=== Encrypted Chat Diagnostics ===",
+              redactedMLS
+            ].joined(separator: "\n")
+          )
+        } else {
+          sections.append(
+            [
+              "=== Encrypted Chat Diagnostics ===",
+              "No encrypted chat diagnostic events recorded on this device."
+            ].joined(separator: "\n")
+          )
+        }
       }
     }
 
     let fullText = sections.joined(separator: "\n\n")
-    let filename = Self.makeFilename(for: request.environment.generatedAt)
+    let filename = makeFilename(for: request.environment.generatedAt)
 
     return DiagnosticBundle(
       summaryText: summary,
@@ -385,14 +450,19 @@ actor DiagnosticsBundleBuilder {
     )
   }
 
-  private func buildSummaryText(for request: DiagnosticBundleRequest) -> String {
-    [
+  nonisolated static func buildSummaryText(for request: DiagnosticBundleRequest) -> String {
+    var lines = [
       "Category: \(request.category.exportLabel)",
-      request.environment.formattedSummary,
-    ].joined(separator: "\n")
+      request.environment.formattedSummary
+    ]
+    let trimmedNotes = request.userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmedNotes.isEmpty {
+      lines.append("Notes: \(DiagnosticBundleRedactor.redact(trimmedNotes))")
+    }
+    return lines.joined(separator: "\n")
   }
 
-  private static func makeFilename(for date: Date) -> String {
+  private nonisolated static func makeFilename(for date: Date) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(secondsFromGMT: 0)

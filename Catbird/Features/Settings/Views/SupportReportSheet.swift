@@ -23,13 +23,15 @@ struct SupportReportSheet: View {
   init(
     mlsRuntimeAllowed: Bool,
     initialCategory: DiagnosticProblemCategory = .general,
-    defaultIncludeMLSDiagnostics: Bool = false
+    defaultIncludeMLSDiagnostics: Bool = false,
+    initialNotes: String = ""
   ) {
     self._viewModel = State(
       initialValue: SupportDiagnosticsViewModel(
         mlsRuntimeAllowed: mlsRuntimeAllowed,
         initialCategory: initialCategory,
-        defaultIncludeMLSDiagnostics: defaultIncludeMLSDiagnostics
+        defaultIncludeMLSDiagnostics: defaultIncludeMLSDiagnostics,
+        initialNotes: initialNotes
       )
     )
   }
@@ -78,21 +80,11 @@ struct SupportReportSheet: View {
   // MARK: - Sections
 
   private var privacyNotice: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      CatbirdNotice(
-        tone: .info,
-        title: "Prepared On This Device",
-        message: "Account IDs, auth tokens, cookies, and private message contents are automatically redacted before anything is shown or shared."
-      )
-
-      if let feedback = viewModel.copyFeedback {
-        CatbirdNotice(
-          tone: .success,
-          message: Text(verbatim: feedback.message)
-        )
-        .catbirdAnimation(MotionIntent.enter, value: viewModel.copyFeedback)
-      }
-    }
+    CatbirdNotice(
+      tone: .info,
+      title: "Prepared On This Device",
+      message: "Account IDs, auth tokens, cookies, and private message contents are automatically redacted before anything is shown or shared."
+    )
   }
 
   private var categorySection: some View {
@@ -164,7 +156,7 @@ struct SupportReportSheet: View {
         viewModel.rebuildBundle()
       }
       .onChange(of: viewModel.userNotes) { _, _ in
-        viewModel.rebuildBundle()
+        viewModel.scheduleNotesRebuild()
       }
     }
   }
@@ -287,6 +279,14 @@ struct SupportReportSheet: View {
         subtitle: "Export the diagnostic file or copy your device summary before opening support."
       )
 
+      if let feedback = viewModel.copyFeedback {
+        CatbirdNotice(
+          tone: .success,
+          message: Text(verbatim: feedback.message)
+        )
+        .catbirdAnimation(MotionIntent.enter, value: viewModel.copyFeedback)
+      }
+
       if let bundle = viewModel.bundle {
         ShareLink(
           item: bundle.file,
@@ -315,14 +315,15 @@ struct SupportReportSheet: View {
         }
       }
 
-      if let supportWebURL = viewModel.supportWebURL {
+      if let supportWebURL = viewModel.supportHandoffURL {
         Button {
+          viewModel.copySummaryToClipboard()
           openURL(supportWebURL)
         } label: {
           Label("Open Catbird Support", systemImage: "arrow.up.right.square")
         }
         .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
-        .accessibilityHint("Opens outside Catbird")
+        .accessibilityHint("Copies summary and opens outside Catbird")
       }
 
       if let mailtoURL = viewModel.supportMailtoURL {

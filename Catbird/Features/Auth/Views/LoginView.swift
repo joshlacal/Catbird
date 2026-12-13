@@ -83,6 +83,7 @@ struct LoginView: View {
     @State private var hasEnteredSignedOutAccountSwitcher = false
     @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
+    @State private var supportSheetRequest: SupportSheetRequest?
     // Advisory-only custom-domain handle probing; never gates or alters sign-in.
     @State private var domainResolution: HandleResolutionState = .idle
     @State private var showResolvedServerDetails = false
@@ -115,6 +116,11 @@ struct LoginView: View {
         case signup
         case advanced
         case expiredSession
+    }
+
+    private struct SupportSheetRequest: Identifiable {
+        let id = UUID()
+        let initialNotes: String
     }
     
     enum Field: Hashable {
@@ -359,21 +365,15 @@ struct LoginView: View {
                                 .multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Button(appStateManager.authentication.expiredAccountInfo != nil ? "Sign In Again" : "Try Again") {
-                                // Check if we have an expired account to re-authenticate
-                                if let expiredAccount = appStateManager.authentication.expiredAccountInfo {
-                                    // Automatically start OAuth flow for the expired account
-                                    Task {
-                                        await startReAuthenticationForExpiredAccount(expiredAccount)
-                                    }
-                                } else {
-                                    // Reset error state and go back to selection
-                                    error = nil
-                                    appStateManager.authentication.resetError()
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: Space.sm) {
+                                    signInErrorActionButtons(errorMessage: errorMessage)
+                                }
+                                VStack(spacing: Space.sm) {
+                                    signInErrorActionButtons(errorMessage: errorMessage)
                                 }
                             }
-                            .buttonStyle(.catbird(.tonal, size: .md))
-                            .padding(.top, 4)
+                            .padding(.top, Space.xs)
                         }
                         .padding()
                         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
@@ -432,6 +432,13 @@ struct LoginView: View {
         .sheet(isPresented: $showSavedAccounts) {
             AccountSwitcherView()
                 .environment(appStateManager)
+        }
+        .sheet(item: $supportSheetRequest) { request in
+            SupportReportSheet(
+                mlsRuntimeAllowed: false,
+                initialCategory: .account,
+                initialNotes: request.initialNotes
+            )
         }
         .sheet(isPresented: isShowingAgreement) {
             CommunityStandardsAgreementView(
@@ -701,6 +708,18 @@ struct LoginView: View {
                 .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
                 .accessibilityIdentifier("login.expired.useAnother")
             }
+
+            Button {
+                let context = error ?? String(
+                    localized: "Session expired while signing in.",
+                    comment: "Default diagnostic context when reporting a problem from the expired-session card."
+                )
+                presentSupportSheet(initialContext: context)
+            } label: {
+                Label("Report a Problem", systemImage: "ladybug")
+            }
+            .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
+            .accessibilityIdentifier("login.expired.reportProblem")
         }
         .padding(Space.lg)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
@@ -954,6 +973,46 @@ struct LoginView: View {
                 .frame(minHeight: ControlHeight.minHitTarget)
                 .accessibilityIdentifier("login.communityGuidelines")
         }
+        Button {
+            presentSupportSheet(initialContext: error)
+        } label: {
+            Text("Help")
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .accessibilityIdentifier("login.help")
+    }
+
+    @ViewBuilder
+    private func signInErrorActionButtons(errorMessage: String) -> some View {
+        Button(appStateManager.authentication.expiredAccountInfo != nil ? "Sign In Again" : "Try Again") {
+            // Check if we have an expired account to re-authenticate
+            if let expiredAccount = appStateManager.authentication.expiredAccountInfo {
+                // Automatically start OAuth flow for the expired account
+                Task {
+                    await startReAuthenticationForExpiredAccount(expiredAccount)
+                }
+            } else {
+                // Reset error state and go back to selection
+                error = nil
+                appStateManager.authentication.resetError()
+            }
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+
+        Button {
+            presentSupportSheet(initialContext: errorMessage)
+        } label: {
+            Text("Report a Problem")
+        }
+        .buttonStyle(.catbird(.quiet, size: .md))
+        .accessibilityIdentifier("login.error.reportProblem")
+    }
+
+    private func presentSupportSheet(initialContext: String? = nil) {
+        let trimmed = initialContext?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let redacted = trimmed.isEmpty ? "" : DiagnosticBundleRedactor.redact(trimmed)
+        supportSheetRequest = SupportSheetRequest(initialNotes: redacted)
     }
 
     /// Parsed representation of the text currently typed into the handle field.

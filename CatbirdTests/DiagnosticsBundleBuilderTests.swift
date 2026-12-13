@@ -204,6 +204,139 @@ struct DiagnosticsBundleBuilderTests {
     #expect(vmEmailOnly.primarySupportURL?.scheme == "mailto")
   }
 
+  @Test("SupportDiagnosticsViewModel includes redacted userNotes in summaryText and supportMailtoURL")
+  @MainActor
+  func viewModelIncludesRedactedNotesInSummaryAndMailto() {
+    let vm = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: false,
+      initialCategory: .account,
+      initialNotes: "Sign-in failed for did:plc:signinuser12345 with Authorization: Bearer secret_login_token_999",
+      environment: sampleEnvironment(mlsRuntimeAllowed: false),
+      supportURLProvider: { URL(string: "https://catbird.blue/support") },
+      supportEmailProvider: { "support@catbird.blue" }
+    )
+
+    #expect(vm.summaryText.contains("Category: Account & Sign In"))
+    #expect(vm.summaryText.contains("Notes:"))
+    #expect(vm.summaryText.contains("did:redacted"))
+    #expect(!vm.summaryText.contains("signinuser12345"))
+    #expect(!vm.summaryText.contains("secret_login_token_999"))
+
+    let mailtoURL = vm.supportMailtoURL
+    #expect(mailtoURL?.scheme == "mailto")
+    let components = mailtoURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+    let body = components?.queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+    #expect(body.contains("Notes:"))
+    #expect(body.contains("did:redacted"))
+    #expect(!body.contains("signinuser12345"))
+    #expect(!body.contains("secret_login_token_999"))
+  }
+
+  @Test("SupportDiagnosticsViewModel builds supportHandoffURL with redacted safe metadata and excludes sensitive data")
+  @MainActor
+  func viewModelSupportHandoffURLContainsOnlySafeRedactedMetadata() {
+    let env = DiagnosticEnvironmentMetadata(
+      appVersion: "2.4.0 (did:plc:leaktest12345)",
+      osVersion: "26.0.1",
+      deviceModel: "iPhone",
+      platform: "iOS",
+      mlsRuntimeAllowed: false,
+      generatedAt: Date(timeIntervalSince1970: 1_765_432_800)
+    )
+    let vm = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: false,
+      initialCategory: .account,
+      initialNotes: "Private note for @alice.bsky.social with Bearer super_secret_token_abc",
+      environment: env,
+      supportURLProvider: { URL(string: "https://catbird.blue/support") },
+      supportEmailProvider: { "support@catbird.blue" }
+    )
+
+    let handoffURL = vm.supportHandoffURL
+    #expect(handoffURL != nil)
+    let components = handoffURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+    let queryMap = Dictionary(
+      uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+    )
+
+    #expect(queryMap["category"] == "account")
+    #expect(queryMap["platform"] == "iOS")
+    #expect(queryMap["os_version"] == "26.0.1")
+    #expect(queryMap["app_version"] == "2.4.0 (did:redacted)")
+    #expect(Set(queryMap.keys) == Set(["category", "app_version", "platform", "os_version"]))
+
+    let absolute = handoffURL?.absoluteString ?? ""
+    #expect(!absolute.contains("leaktest12345"))
+    #expect(!absolute.contains("alice.bsky.social"))
+    #expect(!absolute.contains("super_secret_token_abc"))
+    #expect(!absolute.contains("Private note"))
+  }
+
+  @Test("Editing userNotes ten times invokes logLinesProvider once and updates redacted bundle, summary, and mailto URL")
+  @MainActor
+  func viewModelCachesLogsAcrossRepeatedNotesEdits() async {
+    actor InvocationCounter {
+      private(set) var count = 0
+      func increment() { count += 1 }
+    }
+
+    let logCounter = InvocationCounter()
+    let builder = DiagnosticsBundleBuilder(
+      logLinesProvider: { _ in
+        await logCounter.increment()
+        return ["[2026-12-11T05:00:00.000Z] [ERROR] [blue.catbird/Auth] TLS handshake failed"]
+      },
+      mlsDiagnosticsProvider: { nil }
+    )
+
+    let vm = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: false,
+      initialCategory: .account,
+      environment: sampleEnvironment(mlsRuntimeAllowed: false),
+      builder: builder,
+      supportURLProvider: { URL(string: "https://catbird.blue/support") },
+      supportEmailProvider: { "support@catbird.blue" },
+      notesDebounceDuration: .milliseconds(25)
+    )
+
+    vm.rebuildBundle()
+    await vm.waitForPendingBuild()
+    #expect(await logCounter.count == 1)
+
+    for index in 1...10 {
+      vm.userNotes = "Edit \(index) for did:plc:noteuser\(index) Bearer secret_token_\(index)_value"
+      vm.scheduleNotesRebuild()
+    }
+
+    await vm.waitForPendingBuild()
+    #expect(await logCounter.count == 1)
+
+    let bundle = vm.bundle
+    #expect(bundle != nil)
+    #expect(bundle?.summaryText.contains("Edit 10") == true)
+    #expect(bundle?.summaryText.contains("did:redacted") == true)
+    #expect(bundle?.summaryText.contains("noteuser10") == false)
+    #expect(bundle?.summaryText.contains("secret_token_10_value") == false)
+    #expect(bundle?.fullText.contains("Edit 10") == true)
+    #expect(bundle?.fullText.contains("TLS handshake failed") == true)
+    #expect(bundle?.fullText.contains("noteuser10") == false)
+
+    #expect(vm.summaryText.contains("Edit 10"))
+    #expect(!vm.summaryText.contains("noteuser10"))
+
+    let mailtoBody = vm.supportMailtoURL
+      .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+      .queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+    #expect(mailtoBody.contains("Edit 10"))
+    #expect(!mailtoBody.contains("noteuser10"))
+
+    // Changing the cache key (logTimeRange) invalidates the cache and re-queries logs.
+    vm.logTimeRange = .last24Hours
+    vm.rebuildBundle()
+    await vm.waitForPendingBuild()
+    #expect(await logCounter.count == 2)
+  }
+
   // MARK: - Settings Catalog Indexing Tests
 
   @Test("SettingsCatalog indexes Report a Problem, Diagnostics, and System Logs")
