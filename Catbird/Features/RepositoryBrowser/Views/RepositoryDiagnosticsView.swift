@@ -478,9 +478,16 @@ struct RepositoryDiagnosticsView: View {
             addLog("✅ Diagnostics completed successfully")
             
         } catch {
+            logger.error("Repository diagnostics failed: \(error.localizedDescription)")
             addLog("❌ Diagnostics failed: \(error.localizedDescription)")
             result.modelContextWorking = false
-            result.contextError = error.localizedDescription
+            result.contextError = UserFacingError.message(
+                for: error,
+                action: String(
+                    localized: "run repository diagnostics",
+                    comment: "Action phrase for error shown when repository diagnostics fail."
+                )
+            )
         }
         
         diagnosticsResult = result

@@ -933,7 +933,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         isCurrentNotificationClient(client, generation: generation, accountDID: did),
         mutationGeneration == preferenceMutationGeneration, loadGeneration == preferenceLoadGeneration
       else { return nil }
-      preferencesState = .loadFailed(error.localizedDescription)
+      let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your notification settings", comment: "Action phrase when loading notification preferences fails")
+      ) ?? String(localized: "Couldn’t load your notification settings. Try again.", comment: "Fallback error when loading notification preferences fails")
+      preferencesState = .loadFailed(message)
       notificationLogger.error("Failed to load notification preferences: \(error.localizedDescription)")
       return nil
     }
@@ -1286,7 +1290,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         } else {
           self.failedPreferencesMutation = FailedPreferencesMutation(requested: newPreferences,
             input: input, client: client, clientGeneration: generation, accountDID: did)
-          self.preferencesState = .saveFailed(error.localizedDescription)
+          let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "save your notification settings", comment: "Action phrase when saving notification preferences fails")
+          ) ?? String(localized: "Couldn’t save your notification settings. Try again.", comment: "Fallback error when saving notification preferences fails")
+          self.preferencesState = .saveFailed(message)
         }
       }
       throw error

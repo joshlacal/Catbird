@@ -33,7 +33,7 @@ struct FeedShelfListView: View {
         case .popular:
           feedRows(storefront.popularFeeds)
           if let error = storefront.pagingError {
-            FeedDiscoveryRetryView(message: error) { storefront.loadMorePopular() }
+            ErrorStateView(message: error, style: .compact, retryAction: { storefront.loadMorePopular() })
               .padding(16)
           } else if storefront.isLoadingMorePopular {
             ProgressView("Loading more feeds…")

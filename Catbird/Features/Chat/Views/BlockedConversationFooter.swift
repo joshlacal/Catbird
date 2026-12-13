@@ -158,7 +158,12 @@ struct BlockedConversationFooter: View {
       if result == .success {
         onLeft?()
       } else {
-        errorMessage = appState.chatManager.errorState?.localizedDescription
+        errorMessage = appState.chatManager.errorState.flatMap {
+          UserFacingError.message(
+            for: $0,
+            action: String(localized: "leave this conversation", comment: "Action phrase when leaving a conversation fails")
+          )
+        }
           ?? String(
             localized: "Couldn’t leave this conversation. Please try again.",
             comment: "Error message when leaving a conversation fails"

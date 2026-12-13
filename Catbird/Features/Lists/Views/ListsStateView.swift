@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Lane-local empty/error state without its own background, for screens that
-/// already paint a themed grouped background. Mirrors ContentUnavailableStateView.
+/// already paint a themed grouped background. Mirrors ErrorStateView.
 struct ListsStateView: View {
   let title: String
   let description: String?

@@ -15,18 +15,30 @@ struct StreamplaceVideoListView: View {
         if service.isLoading && service.videos.isEmpty {
           ProgressView("Loading videos…")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage = service.errorMessage, service.videos.isEmpty {
-          ContentUnavailableStateView(
+        } else if let loadError = service.loadError, service.videos.isEmpty {
+          ErrorStateView(
+            error: loadError,
             title: String(localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
-            description: errorMessage,
-            systemImage: "wifi.exclamationmark",
-            actionTitle: String(localized: "Try Again", comment: "Retry button title")
-          ) {
-            Task {
-              service.reset()
-              await service.loadVideos(forDID: userDID)
+            action: String(localized: "load videos", comment: "Action phrase for error message when Streamplace videos fail to load"),
+            retryAction: {
+              Task {
+                service.reset()
+                await service.loadVideos(forDID: userDID)
+              }
             }
-          }
+          )
+        } else if let errorMessage = service.errorMessage, service.videos.isEmpty {
+          ErrorStateView(
+            message: errorMessage,
+            title: String(localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
+            style: .fullScreen,
+            retryAction: {
+              Task {
+                service.reset()
+                await service.loadVideos(forDID: userDID)
+              }
+            }
+          )
         } else if service.videos.isEmpty {
           emptyState
         } else {

@@ -1,5 +1,8 @@
+import OSLog
 import SwiftUI
 import Petrel
+
+private let liveStatusEditorLogger = Logger(subsystem: "blue.catbird", category: "LiveStatusEditorSheet")
 
 public struct LiveStatusEditorSheet: View {
     @Environment(AppState.self) private var appState
@@ -205,7 +208,11 @@ public struct LiveStatusEditorSheet: View {
             }
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            liveStatusEditorLogger.error("Failed to publish/update live status: \(error.localizedDescription, privacy: .public)")
+            let action = isLive
+                ? String(localized: "update your live status", comment: "Action phrase when updating live status fails")
+                : String(localized: "go live", comment: "Action phrase when publishing live status fails")
+            errorMessage = UserFacingError.message(for: error, action: action)
         }
         isSubmitting = false
     }
@@ -217,7 +224,11 @@ public struct LiveStatusEditorSheet: View {
             try await appState.liveStatusManager.stopLive()
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            liveStatusEditorLogger.error("Failed to stop live status: \(error.localizedDescription, privacy: .public)")
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "end your live status", comment: "Action phrase when stopping live status fails")
+            )
         }
         isSubmitting = false
     }

@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
+import OSLog
+
+private let repositoryDetailLogger = Logger(subsystem: "blue.catbird", category: "RepositoryDetail")
 
 // MARK: - Repository Detail View
 
@@ -83,9 +86,13 @@ struct RepositoryDetailView: View {
             defaultFilename: (repository?.userHandle ?? "repository") + "_export.json"
         ) { result in
             if case .failure(let error) = result {
-                errorMessage = String(
-                    localized: "Export failed: \(error.localizedDescription)",
-                    comment: "Error alert when exporting parsed repository data fails."
+                repositoryDetailLogger.error("Repository file export failed: \(error.localizedDescription)")
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(
+                        localized: "export repository data",
+                        comment: "Action phrase for error alert when exporting parsed repository data fails."
+                    )
                 )
             }
             exportedFileURL = nil
@@ -213,9 +220,13 @@ struct RepositoryDetailView: View {
                 )
             }
         } catch {
-            errorMessage = String(
-                localized: "Failed to load repository: \(error.localizedDescription)",
-                comment: "Error shown when loading a repository record fails."
+            repositoryDetailLogger.error("Failed to load repository record: \(error.localizedDescription)")
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(
+                    localized: "load repository",
+                    comment: "Action phrase for error shown when loading a repository record fails."
+                )
             )
         }
 
@@ -232,9 +243,13 @@ struct RepositoryDetailView: View {
             do {
                 exportedFileURL = try await vm.exportRepositoryData(repoData, format: .json)
             } catch {
-                errorMessage = String(
-                    localized: "Export failed: \(error.localizedDescription)",
-                    comment: "Error alert when exporting parsed repository data fails."
+                repositoryDetailLogger.error("Repository data export failed: \(error.localizedDescription)")
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(
+                        localized: "export repository data",
+                        comment: "Action phrase for error alert when exporting parsed repository data fails."
+                    )
                 )
             }
         }

@@ -2235,7 +2235,10 @@ public final class SceneOnboardingViewModel {
       return receipt
     } catch {
       logger.error("Failed to commit starting lineup: \(error.localizedDescription)")
-      errorBannerMessage = error.localizedDescription
+      errorBannerMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "save your starting lineup", comment: "Action phrase when committing the onboarding starting lineup fails")
+      )
       return nil
     }
   }

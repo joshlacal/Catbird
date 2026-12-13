@@ -646,5 +646,46 @@ struct DesignLintTests {
         """
         let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/SampleTests.swift")
         #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
+
+        // #if DEBUG fixture and catalog files are exempt
+        let fixtureViolations = linter.lint(source: testSrc, relativePath: "Catbird/App/SceneRuntimeFixture.swift")
+        #expect(fixtureViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
+
+        let catalogViolations = linter.lint(source: testSrc, relativePath: "Catbird/Core/UI/Catalog/CatbirdCatalogHost.swift")
+        #expect(catalogViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
+    }
+
+    @Test("Flags custom inline-issue and load-state sinks with raw localizedDescription")
+    func rawErrorCopyFlagsCustomInlineIssueAndLoadStateSinks() {
+        let src = """
+        import Foundation
+
+        struct SampleInlineIssue {
+          let title: String
+          let message: String
+        }
+
+        struct SinkHost {
+          var onLoadStateChange: ((LoadState) -> Void)?
+          enum LoadState { case failed(String) }
+          enum EmbedState { case error(String) }
+          enum Trigger { case enter }
+
+          func showComposerIssue(_ message: String) {}
+          func transition(_ state: EmbedState, _ trigger: Trigger) {}
+
+          func handle(_ error: Error) {
+            _ = FirstInstallSetupInlineIssue(title: "Error", message: error.localizedDescription)
+            _ = SampleInlineIssue(title: "Error", message: error.localizedDescription)
+            showComposerIssue(error.localizedDescription)
+            onLoadStateChange?(.failed(error.localizedDescription))
+            transition(.error(error.localizedDescription), .enter)
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Tiles/Views/SinkSample.swift")
+        let errorCopyViolations = violations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }
+        #expect(errorCopyViolations.count == 5)
+        #expect(errorCopyViolations.allSatisfy { $0.message.contains("UserFacingError") })
     }
 }

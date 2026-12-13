@@ -30,9 +30,14 @@ struct RepostsView: View {
                 ProgressView()
                     .padding()
             } else if let initialError, reposts.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Reposts", error: initialError) {
-                    Task { await loadReposts() }
-                }
+                ErrorStateView(
+                    error: initialError,
+                    title: String(localized: "Couldn’t Load Reposts", comment: "Error state title when reposts fail to load"),
+                    action: String(localized: "load reposts", comment: "Action phrase for error message when reposts fail to load"),
+                    retryAction: {
+                        Task { await loadReposts() }
+                    }
+                )
             } else if reposts.isEmpty, hasLoaded {
                 Text("No reposts yet")
                     .padding()

@@ -355,9 +355,12 @@ final class TimelineViewModel {
             
         } catch {
             logger.error("Failed to load posts: \(error.localizedDescription)")
-            errorMessage = String(
-                localized: "Failed to load timeline: \(error.localizedDescription)",
-                comment: "Error shown when loading timeline posts fails."
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(
+                    localized: "load timeline",
+                    comment: "Action phrase for error shown when loading timeline posts fails."
+                )
             )
         }
         

@@ -924,7 +924,13 @@ extension MainContentView {
       let claim = try session.restoreSaved(draft)
       presentUnifiedComposer(editingClaim: claim)
     } catch {
-      showComposerIssue(error.localizedDescription)
+      logger.error("Failed to restore saved draft: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "open your saved draft", comment: "Action phrase when restoring a saved post draft fails")
+      ) {
+        showComposerIssue(message)
+      }
     }
   }
 

@@ -1,5 +1,8 @@
 import SwiftUI
 import SwiftData
+import OSLog
+
+private let repositoryMediaLogger = Logger(subsystem: "blue.catbird", category: "RepositoryMediaGallery")
 
 // MARK: - Media Gallery
 
@@ -319,9 +322,13 @@ final class MediaGalleryViewModel {
             let allMedia = try modelContext.fetch(descriptor)
             mediaItems = allMedia.filter { $0.repositoryRecordID == repositoryID }
         } catch {
-            errorMessage = String(
-                localized: "Failed to load media: \(error.localizedDescription)",
-                comment: "Error shown when loading repository media references fails."
+            repositoryMediaLogger.error("Failed to load repository media: \(error.localizedDescription)")
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(
+                    localized: "load media",
+                    comment: "Action phrase for error shown when loading repository media references fails."
+                )
             )
         }
         

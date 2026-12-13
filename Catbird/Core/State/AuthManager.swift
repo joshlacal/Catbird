@@ -3865,9 +3865,10 @@ enum AuthError: Error, LocalizedError {
     case .invalidCredentials:
       return String(localized: "Invalid credentials", comment: "Auth error description.")
     case .networkError(let error):
-      return String(
-        localized: "Network error: \(error.localizedDescription)",
-        comment: "Auth error description wrapping network error.")
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "sign in", comment: "Action phrase for auth network error.")
+      ) ?? String(localized: "Couldn’t sign in. Check your connection and try again.", comment: "Fallback auth error description for network error.")
     case .badResponse(let code):
       return String(localized: "Bad response code: \(code)", comment: "Auth error description with HTTP status code.")
     case .timeout:
@@ -3877,9 +3878,10 @@ enum AuthError: Error, LocalizedError {
     case .cancelled:
       return String(localized: "Authentication was cancelled", comment: "Auth error description when user cancels.")
     case .unknown(let error):
-      return String(
-        localized: "Unknown error: \(error.localizedDescription)",
-        comment: "Auth error description wrapping unknown error.")
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "complete sign-in", comment: "Action phrase for unknown auth error.")
+      ) ?? String(localized: "Something went wrong while signing in. Try again.", comment: "Fallback auth error description for unknown error.")
     case .invalidUserDID:
       return String(localized: "Received an invalid account identifier", comment: "Auth error description.")
     case .accountSwitchInProgress:

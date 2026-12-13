@@ -44,7 +44,11 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
-        if normalized.contains("Tests/") || normalized.hasSuffix("Tests.swift") {
+        if normalized.contains("Tests/")
+            || normalized.hasSuffix("Tests.swift")
+            || normalized.hasSuffix("Fixture.swift")
+            || normalized.contains("Core/UI/Catalog/")
+        {
             exempt.insert(.rawErrorCopy)
         }
 
@@ -132,9 +136,11 @@ public final class DesignLintVisitor: SyntaxVisitor {
 
     private static let uiErrorSinkTypes: Set<String> = [
         "Text", "Label", "CatbirdNotice", "ToastItem",
-        "ErrorStateView", "ContentUnavailableView", "ContentUnavailableStateView",
-        "FeedDiscoveryRetryView", "Alert", "Button",
+        "ErrorStateView", "ContentUnavailableView",
+        "Alert", "Button",
         "errorBanner", "onError",
+        "FirstInstallSetupInlineIssue",
+        "showComposerIssue", "onLoadStateChange", "transition",
     ]
 
     private static let nonUIStringInspectionMethods: Set<String> = [
@@ -1143,7 +1149,7 @@ public final class DesignLintVisitor: SyntaxVisitor {
         var current = node.parent
         while let parent = current {
             if let call = parent.as(FunctionCallExprSyntax.self) {
-                if let ident = calleeIdentifier(call), Self.uiErrorSinkTypes.contains(ident) || ident == "String" {
+                if let ident = calleeIdentifier(call), isUIErrorSinkName(ident) || ident == "String" {
                     return false
                 }
             }
@@ -1156,6 +1162,23 @@ public final class DesignLintVisitor: SyntaxVisitor {
             current = parent.parent
         }
         return false
+    }
+
+    private func isUIErrorSinkName(_ name: String) -> Bool {
+        if Self.uiErrorSinkTypes.contains(name) {
+            return true
+        }
+        return name.hasSuffix("InlineIssue")
+            || name.hasSuffix("ErrorBanner")
+            || name.hasPrefix("onLoadState")
+            || (name.hasPrefix("show") && name.hasSuffix("Issue"))
+    }
+
+    private func unwrapOptionalChaining(_ expr: ExprSyntax) -> ExprSyntax {
+        if let opt = expr.as(OptionalChainingExprSyntax.self) {
+            return unwrapOptionalChaining(opt.expression)
+        }
+        return expr
     }
 
     private func rawErrorCopySinkContext(for node: MemberAccessExprSyntax) -> String? {
@@ -1171,13 +1194,23 @@ public final class DesignLintVisitor: SyntaxVisitor {
             }
 
             // 2. Passed directly to SwiftUI / UI components (Text, Label, CatbirdNotice, ToastItem, etc.)
+            //    or custom inline-issue / load-state sinks (`*InlineIssue`, `show*Issue`, `onLoadState*`, `transition`).
             if let call = parent.as(FunctionCallExprSyntax.self) {
-                if let ident = calleeIdentifier(call), Self.uiErrorSinkTypes.contains(ident) {
-                    return "`\(ident)`"
+                let calledExpr = unwrapOptionalChaining(call.calledExpression)
+                if let ref = calledExpr.as(DeclReferenceExprSyntax.self),
+                   isUIErrorSinkName(ref.baseName.text)
+                {
+                    return "`\(ref.baseName.text)`"
                 }
-                if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+                if let gen = calledExpr.as(GenericSpecializationExprSyntax.self),
+                   let ref = gen.expression.as(DeclReferenceExprSyntax.self),
+                   isUIErrorSinkName(ref.baseName.text)
+                {
+                    return "`\(ref.baseName.text)`"
+                }
+                if let member = calledExpr.as(MemberAccessExprSyntax.self) {
                     let methodName = member.declName.baseName.text
-                    if Self.uiErrorSinkTypes.contains(methodName) {
+                    if isUIErrorSinkName(methodName) {
                         return "`\(methodName)`"
                     }
                 }

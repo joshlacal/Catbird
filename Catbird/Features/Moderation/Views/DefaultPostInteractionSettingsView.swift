@@ -332,14 +332,12 @@ struct DefaultPostInteractionSettingsView: View {
               listLoadRevision == loadRevision, !state.isTransitioningAccounts,
               state.atProtoClient === client else { return }
         guard code == 200, let output else {
-          throw NSError(domain: "DefaultRepliesLists", code: code,
-            userInfo: [NSLocalizedDescriptionKey: String(localized: "Your lists couldn’t be loaded. Try again.", comment: "Error when loading user lists for default reply rules fails.")])
+          throw DefaultRepliesListsError.loadFailed
         }
         loaded.append(contentsOf: output.lists)
         cursor = output.cursor
         if let cursor, !seen.insert(cursor).inserted {
-          throw NSError(domain: "DefaultRepliesLists", code: -1,
-            userInfo: [NSLocalizedDescriptionKey: String(localized: "Your lists couldn’t be loaded completely. Try again.", comment: "Error when paginating user lists repeats a cursor.")])
+          throw DefaultRepliesListsError.incompleteLoad
         }
       } while cursor != nil
       var unique: Set<String> = []
@@ -348,9 +346,22 @@ struct DefaultPostInteractionSettingsView: View {
       guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == account,
             AppStateManager.shared.settingsAccountContextRevision == contextRevision,
             listLoadRevision == loadRevision, !state.isTransitioningAccounts else { return }
-      listError = (error as NSError).domain == "DefaultRepliesLists"
-        ? error.localizedDescription
-        : (UserFacingError.message(for: error, action: "load your lists") ?? String(localized: "Your lists couldn’t be loaded. Try again.", comment: "Error when loading user lists for default reply rules fails."))
+      listError = UserFacingError.message(for: error, action: "load your lists")
+        ?? String(localized: "Your lists couldn’t be loaded. Try again.", comment: "Error when loading user lists for default reply rules fails.")
+    }
+  }
+}
+
+private enum DefaultRepliesListsError: UserFacingLocalizedError {
+  case loadFailed
+  case incompleteLoad
+
+  var errorDescription: String? {
+    switch self {
+    case .loadFailed:
+      return String(localized: "Your lists couldn’t be loaded. Try again.", comment: "Error when loading user lists for default reply rules fails.")
+    case .incompleteLoad:
+      return String(localized: "Your lists couldn’t be loaded completely. Try again.", comment: "Error when paginating user lists repeats a cursor.")
     }
   }
 }

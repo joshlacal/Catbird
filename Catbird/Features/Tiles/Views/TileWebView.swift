@@ -226,7 +226,11 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
       } catch {
         guard !Task.isCancelled, !self.hasTornDown else { return }
         self.tileLogger.error("Failed compiling tile egress rule list: \(error.localizedDescription, privacy: .public)")
-        self.onLoadStateChange?(.failed(error.localizedDescription))
+        let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "load this tile", comment: "Action phrase when a web tile fails to initialize")
+        ) ?? String(localized: "Couldn’t load this tile. Try again.", comment: "Fallback error when a web tile fails to initialize")
+        self.onLoadStateChange?(.failed(message))
       }
     }
   }
@@ -291,7 +295,12 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     guard !hasTornDown else { return }
     let nsError = error as NSError
     if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-    onLoadStateChange?(.failed(error.localizedDescription))
+    tileLogger.error("Tile navigation failed: \(error.localizedDescription, privacy: .public)")
+    let message = UserFacingError.message(
+      for: error,
+      action: String(localized: "load this tile", comment: "Action phrase when a web tile fails to load")
+    ) ?? String(localized: "Couldn’t load this tile. Try again.", comment: "Fallback error when a web tile fails to load")
+    onLoadStateChange?(.failed(message))
   }
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }

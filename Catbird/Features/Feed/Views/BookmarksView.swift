@@ -22,7 +22,7 @@ struct BookmarksView: View {
   @State private var bookmarks: [AppBskyBookmarkDefs.BookmarkView] = []
   @State private var isLoading = false
   @State private var hasLoaded = false
-  @State private var loadError: String?
+  @State private var loadError: Error?
   @State private var cursor: String?
   @State private var hasMoreContent = true
   
@@ -37,14 +37,14 @@ struct BookmarksView: View {
       if !bookmarks.isEmpty {
         bookmarksListView
       } else if let loadError, !isLoading {
-        ContentUnavailableStateView(
+        ErrorStateView(
+          error: loadError,
           title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
-          description: loadError,
-          systemImage: "bookmark.slash",
-          actionTitle: String(localized: "Try Again", comment: "Retry button title")
-        ) {
-          Task { await loadInitialBookmarks() }
-        }
+          action: String(localized: "load your bookmarks", comment: "Action phrase for error message when loading bookmarks fails"),
+          retryAction: {
+            Task { await loadInitialBookmarks() }
+          }
+        )
       } else if hasLoaded && !isLoading {
         emptyStateView
       } else {
@@ -220,8 +220,8 @@ struct BookmarksView: View {
     } catch {
       await MainActor.run {
         // A load cancelled by leaving the screen isn't an error; it reruns on return.
-        if !Task.isCancelled {
-          self.loadError = UserFacingError.message(for: error, action: "load your bookmarks")
+        if !Task.isCancelled && UserFacingError.kind(of: error) != .cancelled {
+          self.loadError = error
         }
         self.isLoading = false
       }

@@ -1,4 +1,5 @@
 import Observation
+import OSLog
 import Petrel
 import SwiftUI
 #if os(iOS)
@@ -11,6 +12,7 @@ import AppKit
 @MainActor
 @Observable
 final class SceneWindowState {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "SceneWindowHost")
   let sceneID: UUID
   private(set) var context: SceneNavigationContext?
   var pendingLaunchURL: URL?
@@ -137,9 +139,15 @@ final class SceneWindowState {
       context.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
       claimedComposerReopen.reopen = nil
     } catch {
-      accountState?.toastManager.show(ToastItem(
-        message: error.localizedDescription, icon: "exclamationmark.triangle.fill"
-      ))
+      Self.logger.error("Failed to reopen transferred composer draft: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "open your draft", comment: "Action phrase when reopening a transferred composer draft fails")
+      ) {
+        accountState?.toastManager.show(ToastItem(
+          message: message, icon: "exclamationmark.triangle.fill"
+        ))
+      }
     }
   }
 

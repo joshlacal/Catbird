@@ -344,9 +344,13 @@ final class RepositoryParsingService {
       return repositoryRecord
 
     } catch {
+      let userMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "parse this repository", comment: "Action phrase when parsing a CAR repository fails")
+      )
       await MainActor.run {
         operation.status = .failed
-        operation.errorMessage = error.localizedDescription
+        operation.errorMessage = userMessage
         operation.endTime = Date()
       }
 

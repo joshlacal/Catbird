@@ -2475,7 +2475,11 @@ final class AppState {
         return coordinator
       } catch {
         self.logger.error("MLS: Failed to open MLSClientCoordinator: \(error.localizedDescription)")
-        self.mlsServiceState.status = .failed(error.localizedDescription)
+        let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "start encrypted chat", comment: "Action phrase when initializing encrypted chat fails")
+        ) ?? String(localized: "Couldn’t start encrypted chat. Try again.", comment: "Fallback error when initializing encrypted chat fails")
+        self.mlsServiceState.status = .failed(message)
         self.mlsServiceState.lastError = error
         return nil
       }
@@ -5154,7 +5158,10 @@ final class AppState {
           mlsDeviceIdentityMismatch = true
         } else {
           logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
-          mlsEnrollmentFailureDetail = error.localizedDescription
+          mlsEnrollmentFailureDetail = UserFacingError.message(
+            for: error,
+            action: String(localized: "enroll this device for encrypted chat", comment: "Action phrase when MLS device enrollment fails")
+          )
         }
       }
     }
@@ -5230,13 +5237,13 @@ final class AppState {
       } catch let error as GatewayPermissionError where error == .cancelled {
         return nil
       } catch {
-        let detail: String
+        let diagnosticDetail: String
         if case .upgradeFailed(let message)? = error as? GatewayPermissionError {
-          detail = message
+          diagnosticDetail = message
         } else {
-          detail = error.localizedDescription
+          diagnosticDetail = error.localizedDescription
         }
-        logger.error("MLS: Encrypted-chat permission request failed: \(detail, privacy: .public)")
+        logger.error("MLS: Encrypted-chat permission request failed: \(diagnosticDetail, privacy: .public)")
         failure = EncryptedChatPermissionFailure(error: error)
       }
     }
@@ -5254,7 +5261,10 @@ final class AppState {
       if Self.isDeviceIdentityMismatchError(error) {
         mlsDeviceIdentityMismatch = true
       }
-      mlsEnrollmentFailureDetail = error.localizedDescription
+      mlsEnrollmentFailureDetail = UserFacingError.message(
+        for: error,
+        action: String(localized: "enroll this device for encrypted chat", comment: "Action phrase when MLS device enrollment fails after permission grant")
+      )
       await reloadMLSConversations()
       return .enrollmentFailed(error: error)
     }

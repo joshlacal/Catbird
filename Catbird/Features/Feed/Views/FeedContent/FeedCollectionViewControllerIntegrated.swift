@@ -2398,7 +2398,7 @@ import os
   enum FeedBackgroundState {
     case content
     case loading(message: String)
-    case error(message: String, retry: () -> Void)
+    case error(error: Error, retry: () -> Void)
     case emptyTimeline(action: () -> Void)
     case emptyFeed(action: () -> Void)
     case filteredEmpty(editFilters: () -> Void, clearQuickFilters: () -> Void)
@@ -2415,13 +2415,8 @@ import os
     private var currentBackgroundState: FeedBackgroundState {
       switch stateManager.contentState {
       case .error:
-        let message = stateManager.feedLoadError.flatMap {
-          UserFacingError.message(
-            for: $0,
-            action: String(localized: "load this feed", comment: "Action phrase for error message when loading a feed fails")
-          )
-        } ?? String(localized: "Couldn’t load this feed. Try again.", comment: "Fallback error message when loading a feed fails")
-        return .error(message: message) { [weak self] in
+        let loadError = stateManager.feedLoadError ?? NetworkError.connectionFailed
+        return .error(error: loadError) { [weak self] in
           guard let self else { return }
           Task { @MainActor in
             await self.stateManager.retry()
@@ -2468,26 +2463,33 @@ import os
       case .loading(let message):
         LoadingStateView(message: message)
           .background(Color.clear)
-      case .error(let message, let retry):
-        ContentUnavailableStateView(
-          title: String(localized: "Couldn’t Load Feed", comment: "Empty state title when loading a feed fails"),
-          description: message,
-          systemImage: "wifi.exclamationmark",
-          actionTitle: String(localized: "Try Again", comment: "Button to retry loading a failed feed"),
-          action: retry
+      case .error(let error, let retry):
+        ErrorStateView(
+          error: error,
+          title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
+          action: String(localized: "load this feed", comment: "Action phrase for error message when loading a feed fails"),
+          retryAction: retry
         )
         .background(Color.clear)
       case .emptyTimeline(let action):
-        ContentUnavailableStateView.emptyFollowingFeed(onDiscover: action)
-          .background(Color.clear)
+        CatbirdEmptyState(
+          "Start Your Timeline",
+          message: "Follow a few people and their posts will gather here.",
+          mood: .curious
+        ) {
+          Button("Discover People", action: action)
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
+        .background(Color.clear)
       case .emptyFeed(let action):
-        ContentUnavailableStateView(
-          title: String(localized: "No Posts Yet", comment: "Empty state title when a custom feed has no posts"),
-          description: String(localized: "There’s nothing in this feed right now. Pull down to refresh or try again later.", comment: "Empty state description when a custom feed has no posts"),
-          systemImage: "tray",
-          actionTitle: String(localized: "Refresh", comment: "Button to refresh an empty feed"),
-          action: action
-        )
+        CatbirdEmptyState(
+          "No Posts Yet",
+          message: "There’s nothing in this feed right now. Pull down to refresh or try again later.",
+          mood: .neutral
+        ) {
+          Button("Refresh", action: action)
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
         .background(Color.clear)
       case .filteredEmpty(let editFilters, let clearQuickFilters):
         FilteredEmptyFeedStateView(

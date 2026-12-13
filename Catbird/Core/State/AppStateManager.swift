@@ -1291,7 +1291,12 @@ final class AppStateManager {
       return .failed("Restart Catbird before switching accounts again. Your draft has been preserved.")
     }
     guard let userDID = normalizedUserDID(userDID) else {
-      return .failed(AccountSwitchError.invalidDID.localizedDescription)
+      return .failed(
+        UserFacingError.message(
+          for: AccountSwitchError.invalidDID,
+          action: String(localized: "switch accounts", comment: "Action phrase when switching accounts fails")
+        ) ?? String(localized: "Invalid account identifier.", comment: "Error when account DID is invalid during account switch")
+      )
     }
 
     guard SettingsAccountOperationGate.activeAccountDID == nil else { return .busy }
@@ -1373,7 +1378,14 @@ final class AppStateManager {
       if error is SettingsAccountSwitchError {
         return .blockedBySettings(error.localizedDescription)
       }
-      return error is CancellationError ? .cancelled : .failed(error.localizedDescription)
+      if error is CancellationError {
+        return .cancelled
+      }
+      let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "switch accounts", comment: "Action phrase when switching accounts fails")
+      ) ?? String(localized: "Couldn’t switch accounts. Try again.", comment: "Fallback error when switching accounts fails")
+      return .failed(message)
     }
   }
 
