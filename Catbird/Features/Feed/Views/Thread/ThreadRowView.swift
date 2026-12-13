@@ -166,6 +166,13 @@ struct ThreadRowView: View {
       actionButton(title: "Show More Replies", loadingTitle: "Loading replies…", alignment: .center)
         .frame(maxWidth: .infinity)
 
+    case .automatedFunnelDisclosure(let count, let isExpanded):
+      ThreadAutomatedFunnelDisclosureRow(
+        count: count,
+        isExpanded: isExpanded,
+        onToggle: { onAction?() }
+      )
+
     case .anchor:
       EmptyView()
     }

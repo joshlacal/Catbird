@@ -29,6 +29,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private var hasOtherReplies = false  // Whether the thread has additional hidden replies
   private var isLoadingHiddenReplies = false  // Loading state for hidden replies
   private var hasLoadedHiddenReplies = false  // Whether hidden replies have been loaded
+    private var isAutomatedFunnelRepliesExpanded = false  // Whether sunk automated-funnel replies are revealed inline
   
   /// The open's ThreadOpen interval (teardown L4), from view load until the positioned
   /// thread is on screen. Nil once it has ended.
@@ -673,14 +674,16 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private func configure(_ cell: ThreadRowCell, for row: ThreadRow) {
     let parentAuthor = row.parentID.flatMap { self.threadItemsByID[$0]?.post?.author }
     let action: (() -> Void)?
-    switch row.kind {
-    case .showOtherReplies:
-      action = { [weak self] in self?.loadHiddenRepliesFromButton() }
-    case .readMoreUp:
-      action = { [weak self] in self?.loadMoreParents() }
-    case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
-      action = nil
-    }
+      switch row.kind {
+      case .showOtherReplies:
+        action = { [weak self] in self?.loadHiddenRepliesFromButton() }
+      case .readMoreUp:
+        action = { [weak self] in self?.loadMoreParents() }
+      case .automatedFunnelDisclosure:
+        action = { [weak self] in self?.toggleAutomatedFunnelReplies() }
+      case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
+        action = nil
+      }
     cell.configure(
       row: row,
       threadItem: threadItemsByID[row.id],
@@ -699,6 +702,13 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
       }
     )
   }
+
+    /// Toggles inline visibility of sunk `automated-funnel` reply branches.
+    private func toggleAutomatedFunnelReplies() {
+      isAutomatedFunnelRepliesExpanded.toggle()
+      rebuildRows()
+      updateDataSnapshot(animatingDifferences: true)
+    }
 
   /// Called when user taps the "Show More Replies" button
   private func loadHiddenRepliesFromButton() {
@@ -1060,7 +1070,11 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     changedRowIDs = changed
     threadItemsByID = itemsByID
 
-    let baseBuilderItems = serverItems.map(ThreadRowBuilder.Item.init)
+      let moderationPolicy = appState.moderationPolicy
+      let viewerDID = appState.userDID
+      let baseBuilderItems = serverItems.map {
+        ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+      }
     let builderItems: [ThreadRowBuilder.Item]
     if optimisticReplies.isEmpty {
       builderItems = baseBuilderItems
@@ -1077,11 +1091,16 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
 
     rows = ThreadRowBuilder.build(
       items: builderItems,
-      otherItems: hiddenItems.isEmpty ? [] : hiddenItems.map(ThreadRowBuilder.Item.init),
+        otherItems: hiddenItems.isEmpty
+          ? []
+          : hiddenItems.map {
+            ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+          },
       mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
       maxIndentLevels: ThreadReplyGeometry.maxIndentLevels(
         isRegularWidth: traitCollection.horizontalSizeClass == .regular),
-      showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies
+        showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
     )
 
     var newParentRows: [ThreadRow] = []
