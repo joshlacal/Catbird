@@ -1455,10 +1455,7 @@ final class AppState {
       self.updateChatUnreadCount()
     }
 
-    graphManager.cancelInFlightCacheRefreshes()
-    graphManager = GraphManager(atProtoClient: client)
-    graphManager.muteStateDidChange = makeMuteStateObserver()
-    scheduleGraphCacheHydration()
+    resetGraphManager(for: client)
     timedMuteManager.activate(environment: makeTimedMuteEnvironment())
     blockedAuthorHydrator = makeBlockedAuthorHydrator()
     listManager.updateClient(client)
@@ -5643,10 +5640,7 @@ final class AppState {
     accountServiceWork.start { [self] in
       await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
     }
-    graphManager.cancelInFlightCacheRefreshes()
-    graphManager = GraphManager(atProtoClient: newClient)
-    graphManager.muteStateDidChange = makeMuteStateObserver()
-    scheduleGraphCacheHydration()
+    resetGraphManager(for: newClient)
     blockedAuthorHydrator = makeBlockedAuthorHydrator()
     listManager.updateClient(newClient)
     // Update notification manager (async operation)
@@ -5669,6 +5663,14 @@ final class AppState {
   }
 
   // MARK: - Social Graph Methods
+
+  @MainActor
+  private func resetGraphManager(for client: ATProtoClient) {
+    graphManager.cancelInFlightCacheRefreshes()
+    graphManager = GraphManager(atProtoClient: client)
+    graphManager.muteStateDidChange = makeMuteStateObserver()
+    scheduleGraphCacheHydration()
+  }
 
   /// Lazily hydrates mute and block caches in the background when their TTL has expired.
   /// Fenced by `accountServiceWork` so account switches and sign-out cancel in-flight work.

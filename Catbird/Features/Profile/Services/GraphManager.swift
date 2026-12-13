@@ -1152,48 +1152,18 @@ final class GraphManager {
     pendingBlockRemovals.removeAll()
 
     let task = Task<Set<String>, Error> { @MainActor [weak self] in
-      defer {
-        if let self, self.blockCacheGeneration == generation {
-          self.activeBlockRefreshTask = nil
-          self.pendingBlockAdditions.removeAll()
-          self.pendingBlockRemovals.removeAll()
-        }
-      }
-
-      let fetchPage: @Sendable (String?) async throws -> PaginatedDIDPage
-      if let pageOverride {
-        fetchPage = pageOverride
-      } else if let client {
-        fetchPage = { cursor in
-          let params = AppBskyGraphGetBlocks.Parameters(limit: 100, cursor: cursor)
-          let (responseCode, response) = try await client.app.bsky.graph.getBlocks(input: params)
-          guard responseCode == 200, let response = response else {
-            logger.error("Failed to get blocks with response code \(responseCode)")
-            throw GraphManagerError.failedToFetchBlocks
-          }
-          return PaginatedDIDPage(
-            dids: response.blocks.map { $0.did.didString() },
-            cursor: response.cursor
-          )
-        }
-      } else {
-        logger.error("ATProtoClient is nil, cannot get blocks")
-        throw GraphError.clientNotInitialized
-      }
-
+      defer { self?.finishBlockRefreshTask(generation: generation) }
+      let fetchPage = try Self.makeBlockPageFetcher(
+        pageOverride: pageOverride,
+        client: client,
+        logger: logger
+      )
       do {
         let collectedBlocks = try await Self.fetchAllDIDPages(fetchPage: fetchPage)
         guard let self, !Task.isCancelled, self.blockCacheGeneration == generation else {
           throw CancellationError()
         }
-        var mergedBlocks = collectedBlocks
-        mergedBlocks.subtract(self.pendingBlockRemovals)
-        mergedBlocks.formUnion(self.pendingBlockAdditions)
-        self.pendingBlockAdditions.removeAll()
-        self.pendingBlockRemovals.removeAll()
-        self.blockCache = mergedBlocks
-        self.lastBlocksUpdate = self.nowProvider()
-        return mergedBlocks
+        return self.commitBlockRefresh(collectedBlocks)
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -1204,6 +1174,52 @@ final class GraphManager {
 
     activeBlockRefreshTask = task
     return (nil, task)
+  }
+
+  @MainActor
+  private func finishBlockRefreshTask(generation: UInt64) {
+    guard blockCacheGeneration == generation else { return }
+    activeBlockRefreshTask = nil
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+  }
+
+  @MainActor
+  private func commitBlockRefresh(_ collectedBlocks: Set<String>) -> Set<String> {
+    var mergedBlocks = collectedBlocks
+    mergedBlocks.subtract(pendingBlockRemovals)
+    mergedBlocks.formUnion(pendingBlockAdditions)
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+    blockCache = mergedBlocks
+    lastBlocksUpdate = nowProvider()
+    return mergedBlocks
+  }
+
+  private static func makeBlockPageFetcher(
+    pageOverride: (@Sendable (String?) async throws -> PaginatedDIDPage)?,
+    client: ATProtoClient?,
+    logger: Logger
+  ) throws -> @Sendable (String?) async throws -> PaginatedDIDPage {
+    if let pageOverride {
+      return pageOverride
+    }
+    guard let client else {
+      logger.error("ATProtoClient is nil, cannot get blocks")
+      throw GraphError.clientNotInitialized
+    }
+    return { cursor in
+      let params = AppBskyGraphGetBlocks.Parameters(limit: 100, cursor: cursor)
+      let (responseCode, response) = try await client.app.bsky.graph.getBlocks(input: params)
+      guard responseCode == 200, let response = response else {
+        logger.error("Failed to get blocks with response code \(responseCode)")
+        throw GraphManagerError.failedToFetchBlocks
+      }
+      return PaginatedDIDPage(
+        dids: response.blocks.map { $0.did.didString() },
+        cursor: response.cursor
+      )
+    }
   }
 
   // MARK: - Mute Methods
@@ -1379,48 +1395,18 @@ final class GraphManager {
     pendingMuteRemovals.removeAll()
 
     let task = Task<Set<String>, Error> { @MainActor [weak self] in
-      defer {
-        if let self, self.muteCacheGeneration == generation {
-          self.activeMuteRefreshTask = nil
-          self.pendingMuteAdditions.removeAll()
-          self.pendingMuteRemovals.removeAll()
-        }
-      }
-
-      let fetchPage: @Sendable (String?) async throws -> PaginatedDIDPage
-      if let pageOverride {
-        fetchPage = pageOverride
-      } else if let client {
-        fetchPage = { cursor in
-          let params = AppBskyGraphGetMutes.Parameters(limit: 100, cursor: cursor)
-          let (responseCode, response) = try await client.app.bsky.graph.getMutes(input: params)
-          guard responseCode == 200, let response = response else {
-            logger.error("Failed to get mutes with response code \(responseCode)")
-            throw GraphManagerError.failedToFetchMutes
-          }
-          return PaginatedDIDPage(
-            dids: response.mutes.map { $0.did.didString() },
-            cursor: response.cursor
-          )
-        }
-      } else {
-        logger.error("ATProtoClient is nil, cannot get mutes")
-        throw GraphError.clientNotInitialized
-      }
-
+      defer { self?.finishMuteRefreshTask(generation: generation) }
+      let fetchPage = try Self.makeMutePageFetcher(
+        pageOverride: pageOverride,
+        client: client,
+        logger: logger
+      )
       do {
         let collectedMutes = try await Self.fetchAllDIDPages(fetchPage: fetchPage)
         guard let self, !Task.isCancelled, self.muteCacheGeneration == generation else {
           throw CancellationError()
         }
-        var mergedMutes = collectedMutes
-        mergedMutes.subtract(self.pendingMuteRemovals)
-        mergedMutes.formUnion(self.pendingMuteAdditions)
-        self.pendingMuteAdditions.removeAll()
-        self.pendingMuteRemovals.removeAll()
-        self.muteCache = mergedMutes
-        self.lastMutesUpdate = self.nowProvider()
-        return mergedMutes
+        return self.commitMuteRefresh(collectedMutes)
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -1431,6 +1417,52 @@ final class GraphManager {
 
     activeMuteRefreshTask = task
     return (nil, task)
+  }
+
+  @MainActor
+  private func finishMuteRefreshTask(generation: UInt64) {
+    guard muteCacheGeneration == generation else { return }
+    activeMuteRefreshTask = nil
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+  }
+
+  @MainActor
+  private func commitMuteRefresh(_ collectedMutes: Set<String>) -> Set<String> {
+    var mergedMutes = collectedMutes
+    mergedMutes.subtract(pendingMuteRemovals)
+    mergedMutes.formUnion(pendingMuteAdditions)
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+    muteCache = mergedMutes
+    lastMutesUpdate = nowProvider()
+    return mergedMutes
+  }
+
+  private static func makeMutePageFetcher(
+    pageOverride: (@Sendable (String?) async throws -> PaginatedDIDPage)?,
+    client: ATProtoClient?,
+    logger: Logger
+  ) throws -> @Sendable (String?) async throws -> PaginatedDIDPage {
+    if let pageOverride {
+      return pageOverride
+    }
+    guard let client else {
+      logger.error("ATProtoClient is nil, cannot get mutes")
+      throw GraphError.clientNotInitialized
+    }
+    return { cursor in
+      let params = AppBskyGraphGetMutes.Parameters(limit: 100, cursor: cursor)
+      let (responseCode, response) = try await client.app.bsky.graph.getMutes(input: params)
+      guard responseCode == 200, let response = response else {
+        logger.error("Failed to get mutes with response code \(responseCode)")
+        throw GraphManagerError.failedToFetchMutes
+      }
+      return PaginatedDIDPage(
+        dids: response.mutes.map { $0.did.didString() },
+        cursor: response.cursor
+      )
+    }
   }
 
   private static func fetchAllDIDPages(
