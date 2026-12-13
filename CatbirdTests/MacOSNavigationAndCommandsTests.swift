@@ -36,6 +36,104 @@ struct MacOSNavigationAndCommandsTests {
     #expect(presentedRoutes.first?.target.screen == .appearance)
   }
 
+  @Test("SettingsSearchSummaryFormatter formats breadcrumb, scope, and optional live value consistently")
+  func settingsSearchSummaryFormatting() {
+    let entry = SettingsSearchEntry(
+      title: "Autoplay Videos",
+      breadcrumb: "Media & Links",
+      scope: "Current account",
+      aliases: [],
+      target: SettingsTarget(screen: .mediaLinks, control: .init(rawValue: "media.autoplayVideos"))
+    )
+
+    #expect(
+      SettingsSearchSummaryFormatter.summary(for: entry, confirmedValue: nil)
+        == "Media & Links · Current account"
+    )
+    #expect(
+      SettingsSearchSummaryFormatter.summary(for: entry, confirmedValue: "")
+        == "Media & Links · Current account"
+    )
+    #expect(
+      SettingsSearchSummaryFormatter.summary(for: entry, confirmedValue: "On")
+        == "Media & Links · Current account · On"
+    )
+
+    #expect(SettingsSearchSummaryFormatter.booleanLabel(true) == "On")
+    #expect(SettingsSearchSummaryFormatter.booleanLabel(false) == "Off")
+    #expect(SettingsSearchSummaryFormatter.themeLabel(for: "system") == "Follow System")
+    #expect(SettingsSearchSummaryFormatter.themeLabel(for: "light") == "Light")
+    #expect(SettingsSearchSummaryFormatter.themeLabel(for: "dark") == "Dark")
+    #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "small") == "Small")
+    #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "default") == "Default")
+    #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "large") == "Large")
+    #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "extraLarge") == "Extra Large")
+  }
+
+  @Test("SettingsCatalog preserves canonical hub owners and legacy search aliases")
+  func settingsCatalogCanonicalOwnersAndAliases() {
+    let backupResults = SettingsCatalog.search("Encrypted Chat Backups")
+    #expect(
+      backupResults.contains {
+        $0.title == "Chat Backup & Recovery"
+          && $0.target.screen == .accountSecurity
+          && $0.target.control?.rawValue == "account.labyrinthBackup"
+      }
+    )
+
+    let deviceResults = SettingsCatalog.search("Authorized Devices")
+    #expect(
+      deviceResults.contains {
+        $0.title == "Devices"
+          && $0.target.screen == .accountSecurity
+          && $0.target.control?.rawValue == "account.mlsDevices"
+      }
+    )
+
+    let diagnosticsResults = SettingsCatalog.search("Diagnostics")
+    #expect(diagnosticsResults.contains { $0.target.screen == .troubleshooting })
+
+    let checkupResults = SettingsCatalog.search("Chat Checkup")
+    #expect(
+      checkupResults.contains {
+        $0.target.screen == .messages && $0.target.control?.rawValue == "messages.chatCheckup"
+      }
+    )
+
+    let logsResults = SettingsCatalog.search("System Logs")
+    #expect(logsResults.contains { $0.target.screen == .systemLogs })
+
+    let reportResults = SettingsCatalog.search("Report a Problem")
+    #expect(
+      reportResults.contains {
+        $0.target.screen == .helpAbout && $0.target.control?.rawValue == "support.reportProblem"
+      }
+    )
+  }
+
+  @Test("SettingsCatalog labels Ask Catbird Quiet Assists as This device and Model/History as account-scoped")
+  func settingsCatalogAskCatbirdScopes() {
+    let quietAssistControlIDs: Set<String> = [
+      "askCatbird.threadSummarizePill",
+      "askCatbird.composerWritingTools",
+      "askCatbird.catchUpPrompt"
+    ]
+    for controlID in quietAssistControlIDs {
+      let match = SettingsCatalog.entries.first { $0.target.control?.rawValue == controlID }
+      #expect(match?.scope == "This device")
+    }
+
+    let accountScopedAskCatbirdIDs: Set<String> = [
+      "askCatbird.modelRoute",
+      "askCatbird.history",
+      "askCatbird.clearHistory"
+    ]
+    for controlID in accountScopedAskCatbirdIDs {
+      let match = SettingsCatalog.entries.first { $0.target.control?.rawValue == controlID }
+      #expect(match?.scope == "Current account on this device")
+    }
+  }
+
   #if os(macOS)
   @Test("SidebarItem maps canonical tab indices bidirectionally")
   func sidebarItemTabIndexMapping() {
@@ -74,6 +172,16 @@ struct MacOSNavigationAndCommandsTests {
     #expect(MacOSSettingsPane.rootPane(for: .textReadability) == .screen(.accessibility))
     #expect(MacOSSettingsPane.rootPane(for: .appIcon) == .screen(.appearance))
     #expect(MacOSSettingsPane.rootPane(for: .providers) == .screen(.advanced))
+    #expect(MacOSSettingsPane.rootPane(for: .troubleshooting) == .screen(.advanced))
+    #expect(MacOSSettingsPane.rootPane(for: .systemLogs) == .screen(.advanced))
+    #expect(MacOSSettingsPane.rootPane(for: .messages) == .screen(.messages))
+    #expect(MacOSSettingsPane.rootPane(for: .intelligenceOnboarding) == .screen(.feedsDiscovery))
+    #expect(MacOSSettingsPane.rootPane(for: .askCatbird) == .screen(.askCatbird))
+
+    let sidebarPanes = Set(SettingsCatalog.homeGroups.flatMap(\.1).map(MacOSSettingsPane.screen))
+    for screen in SettingsScreenID.allCases {
+      #expect(sidebarPanes.contains(MacOSSettingsPane.rootPane(for: screen)))
+    }
   }
 
   @Test("MacOSSettingsPane search omits iOS-only App Icon and respects biometric availability")

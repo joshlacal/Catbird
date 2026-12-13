@@ -28,6 +28,18 @@ private struct AppStateThemeEnvironmentModifier: ViewModifier {
     }
 }
 
+private struct AppStateMediaZoomEnvironmentModifier: ViewModifier {
+    let appState: AppState
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.environment(appState.mediaZoomCoordinator)
+        #else
+        content
+        #endif
+    }
+}
+
 extension View {
     func applyAppStateEnvironment(_ appState: AppState) -> some View {
         self
@@ -41,5 +53,6 @@ extension View {
                     appSettings: appState.appSettings
                 )
             )
+            .modifier(AppStateMediaZoomEnvironmentModifier(appState: appState))
     }
 }

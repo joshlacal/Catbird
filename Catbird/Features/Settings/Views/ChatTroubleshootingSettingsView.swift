@@ -1,5 +1,5 @@
-import SwiftUI
 import CatbirdMLSCore
+import SwiftUI
 
 /// Encrypted chat troubleshooting: diagnostics and a local reset. Nothing here runs automatically.
 struct ChatTroubleshootingSettingsView: View {
@@ -9,7 +9,6 @@ struct ChatTroubleshootingSettingsView: View {
   @State private var isResetting = false
   @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
   @State private var showsResetRefused = false
-  @State private var isShowingSupportSheet = false
 
   init(initialFocus: SettingsControlID? = nil) {
     self.initialFocus = initialFocus
@@ -17,44 +16,8 @@ struct ChatTroubleshootingSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
-      Section {
-        SettingsLink(
-          screen: .systemLogs,
-          summary: "View and export redacted app logs",
-          systemImage: "doc.text.magnifyingglass",
-          family: .advanced,
-          control: nil
-        )
-        .settingsControl(.init(rawValue: "troubleshooting.systemLogs"))
-
-        Button {
-          isShowingSupportSheet = true
-        } label: {
-          SettingsNavigationRow(
-            title: "Report a Problem",
-            summary: "Export redacted diagnostics and device info",
-            systemImage: "ladybug",
-            family: .support
-          )
-        }
-        .settingsControl(.init(rawValue: "troubleshooting.reportProblem"))
-      } header: {
-        Text("App Diagnostics")
-      } footer: {
-        Text("Diagnostic bundles are generated on this device and redact account IDs, tokens, and private messages.")
-      }
-
       if appState.isMLSRuntimeAllowed {
         Section {
-          NavigationLink(destination: ChatCheckupView()) {
-            SettingsNavigationRow(
-              title: "Chat Checkup",
-              summary: "Find and fix problems with encrypted chat on this device",
-              systemImage: "stethoscope",
-              family: .advanced
-            )
-          }
-          .settingsControl(.init(rawValue: "troubleshooting.chatCheckup"))
           NavigationLink(destination: MLSChatDiagnosticsView()) {
             SettingsNavigationRow(
               title: "Chat Diagnostics",
@@ -67,7 +30,7 @@ struct ChatTroubleshootingSettingsView: View {
         } header: {
           Text("Encrypted Chat")
         } footer: {
-          Text("Chat Checkup fixes only what it can undo by itself, and asks before anything else. The other tools never run automatically.")
+          Text("Inspect recent encrypted chat send failures and recovery events. Nothing here runs automatically.")
         }
 
         Section {
@@ -94,21 +57,43 @@ struct ChatTroubleshootingSettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
+
+      Section {
+        SettingsLink(
+          screen: .messages,
+          summary: "Run Chat Checkup and manage encrypted chat",
+          systemImage: "bubble.left.and.bubble.right",
+          family: .privacy,
+          control: .init(rawValue: "messages.chatCheckup")
+        )
+        SettingsLink(
+          screen: .advanced,
+          summary: "Open System Logs and storage tools",
+          systemImage: "gearshape.2.fill",
+          family: .advanced
+        )
+        SettingsLink(
+          screen: .helpAbout,
+          summary: "Report a Problem or contact support",
+          systemImage: "questionmark.circle.fill",
+          family: .support,
+          control: .init(rawValue: "support.reportProblem")
+        )
+      } header: {
+        Text("Related Settings")
+      }
     }
     .navigationTitle("Troubleshooting")
     .modifier(ChatTroubleshootingInlineTitleModifier())
-    .sheet(isPresented: $isShowingSupportSheet) {
-      SupportReportSheet(mlsRuntimeAllowed: appState.isMLSRuntimeAllowed)
-    }
-    // The same confirmation and the same reset as Encrypted Chat Backups and Authorized
-    // Devices: it names what is erased and will not erase an unsaved recovery code unasked.
+    // The same confirmation and the same reset as Chat Backup & Recovery and Devices:
+    // it names what is erased and will not erase an unsaved recovery code unasked.
     .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
       await resetEncryptedChat(discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial)
     }
     .alert("Couldn’t Reset Encrypted Chat", isPresented: $showsResetRefused) {
       Button("OK", role: .cancel) {}
     } message: {
-      Text("Nothing was erased. A recovery code on this device has not been saved yet. Save it in Encrypted Chat Backups, then try again.")
+      Text("Nothing was erased. A recovery code on this device has not been saved yet. Save it in Chat Backup & Recovery, then try again.")
     }
   }
 

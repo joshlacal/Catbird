@@ -238,4 +238,37 @@ struct InactiveAccountRemovalTests {
     #expect(recordedCalls[1].0 == "did:plc:acct2")
     #expect(recordedCalls[1].1 == true)
   }
+
+  @Test("AppStateManager.removeAccount names both purge scopes based on erasingChats")
+  func removeAccountNamesBothPurgeScopes() throws {
+    let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let manager = try String(
+      contentsOf: repositoryRoot.appendingPathComponent("Catbird/Core/State/AppStateManager.swift"),
+      encoding: .utf8
+    )
+    let signature = "func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws"
+    let signatureRange = try #require(manager.range(of: signature), "Missing \(signature)")
+    let bodyStart = try #require(manager[signatureRange.upperBound...].firstIndex(of: "{"))
+    var depth = 0
+    var index = bodyStart
+    var body: String?
+    while index < manager.endIndex, body == nil {
+      switch manager[index] {
+      case "{":
+        depth += 1
+      case "}":
+        depth -= 1
+        if depth == 0 {
+          body = String(manager[bodyStart...index])
+        }
+      default:
+        break
+      }
+      index = manager.index(after: index)
+    }
+    let removeBody = try #require(body, "Missing body for \(signature)")
+    #expect(removeBody.contains("AccountLocalDataPurger.purge(accountDID:"))
+    #expect(removeBody.contains(".allLocalData"))
+    #expect(removeBody.contains(".rebuildableCachesOnly"))
+  }
 }

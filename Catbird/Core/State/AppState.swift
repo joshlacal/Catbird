@@ -490,6 +490,11 @@ final class AppState {
   /// Feed generator info by feed URI, so feeds know at once whether they accept feedback
   @MainActor @ObservationIgnored lazy var feedGeneratorInfoCache = FeedGeneratorInfoCache()
 
+  #if os(iOS)
+    /// Shared UIKit zoom-transition coordinator for fullscreen image viewing.
+    @MainActor @ObservationIgnored lazy var mediaZoomCoordinator = MediaZoomCoordinator(imageLoader: .catbird)
+  #endif
+
   /// App-specific settings that aren't synced with the server
   @ObservationIgnored let appSettings = AppSettings()
 
@@ -5799,7 +5804,6 @@ final class AppState {
 
   // MARK: - Social Graph Methods
 
-  @discardableResult
   func follow(did: String) async throws -> Bool {
     // graphManager is non-optional, direct access is safe if initialized correctly
     // Throwing an error if client isn't set might be handled within GraphManager itself
@@ -5807,7 +5811,6 @@ final class AppState {
   }
 
   /// Using GraphError instead of AuthError
-  @discardableResult
   func unfollow(did: String) async throws -> Bool {
     // graphManager is non-optional, direct access is safe if initialized correctly
     // Throwing an error if client isn't set might be handled within GraphManager itself
