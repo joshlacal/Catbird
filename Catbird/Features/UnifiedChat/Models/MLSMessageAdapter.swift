@@ -79,6 +79,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let editedAt: Date?
     let isTombstone: Bool
     let deletedAt: Date?
+    let replyToMessageID: String?
   }
 
   private final class Backing: Sendable {
@@ -93,6 +94,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let reactionsList: [MLSMessageReaction]
     let cachedUnifiedReactions: [UnifiedReaction]
     let cachedUnifiedEmbed: UnifiedEmbed?
+    let replyContext: UnifiedMessageReplyContext?
     let currentSendState: MessageSendState
     let storedOriginalMessage: DecryptedMLSMessage?
 
@@ -105,6 +107,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       reactionsList: [MLSMessageReaction],
       cachedUnifiedReactions: [UnifiedReaction],
       cachedUnifiedEmbed: UnifiedEmbed?,
+      replyContext: UnifiedMessageReplyContext?,
       currentSendState: MessageSendState,
       storedOriginalMessage: DecryptedMLSMessage?
     ) {
@@ -116,6 +119,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       self.reactionsList = reactionsList
       self.cachedUnifiedReactions = cachedUnifiedReactions
       self.cachedUnifiedEmbed = cachedUnifiedEmbed
+      self.replyContext = replyContext
       self.currentSendState = currentSendState
       self.storedOriginalMessage = storedOriginalMessage
     }
@@ -157,6 +161,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     currentUserDID: String,
     senderProfile: MLSProfileData? = nil,
     reactions: [MLSMessageReaction] = [],
+    replyContext: UnifiedMessageReplyContext? = nil,
     sendState: MessageSendState = .sent
   ) {
     guard let epoch = messageView.epoch,
@@ -185,7 +190,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isEdited: false,
       editedAt: nil,
       isTombstone: false,
-      deletedAt: nil
+      deletedAt: nil,
+      replyToMessageID: payload.replyTo?.messageId
     )
     self.backing = Backing(
       metadata: metadata,
@@ -200,6 +206,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         currentUserDID: currentUserDID
       ),
       cachedUnifiedEmbed: Self.convertEmbedStatic(payload.embed),
+      replyContext: replyContext,
       currentSendState: sendState,
       storedOriginalMessage: decryptedMessage
     )
@@ -210,6 +217,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     currentUserDID: String,
     senderProfile: MLSProfileData? = nil,
     reactions: [MLSMessageReaction] = [],
+    replyContext: UnifiedMessageReplyContext? = nil,
     sendState: MessageSendState = .sent
   ) {
     let text = MLSSystemMessagePresentation.text(message.payload)
@@ -230,7 +238,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isEdited: false,
       editedAt: nil,
       isTombstone: false,
-      deletedAt: nil
+      deletedAt: nil,
+      replyToMessageID: message.payload.replyTo?.messageId
     )
     self.backing = Backing(
       metadata: metadata,
@@ -245,6 +254,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         currentUserDID: currentUserDID
       ),
       cachedUnifiedEmbed: Self.convertEmbedStatic(message.embed),
+      replyContext: replyContext,
       currentSendState: sendState,
       storedOriginalMessage: message
     )
@@ -267,6 +277,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     senderProfile: MLSProfileData? = nil,
     reactions: [MLSMessageReaction] = [],
     embed: MLSEmbedData? = nil,
+    replyToMessageID: String? = nil,
+    replyContext: UnifiedMessageReplyContext? = nil,
     sendState: MessageSendState = .sent,
     epoch: Int? = nil,
     sequence: Int? = nil,
@@ -292,7 +304,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isEdited: isEdited,
       editedAt: editedAt,
       isTombstone: isTombstone,
-      deletedAt: deletedAt
+      deletedAt: deletedAt,
+      replyToMessageID: replyToMessageID
     )
     self.backing = Backing(
       metadata: metadata,
@@ -308,17 +321,23 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         currentUserDID: currentUserDID
       ),
       cachedUnifiedEmbed: Self.convertEmbedStatic(embed),
+      replyContext: replyContext,
       currentSendState: sendState,
       storedOriginalMessage: nil
     )
   }
 
-  /// Fast zero-reparse copy when only sender profile and/or reaction gating updates.
-  func withUpdatedProfile(_ updatedProfile: MLSProfileData?, reactions overrideReactions: [MLSMessageReaction]? = nil) -> MLSMessageAdapter {
+  /// Fast zero-reparse copy when only sender profile, reaction gating, and/or reply context updates.
+  func withUpdatedProfile(
+    _ updatedProfile: MLSProfileData?,
+    reactions overrideReactions: [MLSMessageReaction]? = nil,
+    replyContext overrideReplyContext: UnifiedMessageReplyContext?? = nil
+  ) -> MLSMessageAdapter {
     let nextReactions = overrideReactions ?? reactionsList
     let nextUnifiedReactions = overrideReactions != nil
       ? Self.makeUnifiedReactions(nextReactions, messageID: metadata.id, currentUserDID: currentUserDID)
       : cachedUnifiedReactions
+    let nextReplyContext = overrideReplyContext ?? backing.replyContext
     return MLSMessageAdapter(
       backing: Backing(
         metadata: metadata,
@@ -329,6 +348,26 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         reactionsList: nextReactions,
         cachedUnifiedReactions: nextUnifiedReactions,
         cachedUnifiedEmbed: cachedUnifiedEmbed,
+        replyContext: nextReplyContext,
+        currentSendState: currentSendState,
+        storedOriginalMessage: backing.storedOriginalMessage
+      )
+    )
+  }
+
+  /// Fast zero-reparse copy when only hydrated reply context updates (e.g. referenced message edited/deleted).
+  func withUpdatedReplyContext(_ updatedReplyContext: UnifiedMessageReplyContext?) -> MLSMessageAdapter {
+    MLSMessageAdapter(
+      backing: Backing(
+        metadata: metadata,
+        diffableID: diffableID,
+        currentUserDID: currentUserDID,
+        isFromCurrentUser: isFromCurrentUser,
+        senderProfile: senderProfile,
+        reactionsList: reactionsList,
+        cachedUnifiedReactions: cachedUnifiedReactions,
+        cachedUnifiedEmbed: cachedUnifiedEmbed,
+        replyContext: updatedReplyContext,
         currentSendState: currentSendState,
         storedOriginalMessage: backing.storedOriginalMessage
       )
@@ -351,6 +390,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
           currentUserDID: currentUserDID
         ),
         cachedUnifiedEmbed: cachedUnifiedEmbed,
+        replyContext: backing.replyContext,
         currentSendState: currentSendState,
         storedOriginalMessage: backing.storedOriginalMessage
       )
@@ -375,7 +415,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isEdited: true,
       editedAt: editedAt,
       isTombstone: metadata.isTombstone,
-      deletedAt: metadata.deletedAt
+      deletedAt: metadata.deletedAt,
+      replyToMessageID: metadata.replyToMessageID
     )
     return MLSMessageAdapter(
       backing: Backing(
@@ -387,6 +428,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         reactionsList: reactionsList,
         cachedUnifiedReactions: cachedUnifiedReactions,
         cachedUnifiedEmbed: cachedUnifiedEmbed,
+        replyContext: backing.replyContext,
         currentSendState: currentSendState,
         storedOriginalMessage: nil
       )
@@ -413,6 +455,10 @@ struct MLSMessageAdapter: UnifiedChatMessage {
 
   var mlsSequence: Int? {
     metadata.sequence
+  }
+
+  var replyToMessageID: String? {
+    metadata.replyToMessageID
   }
 
   /// The server sequence is scoped to the stable conversation, while MLS epoch is
@@ -516,6 +562,10 @@ struct MLSMessageAdapter: UnifiedChatMessage {
 
   var canUnsend: Bool {
     isFromCurrentUser && !isSystemMessage && !isTombstone && isServerConfirmed
+  }
+
+  var canReply: Bool {
+    !isSystemMessage && !isTombstone && isDecryptedAndValid && isServerConfirmed
   }
 
   /// Any confirmed message, from any sender, can be erased for this account only.
@@ -631,6 +681,10 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     cachedUnifiedEmbed
   }
 
+  var replyContext: UnifiedMessageReplyContext? {
+    backing.replyContext
+  }
+
   var sendState: MessageSendState { currentSendState }
 
   private static func makeUnifiedReactions(
@@ -663,6 +717,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       && lhs.currentUserDID == rhs.currentUserDID
       && lhs.senderProfile == rhs.senderProfile
       && lhs.reactionsList == rhs.reactionsList
+      && lhs.replyContext == rhs.replyContext
       && lhs.sendState == rhs.sendState
   }
 
