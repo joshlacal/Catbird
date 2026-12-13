@@ -31,7 +31,6 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let appIcon = SettingsRoute(target: .init(screen: .appIcon))
     // Legacy unsupported URLs return safely to Settings, never advertise an editor.
     public static let appPasswords = home
-    public static let intentControls = home
 
     public init?(routePath: String) {
         let clean = routePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

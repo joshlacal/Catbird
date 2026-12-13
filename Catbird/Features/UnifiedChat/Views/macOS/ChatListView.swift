@@ -13,6 +13,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @Binding var navigationPath: NavigationPath
   var onRequestEmojiPicker: ((String) -> Void)?
   var onRestoreFromBackup: (() -> Void)? = nil
+  var onDeleteMessageForMe: ((String) -> Void)? = nil
   var isOtherMemberDeleted: Bool = false
   var unavailableComposerReason: String? = nil
 
@@ -315,7 +316,11 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
           }
           if message.canDeleteForMe {
             Button("Delete for Me", role: .destructive) {
-              Task { await dataSource.deleteMessageForMe(messageID: id) }
+              if let onDeleteMessageForMe {
+                onDeleteMessageForMe(id)
+              } else {
+                Task { await dataSource.deleteMessageForMe(messageID: id) }
+              }
             }
           }
         }

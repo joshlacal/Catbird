@@ -157,10 +157,6 @@ final class CachedFeedViewPost: Identifiable {
     @Transient var smartFilterCollapseRuleID: String?
     @Transient var isSmartFilterPending: Bool = false
 
-    /// Runtime-only Intent Control state.
-    @Transient var intentHiddenRuleText: String?
-    @Transient var isIntentDemoted: Bool = false
-
     /// Memoized decoded entry + derived post fields, validated against `serializedPost` bytes.
     @Transient private var _decodedMemo: DecodedFeedEntryMemo?
     @Transient private var _cachedSliceItems: [FeedSliceItem]?

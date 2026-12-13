@@ -386,13 +386,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             && sig.isIncompleteThread == post.isIncompleteThread
             && sig.isRepost == post.isRepost
             && sig.isSmartFilterPending == post.isSmartFilterPending
-            && sig.isIntentDemoted == post.isIntentDemoted
             && sig.threadPostCount == post.threadPostCount
             && sig.threadHiddenCount == post.threadHiddenCount
             && sig.repostIndexedAt == post.repostIndexedAt
             && sig.threadDisplayMode == post.threadDisplayMode
             && sig.smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
-            && sig.intentHiddenRuleText == post.intentHiddenRuleText
             && sharesDataStorage(sig.serializedPost, post.serializedPost)
             && sharesOptionalDataStorage(sig.serializedSliceItems, post.serializedSliceItems)
     }

@@ -122,7 +122,7 @@ struct HomeView: View {
         catchUpState = nil
       }
     }
-    .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway) { _, enabled in
+      .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID)) { _, enabled in
       if !enabled {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
         if catchUpState != nil {
@@ -133,7 +133,7 @@ struct HomeView: View {
       }
     }
     .onChange(of: CopilotAvailability.isAvailable) { _, _ in
-      if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway {
+        if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID) {
         refreshCatchUpStateFromCache()
       }
     }
@@ -223,7 +223,7 @@ struct HomeView: View {
 
   private func handlePostsUpdated(_ posts: [CachedFeedViewPost]) {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
@@ -259,7 +259,7 @@ struct HomeView: View {
 
   private func refreshCatchUpStateFromCache() {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
