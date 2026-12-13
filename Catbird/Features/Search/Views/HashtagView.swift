@@ -63,6 +63,11 @@ struct HashtagView: View {
 
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button("Copy Tag", systemImage: "doc.on.doc") {
+                            PlatformApplication.copyToClipboard(hashtagTitle)
+                            appState.toastManager.show(ToastItem(message: String(localized: "Tag copied"), icon: "number"))
+                        }
+                        .accessibilityIdentifier("hashtag.copy")
                         Button {
                             showSaveSearchSheet = true
                         } label: {

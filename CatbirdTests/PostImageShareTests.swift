@@ -1,0 +1,61 @@
+#if os(iOS)
+  import Petrel
+  import Testing
+  import UIKit
+
+  @testable import Catbird
+
+  @MainActor
+  @Suite("Share a post as an image")
+  struct PostImageShareTests {
+    private let policy = ModerationPolicy(
+      accountDID: ModerationFixtures.selfDID, serverAdultContentEnabled: false,
+      contentLabelPrefs: [], labelerDIDs: [ModerationFixtures.labelerDID], labelerDefinitions: [:], isConfirmed: true)
+
+    @Test func requiresConfirmedModeration() throws {
+      let post = try ModerationFixtures.post(author: ModerationFixtures.profile("alice"))
+      #expect(PostImagePolicy.canShare(post, policy: policy))
+      #expect(!PostImagePolicy.canShare(post, policy: .failClosed))
+    }
+
+    @Test func protectsLoggedInOnlyAuthorsAndQuotes() throws {
+      let author = try ModerationFixtures.profile(
+        "alice", labels: [ModerationFixtures.accountLabel("!no-unauthenticated", name: "alice")])
+      let post = try ModerationFixtures.post(author: author)
+      #expect(!PostImagePolicy.canShare(post, policy: policy))
+      let quote = try ModerationFixtures.quotedRecord(author: author)
+      for style in [ModerationFixtures.QuoteStyle.plain, .withMedia, .blocked] {
+        let quoting = try ModerationFixtures.post(
+          author: ModerationFixtures.profile("bob"), quote: quote, style: style)
+        #expect(!PostImagePolicy.canShare(quoting, policy: policy))
+      }
+    }
+
+    @Test func respectsContentGates() throws {
+      let post = try ModerationFixtures.post(
+        author: ModerationFixtures.profile("alice"),
+        labels: [ModerationFixtures.postLabel("!hide", name: "alice")])
+      #expect(!PostImagePolicy.canShare(post, policy: policy))
+    }
+
+    @Test func rendersQuoteAtRequestedResolution() throws {
+      let quote = try ModerationFixtures.quotedRecord(author: ModerationFixtures.profile("alice"))
+      let post = try ModerationFixtures.post(author: ModerationFixtures.profile("bob"), quote: quote)
+      #expect(PostImagePolicy.canShare(post, policy: policy))
+      for format in PostImageFormat.allCases {
+        let image = PostImageShareSheet.renderImage(
+          post: post, images: [:], format: format, gradient: true,
+          style: (.environmentDefault, .environmentDefault))
+        let cgImage = try #require(image?.cgImage)
+        #expect(cgImage.width == Int(format.pixels.width))
+        #expect(cgImage.height == Int(format.pixels.height))
+      }
+    }
+
+    @Test func socialSizes() {
+      #expect(PostImageFormat.square.pixels == CGSize(width: 1080, height: 1080))
+      #expect(PostImageFormat.portrait.pixels == CGSize(width: 1080, height: 1350))
+      #expect(PostImageFormat.story.pixels == CGSize(width: 1080, height: 1920))
+    }
+  }
+#endif

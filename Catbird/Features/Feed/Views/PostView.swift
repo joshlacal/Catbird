@@ -32,6 +32,7 @@ import SwiftUI
   /// loaded. Not observed for the same reason as `isAvatarLoaded`.
   @ObservationIgnored var initialLoadComplete = false
   var postError: PostViewError?  // Error state tracking
+  var revisionSheet: PostRevisionSheet?
   var showDeleteConfirmation = false
   var showBlockConfirmation = false
   var showMuteUserConfirmation = false
@@ -62,6 +63,7 @@ import SwiftUI
     self.currentPostBox = newBox
     self.isAvatarLoaded = false
     self.initialLoadComplete = false
+    self.revisionSheet = nil
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
@@ -109,7 +111,7 @@ import SwiftUI
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    showingReportView || showingAddToListSheet
+    revisionSheet != nil || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
       || showMuteThreadConfirmation
@@ -717,6 +719,7 @@ private struct PostContentLayout: View {
           ?? displayed.value.author.handle.description,
         handle: displayed.value.author.handle.description,
         timeAgo: feedPost.createdAt.date,
+        edited: displayed.value.editedAt != nil,
         pronouns: displayed.value.author.pronouns,
         verificationKind: VerificationBadge.kind(
           for: displayed.value.author.verification,

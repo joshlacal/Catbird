@@ -56,6 +56,7 @@ struct PostPresentationsModifier: ViewModifier {
       }
       .deferredPresentations(when: postState.hasPresentation) { anchor in
         anchor
+          .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
           .sheet(isPresented: $postState.showingReportView) {
             if case .circle(let circle) = visibilityContext {
               CircleReportView(

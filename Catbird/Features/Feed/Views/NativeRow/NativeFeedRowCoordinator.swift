@@ -883,10 +883,11 @@ final class NativeFeedRowCoordinator {
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
   /// otherwise.
   private func currentTime(for row: Row) -> NativeFeedRowPreparation.RowTime {
-    if let known = rowTimes[row.postID], known.isStillValid(for: row.createdAt) {
+    let edited = row.postBox.post.editedAt != nil
+    if let known = rowTimes[row.postID], known.edited == edited, known.isStillValid(for: row.createdAt) {
       return known
     }
-    let time = NativeFeedRowPreparation.RowTime(createdAt: row.createdAt)
+    let time = NativeFeedRowPreparation.RowTime(createdAt: row.createdAt, edited: edited)
     rowTimes[row.postID] = time
     return time
   }
@@ -1245,6 +1246,16 @@ final class NativeFeedRowCoordinator {
       copyLink: { [weak self] in
         guard let self, self.isValidShareOrigin, let url = ActionButtonViewModel.shareURL(for: post) else { return }
         PostShareDestination.copyLink(url, appState: self.appState)
+      },
+      canShareImage: { [weak self] in
+        guard let self, self.isValidShareOrigin else { return false }
+        return PostImagePolicy.canShare(self.displayedPost(uri: uri, fallback: post), appState: self.appState)
+      },
+      shareImage: { [weak self] format in
+        guard let self, self.isValidShareOrigin else { return }
+        self.presentationModel.share(
+          self.displayedPost(uri: uri, fallback: post),
+          destination: PostShareDestination(kind: format == .story ? .story : .image, sceneContext: self.sceneContext))
       },
       moreSharing: { [weak self] in
         guard let self, self.isValidShareOrigin else { return }

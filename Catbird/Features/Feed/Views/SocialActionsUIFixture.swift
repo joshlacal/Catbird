@@ -16,6 +16,11 @@ struct SocialActionsUIFixture: View {
   @State private var stagedPost: ChatSharedPostPreview?
   @State private var message = ""
   @State private var fixtureSendCount = 0
+  @State private var preview: Preview?
+  private enum Preview: String, Identifiable {
+    case edit, image, history
+    var id: String { rawValue }
+  }
   @State private var showingDrafts = false
   @State private var fixtureContainer: ModelContainer?
 
@@ -73,6 +78,20 @@ struct SocialActionsUIFixture: View {
         .environment(appState)
         .environment(sceneContext)
         .navigationTitle(Text(verbatim: "Social actions"))
+        .sheet(item: $preview) { target in
+          Group {
+            switch target {
+            case .edit:
+              PostEditSheet(post: SocialActionsFixtureData.original) { _ in }
+            case .image:
+              PostImageShareSheet(post: SocialActionsFixtureData.post)
+            case .history:
+              PostRevisionHistory(uri: SocialActionsFixtureData.original.uri)
+            }
+          }
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
         .sheet(isPresented: $showingDrafts) {
           DraftsListView(appState: appState) { draft in
             result = "Selected draft: \(draft.previewText)"
@@ -143,7 +162,13 @@ struct SocialActionsUIFixture: View {
       state.currentUserProfile = SocialActionsFixtureData.viewer
       AppStateManager.shared.setLifecycleForTesting(.authenticated(state))
       do {
-        let container = try ModelContainer(for: DraftPost.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let container = try ModelContainer(for: DraftPost.self, Preferences.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let prefs = Preferences(accountDID: SocialActionsFixtureData.viewerDID)
+        prefs.hasConfirmedServerPreferences = true
+        container.mainContext.insert(prefs)
+        state.preferencesManager.configure(accountDID: SocialActionsFixtureData.viewerDID)
+        state.preferencesManager.setModelContext(container.mainContext)
+        state.refreshModerationPolicy()
         let local = try DraftPost.create(from: SocialActionsFixtureData.draft("A draft saved on this device."), accountDID: state.userDID)
         let recovery = try DraftPost.create(from: SocialActionsFixtureData.draft("My earlier wording, kept after an edit on another device."), accountDID: state.userDID)
         var recoveryState = DraftSyncState()
@@ -161,6 +186,9 @@ struct SocialActionsUIFixture: View {
       }
       sceneContext = SceneNavigationContext(appState: state, sceneID: UUID())
       appState = state
+      if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"] {
+        preview = Preview(rawValue: value)
+      }
     }
   }
 }
@@ -204,6 +232,11 @@ private final class SocialFixtureProtocol: URLProtocol, @unchecked Sendable {
 
   private static func body(for url: URL) -> Data? {
     let method = String(url.path.dropFirst("/xrpc/".count))
+    if method == "app.bsky.feed.getPostVersions" {
+      let original = SocialActionsFixtureData.original
+      return try? JSONEncoder().encode(AppBskyFeedGetPostVersions.Output(
+        uri: original.uri, versions: [SocialActionsFixtureData.revision, original]))
+    }
     guard method == "app.bsky.feed.getAuthorFeed" else { return responses[method] }
     let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
       .queryItems?.first { $0.name == "filter" }?.value
@@ -232,6 +265,18 @@ private final class SocialFixtureProtocol: URLProtocol, @unchecked Sendable {
 }
 
 enum SocialActionsFixtureData {
+  static let original = version(edited: false)
+  static let revision = version(edited: true)
+  private static func version(edited: Bool) -> AppBskyFeedDefs.PostView {
+    let text = edited ? "The kingfisher is back by the river." : "The kingfisher is back by the rive."
+    let date = ATProtocolDate(date: Date().addingTimeInterval(-60))
+    return AppBskyFeedDefs.PostView(
+      uri: #atURI("at://did:plc:socialfixtureviewer/app.bsky.feed.post/3revisiontest"),
+      cid: CIDString(CID.fromDAGCBOR(Data(text.utf8))), author: viewer,
+      record: .record(AppBskyFeedPost(text: text, createdAt: date)),
+      indexedAt: date, editedAt: edited ? ATProtocolDate(date: Date()) : nil)
+  }
+
   static let viewerDID = "did:plc:socialfixtureviewer"
   static func draft(_ text: String) -> PostComposerDraft {
     PostComposerDraft(

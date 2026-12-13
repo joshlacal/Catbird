@@ -278,6 +278,14 @@ struct ActionButtonsView: View {
               let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
         PostShareDestination.copyLink(url, appState: appState)
       },
+      canShareImage: {
+        isValidShareOrigin && viewModel.capabilities.canPublicShare
+          && PostImagePolicy.canShare(postBox.value, appState: appState)
+      },
+      shareImage: { format in
+        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+        shareDestination = PostShareDestination(kind: format == .story ? .story : .image, sceneContext: sceneContext)
+      },
       moreSharing: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
@@ -698,6 +706,18 @@ struct PostShareMenu: View {
       .disabled(ActionButtonViewModel.shareURL(for: postBox.value) == nil)
 
       #if os(iOS)
+      if isValidOrigin && PostImagePolicy.canShare(postBox.value, appState: appState) {
+        Button("Share as Image", systemImage: "photo") {
+          destination = PostShareDestination(kind: .image, sceneContext: sceneContext)
+        }
+        .accessibilityIdentifier("sharePostImage")
+        if PostImageShareSheet.instagramURL != nil {
+          Button("Instagram Stories", systemImage: "camera") {
+            destination = PostShareDestination(kind: .story, sceneContext: sceneContext)
+          }
+          .accessibilityIdentifier("sharePostStory")
+        }
+      }
       Button {
         guard isValidOrigin else { return }
         if let onChooseMore { onChooseMore() } else {
@@ -742,7 +762,7 @@ struct PostShareMenu: View {
 /// A share target chosen from a post's share menu, presented as a sheet from the
 /// scene that chose it.
 struct PostShareDestination: Identifiable {
-  enum Kind { case chat, native }
+  enum Kind { case chat, image, story, native }
   let id = UUID()
   let kind: Kind
   let sceneContext: SceneNavigationContext
@@ -813,6 +833,11 @@ private struct PostShareSheetModifier: ViewModifier {
         }
         .applyAppStateEnvironment(appState)
         .environment(destination.sceneContext)
+      case .image, .story:
+        if PostImagePolicy.canShare(postBox.value, appState: appState) {
+          PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
+            .applyAppStateEnvironment(appState)
+        }
       case .native:
         NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
       }

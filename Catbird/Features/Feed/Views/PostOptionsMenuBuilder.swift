@@ -42,6 +42,18 @@ enum PostOptionsMenuBuilder {
     let visibilityContext = context.visibilityContext
     var sections: [[UIMenuElement]] = []
 
+    if visibilityContext == .public {
+      if post.editedAt != nil {
+        sections.append([UIAction.postOption(String(localized: "View Edit History"), systemImage: "clock.arrow.circlepath") {
+          postState.revisionSheet = .history
+        }])
+      } else if postState.isOwnPost && post.author.did.didString() == appState.userDID && PostEditPolicy.canEdit(post) {
+        sections.append([UIAction.postOption(String(localized: "Edit Post"), systemImage: "pencil") {
+          postState.revisionSheet = .edit
+        }])
+      }
+    }
+
     if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
       sections.append([
         UIAction.postOption(

@@ -35,8 +35,16 @@
 		<key>RepositoryTools</key>
 		<string>$(CATBIRD_FEATURE_REPOSITORY_TOOLS)</string>
 	</dict>
+	<key>ThreadsAppID</key>
+	<string>$(CATBIRD_THREADS_APP_ID)</string>
+	<key>FacebookAppID</key>
+	<string>$(CATBIRD_META_APP_ID)</string>
 	<key>GLITCHTIP_DSN</key>
 	<string>$(CATBIRD_GLITCHTIP_DSN)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>instagram-stories</string>
+	</array>
 	<key>LegalPrivacyPolicyURL</key>
 	<string>https://catbird.blue/privacy</string>
 	<key>LegalTermsOfServiceURL</key>

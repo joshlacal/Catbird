@@ -95,8 +95,10 @@ struct ThreadViewMainPostView: View, Equatable {
   /// The layout applies the `contentView` moderation: header and actions stay
   /// visible, text and embed sit behind the body gate, media behind the media gate.
   var body: some View {
+    let displayed = postState.currentPost.uri == post.value.uri && postState.currentPost.editedAt != nil
+      ? postState.currentPostBox : post
     ThreadMainPostLayout(
-      post: post,
+      post: displayed,
       appState: appState,
       visibilityContext: visibilityContext,
       path: $path,
@@ -107,7 +109,7 @@ struct ThreadViewMainPostView: View, Equatable {
       postState: postState
     )
     .modifier(ThreadMainPostPresentationsModifier(
-      post: post,
+      post: displayed,
       postState: postState,
       contextMenuViewModel: contextMenuViewModel,
       viewModel: viewModel,
@@ -232,6 +234,7 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
         guard !Task.isCancelled, postState.showBlockConfirmation else { return }
         isShowingBlockSheet = true
       }
+      .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
       .sheet(isPresented: $postState.showingReportView) {
         if case .circle(let circle) = visibilityContext {
           CircleReportView(post: post.value, circle: circle)
@@ -554,6 +557,15 @@ private struct ThreadMainPostLayout: View {
           // The anchor cell drops its hosted view on reuse; the body and media
           // gates restore a reveal for this post from `ModerationRevealStore`.
           .environment(\.moderationRevealSubject, post.value.uri.uriString())
+          #if os(iOS)
+          if post.value.editedAt != nil && visibilityContext == .public {
+            Button("Edited · View History", systemImage: "clock.arrow.circlepath") {
+              postState.revisionSheet = .history
+            }
+            .appFont(AppTextRole.subheadline)
+            .frame(minHeight: ControlHeight.minHitTarget)
+          }
+          #endif
           Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
             .appSubheadline()
             .textScale(.secondary)

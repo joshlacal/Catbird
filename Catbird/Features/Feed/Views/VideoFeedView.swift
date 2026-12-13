@@ -766,6 +766,17 @@ private struct VideoFeedItemView: View {
           guard isValidShareOrigin, let url = shareURL else { return }
           PostShareDestination.copyLink(url, appState: appState)
         },
+        onImageShare: {
+          guard let sceneContext, isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .image, sceneContext: sceneContext)
+        },
+        canShareImage: {
+          #if os(iOS)
+          isValidShareOrigin && PostImagePolicy.canShare(item.post, appState: appState)
+          #else
+          false
+          #endif
+        },
         onNativeShare: {
           guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
@@ -1077,6 +1088,8 @@ struct VideoFeedSecondaryActions {
   let shareURL: URL?
   let onSendViaChat: () -> Void
   let onCopyLink: () -> Void
+  let onImageShare: () -> Void
+  let canShareImage: () -> Bool
   let onNativeShare: () -> Void
   let onToggleBookmark: () -> Void
   let onQuotePost: () -> Void
@@ -1180,6 +1193,9 @@ private struct VideoFeedShareMenuButton: View {
       .disabled(actions.shareURL == nil)
 
       #if os(iOS)
+      if actions.canShareImage() {
+        Button("Share as Image", systemImage: "photo", action: actions.onImageShare)
+      }
       Button(action: actions.onNativeShare) {
         Label("More…", systemImage: "square.and.arrow.up")
       }

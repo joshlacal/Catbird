@@ -175,6 +175,8 @@ struct FeedActionBarActions {
   let toggleLike: () -> Void
   let sendViaChat: () -> Void
   let copyLink: () -> Void
+  let canShareImage: () -> Bool
+  let shareImage: (PostImageFormat) -> Void
   let moreSharing: () -> Void
 
   init(
@@ -184,6 +186,8 @@ struct FeedActionBarActions {
     toggleLike: @escaping () -> Void,
     sendViaChat: @escaping () -> Void,
     copyLink: @escaping () -> Void,
+    canShareImage: @escaping () -> Bool = { false },
+    shareImage: @escaping (PostImageFormat) -> Void = { _ in },
     moreSharing: @escaping () -> Void
   ) {
     self.reply = reply
@@ -192,6 +196,8 @@ struct FeedActionBarActions {
     self.toggleLike = toggleLike
     self.sendViaChat = sendViaChat
     self.copyLink = copyLink
+    self.canShareImage = canShareImage
+    self.shareImage = shareImage
     self.moreSharing = moreSharing
   }
 }
@@ -410,7 +416,7 @@ final class FeedActionBarView: UIView {
 
   private func shareMenuItems() -> [UIMenuElement] {
     guard let state else { return [] }
-    return [
+    var items: [UIMenuElement] = [
       UIAction(
         title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
         systemImage: "bubble.left.and.bubble.right",
@@ -436,6 +442,25 @@ final class FeedActionBarView: UIView {
         self?.actions?.moreSharing()
       },
     ]
+    if actions?.canShareImage() == true {
+      items.insert(UIAction(
+        title: String(localized: "Share as Image"),
+        systemImage: "photo",
+        identifier: "sharePostImage"
+      ) { [weak self] in
+        self?.actions?.shareImage(.portrait)
+      }, at: items.count - 1)
+      if PostImageShareSheet.instagramURL != nil {
+        items.insert(UIAction(
+          title: String(localized: "Instagram Stories"),
+          systemImage: "camera",
+          identifier: "sharePostStory"
+        ) { [weak self] in
+          self?.actions?.shareImage(.story)
+        }, at: items.count - 1)
+      }
+    }
+    return items
   }
 
   fileprivate static func replyAccessibilityLabel(count: Int) -> String {

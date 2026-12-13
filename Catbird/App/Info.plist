@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ThreadsAppID</key>
+	<string>$(CATBIRD_THREADS_APP_ID)</string>
+	<key>FacebookAppID</key>
+	<string>$(CATBIRD_META_APP_ID)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>instagram-stories</string>
+	</array>
 	<key>CatbirdFeatures</key>
 	<dict>
 		<key>Live</key>

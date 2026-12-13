@@ -167,6 +167,8 @@
       toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
       sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
       copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
+      canShareImage: { [weak self] in self?.resolvedActionBarActions()?.canShareImage() == true },
+      shareImage: { [weak self] format in self?.resolvedActionBarActions()?.shareImage(format) },
       moreSharing: { [weak self] in self?.resolvedActionBarActions()?.moreSharing() }
     )
 

@@ -235,7 +235,7 @@ struct ModerationReportRow: View {
 enum ModerationSubjectPreview: Equatable, Sendable {
   case idle
   case loading
-  case post(uri: ATProtocolURI, authorHandle: String, authorDisplayName: String?, text: String, createdAt: Date?)
+  case post(uri: ATProtocolURI, authorHandle: String, authorDisplayName: String?, text: String, createdAt: Date?, earlierVersion: Bool = false)
   case profile(did: String, handle: String, displayName: String?)
   case unavailable(archivedText: String?)
 
@@ -258,14 +258,26 @@ enum ModerationSubjectPreview: Equatable, Sendable {
       if ref.uri.description.contains("/app.bsky.feed.post/") {
         do {
           let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [ref.uri]))
-          if (200..<300).contains(code), let post = output?.posts.first {
+          if (200..<300).contains(code), let current = output?.posts.first, current.uri == ref.uri {
+            // A report refers to the content at its CID, even after the author edits it.
+            let post: AppBskyFeedDefs.PostView
+            if current.cid == ref.cid {
+              post = current
+            } else {
+              let (_, history) = try await client.app.bsky.feed.getPostVersions(input: .init(uri: ref.uri))
+              guard let version = history?.versions.first(where: { $0.uri == ref.uri && $0.cid == ref.cid }) else {
+                return .unavailable(archivedText: archivedPostText)
+              }
+              post = version
+            }
             let feedPost = post.record.decoded(AppBskyFeedPost.self)
             return .post(
               uri: post.uri,
               authorHandle: post.author.handle.description,
               authorDisplayName: post.author.displayName,
               text: feedPost?.text ?? archivedPostText ?? "",
-              createdAt: feedPost?.createdAt.date ?? post.indexedAt.date
+              createdAt: post.editedAt?.date ?? feedPost?.createdAt.date ?? post.indexedAt.date,
+              earlierVersion: current.cid != ref.cid
             )
           }
         } catch {
@@ -348,7 +360,7 @@ struct ModerationSubjectContextSection: View {
         Text("Content", comment: "Moderation inbox subject context section header")
       }
 
-    case .post(let uri, let authorHandle, let authorDisplayName, let text, let createdAt):
+    case .post(let uri, let authorHandle, let authorDisplayName, let text, let createdAt, let earlierVersion):
       Section {
         VStack(alignment: .leading, spacing: Space.xs) {
           HStack(spacing: Space.xs) {
@@ -368,6 +380,9 @@ struct ModerationSubjectContextSection: View {
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(theme.text(.tertiary))
             }
+          }
+          if earlierVersion {
+            CatbirdBadge("Earlier version", tone: .info)
           }
           if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Text(text)
