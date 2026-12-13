@@ -113,9 +113,9 @@ struct AppLockPreferenceStore: Sendable {
 
   static var defaultAccessGroup: String? {
     #if targetEnvironment(simulator)
-    return nil
+      return nil
     #else
-    return KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared")
+      return KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared")
     #endif
   }
 
@@ -135,33 +135,44 @@ struct AppLockPreferenceStore: Sendable {
 
   /// Synchronously reads whether App Lock is enabled.
   /// - Reads the shared Keychain item first.
-  /// - If no Keychain item exists yet, migrates any legacy `UserDefaults` value once,
-  ///   writes it to Keychain, and deletes the legacy key.
-  /// - Fails closed (`true`) if Keychain reports `errSecInteractionNotAllowed`.
+  /// - If no Keychain item exists yet (`errSecItemNotFound`), migrates any legacy
+  ///   `UserDefaults` value once, writes it to Keychain, and deletes the legacy key.
+  /// - Fails closed (`true`) on security, availability, decode, or unexpected Keychain
+  ///   read errors so a failure after migration can never silently unlock the app.
   func isEnabled() -> Bool {
     do {
       if let data = try keychain.read(
         service: Self.keychainService,
         account: Self.keychainAccount,
         accessGroup: accessGroup
-      ), let byte = data.first {
+      ) {
         if legacyDefaults.object(forKey: Self.legacyDefaultsKey) != nil {
           legacyDefaults.removeObject(forKey: Self.legacyDefaultsKey)
+        }
+        guard let byte = data.first else {
+          Self.logger.error("App Lock Keychain item was empty; failing closed")
+          return true
         }
         return byte != 0
       }
     } catch let error as AppLockKeychainError {
       if case .unexpectedStatus(let status) = error {
         Self.logger.error("Failed to read App Lock preference from Keychain: OSStatus \(status)")
-        if status == errSecInteractionNotAllowed {
-          // An item exists but is inaccessible before first unlock: fail closed.
-          return true
-        }
+        #if targetEnvironment(simulator)
+          if status == errSecMissingEntitlement {
+            // Unentitled simulator QA/test hosts cannot access the data-protection keychain.
+            return legacyDefaults.bool(forKey: Self.legacyDefaultsKey)
+          }
+        #endif
       }
-      return legacyDefaults.bool(forKey: Self.legacyDefaultsKey)
+      // Fail closed on security, availability, and unexpected Keychain read errors.
+      return true
     } catch {
-      Self.logger.error("Failed to read App Lock preference from Keychain: \(error.localizedDescription, privacy: .public)")
-      return legacyDefaults.bool(forKey: Self.legacyDefaultsKey)
+      let message = error.localizedDescription
+      Self.logger.error(
+        "Failed to read App Lock preference from Keychain: \(message, privacy: .public)"
+      )
+      return true
     }
 
     // One-time upgrade migration from plaintext UserDefaults.standard.
@@ -191,7 +202,10 @@ struct AppLockPreferenceStore: Sendable {
       legacyDefaults.removeObject(forKey: Self.legacyDefaultsKey)
       return true
     } catch {
-      Self.logger.error("Failed to write App Lock preference to Keychain: \(error.localizedDescription, privacy: .public)")
+      let message = error.localizedDescription
+      Self.logger.error(
+        "Failed to write App Lock preference to Keychain: \(message, privacy: .public)"
+      )
       return false
     }
   }

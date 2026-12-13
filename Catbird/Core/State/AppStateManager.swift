@@ -330,16 +330,16 @@ final class AppStateManager {
     let deferredTaps = DeferredNotificationTapQueue.shared.drain()
     for userInfo in deferredTaps {
       #if os(iOS)
-      if let type = userInfo["type"] as? String,
-         type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
-        Task { @MainActor in
-          if let coordinator = await appState.getOrOpenMLSCoordinator() {
-            try? await coordinator.resumeFromBackground()
-            _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+        if let type = userInfo["type"] as? String,
+           type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
+          Task { @MainActor in
+            if let coordinator = await appState.getOrOpenMLSCoordinator() {
+              try? await coordinator.resumeFromBackground()
+              _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+            }
           }
+          continue
         }
-        continue
-      }
       #endif
       appState.notificationManager.handleNotificationTap(userInfo: userInfo) {}
     }

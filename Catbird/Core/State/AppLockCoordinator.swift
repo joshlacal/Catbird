@@ -294,21 +294,29 @@ final class AppLockCoordinator {
   private func startObservingLifecycle() {
     let center = NotificationCenter.default
     #if os(iOS)
-    lifecycleObservers.append(
-      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.appWillResignActive() }
-      }
-    )
-    lifecycleObservers.append(
-      center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.appDidBecomeActive() }
-      }
-    )
-    let inactive = UIApplication.didEnterBackgroundNotification
-    let active = UIApplication.willEnterForegroundNotification
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.willResignActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appWillResignActive() }
+        }
+      )
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
+      let inactive = UIApplication.didEnterBackgroundNotification
+      let active = UIApplication.willEnterForegroundNotification
     #elseif os(macOS)
-    let inactive = NSApplication.didResignActiveNotification
-    let active = NSApplication.willBecomeActiveNotification
+      let inactive = NSApplication.didResignActiveNotification
+      let active = NSApplication.willBecomeActiveNotification
     #endif
     #if os(iOS) || os(macOS)
     lifecycleObservers.append(center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in

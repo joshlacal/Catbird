@@ -75,6 +75,25 @@ final class AppLockContentPresentationTests {
     )
   }
 
+  @Test("Resign-active activates privacy shield for modal-presented scenes before relock withholding")
+  func resignActiveCoversModalSceneBeforeRelock() async {
+    let clock = AppLockTestClock()
+    let lock = makeCoordinator(
+      enabled: true,
+      authenticator: FakeAppLockAuthenticator(outcomes: [.success]),
+      clock: clock
+    )
+    #expect(await lock.unlock())
+
+    lock.appWillResignActive()
+    #expect(lock.shouldShowPrivacyShield(for: .launching))
+    #expect(lock.shouldConcealContent(for: .launching))
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .visible)
+
+    relock(lock, clock: clock)
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .withheld)
+  }
+
   @Test("Lock off: content visible and counts as already shown")
   func disabledIsVisible() {
     let lock = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())

@@ -1,6 +1,9 @@
 import Foundation
 import Security
 import Testing
+#if os(iOS)
+  import UIKit
+#endif
 @testable import Catbird
 
 final class FakeAppLockKeychain: AppLockKeychainStoring, @unchecked Sendable {
@@ -388,10 +391,36 @@ final class AppLockCoordinatorTests {
     #expect(defaults.object(forKey: AppLockPreferenceStore.legacyDefaultsKey) == nil)
   }
 
-  @Test("Keychain errSecInteractionNotAllowed fails closed")
-  func keychainInteractionNotAllowedFailsClosed() {
+  @Test(
+    "Keychain security and availability read errors fail closed even after legacy migration",
+    arguments: [
+      errSecInteractionNotAllowed,
+      errSecAuthFailed,
+      errSecNotAvailable,
+      errSecDecode,
+      errSecParam
+    ]
+  )
+  func keychainReadErrorsFailClosedAfterMigration(status: OSStatus) {
     let keychain = FakeAppLockKeychain()
-    keychain.readError = AppLockKeychainError.unexpectedStatus(errSecInteractionNotAllowed)
+    keychain.readError = AppLockKeychainError.unexpectedStatus(status)
+    let (store, defaults, _) = makeStore(enabled: nil, keychain: keychain)
+    // Simulate post-migration state where legacy UserDefaults key has already been removed.
+    #expect(defaults.object(forKey: AppLockPreferenceStore.legacyDefaultsKey) == nil)
+
+    let coordinator = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator()
+    )
+    #expect(coordinator.isEnabled)
+    #expect(coordinator.isLocked)
+  }
+
+  @Test("Unexpected non-Keychain read error fails closed")
+  func unexpectedReadErrorFailsClosed() {
+    enum SyntheticReadError: Error { case unavailable }
+    let keychain = FakeAppLockKeychain()
+    keychain.readError = SyntheticReadError.unavailable
     let (store, _, _) = makeStore(enabled: nil, keychain: keychain)
 
     let coordinator = AppLockCoordinator(
@@ -401,4 +430,79 @@ final class AppLockCoordinatorTests {
     #expect(coordinator.isEnabled)
     #expect(coordinator.isLocked)
   }
+
+  @Test("Empty Keychain payload fails closed")
+  func emptyKeychainPayloadFailsClosed() throws {
+    let keychain = FakeAppLockKeychain()
+    try keychain.write(
+      service: AppLockPreferenceStore.keychainService,
+      account: AppLockPreferenceStore.keychainAccount,
+      accessGroup: "test.blue.catbird.shared",
+      data: Data(),
+      accessibility: AppLockPreferenceStore.accessibility
+    )
+    let (store, _, _) = makeStore(enabled: nil, keychain: keychain)
+
+    let coordinator = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator()
+    )
+    #expect(coordinator.isEnabled)
+    #expect(coordinator.isLocked)
+  }
+
+  #if os(iOS)
+    @Test("Modal-presented iOS scene is covered by a non-interactive overlay window on willResignActive")
+    func modalPresentedSceneCoveredOnResignActive() async throws {
+      let windowScene = try #require(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+      )
+      let hostWindow = UIWindow(windowScene: windowScene)
+      let rootVC = UIViewController()
+      hostWindow.rootViewController = rootVC
+      hostWindow.isHidden = false
+      hostWindow.layoutIfNeeded()
+
+      let modalVC = UIViewController()
+      rootVC.present(modalVC, animated: false)
+
+      let sceneState = SceneWindowState()
+      defer {
+        sceneState.disconnect()
+        rootVC.dismiss(animated: false)
+        hostWindow.isHidden = true
+        hostWindow.rootViewController = nil
+      }
+
+      sceneState.attach(to: hostWindow, presenter: rootVC)
+      #expect(sceneState.hasModalPresentationForAppLock)
+
+      let auth = FakeAppLockAuthenticator(outcomes: [.success])
+      let (lock, _) = makeCoordinator(enabled: true, authenticator: auth)
+      #expect(await lock.unlock())
+
+      lock.appWillResignActive()
+      #expect(lock.shouldShowPrivacyShield(for: .launching))
+      sceneState.updatePrivacyShieldWindow(visible: lock.shouldShowPrivacyShield(for: .launching))
+
+      let shieldWindow = try #require(sceneState.privacyShieldWindow)
+      #expect(shieldWindow.windowScene === windowScene)
+      #expect(!shieldWindow.isHidden)
+      #expect(shieldWindow.windowLevel == .alert + 1)
+      #expect(shieldWindow.windowLevel > hostWindow.windowLevel)
+      #expect(!shieldWindow.isUserInteractionEnabled)
+      #expect(
+        rootVC.presentedViewController === modalVC,
+        "Resign-active privacy shield must cover modals without dismissing them"
+      )
+
+      lock.appDidBecomeActive()
+      sceneState.updatePrivacyShieldWindow(visible: lock.shouldShowPrivacyShield(for: .launching))
+      #expect(shieldWindow.isHidden)
+      #expect(rootVC.presentedViewController === modalVC)
+
+      sceneState.disconnect()
+      #expect(sceneState.privacyShieldWindow == nil)
+    }
+  #endif
 }

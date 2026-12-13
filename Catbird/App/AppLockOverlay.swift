@@ -40,7 +40,10 @@ struct AppLockOverlay: View {
             Task { await appLock.unlock() }
           } label: {
             Label {
-              Text("Unlock with \(unlockMethodName)", comment: "Button on lock screen to unlock app — variable is the unlock method such as Face ID, Touch ID or Passcode.")
+              Text(
+                "Unlock with \(unlockMethodName)",
+                comment: "Unlock button on lock screen (variable is Face ID, Touch ID, or Passcode)."
+              )
             } icon: {
               Image(systemName: unlockIcon)
             }
