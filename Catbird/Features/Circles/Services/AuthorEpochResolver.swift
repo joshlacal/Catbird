@@ -341,7 +341,7 @@ extension RepoAuthorEpochResolver {
   static func live(
     resolvePDS: @escaping @Sendable (_ did: String) async throws -> URL,
     fetcher: HardenedURLFetcher = .shared,
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = { Date() }
   ) -> RepoAuthorEpochResolver {
     RepoAuthorEpochResolver(
       fetch: { did, rkey in
