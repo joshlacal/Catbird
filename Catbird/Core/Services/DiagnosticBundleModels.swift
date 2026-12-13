@@ -100,11 +100,11 @@ struct DiagnosticEnvironmentMetadata: Sendable, Equatable {
   ) -> DiagnosticEnvironmentMetadata {
     let platformName: String
     #if os(iOS)
-    platformName = "iOS"
+      platformName = "iOS"
     #elseif os(macOS)
-    platformName = "macOS"
+      platformName = "macOS"
     #else
-    platformName = "Apple"
+      platformName = "Apple"
     #endif
 
     return DiagnosticEnvironmentMetadata(

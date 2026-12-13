@@ -83,7 +83,7 @@ struct LoginView: View {
     @State private var hasEnteredSignedOutAccountSwitcher = false
     @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
-    @State var supportSheetRequest: SupportSheetRequest?
+  @State var supportSheetRequest: SupportSheetRequest?
     // Advisory-only custom-domain handle probing; never gates or alters sign-in.
     @State private var domainResolution: HandleResolutionState = .idle
     @State private var showResolvedServerDetails = false
@@ -360,10 +360,10 @@ struct LoginView: View {
                                 .multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                            signInErrorActions(
-                                errorMessage: errorMessage,
-                                hasExpiredAccount: appStateManager.authentication.expiredAccountInfo != nil
-                            ) {
+                signInErrorActions(
+                  errorMessage: errorMessage,
+                  hasExpiredAccount: appStateManager.authentication.expiredAccountInfo != nil
+                ) {
                                 if let expiredAccount = appStateManager.authentication.expiredAccountInfo {
                                     Task {
                                         await startReAuthenticationForExpiredAccount(expiredAccount)
@@ -432,7 +432,7 @@ struct LoginView: View {
             AccountSwitcherView()
                 .environment(appStateManager)
         }
-        .sheet(item: $supportSheetRequest) { supportReportSheet(for: $0) }
+    .sheet(item: $supportSheetRequest) { supportReportSheet(for: $0) }
         .sheet(isPresented: isShowingAgreement) {
             CommunityStandardsAgreementView(
                 onAgree: {
@@ -702,7 +702,7 @@ struct LoginView: View {
                 .accessibilityIdentifier("login.expired.useAnother")
             }
 
-            expiredSessionReportProblemButton(errorContext: error)
+      expiredSessionReportProblemButton(errorContext: error)
         }
         .padding(Space.lg)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
@@ -956,7 +956,7 @@ struct LoginView: View {
                 .frame(minHeight: ControlHeight.minHitTarget)
                 .accessibilityIdentifier("login.communityGuidelines")
         }
-        helpFooterButton(errorContext: error)
+    helpFooterButton(errorContext: error)
     }
 
     /// Parsed representation of the text currently typed into the handle field.
