@@ -25,6 +25,10 @@ inputs:
     description: 'Build platform scope for DerivedData cache ("ios-simulator", "macos", or "ios-device")'
     required: false
     default: ios-simulator
+  configuration:
+    description: 'Build configuration scope for DerivedData cache ("debug" or "release")'
+    required: false
+    default: debug
   developer_dir:
     description: 'Path to the pinned Xcode Developer directory'
     required: false
@@ -54,6 +58,7 @@ runs:
       env:
         DEPENDENCY_MODE: ${{ inputs.dependency_mode }}
         PLATFORM: ${{ inputs.platform }}
+        CONFIGURATION: ${{ inputs.configuration }}
         CACHE_DERIVED_DATA: ${{ inputs.cache_derived_data }}
         PINNED_DEVELOPER_DIR: ${{ inputs.developer_dir }}
       run: |
@@ -69,6 +74,13 @@ runs:
           ios-simulator|macos|ios-device) ;;
           *)
             echo "Invalid platform '$PLATFORM' (expected 'ios-simulator', 'macos', or 'ios-device')" >&2
+            exit 1
+            ;;
+        esac
+        case "$CONFIGURATION" in
+          debug|release) ;;
+          *)
+            echo "Invalid configuration '$CONFIGURATION' (expected 'debug' or 'release')" >&2
             exit 1
             ;;
         esac
@@ -90,7 +102,7 @@ runs:
 
     - name: Checkout pinned Petrel
       if: inputs.dependency_mode == 'sibling'
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: joshlacal/Petrel
         ref: ${{ steps.dependencies.outputs.petrel_revision }}
@@ -99,7 +111,7 @@ runs:
 
     - name: Checkout pinned PetrelCatbird
       if: inputs.dependency_mode == 'sibling'
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: joshlacal/PetrelCatbird
         ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
@@ -108,7 +120,7 @@ runs:
 
     - name: Checkout pinned CatbirdMLSCore
       if: inputs.dependency_mode == 'sibling'
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: joshlacal/CatbirdMLSCore
         ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
@@ -165,9 +177,9 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/DerivedData
-        key: derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ github.sha }}
+        key: derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ github.sha }}
         restore-keys: |
-          derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
+          derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
 
     - name: Install trusted Swift macros
       shell: bash
