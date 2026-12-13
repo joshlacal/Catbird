@@ -28,14 +28,48 @@ struct NotificationModerationTests {
   }
 
   private func notification(
-    from author: AppBskyActorDefs.ProfileView, reason: String = "like", slug: String = "one",
+    from author: AppBskyActorDefs.ProfileView,
+    reason: String = "like",
+    slug: String = "one",
+    record: ATProtocolUnknown = .data(.object([:])),
     labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> Notification {
-    let uri = "at://\(author.did.didString())/app.bsky.feed.like/\(slug)"
+    let collection = (reason == "mention" || reason == "reply" || reason == "quote" || reason == "subscribed-post")
+      ? "app.bsky.feed.post"
+      : "app.bsky.feed.like"
+    let uri = "at://\(author.did.didString())/\(collection)/\(slug)"
     return Notification(
       uri: try ATProtocolURI(uriString: uri), cid: CIDString(CID.fromDAGCBOR(Data(uri.utf8))), author: author, reason: reason,
-      record: .data(.object([:])), isRead: false, indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000)),
+      record: record, isRead: false, indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000)),
       labels: labels)
+  }
+
+  private func postRecord(text: String = "hello", parentURI: String?, rootURI: String? = nil) throws -> ATProtocolUnknown {
+    let reply: AppBskyFeedPost.ReplyRef? = try parentURI.map { parent in
+      let parentRef = ComAtprotoRepoStrongRef(
+        uri: try ATProtocolURI(uriString: parent),
+        cid: CIDString(CID.fromDAGCBOR(Data("\(parent)-cid".utf8)))
+      )
+      let root = rootURI ?? parent
+      let rootRef = ComAtprotoRepoStrongRef(
+        uri: try ATProtocolURI(uriString: root),
+        cid: CIDString(CID.fromDAGCBOR(Data("\(root)-cid".utf8)))
+      )
+      return AppBskyFeedPost.ReplyRef(root: rootRef, parent: parentRef)
+    }
+    return .record(
+      AppBskyFeedPost(
+        text: text,
+        entities: nil,
+        facets: nil,
+        reply: reply,
+        embed: nil,
+        langs: nil,
+        labels: nil,
+        tags: nil,
+        createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000))
+      )
+    )
   }
 
   private func group(
@@ -131,5 +165,159 @@ struct NotificationModerationTests {
     let quote = PostModerationPresentation.make(quoted: record, policy: F.policy())
     #expect(quote.concealsBody)
     #expect(quote.body.noOverride)
+  }
+
+  // MARK: - Zero-latency spam label & structural cloak shield
+
+  @Test(
+    "Catbird and Bluesky spam labels fold notifications out of the main inbox into foldedSpam",
+    arguments: ["cloaked-reply", "mention-spam", "solicitation-funnel", "compromised-account", "spam"]
+  )
+  func catbirdSpamLabelsFoldNotifications(labelVal: String) throws {
+    let spammer = try author("did:web:spammer.test")
+    let postURI = "at://did:web:spammer.test/app.bsky.feed.post/burst1"
+    let label = try F.label(labelVal, uri: postURI, src: "did:web:labeler.catbird.blue")
+    let notif = try notification(from: spammer, reason: "mention", slug: "burst1", labels: [label])
+
+    #expect(NotificationModeration.isListFiltered(notif, policy: F.policy()))
+    let partitioned = NotificationModeration.partitionGroups([group([notif], type: .mention)], policy: F.policy())
+    #expect(partitioned.visible.isEmpty)
+    #expect(partitioned.foldedSpam.count == 1)
+  }
+
+  @Test("Untrusted labelers, negated spam labels, and expired spam labels do not fold notifications")
+  func spamLabelTrustNegationAndExpiry() throws {
+    let user = try author("did:web:regular.test")
+    let postURI = "at://did:web:regular.test/app.bsky.feed.post/p1"
+
+    let untrusted = try F.label("mention-spam", uri: postURI, src: "did:web:untrusted.test")
+    #expect(!NotificationModeration.isListFiltered(try notification(from: user, reason: "mention", slug: "p1", labels: [untrusted]), policy: F.policy()))
+
+    let positive = try F.label("compromised-account", uri: postURI, src: "did:web:labeler.catbird.blue")
+    let negation = ComAtprotoLabelDefs.Label(
+      src: try DID(didString: "did:web:labeler.catbird.blue"),
+      uri: URI(uriString: postURI),
+      val: "compromised-account",
+      neg: true,
+      cts: ATProtocolDate(date: Date())
+    )
+    #expect(!NotificationModeration.isListFiltered(
+      try notification(from: user, reason: "mention", slug: "p1", labels: [positive, negation]),
+      policy: F.policy()
+    ))
+
+    let expired = ComAtprotoLabelDefs.Label(
+      src: try DID(didString: "did:web:labeler.catbird.blue"),
+      uri: URI(uriString: postURI),
+      val: "compromised-account",
+      cts: ATProtocolDate(date: Date(timeIntervalSinceNow: -7200)),
+      exp: ATProtocolDate(date: Date(timeIntervalSinceNow: -60))
+    )
+    #expect(!NotificationModeration.isListFiltered(
+      try notification(from: user, reason: "mention", slug: "p1", labels: [expired]),
+      policy: F.policy()
+    ))
+  }
+
+  @Test("V1 self-URI reply cloak folds immediately before label propagation, even if followed")
+  func selfURIReplyCloakFolds() throws {
+    let compromisedFriend = try author("did:web:ato.test", following: true)
+    let selfURI = "at://did:web:ato.test/app.bsky.feed.post/cloak1"
+    let notif = try notification(
+      from: compromisedFriend,
+      reason: "mention",
+      slug: "cloak1",
+      record: try postRecord(text: "Help GA|ZA", parentURI: selfURI, rootURI: selfURI)
+    )
+
+    #expect(NotificationModeration.spamSignal(for: notif, policy: F.policy()) == .selfURIReplyCloak)
+    let partitioned = NotificationModeration.partitionGroups([group([notif], type: .mention)], policy: F.policy())
+    #expect(partitioned.visible.isEmpty)
+    #expect(partitioned.foldedSpam.count == 1)
+  }
+
+  @Test("V2 own-repo reply cold-mention cloak folds unfollowed stranger bursts")
+  func ownRepoColdMentionCloakFolds() throws {
+    let spammer = try author("did:web:chainbot.test", following: false)
+    let notif = try notification(
+      from: spammer,
+      reason: "mention",
+      slug: "step2",
+      record: try postRecord(
+        text: "Hello victim @self.test",
+        parentURI: "at://did:web:chainbot.test/app.bsky.feed.post/step1",
+        rootURI: "at://did:web:chainbot.test/app.bsky.feed.post/step0"
+      )
+    )
+
+    #expect(NotificationModeration.spamSignal(for: notif, policy: F.policy()) == .ownRepoColdMentionCloak)
+    #expect(NotificationModeration.isListFiltered(notif, policy: F.policy()))
+  }
+
+  @Test("Legitimate OP self-threads, direct replies, and viewer-rooted thread mentions are preserved")
+  func legitimateThreadsAndRepliesPreserved() throws {
+    let journalist = try author("did:web:journalist.test", following: true)
+    let stranger = try author("did:web:stranger.test", following: false)
+
+    // 1. Followed author mentioning viewer inside their own OP self-thread
+    let followedSelfThreadMention = try notification(
+      from: journalist,
+      reason: "mention",
+      slug: "part2",
+      record: try postRecord(
+        text: "Credit to @self.test",
+        parentURI: "at://did:web:journalist.test/app.bsky.feed.post/part1",
+        rootURI: "at://did:web:journalist.test/app.bsky.feed.post/part1"
+      )
+    )
+    #expect(!NotificationModeration.isListFiltered(followedSelfThreadMention, policy: F.policy()))
+
+    // 2. Subscribed-post OP self-thread continuation (even if following state absent)
+    let subscribedOPThread = try notification(
+      from: stranger,
+      reason: "subscribed-post",
+      slug: "part2",
+      record: try postRecord(
+        text: "Thread 2/5",
+        parentURI: "at://did:web:stranger.test/app.bsky.feed.post/part1",
+        rootURI: "at://did:web:stranger.test/app.bsky.feed.post/part1"
+      )
+    )
+    #expect(!NotificationModeration.isListFiltered(subscribedOPThread, policy: F.policy()))
+
+    // 3. Direct reply from an unfollowed user (e.g. opt-in bot or normal reply)
+    let directReply = try notification(
+      from: stranger,
+      reason: "reply",
+      slug: "reply1",
+      record: try postRecord(
+        text: "Good kitty!",
+        parentURI: "at://\(Self.viewer)/app.bsky.feed.post/mypost",
+        rootURI: "at://\(Self.viewer)/app.bsky.feed.post/mypost"
+      )
+    )
+    #expect(!NotificationModeration.isListFiltered(directReply, policy: F.policy()))
+
+    // 4. Unfollowed user replying to their own reply inside a thread rooted by the viewer
+    let viewerRootedContinuation = try notification(
+      from: stranger,
+      reason: "mention",
+      slug: "followup",
+      record: try postRecord(
+        text: "Also @self.test one more note",
+        parentURI: "at://did:web:stranger.test/app.bsky.feed.post/reply1",
+        rootURI: "at://\(Self.viewer)/app.bsky.feed.post/mypost"
+      )
+    )
+    #expect(!NotificationModeration.isListFiltered(viewerRootedContinuation, policy: F.policy()))
+
+    // 5. Ordinary top-level cold mention (no reply cloaking)
+    let topLevelMention = try notification(
+      from: stranger,
+      reason: "mention",
+      slug: "hello",
+      record: try postRecord(text: "Hey @self.test check this out", parentURI: nil)
+    )
+    #expect(!NotificationModeration.isListFiltered(topLevelMention, policy: F.policy()))
   }
 }

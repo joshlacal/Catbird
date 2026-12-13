@@ -1526,6 +1526,7 @@ struct FeedsStartPage: View {
         }
         .modifier(DrawerBannerInset())
         .flexibleHeaderContent(height: bannerHeight + topInset)
+        .catbirdElevation(.floating)
         .background(inSideDrawer ? Color.clear : catbirdTheme.surface(.card))
 
         FeedsAccountIdentity(
@@ -1535,6 +1536,19 @@ struct FeedsStartPage: View {
         ) {
           accountAvatar
         }
+        .padding(Space.md)
+        .frame(maxWidth: .infinity)
+        .background {
+          if !inSideDrawer {
+            Radius.xl.shape
+              .fill(catbirdTheme.surface(.elevated))
+          }
+        }
+        .modifier(LaunchpadGlassChip(
+          radius: .xl,
+          isEnabled: inSideDrawer
+        ))
+        .contentShape(Radius.xl.shape)
         .padding(.horizontal, horizontalPadding)
         .padding(.top, Space.md)
         .padding(.bottom, Space.sm)

@@ -36,14 +36,14 @@ jobs:
       OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
     steps:
       - name: Checkout Catbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install verified osv-scanner
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
@@ -61,25 +61,25 @@ jobs:
               -not -path '*/SourcePackages/*' \
               -print0 | sort -z
           )
-          args=()
-          if [[ ${#lockfiles[@]} -gt 0 ]]; then
-            echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
-            for lf in "${lockfiles[@]}"; do
-              rel="${lf#./}"
-              echo "  - $rel"
-              args+=("--lockfile=$rel")
-            done
-          else
-            echo "No committed Package.resolved files found; running recursive fallback scan."
-            args+=("-r" "." "--allow-no-lockfiles")
+          if [[ ${#lockfiles[@]} -eq 0 ]]; then
+            echo "::error::No committed Package.resolved files found; refusing to pass without auditing dependencies." >&2
+            exit 1
           fi
+
+          args=()
+          echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
+          for lf in "${lockfiles[@]}"; do
+            rel="${lf#./}"
+            echo "  - $rel"
+            args+=("--lockfile=$rel")
+          done
 
           set +e
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
             --format=sarif --output-file="$RUNNER_TEMP/osv-results.sarif"
           sarif_status=$?
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
-            --format=json --output-file="$RUNNER_TEMP/osv-results.json"
+            --all-packages --format=json --output-file="$RUNNER_TEMP/osv-results.json"
           json_status=$?
           set -e
 
@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload SARIF artifact for Code Scanning
         if: steps.scan.outputs.has_sarif == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: osv-scanner-sarif
           path: ${{ runner.temp }}/osv-results.sarif
@@ -116,14 +116,23 @@ jobs:
 
           json_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "osv-results.json"
           if not json_path.is_file():
-              print("No OSV JSON report generated.")
-              sys.exit(0)
+              print("::error::No OSV JSON report generated.")
+              sys.exit(1)
 
           report = json.loads(json_path.read_text())
+          results = report.get("results", [])
+          scanned_sources = [r.get("source", {}).get("path", "unknown") for r in results]
+          audited_packages = sum(len(r.get("packages", [])) for r in results)
+
+          print(f"Audited {audited_packages} package(s) across {len(scanned_sources)} lockfile(s).")
+          if audited_packages == 0:
+              print("::error::osv-scanner audited 0 packages; expected at least one audited package.")
+              sys.exit(1)
+
           high_or_critical = []
           all_findings = []
 
-          for result in report.get("results", []):
+          for result in results:
               source = result.get("source", {}).get("path", "unknown")
               for pkg_entry in result.get("packages", []):
                   pkg = pkg_entry.get("package", {})
@@ -177,13 +186,13 @@ jobs:
       security-events: write
     steps:
       - name: Download SARIF artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: osv-scanner-sarif
           path: ${{ runner.temp }}/sarif
 
       - name: Upload SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/sarif/osv-results.sarif
           category: osv-scanner-swiftpm

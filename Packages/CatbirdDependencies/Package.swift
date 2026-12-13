@@ -26,7 +26,7 @@ let package = Package(
     ),
     .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.4"),
     .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "2.2.1"),
-    .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.11.0")
+    .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.20.0")
   ],
   targets: [
     .target(
