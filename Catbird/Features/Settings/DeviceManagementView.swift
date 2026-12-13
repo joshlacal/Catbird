@@ -11,12 +11,61 @@ struct DeviceManagementView: View {
     var showsModalDoneButton: Bool = false
     @State private var viewModel = DeviceManagementViewModel()
     @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
+    @State private var startFreshPrompt: StartFreshBackupPrompt?
+    @State private var isShowingRestoreBackupSheet = false
     /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
     /// that goes away for any reason cannot take the replacement recovery code with it.
     @State private var isShowingRevocationReport = false
 
     var body: some View {
         List {
+            if viewModel.currentDeviceIsPendingApproval && !(viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch) {
+                Section {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Label {
+                            Text("This Device Is Waiting for Approval")
+                                .appFont(AppTextRole.headline)
+                                .foregroundStyle(catbirdTheme.text(.primary))
+                        } icon: {
+                            Image(systemName: "lock.shield")
+                                .foregroundStyle(catbirdTheme.semantic(.warning))
+                        }
+
+                        Text("Restore your backup with your passkey or recovery code, approve this device from another signed-in device, or start fresh if you no longer have your previous device or backup.")
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
+
+                        if let startFreshFeedback = viewModel.startFreshFeedback {
+                            CatbirdNotice(tone: .success, message: Text(startFreshFeedback))
+                        }
+
+                        HStack(spacing: Space.sm) {
+                            Button("Restore Backup") {
+                                isShowingRestoreBackupSheet = true
+                            }
+                            .buttonStyle(.catbird(.primary, size: .sm))
+                            .disabled(viewModel.isStartingFresh)
+                            .accessibilityIdentifier("device-management-restore-backup")
+
+                            Button("Start Fresh") {
+                                Task { @MainActor in
+                                    let approvalState = await appState.loadDeviceApprovalState()
+                                    startFreshPrompt = StartFreshBackupPrompt(
+                                        isPendingDeviceApproval: true,
+                                        approvalState: approvalState
+                                    )
+                                }
+                            }
+                            .buttonStyle(.catbird(.outline, size: .sm, isLoading: viewModel.isStartingFresh))
+                            .disabled(viewModel.isStartingFresh)
+                            .accessibilityIdentifier("device-management-start-fresh")
+                        }
+                    }
+                    .padding(.vertical, Space.xs)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("device-management-pending-approval-banner")
+                }
+            }
             if viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch {
                 Section {
                     CatbirdNotice(
@@ -187,6 +236,29 @@ struct DeviceManagementView: View {
                 appState: appState,
                 discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
             )
+        }
+        .startFreshBackupConfirmation($startFreshPrompt) {
+            await viewModel.startFreshBackup(appState: appState)
+        }
+        .sheet(isPresented: $isShowingRestoreBackupSheet, onDismiss: {
+            Task { await viewModel.loadDevices() }
+        }) {
+            NavigationStack {
+                LabyrinthSettingsAndRestoreView(
+                    coordinator: appState.mlsCoordinator,
+                    currentDeviceId: appState.resolvedMLSDeviceID(),
+                    initialPresentation: .restore
+                )
+                .id(appState.mlsCoordinator?.accountDidHash)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") {
+                            isShowingRestoreBackupSheet = false
+                        }
+                    }
+                }
+            }
+            .environment(appState)
         }
         .alert("Remove Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
@@ -887,6 +959,7 @@ final class DeviceManagementViewModel {
     enum DeviceAction {
         case approve
         case revoke
+        case startFresh
         /// The device WAS removed; only a follow-up step (saving the report) failed.
         case removedWithWarning
 
@@ -894,6 +967,7 @@ final class DeviceManagementViewModel {
             switch self {
             case .approve: "Couldn’t Approve Device"
             case .revoke: "Couldn’t Remove Device"
+            case .startFresh: "Couldn’t Start Fresh"
             case .removedWithWarning: "Device Removed"
             }
         }
@@ -911,7 +985,15 @@ final class DeviceManagementViewModel {
     var recoveryNeedsAttention = false
     var hasCurrentRecoveryCode = false
     var identityMismatchDetected = false
+    var isStartingFresh = false
+    var startFreshFeedback: String?
     var currentDeviceId: String?
+
+    var currentDeviceIsPendingApproval: Bool {
+        devices.contains {
+            $0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .pendingApproval
+        }
+    }
     @ObservationIgnored private var latestRecoveryGeneration: UInt64 = 0
     @ObservationIgnored private var statusRefreshRevision: UInt64 = 0
     @ObservationIgnored private var accountDID: String?
@@ -954,11 +1036,49 @@ final class DeviceManagementViewModel {
     }
 
     @MainActor
+    func startFreshBackup(appState: AppState) async {
+        guard !isStartingFresh else { return }
+        initialize(appState: appState)
+        isStartingFresh = true
+        startFreshFeedback = nil
+        defer { isStartingFresh = false }
+
+        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+            failedAction = .startFresh
+            deleteError = NSError(
+                domain: "DeviceManagement",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: Self.coordinatorUnavailableMessage]
+            )
+            return
+        }
+
+        do {
+            _ = try await coordinator.startFreshLabyrinthBackup()
+            appState.clearPendingMLSRecoveryReceipts()
+            startFreshFeedback = String(
+                localized: "Started a fresh encrypted backup. Add a passkey or recovery code to protect it."
+            )
+            await loadDevices()
+        } catch {
+            let approvalState = await appState.loadDeviceApprovalState()
+            let mapped = BackupHubViewModel.startFreshErrorMessage(for: error, approvalState: approvalState)
+            failedAction = .startFresh
+            deleteError = NSError(
+                domain: "DeviceManagement",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: mapped]
+            )
+        }
+    }
+
+    @MainActor
     private func clearRecoveryState() {
         latestRecoveryGeneration = 0
         recoveryNeedsAttention = false
         hasCurrentRecoveryCode = false
         revocationReceipt = nil
+        startFreshFeedback = nil
     }
 
     @MainActor
@@ -1215,7 +1335,7 @@ final class DeviceManagementViewModel {
     static let incompleteRevocationMessage =
         "The removal didn’t fully finish, so the device is still listed. Try again."
     static let pendingDeviceCannotRemoveMessage =
-        "This device is still waiting for approval, so it can’t remove an approved device yet. Approve this device from one of your other devices, or remove the other device from a device that’s already approved."
+        "This device is still waiting for approval, so it can’t remove an approved device yet. Restore your backup, start fresh, or approve this device from one of your other devices."
     static let receiptNotSavedMessage =
         "The device was removed, but Catbird couldn’t save the removal report on this device. Review the report on screen now; it can’t be shown again later."
 

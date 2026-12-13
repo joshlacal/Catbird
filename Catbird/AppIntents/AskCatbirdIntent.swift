@@ -13,12 +13,23 @@ import Foundation
 /// signed-out gating, and `SceneRouteCoordinator` delivery stay unit-testable.
 enum AskCatbirdIntentRouter {
   @MainActor
+  static func isAppLocked(manager: AppStateManager = .shared) -> Bool {
+    if manager.appLock.shouldWithholdContent(for: manager.lifecycle) {
+      return true
+    }
+    return AppLockPreferenceStore.shared.isEnabled()
+      && manager.appLock.isLocked
+      && manager.lifecycle != .unauthenticated
+  }
+
+  @MainActor
   @discardableResult
   static func enqueue(
     prompt: String?,
     attachedURL: URL? = nil,
     accountDID: String?,
-    coordinator: SceneRouteCoordinator = .shared
+    coordinator: SceneRouteCoordinator = .shared,
+    isAppLocked: Bool = false
   ) throws -> SceneRouteCoordinator.DeliveryResult {
     guard let accountDID, !accountDID.isEmpty else {
       throw IntentError.notSignedIn
@@ -42,6 +53,10 @@ enum AskCatbirdIntentRouter {
 
     let trimmedPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedPrompt = trimmedPrompt?.isEmpty == false ? trimmedPrompt : nil
+
+    if isAppLocked {
+      coordinator.setDeliveryPaused(true)
+    }
 
     let preferredSceneID = coordinator.preferredSceneIDForExternalEvent()
     return coordinator.submit(
@@ -90,10 +105,14 @@ struct AskCatbirdIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult {
+    let manager = AppStateManager.shared
+    let isAppLocked = AskCatbirdIntentRouter.isAppLocked(manager: manager)
+    let accountDID = manager.lifecycle.userDID ?? (isAppLocked ? IntentAccountResolver.activeDID() : nil)
     try AskCatbirdIntentRouter.enqueue(
       prompt: prompt,
       attachedURL: nil,
-      accountDID: AppStateManager.shared.lifecycle.userDID
+      accountDID: accountDID,
+      isAppLocked: isAppLocked
     )
     return .result()
   }
@@ -146,10 +165,14 @@ struct AskCatbirdAboutURLIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult {
+    let manager = AppStateManager.shared
+    let isAppLocked = AskCatbirdIntentRouter.isAppLocked(manager: manager)
+    let accountDID = manager.lifecycle.userDID ?? (isAppLocked ? IntentAccountResolver.activeDID() : nil)
     try AskCatbirdIntentRouter.enqueue(
       prompt: prompt,
       attachedURL: url,
-      accountDID: AppStateManager.shared.lifecycle.userDID
+      accountDID: accountDID,
+      isAppLocked: isAppLocked
     )
     return .result()
   }

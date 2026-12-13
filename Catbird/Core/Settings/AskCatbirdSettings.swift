@@ -12,9 +12,19 @@ final class AskCatbirdSettings {
   static let minimumCatchUpUnreadCount = 20
 
   private enum Keys {
-    static let showThreadSummarizePill = "askCatbird.settings.showThreadSummarizePill"
-    static let showComposerWritingTools = "askCatbird.settings.showComposerWritingTools"
-    static let offerCatchUpAfterTimeAway = "askCatbird.settings.offerCatchUpAfterTimeAway"
+    static let showThreadSummarizePillPrefix = "askCatbird.settings.showThreadSummarizePill."
+    static let showComposerWritingToolsPrefix = "askCatbird.settings.showComposerWritingTools."
+    static let offerCatchUpAfterTimeAwayPrefix = "askCatbird.settings.offerCatchUpAfterTimeAway."
+
+    static func showThreadSummarizePill(_ accountDID: String) -> String {
+      showThreadSummarizePillPrefix + accountDID
+    }
+    static func showComposerWritingTools(_ accountDID: String) -> String {
+      showComposerWritingToolsPrefix + accountDID
+    }
+    static func offerCatchUpAfterTimeAway(_ accountDID: String) -> String {
+      offerCatchUpAfterTimeAwayPrefix + accountDID
+    }
     static func lastFeedVisit(_ accountDID: String) -> String {
       "askCatbird.catchUp.\(accountDID).lastFeedVisit"
     }
@@ -24,45 +34,79 @@ final class AskCatbirdSettings {
   }
 
   private let defaults: UserDefaults
-
-  /// Collapsed plain-text summary pill on long public threads (default OFF).
-  var showThreadSummarizePill: Bool {
-    didSet {
-      defaults.set(showThreadSummarizePill, forKey: Keys.showThreadSummarizePill)
-    }
-  }
-
-  /// Opt-in Writing Tools entry inside the Post Composer `+` menu and >300 overflow chips.
-  var showComposerWritingTools: Bool {
-    didSet {
-      defaults.set(showComposerWritingTools, forKey: Keys.showComposerWritingTools)
-    }
-  }
-
-  /// Opt-in "Catch up" pill after an extended absence from Home (default OFF).
-  var offerCatchUpAfterTimeAway: Bool {
-    didSet {
-      defaults.set(offerCatchUpAfterTimeAway, forKey: Keys.offerCatchUpAfterTimeAway)
-    }
-  }
+  private(set) var revision: Int = 0
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
-    self.showThreadSummarizePill = Self.boolValue(
+  }
+
+  /// Collapsed plain-text summary pill on long public threads (default OFF).
+  func showThreadSummarizePill(for accountDID: String) -> Bool {
+    _ = revision
+    guard !accountDID.isEmpty else { return false }
+    return Self.boolValue(
       in: defaults,
-      key: Keys.showThreadSummarizePill,
+      key: Keys.showThreadSummarizePill(accountDID),
       default: false
     )
-    self.showComposerWritingTools = Self.boolValue(
+  }
+
+  func setShowThreadSummarizePill(_ enabled: Bool, for accountDID: String) {
+    guard !accountDID.isEmpty else { return }
+    defaults.set(enabled, forKey: Keys.showThreadSummarizePill(accountDID))
+    revision &+= 1
+  }
+
+  /// Opt-in Writing Tools entry inside the Post Composer `+` menu and >300 overflow chips (default ON).
+  func showComposerWritingTools(for accountDID: String) -> Bool {
+    _ = revision
+    guard !accountDID.isEmpty else { return true }
+    return Self.boolValue(
       in: defaults,
-      key: Keys.showComposerWritingTools,
+      key: Keys.showComposerWritingTools(accountDID),
       default: true
     )
-    self.offerCatchUpAfterTimeAway = Self.boolValue(
+  }
+
+  func setShowComposerWritingTools(_ enabled: Bool, for accountDID: String) {
+    guard !accountDID.isEmpty else { return }
+    defaults.set(enabled, forKey: Keys.showComposerWritingTools(accountDID))
+    revision &+= 1
+  }
+
+  /// Opt-in "Catch up" pill after an extended absence from Home (default OFF).
+  func offerCatchUpAfterTimeAway(for accountDID: String) -> Bool {
+    _ = revision
+    guard !accountDID.isEmpty else { return false }
+    return Self.boolValue(
       in: defaults,
-      key: Keys.offerCatchUpAfterTimeAway,
+      key: Keys.offerCatchUpAfterTimeAway(accountDID),
       default: false
     )
+  }
+
+  func setOfferCatchUpAfterTimeAway(_ enabled: Bool, for accountDID: String) {
+    guard !accountDID.isEmpty else { return }
+    defaults.set(enabled, forKey: Keys.offerCatchUpAfterTimeAway(accountDID))
+    revision &+= 1
+  }
+
+  func clear(for accountDID: String) {
+    Self.clear(for: accountDID, in: defaults)
+    revision &+= 1
+  }
+
+  func notifyPreferencesChanged() {
+    revision &+= 1
+  }
+
+  nonisolated static func clear(for accountDID: String, in defaults: UserDefaults = .standard) {
+    guard !accountDID.isEmpty else { return }
+    defaults.removeObject(forKey: Keys.showThreadSummarizePill(accountDID))
+    defaults.removeObject(forKey: Keys.showComposerWritingTools(accountDID))
+    defaults.removeObject(forKey: Keys.offerCatchUpAfterTimeAway(accountDID))
+    defaults.removeObject(forKey: Keys.lastFeedVisit(accountDID))
+    defaults.removeObject(forKey: Keys.lastCatchUpDismissed(accountDID))
   }
 
   func recordFeedVisit(for accountDID: String, at date: Date = Date()) {
@@ -83,7 +127,7 @@ final class AskCatbirdSettings {
   }
 
   func shouldOfferCatchUp(for accountDID: String, unreadCount: Int, now: Date = Date()) -> Bool {
-    guard offerCatchUpAfterTimeAway,
+    guard offerCatchUpAfterTimeAway(for: accountDID),
           !accountDID.isEmpty,
           unreadCount >= Self.minimumCatchUpUnreadCount else {
       return false

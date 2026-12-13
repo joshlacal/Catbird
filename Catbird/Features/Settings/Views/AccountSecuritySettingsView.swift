@@ -125,6 +125,7 @@ struct AccountSecuritySettingsView: View {
             mountedAccountDID = appState.userDID
             mountedAccountRevision = AppStateManager.shared.settingsAccountContextRevision
             draftSyncOn = ExperimentalSettings.shared.draftSyncEnabled
+            await appState.probeCircleCapabilitiesIfNeeded()
             await signOutPreflight.refreshApprovalState(using: appState)
             await loadAccountDetails()
         }

@@ -18,14 +18,15 @@ enum SettingsSearchSummaryFormatter {
   static func summary(
     for entry: SettingsSearchEntry,
     appState: AppState,
-    appLockEnabled: Bool = AppStateManager.shared.appLock.isEnabled
+    appLockEnabled: Bool? = nil
   ) -> String {
-    summary(
+    let resolvedAppLockEnabled = appLockEnabled ?? AppStateManager.shared.appLock.isEnabled
+    return summary(
       for: entry,
       confirmedValue: confirmedValue(
         for: entry.target,
         appState: appState,
-        appLockEnabled: appLockEnabled
+        appLockEnabled: resolvedAppLockEnabled
       )
     )
   }
@@ -35,13 +36,13 @@ enum SettingsSearchSummaryFormatter {
   static func confirmedValue(
     for target: SettingsTarget,
     appState: AppState,
-    appLockEnabled: Bool = AppStateManager.shared.appLock.isEnabled
+    appLockEnabled: Bool? = nil
   ) -> String? {
     guard let controlID = target.control?.rawValue else {
       return target.screen == .notifications ? appState.notificationManager.settingsSummary : nil
     }
     if controlID == "account.appLock" {
-      return booleanLabel(appLockEnabled)
+      return booleanLabel(appLockEnabled ?? AppStateManager.shared.appLock.isEnabled)
     }
     guard appState.appSettings.persistenceState == .ready else { return nil }
     return persistedControlValue(

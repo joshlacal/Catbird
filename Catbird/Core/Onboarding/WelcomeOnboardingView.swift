@@ -28,6 +28,7 @@ public struct WelcomeOnboardingView: View {
   @State private var boundUserDID: String?
   @State private var didFailToLoadInterests = false
   @State private var isShowingUnsavedConfirmation = false
+  @State private var pendingPrimerFocusDetent: Int?
 
   private let isReplay: Bool
   private let initialStep: Int?
@@ -87,11 +88,12 @@ public struct WelcomeOnboardingView: View {
         onSignOut: {
           Task { @MainActor in
             let did = appState.userDID
+            appState.onboardingManager.cancelAllDetachedCommitTasks()
             appState.onboardingManager.isSignupQueued = false
             appState.onboardingManager.signupQueueState = nil
             appState.onboardingManager.showWelcomeSheet = false
             closeOnboardingSheet()
-            try? await AppStateManager.shared.authentication.removeAccount(did: did)
+            try? await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: true)
           }
         }
       )
@@ -187,7 +189,9 @@ public struct WelcomeOnboardingView: View {
     case .spatialPrimer(let cohort):
       OnboardingSpatialPrimerView(
         cohort: cohort,
-        onContinueToCalibration: { advanceFromPrimerToCalibration(cohort: cohort) },
+        onContinueToCalibration: { focusDetent in
+          advanceFromPrimerToCalibration(cohort: cohort, focusDetent: focusDetent)
+        },
         onSkipToTimeline: { skipToTimelineImmediately(step: "spatialPrimer") }
       )
       .transition(.opacity)
@@ -331,6 +335,10 @@ public struct WelcomeOnboardingView: View {
   private func ensureSceneViewModelPrepared() async {
     if let preconfiguredSceneViewModel {
       if sceneViewModel == nil {
+        if let pendingDetent = pendingPrimerFocusDetent {
+          preconfiguredSceneViewModel.applyPrimerFocusDetent(pendingDetent)
+          pendingPrimerFocusDetent = nil
+        }
         self.sceneViewModel = preconfiguredSceneViewModel
       }
       if resumeStep == 2 && !preconfiguredSceneViewModel.hasPreparedSetup && !preconfiguredSceneViewModel.isSolvingBundle {
@@ -404,6 +412,10 @@ public struct WelcomeOnboardingView: View {
       }
     }
     guard !Task.isCancelled, appState.userDID == accountDID else { return }
+    if let pendingDetent = pendingPrimerFocusDetent {
+      created.applyPrimerFocusDetent(pendingDetent)
+      pendingPrimerFocusDetent = nil
+    }
     boundUserDID = accountDID
     sceneViewModel = created
   }
@@ -424,7 +436,13 @@ public struct WelcomeOnboardingView: View {
   // MARK: - Navigation
 
   @MainActor
-  private func advanceFromPrimerToCalibration(cohort: OnboardingCohortBranch) {
+  private func advanceFromPrimerToCalibration(cohort: OnboardingCohortBranch, focusDetent: Int) {
+    if let vm = sceneViewModel {
+      vm.applyPrimerFocusDetent(focusDetent)
+      pendingPrimerFocusDetent = nil
+    } else {
+      pendingPrimerFocusDetent = focusDetent
+    }
     if sceneViewModel?.shouldFallbackToLegacySuggested == true, !isReplay {
       Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
         flowState = .offlineFallbackSuggestedAccounts
@@ -566,9 +584,9 @@ public struct WelcomeOnboardingView: View {
 private struct WelcomeSheetFrameModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS)
-    content.frame(minWidth: 680, idealWidth: 740, minHeight: 560, idealHeight: 600)
+      content.frame(minWidth: 680, idealWidth: 740, minHeight: 560, idealHeight: 600)
     #else
-    content
+      content
     #endif
   }
 }
@@ -576,14 +594,14 @@ private struct WelcomeSheetFrameModifier: ViewModifier {
 private struct WelcomeInlineToolbarTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
+      content.toolbarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }
 
-/// Shared sheet presenter for `ScenePeekSheet` and the optional `Feed Pace & Filters` sheet.
+/// Shared sheet presenter for `ScenePeekSheet`.
 struct WelcomeOnboardingSheetsModifier: ViewModifier {
   let viewModel: SceneOnboardingViewModel?
 
@@ -616,41 +634,6 @@ struct WelcomeOnboardingSheetsModifier: ViewModifier {
             onMemberAppear: { did in vm.requestPeekProfiles(aroundMember: did) },
             onClose: { vm.closePeek() }
           )
-          .catbirdSheetChrome(detents: [.medium, .large])
-        }
-      }
-      .sheet(
-        isPresented: Binding(
-          get: { viewModel?.isShowingTasteTuneSheet ?? false },
-          set: { presented in
-            if !presented, let vm = viewModel, vm.isShowingTasteTuneSheet {
-              vm.cancelOptionalTasteTuneSheet()
-            }
-          }
-        )
-      ) {
-        if let vm = viewModel {
-          NavigationStack {
-            TasteCalibrationBeatView(
-              viewModel: vm,
-              isPresentedAsOptionalSheet: true,
-              onDoneSheet: {
-                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
-              }
-            )
-            .navigationTitle(Text("Feed Pace & Filters", comment: "Modal sheet title for optional feed pace and repost filters."))
-            .modifier(WelcomeInlineToolbarTitleModifier())
-            .catbirdSheetToolbar(
-              cancelTitle: "Cancel",
-              onCancel: {
-                vm.cancelOptionalTasteTuneSheet()
-              },
-              confirmTitle: "Apply",
-              onConfirm: {
-                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
-              }
-            )
-          }
           .catbirdSheetChrome(detents: [.medium, .large])
         }
       }

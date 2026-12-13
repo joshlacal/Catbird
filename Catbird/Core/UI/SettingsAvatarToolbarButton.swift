@@ -11,20 +11,16 @@ struct SettingsAvatarToolbarButton: View {
   private static let refreshThrottleInterval: TimeInterval = 600 // 10 minutes
   private static let menuAvatarSize: CGFloat = AvatarSize.sm
   @State private var avatarImages: [String: PlatformImage] = [:]
-  @State private var activeFilterCount: Int = 0
   @State private var showingFallbackAccountSwitcher = false
 
   let action: () -> Void
   let onOpenProfile: (() -> Void)?
-  let onOpenQuickFilters: (() -> Void)?
 
   init(
     onOpenProfile: (() -> Void)? = nil,
-    onOpenQuickFilters: (() -> Void)? = nil,
     action: @escaping () -> Void
   ) {
     self.onOpenProfile = onOpenProfile
-    self.onOpenQuickFilters = onOpenQuickFilters
     self.action = action
   }
 
@@ -32,7 +28,7 @@ struct SettingsAvatarToolbarButton: View {
     let accounts = appStateManager.authentication.availableAccounts
 
     Menu {
-      navigationSection(accounts: accounts)
+      navigationSection()
 
       Divider()
 
@@ -50,7 +46,7 @@ struct SettingsAvatarToolbarButton: View {
     .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
     .accessibilityHint(
       Text(
-        "Opens Profile, Quick Filters, account switching, and Settings.",
+        "Opens Profile, account switching, and Settings.",
         comment: "Accessibility hint for the toolbar avatar menu button."
       )
     )
@@ -59,12 +55,6 @@ struct SettingsAvatarToolbarButton: View {
       await refreshAccountProfiles(for: accounts)
       await loadAvatars(for: appStateManager.authentication.availableAccounts)
     }
-    .modifier(
-      QuickFilterCountObserverModifier(
-        isEnabled: onOpenQuickFilters != nil,
-        activeFilterCount: $activeFilterCount
-      )
-    )
     .sheet(isPresented: $showingFallbackAccountSwitcher) {
       AccountSwitcherView()
         .applyAppStateEnvironment(appState)
@@ -74,31 +64,11 @@ struct SettingsAvatarToolbarButton: View {
   }
 
   @ViewBuilder
-  private func navigationSection(accounts: [AuthenticationManager.AccountInfo]) -> some View {
-    let _ = accounts
-
+  private func navigationSection() -> some View {
     Button(action: openProfile) {
       Label("View Profile", systemImage: "person.crop.circle")
     }
     .accessibilityIdentifier("toolbar.accountMenu.profile")
-
-    if let onOpenQuickFilters {
-      Button(action: onOpenQuickFilters) {
-        Label(
-          "Quick Filters",
-          systemImage: activeFilterCount > 0
-            ? "line.3.horizontal.decrease.circle.fill"
-            : "line.3.horizontal.decrease.circle"
-        )
-        if activeFilterCount > 0 {
-          Text(
-            "\(activeFilterCount) active",
-            comment: "Subtitle in Home master menu showing how many feed quick filters are active."
-          )
-        }
-      }
-      .accessibilityIdentifier("home.quickFilter")
-    }
   }
 
   @ViewBuilder
@@ -259,6 +229,39 @@ struct SettingsAvatarToolbarButton: View {
     }
     guard !Task.isCancelled, !loaded.isEmpty else { return }
     avatarImages.merge(loaded) { current, _ in current }
+  }
+}
+
+// MARK: - Home Quick Filter Toolbar Button
+
+struct HomeQuickFilterToolbarButton: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @State private var activeFilterCount: Int = 0
+
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Image(
+        systemName: activeFilterCount > 0
+          ? "line.3.horizontal.decrease.circle.fill"
+          : "line.3.horizontal.decrease.circle"
+      )
+      .foregroundStyle(activeFilterCount > 0 ? catbirdTheme.accentChrome : catbirdTheme.text(.primary))
+    }
+    .accessibilityLabel(Text("Quick Filters", comment: "Accessibility label for the Home feed quick filters toolbar button."))
+    .accessibilityValue(
+      activeFilterCount > 0
+        ? Text("\(activeFilterCount) active", comment: "Accessibility value showing how many feed quick filters are active.")
+        : Text("")
+    )
+    .accessibilityIdentifier("home.quickFilter")
+    .modifier(
+      QuickFilterCountObserverModifier(
+        isEnabled: true,
+        activeFilterCount: $activeFilterCount
+      )
+    )
   }
 }
 

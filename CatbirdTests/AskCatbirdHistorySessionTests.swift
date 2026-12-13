@@ -347,7 +347,7 @@ struct AskCatbirdHistorySessionTests {
   private func makeSummary(
     accountDID: String? = nil, kind: CopilotContextKind = .thread, contextTitle: String = "Thread",
     title: String = "Title", snippet: String = "Snippet",
-    lastRoute: CopilotExecutionRoute? = .privateCloudCompute, updatedAt: Date = Date()
+    lastRoute: CopilotModelRoute? = .privateCloudCompute, updatedAt: Date = Date()
   ) -> CopilotConversationSummary {
     CopilotConversationSummary(
       id: UUID(), accountDID: accountDID ?? account, contextKind: kind, contextTitle: contextTitle,
@@ -358,7 +358,7 @@ struct AskCatbirdHistorySessionTests {
     latestConversation: (@Sendable (String, CopilotContext) async throws -> CopilotConversation?)? = nil,
     save: (@Sendable (CopilotConversation) async throws -> Void)? = nil,
     delete: (@Sendable (UUID, String) async throws -> Void)? = nil,
-    clear: (@Sendable (String) async throws -> Void)? = nil,
+    clear: (@Sendable (String) async -> Void)? = nil,
     summaries: (@Sendable (String, CopilotHistoryFilter) async throws -> [CopilotConversationSummary])? = nil,
     conversation: (@Sendable (UUID, String) async throws -> CopilotConversation?)? = nil
   ) -> AskCatbirdHistorySession.Store {

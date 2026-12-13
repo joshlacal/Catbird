@@ -4,24 +4,8 @@ name: macOS Build
 # Mac app or macOS unit tests could merge unnoticed. This builds and runs the
 # MacOSTests test plan for macOS.
 
+# Runs on main/staging pushes and on-demand dispatch to keep PR xcode-27 queues lean.
 on:
-  pull_request:
-    paths:
-      - "Catbird/**"
-      - "CatbirdFeedWidget/**"
-      - "CatbirdNotificationWidget/**"
-      - "NotificationServiceExtension/**"
-      - "SharedDraftImporter/**"
-      - "CatbirdTests/**"
-      - "Catbird.xcodeproj/**"
-      - "TestPlans/**"
-      - "Packages/**"
-      - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-      - ".github/actions/setup-xcode-workspace/**"
-      - ".github/workflows/macos-build.yml"
-      - ".github/ci/ios-dependencies.json"
-      - "ci_scripts/macros.json"
-      - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
     paths:
