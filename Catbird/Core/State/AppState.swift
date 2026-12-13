@@ -2958,6 +2958,9 @@ final class AppState {
     for circleAccount in circleKeysToDelete {
       deleteAccountItem(service: circlesService, account: circleAccount, accessGroup: nil, dataProtection: true)
     }
+    if !preservingCircleKeys {
+      CircleKeyStore.invalidateCachedBlobs(accountDID: accountDid)
+    }
 
     // Sweep legacy pre-clean-slate shared MLS Keychain services (`blue.catbird.mls`, `MLS`, etc.)
     let candidateGroups: [String?] = accessGroup == nil ? [nil] : [accessGroup, nil]
@@ -4133,6 +4136,7 @@ final class AppState {
       transportOverride: transportOverride
     )
     try? CircleKeyStore.wipe(accountDID: did, keychain: SystemCircleKeychain())
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
     wipeLocalMLSArtifacts(
       for: did,
       storageRoot: storageRoot,
@@ -4288,7 +4292,7 @@ final class AppState {
   /// open coordinator out of `mlsCoordinator` and clears every in-memory chat value. Persistent
   /// state is untouched; the caller decides whether to close or erase it.
   @MainActor
-  private func detachMLSRuntime() -> MLSClientCoordinator? {
+  private func detachMLSRuntime() async -> MLSClientCoordinator? {
     pendingMLSDeviceRevocationReceipt = nil
     pendingMLSRecoveryCodeReceipt = nil
     pendingMLSPasskeyRekeyReceipt = nil
@@ -4305,6 +4309,7 @@ final class AppState {
     mlsUnreadCount = 0
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: userDID)
     return coordinator
   }
 
@@ -4316,7 +4321,7 @@ final class AppState {
   /// `eraseMLSFromThisDevice()`.
   @MainActor
   func closeMLSForSignOut() async {
-    guard let coordinator = detachMLSRuntime() else { return }
+    guard let coordinator = await detachMLSRuntime() else { return }
     _ = await Self.runBoundedAsync(timeoutSeconds: 1.5) {
       await coordinator.close()
     }
@@ -4330,7 +4335,7 @@ final class AppState {
   func eraseMLSFromThisDevice() async {
     let accountDid = userDID
     let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
-    var coordinator = detachMLSRuntime()
+    var coordinator = await detachMLSRuntime()
 
     let activeClientDid = (await client.getActiveAccountInfo()).did
     if activeClientDid == accountDid {
@@ -4389,6 +4394,7 @@ final class AppState {
     } catch {
       logger.error("Circles: key wipe while erasing chats failed: \(error.localizedDescription)")
     }
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: accountDid)
     Self.wipeLocalMLSArtifacts(for: accountDid)
     await MLSImageCache.shared.purge(for: accountDid)
   }

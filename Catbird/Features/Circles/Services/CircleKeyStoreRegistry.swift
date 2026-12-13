@@ -11,7 +11,9 @@ import Foundation
 /// serialize on one actor, however many managers or coordinators come and go.
 ///
 /// Stores are held strongly (one small actor per account signed in during
-/// the process); a store holds no key material in memory.
+/// the process). Each store caches decoded Space blobs during an active
+/// session and evicts them on lifecycle teardown (account switch, sign-out,
+/// chat erasure, account deletion) and Keychain wipe via `invalidate(accountDID:)`.
 final class CircleKeyStoreRegistry: @unchecked Sendable {
   static let shared = CircleKeyStoreRegistry()
 
@@ -27,6 +29,21 @@ final class CircleKeyStoreRegistry: @unchecked Sendable {
       let store = CircleKeyStore(accountDID: accountDID, keychain: makeKeychain())
       stores[accountDID] = store
       return store
+    }
+  }
+
+  /// Evicts all in-memory cached blobs for `accountDID` without replacing the
+  /// account's actor instance (preserving I5 serialization).
+  func invalidate(accountDID: String) async {
+    let trimmed = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let matching = lock.withLock {
+      stores.compactMap { key, store in
+        key == accountDID || key.caseInsensitiveCompare(trimmed) == .orderedSame ? store : nil
+      }
+    }
+    for store in matching {
+      await store.clearCache()
     }
   }
 }
