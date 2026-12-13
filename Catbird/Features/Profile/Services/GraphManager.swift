@@ -179,6 +179,10 @@ final class GraphManager {
   @ObservationIgnored @MainActor private var activeBlockRefreshTask: Task<Set<String>, Error>?
   @ObservationIgnored @MainActor private var muteCacheGeneration: UInt64 = 0
   @ObservationIgnored @MainActor private var blockCacheGeneration: UInt64 = 0
+  @ObservationIgnored @MainActor private var pendingMuteAdditions: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingMuteRemovals: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingBlockAdditions: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingBlockRemovals: Set<String> = []
 
   /// Single page returned by paginated DID list endpoints (`getMutes`, `getBlocks`).
   struct PaginatedDIDPage: Sendable, Equatable {
@@ -187,11 +191,13 @@ final class GraphManager {
   }
 
   /// Injectable clock for TTL evaluation (defaults to `Date.init`).
-  @ObservationIgnored var nowProvider: @Sendable () -> Date = Date.init
+  @ObservationIgnored @MainActor var nowProvider: @Sendable () -> Date = Date.init
 
   /// Optional test seams for paginated mute and block fetches.
-  @ObservationIgnored var fetchMutesPageOverride: (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
-  @ObservationIgnored var fetchBlocksPageOverride: (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
+  @ObservationIgnored @MainActor var fetchMutesPageOverride:
+    (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
+  @ObservationIgnored @MainActor var fetchBlocksPageOverride:
+    (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
   
   // Cache invalidation strategies
   enum CacheInvalidationReason {
@@ -258,6 +264,8 @@ final class GraphManager {
         muteCacheGeneration &+= 1
         activeMuteRefreshTask?.cancel()
         activeMuteRefreshTask = nil
+        pendingMuteAdditions.removeAll()
+        pendingMuteRemovals.removeAll()
         muteCache.removeAll()
         threadMuteOverrides.removeAll()
         lastMutesUpdate = nil
@@ -266,6 +274,8 @@ final class GraphManager {
         blockCacheGeneration &+= 1
         activeBlockRefreshTask?.cancel()
         activeBlockRefreshTask = nil
+        pendingBlockAdditions.removeAll()
+        pendingBlockRemovals.removeAll()
         blockCache.removeAll()
         lastBlocksUpdate = nil
 
@@ -322,6 +332,10 @@ final class GraphManager {
     activeMuteRefreshTask = nil
     activeBlockRefreshTask?.cancel()
     activeBlockRefreshTask = nil
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
   }
 
   /// Hydrates mute and block caches lazily when their TTL has expired.
@@ -1134,11 +1148,15 @@ final class GraphManager {
     let pageOverride = fetchBlocksPageOverride
     let client = atProtoClient
     let logger = self.logger
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
 
     let task = Task<Set<String>, Error> { @MainActor [weak self] in
       defer {
         if let self, self.blockCacheGeneration == generation {
           self.activeBlockRefreshTask = nil
+          self.pendingBlockAdditions.removeAll()
+          self.pendingBlockRemovals.removeAll()
         }
       }
 
@@ -1168,9 +1186,14 @@ final class GraphManager {
         guard let self, !Task.isCancelled, self.blockCacheGeneration == generation else {
           throw CancellationError()
         }
-        self.blockCache = collectedBlocks
+        var mergedBlocks = collectedBlocks
+        mergedBlocks.subtract(self.pendingBlockRemovals)
+        mergedBlocks.formUnion(self.pendingBlockAdditions)
+        self.pendingBlockAdditions.removeAll()
+        self.pendingBlockRemovals.removeAll()
+        self.blockCache = mergedBlocks
         self.lastBlocksUpdate = self.nowProvider()
-        return collectedBlocks
+        return mergedBlocks
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -1352,11 +1375,15 @@ final class GraphManager {
     let pageOverride = fetchMutesPageOverride
     let client = atProtoClient
     let logger = self.logger
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
 
     let task = Task<Set<String>, Error> { @MainActor [weak self] in
       defer {
         if let self, self.muteCacheGeneration == generation {
           self.activeMuteRefreshTask = nil
+          self.pendingMuteAdditions.removeAll()
+          self.pendingMuteRemovals.removeAll()
         }
       }
 
@@ -1386,9 +1413,14 @@ final class GraphManager {
         guard let self, !Task.isCancelled, self.muteCacheGeneration == generation else {
           throw CancellationError()
         }
-        self.muteCache = collectedMutes
+        var mergedMutes = collectedMutes
+        mergedMutes.subtract(self.pendingMuteRemovals)
+        mergedMutes.formUnion(self.pendingMuteAdditions)
+        self.pendingMuteAdditions.removeAll()
+        self.pendingMuteRemovals.removeAll()
+        self.muteCache = mergedMutes
         self.lastMutesUpdate = self.nowProvider()
-        return collectedMutes
+        return mergedMutes
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -1811,35 +1843,45 @@ final class GraphManager {
   /// Adds a DID to the block cache
   /// - Parameter did: The DID to add to the block cache
   @MainActor
-  private func addToBlockCache(did: String) {
+  func addToBlockCache(did: String) {
     blockCache.insert(did)
-    if lastBlocksUpdate == nil {
-      lastBlocksUpdate = Date()
+    if activeBlockRefreshTask != nil {
+      pendingBlockRemovals.remove(did)
+      pendingBlockAdditions.insert(did)
     }
   }
 
   /// Removes a DID from the block cache
   /// - Parameter did: The DID to remove from the block cache
   @MainActor
-  private func removeFromBlockCache(did: String) {
+  func removeFromBlockCache(did: String) {
     blockCache.remove(did)
+    if activeBlockRefreshTask != nil {
+      pendingBlockAdditions.remove(did)
+      pendingBlockRemovals.insert(did)
+    }
   }
 
   /// Adds a DID to the mute cache
   /// - Parameter did: The DID to add to the mute cache
   @MainActor
-  private func addToMuteCache(did: String) {
+  func addToMuteCache(did: String) {
     muteCache.insert(did)
-    if lastMutesUpdate == nil {
-      lastMutesUpdate = Date()
+    if activeMuteRefreshTask != nil {
+      pendingMuteRemovals.remove(did)
+      pendingMuteAdditions.insert(did)
     }
   }
 
   /// Removes a DID from the mute cache
   /// - Parameter did: The DID to remove from the mute cache
   @MainActor
-  private func removeFromMuteCache(did: String) {
+  func removeFromMuteCache(did: String) {
     muteCache.remove(did)
+    if activeMuteRefreshTask != nil {
+      pendingMuteAdditions.remove(did)
+      pendingMuteRemovals.insert(did)
+    }
   }
 
   /// Invalidates the following cache
