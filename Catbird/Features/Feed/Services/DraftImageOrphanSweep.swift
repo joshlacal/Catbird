@@ -175,6 +175,17 @@ struct DraftImageOrphanSweep {
       return report
     }
 
+    await sweepCandidates(in: discovery, using: activeJanitor, snapshot: snapshot, report: &report)
+    Self.log(report)
+    return report
+  }
+
+  private func sweepCandidates(
+    in discovery: Discovery,
+    using activeJanitor: DraftImageFileJanitor,
+    snapshot: DraftImageFileJanitor.ReferenceSnapshot,
+    report: inout Report
+  ) async {
     let batchSize = max(1, batchSize)
     var start = discovery.candidates.startIndex
     while start < discovery.candidates.endIndex {
@@ -209,8 +220,6 @@ struct DraftImageOrphanSweep {
       start = end
       await Task.yield()
     }
-    Self.log(report)
-    return report
   }
 
   /// Lists the managed files directly in `directory` last modified at least `minimumUnusedAge`
