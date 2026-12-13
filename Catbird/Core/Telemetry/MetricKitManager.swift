@@ -8,7 +8,6 @@ import OSLog
 /// Features:
 /// - Subscribes to daily metric and diagnostic payloads
 /// - Tracks extended launch measurements
-/// - Provides custom signpost logging for key operations
 /// - Logs payload summaries (payloads are not stored on disk)
 @available(iOS 26, macOS 26, *)
 @MainActor
@@ -22,39 +21,19 @@ final class MetricKitManager: NSObject, @unchecked Sendable {
   
   private let metricLogger = Logger(subsystem: "blue.catbird", category: "MetricKit")
   private var isSubscribed = false
-  
-  /// Custom metric log handles for various app operations
-  nonisolated static let feedLoadingLog: OSLog = MXMetricManager.makeLogHandle(category: "FeedLoading")
-  nonisolated static let imageLoadingLog: OSLog = MXMetricManager.makeLogHandle(category: "ImageLoading")
-  nonisolated static let networkRequestLog: OSLog = MXMetricManager.makeLogHandle(category: "NetworkRequest")
-  nonisolated static let authenticationLog: OSLog = MXMetricManager.makeLogHandle(category: "Authentication")
-  nonisolated static let composerLog: OSLog = MXMetricManager.makeLogHandle(category: "Composer")
-  nonisolated static let mlsOperationLog: OSLog = MXMetricManager.makeLogHandle(category: "MLSOperation")
 
-  nonisolated var feedLoadingLog: OSLog { Self.feedLoadingLog }
-  nonisolated var imageLoadingLog: OSLog { Self.imageLoadingLog }
-  nonisolated var networkRequestLog: OSLog { Self.networkRequestLog }
-  nonisolated var authenticationLog: OSLog { Self.authenticationLog }
-  nonisolated var composerLog: OSLog { Self.composerLog }
-  nonisolated var mlsOperationLog: OSLog { Self.mlsOperationLog }
   // MARK: - Launch Task IDs
-  
+
   /// Task ID for extended launch measurement tracking
   private var launchTaskID: MXLaunchTaskID?
-  
+
   // MARK: - Initialization
-  
+
   private override init() {
     super.init()
-    setupLogHandles()
   }
-  
+
   // MARK: - Setup
-  
-  /// Sets up custom metric log handles for signpost-based metrics
-  private func setupLogHandles() {
-    metricLogger.info("✅ MetricKit log handles created")
-  }
   
   /// Starts the MetricKit manager and subscribes to metric payloads
   func start() {

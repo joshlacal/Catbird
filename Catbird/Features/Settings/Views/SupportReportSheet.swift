@@ -72,6 +72,7 @@ struct SupportReportSheet: View {
     }
     .onDisappear {
       viewModel.cancelPendingTasks()
+      viewModel.cleanupExportedFiles()
     }
   }
 
