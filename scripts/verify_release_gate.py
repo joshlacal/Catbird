@@ -11,13 +11,18 @@ promotion, or GitHub Release publication:
   3. GitHub Check Runs verification for the tagged commit SHA requiring passing
      conclusions for active CI workflows (such as Release Build and Workflow
      Lint).
-  4. `Catbird.xcodeproj/project.pbxproj` version parity: all target build
-     configurations must match the tag's `MAJOR.MINOR.PATCH` for
-     `MARKETING_VERSION` and share a strictly higher `CURRENT_PROJECT_VERSION`
-     than the previous semantic version release tag.
+  4. `Catbird.xcodeproj/project.pbxproj` version parity: all shipping
+     app/extension target build configurations (excluding test targets
+     `CatbirdTests` and `CatbirdUITests`) must match the tag's 3-part
+     `MAJOR.MINOR.PATCH` for `MARKETING_VERSION` and share a strictly higher
+     `CURRENT_PROJECT_VERSION` than the previous semantic version release tag.
   5. Archived `Info.plist` verification (`verify-plist` subcommand) confirming
      `CFBundleShortVersionString` and `CFBundleVersion` match the validated
      release version and build number before packaging.
+  6. Authenticated symmetric artifact encryption/decryption (`encrypt-artifact`
+     and `decrypt-artifact` subcommands) using PBKDF2-HMAC-SHA256 +
+     AES-256-CBC + HMAC-SHA256 (Encrypt-then-MAC) so signed iOS IPAs are never
+     uploaded unencrypted as GitHub Actions artifacts on a public repository.
 
 Uses only the Python 3 standard library and never prints authentication tokens.
 """
@@ -26,6 +31,8 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -33,6 +40,7 @@ import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +63,21 @@ DEFAULT_REQUIRED_CHECKS = (
     "gitleaks",
 )
 DEFAULT_CONDITIONAL_CHECKS = ("workflow-lint",)
+
+TEST_TARGET_PRODUCT_TYPES = frozenset(
+    {
+        "com.apple.product-type.bundle.unit-test",
+        "com.apple.product-type.bundle.ui-testing",
+    }
+)
+EXCLUDED_TEST_TARGET_NAMES = frozenset({"CatbirdTests", "CatbirdUITests"})
+
+ARTIFACT_ENC_MAGIC = b"CATBIRD_ENC_V1\x00\x00"
+ARTIFACT_ENC_SALT_LEN = 32
+ARTIFACT_ENC_IV_LEN = 16
+ARTIFACT_ENC_MAC_LEN = 32
+ARTIFACT_ENC_PBKDF2_ITERATIONS = 600_000
+ARTIFACT_ENC_CHUNK_SIZE = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -92,6 +115,8 @@ class BuildConfigVersion:
   bundle_id: str | None
   marketing_version: str | None
   build_number: str | None
+  target_name: str | None = None
+  product_type: str | None = None
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -157,12 +182,12 @@ def _unquote_pbxproj_value(raw: str) -> str:
   return value
 
 
-def _extract_pbxproj_blocks(text: str) -> list[tuple[str, str, str]]:
-  """Extract (id, comment_name, body) for every XCBuildConfiguration block."""
+def _extract_pbxproj_objects(text: str, isa_types: set[str]) -> list[tuple[str, str, str, str]]:
+  """Extract (id, comment_name, isa, body) for matching pbxproj object blocks."""
   header_re = re.compile(
       r"([0-9A-Fa-f]{24})\s*(?:/\*\s*([^*]+?)\s*\*/)?\s*=\s*\{",
   )
-  blocks: list[tuple[str, str, str]] = []
+  blocks: list[tuple[str, str, str, str]] = []
   pos = 0
   length = len(text)
   while True:
@@ -194,15 +219,73 @@ def _extract_pbxproj_blocks(text: str) -> list[tuple[str, str, str]]:
           depth -= 1
       idx += 1
     body = text[start : idx - 1]
-    if re.search(r"\bisa\s*=\s*XCBuildConfiguration\s*;", body):
-      blocks.append((block_id, comment_name, body))
+    isa_match = re.search(r"\bisa\s*=\s*([A-Za-z0-9_]+)\s*;", body)
+    if isa_match and isa_match.group(1) in isa_types:
+      blocks.append((block_id, comment_name, isa_match.group(1), body))
     pos = idx
   return blocks
 
 
-def parse_pbxproj_versions(text: str) -> list[BuildConfigVersion]:
+def _map_config_ids_to_targets(
+    objects: list[tuple[str, str, str, str]],
+) -> dict[str, tuple[str, str | None]]:
+  """Map XCBuildConfiguration ID -> (target_name, product_type) via PBXNativeTarget."""
+  config_lists: dict[str, list[str]] = {}
+  for obj_id, _, isa, body in objects:
+    if isa != "XCConfigurationList":
+      continue
+    configs_match = re.search(r"\bbuildConfigurations\s*=\s*\((.*?)\);", body, re.S)
+    if not configs_match:
+      continue
+    config_ids = re.findall(r"([0-9A-Fa-f]{24})", configs_match.group(1))
+    config_lists[obj_id] = config_ids
+
+  mapping: dict[str, tuple[str, str | None]] = {}
+  for _, comment_name, isa, body in objects:
+    if isa != "PBXNativeTarget":
+      continue
+    name_match = re.search(r"\bname\s*=\s*([^;]+);", body)
+    target_name = _unquote_pbxproj_value(name_match.group(1)) if name_match else comment_name
+    cfg_list_match = re.search(r"\bbuildConfigurationList\s*=\s*([0-9A-Fa-f]{24})", body)
+    product_type_match = re.search(r"\bproductType\s*=\s*([^;]+);", body)
+    product_type = (
+        _unquote_pbxproj_value(product_type_match.group(1)) if product_type_match else None
+    )
+    if not cfg_list_match:
+      continue
+    for config_id in config_lists.get(cfg_list_match.group(1), ()):
+      mapping[config_id] = (target_name, product_type)
+  return mapping
+
+
+def _is_test_target_config(cfg: BuildConfigVersion, body: str) -> bool:
+  if cfg.product_type in TEST_TARGET_PRODUCT_TYPES:
+    return True
+  if cfg.target_name in EXCLUDED_TEST_TARGET_NAMES:
+    return True
+  if cfg.bundle_id and any(
+      cfg.bundle_id == name or cfg.bundle_id.endswith(f".{name}")
+      for name in EXCLUDED_TEST_TARGET_NAMES
+  ):
+    return True
+  if re.search(r"\b(?:TEST_HOST|TEST_TARGET_NAME)\s*=", body):
+    return True
+  return False
+
+
+def parse_pbxproj_versions(
+    text: str,
+    include_tests: bool = False,
+) -> list[BuildConfigVersion]:
+  objects = _extract_pbxproj_objects(
+      text,
+      {"PBXNativeTarget", "XCConfigurationList", "XCBuildConfiguration"},
+  )
+  config_to_target = _map_config_ids_to_targets(objects)
   results: list[BuildConfigVersion] = []
-  for config_id, comment_name, body in _extract_pbxproj_blocks(text):
+  for config_id, comment_name, isa, body in objects:
+    if isa != "XCBuildConfiguration":
+      continue
     mv_match = re.search(r"\bMARKETING_VERSION\s*=\s*([^;]+);", body)
     cpv_match = re.search(r"\bCURRENT_PROJECT_VERSION\s*=\s*([^;]+);", body)
     if not mv_match and not cpv_match:
@@ -213,15 +296,19 @@ def parse_pbxproj_versions(text: str) -> list[BuildConfigVersion]:
     bundle_id = _unquote_pbxproj_value(bundle_match.group(1)) if bundle_match else None
     marketing_version = _unquote_pbxproj_value(mv_match.group(1)) if mv_match else None
     build_number = _unquote_pbxproj_value(cpv_match.group(1)) if cpv_match else None
-    results.append(
-        BuildConfigVersion(
-            config_id=config_id,
-            config_name=config_name or config_id,
-            bundle_id=bundle_id,
-            marketing_version=marketing_version,
-            build_number=build_number,
-        )
+    target_name, product_type = config_to_target.get(config_id, (None, None))
+    cfg = BuildConfigVersion(
+        config_id=config_id,
+        config_name=config_name or config_id,
+        bundle_id=bundle_id,
+        marketing_version=marketing_version,
+        build_number=build_number,
+        target_name=target_name,
+        product_type=product_type,
     )
+    if not include_tests and _is_test_target_config(cfg, body):
+      continue
+    results.append(cfg)
   return results
 
 
@@ -232,9 +319,11 @@ def _parse_positive_int(raw: str, label: str) -> int:
 
 
 def verify_pbxproj_version_parity(pbxproj_text: str, expected_marketing_version: str) -> int:
-  configs = parse_pbxproj_versions(pbxproj_text)
+  configs = parse_pbxproj_versions(pbxproj_text, include_tests=False)
   if not configs:
-    fail("No XCBuildConfiguration version settings found in project.pbxproj.")
+    fail(
+        "No shipping app/extension XCBuildConfiguration version settings found in project.pbxproj."
+    )
 
   marketing_mismatches: list[str] = []
   build_numbers: dict[str, int] = {}
@@ -242,7 +331,8 @@ def verify_pbxproj_version_parity(pbxproj_text: str, expected_marketing_version:
   missing_build: list[str] = []
 
   for cfg in configs:
-    label = f"{cfg.bundle_id or cfg.config_id} ({cfg.config_name})"
+    target_prefix = f"{cfg.target_name} / " if cfg.target_name else ""
+    label = f"{target_prefix}{cfg.bundle_id or cfg.config_id} ({cfg.config_name})"
     if cfg.marketing_version is None:
       missing_marketing.append(label)
     elif cfg.marketing_version != expected_marketing_version:
@@ -260,17 +350,20 @@ def verify_pbxproj_version_parity(pbxproj_text: str, expected_marketing_version:
 
   if missing_marketing:
     fail(
-        "Missing MARKETING_VERSION in project.pbxproj target configuration(s): "
+        "Missing MARKETING_VERSION in shipping project.pbxproj target configuration(s): "
         + ", ".join(missing_marketing)
     )
   if marketing_mismatches:
     fail(
-        "MARKETING_VERSION drift detected in project.pbxproj:\n  - "
+        "MARKETING_VERSION drift detected in shipping project.pbxproj target(s). "
+        "All shipping app/extension targets (excluding CatbirdTests and CatbirdUITests) "
+        "must use a 3-part MAJOR.MINOR.PATCH MARKETING_VERSION matching release tag "
+        f"v{expected_marketing_version} (e.g. {expected_marketing_version!r}, not 2-part '1.0'):\n  - "
         + "\n  - ".join(marketing_mismatches)
     )
   if missing_build:
     fail(
-        "Missing CURRENT_PROJECT_VERSION in project.pbxproj target configuration(s): "
+        "Missing CURRENT_PROJECT_VERSION in shipping project.pbxproj target configuration(s): "
         + ", ".join(missing_build)
     )
 
@@ -278,14 +371,14 @@ def verify_pbxproj_version_parity(pbxproj_text: str, expected_marketing_version:
   if len(distinct_builds) != 1:
     details = ", ".join(f"{label}={val}" for label, val in sorted(build_numbers.items()))
     fail(
-        "CURRENT_PROJECT_VERSION mismatch across project.pbxproj target configurations: "
+        "CURRENT_PROJECT_VERSION mismatch across shipping project.pbxproj target configurations: "
         f"{details}"
     )
 
   build_number = distinct_builds[0]
   print(
       f"Verified MARKETING_VERSION={expected_marketing_version} and "
-      f"CURRENT_PROJECT_VERSION={build_number} across {len(configs)} target configuration(s)."
+      f"CURRENT_PROJECT_VERSION={build_number} across {len(configs)} shipping target configuration(s)."
   )
   return build_number
 
@@ -617,8 +710,191 @@ def cmd_gate(args: argparse.Namespace) -> None:
   )
 
 
+def _derive_artifact_keys(secret: str, salt: bytes, context: str) -> tuple[bytes, bytes]:
+  if not secret:
+    fail("IPA encryption secret must not be empty.")
+  if not context:
+    fail("Artifact encryption context must not be empty.")
+  derived = hashlib.pbkdf2_hmac(
+      "sha256",
+      secret.encode("utf-8"),
+      salt + b"\x00" + context.encode("utf-8"),
+      ARTIFACT_ENC_PBKDF2_ITERATIONS,
+      dklen=64,
+  )
+  return derived[:32], derived[32:]
+
+
+def encrypt_artifact(
+    input_path: Path,
+    output_path: Path,
+    secret: str,
+    context: str,
+) -> None:
+  if not input_path.is_file():
+    fail(f"Artifact input file not found: {input_path}")
+
+  salt = os.urandom(ARTIFACT_ENC_SALT_LEN)
+  iv = os.urandom(ARTIFACT_ENC_IV_LEN)
+  enc_key, mac_key = _derive_artifact_keys(secret, salt, context)
+  output_path.parent.mkdir(parents=True, exist_ok=True)
+
+  tmp_ct_fd, tmp_ct_name = tempfile.mkstemp(prefix=".catbird-ct-", dir=str(output_path.parent))
+  os.close(tmp_ct_fd)
+  tmp_ct = Path(tmp_ct_name)
+  try:
+    proc = subprocess.run(
+        [
+            "openssl",
+            "enc",
+            "-aes-256-cbc",
+            "-e",
+            "-in",
+            str(input_path),
+            "-out",
+            str(tmp_ct),
+            "-K",
+            enc_key.hex(),
+            "-iv",
+            iv.hex(),
+        ],
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+      fail(f"openssl encryption failed: {proc.stderr.strip() or f'exit status {proc.returncode}'}")
+
+    mac = hmac.new(mac_key, digestmod=hashlib.sha256)
+    mac.update(ARTIFACT_ENC_MAGIC)
+    mac.update(context.encode("utf-8"))
+    mac.update(b"\x00")
+    mac.update(salt)
+    mac.update(iv)
+    with tmp_ct.open("rb") as ct_handle:
+      while True:
+        chunk = ct_handle.read(ARTIFACT_ENC_CHUNK_SIZE)
+        if not chunk:
+          break
+        mac.update(chunk)
+    tag = mac.digest()
+
+    with output_path.open("wb") as out_handle:
+      out_handle.write(ARTIFACT_ENC_MAGIC)
+      out_handle.write(salt)
+      out_handle.write(iv)
+      out_handle.write(tag)
+      with tmp_ct.open("rb") as ct_handle:
+        while True:
+          chunk = ct_handle.read(ARTIFACT_ENC_CHUNK_SIZE)
+          if not chunk:
+            break
+          out_handle.write(chunk)
+  finally:
+    tmp_ct.unlink(missing_ok=True)
+
+  print(f"Encrypted artifact {input_path.name} -> {output_path.name}.")
+
+
+def decrypt_artifact(
+    input_path: Path,
+    output_path: Path,
+    secret: str,
+    context: str,
+) -> None:
+  if not input_path.is_file():
+    fail(f"Encrypted artifact not found: {input_path}")
+
+  header_len = (
+      len(ARTIFACT_ENC_MAGIC)
+      + ARTIFACT_ENC_SALT_LEN
+      + ARTIFACT_ENC_IV_LEN
+      + ARTIFACT_ENC_MAC_LEN
+  )
+  output_path.parent.mkdir(parents=True, exist_ok=True)
+
+  tmp_ct_fd, tmp_ct_name = tempfile.mkstemp(prefix=".catbird-ct-", dir=str(output_path.parent))
+  os.close(tmp_ct_fd)
+  tmp_ct = Path(tmp_ct_name)
+  try:
+    with input_path.open("rb") as in_handle:
+      header = in_handle.read(header_len)
+      if len(header) < header_len:
+        fail(f"Encrypted artifact {input_path} is truncated or malformed.")
+      magic = header[: len(ARTIFACT_ENC_MAGIC)]
+      if magic != ARTIFACT_ENC_MAGIC:
+        fail(f"Encrypted artifact {input_path} has an unrecognized header.")
+      offset = len(ARTIFACT_ENC_MAGIC)
+      salt = header[offset : offset + ARTIFACT_ENC_SALT_LEN]
+      offset += ARTIFACT_ENC_SALT_LEN
+      iv = header[offset : offset + ARTIFACT_ENC_IV_LEN]
+      offset += ARTIFACT_ENC_IV_LEN
+      expected_tag = header[offset : offset + ARTIFACT_ENC_MAC_LEN]
+
+      enc_key, mac_key = _derive_artifact_keys(secret, salt, context)
+      mac = hmac.new(mac_key, digestmod=hashlib.sha256)
+      mac.update(ARTIFACT_ENC_MAGIC)
+      mac.update(context.encode("utf-8"))
+      mac.update(b"\x00")
+      mac.update(salt)
+      mac.update(iv)
+      with tmp_ct.open("wb") as ct_handle:
+        while True:
+          chunk = in_handle.read(ARTIFACT_ENC_CHUNK_SIZE)
+          if not chunk:
+            break
+          mac.update(chunk)
+          ct_handle.write(chunk)
+
+    if not hmac.compare_digest(mac.digest(), expected_tag):
+      fail(
+          f"Encrypted artifact authentication failed for {input_path.name} "
+          "(wrong secret, mismatched release context, or tampered ciphertext)."
+      )
+
+    proc = subprocess.run(
+        [
+            "openssl",
+            "enc",
+            "-aes-256-cbc",
+            "-d",
+            "-in",
+            str(tmp_ct),
+            "-out",
+            str(output_path),
+            "-K",
+            enc_key.hex(),
+            "-iv",
+            iv.hex(),
+        ],
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+      output_path.unlink(missing_ok=True)
+      fail(f"openssl decryption failed: {proc.stderr.strip() or f'exit status {proc.returncode}'}")
+    os.chmod(output_path, 0o600)
+  finally:
+    tmp_ct.unlink(missing_ok=True)
+
+  print(f"Decrypted and authenticated artifact {input_path.name} -> {output_path.name}.")
+
+
 def cmd_verify_plist(args: argparse.Namespace) -> None:
   verify_archived_plist(args.plist, args.expected_version, args.expected_build)
+
+
+def cmd_encrypt_artifact(args: argparse.Namespace) -> None:
+  secret = os.environ.get(args.secret_env, "")
+  if not secret:
+    fail(f"Environment variable {args.secret_env} is required for artifact encryption.")
+  encrypt_artifact(args.input, args.output, secret, args.context)
+
+
+def cmd_decrypt_artifact(args: argparse.Namespace) -> None:
+  secret = os.environ.get(args.secret_env, "")
+  if not secret:
+    fail(f"Environment variable {args.secret_env} is required for artifact decryption.")
+  decrypt_artifact(args.input, args.output, secret, args.context)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -704,6 +980,24 @@ def build_parser() -> argparse.ArgumentParser:
       help="Expected CFBundleVersion (CURRENT_PROJECT_VERSION)",
   )
 
+  for cmd_name, help_text in (
+      ("encrypt-artifact", "Encrypt a staged release artifact using AES-256-CBC + HMAC-SHA256"),
+      ("decrypt-artifact", "Authenticate and decrypt a staged release artifact"),
+  ):
+    art_cmd = subparsers.add_parser(cmd_name, help=help_text)
+    art_cmd.add_argument("--input", type=Path, required=True, help="Input file path")
+    art_cmd.add_argument("--output", type=Path, required=True, help="Output file path")
+    art_cmd.add_argument(
+        "--context",
+        required=True,
+        help="Domain-separation context (e.g. catbird-release-ios-ipa:<tag>:<run_id>)",
+    )
+    art_cmd.add_argument(
+        "--secret-env",
+        default="IPA_ENCRYPTION_SECRET",
+        help="Environment variable holding the encryption secret (default: IPA_ENCRYPTION_SECRET)",
+    )
+
   return parser
 
 
@@ -714,6 +1008,10 @@ def main(argv: list[str] | None = None) -> int:
     cmd_gate(args)
   elif args.command == "verify-plist":
     cmd_verify_plist(args)
+  elif args.command == "encrypt-artifact":
+    cmd_encrypt_artifact(args)
+  elif args.command == "decrypt-artifact":
+    cmd_decrypt_artifact(args)
   return 0
 
 

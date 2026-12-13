@@ -5,13 +5,16 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_SCRIPT = REPO_ROOT / "scripts/verify_release_gate.py"
+REAL_PBXPROJ = REPO_ROOT / "Catbird.xcodeproj/project.pbxproj"
 FAKE_TOKEN = "a" * 40
 
 
@@ -292,10 +295,132 @@ class ReleaseGateTests(unittest.TestCase):
         proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("MARKETING_VERSION drift", proc.stderr)
+        self.assertIn("3-part MAJOR.MINOR.PATCH", proc.stderr)
         self.assertIn("CatbirdFeedWidget", proc.stderr)
     finally:
       server.shutdown()
       server.server_close()
+
+  def test_excludes_test_targets_from_marketing_version_and_build_parity(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    pbxproj_with_tests = """// !$*UTF8*$!
+{
+	objects = {
+		212E93FC2D60132700D3E1DD /* Catbird */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E94242D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "Catbird" */;
+			name = Catbird;
+			productType = "com.apple.product-type.application";
+		};
+		212E94102D60132A00D3E1DD /* CatbirdTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E94292D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdTests" */;
+			name = CatbirdTests;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		212E941A2D60132A00D3E1DD /* CatbirdUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E942C2D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdUITests" */;
+			name = CatbirdUITests;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		212E94242D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "Catbird" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E94262D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E94292D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E942B2D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E942C2D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E942E2D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E94262D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 416;
+				MARKETING_VERSION = 1.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			};
+			name = Release;
+		};
+		212E942B2D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdTests;
+			};
+			name = Release;
+		};
+		212E942E2D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdUITests;
+			};
+			name = Release;
+		};
+	};
+}
+"""
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            pbxproj_with_tests,
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Bump shipping targets only")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("across 1 shipping target configuration(s)", proc.stdout)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_real_pbxproj_scopes_to_shipping_targets_excluding_tests(self):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+      text = REAL_PBXPROJ.read_text(encoding="utf-8")
+      shipping = vrg.parse_pbxproj_versions(text, include_tests=False)
+      all_configs = vrg.parse_pbxproj_versions(text, include_tests=True)
+      self.assertGreater(len(all_configs), len(shipping))
+      shipping_targets = {cfg.target_name for cfg in shipping}
+      self.assertIn("Catbird", shipping_targets)
+      self.assertNotIn("CatbirdTests", shipping_targets)
+      self.assertNotIn("CatbirdUITests", shipping_targets)
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
 
   def test_rejects_non_increasing_build_number_vs_previous_tag(self):
     server, _ = start_mock_github_server([(200, {"check_runs": []})])
@@ -586,6 +711,134 @@ class ArchivedPlistVerificationTests(unittest.TestCase):
       )
       self.assertNotEqual(bad_build.returncode, 0)
       self.assertIn("CFBundleVersion mismatch", bad_build.stderr)
+
+
+class ArtifactEncryptionTests(unittest.TestCase):
+  def test_encrypt_and_decrypt_round_trip_and_tamper_rejection(self):
+    secret = "test-asc-private-key-secret-material"
+    context = "catbird-release-ios-ipa:v1.2.0:987654321"
+    plaintext = b"PK\x03\x04fake-ipa-payload-https://secret@diagnostics.catbird.blue/1" * 200
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_path = Path(tmp)
+      src = tmp_path / "Catbird-v1.2.0-iOS.ipa"
+      enc = tmp_path / "Catbird-v1.2.0-iOS.ipa.enc"
+      dst = tmp_path / "decrypted.ipa"
+      src.write_bytes(plaintext)
+
+      env = os.environ.copy()
+      env["IPA_ENCRYPTION_SECRET"] = secret
+
+      enc_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "encrypt-artifact",
+              "--input",
+              str(src),
+              "--output",
+              str(enc),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(enc_proc.returncode, 0, msg=enc_proc.stderr)
+      self.assertNotIn(secret, enc_proc.stdout + enc_proc.stderr)
+      ciphertext = enc.read_bytes()
+      self.assertNotIn(b"diagnostics.catbird.blue", ciphertext)
+
+      # Round-trip decrypt with matching secret + context succeeds
+      dec_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(dst),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(dec_proc.returncode, 0, msg=dec_proc.stderr)
+      self.assertNotIn(secret, dec_proc.stdout + dec_proc.stderr)
+      self.assertEqual(dst.read_bytes(), plaintext)
+      self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o600)
+
+      # Wrong context must fail authentication
+      wrong_ctx_dst = tmp_path / "wrong-ctx.ipa"
+      wrong_ctx = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              "catbird-release-ios-ipa:v1.2.0:different-run",
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(wrong_ctx.returncode, 0)
+      self.assertIn("authentication failed", wrong_ctx.stderr)
+      self.assertFalse(wrong_ctx_dst.exists())
+
+      # Wrong secret must fail authentication
+      wrong_secret_env = os.environ.copy()
+      wrong_secret_env["IPA_ENCRYPTION_SECRET"] = "wrong-secret"
+      wrong_sec = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              context,
+          ],
+          env=wrong_secret_env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(wrong_sec.returncode, 0)
+      self.assertIn("authentication failed", wrong_sec.stderr)
+
+      # Tampered ciphertext must fail authentication before decryption
+      tampered = tmp_path / "tampered.enc"
+      buf = bytearray(ciphertext)
+      buf[-1] ^= 0xFF
+      tampered.write_bytes(bytes(buf))
+      tampered_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(tampered),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(tampered_proc.returncode, 0)
+      self.assertIn("authentication failed", tampered_proc.stderr)
+      self.assertFalse(wrong_ctx_dst.exists())
 
 
 if __name__ == "__main__":
