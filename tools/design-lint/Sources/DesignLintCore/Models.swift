@@ -14,6 +14,8 @@ public enum LintRuleID: String, CaseIterable, Codable, Sendable, Comparable {
     case unreasonedLintDisable = "unreasoned_lint_disable"
     case obsoleteAvailability = "obsolete_availability"
     case rawErrorCopy = "raw_error_copy"
+    case legacyUIScreenMain = "legacy_uiscreen_main"
+    case legacyPreviewProvider = "legacy_preview_provider"
 
     public static func < (lhs: LintRuleID, rhs: LintRuleID) -> Bool {
         lhs.rawValue < rhs.rawValue

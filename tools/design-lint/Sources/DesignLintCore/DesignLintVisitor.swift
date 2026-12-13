@@ -29,6 +29,10 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
+        if normalized.hasSuffix("Core/UI/AdaptiveGlassEffect.swift") {
+            exempt.insert(.legacyMaterial)
+        }
+
         if normalized.hasSuffix("Core/UI/DesignTokens.swift") {
             exempt.insert(.legacyDesignTokens)
             exempt.insert(.rawCornerRadius)
@@ -257,11 +261,32 @@ public final class DesignLintVisitor: SyntaxVisitor {
             )
         }
 
+        // Legacy UIScreen.main
+        if name == "main", baseText == "UIScreen" || baseText == "UIKit.UIScreen" {
+            record(
+                .legacyUIScreenMain,
+                at: node,
+                message: "UIScreen.main is deprecated in multi-scene iOS; use @Environment(\\.displayScale), traitCollection.displayScale, ContainerLayoutMetrics, or windowScene?.screen."
+            )
+        }
+
         // Raw .localizedDescription leaked into UI state or views
         if name == "localizedDescription" {
             checkRawErrorCopy(node)
         }
 
+        return .visitChildren
+    }
+
+    public override func visit(_ node: InheritedTypeSyntax) -> SyntaxVisitorContinueKind {
+        let typeName = node.type.trimmedDescription
+        if typeName == "PreviewProvider" || typeName == "SwiftUI.PreviewProvider" {
+            record(
+                .legacyPreviewProvider,
+                at: node,
+                message: "PreviewProvider is legacy; use #Preview wrapped in #if DEBUG."
+            )
+        }
         return .visitChildren
     }
 

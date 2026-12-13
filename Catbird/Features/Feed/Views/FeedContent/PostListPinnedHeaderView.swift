@@ -66,6 +66,7 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
 
   private func makeBackdrop() -> UIVisualEffectView {
     // The material navigation bars use, which turns opaque with Reduce Transparency.
+    // design-lint:ignore:next legacy_material -- reason: Pre-iOS 26 UIKit pinned-header backdrop fallback; iOS 26 uses UIScrollEdgeElementContainerInteraction above (DECISIONS.md)
     let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     backdrop.isUserInteractionEnabled = false
     backdrop.alpha = 0

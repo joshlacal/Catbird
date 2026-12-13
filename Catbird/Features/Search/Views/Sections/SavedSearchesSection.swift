@@ -330,7 +330,7 @@ struct AllSavedSearchesView: View {
             }
             .padding(16)
             .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-            .cornerRadius(12)
+            .catbirdClip(.md)
             .padding(.horizontal)
             .padding(.vertical, 6)
         }

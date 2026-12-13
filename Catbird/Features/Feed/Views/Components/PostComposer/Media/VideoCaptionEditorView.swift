@@ -112,7 +112,7 @@ public struct VideoCaptionEditorView: View {
                       .frame(maxWidth: .infinity, alignment: .leading)
                       .padding(8)
                       .background(Color(platformColor: .platformSystemGray6))
-                      .cornerRadius(8)
+                      .catbirdClip(.sm)
                   }
                   .frame(maxHeight: 120)
                 }

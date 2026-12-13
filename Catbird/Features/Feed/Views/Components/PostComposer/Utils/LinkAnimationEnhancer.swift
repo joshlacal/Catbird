@@ -276,16 +276,13 @@ struct LinkCreationDialogContainer<Content: View>: View {
             content
                 .scaleEffect(animationManager.dialogScale)
                 .opacity(animationManager.dialogOpacity)
-                .background {
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(.regularMaterial)
-                        .shadow(
-                            color: .black.opacity(0.1),
-                            radius: 20,
-                            x: 0,
-                            y: 10
-                        )
-                }
+                .catbirdGlass(.regular, in: Radius.lg.shape)
+                .shadow(
+                    color: .black.opacity(0.1),
+                    radius: 20,
+                    x: 0,
+                    y: 10
+                )
         }
         .onAppear {
             animationManager.animateDialogPresentation()
@@ -429,7 +426,7 @@ struct AnimatedContextMenu<Content: View>: View {
             } preview: {
                 content
                     .scaleEffect(1.1)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .catbirdGlass(.regular, in: Radius.sm.shape)
             }
     }
     

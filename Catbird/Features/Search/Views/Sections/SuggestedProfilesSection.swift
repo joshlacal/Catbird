@@ -137,7 +137,7 @@ public struct SuggestedProfilesSection: View {
       .frame(maxWidth: .infinity)
       .padding(.vertical, 24)
       .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-      .cornerRadius(12)
+      .catbirdClip(.md)
       .padding(.horizontal)
     } else if profiles.isEmpty {
       VStack(spacing: 8) {
@@ -153,7 +153,7 @@ public struct SuggestedProfilesSection: View {
       .frame(maxWidth: .infinity)
       .padding(.vertical, 20)
       .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-      .cornerRadius(12)
+      .catbirdClip(.md)
       .padding(.horizontal)
     } else {
       VStack(spacing: 0) {

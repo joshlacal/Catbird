@@ -204,7 +204,7 @@ public struct NewskieDialog: View {
                             StarterPackRowView(pack: starterPack)
                                 .padding(12)
                                 .background(Color.systemGray6)
-                                .cornerRadius(12)
+                                .catbirdClip(.md)
                         }
                         .buttonStyle(.plain)
                     }

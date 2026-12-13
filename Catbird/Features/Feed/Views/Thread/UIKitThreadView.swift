@@ -2456,9 +2456,11 @@ extension ThreadViewController: UICollectionViewDelegate, UICollectionViewDataSo
 
     guard !postsToPrefetch.isEmpty else { return }
 
+    let displayScale = max(collectionView.traitCollection.displayScale, 1)
     Task(priority: .utility) {
       for post in postsToPrefetch {
-        await FeedPrefetchingManager.shared.prefetchPostData(post: post, client: client)
+        await FeedPrefetchingManager.shared.prefetchPostData(
+          post: post, client: client, displayScale: displayScale)
       }
     }
   }

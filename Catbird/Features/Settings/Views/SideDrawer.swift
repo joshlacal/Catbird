@@ -498,6 +498,7 @@ final class ProgressiveBlurUIView: UIView {
 
   /// The drawer backdrop blur, shared by the static open state and the
   /// scrubbing animator. UIBlurEffect is immutable, so one instance serves both.
+  // design-lint:ignore:next legacy_material -- reason: Interactive UIViewPropertyAnimator fraction-scrubbed backdrop blur has no SwiftUI Liquid Glass equivalent (DECISIONS.md)
   private static let drawerBlur = UIBlurEffect(style: .regular)
 
   var fraction: CGFloat = 0 {

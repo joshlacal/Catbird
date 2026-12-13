@@ -266,51 +266,48 @@ struct FrequencyVisualizerView: View {
 // MARK: - Preview Helpers
 
 #if DEBUG
-struct WaveformView_Previews: PreviewProvider {
-  static var previews: some View {
-    Group {
-      VStack(spacing: 20) {
-        Text("Recording Waveform")
-          .font(.headline)
-        
-        WaveformView(
-          samples: [],
-          currentLevel: 0.7,
-          isRecording: true,
-          accentColor: .blue
-        )
-        
-        Text("Static Waveform")
-          .font(.headline)
-        
-        WaveformView(
-          samples: generateSampleWaveform(),
-          currentLevel: 0,
-          isRecording: false,
-          accentColor: .blue
-        )
-        
-        Text("Frequency Visualizer")
-          .font(.headline)
-        
-        FrequencyVisualizerView(
-          frequencyBins: generateSampleFrequencies(),
-          accentColor: .purple
-        )
-      }
-      .padding()
-    }
-    .previewLayout(.sizeThatFits)
+private func generateSampleWaveform() -> [Float] {
+  (0..<100).map { i in
+    Float(sin(Double(i) * 0.1) * 0.5 + 0.5) * Float.random(in: 0.3...1.0)
   }
-  
-  static func generateSampleWaveform() -> [Float] {
-    return (0..<100).map { i in
-      Float(sin(Double(i) * 0.1) * 0.5 + 0.5) * Float.random(in: 0.3...1.0)
+}
+
+private func generateSampleFrequencies() -> [Float] {
+  (0..<32).map { _ in Float.random(in: 0...1) }
+}
+
+#Preview("Waveform Gallery") {
+  Group {
+    VStack(spacing: 20) {
+      Text("Recording Waveform")
+        .font(.headline)
+      
+      WaveformView(
+        samples: [],
+        currentLevel: 0.7,
+        isRecording: true,
+        accentColor: .blue
+      )
+      
+      Text("Static Waveform")
+        .font(.headline)
+      
+      WaveformView(
+        samples: generateSampleWaveform(),
+        currentLevel: 0,
+        isRecording: false,
+        accentColor: .blue
+      )
+      
+      Text("Frequency Visualizer")
+        .font(.headline)
+      
+      FrequencyVisualizerView(
+        frequencyBins: generateSampleFrequencies(),
+        accentColor: .purple
+      )
     }
-  }
-  
-  static func generateSampleFrequencies() -> [Float] {
-    return (0..<32).map { _ in Float.random(in: 0...1) }
+    .padding()
   }
 }
 

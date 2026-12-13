@@ -497,7 +497,10 @@ private final class FeedScrollBenchmark {
   }
 
   func run() async -> Result {
-    let nominal = 1.0 / Double(max(UIScreen.main.maximumFramesPerSecond, 1))
+    let maximumFPS = collectionView.window?.windowScene.map {
+      PlatformScreenInfo.maximumFramesPerSecond(of: $0.screen)
+    } ?? 60
+    let nominal = 1.0 / Double(max(maximumFPS, 1))
     var results: [PassResult] = []
     for pass in 0..<passes {
       direction = pass.isMultiple(of: 2) ? 1 : -1

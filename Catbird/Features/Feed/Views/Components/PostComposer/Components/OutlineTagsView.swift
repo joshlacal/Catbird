@@ -152,7 +152,7 @@ struct OutlineTagsView: View {
               .padding(.horizontal, compact ? 12 : 16)
               .padding(.vertical, compact ? 8 : 12)
               .background(Color.systemGray6)
-              .cornerRadius(compact ? 8 : 10)
+              .catbirdClip(compact ? .sm : .md)
               .onSubmit {
                 addTag()
               }

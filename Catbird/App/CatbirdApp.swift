@@ -1998,7 +1998,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.blue)
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
 
@@ -2015,7 +2015,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.orange.opacity(0.15))
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
         .disabled(isResetting)
@@ -2060,7 +2060,7 @@ private extension CatbirdApp {
             #else
             .background(Color(.controlBackgroundColor))
             #endif
-            .cornerRadius(16)
+            .catbirdClip(.lg)
           }
           .ignoresSafeArea()
         }

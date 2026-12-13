@@ -373,13 +373,10 @@ struct ModernTextEditor: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(.regularMaterial)
-                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-        )
+        .catbirdGlass(.regular, in: Radius.lg.shape)
+        .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
+            Radius.lg.shape
                 .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
         )
         .transition(.opacity.combined(with: .scale(scale: 0.95)))
@@ -402,7 +399,7 @@ struct ModernTextEditor: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Color.systemBackground)
-                    .cornerRadius(8)
+                    .catbirdClip(.sm)
                 }
                 .buttonStyle(PlainButtonStyle())
             }
@@ -410,7 +407,7 @@ struct ModernTextEditor: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .background(Color.systemGray6)
-        .cornerRadius(12)
+        .catbirdClip(.md)
         .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
     }
     

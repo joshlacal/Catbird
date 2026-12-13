@@ -178,12 +178,8 @@ struct ConcentricLiquidGlassPanel<Content: View>: View {
         content
       }
     } else {
-      ZStack {
-        RoundedRectangle(cornerRadius: 34, style: .continuous)
-          .fill(.ultraThinMaterial)
-
-        content
-      }
+      content
+        .catbirdGlass(.clear, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .overlay {
           RoundedRectangle(cornerRadius: 34, style: .continuous)

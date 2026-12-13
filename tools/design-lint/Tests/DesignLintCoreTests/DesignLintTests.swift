@@ -647,4 +647,62 @@ struct DesignLintTests {
         let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/SampleTests.swift")
         #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
     }
+
+    // MARK: - legacy_uiscreen_main & legacy_preview_provider & AdaptiveGlassEffect exemption
+
+    @Test("Catches UIScreen.main while allowing windowScene?.screen and PlatformScreenInfo")
+    func legacyUIScreenMainRule() {
+        let src = """
+        import UIKit
+        final class Sample {
+          func bad() -> CGFloat {
+            let s = UIScreen.main.scale
+            let h = UIKit.UIScreen.main.bounds.height
+            return s + h
+          }
+          func good(view: UIView) -> Int {
+            guard let screen = view.window?.windowScene?.screen else { return 60 }
+            return PlatformScreenInfo.maximumFramesPerSecond(of: screen)
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Feed/Sample.swift")
+        let screenViolations = violations.filter { $0.rule == LintRuleID.legacyUIScreenMain.rawValue }
+        #expect(screenViolations.count == 2)
+    }
+
+    @Test("Catches PreviewProvider conformances while allowing #Preview and UIContextMenuContentPreviewProvider")
+    func legacyPreviewProviderRule() {
+        let src = """
+        import SwiftUI
+        import UIKit
+        struct Legacy_Previews: PreviewProvider {
+          static var previews: some View { Text("old") }
+        }
+        struct Qualified_Previews: SwiftUI.PreviewProvider {
+          static var previews: some View { Text("old") }
+        }
+        final class MenuHelper {
+          let previewProvider: UIContextMenuContentPreviewProvider = { nil }
+        }
+        #Preview("Modern") {
+          Text("ok")
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Media/Sample.swift")
+        let previewViolations = violations.filter { $0.rule == LintRuleID.legacyPreviewProvider.rawValue }
+        #expect(previewViolations.count == 2)
+    }
+
+    @Test("Exempts Core/UI/AdaptiveGlassEffect.swift from legacy_material")
+    func adaptiveGlassEffectExemption() {
+        let src = """
+        import SwiftUI
+        private enum Fallback {
+          static func mat() -> Material { .ultraThinMaterial }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Core/UI/AdaptiveGlassEffect.swift")
+        #expect(violations.filter { $0.rule == LintRuleID.legacyMaterial.rawValue }.isEmpty)
+    }
 }

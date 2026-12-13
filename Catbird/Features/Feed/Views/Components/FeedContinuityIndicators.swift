@@ -27,7 +27,7 @@ struct FeedContinuityBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(bannerBackground)
-        .cornerRadius(12)
+        .catbirdClip(.md)
         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -226,7 +226,7 @@ struct FeedGapIndicator: View {
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
       .background(Color.gray.opacity(0.05))
-      .cornerRadius(8)
+      .catbirdClip(.sm)
       .padding(.horizontal, 16)
       
       Divider()

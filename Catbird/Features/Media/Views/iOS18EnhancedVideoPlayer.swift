@@ -884,12 +884,12 @@ class NSSharingServicePickerViewController: NSViewController {
 
 // MARK: - Preview
 
-struct iOS18EnhancedVideoPlayer_Previews: PreviewProvider {
-    static var previews: some View {
-        iOS18EnhancedVideoPlayer(
-            videoURL: URL(string: "https://example.com/video.mp4")!,
-            autoPlay: true,
-            showControls: true
-        )
-    }
+#if DEBUG
+#Preview("iOS18EnhancedVideoPlayer") {
+    iOS18EnhancedVideoPlayer(
+        videoURL: URL(string: "https://example.com/video.mp4")!,
+        autoPlay: true,
+        showControls: true
+    )
 }
+#endif

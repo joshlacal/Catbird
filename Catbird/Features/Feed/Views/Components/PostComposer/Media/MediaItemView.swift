@@ -189,7 +189,7 @@ private struct MediaAltBadgeBackground: ViewModifier {
         } else {
             content
                 .foregroundStyle(.primary)
-                .background(.ultraThinMaterial, in: Capsule())
+                .catbirdGlass(.clear, in: Capsule(), interactive: true)
         }
     }
 }

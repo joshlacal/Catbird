@@ -541,15 +541,13 @@ extension LabelStyle where Self == TrailingIconLabelStyle {
 // MARK: - Preview
 
 #if DEBUG
-struct AudioVisualizerPreview_Previews: PreviewProvider {
-  static var previews: some View {
-    AudioVisualizerPreview(
-      audioURL: URL(fileURLWithPath: "/tmp/test.m4a"),
-      audioDuration: 30.0,
-      onVideoGenerated: { _ in },
-      onCancel: { }
-    )
-  }
+#Preview("AudioVisualizerPreview") {
+  AudioVisualizerPreview(
+    audioURL: URL(fileURLWithPath: "/tmp/test.m4a"),
+    audioDuration: 30.0,
+    onVideoGenerated: { _ in },
+    onCancel: { }
+  )
 }
 
 // AudioVisualizerPreview requires audio URL; preview from PostComposerAudioRecordingView instead

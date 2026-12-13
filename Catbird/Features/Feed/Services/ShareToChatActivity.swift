@@ -557,7 +557,7 @@
               Color.black.opacity(0.2).ignoresSafeArea()
               ProgressView("Starting chat…")
                 .padding(20)
-                .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                .catbirdGlass(.regular, in: Radius.lg.shape)
             }
           }
         }
@@ -609,7 +609,7 @@
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
-      .background(.regularMaterial, in: .rect(cornerRadius: 16))
+      .catbirdGlass(.regular, in: Radius.lg.shape)
     }
 
     private var recipientsList: some View {
@@ -1317,7 +1317,7 @@
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
-      .background(.regularMaterial, in: .rect(cornerRadius: 16))
+      .catbirdGlass(.regular, in: Radius.lg.shape)
     }
 
     private func selectedConversationView(_ conversation: MLSConversationModel) -> some View {
@@ -1362,7 +1362,7 @@
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
-      .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+      .catbirdGlass(.clear, in: Radius.md.shape)
       .padding(.horizontal)
       .padding(.vertical, 8)
     }
@@ -1404,7 +1404,7 @@
           .scrollContentBackground(.hidden)
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
-          .background(.regularMaterial, in: .rect(cornerRadius: 12))
+          .catbirdGlass(.regular, in: Radius.md.shape)
           .frame(minHeight: 80, maxHeight: 120)
           .onChange(of: messageText) { _, newValue in
             if newValue.count > 1000 {

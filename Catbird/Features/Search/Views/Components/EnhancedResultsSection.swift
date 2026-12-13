@@ -62,7 +62,7 @@ struct EnhancedResultsSection<Content: View>: View {
                 .padding(.vertical, 8)
         }
         .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-        .cornerRadius(12)
+        .catbirdClip(.md)
         .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
         .padding(.horizontal)
         .padding(.vertical, 6)

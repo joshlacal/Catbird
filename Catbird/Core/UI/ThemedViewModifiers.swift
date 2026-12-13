@@ -449,24 +449,6 @@ struct ThemedShadowView: View {
     }
 }
 
-// MARK: - Material Extensions for Dim Mode
-
-extension Material {
-    /// Get appropriate material for dim mode backgrounds
-    static func dimModeBackground(elevation: Int = 0) -> Material {
-        switch elevation {
-        case 0:
-            return .ultraThinMaterial
-        case 1:
-            return .thinMaterial
-        case 2:
-            return .regularMaterial
-        default:
-            return .thickMaterial
-        }
-    }
-}
-
 #Preview("Themed Background") {
   let fontManager = FontManager()
   let themeManager = ThemeManager(fontManager: fontManager)
