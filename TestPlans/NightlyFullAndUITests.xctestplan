@@ -1,0 +1,35 @@
+{
+  "configurations" : [
+    {
+      "id" : "C9D4E1A6-5B7F-4C2D-8E3B-6F8A0C4D7E03",
+      "name" : "Nightly Full & UI Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "defaultTestExecutionTimeAllowance" : 600,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E94102D60132A00D3E1DD",
+        "name" : "CatbirdTests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E941A2D60132A00D3E1DD",
+        "name" : "CatbirdUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

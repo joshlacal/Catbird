@@ -20,6 +20,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/release-build.yml"
       - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main]
@@ -37,6 +38,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/release-build.yml"
       - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
@@ -139,7 +141,7 @@ jobs:
             -destination "${{ matrix.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
