@@ -851,18 +851,9 @@ struct UnifiedQuickReactionBar: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
 
-    if #available(iOS 26.0, macOS 26.0, *) {
-      content
-        .glassEffect(.regular.interactive())
-        .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-    } else {
-      content
-        .background(
-          Capsule()
-            .fill(.ultraThinMaterial)
-        )
-        .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-    }
+    content
+      .catbirdGlass(.regular, interactive: true)
+      .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
   }
 }
 

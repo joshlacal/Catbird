@@ -822,7 +822,7 @@ private struct QuickActionButton: View {
       .contentShape(Circle())
 
     if #available(iOS 26.0, macOS 26.0, *) {
-      glyph.glassEffect(.regular.interactive(), in: Circle())
+      glyph.catbirdGlass(.regular, in: Circle(), interactive: true)
     } else {
       glyph.background(Circle().fill(tint.opacity(0.12)))
     }

@@ -310,7 +310,7 @@ struct RefinedSearchView: View {
             AddFeedSheet()
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-                .presentationBackground(.thinMaterial)
+          .catbirdPresentationBackground()
         }
     }
     
