@@ -139,11 +139,10 @@ struct SavedSearchesSection: View {
 // MARK: - iOS 26 Liquid Glass Support
 
 @available(iOS 26.0, macOS 26.0, *)
-@available(iOS 26.0, macOS 26.0, *)
 private struct SavedSearchesGlassEffectModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+            .catbirdGlass(.regular, in: Radius.md.shape, interactive: true)
     }
 }
 

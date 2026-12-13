@@ -760,11 +760,13 @@ extension RequestDecisionBar where Header == EmptyView {
 }
 
 private struct RequestDecisionBarBackground: ViewModifier {
+  @Environment(\.catbirdTheme) private var theme
+
   func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
       GlassEffectContainer { content }
     } else {
-      content.background(.bar)
+      content.background(theme.surface(.elevated))
     }
   }
 }

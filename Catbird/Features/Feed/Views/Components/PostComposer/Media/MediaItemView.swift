@@ -87,7 +87,8 @@ struct MediaItemView: View {
                                     .padding(8)
                             }
                             .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive())
+                            .catbirdGlass(.regular, interactive: true)
+                            .catbirdForcedDarkTheme()
                             .accessibilityLabel("Edit Image")
                         } else {
                             Button(action: onEditImage) {
@@ -170,7 +171,8 @@ struct ComposerAttachmentRemoveLabel: View {
                 .foregroundStyle(.white)
                 .frame(width: 26, height: 26)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: Circle())
+                .catbirdGlass(.regular, in: Circle(), interactive: true)
+                .catbirdForcedDarkTheme()
         } else {
             Image(systemName: "xmark.circle.fill")
                 .appFont(size: 20)
@@ -182,15 +184,10 @@ struct ComposerAttachmentRemoveLabel: View {
 
 private struct MediaAltBadgeBackground: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content
-                .foregroundStyle(.white)
-                .glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content
-                .foregroundStyle(.primary)
-                .background(.ultraThinMaterial, in: Capsule())
-        }
+        content
+            .foregroundStyle(.white)
+            .catbirdGlass(.regular, in: Capsule(), interactive: true)
+            .catbirdForcedDarkTheme()
     }
 }
 

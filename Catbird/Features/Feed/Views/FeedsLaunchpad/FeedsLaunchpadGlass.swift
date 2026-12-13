@@ -138,17 +138,12 @@ struct LaunchpadSelectionGlass: ViewModifier {
         radius.shape.fill(theme.surface(.elevated))
       }
     } else {
-      #if compiler(>=6.2)
-      if #available(iOS 26.0, *) {
-        content
-          .glassEffect(.regular.interactive(), in: radius.shape)
-          .glassEffectID("selected-feed", in: namespace)
-      } else {
-        content.catbirdGlass(.regular, in: radius.shape, interactive: true)
-      }
-      #else
-      content.catbirdGlass(.regular, in: radius.shape, interactive: true)
-      #endif
+      content.catbirdGlass(
+        .regular,
+        in: radius.shape,
+        interactive: true,
+        glassEffectID: (id: "selected-feed", namespace: namespace)
+      )
     }
   }
 }

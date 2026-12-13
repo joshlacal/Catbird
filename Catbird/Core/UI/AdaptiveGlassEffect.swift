@@ -28,14 +28,20 @@ public extension View {
   func catbirdGlass(
     _ style: CatbirdGlassStyle = .regular,
     interactive: Bool = false,
-    tinted: Bool = false
+    tinted: Bool = false,
+    tint: Color? = nil,
+    glassEffectUnion: (id: String, namespace: Namespace.ID)? = nil,
+    glassEffectID: (id: String, namespace: Namespace.ID)? = nil
   ) -> some View {
     modifier(
       CatbirdInsettableGlassModifier(
         style: style,
         shape: Capsule(style: .continuous),
         interactive: interactive,
-        tinted: tinted
+        tinted: tinted,
+        tint: tint,
+        glassEffectUnion: glassEffectUnion,
+        glassEffectID: glassEffectID
       )
     )
   }
@@ -46,14 +52,20 @@ public extension View {
     _ style: CatbirdGlassStyle = .regular,
     in shape: S,
     interactive: Bool = false,
-    tinted: Bool = false
+    tinted: Bool = false,
+    tint: Color? = nil,
+    glassEffectUnion: (id: String, namespace: Namespace.ID)? = nil,
+    glassEffectID: (id: String, namespace: Namespace.ID)? = nil
   ) -> some View {
     modifier(
       CatbirdInsettableGlassModifier(
         style: style,
         shape: shape,
         interactive: interactive,
-        tinted: tinted
+        tinted: tinted,
+        tint: tint,
+        glassEffectUnion: glassEffectUnion,
+        glassEffectID: glassEffectID
       )
     )
   }
@@ -63,16 +75,29 @@ public extension View {
     _ style: CatbirdGlassStyle = .regular,
     in shape: S,
     interactive: Bool = false,
-    tinted: Bool = false
+    tinted: Bool = false,
+    tint: Color? = nil,
+    glassEffectUnion: (id: String, namespace: Namespace.ID)? = nil,
+    glassEffectID: (id: String, namespace: Namespace.ID)? = nil
   ) -> some View {
     modifier(
       CatbirdGlassModifier(
         style: style,
         shape: shape,
         interactive: interactive,
-        tinted: tinted
+        tinted: tinted,
+        tint: tint,
+        glassEffectUnion: glassEffectUnion,
+        glassEffectID: glassEffectID
       )
     )
+  }
+
+  /// Apply Catbird's unified presentation background for SwiftUI sheets:
+  /// opaque `theme.surface(.elevated)` under Reduce Transparency or True Black,
+  /// and translucent material only in standard mode.
+  func catbirdPresentationBackground(_ style: CatbirdGlassStyle = .regular) -> some View {
+    modifier(CatbirdPresentationBackgroundModifier(style: style))
   }
 }
 
@@ -81,43 +106,88 @@ private enum CatbirdGlassResolution {
     style == .clear ? .ultraThinMaterial : .regularMaterial
   }
 
-  static func legacyTintColor(for theme: CatbirdThemeColors) -> Color {
-    theme.accentChrome.opacity(0.28)
+  static func legacyTintColor(for theme: CatbirdThemeColors, tint: Color? = nil) -> Color {
+    (tint ?? theme.accentChrome).opacity(0.28)
   }
 
   #if compiler(>=6.2)
   @available(iOS 26.0, macOS 26.0, *)
   static func nativeGlass(
     style: CatbirdGlassStyle,
-    usesTint: Bool,
-    accentChrome: Color,
+    tint: Color?,
     interactive: Bool
   ) -> Glass {
     let base: Glass
     switch style {
     case .regular:
-      base = usesTint ? Glass.regular.tint(accentChrome) : Glass.regular
+      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
     case .clear:
-      base = usesTint ? Glass.clear.tint(accentChrome) : Glass.clear
+      base = tint.map { Glass.clear.tint($0) } ?? Glass.clear
     case .prominent:
-      base = Glass.regular.tint(accentChrome)
+      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
     }
     return interactive ? base.interactive() : base
   }
   #endif
 }
 
+private struct CatbirdPresentationBackgroundModifier: ViewModifier {
+  let style: CatbirdGlassStyle
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if reduceTransparency || theme.isTrueBlack {
+      content.presentationBackground(theme.surface(.elevated))
+    } else {
+      content.presentationBackground(CatbirdGlassResolution.legacyMaterial(for: style))
+    }
+  }
+}
+
+#if compiler(>=6.2)
+@available(iOS 26.0, macOS 26.0, *)
+private struct CatbirdNativeGlassCompositingModifier: ViewModifier {
+  let glassEffectUnion: (id: String, namespace: Namespace.ID)?
+  let glassEffectID: (id: String, namespace: Namespace.ID)?
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if let union = glassEffectUnion, let effectID = glassEffectID {
+      content
+        .glassEffectUnion(id: union.id, namespace: union.namespace)
+        .glassEffectID(effectID.id, in: effectID.namespace)
+    } else if let union = glassEffectUnion {
+      content.glassEffectUnion(id: union.id, namespace: union.namespace)
+    } else if let effectID = glassEffectID {
+      content.glassEffectID(effectID.id, in: effectID.namespace)
+    } else {
+      content
+    }
+  }
+}
+#endif
+
 private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier {
   let style: CatbirdGlassStyle
   let shape: S
   let interactive: Bool
   let tinted: Bool
+  let tint: Color?
+  let glassEffectUnion: (id: String, namespace: Namespace.ID)?
+  let glassEffectID: (id: String, namespace: Namespace.ID)?
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-  private var usesTint: Bool {
+  private var usesAccentFill: Bool {
     tinted || style == .prominent
+  }
+
+  private var resolvedTint: Color? {
+    tint ?? (usesAccentFill ? theme.accentChrome : nil)
   }
 
   @ViewBuilder
@@ -131,10 +201,10 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
 
   @ViewBuilder
   private func opaqueSurface(_ content: Content) -> some View {
-    if usesTint {
+    if usesAccentFill {
       content
         .background {
-          shape.fill(theme.accentChrome)
+          shape.fill(tint ?? theme.accentChrome)
         }
         .overlay {
           if theme.isHighContrast {
@@ -148,7 +218,7 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
         }
         .overlay {
           shape.strokeBorder(
-            theme.border(.prominent),
+            tint ?? theme.border(.prominent),
             lineWidth: theme.isHighContrast ? 1.5 : 1
           )
         }
@@ -161,11 +231,17 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
-        usesTint: usesTint,
-        accentChrome: theme.accentChrome,
+        tint: resolvedTint,
         interactive: interactive
       )
-      content.glassEffect(resolved, in: shape)
+      content
+        .glassEffect(resolved, in: shape)
+        .modifier(
+          CatbirdNativeGlassCompositingModifier(
+            glassEffectUnion: glassEffectUnion,
+            glassEffectID: glassEffectID
+          )
+        )
     } else {
       legacyMaterialSurface(content)
     }
@@ -179,7 +255,7 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
     if style == .prominent {
       content
         .background {
-          shape.fill(theme.accentChrome)
+          shape.fill(tint ?? theme.accentChrome)
         }
     } else {
       let material = CatbirdGlassResolution.legacyMaterial(for: style)
@@ -188,8 +264,8 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
           shape
             .fill(material)
             .overlay {
-              if usesTint {
-                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme))
+              if resolvedTint != nil {
+                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme, tint: tint))
               }
             }
         }
@@ -205,12 +281,19 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
   let shape: S
   let interactive: Bool
   let tinted: Bool
+  let tint: Color?
+  let glassEffectUnion: (id: String, namespace: Namespace.ID)?
+  let glassEffectID: (id: String, namespace: Namespace.ID)?
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-  private var usesTint: Bool {
+  private var usesAccentFill: Bool {
     tinted || style == .prominent
+  }
+
+  private var resolvedTint: Color? {
+    tint ?? (usesAccentFill ? theme.accentChrome : nil)
   }
 
   @ViewBuilder
@@ -224,10 +307,10 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
 
   @ViewBuilder
   private func opaqueSurface(_ content: Content) -> some View {
-    if usesTint {
+    if usesAccentFill {
       content
         .background {
-          shape.fill(theme.accentChrome)
+          shape.fill(tint ?? theme.accentChrome)
         }
         .overlay {
           if theme.isHighContrast {
@@ -244,7 +327,7 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
         .overlay {
           shape
             .stroke(
-              theme.border(.prominent),
+              tint ?? theme.border(.prominent),
               lineWidth: theme.isHighContrast ? 3 : 2
             )
             .clipShape(shape)
@@ -258,11 +341,17 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
-        usesTint: usesTint,
-        accentChrome: theme.accentChrome,
+        tint: resolvedTint,
         interactive: interactive
       )
-      content.glassEffect(resolved, in: shape)
+      content
+        .glassEffect(resolved, in: shape)
+        .modifier(
+          CatbirdNativeGlassCompositingModifier(
+            glassEffectUnion: glassEffectUnion,
+            glassEffectID: glassEffectID
+          )
+        )
     } else {
       legacyMaterialSurface(content)
     }
@@ -276,7 +365,7 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     if style == .prominent {
       content
         .background {
-          shape.fill(theme.accentChrome)
+          shape.fill(tint ?? theme.accentChrome)
         }
     } else {
       let material = CatbirdGlassResolution.legacyMaterial(for: style)
@@ -285,8 +374,8 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
           shape
             .fill(material)
             .overlay {
-              if usesTint {
-                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme))
+              if resolvedTint != nil {
+                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme, tint: tint))
               }
             }
         }

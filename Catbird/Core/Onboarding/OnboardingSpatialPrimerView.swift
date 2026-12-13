@@ -495,19 +495,12 @@ private struct UnionGlassRoomCardModifier: ViewModifier {
   let tint: Color?
 
   func body(content: Content) -> some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      if let tint {
-        content
-          .glassEffect(.regular.tint(tint), in: Radius.xl.shape)
-          .glassEffectUnion(id: unionID, namespace: namespace)
-      } else {
-        content
-          .glassEffect(.regular, in: Radius.xl.shape)
-          .glassEffectUnion(id: unionID, namespace: namespace)
-      }
-    } else {
-      content
-        .catbirdGlass(.regular, in: Radius.xl.shape)
-    }
+    content
+      .catbirdGlass(
+        .regular,
+        in: Radius.xl.shape,
+        tint: tint,
+        glassEffectUnion: (id: unionID, namespace: namespace)
+      )
   }
 }

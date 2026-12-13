@@ -808,7 +808,12 @@ extension PostListCollectionController {
     }
     .margins(.all, 0)
     if let collectionView {
-      view.update(isPinned: isHeaderPinned, barHeight: pinnedLayout?.pinInset ?? 0, scrollView: collectionView)
+      view.update(
+        isPinned: isHeaderPinned,
+        barHeight: pinnedLayout?.pinInset ?? 0,
+        scrollView: collectionView,
+        themeManager: appState?.themeManager
+      )
     }
   }
 
@@ -840,7 +845,12 @@ extension PostListCollectionController {
     for case let view as PostListPinnedHeaderView in collectionView.visibleSupplementaryViews(
       ofKind: UICollectionView.elementKindSectionHeader
     ) {
-      view.update(isPinned: isPinned, barHeight: layout.pinInset, scrollView: collectionView)
+      view.update(
+        isPinned: isPinned,
+        barHeight: layout.pinInset,
+        scrollView: collectionView,
+        themeManager: appState?.themeManager
+      )
     }
   }
 

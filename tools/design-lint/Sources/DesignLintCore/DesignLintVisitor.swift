@@ -44,6 +44,14 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
+        if normalized.hasSuffix("Core/UI/AdaptiveGlassEffect.swift") {
+            exempt.insert(.rawGlassEffect)
+        }
+
+        if normalized.hasSuffix("Core/UI/CatbirdUIKitBackdrop.swift") {
+            exempt.insert(.legacyMaterial)
+        }
+
         if normalized.contains("Tests/") || normalized.hasSuffix("Tests.swift") {
             exempt.insert(.rawErrorCopy)
         }
@@ -681,6 +689,18 @@ public final class DesignLintVisitor: SyntaxVisitor {
                 .legacyMaterial,
                 at: node,
                 message: "Legacy \(ident) bypasses iOS 26 Liquid Glass / True Black parity; use .catbirdGlass(...) or themed surfaces."
+            )
+            return
+        }
+
+        if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+           member.base != nil,
+           member.declName.baseName.text == "glassEffect"
+        {
+            record(
+                .rawGlassEffect,
+                at: node,
+                message: "Direct .glassEffect(...) bypasses Reduce Transparency and True Black; use .catbirdGlass(...) from AdaptiveGlassEffect.swift."
             )
             return
         }
