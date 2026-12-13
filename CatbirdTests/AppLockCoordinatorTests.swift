@@ -1,6 +1,48 @@
 import Foundation
+import Security
 import Testing
 @testable import Catbird
+
+final class FakeAppLockKeychain: AppLockKeychainStoring, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String: Data] = [:]
+  private(set) var lastAccessibility: String?
+  private(set) var lastAccessGroup: String?
+  var readError: Error?
+  var writeError: Error?
+
+  private func key(service: String, account: String, accessGroup: String?) -> String {
+    "\(accessGroup ?? "")|\(service)|\(account)"
+  }
+
+  func read(service: String, account: String, accessGroup: String?) throws -> Data? {
+    lock.lock()
+    defer { lock.unlock() }
+    if let readError { throw readError }
+    return storage[key(service: service, account: account, accessGroup: accessGroup)]
+  }
+
+  func write(
+    service: String,
+    account: String,
+    accessGroup: String?,
+    data: Data,
+    accessibility: String
+  ) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    if let writeError { throw writeError }
+    lastAccessibility = accessibility
+    lastAccessGroup = accessGroup
+    storage[key(service: service, account: account, accessGroup: accessGroup)] = data
+  }
+
+  func delete(service: String, account: String, accessGroup: String?) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    storage.removeValue(forKey: key(service: service, account: account, accessGroup: accessGroup))
+  }
+}
 
 @MainActor
 final class FakeAppLockAuthenticator: AppLockAuthenticating {
@@ -50,29 +92,37 @@ final class AppLockCoordinatorTests {
     }
   }
 
-  private func makeDefaults(enabled: Bool?) -> UserDefaults {
+  private func makeStore(
+    enabled: Bool?,
+    keychain: FakeAppLockKeychain = FakeAppLockKeychain()
+  ) -> (AppLockPreferenceStore, UserDefaults, FakeAppLockKeychain) {
     let suite = "AppLockCoordinatorTests.\(UUID().uuidString)"
     suiteNames.append(suite)
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
+    let store = AppLockPreferenceStore(
+      keychain: keychain,
+      accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: defaults
+    )
     if let enabled {
-      defaults.set(enabled, forKey: AppLockCoordinator.preferenceKey)
+      store.setEnabled(enabled)
     }
-    return defaults
+    return (store, defaults, keychain)
   }
 
   private func makeCoordinator(
     enabled: Bool?,
     authenticator: FakeAppLockAuthenticator,
     clock: AppLockTestClock = AppLockTestClock()
-  ) -> (AppLockCoordinator, UserDefaults) {
-    let defaults = makeDefaults(enabled: enabled)
+  ) -> (AppLockCoordinator, AppLockPreferenceStore) {
+    let (store, _, _) = makeStore(enabled: enabled)
     let coordinator = AppLockCoordinator(
-      defaults: defaults,
+      preferenceStore: store,
       authenticator: authenticator,
       now: { clock.current }
     )
-    return (coordinator, defaults)
+    return (coordinator, store)
   }
 
   // MARK: - Startup
@@ -162,11 +212,11 @@ final class AppLockCoordinatorTests {
   @Test("Disabling requires successful device-owner authentication")
   func disableRequiresAuth() async {
     let auth = FakeAppLockAuthenticator(outcomes: [.success])
-    let (lock, defaults) = makeCoordinator(enabled: true, authenticator: auth)
+    let (lock, store) = makeCoordinator(enabled: true, authenticator: auth)
     #expect(await lock.setEnabled(false))
     #expect(!lock.isEnabled)
     #expect(!lock.isLocked)
-    #expect(defaults.bool(forKey: AppLockCoordinator.preferenceKey) == false)
+    #expect(store.isEnabled() == false)
     #expect(auth.promptCount == 1)
   }
 
@@ -175,23 +225,23 @@ final class AppLockCoordinatorTests {
   ])
   func disableRejectedWithoutAuth(outcome: AppLockAuthOutcome) async {
     let auth = FakeAppLockAuthenticator(outcomes: [outcome])
-    let (lock, defaults) = makeCoordinator(enabled: true, authenticator: auth)
+    let (lock, store) = makeCoordinator(enabled: true, authenticator: auth)
     #expect(await lock.setEnabled(false) == false)
     #expect(lock.isEnabled)
-    #expect(defaults.bool(forKey: AppLockCoordinator.preferenceKey))
+    #expect(store.isEnabled())
     #expect(lock.lastFailure == outcome)
   }
 
   @Test("Enabling also requires authentication and persists the preference")
   func enableRequiresAuth() async {
     let auth = FakeAppLockAuthenticator(outcomes: [.cancelled, .success])
-    let (lock, defaults) = makeCoordinator(enabled: false, authenticator: auth)
+    let (lock, store) = makeCoordinator(enabled: false, authenticator: auth)
     #expect(await lock.setEnabled(true) == false)
     #expect(!lock.isEnabled)
     #expect(await lock.setEnabled(true))
     #expect(lock.isEnabled)
     #expect(!lock.isLocked, "The owner just authenticated")
-    #expect(defaults.bool(forKey: AppLockCoordinator.preferenceKey))
+    #expect(store.isEnabled())
   }
 
   // MARK: - Inactivity
@@ -259,5 +309,96 @@ final class AppLockCoordinatorTests {
     clock.advance(AppLockCoordinator.relockInterval * 10)
     lock.appWillBecomeActive()
     #expect(!lock.isLocked)
+  }
+
+  // MARK: - Privacy Shield
+
+  @Test("Resigning active engages privacy shield immediately without prompting, and brief return clears it")
+  func privacyShieldEngagesAndClearsWithoutPrompt() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(await lock.unlock())
+    #expect(auth.promptCount == 1)
+    #expect(!lock.isPrivacyShieldActive)
+
+    lock.appWillResignActive()
+    #expect(lock.isPrivacyShieldActive)
+    #expect(!lock.isLocked)
+    #expect(lock.shouldShowPrivacyShield(for: .launching))
+    #expect(lock.shouldConcealContent(for: .launching))
+    #expect(!lock.shouldShowPrivacyShield(for: .unauthenticated))
+    #expect(auth.promptCount == 1, "Privacy shield must never prompt biometrics")
+
+    lock.appDidBecomeInactive()
+    clock.advance(AppLockCoordinator.relockInterval - 10)
+    lock.appWillBecomeActive()
+    lock.appDidBecomeActive()
+    #expect(!lock.isPrivacyShieldActive)
+    #expect(!lock.isLocked)
+    #expect(auth.promptCount == 1)
+  }
+
+  @Test("Long absence engages full lock on foreground return while clearing privacy shield")
+  func longAbsenceTransitionsFromPrivacyShieldToLock() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(await lock.unlock())
+
+    lock.appWillResignActive()
+    lock.appDidBecomeInactive()
+    clock.advance(AppLockCoordinator.relockInterval + 5)
+    lock.appWillBecomeActive()
+    lock.appDidBecomeActive()
+
+    #expect(lock.isLocked)
+    #expect(!lock.isPrivacyShieldActive)
+    #expect(lock.shouldWithholdContent(for: .launching))
+  }
+
+  // MARK: - Keychain Preference Storage & Migration
+
+  @Test("Legacy UserDefaults flag migrates once to Keychain and is deleted")
+  func legacyUserDefaultsMigratesToKeychain() {
+    let (store, defaults, keychain) = makeStore(enabled: nil)
+    defaults.set(true, forKey: AppLockPreferenceStore.legacyDefaultsKey)
+
+    let coordinator = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator()
+    )
+    #expect(coordinator.isEnabled)
+    #expect(coordinator.isLocked)
+    #expect(defaults.object(forKey: AppLockPreferenceStore.legacyDefaultsKey) == nil)
+    #expect(keychain.lastAccessibility == (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String))
+  }
+
+  @Test("Deleting or tampering with UserDefaults does not disable Keychain-backed App Lock")
+  func userDefaultsTamperingCannotDisableAppLock() {
+    let (store, defaults, _) = makeStore(enabled: true)
+    defaults.set(false, forKey: AppLockPreferenceStore.legacyDefaultsKey)
+
+    let coordinator = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator()
+    )
+    #expect(coordinator.isEnabled)
+    #expect(coordinator.isLocked)
+    #expect(defaults.object(forKey: AppLockPreferenceStore.legacyDefaultsKey) == nil)
+  }
+
+  @Test("Keychain errSecInteractionNotAllowed fails closed")
+  func keychainInteractionNotAllowedFailsClosed() {
+    let keychain = FakeAppLockKeychain()
+    keychain.readError = AppLockKeychainError.unexpectedStatus(errSecInteractionNotAllowed)
+    let (store, _, _) = makeStore(enabled: nil, keychain: keychain)
+
+    let coordinator = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator()
+    )
+    #expect(coordinator.isEnabled)
+    #expect(coordinator.isLocked)
   }
 }

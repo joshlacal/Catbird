@@ -30,7 +30,7 @@ struct MacOSMainView: View {
       .frame(minWidth: 900, minHeight: 600)
       .macOSThemedWindowSurface()
       .onKeyPress(.escape) { handleEscape() }
-      .focusedSceneValue(\.macOSWindowActions, windowActions)
+      .focusedSceneValue(\.macOSWindowActions, isContentConcealedByAppLock ? nil : windowActions)
       .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
       .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
         guard let targetDID = note.object as? String, targetDID == appState.userDID else { return }
@@ -361,7 +361,12 @@ struct MacOSMainView: View {
     }
   }
 
+  private var isContentConcealedByAppLock: Bool {
+    appStateManager.appLock.shouldConcealContent(for: appStateManager.lifecycle)
+  }
+
   private func handleEscape() -> KeyPress.Result {
+    guard !isContentConcealedByAppLock else { return .ignored }
     if popActiveStack() {
       return .handled
     }

@@ -199,17 +199,23 @@ final class SceneWindowState {
 
   // MARK: - App Lock
 
-  /// The window shows a sheet, popover, alert or other presentation that would draw above
-  /// an in-window lock screen. Fails closed (true) when the window is unknown.
-  var hasModalPresentationForAppLock: Bool {
+  /// Dismisses any presented UIKit view controller or AppKit sheet/child window when
+  /// App Lock engages so modal presentations cannot render above `AppLockOverlay`.
+  func dismissPresentedModalsForAppLock() {
     #if os(iOS)
-    guard let window = presentingController?.viewIfLoaded?.window else { return true }
-    return window.rootViewController?.presentedViewController != nil
+    if let rootViewController = presentingController?.viewIfLoaded?.window?.rootViewController,
+       rootViewController.presentedViewController != nil {
+      rootViewController.dismiss(animated: false)
+    }
     #elseif os(macOS)
-    guard let window = platformWindow else { return true }
-    return window.attachedSheet != nil || (window.childWindows ?? []).contains { $0.isVisible }
-    #else
-    return true
+    if let window = platformWindow {
+      if let sheet = window.attachedSheet {
+        window.endSheet(sheet)
+      }
+      for child in window.childWindows ?? [] where child.isVisible {
+        child.orderOut(nil)
+      }
+    }
     #endif
   }
 
@@ -306,11 +312,13 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         // account must still replace the context that captured the previous one.
         scene.updateAccount(appStateManager.lifecycle.appState)
         onAccountReady(scene)
+        guard !isContentLocked else { return }
         scene.reopenTransferredComposer(using: appStateManager)
         // A share-extension or Siri draft saved while signed out (or before restore) opens now.
         IncomingSharedDraftHandler.importIfAvailable()
       }
       .onChange(of: appStateManager.pendingComposerReopenRevision, initial: true) { _, _ in
+        guard !isContentLocked else { return }
         scene.reopenTransferredComposer(using: appStateManager)
       }
       .onChange(of: scenePhase, initial: true) { oldPhase, phase in
@@ -319,7 +327,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
            let accountDID = scene.context?.accountDID, !accountDID.isEmpty {
           AskCatbirdSettings.shared.recordFeedVisit(for: accountDID)
         }
-        if phase == .active {
+        if phase == .active, !isContentLocked {
           scene.reopenTransferredComposer(using: appStateManager)
           // Drafts handed over by the share extension while Catbird was in the background.
           IncomingSharedDraftHandler.importIfAvailable()
@@ -335,18 +343,27 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
           onOpenURL(url, scene)
         }
       }
-      .onChange(of: isContentLocked) { _, locked in
+      .onChange(of: isContentLocked, initial: true) { _, locked in
         if locked {
           scene.resignKeyboardFocusForAppLock()
-        } else if let url = urlDeferredByAppLock {
-          urlDeferredByAppLock = nil
-          onOpenURL(url, scene)
+          scene.dismissPresentedModalsForAppLock()
+        } else {
+          if let url = urlDeferredByAppLock {
+            urlDeferredByAppLock = nil
+            onOpenURL(url, scene)
+          }
+          scene.reopenTransferredComposer(using: appStateManager)
+          IncomingSharedDraftHandler.importIfAvailable()
         }
       }
   }
 
   private var isContentLocked: Bool {
     appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
+  }
+
+  private var isPrivacyShieldActive: Bool {
+    appStateManager.appLock.shouldShowPrivacyShield(for: appStateManager.lifecycle)
   }
 
   /// App Lock is enforced here, at the root of every window (main, compose, settings),
@@ -357,18 +374,21 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
   private var lockGatedContent: some View {
     let presentation = appStateManager.appLock.contentPresentation(
       for: appStateManager.lifecycle,
-      windowHasModalPresentation: isContentLocked && scene.hasModalPresentationForAppLock
+      windowHasModalPresentation: false
     )
+    let showPrivacyShield = presentation == .visible && isPrivacyShieldActive
     return ZStack {
       if presentation != .withheld {
         content(scene)
-          .appLockConcealed(presentation == .concealed)
+          .appLockConcealed(presentation == .concealed || showPrivacyShield)
       }
       if presentation != .visible {
         AppLockOverlay(
           appLock: appStateManager.appLock,
           biometryType: appStateManager.authentication.biometricType
         )
+      } else if showPrivacyShield {
+        AppLockPrivacyShield()
       }
     }
   }
@@ -469,7 +489,8 @@ struct SceneNavigationHost<Content: View>: View {
           context: context
         )
       )
-      .task(id: context.pendingCopilotRoute?.id) {
+      .task(id: pendingCopilotTaskID) {
+        guard !isContentLocked else { return }
         guard context.pendingCopilotRoute != nil else { return }
         guard let pending = context.consumePendingCopilotRoute() else { return }
         guard AskCatbirdSceneRoutePolicy.canDeliverCopilotRoute(
@@ -494,6 +515,14 @@ struct SceneNavigationHost<Content: View>: View {
         }
       }
       .platformAgePresentation(appState: appState, manager: appStateManager, context: context)
+  }
+
+  private var isContentLocked: Bool {
+    appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
+  }
+
+  private var pendingCopilotTaskID: String {
+    "\(context.pendingCopilotRoute?.id.uuidString ?? "none")-\(isContentLocked)"
   }
 
   @ViewBuilder
@@ -635,6 +664,7 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
     CopilotAvailability.isAvailable
       && !appState.userDID.isEmpty
       && appState.ageAccess.allows(.generalContent)
+      && !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
   }
 
   private var sheetRequestBinding: Binding<SceneCopilotRequest?> {

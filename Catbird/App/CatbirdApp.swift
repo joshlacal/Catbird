@@ -882,16 +882,39 @@ struct CatbirdApp: App {
     }
 
     #if targetEnvironment(macCatalyst)
+    private var isAppLockWithholdingContent: Bool {
+      let manager = AppStateManager.shared
+      return manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+    }
+
+    override func validate(_ command: UICommand) {
+      super.validate(command)
+      switch command.action {
+      case #selector(handleTabShortcut(_:)),
+           #selector(handleRefreshShortcut),
+           #selector(handleComposeShortcut),
+           #selector(handleSettingsShortcut):
+        if isAppLockWithholdingContent {
+          command.attributes.insert(.disabled)
+        }
+      default:
+        break
+      }
+    }
+
     @objc func handleTabShortcut(_ sender: UIKeyCommand) {
+      guard !isAppLockWithholdingContent else { return }
       guard let index = sender.propertyList as? Int else { return }
       CatalystSceneDelegate.activeCoordinator?.onTabSelected?(index - 1)
     }
 
     @objc func handleRefreshShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onRefreshTapped?()
     }
 
     @objc func handleComposeShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       let coordinator = CatalystSceneDelegate.activeCoordinator
       if coordinator?.currentTab == 4 {
         coordinator?.onNewMessageTapped?()
@@ -901,6 +924,7 @@ struct CatbirdApp: App {
     }
 
     @objc func handleSettingsShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onSettingsTapped?()
     }
     #endif
@@ -3230,6 +3254,13 @@ extension CatbirdApp.AppDelegate {
     let userInfo = response.notification.request.content.userInfo
 
     logger.info("User tapped notification")
+
+    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
+      logger.info("Deferring notification tap until App Lock unlocks")
+      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      completionHandler()
+      return
+    }
 
     if let type = userInfo["type"] as? String,
        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {

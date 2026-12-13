@@ -92,7 +92,16 @@ final class AppLockCoordinator {
   private(set) var isEnabled: Bool
   /// True while account content must stay hidden. Starts true when the preference is on,
   /// before anything asynchronous runs, so cold launch fails closed.
-  private(set) var isLocked: Bool
+  private(set) var isLocked: Bool {
+    didSet {
+      if oldValue != isLocked {
+        notifyLockStateChanged()
+      }
+    }
+  }
+  /// True while the app has resigned active on iOS and must cover its window before
+  /// iOS captures an App Switcher snapshot, without triggering biometric prompts.
+  private(set) var isPrivacyShieldActive = false
   /// An unlock or preference-change prompt is on screen.
   private(set) var isAuthenticating = false
   /// Outcome of the last failed attempt, for user-facing messaging.
@@ -102,31 +111,51 @@ final class AppLockCoordinator {
   /// concealed so unsaved work survives. Never goes back to false.
   private(set) var hasUnlockedThisProcess: Bool
 
-  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private let preferenceStore: AppLockPreferenceStore
   @ObservationIgnored private let authenticator: any AppLockAuthenticating
   @ObservationIgnored private let now: () -> Date
   @ObservationIgnored private var inactiveSince: Date?
   @ObservationIgnored private var unlockTask: Task<Bool, Never>?
   @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private var lockStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
   private let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
 
   init(
-    defaults: UserDefaults = .standard,
+    preferenceStore: AppLockPreferenceStore = .shared,
     authenticator: any AppLockAuthenticating,
     now: @escaping () -> Date = Date.init,
     observeLifecycle: Bool = false,
     honorsSavedPreference: Bool = true
   ) {
-    self.defaults = defaults
+    self.preferenceStore = preferenceStore
     self.authenticator = authenticator
     self.now = now
     // Synchronous read: the very first frame already knows whether to lock.
-    let enabled = honorsSavedPreference && defaults.bool(forKey: Self.preferenceKey)
+    let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
     self.isLocked = enabled
     self.hasUnlockedThisProcess = !enabled
     if observeLifecycle {
       startObservingLifecycle()
+    }
+  }
+
+  /// Registers a callback invoked on the main actor whenever `isLocked` changes.
+  @discardableResult
+  func addLockStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {
+    let id = UUID()
+    lockStateObservers[id] = observer
+    return id
+  }
+
+  func removeLockStateObserver(_ id: UUID) {
+    lockStateObservers.removeValue(forKey: id)
+  }
+
+  private func notifyLockStateChanged() {
+    let locked = isLocked
+    for observer in lockStateObservers.values {
+      observer(locked)
     }
   }
 
@@ -162,6 +191,7 @@ final class AppLockCoordinator {
       // Keep the preference so the lock re-engages once a passcode is set.
       logger.warning("App Lock cannot be enforced: device has no owner authentication")
       lastFailure = nil
+      isPrivacyShieldActive = false
       isLocked = false
       hasUnlockedThisProcess = true
       return true
@@ -175,6 +205,7 @@ final class AppLockCoordinator {
     }
     lastFailure = nil
     inactiveSince = nil
+    isPrivacyShieldActive = false
     isLocked = false
     hasUnlockedThisProcess = true
     return true
@@ -210,17 +241,36 @@ final class AppLockCoordinator {
       logger.info("App Lock preference change rejected: authentication did not succeed")
       return false
     }
+    guard preferenceStore.setEnabled(enabled) else {
+      lastFailure = .failed
+      logger.error("App Lock preference could not be saved to Keychain")
+      return false
+    }
     lastFailure = nil
     isEnabled = enabled
-    defaults.set(enabled, forKey: Self.preferenceKey)
     // The owner just authenticated, so the current session is unlocked either way.
+    isPrivacyShieldActive = false
     isLocked = false
     hasUnlockedThisProcess = true
     inactiveSince = nil
     return true
   }
 
-  // MARK: - Inactivity
+  // MARK: - Privacy Shield & Inactivity
+
+  /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
+  /// Covers the window immediately before iOS captures a snapshot without prompting
+  /// LocalAuthentication.
+  func appWillResignActive() {
+    guard isEnabled, !isAuthenticating else { return }
+    isPrivacyShieldActive = true
+  }
+
+  /// iOS: app became active again. Clears the resign-active privacy shield; if the
+  /// inactivity interval elapsed, `isLocked` is already true and `AppLockOverlay` stays up.
+  func appDidBecomeActive() {
+    isPrivacyShieldActive = false
+  }
 
   /// iOS: entered background. macOS: app resigned active.
   func appDidBecomeInactive() {
@@ -244,6 +294,16 @@ final class AppLockCoordinator {
   private func startObservingLifecycle() {
     let center = NotificationCenter.default
     #if os(iOS)
+    lifecycleObservers.append(
+      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.appWillResignActive() }
+      }
+    )
+    lifecycleObservers.append(
+      center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.appDidBecomeActive() }
+      }
+    )
     let inactive = UIApplication.didEnterBackgroundNotification
     let active = UIApplication.willEnterForegroundNotification
     #elseif os(macOS)
@@ -282,6 +342,19 @@ extension AppLockCoordinator {
     guard isEnabled, isLocked else { return false }
     if case .unauthenticated = lifecycle { return false }
     return true
+  }
+
+  /// Whether this scene must display the non-interactive privacy cover (e.g. while
+  /// resigning active on iOS before snapshot capture) without prompting biometrics.
+  func shouldShowPrivacyShield(for lifecycle: AppLifecycle) -> Bool {
+    guard isEnabled, isPrivacyShieldActive, !isLocked else { return false }
+    if case .unauthenticated = lifecycle { return false }
+    return true
+  }
+
+  /// Whether account content must be concealed (either locked or behind the privacy shield).
+  func shouldConcealContent(for lifecycle: AppLifecycle) -> Bool {
+    shouldWithholdContent(for: lifecycle) || shouldShowPrivacyShield(for: lifecycle)
   }
 
   /// How a window root shows its content right now.

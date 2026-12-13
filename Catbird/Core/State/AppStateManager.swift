@@ -157,6 +157,7 @@ final class AppStateManager {
       let newDID = lifecycle.userDID
       Self.activeUserDIDBox.withLock { $0 = newDID }
       publishPushPresence()
+      syncAppLockRoutingState()
     }
   }
 
@@ -316,10 +317,42 @@ final class AppStateManager {
   /// E2E PDS URL (optional, for custom domains)
   private var e2ePdsURL: String?
 
+  /// Keeps `SceneRouteCoordinator` paused while App Lock withholds content and
+  /// replays any deferred notification taps once unlock succeeds and an account is active.
+  private func syncAppLockRoutingState() {
+    let withholding = appLock.shouldWithholdContent(for: lifecycle)
+    SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
+    if case .unauthenticated = lifecycle {
+      DeferredNotificationTapQueue.shared.clear()
+      return
+    }
+    guard !withholding, case .authenticated(let appState) = lifecycle else { return }
+    let deferredTaps = DeferredNotificationTapQueue.shared.drain()
+    for userInfo in deferredTaps {
+      #if os(iOS)
+      if let type = userInfo["type"] as? String,
+         type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
+        Task { @MainActor in
+          if let coordinator = await appState.getOrOpenMLSCoordinator() {
+            try? await coordinator.resumeFromBackground()
+            _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+          }
+        }
+        continue
+      }
+      #endif
+      appState.notificationManager.handleNotificationTap(userInfo: userInfo) {}
+    }
+  }
+
   // MARK: - Initialization
 
   private init() {
     logger.info("AppStateManager initialized")
+    syncAppLockRoutingState()
+    _ = appLock.addLockStateObserver { [weak self] _ in
+      self?.syncAppLockRoutingState()
+    }
 
     // Test-harness launch arguments are compiled out of release builds.
     #if DEBUG

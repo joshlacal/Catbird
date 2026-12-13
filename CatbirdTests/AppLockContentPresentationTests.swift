@@ -24,8 +24,13 @@ final class AppLockContentPresentationTests {
     suiteNames.append(suite)
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
-    defaults.set(enabled, forKey: AppLockCoordinator.preferenceKey)
-    return AppLockCoordinator(defaults: defaults, authenticator: authenticator, now: { clock.current })
+    let store = AppLockPreferenceStore(
+      keychain: FakeAppLockKeychain(),
+      accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: defaults
+    )
+    store.setEnabled(enabled)
+    return AppLockCoordinator(preferenceStore: store, authenticator: authenticator, now: { clock.current })
   }
 
   private func relock(_ lock: AppLockCoordinator, clock: AppLockTestClock) {

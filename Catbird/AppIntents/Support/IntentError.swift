@@ -28,6 +28,8 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedErro
   case invalidParameter(LocalizedStringResource)
   /// A required app or system service is temporarily unavailable.
   case serviceUnavailable(LocalizedStringResource)
+  /// App Lock is enabled and must be unlocked before accessing sensitive data.
+  case appLocked
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
@@ -53,6 +55,11 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedErro
       )
     case .invalidParameter(let detail), .serviceUnavailable(let detail):
       return detail
+    case .appLocked:
+      return LocalizedStringResource(
+        "Catbird is locked. Unlock Catbird to access direct messages.",
+        comment: "Error spoken by Siri or shown in Shortcuts when App Lock prevents accessing direct messages."
+      )
     }
   }
 

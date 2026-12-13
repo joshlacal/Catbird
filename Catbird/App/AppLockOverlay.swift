@@ -72,6 +72,25 @@ struct AppLockOverlay: View {
   }
 }
 
+/// Non-interactive privacy cover rendered immediately when the app resigns active on iOS
+/// so the App Switcher never captures chats, feeds, or account metadata. Unlike
+/// `AppLockOverlay`, this view never calls `appLock.unlock()` or triggers `LAContext`.
+struct AppLockPrivacyShield: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  var body: some View {
+    ZStack {
+      catbirdTheme.surface(.canvas)
+        .platformIgnoresSafeArea()
+
+      BirdSpinner(size: AvatarSize.xxl, role: .companion)
+        .accessibilityHidden(true)
+    }
+    .allowsHitTesting(true)
+    .accessibilityHidden(true)
+  }
+}
+
 /// Keeps a window's content mounted (so unsaved work survives a relock) while App Lock
 /// covers it: invisible, not hit-testable, disabled for focus and typing, and hidden from
 /// accessibility.
