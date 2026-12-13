@@ -65,6 +65,28 @@ import Foundation
 
 #endif
 
+struct MLSConversationModerationTarget: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let did: String
+  let handle: String?
+  let displayName: String?
+  let messageId: String?
+
+  init(
+    id: UUID = UUID(),
+    did: String,
+    handle: String?,
+    displayName: String?,
+    messageId: String? = nil
+  ) {
+    self.id = id
+    self.did = did
+    self.handle = handle
+    self.displayName = displayName
+    self.messageId = messageId
+  }
+}
+
 struct MLSMessageEditSession {
   private(set) var message: MLSMessageAdapter?
   private(set) var draftText: String?

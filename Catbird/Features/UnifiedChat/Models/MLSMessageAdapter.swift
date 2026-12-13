@@ -704,38 +704,46 @@ struct MLSMessageAdapter: UnifiedChatMessage {
         )
       )
     case .image(let imageEmbed):
-      return .image(
-        ImageEmbedData(
-          blobId: imageEmbed.blobId,
-          key: imageEmbed.key,
-          iv: imageEmbed.iv,
-          sha256: imageEmbed.sha256,
-          contentType: imageEmbed.contentType,
-          size: imageEmbed.size,
-          width: imageEmbed.width,
-          height: imageEmbed.height,
-          altText: imageEmbed.altText,
-          blurhash: imageEmbed.blurhash
-        )
-      )
+      return convertImageEmbedStatic(imageEmbed)
     case .audio(let audioEmbed):
-      return .audio(
-        AudioEmbedData(
-          blobId: audioEmbed.blobId,
-          key: audioEmbed.key,
-          iv: audioEmbed.iv,
-          sha256: audioEmbed.sha256,
-          contentType: audioEmbed.contentType,
-          size: audioEmbed.size,
-          durationMs: audioEmbed.durationMs,
-          waveform: audioEmbed.waveform,
-          transcript: audioEmbed.transcript
-        )
-      )
+      return convertAudioEmbedStatic(audioEmbed)
     case .groupInvitation(let reference):
       return .groupInvitation(reference)
     case .unknown:
       return nil
     }
+  }
+
+  private static func convertImageEmbedStatic(_ imageEmbed: MLSImageEmbed) -> UnifiedEmbed {
+    .image(
+      ImageEmbedData(
+        blobId: imageEmbed.blobId,
+        key: imageEmbed.key,
+        iv: imageEmbed.iv,
+        sha256: imageEmbed.sha256,
+        contentType: imageEmbed.contentType,
+        size: imageEmbed.size,
+        width: imageEmbed.width,
+        height: imageEmbed.height,
+        altText: imageEmbed.altText,
+        blurhash: imageEmbed.blurhash
+      )
+    )
+  }
+
+  private static func convertAudioEmbedStatic(_ audioEmbed: MLSAudioEmbed) -> UnifiedEmbed {
+    .audio(
+      AudioEmbedData(
+        blobId: audioEmbed.blobId,
+        key: audioEmbed.key,
+        iv: audioEmbed.iv,
+        sha256: audioEmbed.sha256,
+        contentType: audioEmbed.contentType,
+        size: audioEmbed.size,
+        durationMs: audioEmbed.durationMs,
+        waveform: audioEmbed.waveform,
+        transcript: audioEmbed.transcript
+      )
+    )
   }
 }

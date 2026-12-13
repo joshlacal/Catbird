@@ -173,10 +173,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
         emojiPickerMessageID = messageID
         showingEmojiPicker = true
       },
-      onReply: onReply,
-      onEditMessage: onEditMessage,
-      onReportMessage: onReportMessage,
-      onDeleteMessage: onDeleteMessage,
+        onReply: onReply,
+        onEditMessage: onEditMessage,
+        onReportMessage: onReportMessage,
+        onDeleteMessage: onDeleteMessage,
       onRestoreFromBackup: onRestoreFromBackup
     )
     #endif

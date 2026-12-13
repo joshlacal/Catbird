@@ -3653,22 +3653,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       await currentAppState.loadMLSConversations()
       resolved = await resolveMLSConversationRoute(convoId, recipientDID: currentAppState.userDID)
     }
-    let canonicalConvoID: String
-    if let resolved {
-      canonicalConvoID = resolved.conversationID
-    } else if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-      canonicalConvoID = convoId
-    } else {
-      notificationLogger.warning("Refusing MLS notification navigation for unresolved route")
-      return
-    }
-
     await MainActor.run {
-      guard AppStateManager.shared.lifecycle.userDID == target.accountDID else { return }
-      SceneRouteCoordinator.shared.submit(SceneRouteRequest(accountDID: target.accountDID,
-        command: .navigate(.mlsConversation(canonicalConvoID), tabIndex: AppNavigationManager.chatTabIndex),
-        preferredSceneID: target.preferredSceneID))
-      notificationLogger.info("Successfully navigated to MLS conversation \(canonicalConvoID.prefix(16))...")
+      guard
+        let request = Self.mlsNotificationRouteRequest(
+          resolvedConversationID: resolved?.conversationID,
+          fallbackConversationID: convoId,
+          accountDID: target.accountDID,
+          activeAccountDID: AppStateManager.shared.lifecycle.userDID,
+          preferredSceneID: target.preferredSceneID
+        )
+      else {
+        notificationLogger.warning("Refusing MLS notification navigation for unresolved route or inactive account")
+        return
+      }
+      SceneRouteCoordinator.shared.submit(request)
+      notificationLogger.info("Successfully navigated to MLS conversation")
     }
   }
 
@@ -3693,10 +3692,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let conversationID = uriString
 
     await MainActor.run {
-      guard AppStateManager.shared.lifecycle.userDID == target.accountDID else { return }
-      SceneRouteCoordinator.shared.submit(SceneRouteRequest(accountDID: target.accountDID,
-        command: .navigate(.conversation(conversationID), tabIndex: AppNavigationManager.chatTabIndex),
-        preferredSceneID: target.preferredSceneID))
+      guard
+        let request = Self.chatNotificationRouteRequest(
+          conversationID: conversationID,
+          accountDID: target.accountDID,
+          activeAccountDID: AppStateManager.shared.lifecycle.userDID,
+          preferredSceneID: target.preferredSceneID
+        )
+      else { return }
+      SceneRouteCoordinator.shared.submit(request)
     }
   }
 
