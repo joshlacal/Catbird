@@ -36,9 +36,13 @@ jobs:
     environment: release
     permissions:
       contents: read
+      checks: read
     outputs:
-      tag: ${{ steps.resolve.outputs.tag }}
-      commit_sha: ${{ steps.commit.outputs.commit_sha }}
+      tag: ${{ steps.gate.outputs.tag }}
+      commit_sha: ${{ steps.gate.outputs.commit_sha }}
+      marketing_version: ${{ steps.gate.outputs.marketing_version }}
+      build_number: ${{ steps.gate.outputs.build_number }}
+      is_prerelease: ${{ steps.gate.outputs.is_prerelease }}
     steps:
       - name: Resolve and validate release tag
         id: resolve
@@ -53,7 +57,7 @@ jobs:
           else
             tag="$REF_NAME"
           fi
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "error: Release tag '$tag' does not match semantic version pattern vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
             exit 1
           fi
@@ -63,18 +67,28 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: refs/tags/${{ steps.resolve.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
-      - name: Record immutable tag commit
-        id: commit
+      - name: Validate release gate (ancestry, CI checks, versions, prerelease)
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           set -euo pipefail
-          sha="$(git rev-parse HEAD)"
-          echo "Release tag ${{ steps.resolve.outputs.tag }} resolved to $sha"
-          echo "commit_sha=$sha" >> "$GITHUB_OUTPUT"
+          python3 scripts/verify_release_gate.py gate \
+            --tag "$RELEASE_TAG" \
+            --main-ref origin/main \
+            --required-check "Release Build (iOS)" \
+            --required-check "Release Build (macOS)" \
+            --required-check "gitleaks" \
+            --conditional-check "workflow-lint" \
+            --github-output "$GITHUB_OUTPUT"
 
   archive-ios:
-    name: Archive & Upload iOS (TestFlight)
+    name: Archive & Export iOS
     needs: [release-gate]
     runs-on: xcode-27
     timeout-minutes: 120
@@ -87,8 +101,11 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CATBIRD_MLS_LOCAL_INTEGRATION: "1"
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.release-gate.outputs.marketing_version }}
+      RELEASE_BUILD_NUMBER: ${{ needs.release-gate.outputs.build_number }}
       PROVENANCE_DIR: ${{ github.workspace }}/release-ios-provenance
       SYMBOLS_STAGE_DIR: ${{ github.workspace }}/release-ios-symbols
+      IPA_STAGE_DIR: ${{ github.workspace }}/release-ios-ipa
     permissions:
       contents: read
 
@@ -131,7 +148,7 @@ jobs:
       - name: Verify Xcode and pinned source provenance
         run: |
           set -euo pipefail
-          mkdir -p "$PROVENANCE_DIR" "$SYMBOLS_STAGE_DIR"
+          mkdir -p "$PROVENANCE_DIR" "$SYMBOLS_STAGE_DIR" "$IPA_STAGE_DIR"
           test -d "$DEVELOPER_DIR"
           xcodebuild -version | tee "$PROVENANCE_DIR/xcode-version.txt"
           xcrun swift --version > "$PROVENANCE_DIR/swift-version.txt"
@@ -224,10 +241,13 @@ jobs:
           test -f "$catbird_dwarf"
 
           python3 scripts/generate_telemetry_xcconfig.py verify-plist "$app_path/Info.plist"
+          python3 scripts/verify_release_gate.py verify-plist "$app_path/Info.plist" \
+            --expected-version "$RELEASE_VERSION" \
+            --expected-build "$RELEASE_BUILD_NUMBER"
           xcrun dwarfdump --uuid "$app_path/Catbird" > "$PROVENANCE_DIR/ios-binary-uuids.txt"
           xcrun dwarfdump --uuid "$catbird_dwarf" > "$PROVENANCE_DIR/ios-dsym-uuids.txt"
 
-      - name: Export signed iOS IPA and upload to TestFlight
+      - name: Export and stage signed iOS IPA
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
@@ -271,12 +291,10 @@ jobs:
           ipa_path="$(find "$export_dir" -maxdepth 1 -name '*.ipa' | head -n 1)"
           test -f "$ipa_path"
 
-          API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/private_keys" \
-            xcrun altool --upload-app \
-              --type ios \
-              --file "$ipa_path" \
-              --apiKey "$ASC_KEY_ID" \
-              --apiIssuer "$ASC_ISSUER_ID"
+          staged_ipa="$IPA_STAGE_DIR/Catbird-${RELEASE_TAG}-iOS.ipa"
+          cp "$ipa_path" "$staged_ipa"
+          (cd "$IPA_STAGE_DIR" && shasum -a 256 "Catbird-${RELEASE_TAG}-iOS.ipa" > "Catbird-${RELEASE_TAG}-iOS.ipa.sha256")
+          cp "$IPA_STAGE_DIR/Catbird-${RELEASE_TAG}-iOS.ipa.sha256" "$PROVENANCE_DIR/"
 
       - name: Stage DSN-redacted iOS symbol bundle for post-archive GlitchTip job
         run: |
@@ -297,6 +315,14 @@ jobs:
             cp -R "$archive_path/dSYMs/GiphyUISDK.framework.dSYM" \
               "$SYMBOLS_STAGE_DIR/GiphyUISDK.framework.dSYM"
           fi
+
+      - name: Upload staged signed iOS IPA for TestFlight promotion
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-ios-ipa
+          path: ${{ github.workspace }}/release-ios-ipa/
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Upload staged iOS symbols for post-archive verification
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -324,7 +350,8 @@ jobs:
             "$RUNNER_TEMP/ExportOptions-iOS.plist" \
             "$RUNNER_TEMP/export-ios" \
             "$RUNNER_TEMP/Catbird-iOS.xcarchive" \
-            "$SYMBOLS_STAGE_DIR"
+            "$SYMBOLS_STAGE_DIR" \
+            "$IPA_STAGE_DIR"
           rm -f Telemetry.local.xcconfig
 
   archive-macos:
@@ -341,6 +368,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CATBIRD_MLS_LOCAL_INTEGRATION: "1"
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.release-gate.outputs.marketing_version }}
+      RELEASE_BUILD_NUMBER: ${{ needs.release-gate.outputs.build_number }}
       PROVENANCE_DIR: ${{ github.workspace }}/release-macos-provenance
       SYMBOLS_STAGE_DIR: ${{ github.workspace }}/release-macos-symbols
       DIST_DIR: ${{ github.workspace }}/release-macos-dist
@@ -479,6 +508,9 @@ jobs:
           test -f "$catbird_dwarf"
 
           python3 scripts/generate_telemetry_xcconfig.py verify-plist "$app_path/Contents/Info.plist"
+          python3 scripts/verify_release_gate.py verify-plist "$app_path/Contents/Info.plist" \
+            --expected-version "$RELEASE_VERSION" \
+            --expected-build "$RELEASE_BUILD_NUMBER"
           xcrun dwarfdump --uuid "$app_path/Contents/MacOS/Catbird" > "$PROVENANCE_DIR/macos-binary-uuids.txt"
           xcrun dwarfdump --uuid "$catbird_dwarf" > "$PROVENANCE_DIR/macos-dsym-uuids.txt"
 
@@ -708,9 +740,70 @@ jobs:
         if: always()
         run: rm -rf "${RUNNER_TEMP:?}/symbols" "${RUNNER_TEMP:?}/bin"
 
+  upload-testflight:
+    name: Upload iOS to TestFlight
+    needs: [release-gate, archive-ios, archive-macos, upload-glitchtip-symbols]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    environment: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
+    permissions:
+      contents: read
+    steps:
+      - name: Download staged signed iOS IPA
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-ios-ipa
+          path: ${{ runner.temp }}/ios-ipa
+
+      - name: Configure ephemeral App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ASC_KEY_ID:?APP_STORE_CONNECT_API_KEY_ID secret is required}"
+          : "${ASC_ISSUER_ID:?APP_STORE_CONNECT_API_ISSUER_ID secret is required}"
+          : "${ASC_PRIVATE_KEY_BASE64:?APP_STORE_CONNECT_API_PRIVATE_KEY_BASE64 secret is required}"
+
+          mkdir -p "$RUNNER_TEMP/private_keys"
+          asc_key_path="$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$asc_key_path"
+          chmod 600 "$asc_key_path"
+
+      - name: Verify staged IPA checksum and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          ipa_dir="$RUNNER_TEMP/ios-ipa"
+          ipa_name="Catbird-${RELEASE_TAG}-iOS.ipa"
+          ipa_path="${ipa_dir}/${ipa_name}"
+          test -f "$ipa_path"
+          (cd "$ipa_dir" && shasum -a 256 -c "${ipa_name}.sha256")
+
+          API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/private_keys" \
+            xcrun altool --upload-app \
+              --type ios \
+              --file "$ipa_path" \
+              --apiKey "$ASC_KEY_ID" \
+              --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Clean up ephemeral API key and staged IPA
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/private_keys" "${RUNNER_TEMP:?}/ios-ipa"
+
   publish-release:
     name: Publish GitHub Release
-    needs: [release-gate, archive-ios, archive-macos, upload-glitchtip-symbols]
+    needs: [release-gate, archive-ios, archive-macos, upload-glitchtip-symbols, upload-testflight]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -719,6 +812,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_TAG: ${{ needs.release-gate.outputs.tag }}
+      IS_PRERELEASE: ${{ needs.release-gate.outputs.is_prerelease }}
     steps:
       - name: Download notarized macOS artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -762,12 +856,20 @@ jobs:
             "release-assets/publish/build-provenance-${RELEASE_TAG}.tar.gz"
             "release-assets/publish/build-provenance-${RELEASE_TAG}.tar.gz.sha256"
           )
-          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber --repo "${{ github.repository }}"
+          release_flags=(
+            --repo "$GITHUB_REPOSITORY"
+            --verify-tag
+            --title "Catbird ${RELEASE_TAG}"
+            --generate-notes
+          )
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              gh release edit "$RELEASE_TAG" --prerelease --latest=false --repo "$GITHUB_REPOSITORY"
+            fi
           else
-            gh release create "$RELEASE_TAG" "${assets[@]}" \
-              --repo "${{ github.repository }}" \
-              --verify-tag \
-              --title "Catbird ${RELEASE_TAG}" \
-              --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" "${release_flags[@]}"
           fi

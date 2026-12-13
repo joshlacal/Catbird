@@ -458,16 +458,57 @@ class WorkflowValidationTests(unittest.TestCase):
         "archive-ios",
         "archive-macos",
         "upload-glitchtip-symbols",
+        "upload-testflight",
         "publish-release",
     ):
       self.assertIn(job_name, jobs)
       self.assertEqual(jobs[job_name]["environment"], "release")
 
+    # release-gate must have checks: read and export is_prerelease + version outputs
+    self.assertEqual(jobs["release-gate"]["permissions"]["checks"], "read")
+    for output_key in ("tag", "commit_sha", "marketing_version", "build_number", "is_prerelease"):
+      self.assertIn(output_key, jobs["release-gate"]["outputs"])
+
+    # archive-ios must NOT upload to TestFlight directly and must keep manageAppVersionAndBuildNumber=false
+    archive_ios_runs = "\n".join(s.get("run", "") for s in jobs["archive-ios"]["steps"])
+    self.assertNotIn("xcrun altool --upload-app", archive_ios_runs)
+    self.assertIn("<key>manageAppVersionAndBuildNumber</key>", archive_ios_runs)
+    self.assertIn("<false/>", archive_ios_runs)
+    self.assertIn("verify_release_gate.py verify-plist", archive_ios_runs)
+
+    # archive-macos must verify archived Info.plist version and build
+    archive_macos_runs = "\n".join(s.get("run", "") for s in jobs["archive-macos"]["steps"])
+    self.assertIn("verify_release_gate.py verify-plist", archive_macos_runs)
+
+    # upload-testflight must run after iOS/macOS archives and GlitchTip verification
     self.assertEqual(
-        set(jobs["publish-release"]["needs"]),
+        set(jobs["upload-testflight"]["needs"]),
         {"release-gate", "archive-ios", "archive-macos", "upload-glitchtip-symbols"},
     )
+    testflight_runs = "\n".join(s.get("run", "") for s in jobs["upload-testflight"]["steps"])
+    self.assertIn("xcrun altool --upload-app", testflight_runs)
+    testflight_cleanups = [
+        s
+        for s in jobs["upload-testflight"]["steps"]
+        if s.get("if") == "always()" and "private_keys" in s.get("run", "")
+    ]
+    self.assertEqual(len(testflight_cleanups), 1, msg="upload-testflight must clean up in if: always()")
+
+    # publish-release must depend on upload-testflight and handle prerelease flags
+    self.assertEqual(
+        set(jobs["publish-release"]["needs"]),
+        {
+            "release-gate",
+            "archive-ios",
+            "archive-macos",
+            "upload-glitchtip-symbols",
+            "upload-testflight",
+        },
+    )
     self.assertEqual(jobs["publish-release"]["permissions"]["contents"], "write")
+    publish_runs = "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"])
+    self.assertIn("--prerelease", publish_runs)
+    self.assertIn("--latest=false", publish_runs)
 
     for archive_job in ("archive-ios", "archive-macos"):
       cleanup_steps = [
