@@ -91,6 +91,7 @@ struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   }
 
   func entities(for identifiers: [String]) async throws -> [BskyConversationEntity] {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
     guard let activeDID = Self.candidateAccountDIDs().first else {
       throw IntentError.notSignedIn
     }
@@ -128,6 +129,7 @@ struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   static func recentConversations(limit: Int, accountDID: String? = nil) async throws
     -> [BskyConversationEntity]
   {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
     let client = try await IntentClientProvider.shared.client(
       for: accountDID ?? IntentAccountResolver.activeDID())
     let currentDID = try await client.getDid()

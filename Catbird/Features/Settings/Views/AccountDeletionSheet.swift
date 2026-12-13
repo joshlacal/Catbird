@@ -15,14 +15,14 @@ struct IdentifiableURL: Identifiable {
 }
 
 struct AccountDeletionSheet: View {
-  @Environment(AppState.self) private var appState
+  @Environment(AppState.self) var appState
   @Environment(AppStateManager.self) private var appStateManager
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.modelContext) private var modelContext
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @State private var flow: AccountDeletionFlow
+  @State var flow: AccountDeletionFlow
   @State private var inAppBrowserURL: IdentifiableURL?
   @State private var confirmingDataErasure = false
   @State private var confirmingLocalOnlyErasure = false
@@ -51,6 +51,11 @@ struct AccountDeletionSheet: View {
   @State private var isDeletingHostedAccount = false
   @State private var permanentDeletionNotice: String?
   @State private var permanentDeletionError: String?
+
+  // Encrypted Chat enrollment preflight
+  @State var chatPreflightState: AccountDeletionChatPreflightState?
+  @State var isCheckingChatPreflight = false
+  @State var preflightTask: Task<Void, Never>?
 
   init(target: AccountDeletionTarget) {
     _flow = State(initialValue: AccountDeletionFlow(target: target))
@@ -89,7 +94,7 @@ struct AccountDeletionSheet: View {
             CatbirdNotice(
               tone: .info,
               title: "Want a Temporary Break Instead?",
-              message: "Deactivating hides your profile and posts without losing your handle, social graph, or encrypted chat backups. You can reactivate anytime by signing back in.",
+              message: deactivateNoticeMessage,
               actionTitle: "Deactivate Account",
               action: { confirmingDeactivation = true }
             )
@@ -127,6 +132,8 @@ struct AccountDeletionSheet: View {
           }
 
           Section {
+            chatPreflightBanner(for: .deletionOptions)
+
             Text("Permanently delete your hosted Bluesky / AT Protocol account and all Catbird data directly in the app. Enter your account password first so your hosting provider can email a one-time confirmation code.")
               .foregroundStyle(.secondary)
 
@@ -158,7 +165,10 @@ struct AccountDeletionSheet: View {
               Button(showManualCodeEntry ? "Hide Code Entry" : "I Already Have a Confirmation Code") {
                 showManualCodeEntry.toggle()
               }
-              .disabled(!isCurrentAccount || isDeletingHostedAccount || isDeactivatingAccount)
+              .disabled(
+                !isCurrentAccount || !canProceedWithChatPreflight
+                  || isDeletingHostedAccount || isDeactivatingAccount
+              )
               .accessibilityIdentifier("AccountDeletion.ToggleCodeEntry")
             }
 
@@ -208,7 +218,7 @@ struct AccountDeletionSheet: View {
             Text("Delete Account Permanently")
           } footer: {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Your password is verified directly with your hosting provider in memory and is never saved. Deleting your hosted account permanently removes your profile, posts, social graph, and all Catbird encrypted chat data.")
+              Text(permanentDeletionFooterText)
               Text("Circles you own are deleted for everyone in them, and your posts and likes are removed from other people's Circles.")
                 .accessibilityIdentifier("AccountDeletion.CirclesWarning")
             }
@@ -256,6 +266,8 @@ struct AccountDeletionSheet: View {
 
         if flow.target.purpose == .eraseCatbirdData {
           Section {
+            chatPreflightBanner(for: .eraseCatbirdData)
+
             Button(role: .destructive) {
               confirmingDataErasure = true
             } label: {
@@ -267,7 +279,7 @@ struct AccountDeletionSheet: View {
                 }
               }
             }
-            .disabled(isErasingData || !isCurrentAccount)
+            .disabled(isErasingData || !isCurrentAccount || !canProceedWithChatPreflight)
             .accessibilityIdentifier("AccountDeletion.EraseData")
 
             if let erasureError {
@@ -275,7 +287,9 @@ struct AccountDeletionSheet: View {
                 .appFont(AppTextRole.footnote)
                 .foregroundStyle(.red)
                 .accessibilityIdentifier("AccountDeletion.ErasureError")
+            }
 
+            if erasureError != nil || chatPreflightState == .verificationUnavailable {
               Button(role: .destructive) {
                 confirmingLocalOnlyErasure = true
               } label: {
@@ -291,7 +305,7 @@ struct AccountDeletionSheet: View {
           } header: {
             Text("Catbird Data")
           } footer: {
-            Text("Erase everything Catbird holds for this account on Catbird’s servers and on this device: encrypted chat data, your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted.")
+            Text(eraseCatbirdDataFooterText)
           }
         }
 
@@ -329,7 +343,7 @@ struct AccountDeletionSheet: View {
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("This erases your encrypted chat data stored with Catbird, ends your sign-in with Catbird’s servers, stops push notifications, removes all drafts, local settings and Circle keys on this device, and signs you out.")
+        Text(eraseCatbirdDataConfirmationMessage)
       }
       .confirmationDialog("Erase Local Device Data Only?", isPresented: $confirmingLocalOnlyErasure, titleVisibility: .visible) {
         Button("Sign Out & Erase Local Device Data Only", role: .destructive) {
@@ -345,7 +359,7 @@ struct AccountDeletionSheet: View {
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("Your profile, posts, and feeds will be temporarily hidden. Your handle, social graph, and encrypted chat backups stay intact, and you can reactivate anytime by signing back in.")
+        Text(deactivateConfirmationMessage)
       }
       .confirmationDialog("Permanently Delete Account?", isPresented: $confirmingPermanentDeletion, titleVisibility: .visible) {
         Button("Permanently Delete Account", role: .destructive) {
@@ -353,7 +367,7 @@ struct AccountDeletionSheet: View {
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("This permanently deletes your Bluesky account, removes Circles you own and your Circle posts, and erases all encrypted chat backups and local Catbird data once your hosting provider confirms deletion. This cannot be undone.")
+        Text(permanentDeletionConfirmationMessage)
       }
       .fileExporter(
         isPresented: $isShowingFileExporter,
@@ -371,15 +385,28 @@ struct AccountDeletionSheet: View {
           await resolveAccountPage()
         }
       }
+      .task {
+        if flow.target.purpose != .manageAccount {
+          await resolveChatEnrollmentPreflight()
+        }
+      }
       .onChange(of: appState.userDID) { _, did in
         flow.accountDidChange(to: did, revision: accountRevision)
+        if !isCurrentAccount {
+          chatPreflightState = nil
+        }
       }
       .onChange(of: accountRevision) { _, revision in
         flow.accountDidChange(to: appState.userDID, revision: revision)
+        if !isCurrentAccount {
+          chatPreflightState = nil
+        }
       }
       .onDisappear {
         exportTask?.cancel()
         exportTask = nil
+        preflightTask?.cancel()
+        preflightTask = nil
         deletionPassword = ""
         deletionAuthFactorToken = ""
         flow.cancel()
@@ -406,7 +433,7 @@ struct AccountDeletionSheet: View {
     AppStateManager.shared.settingsAccountContextRevision
   }
 
-  private var isCurrentAccount: Bool {
+  var isCurrentAccount: Bool {
     appState.userDID == flow.target.did
       && SettingsAccountBoundary.isCurrent(flow.target.did, revision: flow.target.accountRevision)
   }
@@ -438,6 +465,7 @@ struct AccountDeletionSheet: View {
 
   private var canRequestDeletionCode: Bool {
     isCurrentAccount
+      && canProceedWithChatPreflight
       && !isRequestingDeletionCode
       && !isDeletingHostedAccount
       && !isDeactivatingAccount
@@ -446,6 +474,7 @@ struct AccountDeletionSheet: View {
 
   private var canSubmitPermanentDeletion: Bool {
     isCurrentAccount
+      && canProceedWithChatPreflight
       && !isDeletingHostedAccount
       && !isDeactivatingAccount
       && AccountDeletionConfirmationCode.isValid(deletionConfirmationToken)
@@ -596,7 +625,8 @@ struct AccountDeletionSheet: View {
             pdsURL: pdsURL,
             modelContext: modelContext,
             appStateOverride: originatingAppState,
-            clientOverride: client
+            clientOverride: client,
+            chatPreflightState: chatPreflightState
           )
         }
         deletionPassword = ""
@@ -742,12 +772,17 @@ struct AccountDeletionSheet: View {
     isErasingData = true
     erasureError = nil
     let did = flow.target.did
+    let originatingAppState = appState
+    let preflightState = chatPreflightState
     Task { @MainActor in
       do {
         try await AccountDeletionCoordinator.eraseCatbirdData(
           forDID: did,
           modelContext: modelContext,
-          skipRemoteMLSErasure: skipRemoteMLSErasure
+          skipRemoteMLSErasure: skipRemoteMLSErasure,
+          appStateOverride: originatingAppState,
+          clientOverride: originatingAppState.atProtoClient,
+          chatPreflightState: preflightState
         )
         dismiss()
       } catch {

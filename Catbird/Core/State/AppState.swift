@@ -946,6 +946,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1209,6 +1210,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1347,7 +1349,9 @@ final class AppState {
     updateChatUnreadCount()
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
 
@@ -1426,7 +1430,9 @@ final class AppState {
     #endif
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
@@ -1848,6 +1854,26 @@ final class AppState {
       )
     }
   #endif
+
+  /// True only when this account has already acknowledged Encrypted Chat/Spaces or holds a
+  /// confirmed Circle AppView grant (or an E2E Circle fixture). Fresh sign-ins stay 100%
+  /// silent (`ctl #2`) until the user opens Feeds/Circles/Account settings or enables MLS.
+  @MainActor
+  var shouldAutoProbeCircleCapabilities: Bool {
+    #if DEBUG
+      if e2eCircleTransport != nil { return true }
+    #endif
+    if isMLSRuntimeAllowed { return true }
+    if !CircleAppViewAuthCoordinator.shared.needsAuthorization(for: userDID) { return true }
+    return false
+  }
+
+  /// Lazily probes Circle capabilities once when a user opens a surface that offers Circles.
+  @MainActor
+  func probeCircleCapabilitiesIfNeeded() async {
+    guard circleCapabilityProbeState == .notStarted else { return }
+    await probeCircleCapabilities()
+  }
 
   /// Require both the active PDS Spaces API and the shared Circle service.
   /// Unknown errors hide entry points without classifying the PDS as unsupported.
@@ -2931,6 +2957,9 @@ final class AppState {
 
     for circleAccount in circleKeysToDelete {
       deleteAccountItem(service: circlesService, account: circleAccount, accessGroup: nil, dataProtection: true)
+    }
+    if !preservingCircleKeys {
+      CircleKeyStore.invalidateCachedBlobs(accountDID: accountDid)
     }
 
     // Sweep legacy pre-clean-slate shared MLS Keychain services (`blue.catbird.mls`, `MLS`, etc.)
@@ -4107,6 +4136,7 @@ final class AppState {
       transportOverride: transportOverride
     )
     try? CircleKeyStore.wipe(accountDID: did, keychain: SystemCircleKeychain())
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
     wipeLocalMLSArtifacts(
       for: did,
       storageRoot: storageRoot,
@@ -4148,7 +4178,11 @@ final class AppState {
   ) async -> DeviceApprovalState? {
     let clampedTimeout = min(max(0.05, timeoutSeconds), 3.0)
     guard AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: did, storageRoot: context.storageRoot),
-      let deviceId = existingMLSDeviceID(for: did, in: context.sharedDefaults, keystore: context.keystore),
+      let deviceId = existingMLSDeviceID(
+        for: did,
+        in: context.sharedDefaults,
+        keystore: (context.keystore as? KeychainPlatformKeyStore) ?? KeychainPlatformKeyStore()
+      ),
       deviceId != unpersistedLockedDeviceID,
       let resolvedRoot = try? (context.storageRoot ?? MLSAppGroupStorage.defaultStorageRoot())
     else {
@@ -4258,7 +4292,7 @@ final class AppState {
   /// open coordinator out of `mlsCoordinator` and clears every in-memory chat value. Persistent
   /// state is untouched; the caller decides whether to close or erase it.
   @MainActor
-  private func detachMLSRuntime() -> MLSClientCoordinator? {
+  private func detachMLSRuntime() async -> MLSClientCoordinator? {
     pendingMLSDeviceRevocationReceipt = nil
     pendingMLSRecoveryCodeReceipt = nil
     pendingMLSPasskeyRekeyReceipt = nil
@@ -4275,6 +4309,7 @@ final class AppState {
     mlsUnreadCount = 0
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: userDID)
     return coordinator
   }
 
@@ -4286,7 +4321,7 @@ final class AppState {
   /// `eraseMLSFromThisDevice()`.
   @MainActor
   func closeMLSForSignOut() async {
-    guard let coordinator = detachMLSRuntime() else { return }
+    guard let coordinator = await detachMLSRuntime() else { return }
     _ = await Self.runBoundedAsync(timeoutSeconds: 1.5) {
       await coordinator.close()
     }
@@ -4300,7 +4335,7 @@ final class AppState {
   func eraseMLSFromThisDevice() async {
     let accountDid = userDID
     let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
-    var coordinator = detachMLSRuntime()
+    var coordinator = await detachMLSRuntime()
 
     let activeClientDid = (await client.getActiveAccountInfo()).did
     if activeClientDid == accountDid {
@@ -4359,6 +4394,7 @@ final class AppState {
     } catch {
       logger.error("Circles: key wipe while erasing chats failed: \(error.localizedDescription)")
     }
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: accountDid)
     Self.wipeLocalMLSArtifacts(for: accountDid)
     await MLSImageCache.shared.purge(for: accountDid)
   }
@@ -4444,6 +4480,13 @@ final class AppState {
   }
 
   // MARK: - User Profile Methods
+
+  /// Refresh the current user's profile after an inline profile update (such as onboarding avatar upload).
+  @MainActor
+  func refreshCurrentUserProfile() async {
+    guard !userDID.isEmpty else { return }
+    await loadCurrentUserProfile(did: userDID)
+  }
 
   /// Load the current user's profile for optimistic updates
   @MainActor
@@ -4789,7 +4832,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #elseif os(macOS)
@@ -4803,7 +4848,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #endif

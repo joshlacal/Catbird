@@ -129,4 +129,29 @@ struct AskCatbirdIntentTests {
     settings.recordFeedVisit(for: did, at: recorded)
     #expect(settings.lastFeedVisitDate(for: did) == recorded)
   }
+
+  @Test @MainActor func openCopilotDefersWhileAppLockedAndDeliversAfterUnlock() async throws {
+    let client = await ATProtoClient(baseURL: URL(string: "https://ask-catbird-intent-test.invalid")!)
+    let appState = AppState(userDID: "did:plc:lockeduser123", client: client)
+    let sceneID = UUID()
+    let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
+    let coordinator = SceneRouteCoordinator()
+    coordinator.register(context)
+    coordinator.setActive(sceneID: sceneID, isActive: true)
+
+    let result = try AskCatbirdIntentRouter.enqueue(
+      prompt: "Summarize while locked",
+      attachedURL: nil,
+      accountDID: appState.userDID,
+      coordinator: coordinator,
+      isAppLocked: true
+    )
+    #expect(result == .queued)
+    #expect(coordinator.pendingRequestCount == 1)
+    #expect(context.pendingCopilotRoute == nil)
+
+    coordinator.setDeliveryPaused(false)
+    #expect(coordinator.pendingRequestCount == 0)
+    #expect(context.pendingCopilotRoute?.prompt == "Summarize while locked")
+  }
 }

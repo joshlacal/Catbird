@@ -9,7 +9,7 @@ public struct OnboardingSpatialPrimerView: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
 
   let cohort: OnboardingCohortBranch
-  let onContinueToCalibration: () -> Void
+  let onContinueToCalibration: (Int) -> Void
   let onSkipToTimeline: () -> Void
 
   @State private var currentPage: Int = 0
@@ -17,13 +17,14 @@ public struct OnboardingSpatialPrimerView: View {
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var avatarPreviewImage: Image?
   @State private var isUploadingAvatar = false
+  @State private var avatarUploadError: String?
   @Namespace private var glassUnionNamespace
 
   private var shieldGreen: Color { catbirdTheme.semantic(.encryptionShield) }
 
   public init(
     cohort: OnboardingCohortBranch,
-    onContinueToCalibration: @escaping () -> Void,
+    onContinueToCalibration: @escaping (Int) -> Void,
     onSkipToTimeline: @escaping () -> Void
   ) {
     self.cohort = cohort
@@ -47,6 +48,21 @@ public struct OnboardingSpatialPrimerView: View {
         .padding(.horizontal, Space.xl)
         .padding(.top, Space.sm)
         .padding(.bottom, Space.sm)
+
+      if let avatarUploadError {
+        CatbirdNotice(
+          tone: .error,
+          message: Text(verbatim: avatarUploadError),
+          actionTitle: selectedPhotoItem == nil ? nil : Text("Retry"),
+          action: selectedPhotoItem.map { item in
+            { Task { await uploadInlineAvatar(from: item) } }
+          },
+          onDismiss: { self.avatarUploadError = nil }
+        )
+        .padding(.horizontal, Space.xl)
+        .padding(.bottom, Space.sm)
+        .accessibilityIdentifier("onboarding.inlineAvatarError")
+      }
 
       primerDeck
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -357,19 +373,19 @@ public struct OnboardingSpatialPrimerView: View {
       return [
         .init(id: "r1", handle: "@loud.aggregator", snippet: "Reposted 19 hot-take threads in 10m", badge: "Repost ×19", isOriginal: false),
         .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Original", isOriginal: true),
-        .init(id: "r2", handle: "@viral.dunks", snippet: "Quote-pile argument from cable news", badge: "High Heat", isOriginal: false),
+        .init(id: "r2", handle: "@viral.dunks", snippet: "Quote-pile argument from cable news", badge: "High Heat", isOriginal: false)
       ]
     case 1:
       return [
         .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Original", isOriginal: true),
         .init(id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test", badge: "Original", isOriginal: true),
-        .init(id: "r1", handle: "@loud.aggregator", snippet: "Reposts tamed to Originals-Only", badge: "Tamed", isOriginal: true),
+        .init(id: "r1", handle: "@loud.aggregator", snippet: "Reposts tamed to Originals-Only", badge: "Tamed", isOriginal: true)
       ]
     default:
       return [
         .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Maker", isOriginal: true),
         .init(id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test", badge: "Anchor", isOriginal: true),
-        .init(id: "o3", handle: "@ava.transit", snippet: "Night-train clockface transfer map", badge: "Maker", isOriginal: true),
+        .init(id: "o3", handle: "@ava.transit", snippet: "Night-train clockface transfer map", badge: "Maker", isOriginal: true)
       ]
     }
   }
@@ -394,7 +410,7 @@ public struct OnboardingSpatialPrimerView: View {
           Label("Zero Setup Homework Today", systemImage: "checkmark.shield.fill")
             .appFont(AppTextRole.caption.weight(.bold))
             .foregroundStyle(shieldGreen)
-          Text("Saved straight to Apple Passwords or handed off with a 6-digit code—only if you use private chat.")
+          Text("Set up Encrypted Chat Backups anytime in Settings to protect your private history—only if you use private chat.")
             .appFont(AppTextRole.caption)
             .foregroundStyle(catbirdTheme.text(.secondary))
             .lineLimit(3)
@@ -410,7 +426,7 @@ public struct OnboardingSpatialPrimerView: View {
           .minimumScaleFactor(0.75)
           .lineLimit(2)
 
-        Text("Private rooms lock on your device. When you open your first private chat, we’ll help you save a 1-tap recovery key.")
+        Text("Private rooms lock on your device. When you start using private chat, Encrypted Chat Backups keeps your history safe across devices.")
           .appFont(AppTextRole.body)
           .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(2)
@@ -443,7 +459,7 @@ public struct OnboardingSpatialPrimerView: View {
           }
         } else {
           OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration()
+          onContinueToCalibration(focusSliderDetent)
         }
       } label: {
         HStack(spacing: Space.sm) {
@@ -459,7 +475,7 @@ public struct OnboardingSpatialPrimerView: View {
         Button {
           OnboardingHaptics.selection()
           OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration()
+          onContinueToCalibration(focusSliderDetent)
         } label: {
           Text(cohort.isWarmStart ? "Jump straight to Tune My Orbit" : "Jump straight to Focus My Lens")
         }
@@ -470,23 +486,145 @@ public struct OnboardingSpatialPrimerView: View {
 
   // MARK: - Optional Inline Avatar Upload
 
+  private static func previewImage(from data: Data) -> Image? {
+    #if os(iOS)
+      return UIImage(data: data).map { Image(uiImage: $0) }
+    #elseif os(macOS)
+      return NSImage(data: data).map { Image(nsImage: $0) }
+    #else
+      return nil
+    #endif
+  }
+
   @MainActor
   private func uploadInlineAvatar(from item: PhotosPickerItem) async {
+    avatarUploadError = nil
     isUploadingAvatar = true
     defer { isUploadingAvatar = false }
-    guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-    #if os(iOS)
-    if let uiImage = UIImage(data: data) {
-      avatarPreviewImage = Image(uiImage: uiImage)
+
+    let previousPreview = avatarPreviewImage
+    do {
+      guard let data = try await item.loadTransferable(type: Data.self) else {
+        throw OnboardingAvatarUploadError.unreadableImage
+      }
+      if let preview = Self.previewImage(from: data) {
+        avatarPreviewImage = preview
+      }
+      guard let client = appState.atProtoClient, !appState.userDID.isEmpty else {
+        throw OnboardingAvatarUploadError.clientUnavailable
+      }
+      let mimeType = ImageMetadataStripper.detectMIMEType(from: data)
+      let (uploadCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
+        data: data,
+        mimeType: mimeType,
+        stripMetadata: true
+      )
+      guard uploadCode == 200, let blob = blobOutput?.blob else {
+        throw OnboardingAvatarUploadError.uploadFailed(uploadCode)
+      }
+      try await persistProfileAvatar(blob: blob, client: client, userDID: appState.userDID)
+      await appState.refreshCurrentUserProfile()
+    } catch {
+      avatarPreviewImage = previousPreview
+      avatarUploadError = String(
+        localized: "Couldn’t save your profile photo. Check your connection and try again.",
+        comment: "Inline error shown when uploading a profile photo during onboarding fails."
+      )
     }
-    #elseif os(macOS)
-    if let nsImage = NSImage(data: data) {
-      avatarPreviewImage = Image(nsImage: nsImage)
-    }
-    #endif
-    guard let client = appState.atProtoClient, !appState.userDID.isEmpty else { return }
-    _ = try? await client.com.atproto.repo.uploadBlob(data: data, mimeType: "image/jpeg")
   }
+
+  private func fetchExistingProfileRecord(
+    repoID: ATIdentifier,
+    client: ATProtoClient
+  ) async throws -> (Int, ComAtprotoRepoGetRecord.Output?) {
+    let getParams = ComAtprotoRepoGetRecord.Parameters(
+      repo: repoID,
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey
+    )
+    do {
+      return try await client.com.atproto.repo.getRecord(input: getParams)
+    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
+      where error.error == .recordNotFound || error.statusCode == 400
+    {
+      return (400, nil)
+    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
+      return (400, nil)
+    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
+      return (400, nil)
+    }
+  }
+
+  private func persistProfileAvatar(
+    blob: Blob,
+    client: ATProtoClient,
+    userDID: String
+  ) async throws {
+    let repoID = try ATIdentifier(string: userDID)
+    let (getCode, getOutput) = try await fetchExistingProfileRecord(repoID: repoID, client: client)
+
+    if getCode == 200, let existingRecord = getOutput {
+      guard let existing = existingRecord.value.decoded(AppBskyActorProfile.self) else {
+        throw OnboardingAvatarUploadError.profileDecodeFailed
+      }
+      let updated = AppBskyActorProfile(
+        displayName: existing.displayName,
+        description: existing.description,
+        pronouns: existing.pronouns,
+        website: existing.website,
+        avatar: blob,
+        banner: existing.banner,
+        labels: existing.labels,
+        joinedViaStarterPack: existing.joinedViaStarterPack,
+        pinnedPost: existing.pinnedPost,
+        createdAt: existing.createdAt
+      )
+      let putInput = ComAtprotoRepoPutRecord.Input(
+        repo: repoID,
+        collection: AppBskyActorProfile.typeNSID,
+        rkey: RecordKey.selfKey,
+        record: ATProtocolUnknown.record(updated),
+        swapRecord: existingRecord.cid.map { .value($0) }
+      )
+      let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putInput)
+      guard putCode == 200 else {
+        throw OnboardingAvatarUploadError.profileWriteFailed(putCode)
+      }
+    } else if getCode == 400 {
+      let created = AppBskyActorProfile(
+        displayName: nil,
+        description: nil,
+        pronouns: nil,
+        website: nil,
+        avatar: blob,
+        banner: nil,
+        labels: nil,
+        joinedViaStarterPack: nil,
+        pinnedPost: nil,
+        createdAt: ATProtocolDate(date: Date())
+      )
+      let createInput = ComAtprotoRepoCreateRecord.Input(
+        repo: repoID,
+        collection: AppBskyActorProfile.typeNSID,
+        rkey: RecordKey.selfKey,
+        record: ATProtocolUnknown.record(created)
+      )
+      let (createCode, _) = try await client.com.atproto.repo.createRecord(input: createInput)
+      guard createCode == 200 else {
+        throw OnboardingAvatarUploadError.profileWriteFailed(createCode)
+      }
+    } else {
+      throw OnboardingAvatarUploadError.profileWriteFailed(getCode)
+    }
+  }
+}
+
+private enum OnboardingAvatarUploadError: Error {
+  case unreadableImage
+  case clientUnavailable
+  case uploadFailed(Int)
+  case profileDecodeFailed
+  case profileWriteFailed(Int)
 }
 
 private struct UnionGlassRoomCardModifier: ViewModifier {
@@ -495,19 +633,12 @@ private struct UnionGlassRoomCardModifier: ViewModifier {
   let tint: Color?
 
   func body(content: Content) -> some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      if let tint {
-        content
-          .glassEffect(.regular.tint(tint), in: Radius.xl.shape)
-          .glassEffectUnion(id: unionID, namespace: namespace)
-      } else {
-        content
-          .glassEffect(.regular, in: Radius.xl.shape)
-          .glassEffectUnion(id: unionID, namespace: namespace)
-      }
-    } else {
-      content
-        .catbirdGlass(.regular, in: Radius.xl.shape)
-    }
+    content
+      .catbirdGlass(
+        .regular,
+        in: Radius.xl.shape,
+        tint: tint,
+        glassEffectUnion: (id: unionID, namespace: namespace)
+      )
   }
 }

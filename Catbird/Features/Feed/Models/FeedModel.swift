@@ -29,6 +29,9 @@ final class FeedModel: StateInvalidationSubscriber {
   @ObservationIgnored @MainActor private var settingsRefreshGate: SettingsFeedRefreshGate?
   @ObservationIgnored @MainActor private var readingFilterSignature: ReadingLanguageFilterSignature
   @ObservationIgnored private var settingsObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private var smartFilterObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private let smartFilterCoordinator: SmartFilterCoordinator
+  @ObservationIgnored private let smartFilterNotificationCenter: NotificationCenter
   @ObservationIgnored private let prepareSlices: @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice]
   @ObservationIgnored private let settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)?
   @ObservationIgnored private let settingsReloadOverride: (@MainActor () async -> Void)?
@@ -98,10 +101,19 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Background fetch for the current custom feed's generator interaction metadata.
   @ObservationIgnored private var generatorInfoTask: Task<Void, Never>?
   @ObservationIgnored private var smartFilterRefreshTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterPatchTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterPacingReconcileTask: Task<Void, Never>?
+  @ObservationIgnored @MainActor private var pendingSmartFilterPatchCIDs: Set<String> = []
+  @ObservationIgnored @MainActor private(set) var smartFilterPatchRevision: UInt64 = 0
+  @ObservationIgnored @MainActor private(set) var lastSmartFilterChangedPostIDs: Set<String> = []
   /// Timeline posts a Smart Filter hid, kept so they return if the rule is edited or removed.
   @ObservationIgnored private var smartFilterHeldPosts: [CachedFeedViewPost] = []
   @ObservationIgnored private var smartFilterHeldGeneration: UInt64 = 0
   private static let smartFilterHeldLimit = 300
+
+  @MainActor var smartFilterHeldPostsForTesting: [CachedFeedViewPost] {
+    smartFilterHeldPosts
+  }
 
   @MainActor
   @inline(__always)
@@ -124,6 +136,13 @@ final class FeedModel: StateInvalidationSubscriber {
     publicationGeneration &+= 1
     generatorInfoTask?.cancel()
     generatorInfoTask = nil
+    smartFilterRefreshTask?.cancel()
+    smartFilterRefreshTask = nil
+    smartFilterPatchTask?.cancel()
+    smartFilterPatchTask = nil
+    smartFilterPacingReconcileTask?.cancel()
+    smartFilterPacingReconcileTask = nil
+    pendingSmartFilterPatchCIDs.removeAll(keepingCapacity: true)
     isLoading = false
     isLoadingMore = false
     isBackgroundRefreshing = false
@@ -165,7 +184,7 @@ final class FeedModel: StateInvalidationSubscriber {
     if let suppliedDecisions {
       smartFilterDecisions = suppliedDecisions
     } else if publication.fetchIdentifier == FetchType.timeline.identifier {
-      smartFilterDecisions = await SmartFilterCoordinator.shared.decisions(for: slices, accountDID: appState.userDID)
+      smartFilterDecisions = await smartFilterCoordinator.decisions(for: slices, accountDID: appState.userDID)
     } else {
       smartFilterDecisions = [:]
     }
@@ -269,11 +288,15 @@ final class FeedModel: StateInvalidationSubscriber {
     appState: AppState,
     prepareSlices: @escaping @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice] = PreparedFeedSlice.prepare,
     settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)? = nil,
-    settingsReloadOverride: (@MainActor () async -> Void)? = nil
+    settingsReloadOverride: (@MainActor () async -> Void)? = nil,
+    smartFilterCoordinator: SmartFilterCoordinator = .shared,
+    smartFilterNotificationCenter: NotificationCenter = .default
   ) {
     self.prepareSlices = prepareSlices
     self.settingsAccountContextProvider = settingsAccountContextProvider
     self.settingsReloadOverride = settingsReloadOverride
+    self.smartFilterCoordinator = smartFilterCoordinator
+    self.smartFilterNotificationCenter = smartFilterNotificationCenter
     self.feedManager = feedManager
     self.appState = appState
     self.lastFeedType = feedManager.fetchType
@@ -342,20 +365,47 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     settingsObservers.append(visibilityToken)
 
-    // Smart Filter edits and finished on-device classifications re-run Home's rules on loaded posts.
-    for name in [Notification.Name.smartFiltersDidChange, .smartFilterFeaturesDidChange] {
-      settingsObservers.append(NotificationCenter.default.addObserver(
-        forName: name, object: nil, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.scheduleSmartFilterRefresh() }
-      })
-    }
+    // Smart Filter rule edits re-run Home's full refilter (restoring eligible held posts and pacing).
+    smartFilterObservers.append(smartFilterNotificationCenter.addObserver(
+      forName: .smartFiltersDidChange, object: nil, queue: .main
+    ) { [weak self] notification in
+      let originDID = notification.object as? String
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        guard originDID == nil || originDID == self.appState.userDID else { return }
+        self.scheduleSmartFilterRefresh()
+      }
+    })
+
+    // Finished on-device classifications incrementally patch only matching loaded Home posts.
+    smartFilterObservers.append(smartFilterNotificationCenter.addObserver(
+      forName: .smartFilterFeaturesDidChange, object: nil, queue: .main
+    ) { [weak self] notification in
+      let completedCIDs: Set<String>
+      if let batch = notification.object as? Set<String> {
+        completedCIDs = batch
+      } else if let batch = notification.userInfo?[SmartFilterNotificationKey.completedCIDs] as? Set<String> {
+        completedCIDs = batch
+      } else if let single = notification.object as? String {
+        completedCIDs = [single]
+      } else {
+        return
+      }
+      guard !completedCIDs.isEmpty else { return }
+      MainActor.assumeIsolated {
+        self?.handleSmartFilterFeaturesDidChange(completedCIDs: completedCIDs)
+      }
+    })
   }
   
   deinit {
     generatorInfoTask?.cancel()
+    smartFilterRefreshTask?.cancel()
+    smartFilterPatchTask?.cancel()
+    smartFilterPacingReconcileTask?.cancel()
     // Remove all block-based NotificationCenter observers
     settingsObservers.forEach(NotificationCenter.default.removeObserver)
+    smartFilterObservers.forEach(smartFilterNotificationCenter.removeObserver)
     NotificationCenter.default.removeObserver(self)
   }
   // MARK: - Feed Generator Info
@@ -1465,7 +1515,7 @@ final class FeedModel: StateInvalidationSubscriber {
     }
   }
   
-  /// Classifications finish one post at a time; coalesce them into one re-filter.
+  /// Rule edits coalesce into a full re-filter so held posts and pacing recompute cleanly.
   @MainActor
   private func scheduleSmartFilterRefresh() {
     guard lastFeedType == .timeline, smartFilterRefreshTask == nil else { return }
@@ -1474,6 +1524,120 @@ final class FeedModel: StateInvalidationSubscriber {
       guard let self else { return }
       self.smartFilterRefreshTask = nil
       guard !Task.isCancelled else { return }
+      await self.handleSocialGraphChange()
+    }
+  }
+
+  /// Queues completed classification CIDs for incremental patching on Home without full refiltering.
+  @MainActor
+  private func handleSmartFilterFeaturesDidChange(completedCIDs: Set<String>) {
+    guard lastFeedType == .timeline, !completedCIDs.isEmpty else { return }
+    pendingSmartFilterPatchCIDs.formUnion(completedCIDs)
+    guard smartFilterPatchTask == nil else { return }
+    smartFilterPatchTask = Task { @MainActor [weak self] in
+      await self?.drainSmartFilterPatchQueue()
+    }
+  }
+
+  @MainActor
+  private func drainSmartFilterPatchQueue() async {
+    defer { smartFilterPatchTask = nil }
+    while !Task.isCancelled, !pendingSmartFilterPatchCIDs.isEmpty {
+      let batch = pendingSmartFilterPatchCIDs
+      pendingSmartFilterPatchCIDs.removeAll(keepingCapacity: true)
+      await applyIncrementalSmartFilterPatch(completedCIDs: batch)
+    }
+  }
+
+  /// Incrementally evaluates and patches only loaded Home posts whose CID is in `completedCIDs`.
+  /// Untouched `CachedFeedViewPost` instances and their `serializedPost` CoW buffers are reused verbatim.
+  @MainActor
+  func applyIncrementalSmartFilterPatch(completedCIDs: Set<String>) async {
+    guard lastFeedType == .timeline, !posts.isEmpty, !completedCIDs.isEmpty else { return }
+    let publication = publicationIdentity(for: lastFeedType)
+
+    var candidates: [(id: String, candidate: FeedFilterCandidate)] = []
+    for post in posts {
+      guard let cid = post.postCIDString, completedCIDs.contains(cid) else { continue }
+      guard let fvp = (try? post.feedViewPostBox)?.value,
+            let candidate = SmartFilterCoordinator.candidate(from: fvp) else { continue }
+      candidates.append((id: post.id, candidate: candidate))
+    }
+    guard !candidates.isEmpty else { return }
+
+    let decisions = await smartFilterCoordinator.incrementalDecisions(
+      for: candidates,
+      accountDID: appState.userDID
+    )
+    guard lastFeedType == .timeline, (try? checkPublication(publication)) != nil else { return }
+    guard !decisions.isEmpty else { return }
+
+    var updatedPosts: [CachedFeedViewPost] = []
+    updatedPosts.reserveCapacity(posts.count)
+    var newlyHidden: [CachedFeedViewPost] = []
+    var changedPostIDs: Set<String> = []
+
+    for post in posts {
+      guard let decision = decisions[post.id] else {
+        updatedPosts.append(post)
+        continue
+      }
+      switch decision {
+      case .unaffected:
+        if post.isSmartFilterPending || post.smartFilterCollapseRuleID != nil {
+          post.isSmartFilterPending = false
+          post.smartFilterCollapseRuleID = nil
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      case .collapsed(let ruleID):
+        let ruleIDString = ruleID.uuidString
+        if post.smartFilterCollapseRuleID != ruleIDString || post.isSmartFilterPending {
+          post.smartFilterCollapseRuleID = ruleIDString
+          post.isSmartFilterPending = false
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      case .hidden:
+        post.isSmartFilterPending = false
+        post.smartFilterCollapseRuleID = nil
+        newlyHidden.append(post)
+        changedPostIDs.insert(post.id)
+      case .pending:
+        // Fail open if a completed CID ever returned pending.
+        if post.isSmartFilterPending || post.smartFilterCollapseRuleID != nil {
+          post.isSmartFilterPending = false
+          post.smartFilterCollapseRuleID = nil
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      }
+    }
+
+    guard !changedPostIDs.isEmpty else { return }
+    if !newlyHidden.isEmpty {
+      holdSmartFilterHidden(newlyHidden, generation: publication.generation)
+    }
+    lastSmartFilterChangedPostIDs = changedPostIDs
+    smartFilterPatchRevision &+= 1
+    posts = updatedPosts
+
+    if !newlyHidden.isEmpty, timelinePacing(for: publication) != nil {
+      scheduleDeferredPacingReconciliation(for: publication)
+    }
+  }
+
+  /// Coalesces incremental hides into a single deferred pacing reconciliation when Slow Down is active.
+  @MainActor
+  private func scheduleDeferredPacingReconciliation(for publication: PublicationIdentity) {
+    guard smartFilterPacingReconcileTask == nil else { return }
+    smartFilterPacingReconcileTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(350))
+      guard let self else { return }
+      self.smartFilterPacingReconcileTask = nil
+      guard !Task.isCancelled,
+            self.lastFeedType == .timeline,
+            (try? self.checkPublication(publication)) != nil else { return }
       await self.handleSocialGraphChange()
     }
   }

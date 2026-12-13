@@ -862,6 +862,7 @@ final class AuthenticationManager: AuthProgressDelegate {
     await CircleFeedCache.shared.purge(accountDID: context.did)
     await CircleMediaLoader.shared.purge(accountDID: context.did)
     await CircleNotificationCache.shared.purge(accountDID: context.did)
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: context.did)
   }
 
   /// Legacy events carry no session-generation proof. Gateway expiry is accepted only
@@ -963,6 +964,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       await CircleFeedCache.shared.purge(accountDID: did)
       await CircleMediaLoader.shared.purge(accountDID: did)
       await CircleNotificationCache.shared.purge(accountDID: did)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
       return
     }
   }
@@ -2201,6 +2203,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       await CircleFeedCache.shared.purge(accountDID: departingDID)
       await CircleMediaLoader.shared.purge(accountDID: departingDID)
       await CircleNotificationCache.shared.purge(accountDID: departingDID)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: departingDID)
     }
 
     // Note: AppStateManager calls this method, so we don't call back to avoid infinite loop
@@ -3038,6 +3041,7 @@ final class AuthenticationManager: AuthProgressDelegate {
     await CircleFeedCache.shared.purge(accountDID: did)
     await CircleMediaLoader.shared.purge(accountDID: did)
     await CircleNotificationCache.shared.purge(accountDID: did)
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
     await refreshAvailableAccounts()
   }
 
@@ -3298,6 +3302,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       await CircleFeedCache.shared.purge(accountDID: previousDID)
       await CircleMediaLoader.shared.purge(accountDID: previousDID)
       await CircleNotificationCache.shared.purge(accountDID: previousDID)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: previousDID)
     }
 
     cancelInFlightPermissionUpgrade()

@@ -1,0 +1,268 @@
+#if os(macOS)
+  import CatbirdMLSCore
+  import SwiftUI
+
+  // MARK: - macOS MLS Conversation Inspector
+
+  struct MacOSMLSConversationInspector: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.catbirdTheme) private var theme
+
+    let conversationId: String
+    @Bindable var controller: MLSConversationDetailController
+    let onShowLabyrinthSettings: () -> Void
+    let onShowChatCheckup: () -> Void
+    let onRequestLeave: () -> Void
+    let onSelectBlockTarget: (MLSConversationModerationTarget) -> Void
+    let onSelectMemberToRemove: (MLSParticipantViewModel) -> Void
+
+    private var nonSelfParticipants: [MLSParticipantViewModel] {
+      controller.nonSelfParticipants(currentUserDID: appState.userDID)
+    }
+
+    private var isGroup: Bool {
+      controller.isGroup(currentUserDID: appState.userDID)
+    }
+
+    private var editableGroupTitleBinding: Binding<String> {
+      Binding(
+        get: { controller.groupTitle ?? "" },
+        set: {
+          controller.groupTitle = $0
+          controller.didSaveDetails = false
+        }
+      )
+    }
+
+    var body: some View {
+      Form {
+        encryptionSection
+        groupDetailsSection
+        peopleSection
+        if controller.isInviteLinkAdmin {
+          MLSGroupInviteSettingsSection(
+            conversationId: conversationId,
+            groupTitle: controller.groupTitle ?? "",
+            groupDescription: controller.groupDescription,
+            inviteLinks: $controller.inviteLinks,
+            joinRequests: $controller.joinRequests,
+            isAdmin: controller.isInviteLinkAdmin,
+            onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
+          )
+        }
+        recoverySection
+        actionsSection
+        if let detailsError = controller.groupInfoError {
+          Section {
+            CatbirdNotice(
+              tone: .danger,
+              message: Text(verbatim: detailsError),
+              onDismiss: { controller.groupInfoError = nil }
+            )
+          }
+        }
+        technicalDetailsSection
+      }
+    }
+
+    private var encryptionSection: some View {
+      Section {
+        Label {
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(ChatConversationKind.encrypted.infoTitle)
+            Text(ChatConversationKind.encrypted.infoDetail)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        } icon: {
+          Image(systemName: "lock.fill")
+            .foregroundStyle(theme.semantic(.encryptionShield))
+        }
+      }
+    }
+
+    @ViewBuilder
+    private var groupDetailsSection: some View {
+      if isGroup {
+        if controller.isInviteLinkAdmin {
+          Section("Group Details") {
+            TextField("Group Name", text: editableGroupTitleBinding)
+            TextField("Description", text: $controller.groupDescription)
+              .onChange(of: controller.groupDescription) { _, _ in controller.didSaveDetails = false }
+            Button {
+              Task { _ = await controller.saveGroupMetadata(appState: appState) }
+            } label: {
+              HStack(spacing: Space.xs) {
+                if controller.isSavingDetails {
+                  ProgressView()
+                    .controlSize(.small)
+                  Text("Saving…")
+                } else if controller.didSaveDetails {
+                  Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(theme.semantic(.success))
+                  Text("Saved")
+                    .foregroundStyle(theme.semantic(.success))
+                } else {
+                  Text("Save Changes")
+                }
+              }
+            }
+            .buttonStyle(.catbird(.primary, size: .sm))
+            .disabled(controller.isSavingDetails)
+          }
+        } else if !controller.groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Section("Group Details") {
+            Text(verbatim: controller.groupDescription)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        }
+      }
+    }
+
+    private var peopleSection: some View {
+      Section("People") {
+        ForEach(nonSelfParticipants) { member in
+          HStack(spacing: Space.sm) {
+            Button {
+              sceneContext.navigationManager.navigate(
+                to: .profile(member.id),
+                in: AppNavigationManager.chatTabIndex
+              )
+            } label: {
+              HStack(spacing: Space.sm) {
+                CatbirdAvatar(
+                  url: member.avatarURL,
+                  displayName: member.displayName,
+                  handle: member.handle,
+                  size: AvatarSize.sm,
+                  did: member.id
+                )
+                VStack(alignment: .leading, spacing: Space.hairline) {
+                  Text(verbatim: Self.memberDisplayName(member))
+                    .appFont(AppTextRole.subheadline)
+                    .foregroundStyle(theme.text(.primary))
+                    .lineLimit(1)
+                  if !member.handle.isEmpty && !member.handle.hasPrefix("did:") {
+                    Text(verbatim: "@\(member.handle)")
+                      .appFont(AppTextRole.caption)
+                      .foregroundStyle(theme.text(.secondary))
+                      .lineLimit(1)
+                  }
+                }
+                Spacer(minLength: Space.xs)
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+              Button("View Profile") {
+                sceneContext.navigationManager.navigate(
+                  to: .profile(member.id),
+                  in: AppNavigationManager.chatTabIndex
+                )
+              }
+              Button("Report…") {
+                controller.requestReportMember(member, displayName: Self.memberDisplayName(member))
+              }
+              Button("Block…", role: .destructive) {
+                onSelectBlockTarget(
+                  MLSConversationModerationTarget(
+                    did: member.id,
+                    handle: member.handle,
+                    displayName: member.displayName,
+                    messageId: nil
+                  )
+                )
+              }
+              if controller.isInviteLinkAdmin, nonSelfParticipants.count > 1 {
+                Divider()
+                Button("Remove from Group", role: .destructive) {
+                  onSelectMemberToRemove(member)
+                }
+              }
+            } label: {
+              Image(systemName: "ellipsis.circle")
+                .foregroundStyle(theme.text(.secondary))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+          }
+        }
+      }
+    }
+
+    private var recoverySection: some View {
+      Section("Encryption & Recovery") {
+        Button {
+          onShowLabyrinthSettings()
+        } label: {
+          Label("Encrypted Chat Backups", systemImage: "key.shield")
+        }
+        Button {
+          onShowChatCheckup()
+        } label: {
+          Label("Chat Checkup", systemImage: "stethoscope")
+        }
+      }
+    }
+
+    private var actionsSection: some View {
+      Section("Actions") {
+        Toggle(
+          "Mute Notifications",
+          isOn: Binding(
+            get: { controller.isMuted },
+            set: { _ in controller.toggleMute(appState: appState) }
+          )
+        )
+        Button("Leave Conversation…", role: .destructive) {
+          onRequestLeave()
+        }
+      }
+    }
+
+    private var technicalDetailsSection: some View {
+      Section {
+        DisclosureGroup("Technical Details") {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text("Conversation ID")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+            Text(verbatim: conversationId)
+              .appFont(AppTextRole.caption.monospaced())
+              .foregroundStyle(theme.text(.primary))
+              .textSelection(.enabled)
+            if let spaceURI = controller.spaceURI {
+              Text("Storage Location")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+                .padding(.top, Space.xs)
+              Text(verbatim: spaceURI)
+                .appFont(AppTextRole.caption.monospaced())
+                .foregroundStyle(theme.text(.primary))
+                .textSelection(.enabled)
+            }
+          }
+        }
+      }
+    }
+
+    static func memberDisplayName(_ member: MLSParticipantViewModel) -> String {
+      if let displayName = member.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !displayName.isEmpty
+      {
+        return displayName
+      }
+      if !member.handle.isEmpty && !member.handle.hasPrefix("did:") {
+        return "@\(member.handle)"
+      }
+      return String(
+        localized: "Someone",
+        comment: "Fallback name for participant whose profile has not loaded"
+      )
+    }
+  }
+#endif

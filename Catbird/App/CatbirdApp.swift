@@ -882,16 +882,39 @@ struct CatbirdApp: App {
     }
 
     #if targetEnvironment(macCatalyst)
+    private var isAppLockWithholdingContent: Bool {
+      let manager = AppStateManager.shared
+      return manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+    }
+
+    override func validate(_ command: UICommand) {
+      super.validate(command)
+      switch command.action {
+      case #selector(handleTabShortcut(_:)),
+           #selector(handleRefreshShortcut),
+           #selector(handleComposeShortcut),
+           #selector(handleSettingsShortcut):
+        if isAppLockWithholdingContent {
+          command.attributes.insert(.disabled)
+        }
+      default:
+        break
+      }
+    }
+
     @objc func handleTabShortcut(_ sender: UIKeyCommand) {
+      guard !isAppLockWithholdingContent else { return }
       guard let index = sender.propertyList as? Int else { return }
       CatalystSceneDelegate.activeCoordinator?.onTabSelected?(index - 1)
     }
 
     @objc func handleRefreshShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onRefreshTapped?()
     }
 
     @objc func handleComposeShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       let coordinator = CatalystSceneDelegate.activeCoordinator
       if coordinator?.currentTab == 4 {
         coordinator?.onNewMessageTapped?()
@@ -901,6 +924,7 @@ struct CatbirdApp: App {
     }
 
     @objc func handleSettingsShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onSettingsTapped?()
     }
     #endif
@@ -2328,6 +2352,26 @@ private extension CatbirdApp {
         logger: e2eLogger
       )
 
+    case "create-invite-link", "create_invite_link":
+      await handleCreateInviteLink(params: params, manager: manager, logger: e2eLogger)
+
+    case "redeem-invite-link", "redeem_invite_link":
+      await handleRedeemInviteLink(
+        params: params,
+        rawFragment: components.fragment,
+        manager: manager,
+        logger: e2eLogger
+      )
+
+    case "labyrinth-status", "labyrinth_status":
+      await handleLabyrinthStatus(params: params, manager: manager, logger: e2eLogger)
+
+    case "labyrinth-recovery-setup", "labyrinth_recovery_setup":
+      await handleLabyrinthRecoverySetup(params: params, manager: manager, logger: e2eLogger)
+
+    case "labyrinth-recovery-restore", "labyrinth_recovery_restore":
+      await handleLabyrinthRecoveryRestore(params: params, manager: manager, logger: e2eLogger)
+
     default:
       e2eLogger.warning("[E2E] Unknown command: \(command)")
       await writeE2EResult(command: command, success: false, error: "Unknown command")
@@ -3171,6 +3215,186 @@ private extension CatbirdApp {
     )
   }
 
+  private func handleCreateInviteLink(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let requestedConversationID = params["conversationId"] ?? params["convoId"] else {
+      await writeE2EResult(command: "create-invite-link", success: false, error: "Missing conversationId")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "create-invite-link", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let canonicalID = try await resolveE2EConversationID(requestedConversationID, coordinator: coordinator)
+      let modeRaw = (params["mode"] ?? "open").lowercased()
+      let mode: InviteLinkModeDto = (modeRaw == "approval_required" || modeRaw == "approvalrequired" || modeRaw == "approval")
+        ? .approvalRequired
+        : .open
+      let maxUses = params["maxUses"].flatMap(UInt32.init)
+      let allowedDids = params["allowedDids"].map {
+        $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      }
+      let input = CreateInviteLinkInput(
+        conversationId: canonicalID,
+        mode: mode,
+        allowedDids: allowedDids,
+        maxUses: maxUses,
+        expiresAt: params["expiresAt"],
+        replaceInviteLinkId: params["replaceInviteLinkId"],
+        previewTitle: params["previewTitle"] ?? params["title"],
+        previewDescription: params["previewDescription"] ?? params["description"],
+        inviterHandle: params["inviterHandle"] ?? appState.currentUserProfile?.handle.description
+      )
+      let created = try await coordinator.createInviteLink(input)
+      await writeE2EResult(command: "create-invite-link", success: true, data: [
+        "conversationId": created.conversationId,
+        "inviteLinkId": created.inviteLinkId,
+        "inviteUrl": created.inviteUrl ?? "",
+        "url": created.inviteUrl ?? "",
+        "mode": created.mode == .approvalRequired ? "approval_required" : "open",
+        "status": created.status
+      ])
+    } catch {
+      e2eLogger.error("[E2E] create-invite-link failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "create-invite-link", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleRedeemInviteLink(
+    params: [String: String],
+    rawFragment: String?,
+    manager: AppStateManager,
+    logger e2eLogger: Logger
+  ) async {
+    var rawLink = params["url"] ?? params["inviteUrl"] ?? params["link"] ?? params["fragment"]
+    if let base = rawLink, !base.contains("#"), let rawFragment, !rawFragment.isEmpty {
+      rawLink = "\(base)#\(rawFragment)"
+    } else if rawLink == nil, let rawFragment, !rawFragment.isEmpty {
+      rawLink = "#\(rawFragment)"
+    }
+    guard let inviteLink = rawLink, !inviteLink.isEmpty else {
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: "Missing url or inviteUrl")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let redeemed = try await coordinator.redeemInviteLink(inviteLink)
+      try? await coordinator.resumeFromBackground()
+      await appState.loadMLSConversations()
+      let outcomeString: String
+      switch redeemed.outcome {
+      case .joinedAwaitingLeaf: outcomeString = "joined_awaiting_leaf"
+      case .joinRequested: outcomeString = "join_requested"
+      case .alreadyParticipant: outcomeString = "already_participant"
+      }
+      await writeE2EResult(command: "redeem-invite-link", success: true, data: [
+        "conversationId": redeemed.conversationId,
+        "inviteLinkId": redeemed.inviteLinkId,
+        "sequencerDid": redeemed.sequencerDid,
+        "outcome": outcomeString,
+        "recoveryRequestId": redeemed.recoveryRequestId ?? "",
+        "joinRequestId": redeemed.joinRequest?.joinRequestId ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] redeem-invite-link failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthStatus(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    _ = params
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-status", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let status = try await coordinator.labyrinthStatus()
+      await writeE2EResult(command: "labyrinth-status", success: true, data: [
+        "backupEnabled": String(status.backupEnabled),
+        "archiveEstablished": String(status.archiveEstablished),
+        "mailboxSpaceUri": status.mailboxSpaceUri ?? "",
+        "hasRecoveryCode": String(status.hasRecoveryCode),
+        "hasPasskeyPrf": String(status.hasPasskeyPrf),
+        "recoveryNeedsAttention": String(status.recoveryNeedsAttention),
+        "recoveryGeneration": String(status.recoveryGeneration),
+        "epochSeq": String(status.epochSeq),
+        "activeDeviceCount": String(status.activeDeviceIds.count),
+        "pendingDirectoryEpoch": status.pendingDirectoryEpoch.map(String.init) ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-status failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-status", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthRecoverySetup(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      if params["prepareArchive"] != "false" {
+        _ = try? await coordinator.prepareLabyrinthArchive()
+      }
+      let generated = try await coordinator.setupRecoveryCodeWithReceipt()
+      let shouldAcknowledge = params["acknowledge"] != "false"
+      let status: LabyrinthBackupStatus
+      if shouldAcknowledge {
+        status = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generated.recoveryGeneration)
+      } else {
+        status = try await coordinator.labyrinthStatus()
+      }
+      _ = try? await coordinator.flushLabyrinthQueue()
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: true, data: [
+        "recoveryCode": generated.code,
+        "code": generated.code,
+        "recoveryGeneration": String(generated.recoveryGeneration),
+        "hasRecoveryCode": String(status.hasRecoveryCode),
+        "archiveEstablished": String(status.archiveEstablished),
+        "epochSeq": String(status.epochSeq)
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-recovery-setup failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthRecoveryRestore(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let code = params["code"] ?? params["recoveryCode"], !code.isEmpty else {
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: "Missing code or recoveryCode")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let status = try await coordinator.restoreWithRecoveryCode(code)
+      _ = try? await coordinator.flushLabyrinthQueue()
+      let historyReport = try? await coordinator.restoreAllArchivedHistory()
+      await appState.reloadMLSConversations()
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: true, data: [
+        "archiveEstablished": String(status.archiveEstablished),
+        "recoveryGeneration": String(status.recoveryGeneration),
+        "epochSeq": String(status.epochSeq),
+        "restoredConversations": String(historyReport?.restoredConversations ?? 0),
+        "restoredMessages": String(historyReport?.restoredMessages ?? 0),
+        "pendingDirectoryEpoch": status.pendingDirectoryEpoch.map(String.init) ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-recovery-restore failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: error.localizedDescription)
+    }
+  }
+
   /// Write E2E command result to a file the harness can read
   private func writeE2EResult(command: String, success: Bool, error: String? = nil, data: [String: String]? = nil) async {
     let e2eLogger = Logger(subsystem: "blue.catbird.e2e", category: "Results")
@@ -3232,6 +3456,13 @@ extension CatbirdApp.AppDelegate {
     let userInfo = response.notification.request.content.userInfo
 
     logger.info("User tapped notification")
+
+    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
+      logger.info("Deferring notification tap until App Lock unlocks")
+      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      completionHandler()
+      return
+    }
 
     if let type = userInfo["type"] as? String,
        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {

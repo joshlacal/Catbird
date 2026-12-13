@@ -605,8 +605,8 @@ struct NewConversationView: View {
           .scaleEffect(1.2)
       }
       .padding(32)
-      .background(.ultraThinMaterial)
-      .catbirdClip(.md)
+      .catbirdGlass(.clear, in: Radius.md.shape)
+      .catbirdForcedDarkTheme()
       .shadow(radius: 20)
     }
   }
