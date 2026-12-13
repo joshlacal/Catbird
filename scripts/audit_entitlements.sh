@@ -7,9 +7,13 @@ set -euo pipefail
 #   2. No forbidden com.apple.security.cs.* hardened runtime exceptions are
 #      declared in *.entitlements files (only com.apple.security.cs.disable-library-validation
 #      is permitted in Catbird/Catbird-Debug.entitlements).
-#   3. No Release XCBuildConfiguration in Catbird.xcodeproj/project.pbxproj
+#   3. No forbidden com.apple.security.hardened-process.* keys (such as
+#      com.apple.security.hardened-process.checked-allocations.soft-mode) are
+#      declared in non-Debug *.entitlements files (permitted only in
+#      Catbird/Catbird-Debug.entitlements).
+#   4. No Release XCBuildConfiguration in Catbird.xcodeproj/project.pbxproj
 #      enables any RUNTIME_EXCEPTION_* build setting.
-#   4. No non-Debug *.xcconfig file enables any RUNTIME_EXCEPTION_* build setting.
+#   5. No non-Debug *.xcconfig file enables any RUNTIME_EXCEPTION_* build setting.
 # Run from repo root: ./scripts/audit_entitlements.sh
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,6 +38,14 @@ ALLOWED_KEYCHAIN_GROUPS = {
 ALLOWED_CS_KEYS_BY_FILE = {
     "Catbird/Catbird-Debug.entitlements": {
         "com.apple.security.cs.disable-library-validation",
+    },
+}
+FORBIDDEN_HARDENED_PROCESS_KEYS = {
+    "com.apple.security.hardened-process.checked-allocations.soft-mode",
+}
+ALLOWED_HARDENED_PROCESS_KEYS_BY_FILE = {
+    "Catbird/Catbird-Debug.entitlements": {
+        "com.apple.security.hardened-process.checked-allocations.soft-mode",
     },
 }
 
@@ -108,6 +120,16 @@ def audit_entitlements():
                     print(f"  Allowed Debug CS entitlement: {key}")
                 else:
                     print(f"  FORBIDDEN CS entitlement in {rel_path}: {key}")
+                    errors += 1
+
+        # 4. Check forbidden hardened-process keys (e.g. checked-allocations soft-mode)
+        allowed_hp_keys = ALLOWED_HARDENED_PROCESS_KEYS_BY_FILE.get(rel_path, set())
+        for key in sorted(plist.keys()):
+            if key in FORBIDDEN_HARDENED_PROCESS_KEYS:
+                if key in allowed_hp_keys:
+                    print(f"  Allowed Debug hardened-process entitlement: {key}")
+                else:
+                    print(f"  FORBIDDEN hardened-process entitlement in {rel_path}: {key}")
                     errors += 1
 
 

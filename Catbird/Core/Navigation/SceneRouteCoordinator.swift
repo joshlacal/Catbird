@@ -95,6 +95,7 @@ final class SceneRouteCoordinator {
   private var nextActivityOrdinal: UInt64 = 0
   private var isDraining = false
   private var inFlightRequestIDs: Set<UUID> = []
+  private(set) var isDeliveryPaused = false
 
   var pendingRequestCount: Int { pending.count }
   var registeredSceneCount: Int {
@@ -168,6 +169,17 @@ final class SceneRouteCoordinator {
     discardPending(where: { $0.accountDID == accountDID }, reason: .accountDiscarded)
   }
 
+  /// Pauses route delivery (e.g. while App Lock withholds content) so incoming routes
+  /// queue safely without mutating navigation or presenting sheets, and drains queued
+  /// routes when unpaused.
+  func setDeliveryPaused(_ paused: Bool) {
+    guard isDeliveryPaused != paused else { return }
+    isDeliveryPaused = paused
+    if !paused {
+      drainPending()
+    }
+  }
+
   /// Capture before asynchronous account switching. An inactive historical
   /// target can be captured here, but submit still waits until it is active.
   func preferredSceneIDForExternalEvent() -> UUID? {
@@ -202,6 +214,7 @@ final class SceneRouteCoordinator {
   }
 
   private func receivingContext(for request: SceneRouteRequest) -> SceneNavigationContext? {
+    guard !isDeliveryPaused else { return nil }
     if let preferredID = request.preferredSceneID {
       guard let registration = registrations[preferredID], registration.isActive,
             let context = registration.context, !context.isInvalidated,
@@ -271,7 +284,8 @@ final class SceneRouteCoordinator {
   }
 
   private func isCurrentReceiver(_ context: SceneNavigationContext, for request: SceneRouteRequest) -> Bool {
-    guard !context.isInvalidated,
+    guard !isDeliveryPaused,
+          !context.isInvalidated,
           let registration = registrations[context.sceneID], registration.isActive,
           registration.context === context,
           context.accountDID == request.accountDID else { return false }

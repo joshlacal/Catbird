@@ -54,7 +54,7 @@ enum PostOptionsMenuBuilder {
       ])
     }
 
-    if !postState.isOwnPost {
+    if visibilityContext == .public, !postState.isOwnPost {
       sections.append([
         UIAction.postOption(
           String(localized: "Add Author to List", comment: "Post options menu item to add the post author to a Bluesky list"),
@@ -91,16 +91,18 @@ enum PostOptionsMenuBuilder {
     }
 #endif
 
-    sections.append([
-      UIAction.postOption(
-        viewModel.isBookmarked
-          ? String(localized: "Remove Bookmark", comment: "Post options menu item to remove a bookmark")
-          : String(localized: "Bookmark", comment: "Post options menu item to bookmark a post"),
-        systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-      ) {
-        contextMenuViewModel.toggleBookmark()
-      }
-    ])
+    if visibilityContext == .public {
+      sections.append([
+        UIAction.postOption(
+          viewModel.isBookmarked
+            ? String(localized: "Remove Bookmark", comment: "Post options menu item to remove a bookmark")
+            : String(localized: "Bookmark", comment: "Post options menu item to bookmark a post"),
+          systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+        ) {
+          contextMenuViewModel.toggleBookmark()
+        }
+      ])
+    }
 
     if let feedInteractionTarget {
       sections.append([
@@ -119,7 +121,7 @@ enum PostOptionsMenuBuilder {
       ])
     }
 
-    if !postState.isOwnPost {
+    if visibilityContext == .public, !postState.isOwnPost {
       sections.append(TimelineAuthorChoices.menuElements(
         did: post.author.did.didString(),
         handle: post.author.handle.description,
@@ -178,21 +180,23 @@ enum PostOptionsMenuBuilder {
     }
 
     if !postState.isOwnPost {
-      let isHidden = contextMenuViewModel.isPostHidden
-      moderation.append(UIAction.postOption(
-        isHidden
-          ? String(localized: "Unhide Post", comment: "Post options menu item to unhide a hidden post")
-          : String(localized: "Hide Post", comment: "Post options menu item to hide a post from feeds"),
-        systemImage: isHidden ? "eye" : "eye.slash"
-      ) {
-        Task {
-          if isHidden {
-            await contextMenuViewModel.unhidePost()
-          } else {
-            await contextMenuViewModel.hidePost()
+      if visibilityContext == .public {
+        let isHidden = contextMenuViewModel.isPostHidden
+        moderation.append(UIAction.postOption(
+          isHidden
+            ? String(localized: "Unhide Post", comment: "Post options menu item to unhide a hidden post")
+            : String(localized: "Hide Post", comment: "Post options menu item to hide a post from feeds"),
+          systemImage: isHidden ? "eye" : "eye.slash"
+        ) {
+          Task {
+            if isHidden {
+              await contextMenuViewModel.unhidePost()
+            } else {
+              await contextMenuViewModel.hidePost()
+            }
           }
-        }
-      })
+        })
+      }
       moderation.append(UIAction.postOption(
         String(localized: "Report Post", comment: "Post options menu item to report a post to moderators"),
         systemImage: "flag"
@@ -200,67 +204,71 @@ enum PostOptionsMenuBuilder {
         postState.showingReportView = true
       })
 
-      // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
-      if contextMenuViewModel.isRootAuthor {
-        let isHiddenForEveryone = contextMenuViewModel.isReplyHiddenByThreadgate
-        moderation.append(UIAction.postOption(
-          isHiddenForEveryone
-            ? String(localized: "Show Reply for Everyone", comment: "Thread author moderation action to unhide a reply for all viewers")
-            : String(localized: "Hide Reply for Everyone", comment: "Thread author moderation action to hide a reply for all viewers"),
-          systemImage: isHiddenForEveryone ? "eye" : "eye.slash"
-        ) {
-          Task {
-            if isHiddenForEveryone {
-              await contextMenuViewModel.unhideReplyForEveryone()
-            } else {
-              await contextMenuViewModel.hideReplyForEveryone()
+      if visibilityContext == .public {
+        // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
+        if contextMenuViewModel.isRootAuthor {
+          let isHiddenForEveryone = contextMenuViewModel.isReplyHiddenByThreadgate
+          moderation.append(UIAction.postOption(
+            isHiddenForEveryone
+              ? String(localized: "Show Reply for Everyone", comment: "Thread author moderation action to unhide a reply for all viewers")
+              : String(localized: "Hide Reply for Everyone", comment: "Thread author moderation action to hide a reply for all viewers"),
+            systemImage: isHiddenForEveryone ? "eye" : "eye.slash"
+          ) {
+            Task {
+              if isHiddenForEveryone {
+                await contextMenuViewModel.unhideReplyForEveryone()
+              } else {
+                await contextMenuViewModel.hideReplyForEveryone()
+              }
             }
-          }
-        })
-      }
+          })
+        }
 
-      // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
-      if contextMenuViewModel.quotedPostURI != nil {
-        let isDetached = contextMenuViewModel.isQuoteDetached
-        moderation.append(UIAction.postOption(
-          isDetached
-            ? String(localized: "Re-attach Quote", comment: "Quoted post author action to re-attach a detached quote post")
-            : String(localized: "Detach Quote", comment: "Quoted post author action to detach their post from a quote post"),
-          systemImage: isDetached ? "link" : "arrow.branch"
-        ) {
-          Task {
-            if isDetached {
-              await contextMenuViewModel.reattachQuote()
-            } else {
-              await contextMenuViewModel.detachQuote()
+        // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
+        if contextMenuViewModel.quotedPostURI != nil {
+          let isDetached = contextMenuViewModel.isQuoteDetached
+          moderation.append(UIAction.postOption(
+            isDetached
+              ? String(localized: "Re-attach Quote", comment: "Quoted post author action to re-attach a detached quote post")
+              : String(localized: "Detach Quote", comment: "Quoted post author action to detach their post from a quote post"),
+            systemImage: isDetached ? "link" : "arrow.branch"
+          ) {
+            Task {
+              if isDetached {
+                await contextMenuViewModel.reattachQuote()
+              } else {
+                await contextMenuViewModel.detachQuote()
+              }
             }
-          }
-        })
+          })
+        }
       }
     }
 
     if postState.isOwnPost {
-      let isPinned = contextMenuViewModel.isPinned
-      moderation.append(UIAction.postOption(
-        isPinned
-          ? String(localized: "Unpin from Profile", comment: "Post options menu item to unpin a post from the user's profile")
-          : String(localized: "Pin to Profile", comment: "Post options menu item to pin a post to the user's profile"),
-        systemImage: isPinned ? "pin.slash" : "pin"
-      ) {
-        Task { await contextMenuViewModel.togglePin() }
-      })
-      moderation.append(UIAction.postOption(
-        String(localized: "Edit Interaction Settings", comment: "Post options menu item to edit reply and quote permissions"),
-        systemImage: "slider.horizontal.3"
-      ) {
-        postState.showingInteractionSettings = true
-      })
-      moderation.append(UIAction.postOption(
-        String(localized: "View Labels", comment: "Post options menu item to inspect moderation labels applied to the post"),
-        systemImage: "tag"
-      ) {
-        postState.showingLabelsOnPost = true
-      })
+      if visibilityContext == .public {
+        let isPinned = contextMenuViewModel.isPinned
+        moderation.append(UIAction.postOption(
+          isPinned
+            ? String(localized: "Unpin from Profile", comment: "Post options menu item to unpin a post from the user's profile")
+            : String(localized: "Pin to Profile", comment: "Post options menu item to pin a post to the user's profile"),
+          systemImage: isPinned ? "pin.slash" : "pin"
+        ) {
+          Task { await contextMenuViewModel.togglePin() }
+        })
+        moderation.append(UIAction.postOption(
+          String(localized: "Edit Interaction Settings", comment: "Post options menu item to edit reply and quote permissions"),
+          systemImage: "slider.horizontal.3"
+        ) {
+          postState.showingInteractionSettings = true
+        })
+        moderation.append(UIAction.postOption(
+          String(localized: "View Labels", comment: "Post options menu item to inspect moderation labels applied to the post"),
+          systemImage: "tag"
+        ) {
+          postState.showingLabelsOnPost = true
+        })
+      }
       moderation.append(UIAction.postOption(
         String(localized: "Delete Post", comment: "Post options menu item to permanently delete the user's post"),
         systemImage: "trash",

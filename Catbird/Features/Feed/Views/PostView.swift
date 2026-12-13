@@ -919,8 +919,8 @@ private struct PostContentLayout: View {
         Divider()
       }
 
-      // Only show "Add to List" for other users' posts
-      if !postState.isOwnPost {
+      // Only show "Add to List" for public posts by other users
+      if visibilityContext == .public, !postState.isOwnPost {
         Button(action: {
           contextMenuViewModel.addAuthorToList()
         }) {
@@ -956,14 +956,15 @@ private struct PostContentLayout: View {
       }
 #endif
 
-      // Bookmark button - available for all posts
-      Button(action: {
-        contextMenuViewModel.toggleBookmark()
-      }) {
-        Label(
-          viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
-          systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-        )
+      if visibilityContext == .public {
+        Button(action: {
+          contextMenuViewModel.toggleBookmark()
+        }) {
+          Label(
+            viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
+            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+          )
+        }
       }
       
       // Show More / Show Less options, only inside a feed that accepts feedback
@@ -987,12 +988,14 @@ private struct PostContentLayout: View {
       
       // Only show mute/block for other users' posts
       if !postState.isOwnPost {
-        TimelineAuthorChoiceMenuItems(
-          did: displayed.value.author.did.didString(),
-          handle: displayed.value.author.handle.description
-        )
+        if visibilityContext == .public {
+          TimelineAuthorChoiceMenuItems(
+            did: displayed.value.author.did.didString(),
+            handle: displayed.value.author.handle.description
+          )
 
-        Divider()
+          Divider()
+        }
 
         Menu {
           ForEach(TimedMuteDuration.allCases) { duration in
@@ -1052,20 +1055,21 @@ private struct PostContentLayout: View {
       
       // Only show hide/report for other users' posts
       if !postState.isOwnPost {
-        // Hide/Unhide post option
-        Button(action: {
-          Task {
-            if contextMenuViewModel.isPostHidden {
-              await contextMenuViewModel.unhidePost()
-            } else {
-              await contextMenuViewModel.hidePost()
+        if visibilityContext == .public {
+          Button(action: {
+            Task {
+              if contextMenuViewModel.isPostHidden {
+                await contextMenuViewModel.unhidePost()
+              } else {
+                await contextMenuViewModel.hidePost()
+              }
             }
+          }) {
+            Label(
+              contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
+              systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
+            )
           }
-        }) {
-          Label(
-            contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
-            systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
-          )
         }
 
         Button(action: {
@@ -1074,64 +1078,68 @@ private struct PostContentLayout: View {
           Label("Report Post", systemImage: "flag")
         }
 
-        // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
-        if contextMenuViewModel.isRootAuthor {
-          Button(action: {
-            Task {
-              if contextMenuViewModel.isReplyHiddenByThreadgate {
-                await contextMenuViewModel.unhideReplyForEveryone()
-              } else {
-                await contextMenuViewModel.hideReplyForEveryone()
+        if visibilityContext == .public {
+          // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
+          if contextMenuViewModel.isRootAuthor {
+            Button(action: {
+              Task {
+                if contextMenuViewModel.isReplyHiddenByThreadgate {
+                  await contextMenuViewModel.unhideReplyForEveryone()
+                } else {
+                  await contextMenuViewModel.hideReplyForEveryone()
+                }
               }
+            }) {
+              Label(
+                contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
+                systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
+              )
             }
-          }) {
-            Label(
-              contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
-              systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
-            )
           }
-        }
 
-        // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
-        if contextMenuViewModel.quotedPostURI != nil {
-          Button(action: {
-            Task {
-              if contextMenuViewModel.isQuoteDetached {
-                await contextMenuViewModel.reattachQuote()
-              } else {
-                await contextMenuViewModel.detachQuote()
+          // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
+          if contextMenuViewModel.quotedPostURI != nil {
+            Button(action: {
+              Task {
+                if contextMenuViewModel.isQuoteDetached {
+                  await contextMenuViewModel.reattachQuote()
+                } else {
+                  await contextMenuViewModel.detachQuote()
+                }
               }
+            }) {
+              Label(
+                contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
+                systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
+              )
             }
-          }) {
-            Label(
-              contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
-              systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
-            )
           }
         }
       }
 
       if postState.isOwnPost {
-        Button(action: {
-          Task { await contextMenuViewModel.togglePin() }
-        }) {
-          if contextMenuViewModel.isPinned {
-            Label("Unpin from Profile", systemImage: "pin.slash")
-          } else {
-            Label("Pin to Profile", systemImage: "pin")
+        if visibilityContext == .public {
+          Button(action: {
+            Task { await contextMenuViewModel.togglePin() }
+          }) {
+            if contextMenuViewModel.isPinned {
+              Label("Unpin from Profile", systemImage: "pin.slash")
+            } else {
+              Label("Pin to Profile", systemImage: "pin")
+            }
           }
-        }
 
-        Button(action: {
-          postState.showingInteractionSettings = true
-        }) {
-          Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
-        }
+          Button(action: {
+            postState.showingInteractionSettings = true
+          }) {
+            Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
+          }
 
-        Button(action: {
-          postState.showingLabelsOnPost = true
-        }) {
-          Label("View Labels", systemImage: "tag")
+          Button(action: {
+            postState.showingLabelsOnPost = true
+          }) {
+            Label("View Labels", systemImage: "tag")
+          }
         }
         Button(role: .destructive, action: {
           postState.showDeleteConfirmation = true

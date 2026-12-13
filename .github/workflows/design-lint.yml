@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: design-lint-${{ github.ref }}
+  group: design-lint-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

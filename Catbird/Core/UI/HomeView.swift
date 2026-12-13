@@ -190,6 +190,23 @@ struct HomeView: View {
   @ViewBuilder
   private func feedContentView(navigationPath: Binding<NavigationPath>) -> some View {
     VStack(spacing: 0) {
+      if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
+        OnboardingCommitRetryBanner(
+          pendingState: pendingRetry,
+          isRetrying: appState.onboardingManager.isRetryingPendingCommit,
+          onRetry: {
+            appState.onboardingManager.retryPendingCommit(
+              for: appState.userDID,
+              atProtoClient: appState.atProtoClient,
+              graphManager: appState.graphManager,
+              feedLibraryActions: appState.feedLibraryActions
+            )
+          },
+          onDismiss: {
+            appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
+          }
+        )
+      }
       if appState.onboardingManager.showResumableLensPill {
         ResumableLensPill(
           onOpen: { showingResumableLensTuner = true },
@@ -432,8 +449,11 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
       }
 
       ToolbarItem(placement: .primaryAction) {
+        HomeQuickFilterToolbarButton(action: onOpenQuickFilter)
+      }
+
+      ToolbarItem(placement: .primaryAction) {
         SettingsAvatarToolbarButton(
-          onOpenQuickFilters: onOpenQuickFilter,
           action: onOpenSettings
         )
       }

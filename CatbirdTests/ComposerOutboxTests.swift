@@ -541,9 +541,11 @@ struct ComposerOutboxTests {
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id, replacementItem2.id])
 
     // Confirmed discard removes replacementItem2 and cleans up photo2 while keeping items 1 and 3 intact.
+    var discardedURLs: Set<String> = []
     outbox.discard(id: replacementItem2.id) { urls in
-      _ = sandbox.janitor().removeUnreferenced(urls)
+      discardedURLs = urls
     }
+    _ = await sandbox.janitor().removeUnreferenced(discardedURLs)
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
     #expect(!DraftPhotoSandbox.exists(photo2))
     #expect(DraftPhotoSandbox.exists(photo1))

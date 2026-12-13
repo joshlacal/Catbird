@@ -214,6 +214,8 @@ struct MLSDefaultOnConsentTests {
     defer { appState.cleanup() }
 
     #expect(!appState.isMLSRuntimeAllowed)
+    #expect(!appState.shouldAutoProbeCircleCapabilities)
+    #expect(appState.circleCapabilityProbeState == .notStarted)
     #expect(await appState.getOrOpenMLSCoordinator() == nil)
     try await appState.initializeMLS()
     await appState.loadMLSConversations()
@@ -223,6 +225,7 @@ struct MLSDefaultOnConsentTests {
     await appState.notificationManager.syncMLSPushGatewayRegistration()
 
     #expect(MLSDefaultOnConsentRefusalURLProtocol.recordedRequestURLs().isEmpty)
+    #expect(appState.circleCapabilityProbeState == .notStarted)
     #expect(appState.mlsCoordinator == nil)
     #expect(appState.spacesEligibility == nil)
     #expect(appState.mlsConversations.isEmpty)

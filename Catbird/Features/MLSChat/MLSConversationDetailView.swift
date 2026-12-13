@@ -181,6 +181,7 @@ struct MLSOrdinaryConversationDetailView: View {
           composerConfig: makeComposerConfig(for: dataSource),
           onEditMessage: { message in
             guard message.canEdit else { return }
+            dataSource.replyTarget = nil
             editSession.begin(message)
           },
           onReportMessage: { message in
@@ -194,6 +195,11 @@ struct MLSOrdinaryConversationDetailView: View {
               displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
               messageId: message.id
             )
+          },
+          onReply: { message in
+            guard !message.isSystemMessage, message.canReply else { return }
+            editSession.cancel()
+            dataSource.replyTarget = message
           },
           onDeleteMessage: { message in
             guard message.canDeleteForMe else { return }
@@ -369,6 +375,9 @@ struct MLSOrdinaryConversationDetailView: View {
       attachImage { sender in
         await sender.processImage(from: newItem, convoId: conversationId, coordinator: appState.mlsCoordinator)
       }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      smartReplyPreferenceRevision &+= 1
     }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
@@ -803,6 +812,15 @@ struct MLSOrdinaryConversationDetailView: View {
       onEmbedRemoved: {
         dataSource.attachedEmbed = nil
         embedPreviewUIImage = nil
+      },
+      reply: dataSource.replyTarget.map {
+        ChatComposerReply(
+          senderName: $0.senderDisplayName,
+          text: dataSource.replyPreviewText(for: $0)
+        )
+      },
+      onCancelReply: {
+        dataSource.replyTarget = nil
       },
       draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,

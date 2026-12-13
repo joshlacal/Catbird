@@ -19,6 +19,10 @@ extension MLSConversationDetailController {
   ) async {
     let expectedUserDID = appState.userDID
     dataSource?.stopObserving()
+    resetImageSender()
+    editSession.cancel()
+    deleteForMeMessageID = nil
+    reportTarget = nil
     syncMuteState(userDID: expectedUserDID)
 
     let source = MLSConversationDataSource(

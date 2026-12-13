@@ -13,6 +13,11 @@ on:
       - ".github/workflows/dependency-security.yml"
   push:
     branches: [main, staging]
+    paths:
+      - "**/Package.swift"
+      - "**/Package.resolved"
+      - "**/*.pbxproj"
+      - ".github/workflows/dependency-security.yml"
   schedule:
     - cron: "15 7 * * *"
   workflow_dispatch:
