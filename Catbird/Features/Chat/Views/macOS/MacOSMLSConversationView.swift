@@ -7,7 +7,6 @@
 
 #if os(macOS)
 import CatbirdMLSCore
-import OSLog
 import Petrel
 import SwiftUI
 
@@ -49,7 +48,16 @@ struct MacOSMLSOrdinaryConversationView: View {
   let conversationId: String
   @Binding var pendingInspectorConvoId: String?
 
-  @State private var dataSource: MLSConversationDataSource?
+  @State private var controller: MLSConversationDetailController
+  @State private var showingEmojiPicker = false
+  @State private var emojiPickerMessageID: String?
+  @State private var showingGroupInfo = false
+  @State private var showingLabyrinthSettings = false
+  @State private var showingChatCheckup = false
+  @State private var showingLeaveConfirmation = false
+  @State private var reportTarget: MacOSModerationTarget?
+  @State private var blockTarget: MacOSModerationTarget?
+  @State private var memberToRemove: MLSParticipantViewModel?
 
   init(
     conversationId: String,
@@ -57,92 +65,42 @@ struct MacOSMLSOrdinaryConversationView: View {
   ) {
     self.conversationId = conversationId
     self._pendingInspectorConvoId = pendingInspectorConvoId
+    _controller = State(initialValue: MLSConversationDetailController(conversationId: conversationId))
   }
-  @State private var showingEmojiPicker = false
-  @State private var emojiPickerMessageID: String?
-  @State private var showingGroupInfo = false
-  @State private var showingLabyrinthSettings = false
-  @State private var showingChatCheckup = false
-  @State private var showingLeaveConfirmation = false
-  @State private var groupTitle: String = String(
-    localized: "Encrypted Chat",
-    comment: "Fallback navigation title for an unnamed encrypted chat"
-  )
-  @State private var groupDescription: String = ""
-  @State private var memberDIDs: [String] = []
-  @State private var spaceURI: String?
-  @State private var isMuted = false
-  @State private var isInviteLinkAdmin = false
-  @State private var inviteLinks: [InviteLinkInfo] = []
-  @State private var joinRequests: [JoinRequestInfo] = []
-  @State private var isSavingDetails = false
-  @State private var didSaveDetails = false
-  @State private var detailsError: String?
-  @State private var reportTarget: MacOSModerationTarget?
-  @State private var blockTarget: MacOSModerationTarget?
-  @State private var memberToRemove: MLSParticipantViewModel?
-  @State private var pendingCreationStatus: PendingGroupCreationStatus?
-  @State private var isMutatingPendingCreation = false
-
-  private let logger = Logger(subsystem: "blue.catbird", category: "MacOSMLSConvo")
 
   private var chatNavigationPath: Binding<NavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
   }
 
   private var nonSelfParticipants: [MLSParticipantViewModel] {
-    participants(from: dataSource?.participantDIDs ?? [])
-  }
-
-  /// The people the title counts: the current member roster once it has loaded, so a
-  /// one-on-one chat names the other person before they reply and someone who left is not
-  /// counted, and the people seen in loaded messages before then.
-  private var titleParticipants: [MLSParticipantViewModel] {
-    participants(from: memberDIDs.isEmpty ? (dataSource?.participantDIDs ?? []) : memberDIDs)
-  }
-
-  private func participants(from rawDIDs: [String]) -> [MLSParticipantViewModel] {
-    var seen = Set<String>()
-    var result: [MLSParticipantViewModel] = []
-    for raw in rawDIDs {
-      let root = MLSCredentialBinding.credentialRootDID(raw)
-      let did = root.isEmpty ? raw : root
-      guard !did.isEmpty,
-            !MLSCredentialBinding.isSameAccount(did, as: appState.userDID),
-            seen.insert(did).inserted else {
-        continue
-      }
-      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
-      result.append(
-        MLSParticipantViewModel(
-          id: did,
-          handle: profile?.handle ?? did,
-          displayName: profile?.displayName,
-          avatarURL: profile?.avatarURL
-        )
-      )
-    }
-    return result
+    controller.nonSelfParticipants(currentUserDID: appState.userDID)
   }
 
   private var isGroup: Bool {
-    nonSelfParticipants.count > 1 || isInviteLinkAdmin
+    controller.isGroup(currentUserDID: appState.userDID)
   }
 
   /// Title shown in the window and toolbar. A chat with one other person shows that
-  /// person's current profile name, so a rename on Bluesky shows up here; `groupTitle`
+  /// person's current profile name, so a rename on Bluesky shows up here; `controller.groupTitle`
   /// stays the stored title that the rename field edits.
   private var displayTitle: String {
-    let unnamedTitle = String(
-      localized: "Encrypted Chat",
-      comment: "Fallback navigation title for an unnamed encrypted chat"
+    controller.displayTitle(
+      currentUserDID: appState.userDID,
+      fallback: String(
+        localized: "Encrypted Chat",
+        comment: "Fallback navigation title for an unnamed encrypted chat"
+      )
     )
-    let storedTitle = groupTitle == unnamedTitle ? nil : groupTitle
-    return MLSConversationDisplayTitle.resolve(
-      storedTitle: storedTitle,
-      participants: titleParticipants,
-      currentUserDID: appState.userDID
-    ) ?? groupTitle
+  }
+
+  private var editableGroupTitleBinding: Binding<String> {
+    Binding(
+      get: { controller.groupTitle ?? "" },
+      set: {
+        controller.groupTitle = $0
+        controller.didSaveDetails = false
+      }
+    )
   }
 
   var body: some View {
@@ -159,7 +117,7 @@ struct MacOSMLSOrdinaryConversationView: View {
         )
       } else if !MLSConversationIdentityBoundary.isCanonicalStableID(conversationId) {
         ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
-      } else if let dataSource {
+      } else if let dataSource = controller.dataSource {
         ChatListView(
           dataSource: dataSource,
           navigationPath: chatNavigationPath,
@@ -173,43 +131,32 @@ struct MacOSMLSOrdinaryConversationView: View {
         )
         .overlay(alignment: .top) {
           VStack(spacing: Space.sm) {
-            if let pendingCreationStatus {
+            if let pendingCreationStatus = controller.pendingCreationStatus {
               MLSPendingGroupCreationBanner(
                 status: pendingCreationStatus,
-                isBusy: isMutatingPendingCreation,
+                isBusy: controller.isMutatingPendingCreation,
                 onRetry: {
-                  Task {
-                    guard let coordinator = appState.mlsCoordinator else { return }
-                    isMutatingPendingCreation = true
-                    defer { isMutatingPendingCreation = false }
-                    if pendingCreationStatus.lastErrorCode == "DeviceNotRegistered"
-                      || ChatFailureMessage.serverRefusalCode(in: pendingCreationStatus.lastServerRefusal) == "DeviceNotRegistered"
-                    {
-                      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
-                    }
-                    _ = try? await coordinator.retryPendingGroupCreation(conversationId: conversationId)
-                    self.pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-                    await dataSource.loadMessages()
-                    await appState.loadMLSConversations()
-                  }
+                  Task { await controller.retryPendingCreation(appState: appState) }
                 },
                 onCancel: {
                   Task {
-                    guard let coordinator = appState.mlsCoordinator else { return }
-                    isMutatingPendingCreation = true
-                    defer { isMutatingPendingCreation = false }
-                    _ = try? await coordinator.cancelPendingGroupCreation(conversationId: conversationId)
-                    self.pendingCreationStatus = nil
-                    await appState.loadMLSConversations()
-                    NotificationCenter.default.post(
-                      name: Notification.Name("MLSConversationLeft"),
-                      object: conversationId
-                    )
+                    if await controller.cancelPendingCreation(appState: appState) {
+                      showingGroupInfo = false
+                    }
                   }
                 }
               )
               .padding(.horizontal, Space.md)
               .padding(.top, Space.sm)
+            }
+            if let errorMessage = controller.groupInfoError {
+              CatbirdNotice(
+                tone: .danger,
+                message: Text(verbatim: errorMessage),
+                onDismiss: { controller.groupInfoError = nil }
+              )
+              .padding(.horizontal, Space.md)
+              .padding(.top, controller.pendingCreationStatus == nil ? Space.sm : 0)
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
               Button {
@@ -315,7 +262,11 @@ struct MacOSMLSOrdinaryConversationView: View {
     .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Leave", role: .destructive) {
-        Task { await leaveCurrentConversation() }
+        Task {
+          if await controller.leaveCurrentConversation(appState: appState) {
+            showingGroupInfo = false
+          }
+        }
       }
     } message: {
       Text("You will stop receiving new encrypted messages in this conversation on this account.")
@@ -328,19 +279,23 @@ struct MacOSMLSOrdinaryConversationView: View {
       Button("Cancel", role: .cancel) { memberToRemove = nil }
       Button("Remove", role: .destructive) {
         memberToRemove = nil
-        Task { await removeMemberAsAdmin(member.id) }
+        Task { await controller.removeMemberAsAdmin(member.id, appState: appState) }
       }
     } message: { member in
       Text("Remove \(memberDisplayName(member)) from this encrypted group?")
     }
     .task(id: "\(appState.userDID):\(conversationId)") {
-      await initializeConversation()
+      await controller.initializeConversation(appState: appState)
     }
     .onAppear {
+      controller.handleOnAppear(isChatTabActive: true)
       consumePendingInspectorRequest()
     }
     .onChange(of: pendingInspectorConvoId) { _, _ in
       consumePendingInspectorRequest()
+    }
+    .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
+      controller.handleCoordinatorChangeEvent(event, appState: appState)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
       if let targetID = note.object as? String, targetID == conversationId {
@@ -348,16 +303,14 @@ struct MacOSMLSOrdinaryConversationView: View {
       }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active {
-        Task { await dataSource?.loadMessages() }
-      }
+      controller.handleScenePhaseChange(phase, isChatTabActive: true, appState: appState)
     }
     .onDisappear {
-      dataSource?.stopObserving()
+      controller.handleOnDisappear()
     }
     .customEmojiPicker(isPresented: $showingEmojiPicker) { emoji in
       guard let messageID = emojiPickerMessageID else { return }
-      dataSource?.addReaction(messageID: messageID, emoji: emoji)
+      controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
       emojiPickerMessageID = nil
     }
   }
@@ -388,21 +341,20 @@ struct MacOSMLSOrdinaryConversationView: View {
       }
 
       if isGroup {
-        if isInviteLinkAdmin {
+        if controller.isInviteLinkAdmin {
           Section("Group Details") {
-            TextField("Group Name", text: $groupTitle)
-              .onChange(of: groupTitle) { _, _ in didSaveDetails = false }
-            TextField("Description", text: $groupDescription)
-              .onChange(of: groupDescription) { _, _ in didSaveDetails = false }
+            TextField("Group Name", text: editableGroupTitleBinding)
+            TextField("Description", text: $controller.groupDescription)
+              .onChange(of: controller.groupDescription) { _, _ in controller.didSaveDetails = false }
             Button {
-              Task { await saveMetadata() }
+              Task { _ = await controller.saveGroupMetadata(appState: appState) }
             } label: {
               HStack(spacing: Space.xs) {
-                if isSavingDetails {
+                if controller.isSavingDetails {
                   ProgressView()
                     .controlSize(.small)
                   Text("Saving…")
-                } else if didSaveDetails {
+                } else if controller.didSaveDetails {
                   Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(theme.semantic(.success))
                   Text("Saved")
@@ -413,11 +365,11 @@ struct MacOSMLSOrdinaryConversationView: View {
               }
             }
             .buttonStyle(.catbird(.primary, size: .sm))
-            .disabled(isSavingDetails)
+            .disabled(controller.isSavingDetails)
           }
-        } else if !groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        } else if !controller.groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Section("Group Details") {
-            Text(verbatim: groupDescription)
+            Text(verbatim: controller.groupDescription)
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.text(.secondary))
           }
@@ -480,7 +432,7 @@ struct MacOSMLSOrdinaryConversationView: View {
                   displayName: member.displayName
                 )
               }
-              if isInviteLinkAdmin, nonSelfParticipants.count > 1 {
+              if controller.isInviteLinkAdmin, nonSelfParticipants.count > 1 {
                 Divider()
                 Button("Remove from Group", role: .destructive) {
                   memberToRemove = member
@@ -496,15 +448,15 @@ struct MacOSMLSOrdinaryConversationView: View {
         }
       }
 
-      if isInviteLinkAdmin {
+      if controller.isInviteLinkAdmin {
         MLSGroupInviteSettingsSection(
           conversationId: conversationId,
-          groupTitle: groupTitle,
-          groupDescription: groupDescription,
-          inviteLinks: $inviteLinks,
-          joinRequests: $joinRequests,
-          isAdmin: isInviteLinkAdmin,
-          onRefresh: { await refreshInviteLinksAndRequests() }
+          groupTitle: controller.groupTitle ?? "",
+          groupDescription: controller.groupDescription,
+          inviteLinks: $controller.inviteLinks,
+          joinRequests: $controller.joinRequests,
+          isAdmin: controller.isInviteLinkAdmin,
+          onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
         )
       }
 
@@ -523,17 +475,21 @@ struct MacOSMLSOrdinaryConversationView: View {
 
       Section("Actions") {
         Toggle("Mute Notifications", isOn: Binding(
-          get: { isMuted },
-          set: { _ in toggleMute() }
+          get: { controller.isMuted },
+          set: { _ in controller.toggleMute(appState: appState) }
         ))
         Button("Leave Conversation…", role: .destructive) {
           showingLeaveConfirmation = true
         }
       }
 
-      if let detailsError {
+      if let detailsError = controller.groupInfoError {
         Section {
-          CatbirdNotice(tone: .danger, message: Text(verbatim: detailsError))
+          CatbirdNotice(
+            tone: .danger,
+            message: Text(verbatim: detailsError),
+            onDismiss: { controller.groupInfoError = nil }
+          )
         }
       }
 
@@ -547,7 +503,7 @@ struct MacOSMLSOrdinaryConversationView: View {
               .appFont(AppTextRole.caption.monospaced())
               .foregroundStyle(theme.text(.primary))
               .textSelection(.enabled)
-            if let spaceURI {
+            if let spaceURI = controller.spaceURI {
               Text("Storage Location")
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(theme.text(.secondary))
@@ -571,162 +527,6 @@ struct MacOSMLSOrdinaryConversationView: View {
       return "@\(member.handle)"
     }
     return String(localized: "Someone", comment: "Fallback name for participant whose profile has not loaded")
-  }
-
-  // MARK: - Actions & Data
-
-  private func toggleMute() {
-    let next = !isMuted
-    isMuted = next
-    MLSConversationMuteStore.setMuted(
-      until: next ? .distantFuture : nil,
-      accountDID: appState.userDID,
-      conversationID: conversationId
-    )
-    appState.updateMLSUnreadCount()
-    appState.stateInvalidationBus.notify(.mlsConversationListChanged)
-  }
-
-  @MainActor
-  private func leaveCurrentConversation() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    do {
-      _ = try await coordinator.leaveConversation(conversationId: conversationId)
-      await MLSImageCache.shared.purge(for: coordinator.accountDid)
-      await appState.loadMLSConversations()
-      showingGroupInfo = false
-      NotificationCenter.default.post(
-        name: Notification.Name("MLSConversationLeft"),
-        object: conversationId
-      )
-    } catch {
-      detailsError = ChatFailureMessage.text(for: error, context: .leaveChat)
-      logger.error("Failed to leave MLS conversation on macOS: \(error.localizedDescription)")
-    }
-  }
-
-  @MainActor
-  private func removeMemberAsAdmin(_ memberDID: String) async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    do {
-      try await coordinator.removeGroupMember(
-        actorRole: .admin,
-        conversationId: conversationId,
-        targetDid: memberDID
-      )
-      detailsError = nil
-      await refreshMacOSMetadata()
-    } catch {
-      detailsError = ChatFailureMessage.text(for: error, context: .removeMember)
-    }
-  }
-
-  @MainActor
-  private func initializeConversation() async {
-    dataSource?.stopObserving()
-    isMuted = MLSConversationMuteStore.isMuted(accountDID: appState.userDID, conversationID: conversationId)
-    let source = MLSConversationDataSource(
-      conversationId: conversationId,
-      currentUserDID: appState.userDID,
-      appState: appState,
-      pendingSendStore: .shared
-    )
-    if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
-       !cachedTitle.isEmpty {
-      groupTitle = cachedTitle
-    }
-    dataSource = source
-    async let messagesLoad: Void = source.loadMessages()
-    async let metadataLoad: Void = refreshMacOSMetadata()
-    _ = await (messagesLoad, metadataLoad)
-  }
-
-  @MainActor
-  private func refreshMacOSMetadata() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    async let pendingTask = coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-    async let metadataTask = coordinator.getGroupMetadata(conversationId: conversationId)
-    async let conversationsTask = coordinator.listConversations(limit: 200)
-    async let membersTask = coordinator.listMembers(conversationId: conversationId)
-
-    if let members = try? await membersTask {
-      memberDIDs = members
-      dataSource?.updateMembers(members)
-      let cached = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
-      if !cached.isEmpty {
-        dataSource?.preloadProfiles(cached)
-      }
-      if let source = dataSource {
-        Task { await source.refreshParticipantProfiles(memberDIDs: members) }
-      }
-    }
-    pendingCreationStatus = try? await pendingTask
-    var hasMetadataTitle = false
-    if let meta = try? await metadataTask {
-      if let title = meta.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-        groupTitle = title
-        hasMetadataTitle = true
-      }
-      groupDescription = meta.description ?? ""
-    }
-    if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
-      if !hasMetadataTitle {
-        if let convoTitle = convo.title?.trimmingCharacters(in: .whitespacesAndNewlines), !convoTitle.isEmpty {
-          groupTitle = convoTitle
-        } else if let rawCached = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
-                  !rawCached.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          groupTitle = rawCached.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-          groupTitle = String(
-            localized: "Encrypted Chat",
-            comment: "Fallback navigation title for an unnamed encrypted chat"
-          )
-        }
-      }
-      spaceURI = convo.spaceUri
-    }
-    await refreshInviteLinksAndRequests()
-  }
-
-  @MainActor
-  private func refreshInviteLinksAndRequests() async {
-    guard let coordinator = appState.mlsCoordinator else {
-      isInviteLinkAdmin = false
-      inviteLinks = []
-      joinRequests = []
-      return
-    }
-    do {
-      let links = try await coordinator.listInviteLinks(conversationId: conversationId, includeRevoked: false)
-      inviteLinks = links
-      isInviteLinkAdmin = true
-      if let requests = try? await coordinator.listJoinRequests(conversationId: conversationId) {
-        joinRequests = requests
-      }
-    } catch {
-      isInviteLinkAdmin = false
-      inviteLinks = []
-      joinRequests = []
-    }
-  }
-
-  @MainActor
-  private func saveMetadata() async {
-    guard !isSavingDetails, let coordinator = appState.mlsCoordinator else { return }
-    isSavingDetails = true
-    didSaveDetails = false
-    defer { isSavingDetails = false }
-    do {
-      _ = try await coordinator.updateGroupMetadata(
-        conversationId: conversationId,
-        title: groupTitle,
-        description: groupDescription
-      )
-      detailsError = nil
-      didSaveDetails = true
-    } catch {
-      detailsError = ChatFailureMessage.text(for: error, context: .saveChatDetails)
-    }
   }
 }
 #endif
