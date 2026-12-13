@@ -56,6 +56,37 @@ struct AccessibilityPolicyTests {
     #expect(Motion.resolved(MotionIntent.enter, reduceMotion: true) != Motion.enter)
   }
 
+  @Test("Kit symbol-effect and shimmer helpers honor effectiveReduceMotion across system and in-app policy")
+  func kitSymbolAndShimmerMotionHelpers() {
+    let policyOff = CatbirdAccessibilityPolicy(reduceMotion: false)
+    let policyOn = CatbirdAccessibilityPolicy(reduceMotion: true)
+
+    let standardMotion = policyOff.effectiveReduceMotion(systemReduceMotion: false)
+    let systemReduced = policyOff.effectiveReduceMotion(systemReduceMotion: true)
+    let appReduced = policyOn.effectiveReduceMotion(systemReduceMotion: false)
+    let bothReduced = policyOn.effectiveReduceMotion(systemReduceMotion: true)
+
+    // Motion allowed when both system and in-app Reduce Motion are off.
+    #expect(!standardMotion)
+    #expect(Motion.isSymbolEffectActive(true, reduceMotion: standardMotion))
+    #expect(!Motion.isSymbolEffectActive(false, reduceMotion: standardMotion))
+    #expect(Motion.shouldAnimateSymbolBounce(reduceMotion: standardMotion))
+    #expect(Motion.shouldUseSymbolReplaceTransition(isEnabled: true, reduceMotion: standardMotion))
+    #expect(!Motion.shouldUseSymbolReplaceTransition(isEnabled: false, reduceMotion: standardMotion))
+    #expect(Motion.isShimmerAnimating(reduceMotion: standardMotion))
+
+    // Motion suppressed when either system or in-app Reduce Motion is enabled (logical OR).
+    for reduced in [systemReduced, appReduced, bothReduced] {
+      #expect(reduced)
+      #expect(!Motion.isSymbolEffectActive(true, reduceMotion: reduced))
+      #expect(!Motion.isSymbolEffectActive(false, reduceMotion: reduced))
+      #expect(!Motion.shouldAnimateSymbolBounce(reduceMotion: reduced))
+      #expect(!Motion.shouldUseSymbolReplaceTransition(isEnabled: true, reduceMotion: reduced))
+      #expect(!Motion.shouldUseSymbolReplaceTransition(isEnabled: false, reduceMotion: reduced))
+      #expect(!Motion.isShimmerAnimating(reduceMotion: reduced))
+    }
+  }
+
   @Test("CatbirdThemeColors resolves high-contrast flag from CatbirdAccessibilityPolicy")
   func themeColorsReflectHighContrastPolicy() {
     let policyOff = CatbirdAccessibilityPolicy(increaseContrast: false)

@@ -421,6 +421,29 @@ enum Motion {
     guard reduceMotion else { return transition }
     return prefersCrossfade ? .opacity : .identity
   }
+
+  /// Resolve whether an indefinite symbol effect (such as `.pulse`) should be active under Reduce Motion.
+  static func isSymbolEffectActive(_ isActive: Bool = true, reduceMotion: Bool) -> Bool {
+    reduceMotion ? false : isActive
+  }
+
+  /// Resolve whether a discrete symbol bounce should animate under Reduce Motion.
+  static func shouldAnimateSymbolBounce(reduceMotion: Bool) -> Bool {
+    !reduceMotion
+  }
+
+  /// Resolve whether `.contentTransition(.symbolEffect(.replace))` should be used under Reduce Motion.
+  static func shouldUseSymbolReplaceTransition(
+    isEnabled: Bool = true,
+    reduceMotion: Bool
+  ) -> Bool {
+    isEnabled && !reduceMotion
+  }
+
+  /// Resolve whether a shimmer placeholder should run its continuous sweep animation.
+  static func isShimmerAnimating(reduceMotion: Bool) -> Bool {
+    !reduceMotion
+  }
 }
 
 private struct CatbirdAnimationModifier<V: Equatable>: ViewModifier {
@@ -484,6 +507,111 @@ private struct CatbirdTransitionModifier: ViewModifier {
   }
 }
 
+private struct CatbirdSymbolPulseModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let options: SymbolEffectOptions
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    content.symbolEffect(
+      .pulse,
+      options: options,
+      isActive: Motion.isSymbolEffectActive(isActive, reduceMotion: effectiveReduceMotion)
+    )
+  }
+}
+
+private struct CatbirdSymbolBounceModifier<V: Equatable>: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let options: SymbolEffectOptions
+  let value: V
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    if Motion.shouldAnimateSymbolBounce(reduceMotion: effectiveReduceMotion) {
+      content.symbolEffect(.bounce, options: options, value: value)
+    } else {
+      content
+    }
+  }
+}
+
+private struct CatbirdSymbolReplaceModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let isEnabled: Bool
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    let useReplace = Motion.shouldUseSymbolReplaceTransition(
+      isEnabled: isEnabled,
+      reduceMotion: effectiveReduceMotion
+    )
+    content.contentTransition(useReplace ? .symbolEffect(.replace) : .identity)
+  }
+}
+
+private struct CatbirdShimmerModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var isAnimating = false
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    let shouldAnimate = Motion.isShimmerAnimating(reduceMotion: effectiveReduceMotion)
+
+    content
+      .overlay {
+        if shouldAnimate {
+          GeometryReader { geometry in
+            LinearGradient(
+              colors: [
+                Color.white.opacity(0),
+                Color.white.opacity(0.25),
+                Color.white.opacity(0),
+              ],
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+            .frame(width: geometry.size.width * 1.5)
+            .offset(
+              x: isAnimating
+                ? geometry.size.width * 1.5
+                : -geometry.size.width * 1.5
+            )
+            .animation(
+              .easeInOut(duration: 1.5).repeatForever(autoreverses: false),
+              value: isAnimating
+            )
+          }
+          .allowsHitTesting(false)
+        } else {
+          Color.white.opacity(0.12)
+            .allowsHitTesting(false)
+        }
+      }
+      .clipped()
+      .onAppear {
+        isAnimating = shouldAnimate
+      }
+      .onChange(of: shouldAnimate) { _, allowed in
+        isAnimating = allowed
+      }
+  }
+}
+
 extension View {
   /// `.animation(_:value:)` that respects Reduce Motion (flattening springs to a gentle crossfade by default).
   func catbirdAnimation<V: Equatable>(
@@ -504,6 +632,33 @@ extension View {
   /// `.transition(_:)` that honors Reduce Motion and Prefer Crossfade from system and in-app policy.
   func catbirdTransition(_ transition: AnyTransition) -> some View {
     modifier(CatbirdTransitionModifier(transition: transition))
+  }
+
+  /// `.symbolEffect(.pulse, ...)` that sets `isActive` to `false` when effective Reduce Motion is enabled.
+  func catbirdSymbolPulse(
+    options: SymbolEffectOptions = .default,
+    isActive: Bool = true
+  ) -> some View {
+    modifier(CatbirdSymbolPulseModifier(options: options, isActive: isActive))
+  }
+
+  /// Discrete `.symbolEffect(.bounce, ...)` that suppresses motion when effective Reduce Motion is enabled.
+  func catbirdSymbolBounce<V: Equatable>(
+    options: SymbolEffectOptions = .default,
+    value: V
+  ) -> some View {
+    modifier(CatbirdSymbolBounceModifier(options: options, value: value))
+  }
+
+  /// `.contentTransition(.symbolEffect(.replace))` that falls back to `.identity` under Reduce Motion.
+  func catbirdSymbolReplace(isEnabled: Bool = true) -> some View {
+    modifier(CatbirdSymbolReplaceModifier(isEnabled: isEnabled))
+  }
+
+  /// Shimmer placeholder overlay that renders a static highlight under Reduce Motion
+  /// and runs the sweep animation only when motion is allowed.
+  func catbirdShimmer() -> some View {
+    modifier(CatbirdShimmerModifier())
   }
 }
 

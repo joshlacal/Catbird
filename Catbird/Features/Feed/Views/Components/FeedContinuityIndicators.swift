@@ -19,6 +19,8 @@ struct FeedContinuityBanner: View {
   let onDismiss: (() -> Void)?
   
   @Environment(AppState.self) private var appState: AppState
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @State private var isVisible = true
   
   var body: some View {
@@ -31,11 +33,11 @@ struct FeedContinuityBanner: View {
         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
-        .transition(.asymmetric(
+        .catbirdTransition(.asymmetric(
           insertion: .opacity.combined(with: .move(edge: .top)),
           removal: .opacity.combined(with: .move(edge: .top))
         ))
-        .animation(.easeInOut(duration: 0.3), value: isVisible)
+        .catbirdAnimation(.easeInOut(duration: 0.3), value: isVisible)
         .onTapGesture {
           onTap?()
         }
@@ -178,7 +180,10 @@ struct FeedContinuityBanner: View {
   }
   
   private func dismissBanner() {
-    withAnimation(.easeInOut(duration: 0.3)) {
+    let reduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    Motion.withAnimation(.easeInOut(duration: 0.3), reduceMotion: reduceMotion) {
       isVisible = false
     }
     

@@ -647,4 +647,83 @@ struct DesignLintTests {
         let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/SampleTests.swift")
         #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
     }
+
+    // MARK: - k) raw_symbol_effect & raw_transition
+
+    @Test("Catches unguarded .symbolEffect and .contentTransition(.symbolEffect) outside Kit while allowing Kit modifiers and reduceMotion guards")
+    func rawSymbolEffectRules() {
+        let src = """
+        import SwiftUI
+        struct S: View {
+          @Environment(\\.accessibilityReduceMotion) var reduceMotion
+          @State var count = 0
+          var body: some View {
+            VStack {
+              Image(systemName: "star")
+                .symbolEffect(.pulse)
+              Image(systemName: "heart")
+                .symbolEffect(.bounce, options: .speed(1.5), value: count)
+              Image(systemName: "bookmark")
+                .contentTransition(.symbolEffect(.replace))
+              Image(systemName: "bell")
+                .symbolEffect(.pulse, isActive: !reduceMotion)
+              Image(systemName: "checkmark")
+                .catbirdSymbolPulse()
+                .catbirdSymbolBounce(value: count)
+                .catbirdSymbolReplace()
+            }
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/Sample.swift")
+        let symbolViolations = violations.filter { $0.rule == LintRuleID.rawSymbolEffect.rawValue }
+        #expect(symbolViolations.count == 3)
+
+        // Catbird/Core/UI/Kit/ and Packages/CatbirdDesignSystem/ are exempt
+        let kitViolations = linter.lint(source: src, relativePath: "Catbird/Core/UI/Kit/CatbirdTokens.swift")
+        #expect(kitViolations.filter { $0.rule == LintRuleID.rawSymbolEffect.rawValue }.isEmpty)
+
+        let pkgViolations = linter.lint(source: src, relativePath: "Packages/CatbirdDesignSystem/Sources/Tokens.swift")
+        #expect(pkgViolations.filter { $0.rule == LintRuleID.rawSymbolEffect.rawValue }.isEmpty)
+    }
+
+    @Test("Catches raw .transition calls outside Kit while allowing .catbirdTransition, .identity, .opacity, and reduceMotion guards")
+    func rawTransitionRules() {
+        let src = """
+        import SwiftUI
+        import UIKit
+        struct S: View {
+          @Environment(\\.accessibilityReduceMotion) var reduceMotion
+          var body: some View {
+            VStack {
+              Text("slide")
+                .transition(.move(edge: .top).combined(with: .opacity))
+              Text("asymmetric")
+                .transition(.asymmetric(insertion: .move(edge: .top), removal: .opacity))
+              Text("safeOpacity")
+                .transition(.opacity)
+              Text("safeIdentity")
+                .transition(.identity)
+              Text("safeGuard")
+                .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+              Text("safeKit")
+                .catbirdTransition(.move(edge: .top))
+            }
+          }
+          func ui(_ view: UIView) {
+            UIView.transition(with: view, duration: 0.2, options: .transitionCrossDissolve) {}
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/Sample.swift")
+        let transitionViolations = violations.filter { $0.rule == LintRuleID.rawTransition.rawValue }
+        #expect(transitionViolations.count == 2)
+
+        // Catbird/Core/UI/Kit/ and Packages/CatbirdDesignSystem/ are exempt
+        let kitViolations = linter.lint(source: src, relativePath: "Catbird/Core/UI/Kit/CatbirdTokens.swift")
+        #expect(kitViolations.filter { $0.rule == LintRuleID.rawTransition.rawValue }.isEmpty)
+
+        let pkgViolations = linter.lint(source: src, relativePath: "Packages/CatbirdDesignSystem/Sources/Tokens.swift")
+        #expect(pkgViolations.filter { $0.rule == LintRuleID.rawTransition.rawValue }.isEmpty)
+    }
 }

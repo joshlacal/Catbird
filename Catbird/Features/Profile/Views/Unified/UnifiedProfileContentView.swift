@@ -869,7 +869,7 @@ struct ProfileEmptyStateView: View {
       Image(systemName: kind.icon)
         .appFont(size: 56)
         .foregroundStyle(.secondary.opacity(0.6))
-        .symbolEffect(.pulse)
+        .catbirdSymbolPulse()
 
       VStack(spacing: 8) {
         Text(kind.title)

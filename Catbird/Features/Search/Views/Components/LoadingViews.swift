@@ -14,7 +14,7 @@ struct LoadingRowsView: View {
             }
         }
         .redacted(reason: .placeholder)
-        .shimmering()
+        .catbirdShimmer()
     }
     
     private var loadingRow: some View {
@@ -51,40 +51,6 @@ struct LoadingRowsView: View {
         .padding(.horizontal)
     }
 }
-
-/// View modifier to add a shimmering effect to loading placeholders
-struct ShimmeringViewModifier: ViewModifier {
-    @State private var phase: CGFloat = 0
-    
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                GeometryReader { geometry in
-                    LinearGradient(
-                        gradient: Gradient(colors: [
-                            .clear,
-                            Color.white.opacity(0.2),
-                            .clear
-                        ]),
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: geometry.size.width * 1.5)
-                    .offset(x: -geometry.size.width + (geometry.size.width * 2.5 * phase))
-                    .animation(
-                        Animation.linear(duration: 1.5)
-                            .repeatForever(autoreverses: false),
-                        value: phase
-                    )
-                }
-            )
-            .onAppear {
-                phase = 1
-            }
-    }
-}
-
-// Note: shimmering() extension is defined elsewhere in the codebase
 
 #Preview("LoadingRowsView") {
   List {

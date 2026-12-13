@@ -869,10 +869,27 @@ struct UnifiedQuickReactionBar: View {
 /// Button style for reaction bar items
 private struct ReactionButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .frame(width: 36, height: 36)
-      .scaleEffect(configuration.isPressed ? 1.3 : 1.0)
-      .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+    ReactionButtonBody(configuration: configuration)
+  }
+
+  private struct ReactionButtonBody: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+    let configuration: Configuration
+
+    var body: some View {
+      let reduceMotion = accessibilityPolicy.effectiveReduceMotion(
+        systemReduceMotion: systemReduceMotion
+      )
+      configuration.label
+        .frame(width: 36, height: 36)
+        .scaleEffect(configuration.isPressed && !reduceMotion ? 1.3 : 1.0)
+        .catbirdAnimation(
+          .spring(response: 0.2, dampingFraction: 0.6),
+          reducedFallback: nil,
+          value: configuration.isPressed
+        )
+    }
   }
 }
 

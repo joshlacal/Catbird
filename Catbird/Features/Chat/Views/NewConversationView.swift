@@ -580,7 +580,7 @@ struct NewConversationView: View {
           Image(systemName: isBlueskyGroup ? "person.3.fill" : "lock.shield.fill")
             .font(.system(size: 36))
             .foregroundColor(isBlueskyGroup ? .accentColor : .green)
-            .symbolEffect(.pulse)
+            .catbirdSymbolPulse()
         }
 
         VStack(spacing: Space.sm) {

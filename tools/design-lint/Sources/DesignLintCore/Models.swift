@@ -8,6 +8,8 @@ public enum LintRuleID: String, CaseIterable, Codable, Sendable, Comparable {
     case rawColor = "raw_color"
     case legacyMaterial = "legacy_material"
     case rawAnimation = "raw_animation"
+    case rawSymbolEffect = "raw_symbol_effect"
+    case rawTransition = "raw_transition"
     case legacyDesignTokens = "legacy_design_tokens"
     case bespokeButtonChrome = "bespoke_button_chrome"
     case smallTapTarget = "small_tap_target"

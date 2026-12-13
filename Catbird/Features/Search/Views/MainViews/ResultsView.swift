@@ -437,7 +437,7 @@ struct ResultsView: View {
         .appFont(size: 48)
         .foregroundColor(.secondary)
         .padding(.bottom, 8)
-        .symbolEffect(.pulse, options: .repeating)
+        .catbirdSymbolPulse(options: .repeating)
 
       Text(emptyResultsTitle(for: type))
         .appFont(AppTextRole.headline)

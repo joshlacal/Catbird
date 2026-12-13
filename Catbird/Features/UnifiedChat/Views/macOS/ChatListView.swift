@@ -472,10 +472,11 @@ private struct MacTypingIndicatorView: View {
             .frame(width: 8, height: 8)
             .scaleEffect(animate ? 1.0 : 0.6)
             .opacity(animate ? 1 : 0.4)
-            .animation(
+            .catbirdAnimation(
               .easeInOut(duration: 0.6)
                 .repeatForever()
                 .delay(Double(index) * 0.15),
+              reducedFallback: nil,
               value: animate
             )
         }

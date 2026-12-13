@@ -754,6 +754,50 @@ public final class DesignLintVisitor: SyntaxVisitor {
                     )
                 }
             }
+        } else if name == "symbolEffect", member.base != nil {
+            let hasReduceMotionActiveGuard = node.arguments.contains { arg in
+                arg.label?.text == "isActive"
+                    && arg.expression.trimmedDescription.localizedCaseInsensitiveContains("reducemotion")
+            }
+            if !hasReduceMotionActiveGuard {
+                record(
+                    .rawSymbolEffect,
+                    at: node,
+                    message: "Unguarded .symbolEffect(...) bypasses Reduce Motion; use .catbirdSymbolPulse(...), .catbirdSymbolBounce(...), or .catbirdSymbolReplace(...)."
+                )
+            }
+        } else if name == "contentTransition", member.base != nil, let first = node.arguments.first {
+            let text = first.expression.trimmedDescription
+            if text.contains("symbolEffect(") && !text.localizedCaseInsensitiveContains("reducemotion") {
+                record(
+                    .rawSymbolEffect,
+                    at: node,
+                    message: "Unguarded .contentTransition(.symbolEffect(...)) bypasses Reduce Motion; use .catbirdSymbolReplace(...)."
+                )
+            }
+        } else if name == "transition",
+                  member.base != nil,
+                  member.base?.trimmedDescription != "UIView",
+                  member.base?.trimmedDescription != "MotionManager",
+                  let first = node.arguments.first,
+                  first.label == nil
+        {
+            let text = first.expression.trimmedDescription
+            let isAllowed =
+                text == ".identity"
+                || text == "AnyTransition.identity"
+                || text == ".opacity"
+                || text == "AnyTransition.opacity"
+                || text.contains("Motion.")
+                || text.contains("MotionManager.")
+                || text.localizedCaseInsensitiveContains("reducemotion")
+            if !isAllowed {
+                record(
+                    .rawTransition,
+                    at: node,
+                    message: "Raw .transition(\(truncate(text, max: 40))) bypasses Reduce Motion and Prefer Crossfade; use .catbirdTransition(...)."
+                )
+            }
         }
     }
 

@@ -538,9 +538,9 @@ struct InteractionButtonLabel: View {
       Image(systemName: iconName)
         .appFont(Font.TextStyle.callout)
         .fontWeight(isBig ? .medium : .semibold)
-        .contentTransition(isFirstAppear ? .identity : .symbolEffect(.replace))
+        .catbirdSymbolReplace(isEnabled: !isFirstAppear)
         .imageScale(isBig ? .large : .medium)
-        .symbolEffect(.bounce, options: .speed(1.5), value: animateActivation)
+        .catbirdSymbolBounce(options: .speed(1.5), value: animateActivation)
 
       if let count = count, count > 0 {
         Text(count.formatted)
