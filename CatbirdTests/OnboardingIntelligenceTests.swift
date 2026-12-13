@@ -1214,11 +1214,13 @@ struct OnboardingIntelligenceTests {
     await vm.advanceFromExplorerToSetup()
     #expect(vm.currentBeat == .lineup)
     #expect(vm.activeFollowCount == 0)
-    #expect(vm.hydratedFeeds.map(\.uri) == [
-      OnboardingFirstPartyFeeds.discoverFeedURI,
-      Self.chickensFeedURI,
-      Self.cozyTVFeedURI
-    ])
+    #expect(
+      vm.hydratedFeeds.map(\.uri) == [
+        OnboardingFirstPartyFeeds.discoverFeedURI,
+        Self.chickensFeedURI,
+        Self.cozyTVFeedURI
+      ]
+    )
 
     let payload = await vm.commitCalibrationAndDismiss(userDID: "did:plc:synthviewer")
     #expect(payload?.didsToFollow.isEmpty == true)

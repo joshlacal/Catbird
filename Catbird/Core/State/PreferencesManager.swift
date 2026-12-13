@@ -327,7 +327,7 @@ final class PreferencesManager {
       // Also clear accept-labelers header since there are no preferences
       if let clearingClient {
         guard preferenceSessionGeneration == clearingGeneration, accountDID == clearingAccount, client === clearingClient else { return }
-        await clearingClient.setAcceptLabelers(dids: [])
+        await clearingClient.clearLabelers()
       }
     } catch {
       logger.error("Failed to clear preferences: \(error.localizedDescription)")
@@ -1101,8 +1101,10 @@ final class PreferencesManager {
           expiresAt: expiresAtDate
         )
       }
+      var existingAppState: AppBskyActorDefs.BskyAppStatePref?
       for item in items {
         if case .bskyAppStatePref(let value) = item {
+          existingAppState = value
           nuxItems.append(contentsOf: (value.nuxs ?? []).filter {
             TimedMuteRecordCodec.isTimedMuteRecordID($0.id)
           })
@@ -1113,8 +1115,10 @@ final class PreferencesManager {
         .bskyAppStatePref(
           AppBskyActorDefs.BskyAppStatePref(
             activeProgressGuide: progressGuide,
+            isBetaUser: existingAppState?.isBetaUser,
             queuedNudges: prefsToSync.queuedNudges.isEmpty ? nil : prefsToSync.queuedNudges,
-            nuxs: nuxItems.isEmpty ? nil : nuxItems
+            nuxs: nuxItems.isEmpty ? nil : nuxItems,
+            extraFields: existingAppState?.extraFields ?? [:]
           )))
     }
 
@@ -2055,13 +2059,18 @@ final class PreferencesManager {
   /// service carries `redact`, which makes the AppView apply its takedowns to this client's requests.
   /// This matches `@atproto/api` (`Agent.appLabelers`), which sends app labelers with `;redact` and
   /// subscribed labelers without it.
-  nonisolated static func acceptLabelers(subscribedDIDs: [String]) -> [(did: String, redact: Bool)] {
+  nonisolated static func acceptLabelers(subscribedDIDs: [String]) -> [AcceptedLabeler] {
     var uniqueDIDs = OrderedSet<String>()
     uniqueDIDs.append(ModerationPrefs.blueskyModerationDID)
     for did in subscribedDIDs {
       uniqueDIDs.append(did)
     }
-    return uniqueDIDs.prefix(20).map { (did: $0, redact: $0 == ModerationPrefs.blueskyModerationDID) }
+    return Array(
+      uniqueDIDs.compactMap { didString -> AcceptedLabeler? in
+        guard let did = try? DID(didString: didString) else { return nil }
+        return AcceptedLabeler(did: did, redact: didString == ModerationPrefs.blueskyModerationDID)
+      }.prefix(20)
+    )
   }
 
   /// Applies `atproto-accept-labelers` from this account's stored, server-confirmed preferences, so
@@ -2079,7 +2088,7 @@ final class PreferencesManager {
   @MainActor
   private func applyAcceptLabelersHeader(from preferences: Preferences) async {
     let labelers = Self.acceptLabelers(subscribedDIDs: preferences.labelers.map { $0.did.didString() })
-    let dids = labelers.map(\.did)
+    let dids = labelers.map { $0.did.didString() }
 
     if let client = client {
       let appliedAccountDID = accountDID
@@ -2089,7 +2098,7 @@ final class PreferencesManager {
       if previous != dids {
         appliedAcceptLabelerDIDs = nil
       }
-      await client.setAcceptLabelers(labelers)
+      await client.configureLabelers(labelers)
       guard self.client === client else { return }
       guard accountDID == appliedAccountDID, generation == labelerHeaderGeneration else {
         // An overlapping setter may have finished last; omit previews until a fresh application.

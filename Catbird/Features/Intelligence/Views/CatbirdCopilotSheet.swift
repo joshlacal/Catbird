@@ -1546,7 +1546,7 @@ struct CatbirdCopilotSheet: View {
                 if localImages.isEmpty && !chosenLocalImages.isEmpty {
                     localImages = chosenLocalImages
                 }
-                errorMessage = "Ask Catbird requires iOS 26 or later."
+                errorMessage = CopilotAvailability.unavailableMessage(for: .requiresNewerOS)
             }
             #else
             removeInFlightTurnPair()
@@ -1560,7 +1560,7 @@ struct CatbirdCopilotSheet: View {
             if localImages.isEmpty && !chosenLocalImages.isEmpty {
                 localImages = chosenLocalImages
             }
-            errorMessage = "Ask Catbird isn’t available on this device."
+            errorMessage = CopilotAvailability.unavailableMessage(for: .deviceNotEligible)
             #endif
         }
     }
