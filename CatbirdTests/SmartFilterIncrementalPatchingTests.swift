@@ -358,7 +358,9 @@ struct SmartFilterIncrementalPatchingTests {
     #expect(prepareCalls.withLock { $0 } == 0)
 
     // Visibility and decision transitions.
-    #expect(feedModel.posts.map(\.id) == [untouched.id, unaffected.id, collapsed.id, timedOut.id])
+    let visibleIDs = feedModel.posts.map(\.id)
+    let expectedVisibleIDs = [untouched.id, unaffected.id, collapsed.id, timedOut.id]
+    #expect(visibleIDs == expectedVisibleIDs)
     #expect(feedModel.smartFilterHeldPostsForTesting.map(\.id) == [hidden.id])
     #expect(!unaffected.isSmartFilterPending)
     #expect(unaffected.smartFilterCollapseRuleID == nil)

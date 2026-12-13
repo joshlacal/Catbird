@@ -1668,18 +1668,20 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         messageID: id
       )
       let targetDiffableID = pendingIDAliases[row.messageId] ?? row.messageId
-      let hydratedReplyContext: UnifiedMessageReplyContext? = entry.replyToMessageID.flatMap { targetID in
+      let hydratedReplyContext: UnifiedMessageReplyContext? = entry.replyToMessageID.flatMap { targetID -> UnifiedMessageReplyContext? in
         guard !targetID.isEmpty else { return nil }
         if let targetEntry = baseByID[targetID] {
           return makeHydratedReplyContext(
-            targetID: targetID,
-            senderDID: targetEntry.row.senderDid,
-            canonicalSenderDID: targetEntry.cached.canonicalSenderDID,
-            text: targetEntry.text,
-            embed: targetEntry.embed,
-            isSystemMessage: targetEntry.isSystemMessage,
-            isTombstone: false,
-            isReadable: !targetEntry.text.isEmpty || targetEntry.embed != nil
+            ReplyTargetSnapshot(
+              targetID: targetID,
+              senderDID: targetEntry.row.senderDid,
+              canonicalSenderDID: targetEntry.cached.canonicalSenderDID,
+              text: targetEntry.text,
+              embed: targetEntry.embed,
+              isSystemMessage: targetEntry.isSystemMessage,
+              isTombstone: false,
+              isReadable: !targetEntry.text.isEmpty || targetEntry.embed != nil
+            )
           )
         }
         return hydrateReplyContext(for: targetID)
@@ -2531,8 +2533,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if let name = profile.displayName, !name.isEmpty {
       return name
     }
-    if let handle = profile.handle, !handle.isEmpty {
-      return handle
+    if !profile.handle.isEmpty {
+      return profile.handle
     }
     return nil
   }

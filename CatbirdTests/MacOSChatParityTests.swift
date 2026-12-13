@@ -23,7 +23,7 @@ struct MacOSChatParityTests {
       retryPendingGroupCreation: { _, _ in },
       cancelPendingGroupCreation: { _, _ in },
       reenrollUnregisteredDevice: { _ in },
-      getGroupMetadata: { _, _ in nil },
+      getGroupMetadata: { _, _ in MLSGroupMetadataSnapshot(title: nil, description: nil) },
       updateGroupMetadata: { _, _, title, desc in
         MLSGroupMetadataSnapshot(title: title, description: desc)
       },
@@ -155,7 +155,7 @@ struct MacOSChatParityTests {
   func blueskyReportLifecycle() async throws {
     let appState = await makeAppState(userDID: "did:plc:alice")
     let msgView = try makeBlueskyMessage(id: "msg-report", senderDID: "did:plc:bob", text: "Spam")
-    appState.chatManager.originalMessagesMap["convo-report"] = ["msg-report": msgView]
+    appState.chatManager.setOriginalMessagesForTesting(["msg-report": msgView], for: "convo-report")
 
     let controller = BlueskyConversationDetailController(convoId: "convo-report")
     controller.requestReportMessage(id: "msg-report")

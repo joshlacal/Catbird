@@ -157,7 +157,7 @@ struct ChatTabSessionControllerTests {
   func errorStateAndAlertLifecycle() async {
     let session = ChatTabSessionController()
     let appState = await makeAppState(userDID: "did:plc:alice")
-    let error = ChatManager.ChatError.networkError("Connection lost")
+    let error = ChatManager.ChatError.networkError(code: 503)
 
     appState.chatManager.errorState = error
     session.handleErrorStateChange(oldError: nil, newError: error)

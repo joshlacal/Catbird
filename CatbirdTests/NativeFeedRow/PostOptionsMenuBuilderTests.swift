@@ -37,6 +37,7 @@ struct PostOptionsMenuBuilderTests {
       ["Add Author to List"],
       ["Bookmark"],
       ["Show More Like This", "Show Less Like This"],
+      ["Hide from Timeline", "Slow Down"],
       ["Mute User", "Block User", "Mute Thread", "Hide Post", "Report Post"]
     ])
   }
