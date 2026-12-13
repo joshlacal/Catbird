@@ -7,7 +7,7 @@ import SwiftSyntaxMacrosTestSupport
 import XCTest
 
 private let cachedJSONMacros: [String: Macro.Type] = [
-  "CachedJSON": CachedJSONMacro.self,
+  "CachedJSON": CachedJSONMacro.self
 ]
 
 final class CachedJSONMacroTests: XCTestCase {
@@ -183,21 +183,28 @@ final class CachedJSONMacroTests: XCTestCase {
   func testCachedJSONDecodeCacheBoundedLRUAndClear() {
     let cache = CachedJSONDecodeCache<Int>(capacity: 2)
     var misses = 0
-    XCTAssertEqual(cache.value(for: "a") { _ in misses += 1; return 1 }, 1)
-    XCTAssertEqual(cache.value(for: "b") { _ in misses += 1; return 2 }, 2)
+    func decodeReturning(_ value: Int) -> (String) -> Int {
+      { _ in
+        misses += 1
+        return value
+      }
+    }
+
+    XCTAssertEqual(cache.value(for: "a", decode: decodeReturning(1)), 1)
+    XCTAssertEqual(cache.value(for: "b", decode: decodeReturning(2)), 2)
     // Touch "a" so "b" becomes least recently used.
-    XCTAssertEqual(cache.value(for: "a") { _ in misses += 1; return 99 }, 1)
+    XCTAssertEqual(cache.value(for: "a", decode: decodeReturning(99)), 1)
     XCTAssertEqual(misses, 2)
     // Inserting "c" evicts "b", keeping "a" hot.
-    XCTAssertEqual(cache.value(for: "c") { _ in misses += 1; return 3 }, 3)
-    XCTAssertEqual(cache.value(for: "a") { _ in misses += 1; return 99 }, 1)
+    XCTAssertEqual(cache.value(for: "c", decode: decodeReturning(3)), 3)
+    XCTAssertEqual(cache.value(for: "a", decode: decodeReturning(99)), 1)
     XCTAssertEqual(misses, 3)
     // "b" was evicted so it decodes again.
-    XCTAssertEqual(cache.value(for: "b") { _ in misses += 1; return 2 }, 2)
+    XCTAssertEqual(cache.value(for: "b", decode: decodeReturning(2)), 2)
     XCTAssertEqual(misses, 4)
 
     cache.clear()
-    XCTAssertEqual(cache.value(for: "b") { _ in misses += 1; return 2 }, 2)
+    XCTAssertEqual(cache.value(for: "b", decode: decodeReturning(2)), 2)
     XCTAssertEqual(misses, 5)
   }
 }
