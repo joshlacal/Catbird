@@ -40,9 +40,11 @@ public enum AppGroupConstants: Sendable {
   public enum ProfileCache: Sendable {
     public static let databaseFilename = ContainerPaths.profileCacheDatabase
     public static let tableName = "cached_profiles"
-
-    public typealias Columns = AppGroupProfileCacheColumns
   }
+}
+
+extension AppGroupConstants.ProfileCache {
+  public typealias Columns = AppGroupProfileCacheColumns
 }
 
 /// SQLite column names for the shared `profile_cache.db` `cached_profiles` table.

@@ -29,17 +29,17 @@ extension AppSettingsSchemaMacro {
     in context: some MacroExpansionContext
   ) -> ParsedConfig? {
     let sink = DiagnosticSink(emitDiagnostics: emitDiagnostics, context: context)
-    guard let (typeName, modifiers) = extractTypeHeader(
+    let typeHeader = extractTypeHeader(
       from: declaration,
       attribute: attribute,
       sink: sink
-    ) else {
+    )
+    guard let (typeName, modifiers) = typeHeader else {
       return nil
     }
 
-    let accessPrefix = modifiers.contains { $0.name.tokenKind == .keyword(.public) }
-      ? "public "
-      : ""
+    let isPublic = modifiers.contains { $0.name.tokenKind == .keyword(.public) }
+    let accessPrefix = isPublic ? "public " : ""
 
     guard let parsedArgs = parseAttributeArguments(from: attribute, sink: sink),
       let (settings, seenNames) = parseSettings(from: declaration, args: parsedArgs, sink: sink),
@@ -92,10 +92,8 @@ extension AppSettingsSchemaMacro {
       return result
     }
 
-    for arg in arguments {
-      if !applyAttributeArgument(arg, to: &result, sink: sink) {
-        return nil
-      }
+    for arg in arguments where !applyAttributeArgument(arg, to: &result, sink: sink) {
+      return nil
     }
     return result
   }
@@ -105,54 +103,87 @@ extension AppSettingsSchemaMacro {
     to result: inout ParsedArguments,
     sink: DiagnosticSink<C>
   ) -> Bool {
-    switch arg.label?.text {
+    guard let label = arg.label?.text else {
+      return true
+    }
+    switch label {
+    case "appearanceKeys", "unscopedMigrationKeys", "ignoredKeys":
+      return applyStringArrayArgument(label: label, expression: arg.expression, to: &result, sink: sink)
+    case "computedStringArrayDefaults":
+      return applyComputedDefaultsArgument(arg.expression, to: &result, sink: sink)
+    case "hasCustomHooks":
+      return applyHasCustomHooksArgument(arg.expression, to: &result, sink: sink)
+    default:
+      return true
+    }
+  }
+
+  private static func applyStringArrayArgument<C: MacroExpansionContext>(
+    label: String,
+    expression: ExprSyntax,
+    to result: inout ParsedArguments,
+    sink: DiagnosticSink<C>
+  ) -> Bool {
+    let errorID: String
+    switch label {
     case "appearanceKeys":
-      guard let values = parseRequiredStringArray(
-        arg.expression,
-        message: "'appearanceKeys' must be an array of string literals.",
-        id: "schema-invalid-appearance-keys",
-        sink: sink
-      ) else { return false }
+      errorID = "schema-invalid-appearance-keys"
+    case "unscopedMigrationKeys":
+      errorID = "schema-invalid-unscoped-keys"
+    default:
+      errorID = "schema-invalid-ignored-keys"
+    }
+    let values = parseRequiredStringArray(
+      expression,
+      message: "'\(label)' must be an array of string literals.",
+      id: errorID,
+      sink: sink
+    )
+    guard let values else {
+      return false
+    }
+    switch label {
+    case "appearanceKeys":
       result.appearanceKeys = values
     case "unscopedMigrationKeys":
-      guard let values = parseRequiredStringArray(
-        arg.expression,
-        message: "'unscopedMigrationKeys' must be an array of string literals.",
-        id: "schema-invalid-unscoped-keys",
-        sink: sink
-      ) else { return false }
       result.unscopedMigrationKeys = values
-    case "ignoredKeys":
-      guard let values = parseRequiredStringArray(
-        arg.expression,
-        message: "'ignoredKeys' must be an array of string literals.",
-        id: "schema-invalid-ignored-keys",
-        sink: sink
-      ) else { return false }
-      result.ignoredKeys = Set(values)
-    case "computedStringArrayDefaults":
-      guard let dict = parseStringToExprDictionary(arg.expression) else {
-        sink.error(
-          "'computedStringArrayDefaults' must be a dictionary literal mapping string keys to array expressions.",
-          id: "schema-invalid-computed-defaults",
-          at: arg.expression
-        )
-        return false
-      }
-      result.computedStringArrayDefaults = dict
-    case "hasCustomHooks":
-      guard let boolLit = arg.expression.as(BooleanLiteralExprSyntax.self) else {
-        sink.error(
-          "'hasCustomHooks' must be a boolean literal.",
-          id: "schema-invalid-custom-hooks",
-          at: arg.expression
-        )
-        return false
-      }
-      result.hasCustomHooks = boolLit.literal.tokenKind == .keyword(.true)
     default:
-      break
+      result.ignoredKeys = Set(values)
     }
+    return true
+  }
+
+  private static func applyComputedDefaultsArgument<C: MacroExpansionContext>(
+    _ expression: ExprSyntax,
+    to result: inout ParsedArguments,
+    sink: DiagnosticSink<C>
+  ) -> Bool {
+    guard let dict = parseStringToExprDictionary(expression) else {
+      sink.error(
+        "'computedStringArrayDefaults' must be a dictionary literal mapping string keys to array expressions.",
+        id: "schema-invalid-computed-defaults",
+        at: expression
+      )
+      return false
+    }
+    result.computedStringArrayDefaults = dict
+    return true
+  }
+
+  private static func applyHasCustomHooksArgument<C: MacroExpansionContext>(
+    _ expression: ExprSyntax,
+    to result: inout ParsedArguments,
+    sink: DiagnosticSink<C>
+  ) -> Bool {
+    guard let boolLit = expression.as(BooleanLiteralExprSyntax.self) else {
+      sink.error(
+        "'hasCustomHooks' must be a boolean literal.",
+        id: "schema-invalid-custom-hooks",
+        at: expression
+      )
+      return false
+    }
+    result.hasCustomHooks = boolLit.literal.tokenKind == .keyword(.true)
     return true
   }
 

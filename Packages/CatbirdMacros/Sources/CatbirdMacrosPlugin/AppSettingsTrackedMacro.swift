@@ -356,11 +356,9 @@ public struct AppSettingsSyncMacro: MemberMacro {
       )
     }
 
-    let indentedBody = bodyLines
-      .joined(separator: "\n")
-      .split(separator: "\n", omittingEmptySubsequences: false)
-      .map { $0.isEmpty ? "" : "    " + $0 }
-      .joined(separator: "\n")
+    let joined = bodyLines.joined(separator: "\n")
+    let lines = joined.split(separator: "\n", omittingEmptySubsequences: false)
+    let indentedBody = lines.map { $0.isEmpty ? "" : "    " + $0 }.joined(separator: "\n")
 
     return """
       fileprivate func updateModelIfChanged(from source: \(raw: modelType), into target: \(raw: modelType)) {

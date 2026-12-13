@@ -1,10 +1,10 @@
 import CatbirdMacros
 import CatbirdMacrosPlugin
 import Foundation
-import os
 import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import XCTest
+import os
 
 private let cachedJSONMacros: [String: Macro.Type] = [
   "CachedJSON": CachedJSONMacro.self
@@ -105,7 +105,10 @@ final class CachedJSONMacroTests: XCTestCase {
         """,
       diagnostics: [
         DiagnosticSpec(
-          message: "Cannot derive computed property name from 'feeds'. Suffix the stored property with 'Data' or pass 'as: \"...\"'.",
+          message: """
+            Cannot derive computed property name from 'feeds'. \
+            Suffix the stored property with 'Data' or pass 'as: "..."'.
+            """,
           line: 3,
           column: 17
         )

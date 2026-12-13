@@ -154,7 +154,10 @@ final class AppSettingsMacrosTests: XCTestCase {
         """,
       diagnostics: [
         DiagnosticSpec(
-          message: "Unsupported setting type '[String: String]' for 'customDict'. Supported types: String, Bool, Double, Int, [String]. Add custom properties to ignoredKeys.",
+          message: """
+            Unsupported setting type '[String: String]' for 'customDict'. \
+            Supported types: String, Bool, Double, Int, [String]. Add custom properties to ignoredKeys.
+            """,
           line: 3,
           column: 21
         )

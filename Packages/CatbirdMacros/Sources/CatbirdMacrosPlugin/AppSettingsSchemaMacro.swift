@@ -53,12 +53,13 @@ public struct AppSettingsSchemaMacro: MemberMacro, PeerMacro {
     conformingTo protocols: [TypeSyntax],
     in context: some MacroExpansionContext
   ) throws -> [DeclSyntax] {
-    guard let config = parseConfig(
+    let parsedConfig = parseConfig(
       attribute: node,
       declaration: declaration,
       emitDiagnostics: true,
       in: context
-    ) else {
+    )
+    guard let config = parsedConfig else {
       return []
     }
 
@@ -151,23 +152,26 @@ public struct AppSettingsSchemaMacro: MemberMacro, PeerMacro {
   }
 
   private static func migrationLine(for setting: SettingDescriptor, isUnscoped: Bool) -> String {
+    let name = setting.name
     guard isUnscoped else {
       let helper = setting.kind.scopedHelperName
-      let args = "for: \"\(setting.name)\", accountDID: accountDID, defaults: defaults, includeLegacyFallback: includeLegacyFallback"
-      return "if let value = Self.\(helper)(\(args)) { \(setting.name) = value }"
+      let keyArg = "for: \"\(name)\", accountDID: accountDID"
+      let flagsArg = "defaults: defaults, includeLegacyFallback: includeLegacyFallback"
+      return "if let value = Self.\(helper)(\(keyArg), \(flagsArg)) { \(name) = value }"
     }
 
+    let hasKey = "defaults.object(forKey: \"\(name)\") != nil"
     switch setting.kind {
     case .string:
-      return "if let value = defaults.string(forKey: \"\(setting.name)\") { \(setting.name) = value }"
+      return "if let value = defaults.string(forKey: \"\(name)\") { \(name) = value }"
     case .bool:
-      return "if defaults.object(forKey: \"\(setting.name)\") != nil { \(setting.name) = defaults.bool(forKey: \"\(setting.name)\") }"
+      return "if \(hasKey) { \(name) = defaults.bool(forKey: \"\(name)\") }"
     case .double:
-      return "if defaults.object(forKey: \"\(setting.name)\") != nil { \(setting.name) = defaults.double(forKey: \"\(setting.name)\") }"
+      return "if \(hasKey) { \(name) = defaults.double(forKey: \"\(name)\") }"
     case .int:
-      return "if defaults.object(forKey: \"\(setting.name)\") != nil { \(setting.name) = defaults.integer(forKey: \"\(setting.name)\") }"
+      return "if \(hasKey) { \(name) = defaults.integer(forKey: \"\(name)\") }"
     case .stringArray:
-      return "if let value = defaults.stringArray(forKey: \"\(setting.name)\") { \(setting.name) = value }"
+      return "if let value = defaults.stringArray(forKey: \"\(name)\") { \(name) = value }"
     }
   }
 
@@ -199,9 +203,7 @@ public struct AppSettingsSchemaMacro: MemberMacro, PeerMacro {
   static func indent(_ text: String, spaces: Int) -> String {
     guard !text.isEmpty else { return "" }
     let pad = String(repeating: " ", count: spaces)
-    return text
-      .split(separator: "\n", omittingEmptySubsequences: false)
-      .map { $0.isEmpty ? "" : pad + $0 }
-      .joined(separator: "\n")
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    return lines.map { $0.isEmpty ? "" : pad + $0 }.joined(separator: "\n")
   }
 }

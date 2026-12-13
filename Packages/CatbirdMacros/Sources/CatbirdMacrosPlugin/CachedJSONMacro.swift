@@ -44,9 +44,8 @@ public struct CachedJSONMacro: PeerMacro {
       return []
     }
 
-    let propertyType = args.parsedType.isOptional
-      ? "\(args.parsedType.wrappedType)?"
-      : args.parsedType.wrappedType
+    let wrappedType = args.parsedType.wrappedType
+    let propertyType = args.parsedType.isOptional ? "\(wrappedType)?" : wrappedType
     let cacheName = "__\(computedName)Cache"
     let cacheDecl: DeclSyntax =
       "static let \(raw: cacheName) = CachedJSONDecodeCache<\(raw: propertyType)>()"
@@ -61,7 +60,9 @@ public struct CachedJSONMacro: PeerMacro {
 
     return [cacheDecl, computedDecl]
   }
+}
 
+extension CachedJSONMacro {
   private static func extractStorageBinding(
     from declaration: some DeclSyntaxProtocol,
     in context: some MacroExpansionContext
@@ -132,10 +133,8 @@ public struct CachedJSONMacro: PeerMacro {
     }
 
     var result = ParsedArguments(parsedType: parsedType)
-    for arg in arguments.dropFirst() {
-      if !applyOptionalArgument(arg, to: &result, in: context) {
-        return nil
-      }
+    for arg in arguments.dropFirst() where !applyOptionalArgument(arg, to: &result, in: context) {
+      return nil
     }
     return result
   }

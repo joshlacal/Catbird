@@ -1,8 +1,8 @@
 import CatbirdMacros
 import Foundation
 import Observation
-import os
 import XCTest
+import os
 
 final class AppSettingsMacrosRuntimeTests: XCTestCase {
   func testRuntimeSchemaAndObservableIntegration() {
