@@ -1886,7 +1886,7 @@
 			repositoryURL = "https://github.com/sqlcipher/SQLCipher.swift.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 4.11.0;
+				minimumVersion = 4.20.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
