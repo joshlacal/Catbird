@@ -1,0 +1,161 @@
+name: Periphery Dead Code Check
+
+# Prevents new unreferenced Swift declarations from accumulating in the Catbird
+# target under PBXFileSystemSynchronizedRootGroup, backed by a monotonic
+# baseline (`.periphery-baseline.json`).
+
+on:
+  pull_request:
+    paths:
+      - "Catbird/**"
+      - "Catbird.xcodeproj/**"
+      - ".periphery.yml"
+      - ".periphery-baseline.json"
+      - "scripts/check_periphery_baseline.py"
+      - ".github/workflows/periphery-dead-code.yml"
+  push:
+    branches: [main, staging]
+    paths:
+      - "Catbird/**"
+      - "Catbird.xcodeproj/**"
+      - ".periphery.yml"
+      - ".periphery-baseline.json"
+      - "scripts/check_periphery_baseline.py"
+      - ".github/workflows/periphery-dead-code.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  periphery-dead-code:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+      VALIDATION_DIR: ${{ github.workspace }}/periphery-validation
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Xcode workspace
+        uses: ./Catbird/.github/actions/setup-xcode-workspace
+        with:
+          dependency_mode: sibling
+          working_directory: Catbird
+          reports_dir: ${{ env.VALIDATION_DIR }}
+          cache_derived_data: "true"
+          platform: macos
+
+      - name: Ensure Periphery is installed
+        run: |
+          set -euo pipefail
+          if ! command -v periphery >/dev/null 2>&1; then
+            brew install peripheryapp/periphery/periphery
+          fi
+          periphery version
+
+      - name: Build Catbird with index store enabled
+        run: |
+          set -euo pipefail
+          mkdir -p "$VALIDATION_DIR"
+          xcodebuild build \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Debug \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            COMPILER_INDEX_STORE_ENABLE=YES \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/periphery-build.log"
+
+      - name: Run Periphery scan and evaluate monotonic baseline
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          index_store=""
+          for candidate in \
+            "$RUNNER_TEMP/DerivedData/Index.noindex/DataStore" \
+            "$RUNNER_TEMP/DerivedData/Index/DataStore"; do
+            if [[ -d "$candidate" ]]; then
+              index_store="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$index_store" ]]; then
+            echo "::error::Could not locate Xcode Index DataStore under $RUNNER_TEMP/DerivedData"
+            exit 1
+          fi
+
+          periphery scan \
+            --config .periphery.yml \
+            --skip-build \
+            --index-store-path "$index_store" \
+            --format json \
+            > "$VALIDATION_DIR/periphery-report.json"
+
+          # Generate a fresh baseline candidate for artifact inspection / seeding.
+          python3 scripts/check_periphery_baseline.py \
+            --root "$PWD" \
+            --report "$VALIDATION_DIR/periphery-report.json" \
+            --write-baseline "$VALIDATION_DIR/periphery-baseline-candidate.json"
+
+          scoped_args=()
+          is_initialized="$(python3 -c 'import json; print("true" if json.load(open(".periphery-baseline.json")).get("initialized") else "false")')"
+          if [[ "$EVENT_NAME" == "pull_request" && "$is_initialized" != "true" ]]; then
+            git diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- 'Catbird/*.swift' 'Catbird/**/*.swift' \
+              > "$VALIDATION_DIR/changed-swift-files.txt"
+            if [[ ! -s "$VALIDATION_DIR/changed-swift-files.txt" ]]; then
+              echo "No changed Swift files in Catbird/ to dead-code check."
+              exit 0
+            fi
+            scoped_args=(--scoped-files-from "$VALIDATION_DIR/changed-swift-files.txt")
+          fi
+
+          python3 scripts/check_periphery_baseline.py \
+            --root "$PWD" \
+            --report "$VALIDATION_DIR/periphery-report.json" \
+            --baseline .periphery-baseline.json \
+            --check \
+            "${scoped_args[@]}"
+
+      - name: Block baseline ceiling increases on pull requests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}:.periphery-baseline.json" 2>/dev/null; then
+            echo "Base commit has no .periphery-baseline.json (initial introduction); skipping diff gate."
+            exit 0
+          fi
+          git show "${BASE_SHA}:.periphery-baseline.json" > "$VALIDATION_DIR/base-periphery-baseline.json"
+          python3 scripts/check_periphery_baseline.py \
+            --diff-budgets "$VALIDATION_DIR/base-periphery-baseline.json" .periphery-baseline.json
+
+      - name: Preserve Periphery reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: periphery-validation
+          path: periphery-validation/
+          if-no-files-found: warn

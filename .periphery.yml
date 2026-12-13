@@ -1,0 +1,16 @@
+project: Catbird.xcodeproj
+schemes:
+  - Catbird
+targets:
+  - Catbird
+format: json
+retain_public: false
+retain_objc_accessible: true
+retain_swift_ui_previews: false
+index_exclude:
+  - "**/DerivedData/**"
+  - "**/_trash/**"
+  - "**/Pods/**"
+report_exclude:
+  - "**/Generated/**"
+  - "**/PreviewData/**"

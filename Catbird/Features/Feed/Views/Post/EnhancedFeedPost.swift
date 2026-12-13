@@ -475,3 +475,9 @@ private struct FeedCollapsedThread: View {
     }
   }
 }
+
+// MARK: - FeedPost Environment Value
+
+extension EnvironmentValues {
+  @Entry var feedPostID: String?
+}

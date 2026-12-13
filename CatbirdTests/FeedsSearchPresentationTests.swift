@@ -144,6 +144,13 @@ struct FeedsSearchPresentationTests {
     }
   }
 
+  @Test("Feed start icons use eighty percent of available card width")
+  func feedStartIconScale() {
+    #expect(FeedsStartPageLayoutMetrics.iconSize(itemWidth: 50) == 64)
+    #expect(FeedsStartPageLayoutMetrics.iconSize(itemWidth: 100) == 80)
+    #expect(FeedsStartPageLayoutMetrics.iconSize(itemWidth: 200) == 110)
+  }
+
   @Test("Trending topics and complete counts fit the receiving timeline width")
   func trendingTimelineAcrossSizes() async throws {
     let appState = try await makeTrendingAppState()

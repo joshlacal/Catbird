@@ -54,8 +54,6 @@ struct FeedRowViewSizeBudgetTests {
       Self.row("PostView", PostView.self, viewBudget),
       Self.row("PostView.Body", PostView.Body.self, bodyBudget),
       Self.row("FeedPostRow.Body", FeedPostRow.Body.self, bodyBudget),
-      Self.row("FeedPost", FeedPost.self, viewBudget),
-      Self.row("FeedPost.Body", FeedPost.Body.self, bodyBudget),
       Self.row("BlockedContentCard", BlockedContentCard.self, viewBudget),
       Self.row("BlockedContentCard.Body", BlockedContentCard.Body.self, bodyBudget),
       Self.row("PostNotFoundView", PostNotFoundView.self, viewBudget),
