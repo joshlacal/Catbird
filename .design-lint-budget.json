@@ -1224,8 +1224,7 @@
       "swiftlint.no_cornerradius_modifier" : 1
     },
     "Catbird/Features/Search/Views/Components/LoadingViews.swift" : {
-      "raw_animation" : 1,
-      "raw_color" : 12,
+      "raw_color" : 10,
       "raw_corner_radius" : 4,
       "raw_spacing" : 4,
       "swiftlint.no_raw_corner_radius" : 4
@@ -1518,8 +1517,8 @@
   "ruleTotals" : {
     "legacy_material" : 28,
     "off_grid_spacing" : 193,
-    "raw_animation" : 77,
-    "raw_color" : 818,
+    "raw_animation" : 76,
+    "raw_color" : 816,
     "raw_corner_radius" : 175,
     "raw_error_copy" : 64,
     "raw_font" : 329,
@@ -1535,5 +1534,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3408
+  "totalViolations" : 3405
 }

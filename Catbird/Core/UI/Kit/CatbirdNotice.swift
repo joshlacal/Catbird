@@ -40,6 +40,36 @@ struct CatbirdNotice: View {
     self.onDismiss = onDismiss
   }
 
+  /// Inline warning notice with a "Try Again" action for recoverable load failures.
+  init(
+    tone: CatbirdTone = .warning,
+    message: String,
+    retry: @escaping () -> Void
+  ) {
+    self.init(
+      tone: tone,
+      message: Text(message),
+      actionTitle: Text("Try Again"),
+      action: retry
+    )
+  }
+
+  /// Inline warning notice formatting `error` via `UserFacingError` with a "Try Again" action.
+  init(
+    tone: CatbirdTone = .warning,
+    error: Error,
+    action: String,
+    retry: @escaping () -> Void
+  ) {
+    let message =
+      UserFacingError.message(for: error, action: action)
+      ?? String(
+        localized: "Couldn’t \(action). Please try again.",
+        comment: "Fallback inline retry message when error maps to nil. %@ is the failed action."
+      )
+    self.init(tone: tone, message: message, retry: retry)
+  }
+
   var body: some View {
     let toneColor = tone.color(in: theme)
     HStack(alignment: .top, spacing: Space.md) {

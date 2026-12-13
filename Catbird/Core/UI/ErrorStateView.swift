@@ -20,12 +20,96 @@ enum ErrorRecoveryActionMode: Equatable {
   }
 }
 
-/// Standardized error state view for consistent error handling across the app.
-struct ErrorStateView: View {
-  @Environment(\.catbirdTheme) private var theme
+/// Reusable recovery action buttons for full-screen error and load-failure views.
+struct ErrorRecoveryActionsView: View {
   @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var isSigningIn = false
+
+  let error: Error
+  let buttonSize: CatbirdButtonSize
+  let retryAction: (() -> Void)?
+  let signInAction: (() -> Void)?
+
+  init(
+    error: Error,
+    buttonSize: CatbirdButtonSize = .lg,
+    retryAction: (() -> Void)? = nil,
+    signInAction: (() -> Void)? = nil
+  ) {
+    self.error = error
+    self.buttonSize = buttonSize
+    self.retryAction = retryAction
+    self.signInAction = signInAction
+  }
+
+  private var actionMode: ErrorRecoveryActionMode {
+    ErrorRecoveryActionMode.resolve(
+      for: error,
+      canSignIn: signInAction != nil || appStateManager != nil,
+      hasRetry: retryAction != nil
+    )
+  }
+
+  var body: some View {
+    switch actionMode {
+    case .signInAndRetry:
+      VStack(spacing: Space.sm) {
+        Button("Sign In Again") {
+          performSignIn()
+        }
+        .disabled(isSigningIn)
+        .buttonStyle(.catbird(.primary, size: buttonSize, isLoading: isSigningIn))
+
+        if let retryAction {
+          Button("Try Again") {
+            retryAction()
+          }
+          .disabled(isSigningIn)
+          .buttonStyle(.catbird(.tonal, size: buttonSize))
+        }
+      }
+    case .signInOnly:
+      Button("Sign In Again") {
+        performSignIn()
+      }
+      .disabled(isSigningIn)
+      .buttonStyle(.catbird(.primary, size: buttonSize, isLoading: isSigningIn))
+    case .retryOnly:
+      if let retryAction {
+        Button("Try Again") {
+          retryAction()
+        }
+        .buttonStyle(.catbird(.primary, size: buttonSize))
+      }
+    case .none:
+      EmptyView()
+    }
+  }
+
+  @MainActor
+  private func performSignIn() {
+    if let signInAction {
+      signInAction()
+      return
+    }
+    guard !isSigningIn, let manager = appStateManager else { return }
+    let session = webAuthenticationSession
+    isSigningIn = true
+    Task { @MainActor in
+      defer { self.isSigningIn = false }
+      await AccountReauthentication.signInActiveAccount(
+        appStateManager: manager,
+        webAuthenticationSession: session,
+        onSignedIn: self.retryAction
+      )
+    }
+  }
+}
+
+/// Standardized error state view for consistent error handling across the app.
+struct ErrorStateView: View {
+  @Environment(\.catbirdTheme) private var theme
   let error: Error
   let context: String
   let retryAction: (() -> Void)?
@@ -64,164 +148,23 @@ struct ErrorStateView: View {
             .multilineTextAlignment(.center)
         }
 
-        Text(errorDescription)
+        Text(UserFacingError.recoveryExplanation(for: error))
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
           .multilineTextAlignment(.center)
           .padding(.horizontal, Space.lg)
       }
 
-      actionButtons
+      ErrorRecoveryActionsView(
+        error: error,
+        retryAction: retryAction,
+        signInAction: signInAction
+      )
     }
     .padding(Space.xxl)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(theme.surface(.canvas))
     .accessibilityElement(children: .contain)
-  }
-
-  // MARK: - Actions
-
-  private var actionMode: ErrorRecoveryActionMode {
-    ErrorRecoveryActionMode.resolve(
-      for: error,
-      canSignIn: signInAction != nil || appStateManager != nil,
-      hasRetry: retryAction != nil
-    )
-  }
-
-  @ViewBuilder
-  private var actionButtons: some View {
-    switch actionMode {
-    case .signInAndRetry:
-      VStack(spacing: Space.sm) {
-        Button("Sign In Again") {
-          performSignIn()
-        }
-        .disabled(isSigningIn)
-        .buttonStyle(.catbird(.primary, size: .lg, isLoading: isSigningIn))
-
-        if let retryAction {
-          Button("Try Again") {
-            retryAction()
-          }
-          .disabled(isSigningIn)
-          .buttonStyle(.catbird(.tonal, size: .lg))
-        }
-      }
-    case .signInOnly:
-      Button("Sign In Again") {
-        performSignIn()
-      }
-      .disabled(isSigningIn)
-      .buttonStyle(.catbird(.primary, size: .lg, isLoading: isSigningIn))
-    case .retryOnly:
-      if let retryAction {
-        Button("Try Again") {
-          retryAction()
-        }
-        .buttonStyle(.catbird(.primary, size: .lg))
-      }
-    case .none:
-      EmptyView()
-    }
-  }
-
-  @MainActor
-  private func performSignIn() {
-    if let signInAction {
-      signInAction()
-      return
-    }
-    guard !isSigningIn, let manager = appStateManager else { return }
-    let session = webAuthenticationSession
-    isSigningIn = true
-    Task { @MainActor in
-      defer { self.isSigningIn = false }
-      await AccountReauthentication.signInActiveAccount(
-        appStateManager: manager,
-        webAuthenticationSession: session,
-        onSignedIn: self.retryAction
-      )
-    }
-  }
-
-  // MARK: - Computed Properties
-
-  /// Plain-language explanation of the failure. Raw error text (HTTP codes, decoder
-  /// messages) stays in the logs of whoever produced the error.
-  private var errorDescription: String {
-    switch UserFacingError.kind(of: error) {
-    case .offline:
-      return String(localized: "You’re offline. Check your connection and try again.", comment: "Error state explanation when device has no internet connection.")
-    case .timedOut:
-      return String(localized: "This is taking longer than usual. Try again in a moment.", comment: "Error state explanation when network request times out.")
-    case .rateLimited:
-      return String(localized: "Too many requests. Wait a moment and try again.", comment: "Error state explanation when server rate-limits requests.")
-    case .notFound:
-      return String(localized: "This content isn’t available. It may have been deleted.", comment: "Error state explanation when requested content is 404/missing.")
-    case .notAllowed:
-      return String(localized: "You don’t have permission to view this.", comment: "Error state explanation when access is forbidden.")
-    case .signInRequired:
-      return String(localized: "Sign in again to continue.", comment: "Error state explanation when session requires re-authentication.")
-    case .server:
-      return String(localized: "The server is having trouble right now. Try again in a moment.", comment: "Error state explanation when server returns 5xx error.")
-    case .cancelled, .other:
-      // View models often wrap a bad HTTP response in an NSError whose code is the status.
-      let code = (error as NSError).code
-      if code == 429 {
-        return String(localized: "Too many requests. Wait a moment and try again.", comment: "Error state explanation when server rate-limits requests.")
-      }
-      if (500...599).contains(code) {
-        return String(localized: "The server is having trouble right now. Try again in a moment.", comment: "Error state explanation when server returns 5xx error.")
-      }
-      return String(localized: "Please try again.", comment: "Generic fallback error state explanation.")
-    }
-  }
-}
-
-/// Network state indicator for showing connection status.
-struct NetworkStateIndicator: View {
-  // MARK: - Properties
-  @Environment(\.catbirdTheme) private var theme
-  @State private var isConnected: Bool = true
-  @State private var isRetrying: Bool = false
-
-  let onRetry: (() -> Void)?
-
-  // MARK: - Body
-
-  var body: some View {
-    if !isConnected {
-      HStack(spacing: Space.md) {
-        Image(systemName: "wifi.slash")
-          .catbirdSymbol(.row)
-          .foregroundStyle(theme.semantic(.danger))
-          .accessibilityHidden(true)
-
-        Text("No internet connection")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(theme.text(.primary))
-
-        Spacer(minLength: Space.sm)
-
-        if let onRetry {
-          Button("Retry") {
-            self.isRetrying = true
-            onRetry()
-            Task { @MainActor in
-              try? await Task.sleep(for: .seconds(1))
-              self.isRetrying = false
-            }
-          }
-          .disabled(isRetrying)
-          .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isRetrying))
-        }
-      }
-      .padding(.horizontal, Space.lg)
-      .padding(.vertical, Space.sm)
-      .catbirdCard(.embed, radius: .sm)
-      .padding(.horizontal, Space.screenMargin)
-    }
   }
 }
 
@@ -231,8 +174,10 @@ struct ContentUnavailableStateView: View {
   @Environment(\.catbirdTheme) private var theme
 
   let title: String
-  let description: String
+  let description: String?
   let systemImage: String
+  let iconTint: Color?
+  let showsBackground: Bool
   let actionTitle: String?
   let action: (() -> Void)?
 
@@ -240,14 +185,18 @@ struct ContentUnavailableStateView: View {
 
   init(
     title: String,
-    description: String,
+    description: String? = nil,
     systemImage: String,
+    iconTint: Color? = nil,
+    showsBackground: Bool = true,
     actionTitle: String? = nil,
     action: (() -> Void)? = nil
   ) {
     self.title = title
     self.description = description
     self.systemImage = systemImage
+    self.iconTint = iconTint
+    self.showsBackground = showsBackground
     self.actionTitle = actionTitle
     self.action = action
   }
@@ -258,7 +207,7 @@ struct ContentUnavailableStateView: View {
     VStack(spacing: Space.xl) {
       Image(systemName: systemImage)
         .appFont(size: AvatarSize.xl, weight: .medium, relativeTo: .largeTitle)
-        .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(iconTint ?? theme.text(.secondary))
         .accessibilityHidden(true)
 
       VStack(spacing: Space.sm) {
@@ -268,11 +217,13 @@ struct ContentUnavailableStateView: View {
           .multilineTextAlignment(.center)
           .accessibilityAddTraits(.isHeader)
 
-        Text(description)
-          .appFont(AppTextRole.body)
-          .foregroundStyle(theme.text(.secondary))
-          .multilineTextAlignment(.center)
-          .lineLimit(nil)
+        if let description, !description.isEmpty {
+          Text(description)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(theme.text(.secondary))
+            .multilineTextAlignment(.center)
+            .lineLimit(nil)
+        }
       }
 
       if let actionTitle, let action {
@@ -284,7 +235,11 @@ struct ContentUnavailableStateView: View {
     }
     .padding(Space.x3l)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(theme.surface(.canvas))
+    .background {
+      if showsBackground {
+        theme.surface(.canvas)
+      }
+    }
     .accessibilityElement(children: .contain)
   }
 }
@@ -324,30 +279,6 @@ struct LoadingStateView: View {
 }
 
 // MARK: - Convenience Extensions
-
-extension ErrorStateView {
-  /// Create an error view for network errors
-  static func networkError(retryAction: @escaping () -> Void) -> ErrorStateView {
-    ErrorStateView(
-      error: NetworkError.connectionFailed,
-      context: String(localized: "Please check your internet connection and try again.", comment: "Network error context message."),
-      retryAction: retryAction
-    )
-  }
-
-  /// Create an error view for authentication errors
-  static func authenticationError(
-    retryAction: (() -> Void)? = nil,
-    signInAction: (() -> Void)? = nil
-  ) -> ErrorStateView {
-    ErrorStateView(
-      error: AuthenticationError.sessionExpired,
-      context: String(localized: "Your session has expired. Please log in again.", comment: "Authentication error context message."),
-      retryAction: retryAction,
-      signInAction: signInAction
-    )
-  }
-}
 
 extension ContentUnavailableStateView {
   /// Create an empty feed state view
@@ -398,30 +329,6 @@ extension ContentUnavailableStateView {
     ) {
       Button("Discover People", action: onDiscover)
         .buttonStyle(.catbird(.primary, size: .md))
-    }
-  }
-
-  /// Create a content filtered state view
-  static func contentFiltered(onAdjustFilters: @escaping () -> Void) -> ContentUnavailableStateView {
-    ContentUnavailableStateView(
-      title: String(localized: "All Content Filtered", comment: "Empty state title when all posts in a feed are hidden by content filters."),
-      description: String(localized: "Your current content filters are hiding all posts in this feed. You can adjust your filter settings to see more content.", comment: "Empty state description when content filters hide all posts."),
-      systemImage: "eye.slash",
-      actionTitle: String(localized: "Adjust Filters", comment: "Button to open content filter settings.")
-    ) {
-      onAdjustFilters()
-    }
-  }
-
-  /// Create a network error state view for feeds
-  static func feedNetworkError(onRetry: @escaping () -> Void) -> ContentUnavailableStateView {
-    ContentUnavailableStateView(
-      title: String(localized: "Can’t Load Feed", comment: "Error state title when a feed fails to load."),
-      description: String(localized: "There was a problem loading this feed. Check your internet connection and try again.", comment: "Error state description when a feed fails to load."),
-      systemImage: "wifi.slash",
-      actionTitle: String(localized: "Try Again", comment: "Retry button when feed fails to load.")
-    ) {
-      onRetry()
     }
   }
 }
@@ -476,7 +383,10 @@ enum AuthenticationError: LocalizedError {
 }
 
 #Preview("Error State") {
-  ErrorStateView.networkError { logger.debug("Retry tapped") }
+  ErrorStateView(
+    error: NetworkError.connectionFailed,
+    context: "Unable to load your feed."
+  ) { logger.debug("Retry tapped") }
 }
 
 #Preview("Content Unavailable") {

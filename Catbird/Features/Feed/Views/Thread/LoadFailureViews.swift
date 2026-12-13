@@ -3,46 +3,10 @@
 //  Catbird
 //
 
-import AuthenticationServices
 import SwiftUI
-
-/// Recovery copy for thread and interaction-list load failures. Raw error
-/// details belong in the log, never on screen.
-enum LoadFailureCopy {
-  static func suggestion(for error: Error) -> String {
-    suggestion(for: UserFacingError.kind(of: error))
-  }
-
-  static func suggestion(for kind: UserFacingError.Kind) -> String {
-    switch kind {
-    case .offline:
-      return String(localized: "Check your connection and try again.", comment: "Recovery suggestion when loading fails due to being offline")
-    case .timedOut:
-      return String(localized: "The server took too long to respond. Try again.", comment: "Recovery suggestion when a request times out")
-    case .rateLimited:
-      return String(localized: "Wait a moment and try again.", comment: "Recovery suggestion when rate limited")
-    case .signInRequired:
-      return String(localized: "Sign in again and try again.", comment: "Recovery suggestion when authentication has expired")
-    case .server:
-      return String(localized: "The server is having trouble right now. Try again later.", comment: "Recovery suggestion when the server returns an error")
-    case .notFound:
-      return String(localized: "This post may have been deleted.", comment: "Recovery suggestion when a post is not found")
-    case .cancelled, .notAllowed, .other:
-      return String(localized: "Something went wrong. Try again.", comment: "Generic recovery suggestion when loading fails")
-    }
-  }
-
-  static func systemImage(for error: Error) -> String {
-    UserFacingError.kind(of: error) == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle"
-  }
-}
 
 /// Full-screen state shown when the first page of a list fails to load.
 struct ListLoadFailureView: View {
-  @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @State private var isSigningIn = false
-
   let title: LocalizedStringKey
   let error: Error
   let signInAction: (() -> Void)?
@@ -60,63 +24,16 @@ struct ListLoadFailureView: View {
     self.onRetry = onRetry
   }
 
-  private var actionMode: ErrorRecoveryActionMode {
-    ErrorRecoveryActionMode.resolve(
-      for: error,
-      canSignIn: signInAction != nil || appStateManager != nil,
-      hasRetry: true
-    )
-  }
-
   var body: some View {
     ContentUnavailableView {
-      Label(title, systemImage: LoadFailureCopy.systemImage(for: error))
+      Label(title, systemImage: UserFacingError.recoverySystemImage(for: error))
     } description: {
-      Text(LoadFailureCopy.suggestion(for: error))
+      Text(UserFacingError.recoveryExplanation(for: error))
     } actions: {
-      switch actionMode {
-      case .signInAndRetry:
-        VStack(spacing: Space.sm) {
-          Button("Sign In Again") {
-            performSignIn()
-          }
-          .disabled(isSigningIn)
-          .buttonStyle(.catbird(.primary, isLoading: isSigningIn))
-
-          Button("Try Again", action: onRetry)
-            .disabled(isSigningIn)
-            .buttonStyle(.catbird(.tonal))
-        }
-      case .signInOnly:
-        Button("Sign In Again") {
-          performSignIn()
-        }
-        .disabled(isSigningIn)
-        .buttonStyle(.catbird(.primary, isLoading: isSigningIn))
-      case .retryOnly:
-        Button("Try Again", action: onRetry)
-          .buttonStyle(.catbird(.primary))
-      case .none:
-        EmptyView()
-      }
-    }
-  }
-
-  @MainActor
-  private func performSignIn() {
-    if let signInAction {
-      signInAction()
-      return
-    }
-    guard !isSigningIn, let manager = appStateManager else { return }
-    let session = webAuthenticationSession
-    isSigningIn = true
-    Task { @MainActor in
-      defer { self.isSigningIn = false }
-      await AccountReauthentication.signInActiveAccount(
-        appStateManager: manager,
-        webAuthenticationSession: session,
-        onSignedIn: self.onRetry
+      ErrorRecoveryActionsView(
+        error: error,
+        retryAction: onRetry,
+        signInAction: signInAction
       )
     }
   }

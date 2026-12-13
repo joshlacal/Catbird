@@ -415,11 +415,12 @@ struct ListMemberManagementView: View {
   }
   
   private var errorView: some View {
-    ListsStateView(
+    ContentUnavailableStateView(
       title: String(localized: "Couldn’t Load Members"),
       description: errorMessage,
       systemImage: "exclamationmark.triangle",
       iconTint: .red,
+      showsBackground: false,
       actionTitle: String(localized: "Try Again"),
       action: {
         Task { @MainActor in

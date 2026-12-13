@@ -28,7 +28,7 @@ protocol UserFacingLocalizedError: LocalizedError {}
 /// Never show `error.localizedDescription`, HTTP status codes, lexicon error names or Swift type
 /// names to users; log those with `privacy: .public` where appropriate and show this instead.
 enum UserFacingError {
-  enum Kind: Equatable {
+  enum Kind: Equatable, CaseIterable {
     case cancelled, offline, timedOut, rateLimited, notFound, notAllowed, signInRequired, server, other
   }
 
@@ -138,6 +138,84 @@ enum UserFacingError {
       localized: "Something went wrong. Try again.",
       comment: "Generic fallback failure sentence when a user-facing error has no description."
     )
+  }
+
+  /// Plain-language explanation for full-screen error and load-failure states.
+  ///
+  /// Raw error details (HTTP status codes, decoder messages, Swift type names)
+  /// stay in logs and never appear here.
+  static func recoveryExplanation(for error: Error) -> String {
+    let errorKind = kind(of: error)
+    switch errorKind {
+    case .cancelled, .other:
+      // View models sometimes wrap a bad HTTP response in an NSError whose code is the status.
+      let code = (error as NSError).code
+      if code == 429 {
+        return recoveryExplanation(for: .rateLimited)
+      }
+      if (500...599).contains(code) {
+        return recoveryExplanation(for: .server)
+      }
+      return recoveryExplanation(for: errorKind)
+    default:
+      return recoveryExplanation(for: errorKind)
+    }
+  }
+
+  /// Plain-language recovery explanation for a classified `UserFacingError.Kind`.
+  static func recoveryExplanation(for kind: Kind) -> String {
+    switch kind {
+    case .offline:
+      return String(
+        localized: "You’re offline. Check your connection and try again.",
+        comment: "Error state explanation when device has no internet connection."
+      )
+    case .timedOut:
+      return String(
+        localized: "This is taking longer than usual. Try again in a moment.",
+        comment: "Error state explanation when network request times out."
+      )
+    case .rateLimited:
+      return String(
+        localized: "Too many requests. Wait a moment and try again.",
+        comment: "Error state explanation when server rate-limits requests."
+      )
+    case .notFound:
+      return String(
+        localized: "This content isn’t available. It may have been deleted.",
+        comment: "Error state explanation when requested content is 404/missing."
+      )
+    case .notAllowed:
+      return String(
+        localized: "You don’t have permission to view this.",
+        comment: "Error state explanation when access is forbidden."
+      )
+    case .signInRequired:
+      return String(
+        localized: "Sign in again to continue.",
+        comment: "Error state explanation when session requires re-authentication."
+      )
+    case .server:
+      return String(
+        localized: "The server is having trouble right now. Try again in a moment.",
+        comment: "Error state explanation when server returns 5xx error."
+      )
+    case .cancelled, .other:
+      return String(
+        localized: "Something went wrong. Try again.",
+        comment: "Generic fallback error state explanation."
+      )
+    }
+  }
+
+  /// SF Symbol name representing a classified load failure.
+  static func recoverySystemImage(for kind: Kind) -> String {
+    kind == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle"
+  }
+
+  /// SF Symbol name representing a load failure error.
+  static func recoverySystemImage(for error: Error) -> String {
+    recoverySystemImage(for: kind(of: error))
   }
 
   private static func kind(ofURLErrorCode code: Int) -> Kind {

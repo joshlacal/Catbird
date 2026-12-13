@@ -111,32 +111,3 @@ struct DiscoveryFeedAvatar: View {
     .accessibilityHidden(true)
   }
 }
-
-struct FeedDiscoveryRetryView: View {
-  let message: String
-  let retry: () -> Void
-
-  init(message: String, retry: @escaping () -> Void) {
-    self.message = message
-    self.retry = retry
-  }
-
-  init(error: Error, action: String, retry: @escaping () -> Void) {
-    self.message = UserFacingError.message(for: error, action: action)
-      ?? String(
-        localized: "Couldn’t \(action). Please try again.",
-        comment: "Fallback inline retry message when error maps to nil. %@ is the failed action."
-      )
-    self.retry = retry
-  }
-
-  var body: some View {
-    CatbirdNotice(
-      tone: .warning,
-      message: Text(message),
-      actionTitle: Text("Try Again"),
-      action: retry
-    )
-    .accessibilityElement(children: .contain)
-  }
-}

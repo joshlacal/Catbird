@@ -314,10 +314,11 @@ struct AddToListSheet: View {
   }
   
   private var emptyStateView: some View {
-    ListsStateView(
+    ContentUnavailableStateView(
       title: String(localized: "No Lists Yet"),
       description: String(localized: "Create your first list to organize and curate accounts."),
       systemImage: "list.bullet.rectangle",
+      showsBackground: false,
       actionTitle: String(localized: "Create Your First List"),
       action: { viewModel?.showingCreateList = true }
     )

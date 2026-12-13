@@ -233,7 +233,7 @@ extension FeedProductPageView {
         )
         .padding(.horizontal, 16)
       case .failed(let message):
-        FeedDiscoveryRetryView(message: message) { retryGeneration += 1 }
+        CatbirdNotice(message: message) { retryGeneration += 1 }
           .padding(.horizontal, 16)
       case .loaded:
         switch previewStyle {

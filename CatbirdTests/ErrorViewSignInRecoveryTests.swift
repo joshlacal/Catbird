@@ -27,7 +27,7 @@ struct ErrorViewSignInRecoveryTests {
     let authErrors: [Error] = [
       AuthenticationError.sessionExpired,
       Petrel.NetworkError.expiredToken,
-      Petrel.NetworkError.responseError(statusCode: 401),
+      Petrel.NetworkError.responseError(statusCode: 401)
     ]
 
     for error in authErrors {
@@ -56,7 +56,7 @@ struct ErrorViewSignInRecoveryTests {
       URLError(.notConnectedToInternet),
       Petrel.NetworkError.requestFailed,
       Petrel.NetworkError.responseError(statusCode: 503),
-      ATProtoXRPCError(error: "InternalServerError", statusCode: 500),
+      ATProtoXRPCError(error: "InternalServerError", statusCode: 500)
     ]
 
     for error in nonAuthErrors {
@@ -119,7 +119,109 @@ struct ErrorViewSignInRecoveryTests {
         message: "Sign-in finished for a different account. Try again."
       ),
       .none,
-      .toast(message: "Signing in took too long. Try again."),
+      .toast(message: "Signing in took too long. Try again.")
     ])
+  }
+
+  // MARK: - Recovery Explanations
+
+  @Test("Every UserFacingError.Kind produces non-empty plain-language recovery copy")
+  func allKindsProvideRecoveryExplanations() {
+    for kind in UserFacingError.Kind.allCases {
+      let copy = UserFacingError.recoveryExplanation(for: kind)
+      #expect(!copy.isEmpty)
+      #expect(!copy.contains("NSError"))
+      #expect(!copy.contains("URLError"))
+    }
+
+    #expect(
+      UserFacingError.recoveryExplanation(for: .offline)
+        == "You’re offline. Check your connection and try again."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .timedOut)
+        == "This is taking longer than usual. Try again in a moment."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .rateLimited)
+        == "Too many requests. Wait a moment and try again."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .notFound)
+        == "This content isn’t available. It may have been deleted."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .notAllowed)
+        == "You don’t have permission to view this."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .signInRequired)
+        == "Sign in again to continue."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .server)
+        == "The server is having trouble right now. Try again in a moment."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .cancelled)
+        == "Something went wrong. Try again."
+    )
+    #expect(
+      UserFacingError.recoveryExplanation(for: .other)
+        == "Something went wrong. Try again."
+    )
+  }
+
+  @Test("recoveryExplanation(for: Error) maps errors and wrapped status codes without leaking raw details")
+  func errorRecoveryExplanationsHideRawTechnicalDetails() {
+    let rawDetail = "InternalSwiftType_DecodingError_HTTP_502_raw_detail"
+    let wrappedRateLimit = NSError(
+      domain: "TestViewModel",
+      code: 429,
+      userInfo: [NSLocalizedDescriptionKey: rawDetail]
+    )
+    let wrappedServerError = NSError(
+      domain: "TestViewModel",
+      code: 502,
+      userInfo: [NSLocalizedDescriptionKey: rawDetail]
+    )
+    let wrappedOtherError = NSError(
+      domain: "TestViewModel",
+      code: 999,
+      userInfo: [NSLocalizedDescriptionKey: rawDetail]
+    )
+
+    let cases: [(Error, UserFacingError.Kind)] = [
+      (URLError(.notConnectedToInternet), .offline),
+      (URLError(.timedOut), .timedOut),
+      (Petrel.NetworkError.responseError(statusCode: 429), .rateLimited),
+      (Petrel.NetworkError.responseError(statusCode: 404), .notFound),
+      (Petrel.NetworkError.responseError(statusCode: 403), .notAllowed),
+      (AuthenticationError.sessionExpired, .signInRequired),
+      (Petrel.NetworkError.responseError(statusCode: 503), .server),
+      (CancellationError(), .cancelled),
+      (wrappedRateLimit, .rateLimited),
+      (wrappedServerError, .server),
+      (wrappedOtherError, .other)
+    ]
+
+    for (error, expectedKind) in cases {
+      let explanation = UserFacingError.recoveryExplanation(for: error)
+      #expect(explanation == UserFacingError.recoveryExplanation(for: expectedKind))
+      #expect(!explanation.contains(rawDetail))
+      #expect(!explanation.contains("429"))
+      #expect(!explanation.contains("502"))
+      #expect(!explanation.contains("503"))
+    }
+  }
+
+  @Test("recoverySystemImage uses wifi symbol only for offline errors")
+  func recoverySystemImageMatchesOfflineStatus() {
+    #expect(UserFacingError.recoverySystemImage(for: .offline) == "wifi.exclamationmark")
+    #expect(UserFacingError.recoverySystemImage(for: URLError(.notConnectedToInternet)) == "wifi.exclamationmark")
+
+    for kind in UserFacingError.Kind.allCases where kind != .offline {
+      #expect(UserFacingError.recoverySystemImage(for: kind) == "exclamationmark.triangle")
+    }
   }
 }

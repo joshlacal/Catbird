@@ -970,9 +970,9 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
         configuration.text = String(localized: "Post Unavailable", comment: "Empty state title when a post cannot be viewed")
         configuration.secondaryText = String(localized: "This post isn’t available.", comment: "Empty state message when access to a post is restricted")
       case let kind:
-        configuration.image = UIImage(systemName: kind == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
+        configuration.image = UIImage(systemName: UserFacingError.recoverySystemImage(for: kind))
         configuration.text = String(localized: "Couldn’t Load Post", comment: "Empty state title when loading a thread fails")
-        configuration.secondaryText = LoadFailureCopy.suggestion(for: kind)
+        configuration.secondaryText = UserFacingError.recoveryExplanation(for: kind)
         var button = UIButton.Configuration.filled()
         button.title = String(localized: "Try Again", comment: "Button to retry loading a failed thread")
         configuration.button = button
