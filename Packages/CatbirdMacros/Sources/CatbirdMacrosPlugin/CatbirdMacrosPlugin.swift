@@ -7,6 +7,6 @@ struct CatbirdMacrosPlugin: CompilerPlugin {
     AppSettingsSchemaMacro.self,
     AppSettingsSyncMacro.self,
     TrackedSettingMacro.self,
-    CachedJSONMacro.self,
+    CachedJSONMacro.self
   ]
 }

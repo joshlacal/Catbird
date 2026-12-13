@@ -1,6 +1,5 @@
 #if os(macOS)
 import CatbirdMLSCore
-import OSLog
 import Petrel
 import SwiftUI
 
@@ -12,13 +11,18 @@ struct MacOSBlueskyConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
   let convoId: String
 
-  @State private var dataSource: BlueskyConversationDataSource?
+  @State private var controller: BlueskyConversationDetailController
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
-  @State private var showingDeleteAlert = false
-  @State private var messageToDelete: String?
+  @State private var isOnScreen = false
+
+  init(convoId: String) {
+    self.convoId = convoId
+    _controller = State(initialValue: BlueskyConversationDetailController(convoId: convoId))
+  }
 
   private var chatNavigationPath: Binding<NavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
@@ -29,48 +33,20 @@ struct MacOSBlueskyConversationView: View {
   }
 
   private var currentConversation: ChatBskyConvoDefs.ConvoView? {
-    chatManager.conversations.first(where: { $0.id == convoId })
-  }
-
-  private var conversationBlockState: BlueskyConversationBlockState {
-    currentConversation?.moderationBlockState(currentUserDID: appState.userDID) ?? .none
+    controller.currentConversation(in: chatManager)
   }
 
   private var isOtherMemberDeleted: Bool {
-    guard let convo = currentConversation, !convo.isGroupConversation else { return false }
-    guard let otherMember = convo.directDisplayMember(currentUserDID: appState.userDID) else { return false }
-    return otherMember.isDeletedBlueskyChatAccount
-  }
-
-  private var isConversationLocked: Bool {
-    currentConversation?.isLockedForSending ?? false
+    controller.isOtherMemberDeleted(in: chatManager, currentUserDID: appState.userDID)
   }
 
   private var unavailableComposerReason: String? {
-    if conversationBlockState.isBlocked {
-      switch conversationBlockState {
-      case .directBlock, .listBlock:
-        return String(localized: "You blocked this account. Unblock to send messages.", comment: "Footer notice in macOS Bluesky DM when viewer blocked the peer")
-      case .blockedBy:
-        return String(localized: "You can’t message this account.", comment: "Footer notice in macOS Bluesky DM when peer blocked the viewer")
-      case .none:
-        return nil
-      }
-    }
-    if isConversationLocked {
-      return String(localized: "This group chat is locked", comment: "Footer notice in macOS Bluesky DM when group is locked")
-    }
-    if isOtherMemberDeleted {
-      return String(localized: "This account has been deleted", comment: "Footer notice in macOS Bluesky DM when account is deleted")
-    }
-    return nil
+    controller.unavailableComposerReason(in: chatManager, currentUserDID: appState.userDID)
   }
-
-  private let logger = Logger(subsystem: "blue.catbird", category: "MacOSBlueskyConvo")
 
   var body: some View {
     Group {
-      if let dataSource {
+      if let dataSource = controller.dataSource {
         ChatListView(
           dataSource: dataSource,
           navigationPath: chatNavigationPath,
@@ -78,9 +54,15 @@ struct MacOSBlueskyConversationView: View {
             emojiPickerMessageID = messageID
             showingEmojiPicker = true
           },
+          onDeleteMessageForMe: { messageID in
+            controller.requestDeleteMessage(id: messageID)
+          },
           isOtherMemberDeleted: isOtherMemberDeleted,
           unavailableComposerReason: unavailableComposerReason
         )
+        .overlay {
+          transcriptStateOverlay
+        }
       } else {
         ProgressView("Loading…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,69 +90,111 @@ struct MacOSBlueskyConversationView: View {
         ConversationToolbarMenu(conversation: currentConversation)
       }
     }
-    .task {
-      ensureDataSource()
-      if let dataSource {
-        await dataSource.loadMessages()
-      }
+    .task(id: "\(appState.userDID):\(convoId)") {
+      await controller.loadInitialMessages(appState: appState)
     }
     .onAppear {
-      ensureDataSource()
-      Task {
-        await chatManager.markConversationAsRead(convoId: convoId)
+      isOnScreen = true
+      controller.handleOnAppear(appState: appState, isChatTabSelection: true)
+      controller.updateReadGate(
+        isOnScreen: true,
+        isAtBottom: true,
+        isSceneActive: scenePhase == .active
+      )
+    }
+    .onChange(of: scenePhase) { _, phase in
+      controller.updateReadGate(
+        isOnScreen: isOnScreen,
+        isAtBottom: true,
+        isSceneActive: phase == .active
+      )
+    }
+    .onChange(of: controller.dataSource?.messages.count) { oldCount, newCount in
+      guard let oldCount, let newCount, newCount > oldCount else { return }
+      if controller.dataSource?.messages.last?.isFromCurrentUser == false {
+        controller.notifyIncomingMessageArrived()
       }
-      chatManager.startMessagePolling(for: convoId)
-      appState.chatHeartbeatManager.viewAppeared()
     }
     .onDisappear {
-      chatManager.stopMessagePolling(for: convoId)
-      appState.chatHeartbeatManager.viewDisappeared()
+      isOnScreen = false
+      controller.handleOnDisappear(appState: appState)
     }
     .customEmojiPicker(isPresented: $showingEmojiPicker) { emoji in
       guard let messageID = emojiPickerMessageID else { return }
-      dataSource?.addReaction(messageID: messageID, emoji: emoji)
+      controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
       emojiPickerMessageID = nil
     }
-    .alert("Delete Message", isPresented: $showingDeleteAlert) {
-      Button("Cancel", role: .cancel) {}
+    .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
+      Button("Cancel", role: .cancel) {
+        controller.cancelDeleteMessage()
+      }
       Button("Delete", role: .destructive) {
-        if let messageId = messageToDelete {
-          Task { await dataSource?.deleteMessage(messageID: messageId) }
-        }
+        Task { await controller.confirmDeleteMessage(appState: appState) }
       }
     } message: {
       Text("This will delete the message for you. Others will still be able to see it.")
     }
   }
 
-  // MARK: - Data Source
+  // MARK: - Transcript States
 
-  @MainActor
-  private func ensureDataSource() {
-    guard dataSource == nil else { return }
-    dataSource = BlueskyConversationDataSource(
-      chatManager: chatManager,
-      convoID: convoId,
-      currentUserDID: appState.userDID,
-      appState: appState,
-      pendingSendStore: .shared
-    )
+  @ViewBuilder
+  private var transcriptStateOverlay: some View {
+    switch controller.transcriptOverlayState {
+    case .none:
+      EmptyView()
+    case .loading:
+      ProgressView()
+        .allowsHitTesting(false)
+        .fixedSize(horizontal: false, vertical: true)
+    case .empty:
+      CatbirdEmptyState(
+        "Say Hello",
+        message: "This conversation is brand new. The first message is yours.",
+        mood: .curious
+      )
+      .fixedSize(horizontal: false, vertical: true)
+    case .interrupted:
+      ContentUnavailableView {
+        Label("Messages Not Loaded", systemImage: "bubble.left")
+      } description: {
+        Text("Try again to load this conversation.")
+      } actions: {
+        Button("Try Again") {
+          Task { await controller.reloadMessages(appState: appState) }
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    case .failed(let message):
+      ContentUnavailableView {
+        Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
+      } description: {
+        Text(message)
+      } actions: {
+        Button("Try Again") {
+          Task { await controller.reloadMessages(appState: appState) }
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   // MARK: - Conversation Info
 
   private var conversationTitle: String {
-    currentConversation?.displayTitle(currentUserDID: appState.userDID)
-      ?? String(localized: "Messages", comment: "Fallback navigation title for a direct message conversation on macOS")
+    controller.conversationTitle(
+      in: chatManager,
+      currentUserDID: appState.userDID,
+      fallback: String(
+        localized: "Messages",
+        comment: "Fallback navigation title for a direct message conversation on macOS"
+      )
+    )
   }
 
   /// Verified badge for a 1:1 conversation header only (single other member).
   private var conversationBadgeKind: VerificationBadgeKind? {
-    guard let convo = currentConversation, !convo.isGroupConversation else {
-      return nil
-    }
-    guard let first = convo.directDisplayMember(currentUserDID: appState.userDID) else { return nil }
-    return VerificationBadge.kind(for: first.verification, did: first.did)
+    controller.conversationBadgeKind(in: chatManager, currentUserDID: appState.userDID)
   }
 }
 #endif

@@ -97,13 +97,27 @@ struct Post: View, Equatable {
         locale.language
     }
     
-    private var shouldShowTranslationButton: Bool {
-        guard !post.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
+    private var userReadableLanguageCodes: Set<String> {
+        var codes = Set(appState.appSettings.contentLanguages.map { $0.lowercased() })
         let targetBase = targetLanguage.baseLanguageCode?.lowercased() ?? "en"
-        // Show the button if any source language's base code differs from the target
-        return sourceLanguages.contains { ($0.baseLanguageCode?.lowercased() ?? "") != targetBase }
+        codes.insert(targetBase)
+        return codes
+    }
+
+    private var resolvedTranslationSourceCode: String? {
+        PostTranslationGate.translatableSourceLanguage(
+            text: post.text,
+            declaredLangs: sourceLanguages.compactMap { $0.baseLanguageCode?.lowercased() },
+            userReadableLangs: userReadableLanguageCodes
+        )
+    }
+
+    private var resolvedTranslationSourceLanguage: Locale.Language? {
+        resolvedTranslationSourceCode.map { Locale.Language(identifier: $0) }
+    }
+
+    private var shouldShowTranslationButton: Bool {
+        resolvedTranslationSourceCode != nil
     }
 
     private var indicatorLanguage: Locale.Language? {
@@ -132,16 +146,6 @@ struct Post: View, Equatable {
         let displayString = displayAttributedString(base: baseForBody, key: key)
 
         VStack(alignment: .leading, spacing: 6) {
-            // Translation action and language metadata
-            if shouldShowTranslationButton || indicatorLanguage != nil {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    if shouldShowTranslationButton {
-                        translationButton
-                    }
-                    languageMetadata
-                }
-            }
-            
             // Main post content with translation inline
             if !post.text.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -202,10 +206,18 @@ struct Post: View, Equatable {
                     // Show original text below when translated
                     if showTranslation, let _ = translatedText {
                         Text(post.text)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .appFont(AppTextRole.caption2)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                             .fixedSize(horizontal: false, vertical: true)
                             .postRevealFade(isEnabled: true)
+                    }
+
+                    if shouldShowTranslationButton {
+                        inlineTranslationRow
+                    } else if let indicatorLanguage {
+                        Text(languageName(for: indicatorLanguage))
+                            .appFont(AppTextRole.caption2)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                     }
                 }
             }
@@ -352,35 +364,42 @@ struct Post: View, Equatable {
         return localized ?? (identifier.isEmpty ? String(localized: "Unknown", comment: "Fallback label when a post language code is unknown") : identifier)
     }
 
-    private var languageMetadata: some View {
-        Group {
-            if shouldShowTranslationButton {
-                Text(
-                    "From \(sourceLanguageNames) to \(languageName(for: targetLanguage))",
-                    comment: "Post translation language pair — first variable is source language(s), second is target language"
-                )
-            } else if let indicatorLanguage {
-                Text(languageName(for: indicatorLanguage))
-            }
+    private var resolvedSourceLanguageName: String {
+        if let resolved = resolvedTranslationSourceLanguage {
+            return languageName(for: resolved)
         }
-        .appCaption2()
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return sourceLanguageNames
     }
 
-    private var translationButton: some View {
-        Button(action: toggleTranslation) {
-            HStack(spacing: Space.xs) {
-                Image(systemName: showTranslation ? "globe.americas.fill" : "globe.americas")
-                    .imageScale(.small)
-                Text(showTranslation ? "Hide Translation" : "Translate")
+    private var inlineTranslationRow: some View {
+        HStack(spacing: Space.xs) {
+            Image(systemName: "globe")
+                .imageScale(.small)
+                .foregroundStyle(showTranslation ? catbirdTheme.text(.secondary) : catbirdTheme.accentText)
+            if isTranslating {
+                Text("Translating…")
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+            } else if showTranslation {
+                Text("Translated from \(resolvedSourceLanguageName)")
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+                Text("·")
+                    .foregroundStyle(catbirdTheme.text(.tertiary))
+                Button("Show original", action: toggleTranslation)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(catbirdTheme.accentText)
+            } else {
+                Button("Translate from \(resolvedSourceLanguageName)", action: toggleTranslation)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(catbirdTheme.accentText)
             }
         }
-        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isTranslating))
-        .accessibilityLabel(isTranslating ? Text("Translating…") : Text(showTranslation ? "Hide Translation" : "Translate"))
-        .accessibilityHint(showTranslation ? Text("Show the original post") : Text("Translate into \(languageName(for: targetLanguage))"))
+        .appFont(AppTextRole.footnote)
+        .padding(.top, Space.xs)
+        .accessibilityLabel(
+            isTranslating
+                ? Text("Translating…")
+                : (showTranslation ? Text("Show original") : Text("Translate from \(resolvedSourceLanguageName)"))
+        )
     }
 
     private func toggleTranslation() {
@@ -417,7 +436,9 @@ struct Post: View, Equatable {
         } else {
             // Check language situation and handle accordingly
             Task {
-                if sourceLanguages.count == 1 {
+                if let resolved = resolvedTranslationSourceLanguage {
+                    await setupTranslation(sourceLanguage: resolved)
+                } else if sourceLanguages.count == 1 {
                     // Case 1: Only one language - use it directly
                     await setupTranslation(sourceLanguage: sourceLanguages[0])
                 } else if sourceLanguages.count > 1 {
@@ -845,3 +866,74 @@ extension Locale.Language {
 //    }
 //    .background(Color(.systemGroupedBackground))
 // }
+
+enum PostTranslationGate {
+    /// Scripts that shouldn't appear as pure ASCII/Latin unless the author forgot to switch `post.langs`.
+    private static let nonLatinLangs: Set<String> = [
+        "ru", "uk", "bg", "sr", "be", "mk",
+        "ja", "zh", "ko", "ar", "fa", "he",
+        "el", "th", "hi", "bn", "ta", "hy", "ka"
+    ]
+
+    /// Returns the resolved source language code (e.g. "ru") if translate UI should show, or `nil` to hide it.
+    static func translatableSourceLanguage(
+        text: String,
+        declaredLangs: [String]?,
+        userReadableLangs: Set<String> = [Locale.current.language.languageCode?.identifier ?? "en"]
+    ) -> String? {
+        let cleaned = stripNoise(from: text)
+        let letterCount = cleaned.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        guard letterCount >= 4 else { return nil }
+
+        let declaredPrimary = declaredLangs?
+            .compactMap { Locale(identifier: $0).language.languageCode?.identifier.lowercased() }
+            .first
+
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(cleaned)
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
+
+        let readableScore = hypotheses.reduce(0.0) { best, pair in
+            let code = pair.key.rawValue.components(separatedBy: "-").first?.lowercased() ?? pair.key.rawValue
+            return userReadableLangs.contains(code) ? max(best, pair.value) : best
+        }
+
+        let isPureLatinOrASCII = cleaned.unicodeScalars.allSatisfy {
+            !$0.properties.isAlphabetic || $0.isASCII || ($0.value >= 0x00C0 && $0.value <= 0x024F)
+        }
+        let declaredExpectsNonLatin = declaredPrimary.map { nonLatinLangs.contains($0) } ?? false
+
+        // Lower threshold when declared tag is Cyrillic/CJK/etc. but actual characters are Latin.
+        let suppressionThreshold = (declaredExpectsNonLatin && isPureLatinOrASCII) ? 0.45 : 0.72
+        if readableScore >= suppressionThreshold {
+            return nil
+        }
+
+        if let (topLang, topConfidence) = hypotheses.max(by: { $0.value < $1.value }) {
+            let detectedCode = topLang.rawValue.components(separatedBy: "-").first?.lowercased() ?? topLang.rawValue
+            if userReadableLangs.contains(detectedCode) && topConfidence >= 0.55 {
+                return nil
+            }
+            if topConfidence >= 0.85 && detectedCode != "und" {
+                return detectedCode
+            }
+        }
+
+        if let declared = declaredPrimary, !userReadableLangs.contains(declared) {
+            if declaredExpectsNonLatin && isPureLatinOrASCII {
+                return nil
+            }
+            return declared
+        }
+
+        return nil
+    }
+
+    private static func stripNoise(from text: String) -> String {
+        text
+            .replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"@[A-Za-z0-9._-]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"#\S+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

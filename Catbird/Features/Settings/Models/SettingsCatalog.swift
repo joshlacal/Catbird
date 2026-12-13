@@ -125,7 +125,7 @@ enum SettingsCatalog {
                 case .language: scope = hasAppLanguageControl ? String(localized: "App language on this device; reading for current account", comment: "Settings search scope label for Language.") : currentAccountScope
                 case .appearance: scope = String(localized: "Account preferences; app icon on this device", comment: "Settings search scope label.")
                 case .accessibility: scope = String(localized: "Account preferences and system accommodations", comment: "Settings search scope label.")
-                case .askCatbird: scope = String(localized: "Current account on this device", comment: "Settings search scope label.")
+                case .askCatbird: scope = String(localized: "Model & history for current account; Quiet Assists on this device", comment: "Settings search scope label.")
                 default: scope = currentAccountScope
                 }
                 let aliases: [String]
