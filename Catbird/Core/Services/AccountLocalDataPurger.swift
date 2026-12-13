@@ -11,8 +11,8 @@ enum AccountLocalDataPurgeScope: Sendable {
   /// listed and can sign back in, so data only this device holds must survive.
   case rebuildableCachesOnly
   /// Everything in `rebuildableCachesOnly` plus Ask Catbird conversation
-  /// history, which exists only on this device. Used when the user signs out,
-  /// removes the account, or deletes it.
+  /// history and queued composer outbox drafts, which exist only on this
+  /// device. Used when the user signs out, removes the account, or deletes it.
   case allLocalData
 }
 
@@ -31,6 +31,9 @@ enum AccountLocalDataPurger {
     profileCache: ProfileCacheDatabase = .shared,
     imageCache: MLSImageCache = .shared,
     chatAvatars: ChatAvatarStore = .shared,
+    composerOutbox: ComposerOutbox? = nil,
+    cleanupOutboxMedia: (@MainActor @Sendable (Set<String>) -> Void)? = nil,
+    refreshBackgroundTasks: (@MainActor @Sendable () -> Void)? = nil,
     deleteSiriInteractions: @Sendable (String) async -> Void = Self.defaultDeleteSiriInteractions
   ) async {
     guard !accountDID.isEmpty else { return }
@@ -42,7 +45,34 @@ enum AccountLocalDataPurger {
     }
     if scope == .allLocalData {
       await copilotHistory.clear(accountDID: accountDID)
+      await MainActor.run {
+        let outbox = composerOutbox ?? ComposerOutbox.shared
+        let cleanup = cleanupOutboxMedia ?? Self.defaultCleanupOutboxMedia
+        outbox.removeAll(accountDID: accountDID, cleanupMedia: cleanup)
+      }
     }
+    await MainActor.run {
+      (refreshBackgroundTasks ?? Self.defaultRefreshBackgroundTasks)()
+    }
+  }
+
+  @MainActor
+  static func defaultCleanupOutboxMedia(_ mediaURLs: Set<String>) {
+    guard !mediaURLs.isEmpty else { return }
+    let persistence = AppStateManager.shared.modelContainerState.container.map {
+      DraftPersistence(modelContext: $0.mainContext)
+    }
+    _ = DraftImageFileJanitor.standard(
+      persistence: persistence,
+      recoveryDefaults: .standard
+    ).removeUnreferenced(mediaURLs)
+  }
+
+  @MainActor
+  static func defaultRefreshBackgroundTasks() {
+    #if os(iOS)
+      BGTaskSchedulerManager.schedule()
+    #endif
   }
 
   static func defaultDeleteSiriInteractions(accountDidHash: String) async {

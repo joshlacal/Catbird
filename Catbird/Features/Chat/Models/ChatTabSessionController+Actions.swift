@@ -1,0 +1,214 @@
+import CatbirdMLSCore
+import Foundation
+import OSLog
+import Petrel
+
+// MARK: - Routing, Notifications, Errors & Spaces Notice
+
+extension ChatTabSessionController {
+  func clearStaleMLSSelectionIfNeeded(canonicalIDs: Set<String>) {
+    if let selectedConvoId,
+      !coordinator.blueskyConversations.contains(where: { $0.id == selectedConvoId }),
+      UnifiedConversation.idLooksLikeMLSConversation(selectedConvoId),
+      !canonicalIDs.contains(selectedConvoId)
+    {
+      self.selectedConvoId = nil
+    }
+  }
+
+  func canonicalMLSRoute(for requestedID: String, appState: AppState) async -> String? {
+    if MLSConversationIdentityBoundary.isCanonicalStableID(requestedID) {
+      return requestedID
+    }
+    let expectedUserDID = appState.userDID
+    guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator(),
+      appState.userDID == expectedUserDID,
+      let rows = try? await mlsCoordinator.listConversations(limit: 100),
+      appState.userDID == expectedUserDID
+    else {
+      return nil
+    }
+    let records = rows.map {
+      MLSConversationIdentityBoundary.Record(
+        conversationID: $0.conversationId,
+        groupID: $0.groupId.hexEncodedString()
+      )
+    }
+    return try? MLSConversationIdentityBoundary.resolve(requestedID, in: records)
+  }
+
+  func handleMLSConversationLeftNotification(_ notification: Notification) {
+    if let convoID = notification.object as? String, convoID == selectedConvoId {
+      selectedConvoId = nil
+    }
+  }
+
+  func handleMLSConversationDeletedNotification(
+    _ notification: Notification,
+    appState: AppState
+  ) {
+    guard let convoID = notification.object as? String else { return }
+    if let noteDID = notification.userInfo?["userDID"] as? String, noteDID != appState.userDID {
+      return
+    }
+    mlsController.removeConversationLocally(convoID, appState: appState, from: coordinator)
+    if convoID == selectedConvoId {
+      selectedConvoId = nil
+    }
+  }
+
+  func presentError(_ message: String) {
+    lastErrorMessage = message
+    isShowingErrorAlert = true
+  }
+
+  func handleErrorStateChange(
+    oldError: ChatManager.ChatError?,
+    newError: ChatManager.ChatError?
+  ) {
+    _ = oldError
+    if let error = newError, !isShowingErrorAlert {
+      let errorMessage = error.localizedDescription
+      if lastErrorMessage != errorMessage {
+        presentError(errorMessage)
+      }
+    } else if newError == nil {
+      isShowingErrorAlert = false
+      lastErrorMessage = nil
+    }
+  }
+
+  func dismissErrorAlert(appState: AppState) {
+    appState.chatManager.errorState = nil
+    lastErrorMessage = nil
+    isShowingErrorAlert = false
+  }
+
+  func resolveContactRoute(
+    for profile: ChatBskyActorDefs.ProfileViewBasic,
+    appState: AppState
+  ) async -> ChatContactRouteOutcome {
+    guard !isContactChatDisabled(profile) else {
+      return .blockedDisabled
+    }
+    let targetDID = profile.did.didString()
+    let viewerDID = appState.userDID
+    let recipient = NewConversationRecipient(
+      did: targetDID,
+      handle: profile.handle.description,
+      displayName: profile.displayName,
+      avatarURL: profile.finalAvatarURL()
+    )
+
+    logger.debug("Routing inbox search tap for user: \(profile.handle.description)")
+    let existingBluesky = await appState.chatManager.existingProfileConversation(
+      with: targetDID,
+      expectedViewerDID: viewerDID
+    )
+    let existingEncrypted = await ExistingConversationFinder.encryptedDirect(
+      with: targetDID,
+      appState: appState
+    )
+    guard appState.userDID == viewerDID else {
+      return .ignoredAccountSwitch
+    }
+
+    let destination = ChatEntryRouter.destination(
+      for: recipient,
+      bluesky: ExistingConversationFinder.blueskyDirect(existingBluesky),
+      encrypted: existingEncrypted
+    )
+    searchText = ""
+    switch destination {
+    case .bluesky(let convoID):
+      return .openConversation(convoID)
+    case .encrypted(let convoID):
+      ExistingConversationFinder.revealIfHidden(convoID, accountDID: viewerDID)
+      return .openConversation(convoID)
+    case .newConversation(let newRecipient):
+      return .startNewConversation(newRecipient)
+    }
+  }
+
+  // MARK: - Spaces Notice Dismissal
+
+  func spacesNoticeKey(for eligibility: SpacesEligibilityStatus, userDID: String) -> String {
+    let reason: String
+    switch eligibility.reason {
+    case .pdsDoesNotSupportSpaces: reason = "unsupportedPDS"
+    case .missingOAuthScopes: reason = "missingScopes"
+    case .available: reason = "available"
+    }
+    return "mls.spacesNoticeDismissed.\(userDID.lowercased()).\(reason)"
+  }
+
+  func isSpacesNoticeDismissed(for eligibility: SpacesEligibilityStatus, userDID: String) -> Bool {
+    isSpacesNoticeDismissed(forKey: spacesNoticeKey(for: eligibility, userDID: userDID))
+  }
+
+  func dismissSpacesNotice(for eligibility: SpacesEligibilityStatus, userDID: String) {
+    dismissSpacesNotice(forKey: spacesNoticeKey(for: eligibility, userDID: userDID))
+  }
+
+  func isSpacesNoticeDismissed(forKey key: String) -> Bool {
+    dismissedSpacesNoticeKey == key || userDefaults.bool(forKey: key)
+  }
+
+  func dismissSpacesNotice(forKey key: String) {
+    dismissedSpacesNoticeKey = key
+    userDefaults.set(true, forKey: key)
+  }
+
+  // MARK: - MLS Row Actions
+
+  func markMLSConversationAsRead(
+    _ conversation: MLSConversationModel,
+    appState: AppState
+  ) async -> String? {
+    let expectedUserDID = appState.userDID
+    let errorMessage = await mlsController.markAsRead(
+      conversation,
+      appState: appState,
+      coordinator: coordinator
+    )
+    guard appState.userDID == expectedUserDID else { return nil }
+    return errorMessage
+  }
+
+  @discardableResult
+  func deleteMLSConversationForMe(
+    _ conversation: MLSConversationModel,
+    targetDID: String,
+    appState: AppState
+  ) -> Bool {
+    let deleted = mlsController.deleteForMe(
+      conversation,
+      targetDID: targetDID,
+      appState: appState,
+      coordinator: coordinator
+    )
+    if deleted, selectedConvoId == conversation.conversationID {
+      selectedConvoId = nil
+    }
+    return deleted
+  }
+
+  func leaveMLSConversation(
+    _ conversation: MLSConversationModel,
+    appState: AppState
+  ) async -> MLSActionOutcome {
+    let outcome = await mlsController.leave(
+      conversation,
+      appState: appState,
+      coordinator: coordinator
+    )
+    if outcome == .succeeded, selectedConvoId == conversation.conversationID {
+      selectedConvoId = nil
+    }
+    return outcome
+  }
+
+  func toggleMLSMute(_ conversation: MLSConversationModel, appState: AppState) {
+    mlsController.toggleMute(conversation, appState: appState, coordinator: coordinator)
+  }
+}
