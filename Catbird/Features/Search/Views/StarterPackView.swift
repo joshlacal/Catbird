@@ -799,6 +799,18 @@ struct StarterPackView: View {
             }
         } catch {
             logger.error("Error toggling follow for \(did): \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: isFollowing
+                    ? String(
+                        localized: "unfollow this account",
+                        comment: "Action phrase when unfollowing an account fails."
+                    )
+                    : String(
+                        localized: "follow this account",
+                        comment: "Action phrase when following an account fails."
+                    )
+            )
         }
     }
     

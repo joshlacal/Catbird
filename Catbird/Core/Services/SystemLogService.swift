@@ -71,15 +71,72 @@ final class SystemLogService {
     logger.info("Cleared all log entries")
   }
   
+  /// Default subsystem prefixes included when collecting diagnostic log lines.
+  nonisolated static var defaultDiagnosticSubsystemPrefixes: [String] {
+    var prefixes = [OSLog.subsystem]
+    if let bundleIdentifier = Bundle.main.bundleIdentifier,
+      !bundleIdentifier.isEmpty,
+      !prefixes.contains(bundleIdentifier)
+    {
+      prefixes.append(bundleIdentifier)
+    }
+    return prefixes
+  }
+
+  /// Builds the `OSLogStore` predicate combining start date and allowed subsystem prefixes.
+  nonisolated static func diagnosticLogPredicate(
+    startDate: Date,
+    allowedSubsystemPrefixes: [String]
+  ) -> NSPredicate {
+    let datePredicate = NSPredicate(format: "date >= %@", startDate as NSDate)
+    let normalizedPrefixes = normalizedSubsystemPrefixes(allowedSubsystemPrefixes)
+    guard !normalizedPrefixes.isEmpty else {
+      return datePredicate
+    }
+    let subsystemPredicates = normalizedPrefixes.map { prefix in
+      NSPredicate(format: "subsystem BEGINSWITH %@", prefix)
+    }
+    let subsystemCompound = NSCompoundPredicate(orPredicateWithSubpredicates: subsystemPredicates)
+    return NSCompoundPredicate(andPredicateWithSubpredicates: [datePredicate, subsystemCompound])
+  }
+
+  /// Verifies that an OSLog entry subsystem matches at least one allowed prefix.
+  nonisolated static func matchesAllowedSubsystem(
+    _ subsystem: String,
+    allowedPrefixes: [String]
+  ) -> Bool {
+    let normalizedPrefixes = normalizedSubsystemPrefixes(allowedPrefixes)
+    guard !normalizedPrefixes.isEmpty else { return true }
+    guard !subsystem.isEmpty else { return false }
+    return normalizedPrefixes.contains { prefix in
+      subsystem.hasPrefix(prefix)
+    }
+  }
+
+  private nonisolated static func normalizedSubsystemPrefixes(_ prefixes: [String]) -> [String] {
+    var result: [String] = []
+    for prefix in prefixes {
+      let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, !result.contains(trimmed) else { continue }
+      result.append(trimmed)
+    }
+    return result
+  }
+
   /// Collect recent OSLog entries off the main actor as formatted lines for diagnostic bundles.
   nonisolated static func collectRecentLogLines(
     timeRange: LogTimeRange = .lastHour,
-    maxEntries: Int = 400
+    maxEntries: Int = 400,
+    allowedSubsystemPrefixes: [String] = SystemLogService.defaultDiagnosticSubsystemPrefixes
   ) async throws -> [String] {
-    try await Task.detached(priority: .userInitiated) {
+    let normalizedPrefixes = normalizedSubsystemPrefixes(allowedSubsystemPrefixes)
+    return try await Task.detached(priority: .userInitiated) {
       let store = try OSLogStore(scope: .currentProcessIdentifier)
       let startDate = Date().addingTimeInterval(-timeRange.timeInterval)
-      let predicate = NSPredicate(format: "date >= %@", startDate as NSDate)
+      let predicate = diagnosticLogPredicate(
+        startDate: startDate,
+        allowedSubsystemPrefixes: normalizedPrefixes
+      )
       let position = store.position(timeIntervalSinceLatestBoot: 0)
       let enumerator = try store.getEntries(with: [], at: position, matching: predicate)
 
@@ -92,6 +149,9 @@ final class SystemLogService {
       for rawEntry in enumerator.reversed() {
         if lines.count >= maxEntries { break }
         guard let logEntry = rawEntry as? OSLogEntryLog else { continue }
+        guard matchesAllowedSubsystem(logEntry.subsystem, allowedPrefixes: normalizedPrefixes) else {
+          continue
+        }
         let timestamp = formatter.string(from: logEntry.date)
         let level = LogLevel(from: logEntry.level).rawValue.uppercased()
         let subsystem = logEntry.subsystem.isEmpty ? "app" : logEntry.subsystem
