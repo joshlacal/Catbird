@@ -511,6 +511,18 @@ final class FeedPostViewModel {
             isBookmarked = currentlyBookmarked
             await appState.postShadowManager.setBookmarked(postUri: postUri.uriString(), isBookmarked: currentlyBookmarked)
             logger.error("Bookmark operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: newBookmarkState
+                    ? String(
+                        localized: "bookmark this post",
+                        comment: "Action phrase when bookmarking a post fails."
+                    )
+                    : String(
+                        localized: "remove this bookmark",
+                        comment: "Action phrase when removing a post bookmark fails."
+                    )
+            )
         }
         
         logger.debug("Bookmark toggled for post: \(self.post.id)")
@@ -519,7 +531,7 @@ final class FeedPostViewModel {
     /// Mutes the post author
     @MainActor
     func muteAuthor() async {
-        guard appState != nil,
+        guard let appState,
               !isMuteInProgress else { return }
 
         isMuteInProgress = true
@@ -536,13 +548,20 @@ final class FeedPostViewModel {
             logger.debug("Successfully muted author: \(fvp.post.author.handle)")
         } catch {
             logger.error("Mute operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: String(
+                    localized: "mute this account",
+                    comment: "Action phrase when muting an author fails."
+                )
+            )
         }
     }
 
     /// Blocks the post author
     @MainActor
     func blockAuthor() async {
-        guard appState != nil,
+        guard let appState,
               !isBlockInProgress else { return }
 
         isBlockInProgress = true
@@ -559,6 +578,13 @@ final class FeedPostViewModel {
             logger.debug("Successfully blocked author: \(fvp.post.author.handle)")
         } catch {
             logger.error("Block operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: String(
+                    localized: "block this account",
+                    comment: "Action phrase when blocking an author fails."
+                )
+            )
         }
     }
 

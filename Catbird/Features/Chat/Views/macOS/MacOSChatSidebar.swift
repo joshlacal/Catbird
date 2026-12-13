@@ -12,10 +12,7 @@ import SwiftUI
 struct MacOSChatSidebar: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
-  @Bindable var coordinator: UnifiedChatCoordinator
-  let mlsController: MLSUnifiedListController
-  @Binding var selectedConvoId: String?
-  @Binding var searchText: String
+  @Bindable var session: ChatTabSessionController
 
   var onNewConversation: () -> Void = {}
   var onRefresh: () -> Void = {}
@@ -24,7 +21,10 @@ struct MacOSChatSidebar: View {
   @State private var deviceApproval = DeviceApprovalModel()
   @State private var preselectedRecipient: NewConversationRecipient?
   @State private var pendingLeaveConfirmation: LeaveConfirmation?
-  @State private var dismissedSpacesNoticeKey: String?
+
+  private var coordinator: UnifiedChatCoordinator {
+    session.coordinator
+  }
 
   private enum LeaveConfirmation: Identifiable {
     case bluesky(ChatBskyConvoDefs.ConvoView, isOwnedGroup: Bool)
@@ -81,25 +81,20 @@ struct MacOSChatSidebar: View {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSChatSidebar")
 
-  private var filteredUnifiedConversations: [UnifiedConversation] {
-    coordinator.conversations.filter {
-      $0.matchesSearch(searchText, currentUserDID: appState.userDID)
-    }
-  }
-
   var body: some View {
     VStack(spacing: 0) {
       sidebarHeader
       CatbirdHairline(extent: .fullWidth)
 
-      List(selection: $selectedConvoId) {
-        if !searchText.isEmpty {
+      List(selection: $session.selectedConvoId) {
+        if !session.searchText.isEmpty {
           searchResultsContent
         } else {
           if appState.isMLSRuntimeAllowed,
-             let eligibility = appState.spacesEligibility,
-             !eligibility.eligible,
-             !isSpacesNoticeDismissed(for: eligibility) {
+            let eligibility = appState.spacesEligibility,
+            !eligibility.eligible,
+            !session.isSpacesNoticeDismissed(for: eligibility, userDID: appState.userDID)
+          {
             Section {
               MLSSpacesNoticeCard(
                 eligibility: eligibility,
@@ -115,7 +110,7 @@ struct MacOSChatSidebar: View {
                   }
                 },
                 onDismiss: {
-                  dismissSpacesNotice(for: eligibility)
+                  session.dismissSpacesNotice(for: eligibility, userDID: appState.userDID)
                 }
               )
               .listRowSeparator(.hidden)
@@ -156,11 +151,11 @@ struct MacOSChatSidebar: View {
       .scrollContentBackground(.hidden)
       .background(theme.surface(.canvas))
       .modifier(DeviceApprovalTracking(model: deviceApproval))
-      .onChange(of: searchText) { _, newValue in
+      .onChange(of: session.searchText) { _, newValue in
         appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
       }
       .overlay {
-        if searchText.isEmpty {
+        if session.searchText.isEmpty {
           switch coordinator.inboxLoadStatus {
           case .loading:
             ProgressView()
@@ -262,15 +257,15 @@ struct MacOSChatSidebar: View {
 
         TextField(
           "",
-          text: $searchText,
+          text: $session.searchText,
           prompt: Text("Filter conversations…", comment: "Search placeholder in macOS chat conversation list.")
         )
         .textFieldStyle(.plain)
         .appFont(AppTextRole.subheadline)
 
-        if !searchText.isEmpty {
+        if !session.searchText.isEmpty {
           Button {
-            searchText = ""
+            session.searchText = ""
           } label: {
             Image(systemName: "xmark.circle.fill")
               .catbirdSymbol(.inline)
@@ -283,7 +278,7 @@ struct MacOSChatSidebar: View {
         }
       }
       .padding(.leading, Space.sm)
-      .padding(.trailing, searchText.isEmpty ? Space.sm : 0)
+      .padding(.trailing, session.searchText.isEmpty ? Space.sm : 0)
       .frame(minHeight: ControlHeight.minHitTarget)
       .catbirdCard(.embed, radius: .sm)
     }
@@ -312,13 +307,13 @@ struct MacOSChatSidebar: View {
     ForEach(coordinator.conversations) { item in
       MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)
         .tag(item.id)
-        .listRowBackground(selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
+        .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
         .contextMenu {
           conversationContextMenu(for: item)
         }
     }
 
-    if shouldShowPagination {
+    if session.shouldShowPagination(for: appState.chatManager) {
       ProgressView()
         .frame(maxWidth: .infinity)
         .padding(.vertical, Space.sm)
@@ -335,9 +330,11 @@ struct MacOSChatSidebar: View {
 
   @ViewBuilder
   private var searchResultsContent: some View {
+    let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
     if !appState.chatManager.filteredProfiles.isEmpty {
       Section("Contacts") {
         ForEach(appState.chatManager.filteredProfiles, id: \.did) { profile in
+          let isDisabled = session.isContactChatDisabled(profile)
           Button {
             startConversation(with: profile)
           } label: {
@@ -368,6 +365,11 @@ struct MacOSChatSidebar: View {
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
                   .lineLimit(1)
+                if isDisabled {
+                  Text("Can’t be messaged")
+                    .appFont(AppTextRole.caption)
+                    .foregroundStyle(theme.text(.secondary))
+                }
               }
               Spacer(minLength: 0)
             }
@@ -375,20 +377,22 @@ struct MacOSChatSidebar: View {
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .disabled(isDisabled)
+          .opacity(isDisabled ? 0.5 : 1)
           .listRowBackground(Color.clear)
         }
       }
     }
 
-    if !filteredUnifiedConversations.isEmpty {
+    if !filteredConversations.isEmpty {
       Section("Conversations") {
-        ForEach(filteredUnifiedConversations) { item in
+        ForEach(filteredConversations) { item in
           MacOSUnifiedConversationRow(
             item: item,
             currentUserDID: appState.userDID
           )
           .tag(item.id)
-          .listRowBackground(selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
+          .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
           .contextMenu {
             conversationContextMenu(for: item)
           }
@@ -396,7 +400,7 @@ struct MacOSChatSidebar: View {
       }
     }
 
-    if appState.chatManager.filteredProfiles.isEmpty && filteredUnifiedConversations.isEmpty {
+    if appState.chatManager.filteredProfiles.isEmpty && filteredConversations.isEmpty {
       Text("No matching conversations or contacts")
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
@@ -437,11 +441,11 @@ struct MacOSChatSidebar: View {
 
       if convo.isMuted {
         Button("Unmute") {
-          mlsController.toggleMute(convo, appState: appState, coordinator: coordinator)
+          session.toggleMLSMute(convo, appState: appState)
         }
       } else {
         Button("Mute") {
-          mlsController.toggleMute(convo, appState: appState, coordinator: coordinator)
+          session.toggleMLSMute(convo, appState: appState)
         }
       }
 
@@ -465,46 +469,16 @@ struct MacOSChatSidebar: View {
 
   // MARK: - Helpers
 
-  private var shouldShowPagination: Bool {
-    !appState.chatManager.acceptedConversations.isEmpty
-      && appState.chatManager.conversationsCursor != nil
-      && !appState.chatManager.loadingConversations
-  }
-
   private func startConversation(with profile: ChatBskyActorDefs.ProfileViewBasic) {
-    let targetDID = profile.did.didString()
-    let viewerDID = appState.userDID
-    let recipient = NewConversationRecipient(
-      did: targetDID,
-      handle: profile.handle.description,
-      displayName: profile.displayName,
-      avatarURL: profile.finalAvatarURL()
-    )
     Task { @MainActor in
-      let existingBluesky = await appState.chatManager.existingProfileConversation(
-        with: targetDID,
-        expectedViewerDID: viewerDID
-      )
-      let existingEncrypted = await ExistingConversationFinder.encryptedDirect(
-        with: targetDID,
-        appState: appState
-      )
-      guard appState.userDID == viewerDID else { return }
-
-      let destination = ChatEntryRouter.destination(
-        for: recipient,
-        bluesky: ExistingConversationFinder.blueskyDirect(existingBluesky),
-        encrypted: existingEncrypted
-      )
-      searchText = ""
-      switch destination {
-      case .bluesky(let convoID):
-        selectedConvoId = convoID
-      case .encrypted(let convoID):
-        ExistingConversationFinder.revealIfHidden(convoID, accountDID: viewerDID)
-        selectedConvoId = convoID
-      case .newConversation(let newRecipient):
+      let outcome = await session.resolveContactRoute(for: profile, appState: appState)
+      switch outcome {
+      case .openConversation(let convoID):
+        session.selectedConvoId = convoID
+      case .startNewConversation(let newRecipient):
         preselectedRecipient = newRecipient
+      case .blockedDisabled, .ignoredAccountSwitch:
+        break
       }
     }
   }
@@ -512,6 +486,7 @@ struct MacOSChatSidebar: View {
   private func performLeave(_ confirmation: LeaveConfirmation) {
     switch confirmation {
     case .bluesky(let convo, let isOwnedGroup):
+      let expectedUserDID = appState.userDID
       Task {
         let didLeave: Bool
         if isOwnedGroup {
@@ -521,53 +496,22 @@ struct MacOSChatSidebar: View {
         }
         guard didLeave else { return }
         await MainActor.run {
-          if selectedConvoId == convo.id {
-            selectedConvoId = nil
+          guard appState.userDID == expectedUserDID else { return }
+          if session.selectedConvoId == convo.id {
+            session.selectedConvoId = nil
           }
         }
       }
     case .mls(let convo):
       leaveMLSConversation(convo)
     case .mlsDeleteForMe(let convo, let targetDID):
-      if mlsController.deleteForMe(
-        convo,
-        targetDID: targetDID,
-        appState: appState,
-        coordinator: coordinator
-      ), selectedConvoId == convo.conversationID {
-        selectedConvoId = nil
-      }
+      session.deleteMLSConversationForMe(convo, targetDID: targetDID, appState: appState)
     }
-  }
-
-  private func spacesNoticeKey(for eligibility: SpacesEligibilityStatus) -> String {
-    let reason: String
-    switch eligibility.reason {
-    case .pdsDoesNotSupportSpaces: reason = "unsupportedPDS"
-    case .missingOAuthScopes: reason = "missingScopes"
-    case .available: reason = "available"
-    }
-    return "mls.spacesNoticeDismissed.\(appState.userDID.lowercased()).\(reason)"
-  }
-
-  private func isSpacesNoticeDismissed(for eligibility: SpacesEligibilityStatus) -> Bool {
-    let key = spacesNoticeKey(for: eligibility)
-    return dismissedSpacesNoticeKey == key || UserDefaults.standard.bool(forKey: key)
-  }
-
-  private func dismissSpacesNotice(for eligibility: SpacesEligibilityStatus) {
-    let key = spacesNoticeKey(for: eligibility)
-    dismissedSpacesNoticeKey = key
-    UserDefaults.standard.set(true, forKey: key)
   }
 
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
     Task {
-      if let errorMessage = await mlsController.markAsRead(
-        conversation,
-        appState: appState,
-        coordinator: coordinator
-      ) {
+      if let errorMessage = await session.markMLSConversationAsRead(conversation, appState: appState) {
         onMLSError(errorMessage)
       }
     }
@@ -575,19 +519,8 @@ struct MacOSChatSidebar: View {
 
   private func leaveMLSConversation(_ conversation: MLSConversationModel) {
     Task {
-      let outcome = await mlsController.leave(
-        conversation,
-        appState: appState,
-        coordinator: coordinator
-      )
-      switch outcome {
-      case .succeeded:
-        if selectedConvoId == conversation.conversationID {
-          selectedConvoId = nil
-        }
-      case .ignoredAccountSwitch:
-        break
-      case .failed(let errorMessage):
+      let outcome = await session.leaveMLSConversation(conversation, appState: appState)
+      if case .failed(let errorMessage) = outcome {
         onMLSError(errorMessage)
       }
     }

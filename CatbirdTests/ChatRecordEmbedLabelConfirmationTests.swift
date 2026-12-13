@@ -321,7 +321,7 @@ struct ChatRecordEmbedLabelConfirmationTests {
   @Test("The 20-labeler header cap still covers a policy with more subscriptions")
   func cappedHeaderCoversALargePolicy() {
     let subscribed = (0..<30).map { "did:plc:statefixturelabeler\($0)" }
-    let applied = PreferencesManager.acceptLabelers(subscribedDIDs: subscribed).map(\.did)
+    let applied = PreferencesManager.acceptLabelers(subscribedDIDs: subscribed).map { $0.did.didString() }
     let policyDIDs = [Self.bsky] + subscribed
 
     #expect(Store.coveringLabelers(policyLabelerDIDs: policyDIDs, applied: applied) == applied.sorted())

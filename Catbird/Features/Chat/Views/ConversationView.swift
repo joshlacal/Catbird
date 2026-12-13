@@ -17,8 +17,7 @@ struct ConversationView: View {
   /// rather than pushed onto a navigation stack.
   var isChatTabSelection = false
 
-  @State private var unifiedDataSource: BlueskyConversationDataSource?
-  @State private var isInitialized = false
+  @State private var controller: BlueskyConversationDetailController
   @State private var draftAccountDID: String?
   @State private var draftSceneID: UUID?
   @State private var shareAwaitingReplacement: PendingChatShare?
@@ -29,13 +28,17 @@ struct ConversationView: View {
 
   @State private var showingReportSheet = false
   @State private var messageToReport: String?
-  @State private var showingDeleteAlert = false
-  @State private var messageToDelete: String?
   @State private var showingEmojiPicker = false
   @State private var selectedEmoji = ""
   @State private var emojiPickerMessageID: String?
   @State private var showingConversationInfo = false
   @State private var showingPostPicker = false
+
+  init(convoId: String, isChatTabSelection: Bool = false) {
+    self.convoId = convoId
+    self.isChatTabSelection = isChatTabSelection
+    _controller = State(initialValue: BlueskyConversationDetailController(convoId: convoId))
+  }
 
   private var chatManager: ChatManager {
     appState.chatManager
@@ -51,16 +54,12 @@ struct ConversationView: View {
 
   @MainActor
   private func ensureUnifiedDataSource() {
-    guard isCurrentScene, unifiedDataSource == nil else { return }
-    draftAccountDID = sceneContext.accountDID
-    draftSceneID = sceneContext.sceneID
-    unifiedDataSource = BlueskyConversationDataSource(
-      chatManager: chatManager,
-      convoID: convoId,
-      currentUserDID: appState.userDID,
-      appState: appState,
-      pendingSendStore: .shared
-    )
+    guard isCurrentScene else { return }
+    if controller.dataSource == nil || draftAccountDID != sceneContext.accountDID || draftSceneID != sceneContext.sceneID {
+      draftAccountDID = sceneContext.accountDID
+      draftSceneID = sceneContext.sceneID
+    }
+    controller.ensureDataSource(appState: appState)
   }
 
   @MainActor
@@ -71,7 +70,7 @@ struct ConversationView: View {
           let pending = PendingChatShareStore.shared.peek(
             sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID, convoId: convoId
           ),
-          let draft = unifiedDataSource?.draft else { return }
+          let draft = controller.dataSource?.draft else { return }
     if let existing = draft.value.postRef, existing != pending.postRef {
       shareAwaitingReplacement = pending
       showShareReplacement = true
@@ -85,7 +84,7 @@ struct ConversationView: View {
     guard isCurrentScene,
           draftAccountDID == sceneContext.accountDID,
           draftSceneID == sceneContext.sceneID,
-          let draft = unifiedDataSource?.draft,
+          let draft = controller.dataSource?.draft,
           let owned = PendingChatShareStore.shared.consume(
             sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID,
             convoId: convoId, expectedID: pending.id
@@ -96,7 +95,7 @@ struct ConversationView: View {
   /// Stages a post picked from the composer's plus menu, keeping text and reply.
   @MainActor
   private func attachPickedPost(_ post: AppBskyFeedDefs.PostView) {
-    guard isCurrentScene, let draft = unifiedDataSource?.draft else { return }
+    guard isCurrentScene, let draft = controller.dataSource?.draft else { return }
     draft.value.attachedEmbed = PendingChatShare.makePreviewEmbed(from: post)
     draft.value.postRef = ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)
   }
@@ -108,7 +107,7 @@ struct ConversationView: View {
     guard isCurrentScene,
           draftAccountDID == sceneContext.accountDID,
           draftSceneID == sceneContext.sceneID,
-          let dataSource = unifiedDataSource,
+          let dataSource = controller.dataSource,
           dataSource.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           let pending = ChatDraftHandoff.shared.peek(
             sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID,
@@ -124,15 +123,12 @@ struct ConversationView: View {
   var body: some View {
       Group {
         chatContent
-          .task {
+          .task(id: "\(appState.userDID):\(convoId)") {
             // Initialize data source before loading
             ensureUnifiedDataSource()
             consumePendingShareIfNeeded()
             consumePendingDraftIfNeeded()
-            if let dataSource = unifiedDataSource {
-              await dataSource.loadMessages()
-            }
-            isInitialized = true
+            await controller.loadInitialMessages(appState: appState)
           }
     }
     .catbirdMeasure(.feed)
@@ -167,8 +163,7 @@ struct ConversationView: View {
       consumePendingShareIfNeeded()
       consumePendingDraftIfNeeded()
       // Read state follows the transcript's read gate (ChatReadGate), not appearance.
-      chatManager.conversationViewAppeared(convoId, isChatTabSelection: isChatTabSelection)
-      appState.chatHeartbeatManager.viewAppeared()
+      controller.handleOnAppear(appState: appState, isChatTabSelection: isChatTabSelection)
     }
     .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
       consumePendingShareIfNeeded()
@@ -200,20 +195,14 @@ struct ConversationView: View {
       consumePendingDraftIfNeeded()
     }
     .onDisappear {
-      chatManager.conversationViewDisappeared(convoId)
-      appState.chatHeartbeatManager.viewDisappeared()
+      controller.handleOnDisappear(appState: appState)
     }
-    .alert("Delete for Me?", isPresented: $showingDeleteAlert) {
+    .alert("Delete for Me?", isPresented: $controller.showingDeleteAlert) {
       Button("Cancel", role: .cancel) {
-        messageToDelete = nil
+        controller.cancelDeleteMessage()
       }
       Button("Delete", role: .destructive) {
-        if let messageId = messageToDelete {
-          Task {
-            await unifiedDataSource?.deleteMessage(messageID: messageId)
-          }
-        }
-        messageToDelete = nil
+        Task { await controller.confirmDeleteMessage(appState: appState) }
       }
     } message: {
       Text("The message will be removed for you. Others in the conversation will still see it.")
@@ -235,13 +224,13 @@ struct ConversationView: View {
   
   @ViewBuilder
   private var chatContent: some View {
-    if let dataSource = unifiedDataSource {
+    if let dataSource = controller.dataSource {
       BlueskyConversationTranscript(
         dataSource: dataSource,
         convoId: convoId,
         accountDID: sceneContext.accountDID,
         navigationPath: chatNavigationPath,
-        showsComposer: !conversationBlockState.isBlocked && !isConversationLocked && !isOtherMemberDeleted,
+        showsComposer: controller.showsComposer(in: chatManager, currentUserDID: appState.userDID),
         onRequestEmojiPicker: { messageID in
           emojiPickerMessageID = messageID
           showingEmojiPicker = true
@@ -250,8 +239,7 @@ struct ConversationView: View {
           presentMessageActions(for: message)
         },
         onDeleteMessage: { message in
-          messageToDelete = message.id
-          showingDeleteAlert = true
+          controller.requestDeleteMessage(id: message.id)
         },
         onReportMessage: { message in
           messageToReport = message.id
@@ -261,7 +249,7 @@ struct ConversationView: View {
         onSharePost: { showingPostPicker = true }
       )
       .overlay {
-        transcriptStateOverlay(dataSource: dataSource)
+        transcriptStateOverlay
       }
       .onChange(of: selectedEmoji) { _, newEmoji in
         guard let messageID = emojiPickerMessageID, !newEmoji.isEmpty else { return }
@@ -315,42 +303,42 @@ struct ConversationView: View {
   // MARK: - Transcript States
 
   @ViewBuilder
-  private func transcriptStateOverlay(dataSource: BlueskyConversationDataSource) -> some View {
-    if dataSource.messages.isEmpty {
-      Group {
-        switch dataSource.messageLoadState {
-        case .idle, .loading:
-          ProgressView()
-            .allowsHitTesting(false)
-        case .loaded:
-          CatbirdEmptyState(
-            "Say Hello",
-            message: "This conversation is brand new. The first message is yours.",
-            mood: .curious
-          )
-        case .interrupted:
-          ContentUnavailableView {
-            Label("Messages Not Loaded", systemImage: "bubble.left")
-          } description: {
-            Text("Try again to load this conversation.")
-          } actions: {
-            Button("Try Again") {
-              Task { await dataSource.loadMessages() }
-            }
-          }
-        case .failed(let error):
-          ContentUnavailableView {
-            Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
-          } description: {
-            Text(ChatFailureMessage.text(for: error, context: .loadMessages))
-          } actions: {
-            Button("Try Again") {
-              Task { await dataSource.loadMessages() }
-            }
-          }
+  private var transcriptStateOverlay: some View {
+    switch controller.transcriptOverlayState {
+    case .none:
+      EmptyView()
+    case .loading:
+      ProgressView()
+        .allowsHitTesting(false)
+        .fixedSize(horizontal: false, vertical: true)
+    case .empty:
+      CatbirdEmptyState(
+        "Say Hello",
+        message: "This conversation is brand new. The first message is yours.",
+        mood: .curious
+      )
+      .fixedSize(horizontal: false, vertical: true)
+    case .interrupted:
+      ContentUnavailableView {
+        Label("Messages Not Loaded", systemImage: "bubble.left")
+      } description: {
+        Text("Try again to load this conversation.")
+      } actions: {
+        Button("Try Again") {
+          Task { await controller.reloadMessages(appState: appState) }
         }
       }
-      // Content-sized, so the composer (inside the transcript) stays tappable.
+      .fixedSize(horizontal: false, vertical: true)
+    case .failed(let message):
+      ContentUnavailableView {
+        Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
+      } description: {
+        Text(message)
+      } actions: {
+        Button("Try Again") {
+          Task { await controller.reloadMessages(appState: appState) }
+        }
+      }
       .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -391,28 +379,21 @@ struct ConversationView: View {
     PlatformHaptics.soft()
   }
 
-    private var currentConversation: ChatBskyConvoDefs.ConvoView? {
-      chatManager.conversations.first(where: { $0.id == convoId })
-    }
+  private var currentConversation: ChatBskyConvoDefs.ConvoView? {
+    controller.currentConversation(in: chatManager)
+  }
 
-    private var conversationBlockState: BlueskyConversationBlockState {
-      currentConversation?.moderationBlockState(currentUserDID: appState.userDID) ?? .none
-    }
+  private var conversationBlockState: BlueskyConversationBlockState {
+    controller.conversationBlockState(in: chatManager, currentUserDID: appState.userDID)
+  }
 
-    // Check if the other member's account has been deleted
+  private var isOtherMemberDeleted: Bool {
+    controller.isOtherMemberDeleted(in: chatManager, currentUserDID: appState.userDID)
+  }
 
-    private var isOtherMemberDeleted: Bool {
-      guard let convo = currentConversation, !convo.isGroupConversation else { return false }
-      let clientDid = appState.userDID
-      if let otherMember = convo.members.first(where: { $0.did.didString() != clientDid }) {
-        return otherMember.handle.description == "missing.invalid"
-      }
-      return false
-    }
-
-    private var isConversationLocked: Bool {
-      currentConversation?.isLockedForSending ?? false
-    }
+  private var isConversationLocked: Bool {
+    controller.isConversationLocked(in: chatManager)
+  }
 
   @ViewBuilder
   private var headerAvatar: some View {
@@ -439,8 +420,11 @@ struct ConversationView: View {
 
   // Compute conversation title based on the other member
   private var conversationTitle: String {
-    currentConversation?.displayTitle(currentUserDID: appState.userDID)
-      ?? String(localized: "Chat", comment: "Fallback navigation title for a direct conversation")
+    controller.conversationTitle(
+      in: chatManager,
+      currentUserDID: appState.userDID,
+      fallback: String(localized: "Chat", comment: "Fallback navigation title for a direct conversation")
+    )
   }
 }
 
