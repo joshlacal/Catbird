@@ -583,6 +583,8 @@ extension OnboardingTwoPillarTests {
     #expect(invalidateCount == 1)
     #expect(preferences.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
     #expect(actions.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
+    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+    #expect(manager.pendingCommitRetry == nil)
   }
 
   @Test("Detached commit skips feed library persist and invalidation for empty or malformed URIs")
@@ -621,6 +623,8 @@ extension OnboardingTwoPillarTests {
         sharedDefaultsOverride: isolatedDefaults, smartFilterDefaultsOverride: isolatedDefaults
       )
       await task.value
+      #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+      #expect(manager.pendingCommitRetry == nil)
     }
 
     #expect(readCount == 0)
@@ -628,5 +632,86 @@ extension OnboardingTwoPillarTests {
     #expect(invalidateCount == 0)
     #expect(preferences.pinnedFeeds == ["following"])
     #expect(actions.pinnedFeeds.isEmpty)
+  }
+
+  @Test("Nil feedLibraryActions does not record spurious retry state for pinned feeds")
+  @MainActor
+  func commitLensCalibrationNilFeedLibraryActionsDoesNotCreateRetryState() async throws {
+    let suiteName = "test.onboarding.nilactions.\(UUID().uuidString)"
+    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthnilactions"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
+    let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
+    let payload = LensCalibrationCommitPayload(
+      userDID: userDID,
+      didsToFollow: [],
+      originalsOnlyDIDs: [],
+      quietedClusterIDs: [],
+      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri"]
+    )
+
+    let task = manager.commitLensCalibration(
+      payload: payload,
+      feedLibraryActions: nil,
+      sharedDefaultsOverride: isolatedDefaults,
+      smartFilterDefaultsOverride: isolatedDefaults
+    )
+    await task.value
+
+    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+    #expect(manager.pendingCommitRetry == nil)
+  }
+
+  @Test("Batch pin failure records only valid deduplicated URIs and excludes malformed strings")
+  @MainActor
+  func commitLensCalibrationBatchPinFailureExcludesMalformedURIsFromRetryState() async throws {
+    let suiteName = "test.onboarding.pinbatchfail.\(UUID().uuidString)"
+    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthpinbatchfail"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
+    let preferences = Preferences(accountDID: userDID)
+    preferences.pinnedFeeds = ["following"]
+
+    var (readCount, persistCount) = (0, 0)
+    let actions = FeedLibraryActions(
+      accountDID: userDID,
+      read: {
+        readCount += 1
+        return preferences
+      },
+      persist: { _ in
+        persistCount += 1
+        throw URLError(.notConnectedToInternet)
+      },
+      invalidate: {}
+    )
+
+    let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
+    let feedBeta = "at://did:plc:synthfeed/app.bsky.feed.generator/beta"
+    let payload = LensCalibrationCommitPayload(
+      userDID: userDID,
+      didsToFollow: [],
+      originalsOnlyDIDs: [],
+      quietedClusterIDs: [],
+      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, ""]
+    )
+
+    let task = manager.commitLensCalibration(
+      payload: payload,
+      feedLibraryActions: actions,
+      sharedDefaultsOverride: isolatedDefaults,
+      smartFilterDefaultsOverride: isolatedDefaults
+    )
+    await task.value
+
+    #expect(readCount == 1)
+    #expect(persistCount == 1)
+    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
+    #expect(pending.failedFollowDIDs.isEmpty)
+    #expect(pending.failedPinnedFeedURIs == [feedAlpha, feedBeta])
   }
 }

@@ -945,33 +945,34 @@ final class OnboardingManager {
     feedLibraryActions: FeedLibraryActions?,
     customFeedPinExecutor: (@Sendable (String) async throws -> Void)?
   ) async -> [String] {
+    var seen = Set<String>()
+    let parsedFeedURIs: [ATProtocolURI] = uriStrings.compactMap { uriString in
+      guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
+      guard seen.insert(uri.uriString()).inserted else { return nil }
+      return uri
+    }
+    guard !parsedFeedURIs.isEmpty else { return [] }
+
     if let customFeedPinExecutor {
       var failed: [String] = []
-      for uriString in uriStrings {
+      for uri in parsedFeedURIs {
         guard !Task.isCancelled else { return failed }
+        let canonical = uri.uriString()
         do {
-          try await customFeedPinExecutor(uriString)
+          try await customFeedPinExecutor(canonical)
         } catch {
-          failed.append(uriString)
+          failed.append(canonical)
         }
       }
       return failed
     }
 
-    var seen = Set<String>()
-    let parsedEntries: [(raw: String, uri: ATProtocolURI)] = uriStrings.compactMap { uriString in
-      guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
-      let canonical = uri.uriString()
-      guard seen.insert(canonical).inserted else { return nil }
-      return (uriString, uri)
-    }
-    guard !parsedEntries.isEmpty else { return [] }
-    guard let feedLibraryActions else { return parsedEntries.map(\.raw) }
+    guard let feedLibraryActions else { return [] }
     do {
-      _ = try await feedLibraryActions.add(parsedEntries.map(\.uri), to: .pinned)
+      _ = try await feedLibraryActions.add(parsedFeedURIs, to: .pinned)
       return []
     } catch {
-      return parsedEntries.map(\.raw)
+      return parsedFeedURIs.map { $0.uriString() }
     }
   }
 
