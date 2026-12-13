@@ -227,6 +227,7 @@
       #expect(viewer.modalPresentationStyle == .fullScreen)
       #expect(viewer.preferredTransition != nil)
       #expect(viewer.currentMediaID == "post-multi#0")
+      #expect(!viewer.counterHiddenForTesting)
       #expect(viewer.counterTextForTesting == "1 of 3")
       #expect(!viewer.altTextPillHiddenForTesting)
 
@@ -320,6 +321,45 @@
       #expect(originalItems[0].id != repostItems[0].id)
       #expect(originalItems[0].aspectRatio == CGSize(width: 1600, height: 900))
       #expect(originalItems[0].altText == "Same image")
+    }
+
+    @Test("Single-image viewer hides counter label and styles ALT sheet in forced dark mode")
+    func singleImageHidesCounterAndAltSheetUsesDarkAppearance() async throws {
+      let (window, controller) = try MediaZoomTestFactory.makeWindowHost()
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+
+      let image = MediaZoomTestFactory.makeImage(size: CGSize(width: 1600, height: 900))
+      let coordinator = MediaZoomCoordinator(
+        imageLoader: MediaImageLoader(cachedImage: { _ in image }, loadImage: { _ in image })
+      )
+      let url = try #require(URL(string: "https://cdn.bsky.app/img/single.jpg"))
+      let item = MediaViewerItem(
+        id: "post-single#0",
+        fullURL: url,
+        aspectRatio: CGSize(width: 1600, height: 900),
+        altText: "Single panoramic sunset"
+      )
+
+      let viewer = try #require(
+        coordinator.presentViewer(
+          items: [item], initialIndex: 0, from: controller, reduceMotion: true, animated: false
+        )
+      )
+      #expect(viewer.counterHiddenForTesting)
+      #expect(viewer.counterTextForTesting == nil)
+      #expect(!viewer.altTextPillHiddenForTesting)
+
+      let altSheet = viewer.makeAltTextSheetController(for: "Single panoramic sunset")
+      #expect(altSheet.overrideUserInterfaceStyle == .dark)
+      #expect(altSheet.presentationController?.traitOverrides.userInterfaceStyle == .dark)
+      #expect(altSheet.view.backgroundColor == UIColor(viewer.resolvedViewerTheme().surface(.elevated)))
+
+      await withCheckedContinuation { continuation in
+        viewer.dismiss(animated: false) { continuation.resume() }
+      }
     }
   }
 #endif

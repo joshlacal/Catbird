@@ -37,7 +37,6 @@ PACKAGES = {
     "adaptiveglyphkit": ("AdaptiveGlyphKit", "Josh LaCalamito", "MIT"),
     "emojikit": ("EmojiKit", "Daniel Saidi", "MIT"),
     "grdb.swift": ("GRDB", "Gwendal Roué", "MIT"),
-    "lazypager": ("LazyPager", "Brian Floersch", "MIT"),
     "mantis": ("Mantis", "Yingtao Guo", "MIT"),
     "nuke": ("Nuke", "Alexander Grebenyuk", "MIT"),
     "pkl-swift": ("Pkl Swift", "Apple Inc.", "Apache 2.0"),

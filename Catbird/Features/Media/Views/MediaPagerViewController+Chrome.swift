@@ -185,10 +185,15 @@
     }
 
     func updateChromeForCurrentPage() {
-      counterLabel.text = String(
-        localized: "\(currentIndex + 1) of \(items.count)",
-        comment: "Image viewer header counter — first variable is current image number, second is total images"
-      )
+      let showsCounter = items.count > 1
+      counterLabel.isHidden = !showsCounter
+      counterLabel.text =
+        showsCounter
+        ? String(
+          localized: "\(currentIndex + 1) of \(items.count)",
+          comment: "Image viewer header counter — first variable is current image number, second is total images"
+        )
+        : nil
       altTextPill.isHidden = !currentHasAltText
       altTextPill.alpha = (!isChromeHidden && currentHasAltText) ? 1 : 0
       if let page = pageCache[currentIndex] {
@@ -276,14 +281,25 @@
 
     @objc func didTapAltText() {
       guard items.indices.contains(currentIndex), let alt = items[currentIndex].altText, !alt.isEmpty else { return }
-      let sheetRoot = AltTextPreviewView(altText: alt)
+      present(makeAltTextSheetController(for: alt), animated: true)
+    }
+
+    func makeAltTextSheetController(for altText: String) -> UIViewController {
+      let theme = resolvedViewerTheme()
+      let sheetBackground = UIColor(theme.surface(.elevated))
+      let isPad = traitCollection.userInterfaceIdiom == .pad
+      let sheetRoot = DarkAltTextSheetView(altText: altText, isPad: isPad)
         .environment(\.fontManager, resolvedFontManager())
-        .environment(\.catbirdTheme, resolvedViewerTheme())
-      let host = UIHostingController(rootView: sheetRoot)
-      if traitCollection.userInterfaceIdiom == .pad {
+        .environment(\.catbirdTheme, theme)
+        .preferredColorScheme(.dark)
+      let host = DarkAltTextHostingController(rootView: sheetRoot)
+      host.overrideUserInterfaceStyle = .dark
+      host.view.backgroundColor = sheetBackground
+      if isPad {
         host.modalPresentationStyle = .popover
         host.popoverPresentationController?.sourceView = altTextPill
         host.popoverPresentationController?.sourceRect = altTextPill.bounds
+        host.popoverPresentationController?.backgroundColor = sheetBackground
       } else {
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {
@@ -291,7 +307,51 @@
           sheet.prefersGrabberVisible = true
         }
       }
-      present(host, animated: true)
+      host.presentationController?.traitOverrides.userInterfaceStyle = .dark
+      return host
+    }
+  }
+
+  private final class DarkAltTextHostingController<Content: View>: UIHostingController<Content> {
+    override func viewWillAppear(_ animated: Bool) {
+      super.viewWillAppear(animated)
+      // Ensure UIKit's sheet/popover chrome (including the drag grabber) uses dark mode
+      // even when the underlying app window is in Light Mode.
+      overrideUserInterfaceStyle = .dark
+      presentationController?.traitOverrides.userInterfaceStyle = .dark
+      presentationController?.containerView?.overrideUserInterfaceStyle = .dark
+    }
+  }
+
+  private struct DarkAltTextSheetView: View {
+    let altText: String
+    let isPad: Bool
+    @Environment(\.catbirdTheme) private var theme
+
+    var body: some View {
+      if isPad {
+        AltTextPreviewView(altText: altText)
+          .foregroundStyle(theme.text(.primary))
+          .background(theme.surface(.elevated))
+      } else {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(
+            String(
+              localized: "Image Description",
+              comment: "Section heading in the fullscreen viewer's alt-text sheet"
+            )
+          )
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.secondary))
+          .padding(.horizontal, Space.lg)
+          .padding(.top, Space.xxl)
+
+          AltTextPreviewView(altText: altText)
+            .foregroundStyle(theme.text(.primary))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.surface(.elevated))
+      }
     }
   }
 

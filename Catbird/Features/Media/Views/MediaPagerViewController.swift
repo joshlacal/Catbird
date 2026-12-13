@@ -60,6 +60,7 @@
     var chromeAlphaForTesting: CGFloat { chromeContainer.alpha }
     var altTextPillHiddenForTesting: Bool { altTextPill.isHidden }
     var counterTextForTesting: String? { counterLabel.text }
+    var counterHiddenForTesting: Bool { counterLabel.isHidden }
 
     var canvasColor: UIColor { UIColor(viewerTheme.surface(.canvas)) }
     var foregroundColor: UIColor { UIColor(viewerTheme.text(.primary)) }
