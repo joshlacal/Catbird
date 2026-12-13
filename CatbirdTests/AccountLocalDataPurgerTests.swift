@@ -60,6 +60,7 @@ struct AccountLocalDataPurgerTests {
         profileCache: profiles,
         imageCache: images,
         chatAvatars: avatars,
+        defaults: defaults,
         deleteSiriInteractions: { groupID in
           spy.record(groupID)
         }
@@ -216,6 +217,41 @@ struct AccountLocalDataPurgerTests {
     #expect(!FileManager.default.fileExists(atPath: avatarFileA.path))
     #expect(fixture.siriSpy.groups == [try #require(ChatAvatarFiles.accountDidHash(for: accountA))])
     #expect(try await fixture.copilot.conversations(for: accountA).isEmpty)
+  }
+
+  @Test("A full purge deletes only the departed account's Smart Reply and Ask Catbird preferences")
+  @MainActor
+  func fullPurgeClearsScopedPreferencesForDepartedAccountOnly() async throws {
+    let fixture = try Fixture()
+    ChatSmartReplyPreference.setAllowsEncryptedChats(true, for: accountA, in: fixture.defaults)
+    ChatSmartReplyPreference.setAllowsEncryptedChats(true, for: accountB, in: fixture.defaults)
+
+    let settings = AskCatbirdSettings(defaults: fixture.defaults)
+    let visitDate = Date(timeIntervalSince1970: 1_750_000_000)
+    for account in [accountA, accountB] {
+      settings.setShowThreadSummarizePill(true, for: account)
+      settings.setShowComposerWritingTools(false, for: account)
+      settings.setOfferCatchUpAfterTimeAway(true, for: account)
+      settings.recordFeedVisit(for: account, at: visitDate)
+    }
+
+    // rebuildableCachesOnly must keep user preferences intact.
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: fixture.defaults))
+    #expect(settings.showThreadSummarizePill(for: accountA))
+
+    // allLocalData must delete Account A's preferences without affecting Account B.
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(!ChatSmartReplyPreference.allowsEncryptedChats(for: accountA, in: fixture.defaults))
+    #expect(ChatSmartReplyPreference.allowsEncryptedChats(for: accountB, in: fixture.defaults))
+    #expect(!settings.showThreadSummarizePill(for: accountA))
+    #expect(settings.showComposerWritingTools(for: accountA))
+    #expect(!settings.offerCatchUpAfterTimeAway(for: accountA))
+    #expect(settings.lastFeedVisitDate(for: accountA) == nil)
+    #expect(settings.showThreadSummarizePill(for: accountB))
+    #expect(!settings.showComposerWritingTools(for: accountB))
+    #expect(settings.offerCatchUpAfterTimeAway(for: accountB))
+    #expect(settings.lastFeedVisitDate(for: accountB) == visitDate)
   }
 
   @Test("One-time upgrade migration deletes legacy unscoped chat-avatars and clears ungrouped Siri donations once")

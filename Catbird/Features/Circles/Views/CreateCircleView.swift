@@ -22,8 +22,13 @@ struct CreateCircleView: View {
   @State private var isSubmitting = false
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
+  private var activeViewModel: CircleManagementViewModel? {
+    guard let vm = viewModel, vm.userDID == appState.userDID else { return nil }
+    return vm
+  }
+
   private var hasUnsavedChanges: Bool {
-    guard viewModel?.state != .complete, viewModel?.hasCreatedSpace != true else {
+    guard activeViewModel?.state != .complete, activeViewModel?.hasCreatedSpace != true else {
       return false
     }
     return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !selectedMembers.isEmpty
@@ -99,7 +104,7 @@ struct CreateCircleView: View {
           Text("You can also add members after the Circle is created.")
         }
 
-        if let vm = viewModel, let availability = vm.encryptionAvailability {
+        if let vm = activeViewModel, let availability = vm.encryptionAvailability {
           if availability == .checkFailed {
             Section {
               Label(CircleManagementCopy.encryptionCheckFailed, systemImage: "exclamationmark.triangle")
@@ -185,7 +190,7 @@ struct CreateCircleView: View {
           Text("When you tap Create, Catbird may open a brief browser prompt to approve Circle permissions for your account before activating the Circle.")
         }
 
-        if let vm = viewModel {
+        if let vm = activeViewModel {
           switch vm.state {
           case .submitting:
             Section {
@@ -266,9 +271,9 @@ struct CreateCircleView: View {
         }
 
         ToolbarItem(placement: .confirmationAction) {
-          if isSubmitting || viewModel?.state == .submitting {
+          if isSubmitting || activeViewModel?.state == .submitting {
             ProgressView()
-          } else if viewModel?.canRetryActivation == true || viewModel?.hasCreatedSpace == true {
+          } else if activeViewModel?.canRetryActivation == true || activeViewModel?.hasCreatedSpace == true {
             Button("Retry") {
               retryActivation()
             }
@@ -279,7 +284,7 @@ struct CreateCircleView: View {
               createCircle()
             }
             .fontWeight(.semibold)
-            .disabled(!isFormValid || isSubmitting || viewModel?.state == .submitting)
+            .disabled(!isFormValid || isSubmitting || activeViewModel?.state == .submitting)
             .accessibilityLabel("Create Circle")
             .accessibilityHint("Validates name and member DIDs, then creates the Circle")
           }
@@ -305,7 +310,7 @@ struct CreateCircleView: View {
       }
       .sheet(isPresented: $showingBackupSetup, onDismiss: {
         Task {
-          await viewModel?.prepareCreate(memberDIDs: selectedMembers.map(\.did))
+          await activeViewModel?.prepareCreate(memberDIDs: selectedMembers.map(\.did))
         }
       }) {
         NavigationStack {
@@ -326,24 +331,38 @@ struct CreateCircleView: View {
         .environment(appState)
         .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
       }
-      .task {
+      .task(id: appState.userDID) {
+        let currentDID = appState.userDID
+        if viewModel?.userDID != currentDID {
+          viewModel = nil
+          selectedMembers = []
+          showingMemberPicker = false
+          showingBackupSetup = false
+          showingDiscardConfirmation = false
+          isSubmitting = false
+        }
+        guard !currentDID.isEmpty else { return }
         if viewModel == nil {
-          viewModel = CircleManagementViewModel(
+          let vm = CircleManagementViewModel(
             service: appState.circleService,
-            userDID: appState.userDID ?? ""
+            userDID: currentDID
           )
+          viewModel = vm
+          await vm.prepareCreate(memberDIDs: selectedMembers.map(\.did))
         }
       }
-      .task(id: selectedMembers.map { $0.did.didString() }) {
+      .task(id: "\(appState.userDID):\(selectedMembers.map { $0.did.didString() }.joined(separator: ","))") {
         // Spec §9: shows whether this Circle will be encrypted and which picked
         // members an encrypted create would leave out, before Create.
-        if viewModel == nil {
+        let currentDID = appState.userDID
+        guard !currentDID.isEmpty else { return }
+        if viewModel?.userDID != currentDID {
           viewModel = CircleManagementViewModel(
             service: appState.circleService,
-            userDID: appState.userDID ?? ""
+            userDID: currentDID
           )
         }
-        guard let vm = viewModel else { return }
+        guard let vm = activeViewModel else { return }
         for profile in selectedMembers {
           vm.knownHandles[profile.did.didString()] = "\(profile.handle)"
         }

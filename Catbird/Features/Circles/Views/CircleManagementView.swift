@@ -33,19 +33,24 @@ struct CircleManagementView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
 
+  private var activeViewModel: CircleManagementViewModel? {
+    guard let vm = viewModel, vm.userDID == appState.userDID else { return nil }
+    return vm
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         circleInfoSection
 
-        if let vm = viewModel, vm.canManageMembers {
+        if let vm = activeViewModel, vm.canManageMembers {
           encryptionSection(vm: vm)
           membersSection(vm: vm)
           disclosuresSection(vm: vm)
           deleteSection
         }
 
-        if let vm = viewModel {
+        if let vm = activeViewModel {
           operationStateSection(vm: vm)
         }
       }
@@ -63,16 +68,30 @@ struct CircleManagementView: View {
           .accessibilityLabel("Done managing circle")
         }
       }
-      .task {
+      .task(id: appState.userDID) {
+        let currentDID = appState.userDID
+        if viewModel?.userDID != currentDID {
+          viewModel = nil
+          ownerHandle = nil
+          membersToAdd = []
+          memberProfiles = [:]
+          memberToRemove = nil
+          ineligibleAddMessages = []
+          encryptedGroupPrefill = nil
+          pendingOverflowPrefill = nil
+        }
+        guard !currentDID.isEmpty else { return }
         if viewModel == nil {
           let vm = CircleManagementViewModel(
             circle: circle,
             service: appState.circleService,
-            userDID: appState.userDID ?? ""
+            userDID: currentDID
           )
           self.viewModel = vm
           await vm.loadMembers()
+          guard vm.userDID == appState.userDID else { return }
           await vm.loadEncryptionState()
+          guard vm.userDID == appState.userDID else { return }
           vm.reconcileOnAppear()
           await hydrateMemberProfiles()
         }
@@ -81,17 +100,17 @@ struct CircleManagementView: View {
       .sheet(isPresented: $showingAddMemberSheet, onDismiss: confirmPendingMembers) {
         CircleMemberPickerView(
           selection: $membersToAdd,
-          excludedDIDs: Set((viewModel?.members ?? []).map { $0.didString() }),
-          disclosure: addMemberDisclosure(vm: viewModel)
+          excludedDIDs: Set((activeViewModel?.members ?? []).map { $0.didString() }),
+          disclosure: addMemberDisclosure(vm: activeViewModel)
         )
       }
       .sheet(isPresented: $showingUpgradeSheet) {
-        if let vm = viewModel {
+        if let vm = activeViewModel {
           upgradeSheet(vm: vm)
         }
       }
       .sheet(isPresented: $showingBackupSetup, onDismiss: {
-        Task { await viewModel?.loadEncryptionState() }
+        Task { await activeViewModel?.loadEncryptionState() }
       }) {
         NavigationStack {
           LabyrinthSettingsAndRestoreView(
@@ -246,7 +265,7 @@ struct CircleManagementView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
       }
 
-      if let vm = viewModel {
+      if let vm = activeViewModel {
         Toggle(isOn: Binding(
           get: { vm.isMuted },
           set: { newValue in

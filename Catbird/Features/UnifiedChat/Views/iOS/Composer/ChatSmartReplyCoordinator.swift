@@ -48,7 +48,7 @@ final class ChatSmartReplyCoordinator {
   }
 
   /// Takes the context off the text view it was attached to.
-  private func detach() {
+  func detach() {
     guard #available(iOS 18.4, *) else { return }
     defer {
       attachedTextView = nil

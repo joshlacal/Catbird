@@ -41,9 +41,13 @@ struct MLSOrdinaryConversationDetailView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
-  /// Off unless the person turned on reply suggestions for encrypted chats.
-  @AppStorage(ChatSmartReplyPreference.encryptedChatsKey)
-  private var smartReplyInEncryptedChats = ChatSmartReplyPreference.encryptedChatsDefault
+  @State private var smartReplyPreferenceRevision = 0
+
+  /// Off unless the active account turned on reply suggestions for encrypted chats.
+  private var smartReplyInEncryptedChats: Bool {
+    _ = smartReplyPreferenceRevision
+    return ChatSmartReplyPreference.allowsEncryptedChats(for: appState.userDID)
+  }
 
   let conversationId: String
 
@@ -868,6 +872,9 @@ struct MLSOrdinaryConversationDetailView: View {
         ? ChatSmartReplyConversation(threadID: conversationId, selfIDs: [appState.userDID])
         : nil
     )
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      smartReplyPreferenceRevision &+= 1
+    }
   }
 
   private var nonSelfParticipantDIDs: [String] {
