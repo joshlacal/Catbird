@@ -1,6 +1,7 @@
 import Petrel
 import SwiftUI
 
+#if os(macOS)
 struct ProfileImageViewerView: View {
     let avatar: URI?
     @Binding var isPresented: Bool
@@ -33,3 +34,4 @@ struct ProfileImageViewerView: View {
         }
     }
 }
+#endif

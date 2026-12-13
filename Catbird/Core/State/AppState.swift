@@ -490,6 +490,11 @@ final class AppState {
   /// Feed generator info by feed URI, so feeds know at once whether they accept feedback
   @MainActor @ObservationIgnored lazy var feedGeneratorInfoCache = FeedGeneratorInfoCache()
 
+  #if os(iOS)
+    /// Shared UIKit zoom-transition coordinator for fullscreen image viewing.
+    @MainActor @ObservationIgnored lazy var mediaZoomCoordinator = MediaZoomCoordinator(imageLoader: .catbird)
+  #endif
+
   /// App-specific settings that aren't synced with the server
   @ObservationIgnored let appSettings = AppSettings()
 
