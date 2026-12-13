@@ -151,6 +151,11 @@ struct SensitiveTempFileStoreTests {
     let legacyVoicePcm = root.appendingPathComponent("catbird-mls-voice-legacy.pcm")
     try Data("legacy-pcm".utf8).write(to: legacyVoicePcm)
 
+    let legacyDiagnosticsDir = root.appendingPathComponent("CatbirdDiagnostics", isDirectory: true)
+    try FileManager.default.createDirectory(at: legacyDiagnosticsDir, withIntermediateDirectories: true)
+    let legacyDiagnosticsFile = legacyDiagnosticsDir.appendingPathComponent("catbird-diagnostics-20260101-000000.txt")
+    try Data("legacy-diagnostics".utf8).write(to: legacyDiagnosticsFile)
+
     // Seed an unrelated file that must survive the sweep.
     let unrelatedFile = root.appendingPathComponent("unrelated-temp-file.txt")
     try Data("keep".utf8).write(to: unrelatedFile)
@@ -164,6 +169,47 @@ struct SensitiveTempFileStoreTests {
     #expect(!FileManager.default.fileExists(atPath: legacyExport.path))
     #expect(!FileManager.default.fileExists(atPath: legacyVoiceWav.path))
     #expect(!FileManager.default.fileExists(atPath: legacyVoicePcm.path))
+    #expect(!FileManager.default.fileExists(atPath: legacyDiagnosticsDir.path))
+    #expect(FileManager.default.fileExists(atPath: unrelatedFile.path))
+  }
+
+  @Test("purgeDiagnosticBundles removes active and legacy diagnostic files without touching voice or chat exports")
+  func purgeDiagnosticBundlesPreservesVoiceAndChatExports() throws {
+    let root = try makeIsolatedRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: root)
+    let diagnosticBundle = try store.writeProtectedData(
+      Data("diagnostic".utf8),
+      prefix: "catbird-diagnostics-20261211-050000",
+      fileExtension: "txt"
+    )
+    let activeExport = try store.writeProtectedData(
+      Data("export".utf8),
+      prefix: "bluesky-chat-export-2026-01-01",
+      fileExtension: "jsonl"
+    )
+    let activeVoice = try store.writeProtectedData(
+      Data("audio".utf8),
+      prefix: "catbird-mls-voice",
+      fileExtension: "wav"
+    )
+
+    let legacyDiagnosticsDir = root.appendingPathComponent("CatbirdDiagnostics", isDirectory: true)
+    try FileManager.default.createDirectory(at: legacyDiagnosticsDir, withIntermediateDirectories: true)
+    let legacyDiagnosticsFile = legacyDiagnosticsDir.appendingPathComponent("catbird-diagnostics-old.txt")
+    try Data("legacy".utf8).write(to: legacyDiagnosticsFile)
+
+    let unrelatedFile = root.appendingPathComponent("unrelated-temp-file.txt")
+    try Data("keep".utf8).write(to: unrelatedFile)
+
+    store.purgeDiagnosticBundles()
+
+    #expect(!FileManager.default.fileExists(atPath: diagnosticBundle.path))
+    #expect(!FileManager.default.fileExists(atPath: legacyDiagnosticsDir.path))
+    #expect(FileManager.default.fileExists(atPath: store.directoryURL.path))
+    #expect(FileManager.default.fileExists(atPath: activeExport.path))
+    #expect(FileManager.default.fileExists(atPath: activeVoice.path))
     #expect(FileManager.default.fileExists(atPath: unrelatedFile.path))
   }
 }
