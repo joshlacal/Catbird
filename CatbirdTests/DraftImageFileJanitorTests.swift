@@ -21,7 +21,7 @@ struct DraftImageFileJanitorTests {
   }
 
   @Test("Each store that can name a draft photo keeps it", arguments: StoredReference.allCases)
-  func storesKeepNamedFiles(reference: StoredReference) throws {
+  func storesKeepNamedFiles(reference: StoredReference) async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile()
@@ -45,40 +45,40 @@ struct DraftImageFileJanitorTests {
       try named.write(to: sandbox.legacyDrafts.appendingPathComponent("\(UUID().uuidString).json"))
     }
 
-    let outcome = sandbox.janitor().removeUnreferenced([file.absoluteString])
+    let outcome = await sandbox.janitor().removeUnreferenced([file.absoluteString])
 
     #expect(DraftPhotoSandbox.exists(file) == (reference != .nothing))
     #expect(outcome.removed.isEmpty == (reference != .nothing))
   }
 
   @Test("A store that cannot be read cancels the pass")
-  func unreadableStoreCancels() throws {
+  func unreadableStoreCancels() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile()
     sandbox.recoveryDefaults.set("not data", forKey: SceneComposerEditingSession.legacyRecoveryKey)
 
-    let outcome = sandbox.janitor().removeUnreferenced([file.absoluteString])
+    let outcome = await sandbox.janitor().removeUnreferenced([file.absoluteString])
 
     #expect(outcome.cancelled)
     #expect(DraftPhotoSandbox.exists(file))
   }
 
   @Test("A legacy-drafts folder that cannot be listed cancels the pass")
-  func unreadableLegacyDraftsCancels() throws {
+  func unreadableLegacyDraftsCancels() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile()
     try Data("not a folder".utf8).write(to: sandbox.legacyDrafts)
 
-    let outcome = sandbox.janitor().removeUnreferenced([file.absoluteString])
+    let outcome = await sandbox.janitor().removeUnreferenced([file.absoluteString])
 
     #expect(outcome.cancelled)
     #expect(DraftPhotoSandbox.exists(file))
   }
 
   @Test("A saved draft whose local sync baseline no longer decodes still lets the pass run")
-  func undecodableSyncBaselineDoesNotCancel() throws {
+  func undecodableSyncBaselineDoesNotCancel() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let unnamed = try sandbox.managedFile()
@@ -98,7 +98,7 @@ struct DraftImageFileJanitorTests {
       try persistence.syncState(for: model)
     }
 
-    let outcome = sandbox.janitor().removeUnreferenced(
+    let outcome = await sandbox.janitor().removeUnreferenced(
       Set([unnamed, namedByBaseline, namedByRemote].map(\.absoluteString))
     )
 
@@ -109,7 +109,7 @@ struct DraftImageFileJanitorTests {
   }
 
   @Test("Sync metadata that is not JSON still cancels the pass")
-  func unreadableSyncMetadataCancels() throws {
+  func unreadableSyncMetadataCancels() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile()
@@ -117,14 +117,14 @@ struct DraftImageFileJanitorTests {
     let id = try persistence.saveDraft(DraftPhotoSandbox.draft(naming: nil), accountDID: "did:plc:draftphotojanitor")
     try #require(try persistence.fetchDraftModel(id: id)).syncMetadata = Data("not sync metadata".utf8)
 
-    let outcome = sandbox.janitor().removeUnreferenced([file.absoluteString])
+    let outcome = await sandbox.janitor().removeUnreferenced([file.absoluteString])
 
     #expect(outcome.cancelled)
     #expect(DraftPhotoSandbox.exists(file))
   }
 
   @Test("A deleted saved draft names nothing unless its Bluesky create is unconfirmed", arguments: [false, true])
-  func tombstonesNameNothing(createUnconfirmed: Bool) throws {
+  func tombstonesNameNothing(createUnconfirmed: Bool) async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let file = try sandbox.managedFile()
@@ -138,34 +138,34 @@ struct DraftImageFileJanitorTests {
       try persistence.saveSyncState(state, for: model)
     }
 
-    let outcome = sandbox.janitor().removeUnreferenced([file.absoluteString])
+    let outcome = await sandbox.janitor().removeUnreferenced([file.absoluteString])
 
     #expect(!outcome.cancelled)
     #expect(DraftPhotoSandbox.exists(file) == createUnconfirmed)
   }
 
   @Test("A file is removed only while its modification date, read right before, is in the window")
-  func eligibleDatesRecheckedBeforeUnlink() throws {
+  func eligibleDatesRecheckedBeforeUnlink() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let now = Date()
     let file = try sandbox.managedFile(modifiedAt: now)
     let window = Date.distantPast..<now.addingTimeInterval(-3_600)
 
-    let recent = sandbox.janitor().removeUnreferenced([file.absoluteString], eligibleModificationDates: window)
+    let recent = await sandbox.janitor().removeUnreferenced([file.absoluteString], eligibleModificationDates: window)
     #expect(recent.skippedByDate == [file.absoluteString])
     #expect(recent.removed.isEmpty)
     #expect(DraftPhotoSandbox.exists(file))
 
     try DraftPhotoSandbox.setModified(file, to: now.addingTimeInterval(-8 * 86_400))
-    let old = sandbox.janitor().removeUnreferenced([file.absoluteString], eligibleModificationDates: window)
+    let old = await sandbox.janitor().removeUnreferenced([file.absoluteString], eligibleModificationDates: window)
     #expect(old.removed == [file.absoluteString])
     #expect(old.removedBytes == 4)
     #expect(!DraftPhotoSandbox.exists(file))
   }
 
   @Test("Videos, unmanaged names and files outside the draft folder are never touched")
-  func unmanagedFilesAreIgnored() throws {
+  func unmanagedFilesAreIgnored() async throws {
     let sandbox = try DraftPhotoSandbox()
     defer { sandbox.remove() }
     let elsewhere = sandbox.root.appendingPathComponent("Elsewhere", isDirectory: true)
@@ -180,11 +180,76 @@ struct DraftImageFileJanitorTests {
     ]
     let managed = try sandbox.managedFile()
 
-    let outcome = sandbox.janitor().removeUnreferenced(Set(untouched.map(\.absoluteString) + [managed.absoluteString]))
+    let outcome = await sandbox.janitor().removeUnreferenced(Set(untouched.map(\.absoluteString) + [managed.absoluteString]))
 
     #expect(untouched.allSatisfy(DraftPhotoSandbox.exists))
     #expect(outcome.ignored == Set(untouched.map(\.absoluteString)))
     #expect(!DraftPhotoSandbox.exists(managed), "control: an unreferenced managed file is removed")
+  }
+
+  @Test("A concurrent draft save during an in-flight background scan prevents unlinking")
+  func concurrentSaveDuringBackgroundScanPreventsUnlink() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+    let file = try sandbox.managedFile()
+    let gate = ScanGate()
+    let janitor = DraftImageFileJanitor(
+      directory: sandbox.directory,
+      storedReferences: {
+        await gate.waitForRelease()
+        return []
+      }
+    )
+
+    let cleanupTask = Task {
+      await janitor.removeUnreferenced([file.absoluteString])
+    }
+    await gate.waitUntilEntered()
+
+    // While the background scan is in flight, a draft referencing the photo is saved on MainActor.
+    _ = try sandbox.persistence.saveDraft(
+      DraftPhotoSandbox.draft(naming: file),
+      accountDID: "did:plc:concurrentsave"
+    )
+    await gate.release()
+
+    let outcome = await cleanupTask.value
+    #expect(outcome.cancelled)
+    #expect(outcome.cancelledByMutation)
+    #expect(outcome.removed.isEmpty)
+    #expect(DraftPhotoSandbox.exists(file))
+  }
+
+  @Test("A live editor claiming a photo during an in-flight background scan prevents unlinking")
+  func concurrentLiveEditorClaimDuringScanPreventsUnlink() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+    let file = try sandbox.managedFile()
+    let holder = DraftPhotoTestHolder([])
+    let gate = ScanGate()
+    let janitor = DraftImageFileJanitor(
+      directory: sandbox.directory,
+      storedReferences: {
+        await gate.waitForRelease()
+        return []
+      }
+    )
+
+    let cleanupTask = Task {
+      await janitor.removeUnreferenced([file.absoluteString])
+    }
+    await gate.waitUntilEntered()
+
+    // Even without a SwiftData mutation, a live editor claiming the file keeps it on re-verification.
+    holder.heldDraftMediaURLStrings = [file.absoluteString]
+    await gate.release()
+
+    let outcome = await cleanupTask.value
+    #expect(!outcome.cancelled)
+    #expect(outcome.removed.isEmpty)
+    #expect(outcome.kept == [file.absoluteString])
+    #expect(DraftPhotoSandbox.exists(file))
+    withExtendedLifetime(holder) {}
   }
 
   @Test("Only content-hash photo names are managed")
@@ -218,6 +283,32 @@ struct DraftImageFileJanitorTests {
     #expect(names(Data("draft_image_\(hex)a.jpg".utf8)).isEmpty, "a 65th hex character before .jpg")
     #expect(names(Data(String(first.dropLast(2)).utf8)).isEmpty, "a name cut off at the end of the bytes")
     #expect(names(Data()).isEmpty)
+  }
+}
+
+private actor ScanGate {
+  private var entered = false
+  private var released = false
+  private var enterWaiter: CheckedContinuation<Void, Never>?
+  private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+  func waitForRelease() async {
+    entered = true
+    enterWaiter?.resume()
+    enterWaiter = nil
+    guard !released else { return }
+    await withCheckedContinuation { releaseWaiter = $0 }
+  }
+
+  func waitUntilEntered() async {
+    guard !entered else { return }
+    await withCheckedContinuation { enterWaiter = $0 }
+  }
+
+  func release() {
+    released = true
+    releaseWaiter?.resume()
+    releaseWaiter = nil
   }
 }
 #endif

@@ -447,6 +447,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     do {
       let data = try JSONEncoder().encode(items)
       try data.write(to: queueURL, options: .atomic)
+      LiveDraftMediaReferences.recordMutation()
     } catch {
       logger.error("Outbox: persist failed: \(error.localizedDescription)")
     }
