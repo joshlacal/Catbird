@@ -173,6 +173,31 @@ final class GraphManager {
 
   // Cache expiration time (30 minutes)
   private let cacheExpirationTime: TimeInterval = 1800
+
+  // In-flight coalesced refresh tasks and generation fences
+  @ObservationIgnored @MainActor private var activeMuteRefreshTask: Task<Set<String>, Error>?
+  @ObservationIgnored @MainActor private var activeBlockRefreshTask: Task<Set<String>, Error>?
+  @ObservationIgnored @MainActor private var muteCacheGeneration: UInt64 = 0
+  @ObservationIgnored @MainActor private var blockCacheGeneration: UInt64 = 0
+  @ObservationIgnored @MainActor private var pendingMuteAdditions: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingMuteRemovals: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingBlockAdditions: Set<String> = []
+  @ObservationIgnored @MainActor private var pendingBlockRemovals: Set<String> = []
+
+  /// Single page returned by paginated DID list endpoints (`getMutes`, `getBlocks`).
+  struct PaginatedDIDPage: Sendable, Equatable {
+    let dids: [String]
+    let cursor: String?
+  }
+
+  /// Injectable clock for TTL evaluation (defaults to `Date.init`).
+  @ObservationIgnored @MainActor var nowProvider: @Sendable () -> Date = Date.init
+
+  /// Optional test seams for paginated mute and block fetches.
+  @ObservationIgnored @MainActor var fetchMutesPageOverride:
+    (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
+  @ObservationIgnored @MainActor var fetchBlocksPageOverride:
+    (@Sendable (_ cursor: String?) async throws -> PaginatedDIDPage)?
   
   // Cache invalidation strategies
   enum CacheInvalidationReason {
@@ -236,15 +261,26 @@ final class GraphManager {
         lastFollowingUpdate = nil
         
       case .mutes:
+        muteCacheGeneration &+= 1
+        activeMuteRefreshTask?.cancel()
+        activeMuteRefreshTask = nil
+        pendingMuteAdditions.removeAll()
+        pendingMuteRemovals.removeAll()
         muteCache.removeAll()
         threadMuteOverrides.removeAll()
         lastMutesUpdate = nil
-        
+
       case .blocks:
+        blockCacheGeneration &+= 1
+        activeBlockRefreshTask?.cancel()
+        activeBlockRefreshTask = nil
+        pendingBlockAdditions.removeAll()
+        pendingBlockRemovals.removeAll()
         blockCache.removeAll()
         lastBlocksUpdate = nil
-        
+
       case .all:
+        cancelInFlightCacheRefreshes()
         followingCache.removeAll()
         muteCache.removeAll()
         blockCache.removeAll()
@@ -282,10 +318,50 @@ final class GraphManager {
       return true // No data cached, need to fetch
     }
     
-    let timeSinceUpdate = Date().timeIntervalSince(lastUpdate)
-    return timeSinceUpdate > cacheExpirationTime
+    let timeSinceUpdate = nowProvider().timeIntervalSince(lastUpdate)
+    return timeSinceUpdate >= cacheExpirationTime
   }
-  
+
+  /// Cancels any in-flight mute or block cache refresh tasks and advances generation fences
+  /// so stale pagination responses cannot overwrite caches after account switch or sign-out.
+  @MainActor
+  func cancelInFlightCacheRefreshes() {
+    muteCacheGeneration &+= 1
+    blockCacheGeneration &+= 1
+    activeMuteRefreshTask?.cancel()
+    activeMuteRefreshTask = nil
+    activeBlockRefreshTask?.cancel()
+    activeBlockRefreshTask = nil
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+  }
+
+  /// Hydrates mute and block caches lazily when their TTL has expired.
+  /// Errors are logged and swallowed while preserving any last-known-good cached values.
+  func hydrateMuteAndBlockCachesIfNeeded(force: Bool = false) async {
+    async let mutes: Void = {
+      do {
+        _ = try await self.refreshMuteCache(force: force)
+      } catch is CancellationError {
+        return
+      } catch {
+        self.logger.error("Background mute cache hydration failed: \(error.localizedDescription)")
+      }
+    }()
+    async let blocks: Void = {
+      do {
+        _ = try await self.refreshBlockCache(force: force)
+      } catch is CancellationError {
+        return
+      } catch {
+        self.logger.error("Background block cache hydration failed: \(error.localizedDescription)")
+      }
+    }()
+    _ = await (mutes, blocks)
+  }
+
   /// Enum for specifying which caches to invalidate
   enum CacheType: CaseIterable {
     case following
@@ -293,18 +369,18 @@ final class GraphManager {
     case blocks
     case all
   }
-  
+
   /// Force refresh all caches (user-initiated)
   func refreshAllCaches() async throws {
     await MainActor.run {
-      invalidateCache(for: .userInitiated, cacheTypes: .all)
+      invalidateCache(for: .userInitiated, cacheTypes: .following)
     }
-    
-    // Fetch fresh data
+
+    // Fetch fresh data while preserving last-known-good mute and block caches on error
     async let following = refreshFollowingCache()
-    async let mutes = refreshMuteCache()
-    async let blocks = refreshBlockCache()
-    
+    async let mutes = refreshMuteCache(force: true)
+    async let blocks = refreshBlockCache(force: true)
+
     // Wait for all to complete
     _ = try await (following, mutes, blocks)
   }
@@ -313,11 +389,13 @@ final class GraphManager {
   func updateClient(_ client: ATProtoClient?) {
     self.atProtoClient = client
 
-    // Clear caches when client changes
+    // Clear caches and cancel stale refreshes when client changes
     Task { @MainActor in
+      cancelInFlightCacheRefreshes()
       followingCache.removeAll()
       muteCache.removeAll()
       blockCache.removeAll()
+      threadMuteOverrides.removeAll()
       lastFollowingUpdate = nil
       lastMutesUpdate = nil
       lastBlocksUpdate = nil
@@ -1039,52 +1117,108 @@ final class GraphManager {
     }
   }
 
-  /// Refreshes the cached list of blocked users
+  /// Refreshes the cached list of blocked users with TTL guarding and in-flight coalescing.
+  /// - Parameter force: When `true`, bypasses the TTL guard and fetches fresh data from the server.
   /// - Returns: The list of blocked profile DIDs
   @discardableResult
-  func refreshBlockCache() async throws -> Set<String> {  // Added throws
-    // Ensure client exists
-    guard let client = atProtoClient else {
+  func refreshBlockCache(force: Bool = false) async throws -> Set<String> {
+    let resolution = await startOrJoinBlockRefreshTask(force: force)
+    if let cached = resolution.cached {
+      return cached
+    }
+    guard let task = resolution.task else {
+      return await blockCache
+    }
+    return try await task.value
+  }
+
+  @MainActor
+  private func startOrJoinBlockRefreshTask(
+    force: Bool
+  ) -> (cached: Set<String>?, task: Task<Set<String>, Error>?) {
+    if let existingTask = activeBlockRefreshTask {
+      return (nil, existingTask)
+    }
+
+    if !force && isCacheValid(lastUpdate: lastBlocksUpdate) {
+      return (blockCache, nil)
+    }
+
+    let generation = blockCacheGeneration
+    let pageOverride = fetchBlocksPageOverride
+    let client = atProtoClient
+    let logger = self.logger
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+
+    let task = Task<Set<String>, Error> { @MainActor [weak self] in
+      defer { self?.finishBlockRefreshTask(generation: generation) }
+      let fetchPage = try Self.makeBlockPageFetcher(
+        pageOverride: pageOverride,
+        client: client,
+        logger: logger
+      )
+      do {
+        let collectedBlocks = try await Self.fetchAllDIDPages(fetchPage: fetchPage)
+        guard let self, !Task.isCancelled, self.blockCacheGeneration == generation else {
+          throw CancellationError()
+        }
+        return self.commitBlockRefresh(collectedBlocks)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        logger.error("Error fetching blocks: \(error.localizedDescription)")
+        throw error
+      }
+    }
+
+    activeBlockRefreshTask = task
+    return (nil, task)
+  }
+
+  @MainActor
+  private func finishBlockRefreshTask(generation: UInt64) {
+    guard blockCacheGeneration == generation else { return }
+    activeBlockRefreshTask = nil
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+  }
+
+  @MainActor
+  private func commitBlockRefresh(_ collectedBlocks: Set<String>) -> Set<String> {
+    var mergedBlocks = collectedBlocks
+    mergedBlocks.subtract(pendingBlockRemovals)
+    mergedBlocks.formUnion(pendingBlockAdditions)
+    pendingBlockAdditions.removeAll()
+    pendingBlockRemovals.removeAll()
+    blockCache = mergedBlocks
+    lastBlocksUpdate = nowProvider()
+    return mergedBlocks
+  }
+
+  private static func makeBlockPageFetcher(
+    pageOverride: (@Sendable (String?) async throws -> PaginatedDIDPage)?,
+    client: ATProtoClient?,
+    logger: Logger
+  ) throws -> @Sendable (String?) async throws -> PaginatedDIDPage {
+    if let pageOverride {
+      return pageOverride
+    }
+    guard let client else {
       logger.error("ATProtoClient is nil, cannot get blocks")
       throw GraphError.clientNotInitialized
     }
-
-    var collectedBlocks = Set<String>()  // Local set for accumulation
-    var cursor: String?
-
-    do {  // Wrap network calls in do-catch
-      repeat {
-        let params = AppBskyGraphGetBlocks.Parameters(limit: 100, cursor: cursor)
-        // Network call inside the loop
-        let (responseCode, response) = try await client.app.bsky.graph.getBlocks(input: params)
-
-        guard responseCode == 200, let response = response else {
-          logger.error("Failed to get blocks with response code \(responseCode)")
-          throw GraphManagerError.failedToFetchBlocks
-        }
-
-        // Modify local variable *after* await
-        for profile in response.blocks {
-            collectedBlocks.insert(profile.did.didString())
-        }
-
-        cursor = response.cursor
-      } while cursor != nil
-        
-        let collectedBlocks = collectedBlocks
-      // Update MainActor property once at the end
-      await MainActor.run {
-        blockCache = collectedBlocks
-        lastBlocksUpdate = Date()
+    return { cursor in
+      let params = AppBskyGraphGetBlocks.Parameters(limit: 100, cursor: cursor)
+      let (responseCode, response) = try await client.app.bsky.graph.getBlocks(input: params)
+      guard responseCode == 200, let response = response else {
+        logger.error("Failed to get blocks with response code \(responseCode)")
+        throw GraphManagerError.failedToFetchBlocks
       }
-      return collectedBlocks  // Return the result
-    } catch {
-      logger.error("Error fetching blocks: \(error.localizedDescription)")
-      // Use comprehensive cache invalidation strategy for errors
-      await MainActor.run {
-        invalidateCache(for: .errorOccurred, cacheTypes: .blocks)
-      }
-      throw error  // Re-throw the error
+      return PaginatedDIDPage(
+        dids: response.blocks.map { $0.did.didString() },
+        cursor: response.cursor
+      )
     }
   }
 
@@ -1226,53 +1360,132 @@ final class GraphManager {
     }
   }
 
-  /// Refreshes the cached list of muted users
+  /// Refreshes the cached list of muted users with TTL guarding and in-flight coalescing.
+  /// - Parameter force: When `true`, bypasses the TTL guard and fetches fresh data from the server.
   /// - Returns: The list of muted profile DIDs
   @discardableResult
-  func refreshMuteCache() async throws -> Set<String> {  // Added throws
-    // Ensure client exists
-    guard let client = atProtoClient else {
-      logger.error("ATProtoClient is nil, cannot get mutes")
-      throw GraphError.clientNotInitialized  // Throw error if client is nil
+  func refreshMuteCache(force: Bool = false) async throws -> Set<String> {
+    let resolution = await startOrJoinMuteRefreshTask(force: force)
+    if let cached = resolution.cached {
+      return cached
+    }
+    guard let task = resolution.task else {
+      return await muteCache
+    }
+    return try await task.value
+  }
+
+  @MainActor
+  private func startOrJoinMuteRefreshTask(
+    force: Bool
+  ) -> (cached: Set<String>?, task: Task<Set<String>, Error>?) {
+    if let existingTask = activeMuteRefreshTask {
+      return (nil, existingTask)
     }
 
-    var collectedMutes = Set<String>()  // Local set for accumulation
+    if !force && isCacheValid(lastUpdate: lastMutesUpdate) {
+      return (muteCache, nil)
+    }
+
+    let generation = muteCacheGeneration
+    let pageOverride = fetchMutesPageOverride
+    let client = atProtoClient
+    let logger = self.logger
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+
+    let task = Task<Set<String>, Error> { @MainActor [weak self] in
+      defer { self?.finishMuteRefreshTask(generation: generation) }
+      let fetchPage = try Self.makeMutePageFetcher(
+        pageOverride: pageOverride,
+        client: client,
+        logger: logger
+      )
+      do {
+        let collectedMutes = try await Self.fetchAllDIDPages(fetchPage: fetchPage)
+        guard let self, !Task.isCancelled, self.muteCacheGeneration == generation else {
+          throw CancellationError()
+        }
+        return self.commitMuteRefresh(collectedMutes)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        logger.error("Error fetching mutes: \(error.localizedDescription)")
+        throw error
+      }
+    }
+
+    activeMuteRefreshTask = task
+    return (nil, task)
+  }
+
+  @MainActor
+  private func finishMuteRefreshTask(generation: UInt64) {
+    guard muteCacheGeneration == generation else { return }
+    activeMuteRefreshTask = nil
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+  }
+
+  @MainActor
+  private func commitMuteRefresh(_ collectedMutes: Set<String>) -> Set<String> {
+    var mergedMutes = collectedMutes
+    mergedMutes.subtract(pendingMuteRemovals)
+    mergedMutes.formUnion(pendingMuteAdditions)
+    pendingMuteAdditions.removeAll()
+    pendingMuteRemovals.removeAll()
+    muteCache = mergedMutes
+    lastMutesUpdate = nowProvider()
+    return mergedMutes
+  }
+
+  private static func makeMutePageFetcher(
+    pageOverride: (@Sendable (String?) async throws -> PaginatedDIDPage)?,
+    client: ATProtoClient?,
+    logger: Logger
+  ) throws -> @Sendable (String?) async throws -> PaginatedDIDPage {
+    if let pageOverride {
+      return pageOverride
+    }
+    guard let client else {
+      logger.error("ATProtoClient is nil, cannot get mutes")
+      throw GraphError.clientNotInitialized
+    }
+    return { cursor in
+      let params = AppBskyGraphGetMutes.Parameters(limit: 100, cursor: cursor)
+      let (responseCode, response) = try await client.app.bsky.graph.getMutes(input: params)
+      guard responseCode == 200, let response = response else {
+        logger.error("Failed to get mutes with response code \(responseCode)")
+        throw GraphManagerError.failedToFetchMutes
+      }
+      return PaginatedDIDPage(
+        dids: response.mutes.map { $0.did.didString() },
+        cursor: response.cursor
+      )
+    }
+  }
+
+  private static func fetchAllDIDPages(
+    fetchPage: @Sendable (String?) async throws -> PaginatedDIDPage
+  ) async throws -> Set<String> {
+    var collected = Set<String>()
     var cursor: String?
 
-    do {  // Wrap network calls in do-catch
-      repeat {
-        let params = AppBskyGraphGetMutes.Parameters(limit: 100, cursor: cursor)
-        // Network call inside the loop
-        let (responseCode, response) = try await client.app.bsky.graph.getMutes(input: params)
-
-        guard responseCode == 200, let response = response else {
-          logger.error("Failed to get mutes with response code \(responseCode)")
-          throw GraphManagerError.failedToFetchMutes
-        }
-
-        // Modify local variable *after* await
-        for profile in response.mutes {
-            collectedMutes.insert(profile.did.didString())
-        }
-
-        cursor = response.cursor
-      } while cursor != nil
-
-        let collectedMutes = collectedMutes
-      // Update MainActor property once at the end
-      await MainActor.run {
-        muteCache = collectedMutes
-        lastMutesUpdate = Date()
+    repeat {
+      try Task.checkCancellation()
+      let page = try await fetchPage(cursor)
+      for did in page.dids {
+        collected.insert(did)
       }
-      return collectedMutes  // Return the result
-    } catch {
-      logger.error("Error fetching mutes: \(error.localizedDescription)")
-      // Use comprehensive cache invalidation strategy for errors
-      await MainActor.run {
-        invalidateCache(for: .errorOccurred, cacheTypes: .mutes)
+      let nextCursor = page.cursor
+      if nextCursor == cursor || nextCursor?.isEmpty == true {
+        cursor = nil
+      } else {
+        cursor = nextCursor
       }
-      throw error  // Re-throw the error
-    }
+    } while cursor != nil
+
+    return collected
   }
 
   // MARK: - Thread Muting
@@ -1634,7 +1847,7 @@ final class GraphManager {
       return false
     }
 
-    return Date().timeIntervalSince(lastUpdate) < cacheExpirationTime
+    return nowProvider().timeIntervalSince(lastUpdate) < cacheExpirationTime
   }
 
   /// Updates the following cache with a new entry
@@ -1662,35 +1875,45 @@ final class GraphManager {
   /// Adds a DID to the block cache
   /// - Parameter did: The DID to add to the block cache
   @MainActor
-  private func addToBlockCache(did: String) {
+  func addToBlockCache(did: String) {
     blockCache.insert(did)
-    if lastBlocksUpdate == nil {
-      lastBlocksUpdate = Date()
+    if activeBlockRefreshTask != nil {
+      pendingBlockRemovals.remove(did)
+      pendingBlockAdditions.insert(did)
     }
   }
 
   /// Removes a DID from the block cache
   /// - Parameter did: The DID to remove from the block cache
   @MainActor
-  private func removeFromBlockCache(did: String) {
+  func removeFromBlockCache(did: String) {
     blockCache.remove(did)
+    if activeBlockRefreshTask != nil {
+      pendingBlockAdditions.remove(did)
+      pendingBlockRemovals.insert(did)
+    }
   }
 
   /// Adds a DID to the mute cache
   /// - Parameter did: The DID to add to the mute cache
   @MainActor
-  private func addToMuteCache(did: String) {
+  func addToMuteCache(did: String) {
     muteCache.insert(did)
-    if lastMutesUpdate == nil {
-      lastMutesUpdate = Date()
+    if activeMuteRefreshTask != nil {
+      pendingMuteRemovals.remove(did)
+      pendingMuteAdditions.insert(did)
     }
   }
 
   /// Removes a DID from the mute cache
   /// - Parameter did: The DID to remove from the mute cache
   @MainActor
-  private func removeFromMuteCache(did: String) {
+  func removeFromMuteCache(did: String) {
     muteCache.remove(did)
+    if activeMuteRefreshTask != nil {
+      pendingMuteAdditions.remove(did)
+      pendingMuteRemovals.insert(did)
+    }
   }
 
   /// Invalidates the following cache

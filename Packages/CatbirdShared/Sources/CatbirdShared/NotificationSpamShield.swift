@@ -55,7 +55,7 @@ public enum NotificationSpamShield {
     "mention-spam",
     "solicitation-funnel",
     "compromised-account",
-    "catbird-spam",
+    "catbird-spam"
   ]
 
   /// First-party Catbird labeler DIDs trusted for Catbird spam labels alongside the user's
@@ -63,7 +63,7 @@ public enum NotificationSpamShield {
   public static let catbirdSpamLabelerDIDs: Set<String> = [
     "did:web:labeler.catbird.blue",
     "did:web:intel.catbird.blue",
-    "did:web:catbird.blue",
+    "did:web:catbird.blue"
   ]
 
   /// Non-social push types (encrypted chat, DMs, device security alerts, circles) that must
@@ -75,7 +75,7 @@ public enum NotificationSpamShield {
     "mls_message_request",
     "mls_device_added",
     "deviceadded",
-    "circle_activity",
+    "circle_activity"
   ]
 
   public static func isSpamLabelValue(_ rawValue: String) -> Bool {
@@ -125,6 +125,7 @@ public enum NotificationSpamShield {
     return String(authority).lowercased()
   }
 
+  // swiftlint:disable function_parameter_count - Public API matches ATProto push/notification fields
   /// Evaluates local zero-latency structural cloak signals on a notification or push.
   ///
   /// - V1 (`selfURIReplyCloak`): `reply.parent.uri == postURI` or `reply.root.uri == postURI`.
@@ -143,6 +144,7 @@ public enum NotificationSpamShield {
     recipientDID: String?,
     isAuthorFollowed: Bool
   ) -> NotificationSpamSignal? {
+    // swiftlint:enable function_parameter_count
     let normalizedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let normPostURI = canonicalATURI(postURI)
     let normParentURI = canonicalATURI(replyParentURI)
@@ -190,20 +192,13 @@ public enum NotificationSpamShield {
     recipientDID: String? = nil,
     isAuthorFollowed: Bool = false
   ) -> NotificationSpamVerdict {
-    if (userInfo[suppressedForSpamCloakKey] as? Bool) == true {
-      let reason = (userInfo[spamCloakReasonKey] as? String)?.lowercased()
-      switch reason {
-      case "self_uri_reply_cloak":
-        return NotificationSpamVerdict(signal: .selfURIReplyCloak)
-      case "own_repo_cold_mention_cloak":
-        return NotificationSpamVerdict(signal: .ownRepoColdMentionCloak)
-      default:
-        return NotificationSpamVerdict(signal: .spamLabel("spam"))
-      }
+    if let prefolded = prefoldedSpamVerdict(from: userInfo) {
+      return prefolded
     }
 
-    let rawType = stringValue(userInfo, keys: ["type", "kind"])?.lowercased()
-    if let rawType, exemptPushTypes.contains(rawType) {
+    if let rawType = stringValue(userInfo, keys: ["type", "kind"])?.lowercased(),
+      exemptPushTypes.contains(rawType)
+    {
       return .allow
     }
 
@@ -212,18 +207,16 @@ public enum NotificationSpamShield {
     }
 
     let reason = stringValue(userInfo, keys: ["reason", "notification_type", "type"]) ?? ""
-    guard !reason.isEmpty else { return .allow }
-    if exemptPushTypes.contains(reason.lowercased()) {
+    guard !reason.isEmpty, !exemptPushTypes.contains(reason.lowercased()) else {
       return .allow
     }
 
     let actorDID = stringValue(userInfo, keys: ["actorDid", "actor_did", "senderDid", "sender_did"])
     let eventPath = stringValue(userInfo, keys: ["eventPath", "event_path"])
-    let derivedEventURI: String? = {
-      guard let actorDID, let eventPath, !eventPath.isEmpty else { return nil }
-      return "at://\(actorDID)/\(eventPath)"
-    }()
-
+    let derivedEventURI =
+      (actorDID != nil && eventPath?.isEmpty == false)
+      ? "at://\(actorDID!)/\(eventPath!)"
+      : nil
     let postURI =
       stringValue(userInfo, keys: ["postUri", "post_uri", "uri", "notifUri", "notif_uri"])
       ?? derivedEventURI
@@ -239,12 +232,11 @@ public enum NotificationSpamShield {
 
     let resolvedRecipient =
       recipientDID ?? stringValue(userInfo, keys: ["recipientDid", "recipient_did", "did"])
-
     let followed =
       isAuthorFollowed
       || boolValue(userInfo, keys: ["actorFollowed", "actor_followed", "isFollowed", "is_followed"])
 
-    if let signal = evaluateStructuralCloak(
+    let signal = evaluateStructuralCloak(
       reason: reason,
       postURI: postURI,
       authorDID: actorDID,
@@ -252,16 +244,35 @@ public enum NotificationSpamShield {
       replyRootURI: replyRootURI,
       recipientDID: resolvedRecipient,
       isAuthorFollowed: followed
-    ) {
-      return NotificationSpamVerdict(signal: signal)
-    }
+    )
+    return signal.map { NotificationSpamVerdict(signal: $0) } ?? .allow
+  }
+}
 
-    return .allow
+// MARK: - UserInfo Extraction Helpers
+
+extension NotificationSpamShield {
+  fileprivate struct PushLabelKey: Hashable {
+    let src: String
+    let uri: String
+    let val: String
   }
 
-  // MARK: - UserInfo Extraction Helpers
+  fileprivate static func prefoldedSpamVerdict(
+    from userInfo: [AnyHashable: Any]
+  ) -> NotificationSpamVerdict? {
+    guard (userInfo[suppressedForSpamCloakKey] as? Bool) == true else { return nil }
+    switch (userInfo[spamCloakReasonKey] as? String)?.lowercased() {
+    case "self_uri_reply_cloak":
+      return NotificationSpamVerdict(signal: .selfURIReplyCloak)
+    case "own_repo_cold_mention_cloak":
+      return NotificationSpamVerdict(signal: .ownRepoColdMentionCloak)
+    default:
+      return NotificationSpamVerdict(signal: .spamLabel("spam"))
+    }
+  }
 
-  private static func stringValue(_ dict: [AnyHashable: Any], keys: [String]) -> String? {
+  fileprivate static func stringValue(_ dict: [AnyHashable: Any], keys: [String]) -> String? {
     for key in keys {
       if let raw = dict[key] as? String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,7 +282,7 @@ public enum NotificationSpamShield {
     return nil
   }
 
-  private static func boolValue(_ dict: [AnyHashable: Any], keys: [String]) -> Bool {
+  fileprivate static func boolValue(_ dict: [AnyHashable: Any], keys: [String]) -> Bool {
     for key in keys {
       if let boolVal = dict[key] as? Bool {
         if boolVal { return true }
@@ -285,7 +296,7 @@ public enum NotificationSpamShield {
     return false
   }
 
-  private static func firstActiveSpamLabel(in userInfo: [AnyHashable: Any]) -> String? {
+  fileprivate static func firstActiveSpamLabel(in userInfo: [AnyHashable: Any]) -> String? {
     let labelKeys = [
       "labels",
       "spamLabels",
@@ -294,42 +305,60 @@ public enum NotificationSpamShield {
       "catbird_labels",
       "spamLabel",
       "spam_label",
-      "label",
+      "label"
     ]
     for key in labelKeys {
       guard let raw = userInfo[key] else { continue }
-      if let single = raw as? String {
-        for part in single.split(separator: ",") {
-          let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-          if spamLabelValues.contains(token) { return token }
-        }
-      } else if let strings = raw as? [String] {
-        for entry in strings {
-          let token = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-          if spamLabelValues.contains(token) { return token }
-        }
-      } else if let objects = raw as? [[String: Any]] {
-        var negated = Set<String>()
-        var positives: [String] = []
-        for obj in objects {
-          guard let val = (obj["val"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                !val.isEmpty
-          else { continue }
-          if (obj["neg"] as? Bool) == true {
-            negated.insert(val)
-          } else {
-            positives.append(val)
-          }
-        }
-        for val in positives where !negated.contains(val) && spamLabelValues.contains(val) {
-          return val
-        }
+      if let matched = firstActiveSpamLabel(inRawValue: raw) {
+        return matched
       }
     }
     return nil
   }
 
-  private static func extractRecordReplyURIs(from userInfo: [AnyHashable: Any]) -> (parent: String?, root: String?) {
+  fileprivate static func firstActiveSpamLabel(inRawValue raw: Any) -> String? {
+    if let single = raw as? String {
+      return
+        single
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        .first { spamLabelValues.contains($0) }
+    }
+    if let strings = raw as? [String] {
+      return
+        strings
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        .first { spamLabelValues.contains($0) }
+    }
+    if let objects = raw as? [[String: Any]] {
+      return firstActiveSpamLabel(inObjects: objects)
+    }
+    return nil
+  }
+
+  fileprivate static func firstActiveSpamLabel(inObjects objects: [[String: Any]]) -> String? {
+    var negated = Set<PushLabelKey>()
+    var positives: [PushLabelKey] = []
+    for obj in objects {
+      guard
+        let val = (obj["val"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+        !val.isEmpty
+      else { continue }
+      let src = (obj["src"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+      let uri = (obj["uri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let key = PushLabelKey(src: src, uri: uri, val: val)
+      if (obj["neg"] as? Bool) == true {
+        negated.insert(key)
+      } else {
+        positives.append(key)
+      }
+    }
+    return positives.first { !negated.contains($0) && spamLabelValues.contains($0.val) }?.val
+  }
+
+  fileprivate static func extractRecordReplyURIs(
+    from userInfo: [AnyHashable: Any]
+  ) -> (parent: String?, root: String?) {
     let recordDict: [String: Any]?
     if let dict = userInfo["record"] as? [String: Any] {
       recordDict = dict

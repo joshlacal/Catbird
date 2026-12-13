@@ -943,6 +943,7 @@ final class AppState {
       throw AccountServiceWork.BarrierError.accountChanged
     }
     accountServiceWork.suspend()
+    graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
     feedFeedbackManager.discardPending()
@@ -1044,6 +1045,7 @@ final class AppState {
     // The drain above finished every admitted task, including a startup cancelled before it ran.
     mlsStartupTask = nil
     startMLSIfEnabled()
+    scheduleGraphCacheHydration()
   }
 
   /// Whether MLS / Spaces runtime work is permitted for this account: encrypted chat is on
@@ -1204,6 +1206,7 @@ final class AppState {
     appSettings.detachModelContext()
     preferencesManager.detachModelContext()
     accountServiceWork.suspend()
+    graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
     feedFeedbackManager.discardPending()
@@ -1367,6 +1370,7 @@ final class AppState {
     )
 
     if isAuthenticated {
+      scheduleGraphCacheHydration()
       accountServiceWork.start { [self] in
         // Load current user profile, account list, and activity subscriptions concurrently with
         // preferences sync so none serialize the launch background work.
@@ -1451,8 +1455,7 @@ final class AppState {
       self.updateChatUnreadCount()
     }
 
-    graphManager = GraphManager(atProtoClient: client)
-    graphManager.muteStateDidChange = makeMuteStateObserver()
+    resetGraphManager(for: client)
     timedMuteManager.activate(environment: makeTimedMuteEnvironment())
     blockedAuthorHydrator = makeBlockedAuthorHydrator()
     listManager.updateClient(client)
@@ -4646,6 +4649,7 @@ final class AppState {
         Task { @MainActor [weak self] in
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
+          self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
           await self.probeCircleCapabilities()
         }
@@ -4659,6 +4663,7 @@ final class AppState {
         Task { @MainActor [weak self] in
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
+          self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
           await self.probeCircleCapabilities()
         }
@@ -5635,8 +5640,7 @@ final class AppState {
     accountServiceWork.start { [self] in
       await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
     }
-    graphManager = GraphManager(atProtoClient: newClient)
-    graphManager.muteStateDidChange = makeMuteStateObserver()
+    resetGraphManager(for: newClient)
     blockedAuthorHydrator = makeBlockedAuthorHydrator()
     listManager.updateClient(newClient)
     // Update notification manager (async operation)
@@ -5659,6 +5663,27 @@ final class AppState {
   }
 
   // MARK: - Social Graph Methods
+
+  @MainActor
+  private func resetGraphManager(for client: ATProtoClient) {
+    graphManager.cancelInFlightCacheRefreshes()
+    graphManager = GraphManager(atProtoClient: client)
+    graphManager.muteStateDidChange = makeMuteStateObserver()
+    scheduleGraphCacheHydration()
+  }
+
+  /// Lazily hydrates mute and block caches in the background when their TTL has expired.
+  /// Fenced by `accountServiceWork` so account switches and sign-out cancel in-flight work.
+  @MainActor
+  @discardableResult
+  func scheduleGraphCacheHydration(force: Bool = false) -> Task<Void, Never>? {
+    guard !accountServiceWork.isSuspended else { return nil }
+    let targetGraphManager = graphManager
+    return accountServiceWork.start(priority: .utility) { [weak self] in
+      guard let self, self.graphManager === targetGraphManager else { return }
+      await targetGraphManager.hydrateMuteAndBlockCachesIfNeeded(force: force)
+    }
+  }
 
   func follow(did: String) async throws -> Bool {
     // graphManager is non-optional, direct access is safe if initialized correctly
