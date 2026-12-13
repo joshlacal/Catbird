@@ -333,5 +333,163 @@ struct ComposerOutboxTests {
     #expect(!DraftPhotoSandbox.exists(discardedPhoto))
     #expect(outbox.items.isEmpty)
   }
+
+  @Test("Persists composer_outbox.json in Application Support with backup exclusion, 0o600 permissions, and protection")
+  func storageProtectionAndLocation() async throws {
+    let defaultURL = ComposerOutbox.queueFileURL
+    #expect(defaultURL.lastPathComponent == "composer_outbox.json")
+    #expect(defaultURL.deletingLastPathComponent().lastPathComponent == "Catbird")
+    #expect(defaultURL.path.contains("Application Support"))
+
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    _ = await outbox.enqueue(
+      draft: sampleDraft(text: "Private queued post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lprotected001"]
+    )
+
+    #expect(FileManager.default.fileExists(atPath: queueURL.path))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(queueURL))
+    let attributes = try FileManager.default.attributesOfItem(atPath: queueURL.path)
+    let permissions = try #require(attributes[.posixPermissions] as? Int)
+    #expect((permissions & 0o777) == 0o600)
+    #if os(iOS)
+      #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
+    #endif
+  }
+
+  @Test("Migrates legacy Documents outbox file to protected storage and deletes the legacy file")
+  func legacyMigrationDeletesOldFileAndProtectsNewFile() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let legacyURL = dir.appendingPathComponent("legacy_composer_outbox.json")
+    let legacyItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: sampleDraft(text: "Legacy queued post"),
+      recordKeys: ["3llegacy000001"],
+      status: .sending
+    )
+    let encoded = try JSONEncoder().encode([legacyItem])
+    try encoded.write(to: legacyURL, options: .atomic)
+
+    let migrated = ComposerOutbox(queueURL: queueURL, legacyQueueURL: legacyURL)
+
+    #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+    #expect(FileManager.default.fileExists(atPath: queueURL.path))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(queueURL))
+    let attributes = try FileManager.default.attributesOfItem(atPath: queueURL.path)
+    let permissions = try #require(attributes[.posixPermissions] as? Int)
+    #expect((permissions & 0o777) == 0o600)
+    let restored = try #require(migrated.items(for: "did:plc:alice").first)
+    #expect(restored.id == legacyItem.id)
+    #expect(restored.status == .pending)
+  }
+
+  @Test("removeAll(accountDID:) purges only the target account, removes empty queue file, and reports removed media")
+  func removeAllIsAccountScoped() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let alicePhoto = try sandbox.managedFile()
+    let bobPhoto = try sandbox.managedFile()
+    let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue)
+
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: alicePhoto),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lalice0000001"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: bobPhoto),
+      accountDID: "did:plc:bob",
+      recordKeys: ["3lbob000000001"]
+    )
+
+    var cleanedForAlice: Set<String> = []
+    let removedAliceMedia = outbox.removeAll(accountDID: "did:plc:alice") { urls in
+      cleanedForAlice = urls
+      #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
+      _ = sandbox.janitor().removeUnreferenced(urls)
+    }
+
+    #expect(removedAliceMedia == [alicePhoto.absoluteString])
+    #expect(cleanedForAlice == [alicePhoto.absoluteString])
+    #expect(!DraftPhotoSandbox.exists(alicePhoto))
+    #expect(DraftPhotoSandbox.exists(bobPhoto))
+    #expect(outbox.items(for: "did:plc:bob").count == 1)
+    #expect(FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
+
+    // Removing the last remaining account deletes composer_outbox.json from disk.
+    outbox.removeAll(accountDID: "did:plc:bob") { urls in
+      _ = sandbox.janitor().removeUnreferenced(urls)
+    }
+    #expect(outbox.items.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
+    #expect(!DraftPhotoSandbox.exists(bobPhoto))
+  }
+
+  @Test("BGTaskSchedulerManager schedules only when the active authenticated account has retryable outbox items")
+  func bgTaskSchedulingIsScopedToActiveAccount() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    _ = await outbox.enqueue(
+      draft: sampleDraft(text: "Alice retryable post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lalice0000001"]
+    )
+
+    // No active account -> must cancel, never submit.
+    var submitCount = 0
+    var cancelCount = 0
+    let scheduledWhenSignedOut = BGTaskSchedulerManager.schedule(
+      activeAccountDID: nil,
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledWhenSignedOut)
+    #expect(submitCount == 0)
+    #expect(cancelCount == 1)
+
+    // Active account is Bob (no items), only inactive Alice has retryable items -> must cancel.
+    let scheduledForInactiveOwner = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:bob",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledForInactiveOwner)
+    #expect(submitCount == 0)
+    #expect(cancelCount == 2)
+
+    // Active account is Alice with a retryable item -> must submit.
+    let scheduledForActiveOwner = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:alice",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(scheduledForActiveOwner)
+    #expect(submitCount == 1)
+    #expect(cancelCount == 2)
+
+    // After Alice's outbox is purged, scheduling for Alice must cancel.
+    outbox.removeAll(accountDID: "did:plc:alice")
+    let scheduledAfterPurge = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:alice",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledAfterPurge)
+    #expect(submitCount == 1)
+    #expect(cancelCount == 3)
+  }
 }
 #endif

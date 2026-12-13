@@ -20,7 +20,7 @@ struct AdvancedSettingsHubView: View {
         )
         SettingsLink(
           screen: .troubleshooting,
-          summary: "App diagnostics, chat problem details, and encrypted chat reset",
+          summary: "Chat diagnostics and encrypted chat reset",
           systemImage: "stethoscope",
           family: .advanced
         )

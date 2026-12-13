@@ -15,6 +15,10 @@ and fails if any of the following guardrails are violated:
      `./Catbird/.github/actions/setup-xcode-workspace` and must not directly
      invoke `xcodebuild -downloadComponent MetalToolchain` or
      `xcodebuild -resolvePackageDependencies`.
+  7. No `run:` block may pass `-skipMacroValidation`.
+  8. No `run:` block may interpolate untrusted GitHub contexts (such as
+     `github.ref_name`, `github.head_ref`, `github.base_ref`, or PR/issue/commit
+     titles/bodies/messages) directly via `${{ ... }}`; pass them through `env:`.
 
 Uses only the Python 3 standard library so it runs without third-party packages
 on GitHub-hosted Linux runners and local developer machines.
@@ -37,9 +41,27 @@ BLOCK_SCALAR_RE = re.compile(r"^[|>][0-9+-]*$")
 KEY_VALUE_RE = re.compile(
     r"""^(?P<key>'[^']*'|"[^"]*"|[A-Za-z0-9_.-]+)\s*:(?:\s+(?P<val>.*))?$"""
 )
+GITHUB_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}")
+UNTRUSTED_RUN_CONTEXT_RE = re.compile(
+    r"\b("
+    r"github\.ref_name"
+    r"|github\.head_ref"
+    r"|github\.base_ref"
+    r"|github\.event\.pull_request\.(?:title|body|head\.(?:ref|label))"
+    r"|github\.event\.issue\.(?:title|body)"
+    r"|github\.event\.comment\.body"
+    r"|github\.event\.review\.body"
+    r"|github\.event\.head_commit\.message"
+    r"|github\.event\.commits"
+    r")\b"
+)
+SKIP_MACRO_VALIDATION_RE = re.compile(r"(?:^|[\s'\"=])-skipMacroValidation(?=$|[\s'\"\\])")
 SETUP_XCODE_WORKSPACE_ACTION = "./Catbird/.github/actions/setup-xcode-workspace"
 XCODEBUILD_CMD_RE = re.compile(
     r"""(?:^|[;&|(`]|(?:\b(?:then|do|else|elif|if)\s+)|(?:!\s+)|(?:\b[A-Za-z_][A-Za-z0-9_]*=\S+\s+))\s*(?:[^\s;&|(`]*/)?xcodebuild(?:\s|$)"""
+)
+XCODEBUILD_TEST_WITHOUT_BUILDING_RE = re.compile(
+    r"""\bxcodebuild\b[^\n]*\btest-without-building\b"""
 )
 DIRECT_METAL_TOOLCHAIN_RE = re.compile(
     r"""\bxcodebuild\b[^\n]*-downloadComponent\s+MetalToolchain\b"""
@@ -444,9 +466,29 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
                 if uses_ref == SETUP_XCODE_WORKSPACE_ACTION:
                     uses_setup_xcode = True
 
+            for run_lineno, run_line in step.run_lines:
+                # GitHub Actions substitutes `${{ ... }}` before bash parses comments,
+                # so inspect every line in the run block for untrusted expressions.
+                for expr_match in GITHUB_EXPR_RE.finditer(run_line):
+                    expr_body = expr_match.group(1)
+                    for ctx_match in UNTRUSTED_RUN_CONTEXT_RE.finditer(expr_body):
+                        errors.append(
+                            f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                            f"interpolates untrusted GitHub context '{ctx_match.group(1)}' "
+                            "directly inside a 'run:' block. Pass it via step 'env:' instead."
+                        )
+
+                stripped_run = run_line.lstrip()
+                if not stripped_run.startswith("#") and SKIP_MACRO_VALIDATION_RE.search(run_line):
+                    errors.append(
+                        f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                        "passes '-skipMacroValidation'. Trust approved macros via "
+                        "ci_scripts/macros.json instead."
+                    )
+
             for cmd_line, cmd in iter_shell_commands(step.run_lines):
                 if XCODEBUILD_CMD_RE.search(cmd):
-                    if first_xcodebuild_line is None:
+                    if first_xcodebuild_line is None and not XCODEBUILD_TEST_WITHOUT_BUILDING_RE.search(cmd):
                         first_xcodebuild_line = cmd_line
                     if DIRECT_METAL_TOOLCHAIN_RE.search(cmd):
                         errors.append(
