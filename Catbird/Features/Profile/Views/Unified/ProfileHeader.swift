@@ -39,6 +39,18 @@ struct ProfileHeader: View {
     @State private var isActivitySubscriptionLoading = false
     @State private var activitySubscriptionError: String?
     @State private var isShowingProfileImageViewer = false
+    #if os(iOS)
+    @Environment(MediaZoomCoordinator.self) private var environmentMediaZoom: MediaZoomCoordinator?
+    @State private var avatarZoomScopeID = UUID().uuidString
+
+    private var resolvedMediaZoom: MediaZoomCoordinator {
+        environmentMediaZoom ?? .shared
+    }
+
+    private var avatarZoomID: String {
+        MediaViewerItem.itemID(scopeID: avatarZoomScopeID, index: 0)
+    }
+    #endif
     @State private var verificationInfoKind: VerificationBadgeKind?
     @State private var showUnfollowConfirmation = false
     @State private var showingAccountLabels = false
@@ -48,7 +60,9 @@ struct ProfileHeader: View {
     @State private var chatOpenError: String?
     @State private var chatOperationID: UUID?
     @Environment(SceneNavigationContext.self) private var sceneContext
+    #if os(macOS)
     @Namespace private var imageTransition
+    #endif
     private let verticalSpacing: CGFloat = 12
     private let avatarSize: CGFloat = 80
     
@@ -67,23 +81,14 @@ struct ProfileHeader: View {
                     .offset(y: -avatarSize / 2)
             }
         }
-#if os(iOS)
-        .fullScreenCover(isPresented: $isShowingProfileImageViewer) {
-            if let profile = viewModel.profile, !isAvatarConcealed {
-                ProfileImageViewerView(avatar: profile.avatar, isPresented: $isShowingProfileImageViewer, namespace: imageTransition)
-                    .navigationTransition(.zoom(sourceID: profile.avatar?.uriString() ?? "", in: imageTransition))
-            }
-        }
-        .presentationBackground(.black)
-#elseif os(macOS)
-        .sheet(isPresented: $isShowingProfileImageViewer) {
-            if let profile = viewModel.profile, !isAvatarConcealed {
-                ProfileImageViewerView(avatar: profile.avatar, isPresented: $isShowingProfileImageViewer, namespace: imageTransition)
-            }
-        }
-#endif
+        .modifier(macOSProfileAvatarSheetModifier)
         .onChange(of: isAvatarConcealed) { _, isConcealed in
-            if isConcealed { isShowingProfileImageViewer = false }
+            if isConcealed {
+                isShowingProfileImageViewer = false
+                #if os(iOS)
+                resolvedMediaZoom.dismissIfPresenting(mediaID: avatarZoomID)
+                #endif
+            }
         }
         .sheet(item: $verificationInfoKind) { kind in
             VerificationInfoSheet(
@@ -495,6 +500,64 @@ struct ProfileHeader: View {
         moderationPolicy.concealsAvatar(did: profile.did.didString(), labels: profile.labels)
     }
 
+    private var macOSProfileAvatarSheetModifier: some ViewModifier {
+        #if os(macOS)
+        MacOSProfileAvatarSheetModifier(
+            isPresented: $isShowingProfileImageViewer,
+            avatar: isAvatarConcealed ? nil : viewModel.profile?.avatar,
+            namespace: imageTransition
+        )
+        #else
+        EmptyModifier.identity
+        #endif
+    }
+
+    private func avatarZoomSourceModifier(isLabeler: Bool) -> some ViewModifier {
+        #if os(iOS)
+        ProfileAvatarZoomSourceModifier(
+            id: avatarZoomID,
+            clipShape: isLabeler ? .radius(.md) : .capsule,
+            coordinator: resolvedMediaZoom
+        )
+        #else
+        EmptyModifier.identity
+        #endif
+    }
+
+    private func openAvatarViewer() {
+        #if os(iOS)
+        guard !isAvatarConcealed,
+              let avatarURI = viewModel.profile?.avatar ?? profile.avatar,
+              let avatarURL = URL(string: avatarURI.uriString()) else {
+            return
+        }
+        let item = MediaViewerItem(
+            id: avatarZoomID,
+            fullURL: avatarURL,
+            thumbnailURL: avatarURL,
+            aspectRatio: CGSize(width: 1, height: 1),
+            altText: nil
+        )
+        var placeholders: [String: UIImage] = [:]
+        let avatarRequest = ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)
+        if let cached = ImageLoadingManager.cachedImage(for: avatarRequest) {
+            placeholders[item.id] = cached
+        }
+        let viewerTheme = MediaZoomCoordinator.defaultDarkViewerTheme(
+            accent: appState.themeManager.currentAccentColor
+        )
+        resolvedMediaZoom.presentViewer(
+            items: [item],
+            initialIndex: 0,
+            placeholderImages: placeholders,
+            fontManager: appState.fontManager,
+            theme: viewerTheme
+        )
+        #elseif os(macOS)
+        isShowingProfileImageViewer = true
+        #endif
+    }
+
     private var avatarView: some View {
         let isConcealed = isAvatarConcealed
         let canOpenAvatarViewer = !isConcealed && profile.avatar != nil
@@ -523,12 +586,12 @@ struct ProfileHeader: View {
                                 RoundedRectangle(cornerRadius: Radius.md.value, style: .continuous).fill(Color.secondary.opacity(0.3))
                             }
                         }
-                        .matchedTransitionSource(id: profile.avatar?.uriString() ?? "", in: imageTransition)
+                        .modifier(avatarZoomSourceModifier(isLabeler: true))
                     }
                 }
                 .onTapGesture {
                     if canOpenAvatarViewer {
-                        isShowingProfileImageViewer = true
+                        openAvatarViewer()
                     }
                 }
                 .modifier(AvatarViewerAccessibility(isEnabled: canOpenAvatarViewer))
@@ -563,12 +626,12 @@ struct ProfileHeader: View {
                                 Circle().fill(Color.secondary.opacity(0.3))
                             }
                         }
-                        .matchedTransitionSource(id: profile.avatar?.uriString() ?? "", in: imageTransition)
+                        .modifier(avatarZoomSourceModifier(isLabeler: false))
                     }
                 }
                 .onTapGesture {
                     if canOpenAvatarViewer {
-                        isShowingProfileImageViewer = true
+                        openAvatarViewer()
                     }
                 }
                 .modifier(AvatarViewerAccessibility(isEnabled: canOpenAvatarViewer))
@@ -1284,3 +1347,29 @@ private struct AvatarViewerAccessibility: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+private struct ProfileAvatarZoomSourceModifier: ViewModifier {
+    let id: String
+    let clipShape: MediaZoomSourceClipShape
+    let coordinator: MediaZoomCoordinator
+
+    func body(content: Content) -> some View {
+        content.mediaZoomSource(id: id, clipShape: clipShape, coordinator: coordinator)
+    }
+}
+#elseif os(macOS)
+private struct MacOSProfileAvatarSheetModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let avatar: URI?
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            if let avatar {
+                ProfileImageViewerView(avatar: avatar, isPresented: $isPresented, namespace: namespace)
+            }
+        }
+    }
+}
+#endif
