@@ -1,11 +1,11 @@
 import Foundation
-import os
 import Petrel
 import Testing
+import os
 @testable import Catbird
 
 #if canImport(FoundationModels)
-import FoundationModels
+  import FoundationModels
 #endif
 
 @Suite("Smart Filter incremental patching and model reuse")
@@ -117,38 +117,38 @@ struct SmartFilterIncrementalPatchingTests {
   }
 
   #if canImport(FoundationModels)
-  @available(iOS 26.0, macOS 26.0, *)
-  @Test("SystemPostSemanticClassifier caches SystemLanguageModel across posts")
-  func systemClassifierReusesLanguageModel() async {
-    let factoryCalls = OSAllocatedUnfairLock(initialState: 0)
-    let classifier = SystemPostSemanticClassifier {
-      factoryCalls.withLock { $0 += 1 }
-      return SystemLanguageModel(useCase: .contentTagging)
+    @available(iOS 26.0, macOS 26.0, *)
+    @Test("SystemPostSemanticClassifier caches SystemLanguageModel across posts")
+    func systemClassifierReusesLanguageModel() async {
+      let factoryCalls = OSAllocatedUnfairLock(initialState: 0)
+      let classifier = SystemPostSemanticClassifier {
+        factoryCalls.withLock { $0 += 1 }
+        return SystemLanguageModel(useCase: .contentTagging)
+      }
+
+      let first = FeedFilterCandidate(
+        cid: "bafyfirst",
+        authorDID: "did:plc:alice",
+        repostActorDID: nil,
+        kind: .original,
+        text: "First post",
+        authoredAltText: []
+      )
+      let second = FeedFilterCandidate(
+        cid: "bafysecond",
+        authorDID: "did:plc:bob",
+        repostActorDID: nil,
+        kind: .original,
+        text: "Second post",
+        authoredAltText: []
+      )
+
+      _ = try? await classifier.features(for: first)
+      _ = try? await classifier.features(for: second)
+
+      let count = factoryCalls.withLock { $0 }
+      #expect(count == 1)
     }
-
-    let first = FeedFilterCandidate(
-      cid: "bafyfirst",
-      authorDID: "did:plc:alice",
-      repostActorDID: nil,
-      kind: .original,
-      text: "First post",
-      authoredAltText: []
-    )
-    let second = FeedFilterCandidate(
-      cid: "bafysecond",
-      authorDID: "did:plc:bob",
-      repostActorDID: nil,
-      kind: .original,
-      text: "Second post",
-      authoredAltText: []
-    )
-
-    _ = try? await classifier.features(for: first)
-    _ = try? await classifier.features(for: second)
-
-    let count = factoryCalls.withLock { $0 }
-    #expect(count == 1)
-  }
   #endif
 
   @Test("SmartFilterCoordinator reuses one classifier actor and batches completed CIDs")

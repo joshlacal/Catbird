@@ -56,16 +56,16 @@ final class FeedStateManager: StateInvalidationSubscriber {
     }
     @ObservationIgnored private var postIndexByID: [String: Int]?
     @ObservationIgnored private var lastSyncedModelRevision: UInt64?
-    @ObservationIgnored private var lastSyncedSmartFilterPatchRevision: UInt64 = 0
-    @ObservationIgnored private var pendingSmartFilterChangedPostIDs: Set<String> = []
+  @ObservationIgnored private var lastSyncedSmartFilterPatchRevision: UInt64 = 0
+  @ObservationIgnored private var pendingSmartFilterChangedPostIDs: Set<String> = []
 
-    /// Consumes post IDs whose Smart Filter state changed incrementally since the last snapshot.
-    func consumeSmartFilterChangedPostIDs() -> Set<String> {
-        guard !pendingSmartFilterChangedPostIDs.isEmpty else { return [] }
-        let ids = pendingSmartFilterChangedPostIDs
-        pendingSmartFilterChangedPostIDs.removeAll(keepingCapacity: true)
-        return ids
-    }
+  /// Consumes post IDs whose Smart Filter state changed incrementally since the last snapshot.
+  func consumeSmartFilterChangedPostIDs() -> Set<String> {
+    guard !pendingSmartFilterChangedPostIDs.isEmpty else { return [] }
+    let ids = pendingSmartFilterChangedPostIDs
+    pendingSmartFilterChangedPostIDs.removeAll(keepingCapacity: true)
+    return ids
+  }
 
     @inline(__always)
     private static func samePosts(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
@@ -265,26 +265,26 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Initialize with current feed data
         self.posts = feedModel.posts
         self.lastSyncedModelRevision = feedModel.currentContentRevision
-        self.lastSyncedSmartFilterPatchRevision = feedModel.smartFilterPatchRevision
+    self.lastSyncedSmartFilterPatchRevision = feedModel.smartFilterPatchRevision
         feedModel.onPostsChanged = { [weak self] in
             guard let self, !self.isCleanedUp else { return }
             let modelRev = self.feedModel.currentContentRevision
-            let patchRev = self.feedModel.smartFilterPatchRevision
-            let smartFilterPatched = self.lastSyncedSmartFilterPatchRevision != patchRev
-            guard self.lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
+      let patchRev = self.feedModel.smartFilterPatchRevision
+      let smartFilterPatched = self.lastSyncedSmartFilterPatchRevision != patchRev
+      guard self.lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
             let modelPosts = self.feedModel.posts
             self.lastSyncedModelRevision = modelRev
-            self.lastSyncedSmartFilterPatchRevision = patchRev
-            if smartFilterPatched {
-                let changedIDs = self.feedModel.lastSmartFilterChangedPostIDs
-                self.pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
-                for post in modelPosts where changedIDs.contains(post.id) {
-                    if let existing = self.viewModelCache[post.id] {
-                        existing.updatePost(post)
-                    }
-                }
-            }
-            if smartFilterPatched || !Self.samePosts(self.posts, modelPosts) {
+      self.lastSyncedSmartFilterPatchRevision = patchRev
+      if smartFilterPatched {
+        let changedIDs = self.feedModel.lastSmartFilterChangedPostIDs
+        self.pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
+        for post in modelPosts where changedIDs.contains(post.id) {
+          if let existing = self.viewModelCache[post.id] {
+            existing.updatePost(post)
+          }
+        }
+      }
+      if smartFilterPatched || !Self.samePosts(self.posts, modelPosts) {
                 self.posts = modelPosts
                 self.cleanupViewModels()
             }
@@ -1297,23 +1297,23 @@ final class FeedStateManager: StateInvalidationSubscriber {
     @MainActor
     private func syncPostsFromModelNow() {
         let modelRev = feedModel.currentContentRevision
-        let patchRev = feedModel.smartFilterPatchRevision
-        let smartFilterPatched = lastSyncedSmartFilterPatchRevision != patchRev
-        guard lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
+    let patchRev = feedModel.smartFilterPatchRevision
+    let smartFilterPatched = lastSyncedSmartFilterPatchRevision != patchRev
+    guard lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
         let modelPosts = feedModel.posts
         lastSyncedModelRevision = modelRev
-        lastSyncedSmartFilterPatchRevision = patchRev
+    lastSyncedSmartFilterPatchRevision = patchRev
         refreshRawFetchedCount()
-        if smartFilterPatched {
-            let changedIDs = feedModel.lastSmartFilterChangedPostIDs
-            pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
-            for post in modelPosts where changedIDs.contains(post.id) {
-                if let existing = viewModelCache[post.id] {
-                    existing.updatePost(post)
-                }
-            }
+    if smartFilterPatched {
+      let changedIDs = feedModel.lastSmartFilterChangedPostIDs
+      pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
+      for post in modelPosts where changedIDs.contains(post.id) {
+        if let existing = viewModelCache[post.id] {
+          existing.updatePost(post)
         }
-        guard smartFilterPatched || !Self.samePosts(posts, modelPosts) else { return }
+      }
+    }
+    guard smartFilterPatched || !Self.samePosts(posts, modelPosts) else { return }
         let oldCount = posts.count
         posts = modelPosts
         cleanupViewModels()
@@ -1327,8 +1327,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         updateTask = nil
 
         // Fast O(1) exit when `onPostsChanged` already published the current model revision
-        if lastSyncedModelRevision == feedModel.currentContentRevision
-            && lastSyncedSmartFilterPatchRevision == feedModel.smartFilterPatchRevision {
+    if lastSyncedModelRevision == feedModel.currentContentRevision
+      && lastSyncedSmartFilterPatchRevision == feedModel.smartFilterPatchRevision
+    {
             return
         }
 

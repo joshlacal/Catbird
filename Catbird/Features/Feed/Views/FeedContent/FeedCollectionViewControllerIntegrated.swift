@@ -1351,8 +1351,9 @@ import os
         guard capturedPostsByID[id] == nil else { continue }
         capturedPostsByID[id] = post
         if !explicitSmartFilterChangedIDs.contains(id),
-           let existing = appliedPostSignatures[id],
-           existing.matches(post) {
+          let existing = appliedPostSignatures[id],
+          existing.matches(post)
+        {
           capturedSignatures[id] = existing
         } else {
           capturedSignatures[id] = FeedPostContentSignature(post)
