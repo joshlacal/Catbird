@@ -7,6 +7,8 @@ struct FeedLibrarySettingsView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
   private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
+  @AppStorage(FeedsDrawerPreferences.showDefaultFeedHeroKey)
+  private var showDefaultFeedHero: Bool = FeedsDrawerPreferences.defaultShowDefaultFeedHero
   var initialFocus: SettingsControlID?
   @State private var isLoading = true
   @State private var names: [String: String] = [:]
@@ -18,15 +20,17 @@ struct FeedLibrarySettingsView: View {
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: !isLoading) {
       SettingsScopeSection()
-      if FeedsDrawerCirclesPolicy.showsSettingsToggle(isCirclesAvailable: appState.circlesOffered) {
-        Section {
+      Section {
+        Toggle("Show Default Feed Banner", isOn: $showDefaultFeedHero)
+          .accessibilityIdentifier("settings.feeds.showDefaultFeedHero")
+        if FeedsDrawerCirclesPolicy.showsSettingsToggle(isCirclesAvailable: appState.circlesOffered) {
           Toggle("Show Circles in Feeds Menu", isOn: $showCirclesEntry)
             .accessibilityIdentifier("settings.feeds.showCirclesEntry")
-        } header: {
-          Text("Feeds Menu")
-        } footer: {
-          Text("This choice applies to the Feeds menu for all accounts on this device.")
         }
+      } header: {
+        Text("Feeds Menu")
+      } footer: {
+        Text("Turn off the Default Feed banner to show all pinned feeds in the grid or list. These choices apply to all accounts on this device.")
       }
       Section {
         if isLoading { ProgressView("Loading feed library…") }
