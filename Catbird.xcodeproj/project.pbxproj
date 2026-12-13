@@ -7,16 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		21094CF42EBD09010084BFBD /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 21094CF32EBD09010084BFBD /* GRDB */; };
 		21196F592DC25F5B00662CC3 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F102DC1115900662CC3 /* WidgetKit.framework */; };
 		21196F5A2DC25F5B00662CC3 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F122DC1115900662CC3 /* SwiftUI.framework */; };
 		212D4B462ED1FE740036E016 /* NotificationServiceExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 212D4B3F2ED1FE730036E016 /* NotificationServiceExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		212E94692D6183D600D3E1DD /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = 212E94682D6183D600D3E1DD /* Nuke */; };
-		212E946B2D6183D600D3E1DD /* NukeExtensions in Frameworks */ = {isa = PBXBuildFile; productRef = 212E946A2D6183D600D3E1DD /* NukeExtensions */; };
-		212E946D2D6183D600D3E1DD /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 212E946C2D6183D600D3E1DD /* NukeUI */; };
 		215795952D9E16F60030A8C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 215795942D9E16F60030A8C7 /* PrivacyInfo.xcprivacy */; };
-		215ADE7F2E847268003F0DA4 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 215ADE7E2E847268003F0DA4 /* Sentry */; };
-		217ECDA92EB4268100BD113B /* Mantis in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 217ECDA82EB4268100BD113B /* Mantis */; };
 		21886699300B5FE800215DE7 /* Petrel in Frameworks */ = {isa = PBXBuildFile; productRef = 21886698300B5FE800215DE7 /* Petrel */; };
 		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
@@ -29,18 +23,13 @@
 		21A0C1AA300D000300000009 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000A /* CatbirdShared */; };
 		21A0C1AA300D00030000000B /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000C /* CatbirdShared */; };
 		21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000E /* CatbirdShared */; };
-		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
-		218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A4300B678A00215DE7 /* BluemojiKit */; };
-		218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 218B7A8B2D70B1AE0053987F /* LazyPager */; };
-		219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 219DA5B82EED838E00F717FA /* EmojiKit */; };
+		21A0C1AA300D000400000001 /* CatbirdDependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000400000002 /* CatbirdDependencies */; };
 		219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58022EBC27F500C8D6F2 /* Security.framework */; };
 		219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58042EBC27FF00C8D6F2 /* Foundation.framework */; };
 		21A0C0DE300C0DE100000001 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C0DE300C0DE100000002 /* CatbirdMLSCore */; };
 		21A0C0DE300C0DE100000003 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C0DE300C0DE100000004 /* PetrelCatbird */; };
 		21DDE5EF2DF4EDAF009E9825 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F102DC1115900662CC3 /* WidgetKit.framework */; platformFilters = (ios, macos, ); };
 		21DDE5F02DF4EDAF009E9825 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F122DC1115900662CC3 /* SwiftUI.framework */; };
-		21E1082A2D70BE6F0030A71C /* OrderedCollections in Frameworks */ = {isa = PBXBuildFile; productRef = 21E108292D70BE6F0030A71C /* OrderedCollections */; };
-		21FFA23B2EBB8450009825BD /* SQLCipher in Frameworks */ = {isa = PBXBuildFile; productRef = 21FFA23A2EBB8450009825BD /* SQLCipher */; };
 		B1A7E000000000000000000B /* CatbirdNotificationWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 21EBFE0A2EB53D9300E707B6 /* CatbirdNotificationWidgetExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B1A7E000000000000000000C /* CatbirdFeedWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 21EBFE0B2EB53D9300E707B6 /* CatbirdFeedWidgetExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B1A7E000000000000000000D /* SharedDraftImporter.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 21EBFE0C2EB53D9300E707B6 /* SharedDraftImporter.appex */; platformFilter = ios; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -363,27 +352,16 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				21FFA23B2EBB8450009825BD /* SQLCipher in Frameworks */,
-				212E94692D6183D600D3E1DD /* Nuke in Frameworks */,
 				219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */,
-				21E1082A2D70BE6F0030A71C /* OrderedCollections in Frameworks */,
-				212E946B2D6183D600D3E1DD /* NukeExtensions in Frameworks */,
-				21094CF42EBD09010084BFBD /* GRDB in Frameworks */,
-				218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */,
-				212E946D2D6183D600D3E1DD /* NukeUI in Frameworks */,
-				215ADE7F2E847268003F0DA4 /* Sentry in Frameworks */,
 				21886699300B5FE800215DE7 /* Petrel in Frameworks */,
 				218866B0300B7000000000A1 /* PetrelOzone in Frameworks */,
-				219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */,
 				2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */,
-				218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */,
 				219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */,
-				217ECDA92EB4268100BD113B /* Mantis in Frameworks */,
-				218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */,
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
 				21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */,
 				21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */,
 				21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */,
+				21A0C1AA300D000400000001 /* CatbirdDependencies in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -534,25 +512,14 @@
 			);
 			name = Catbird;
 			packageProductDependencies = (
-				212E94682D6183D600D3E1DD /* Nuke */,
-				212E946A2D6183D600D3E1DD /* NukeExtensions */,
-				212E946C2D6183D600D3E1DD /* NukeUI */,
-				218B7A8B2D70B1AE0053987F /* LazyPager */,
-				21E108292D70BE6F0030A71C /* OrderedCollections */,
-				215ADE7E2E847268003F0DA4 /* Sentry */,
-				217ECDA82EB4268100BD113B /* Mantis */,
-				21FFA23A2EBB8450009825BD /* SQLCipher */,
-				21094CF32EBD09010084BFBD /* GRDB */,
-				219DA5B82EED838E00F717FA /* EmojiKit */,
 				21886698300B5FE800215DE7 /* Petrel */,
 				218866B0300B7000000000A2 /* PetrelOzone */,
 				2188669B300B600600215DE7 /* PetrelCatbird */,
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
-				218866A1300B61AC00215DE7 /* CatbirdBrand */,
-				218866A4300B678A00215DE7 /* BluemojiKit */,
 				21A0C1AA300D000200000002 /* CatbirdMacros */,
 				21A0C1AA300D000300000002 /* CatbirdShared */,
 				21A0C1AA300D000300000004 /* CatbirdSharedIntents */,
+				21A0C1AA300D000400000002 /* CatbirdDependencies */,
 			);
 			productName = Catbird;
 			productReference = 21EBFE092EB53D9300E707B6 /* Catbird.app */;
@@ -732,21 +699,12 @@
 			mainGroup = 212E93F42D60132700D3E1DD;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */,
-				2194B3C42D70AA13004268BE /* XCRemoteSwiftPackageReference "swift-collections" */,
-				218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */,
-				215ADE7D2E847268003F0DA4 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
-				217ECDA72EB4268100BD113B /* XCRemoteSwiftPackageReference "Mantis" */,
-				21FFA2392EBB8450009825BD /* XCRemoteSwiftPackageReference "SQLCipher.swift" */,
-				21094CF22EBD09010084BFBD /* XCRemoteSwiftPackageReference "GRDB.swift" */,
-				219DA5B72EED838E00F717FA /* XCRemoteSwiftPackageReference "EmojiKit" */,
 				21A0C1AA300D0001000000A1 /* XCLocalSwiftPackageReference "../Petrel" */,
 				21A0C1AA300D0001000000A2 /* XCLocalSwiftPackageReference "../PetrelCatbird" */,
 				21A0C1AA300D0001000000A3 /* XCLocalSwiftPackageReference "../CatbirdMLSCore" */,
 				21A0C1AA300D0001000000A4 /* XCLocalSwiftPackageReference "Packages/CatbirdMacros" */,
 				21A0C1AA300D0001000000A5 /* XCLocalSwiftPackageReference "Packages/CatbirdShared" */,
-				218866A0300B61AC00215DE7 /* XCRemoteSwiftPackageReference "CatbirdBrand" */,
-				218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */,
+				21A0C1AA300D0001000000A6 /* XCLocalSwiftPackageReference "Packages/CatbirdDependencies" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 212E93F42D60132700D3E1DD;
@@ -1806,122 +1764,13 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/CatbirdShared;
 		};
+		21A0C1AA300D0001000000A6 /* XCLocalSwiftPackageReference "Packages/CatbirdDependencies" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CatbirdDependencies;
+		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		21094CF22EBD09010084BFBD /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/groue/GRDB.swift.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 7.8.0;
-			};
-		};
-		212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/kean/Nuke.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 12.8.0;
-			};
-		};
-		215ADE7D2E847268003F0DA4 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/getsentry/sentry-cocoa";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 8.56.1;
-			};
-		};
-		217ECDA72EB4268100BD113B /* XCRemoteSwiftPackageReference "Mantis" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/guoyingtao/Mantis";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.7.5;
-			};
-		};
-		218866A0300B61AC00215DE7 /* XCRemoteSwiftPackageReference "CatbirdBrand" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/joshlacal/CatbirdBrand.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.2.1;
-			};
-		};
-		218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/joshlacal/BluemojiKit";
-			requirement = {
-				branch = "agy/petrel-unknown-redesign";
-				kind = branch;
-			};
-		};
-		218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/gh123man/LazyPager";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.7;
-			};
-		};
-		2194B3C42D70AA13004268BE /* XCRemoteSwiftPackageReference "swift-collections" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/apple/swift-collections.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.4;
-			};
-		};
-		219DA5B72EED838E00F717FA /* XCRemoteSwiftPackageReference "EmojiKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/danielsaidi/EmojiKit.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.2.1;
-			};
-		};
-		21FFA2392EBB8450009825BD /* XCRemoteSwiftPackageReference "SQLCipher.swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/sqlcipher/SQLCipher.swift.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.11.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
-		21094CF32EBD09010084BFBD /* GRDB */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 21094CF22EBD09010084BFBD /* XCRemoteSwiftPackageReference "GRDB.swift" */;
-			productName = GRDB;
-		};
-		212E94682D6183D600D3E1DD /* Nuke */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */;
-			productName = Nuke;
-		};
-		212E946A2D6183D600D3E1DD /* NukeExtensions */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */;
-			productName = NukeExtensions;
-		};
-		212E946C2D6183D600D3E1DD /* NukeUI */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */;
-			productName = NukeUI;
-		};
-		215ADE7E2E847268003F0DA4 /* Sentry */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 215ADE7D2E847268003F0DA4 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
-			productName = Sentry;
-		};
-		217ECDA82EB4268100BD113B /* Mantis */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 217ECDA72EB4268100BD113B /* XCRemoteSwiftPackageReference "Mantis" */;
-			productName = Mantis;
-		};
 		21886698300B5FE800215DE7 /* Petrel */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Petrel;
@@ -1970,25 +1819,9 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdShared;
 		};
-		218866A1300B61AC00215DE7 /* CatbirdBrand */ = {
+		21A0C1AA300D000400000002 /* CatbirdDependencies */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 218866A0300B61AC00215DE7 /* XCRemoteSwiftPackageReference "CatbirdBrand" */;
-			productName = CatbirdBrand;
-		};
-		218866A4300B678A00215DE7 /* BluemojiKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */;
-			productName = BluemojiKit;
-		};
-		218B7A8B2D70B1AE0053987F /* LazyPager */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */;
-			productName = LazyPager;
-		};
-		219DA5B82EED838E00F717FA /* EmojiKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 219DA5B72EED838E00F717FA /* XCRemoteSwiftPackageReference "EmojiKit" */;
-			productName = EmojiKit;
+			productName = CatbirdDependencies;
 		};
 		21A0C0DE300C0DE100000002 /* CatbirdMLSCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1997,16 +1830,6 @@
 		21A0C0DE300C0DE100000004 /* PetrelCatbird */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PetrelCatbird;
-		};
-		21E108292D70BE6F0030A71C /* OrderedCollections */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 2194B3C42D70AA13004268BE /* XCRemoteSwiftPackageReference "swift-collections" */;
-			productName = OrderedCollections;
-		};
-		21FFA23A2EBB8450009825BD /* SQLCipher */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 21FFA2392EBB8450009825BD /* XCRemoteSwiftPackageReference "SQLCipher.swift" */;
-			productName = SQLCipher;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

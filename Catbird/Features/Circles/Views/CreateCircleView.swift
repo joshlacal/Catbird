@@ -437,6 +437,21 @@ struct CreateCircleView: View {
         if vm.state == .complete {
           dismiss()
           onCreated?(created)
+          return
+        }
+        // If AppView refused activation because its cached OAuth session expired,
+        // automatically re-authorize once and retry activation in the same flow.
+        if vm.canRetryActivation, authCoordinator.needsAuthorization(for: appState.userDID) {
+          try await ensureAppViewConsent()
+          guard vm.userDID == appStateManager.lifecycle.userDID else {
+            throw GatewayPermissionError.stateChanged
+          }
+          try await vm.retryActivation()
+          if vm.state == .complete {
+            let activated = vm.circle
+            dismiss()
+            onCreated?(activated)
+          }
         }
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // User dismissed the consent sheet; preserve form in idle state unless Space was created

@@ -209,6 +209,12 @@ private actor FollowRecordCreatedAtCacheActor {
   }
   private(set) var groupedNotifications: [GroupedNotification] = []
   private(set) var indexedGroupedNotifications: [IndexedGroupedNotification] = []
+  /// Notifications folded out of the main inbox by Catbird's spam label / reply-cloak shield.
+  private(set) var foldedSpamNotifications: [GroupedNotification] = []
+
+  var foldedSpamCount: Int {
+    foldedSpamNotifications.reduce(0) { $0 + $1.notifications.count }
+  }
 
   private(set) var lastFetchDate: Date?
 
@@ -229,11 +235,14 @@ private actor FollowRecordCreatedAtCacheActor {
 
   private func recomputeVisible() {
     let policy = moderationPolicy
-    let visible = NotificationListVisibilityPolicy.visibleGroups(
+    let preferenceVisible = NotificationListVisibilityPolicy.visibleGroups(
       unfilteredGroupedNotifications,
       preferences: notificationManager?.preferences ?? NotificationPreferences()
-    ).compactMap { NotificationModeration.visibleGroup($0, policy: policy) }
+    )
+    let partitioned = NotificationModeration.partitionGroups(preferenceVisible, policy: policy)
+    let visible = partitioned.visible
     groupedNotifications = visible
+    foldedSpamNotifications = partitioned.foldedSpam
     var indexed: [IndexedGroupedNotification] = []
     indexed.reserveCapacity(visible.count)
     for (idx, group) in visible.enumerated() {
