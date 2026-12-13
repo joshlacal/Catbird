@@ -23,8 +23,8 @@ struct CreateCircleView: View {
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
   private var activeViewModel: CircleManagementViewModel? {
-    guard let vm = viewModel, vm.userDID == appState.userDID else { return nil }
-    return vm
+    guard let model = viewModel, model.userDID == appState.userDID else { return nil }
+    return model
   }
 
   private var hasUnsavedChanges: Bool {
@@ -310,7 +310,7 @@ struct CreateCircleView: View {
       }
       .sheet(isPresented: $showingBackupSetup, onDismiss: {
         Task {
-          await activeViewModel?.prepareCreate(memberDIDs: selectedMembers.map(\.did))
+            await activeViewModel?.prepareCreate(memberDIDs: selectedMembers.map(\.did))
         }
       }) {
         NavigationStack {
@@ -343,12 +343,12 @@ struct CreateCircleView: View {
         }
         guard !currentDID.isEmpty else { return }
         if viewModel == nil {
-          let vm = CircleManagementViewModel(
+          let model = CircleManagementViewModel(
             service: appState.circleService,
             userDID: currentDID
           )
-          viewModel = vm
-          await vm.prepareCreate(memberDIDs: selectedMembers.map(\.did))
+          viewModel = model
+          await model.prepareCreate(memberDIDs: selectedMembers.map(\.did))
         }
       }
       .task(id: "\(appState.userDID):\(selectedMembers.map { $0.did.didString() }.joined(separator: ","))") {

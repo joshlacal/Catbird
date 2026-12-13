@@ -20,14 +20,14 @@ struct CircleViewLifecycleTests {
   func circleManagementViewEnforcesAccountIsolation() throws {
     let source = try sourceFile("Catbird/Features/Circles/Views/CircleManagementView.swift")
     #expect(source.contains(".task(id: appState.userDID)"))
-    #expect(source.contains("vm.userDID == appState.userDID"))
+    #expect(source.contains("model.userDID == appState.userDID"))
   }
 
   @Test("CreateCircleView keys on appState.userDID and guards rendering by active userDID")
   func createCircleViewEnforcesAccountIsolation() throws {
     let source = try sourceFile("Catbird/Features/Circles/Views/CreateCircleView.swift")
     #expect(source.contains(".task(id: appState.userDID)"))
-    #expect(source.contains("vm.userDID == appState.userDID"))
+    #expect(source.contains("model.userDID == appState.userDID"))
   }
 
   private func sourceFile(_ relativePath: String) throws -> String {

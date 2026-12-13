@@ -34,8 +34,8 @@ struct CircleManagementView: View {
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
 
   private var activeViewModel: CircleManagementViewModel? {
-    guard let vm = viewModel, vm.userDID == appState.userDID else { return nil }
-    return vm
+    guard let model = viewModel, model.userDID == appState.userDID else { return nil }
+    return model
   }
 
   var body: some View {
@@ -110,7 +110,7 @@ struct CircleManagementView: View {
         }
       }
       .sheet(isPresented: $showingBackupSetup, onDismiss: {
-        Task { await activeViewModel?.loadEncryptionState() }
+          Task { await activeViewModel?.loadEncryptionState() }
       }) {
         NavigationStack {
           LabyrinthSettingsAndRestoreView(

@@ -295,7 +295,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     embedPrefetchAdmission.update(
       isVisible: true, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
     )
-    refreshSmartReply()
+      refreshSmartReply()
   }
 
   override func didMove(toParent parent: UIViewController?) {
@@ -317,7 +317,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
-    smartReply.detach()
+      smartReply.detach()
     disconnectNavigationScrolling()
     // Only tear down observation when truly leaving the screen (popped from nav stack),
     // not when a sheet or full-screen cover is presented over this view controller.
@@ -331,7 +331,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   func dismantle() {
-    smartReply.detach()
+      smartReply.detach()
     disconnectNavigationScrolling()
     dismissMessageMenus()
     observationTask?.cancel()
@@ -1135,8 +1135,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let didChangeAppState = appState !== newAppState
     if didChangeAppState { cancelEmbedPrefetch() }
     if didChangeAppState || messageMenuAccountID != newAppState.userDID {
-      smartReply.detach()
-      _ = smartReply.update(conversation: nil, textView: nil)
+        smartReply.detach()
+        _ = smartReply.update(conversation: nil, textView: nil)
       reactionDetailsController?.dismiss(animated: false)
       dismissMessageMenus()
     }
