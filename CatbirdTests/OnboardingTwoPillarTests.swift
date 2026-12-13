@@ -351,8 +351,6 @@ struct OnboardingTwoPillarTests {
       originalsOnlyDIDs: originalsOnly,
       quietedClusterIDs: ["202"],
       quietedClusterTitles: ["Cable News & Dunks"],
-      boostedClusterIDs: ["101"],
-      boostedClusterTitles: ["Swift & Apple Craft"],
       pinnedFeedURIs: [],
       pace: .value_balanced,
       temperature: .cool
@@ -365,6 +363,16 @@ struct OnboardingTwoPillarTests {
       }
     }
     let recorder = BatchRecorder()
+
+    var firstBatchNotifiedDID: String?
+    let firstBatchToken = NotificationCenter.default.addObserver(
+      forName: .onboardingFirstFollowBatchApplied,
+      object: nil,
+      queue: nil
+    ) { note in
+      firstBatchNotifiedDID = note.object as? String
+    }
+    defer { NotificationCenter.default.removeObserver(firstBatchToken) }
 
     let task = manager.commitLensCalibration(
       payload: payload,
@@ -379,6 +387,8 @@ struct OnboardingTwoPillarTests {
     let recordedBatches = await recorder.batches
     #expect(recordedBatches.map(\.count) == [25, 25, 13])
     #expect(recordedBatches.allSatisfy { $0.count <= 25 })
+    #expect(firstBatchNotifiedDID == userDID)
+    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
 
     // Simulate app relaunch with fresh FeedFilterSettings & SmartFilterRuleStore reading isolatedDefaults
     let relaunchedFilterSettings = FeedFilterSettings(accountDID: userDID, defaults: isolatedDefaults)
@@ -386,9 +396,245 @@ struct OnboardingTwoPillarTests {
     #expect(relaunchedFilterSettings.isRepostMuted(for: "did:plc:synthfollow002"))
 
     let relaunchedRuleStore = SmartFilterRuleStore(defaults: isolatedDefaults)
-    let persistedRules = await relaunchedRuleStore.rules(for: userDID)
-    #expect(persistedRules.count == 2)  // 1 quiet cluster + 1 cool discourse hostility collapse rule
-    #expect(SmartFilterRuleStore.maxRageBaitPermille(for: userDID, defaults: isolatedDefaults) == 80)
+    let compiled = relaunchedRuleStore.compiledRules(for: userDID)
+    #expect(compiled.rules.count == 2)  // 1 quiet cluster + 1 cool discourse hostility collapse rule
+    #expect(compiled.homeWideRules.count == 2)
+    #expect(compiled.rules.allSatisfy { $0.targetActorDID == userDID })
+  }
+
+  @Test("Primer Optical Focus detent pre-seeds SceneOnboardingViewModel temperature and repost tamer")
+  @MainActor
+  func primerFocusDetentPreSeedsViewModel() {
+    let vm = SceneOnboardingViewModel(service: StubWarmIntelService(), mode: .newAccountOnboarding)
+
+    vm.applyPrimerFocusDetent(0)
+    #expect(vm.selectedTemperature == .unfiltered)
+    #expect(!vm.originalsOnlyForHeavyReposters)
+
+    vm.applyPrimerFocusDetent(1)
+    #expect(vm.selectedTemperature == .warm)
+    #expect(vm.originalsOnlyForHeavyReposters)
+
+    vm.applyPrimerFocusDetent(2)
+    #expect(vm.selectedTemperature == .cool)
+    #expect(vm.originalsOnlyForHeavyReposters)
+  }
+
+  @Test("SmartFilterRuleStore normalizes legacy '*' rules to accountDID and maps warm/cool/unfiltered discourse")
+  func smartFilterLegacyNormalizationAndDiscourseMapping() throws {
+    let suiteName = "test.onboarding.smartfilter.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthfilterviewer"
+    let legacyRule = FeedFilterRule(
+      accountDID: userDID,
+      rawText: "Onboarding Quiet: Cable News & Dunks [202]",
+      targetActorDID: FeedFilterRule.legacyEveryoneTarget,
+      actorRoles: [.contentAuthor, .repostActor],
+      postKinds: Set(FeedFilterPostKind.allCases),
+      semanticGroups: [SemanticPredicateGroup(alternatives: [.topic("cable news & dunks")])],
+      action: .hide
+    )
+    let encodedLegacy = try JSONEncoder().encode([legacyRule])
+    defaults.set(encodedLegacy, forKey: "smartFilters.v1.\(userDID)")
+
+    let store = SmartFilterRuleStore(defaults: defaults)
+    let normalized = store.compiledRules(for: userDID)
+    #expect(normalized.homeWideRules.count == 1)
+    #expect(normalized.homeWideRules.first?.targetActorDID == userDID)
+
+    let candidate = FeedFilterCandidate(
+      cid: "bafysynthpost",
+      authorDID: "did:plc:synthother",
+      repostActorDID: nil,
+      kind: .original,
+      text: "Hostile post",
+      authoredAltText: []
+    )
+    let hiddenDecision = FeedRuleEngine.evaluate(
+      candidate,
+      rules: normalized.homeWideRules,
+      semanticFeatures: PostSemanticFeatures(topics: ["Cable News & Dunks"])
+    )
+    #expect(hiddenDecision == .hidden(ruleID: legacyRule.id))
+
+    // Warm discourse maps to an active Home-wide provocation collapse rule
+    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
+      defaults: defaults,
+      accountDID: userDID,
+      quietedClusterIDs: [],
+      quietedClusterTitles: [],
+      maxRageBaitPermille: DiscourseTemperature.warm.rawValue
+    )
+    let warmCompiled = store.compiledRules(for: userDID)
+    #expect(warmCompiled.homeWideRules.count == 1)
+    let warmRule = try #require(warmCompiled.homeWideRules.first)
+    #expect(warmRule.targetActorDID == userDID)
+    #expect(
+      FeedRuleEngine.evaluate(
+        candidate,
+        rules: warmCompiled.homeWideRules,
+        semanticFeatures: PostSemanticFeatures(behaviors: [.personalInsult])
+      ) == .collapsed(ruleID: warmRule.id)
+    )
+
+    // Unfiltered removes onboarding discourse rules
+    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
+      defaults: defaults,
+      accountDID: userDID,
+      quietedClusterIDs: [],
+      quietedClusterTitles: [],
+      maxRageBaitPermille: DiscourseTemperature.unfiltered.rawValue
+    )
+    #expect(store.compiledRules(for: userDID).homeWideRules.isEmpty)
+  }
+
+  @Test("Chunk 0 failure suppresses first-batch notification and captures failed DIDs for retry")
+  @MainActor
+  func chunkZeroFailureTracksPendingRetryAndSuppressesNotification() async throws {
+    let suiteName = "test.onboarding.chunk0fail.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthfailchunk0"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: defaults)
+    let followDIDs = (0..<30).map { String(format: "did:plc:synthf%03d", $0) }
+    let payload = LensCalibrationCommitPayload(
+      userDID: userDID,
+      didsToFollow: followDIDs,
+      originalsOnlyDIDs: [],
+      quietedClusterIDs: []
+    )
+
+    var notified = false
+    let token = NotificationCenter.default.addObserver(
+      forName: .onboardingFirstFollowBatchApplied,
+      object: nil,
+      queue: nil
+    ) { _ in
+      notified = true
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+
+    let task = manager.commitLensCalibration(
+      payload: payload,
+      sharedDefaultsOverride: defaults,
+      smartFilterDefaultsOverride: defaults,
+      customBatchExecutor: { chunk, _ in
+        if chunk.contains("did:plc:synthf000") {
+          throw URLError(.notConnectedToInternet)
+        }
+      }
+    )
+
+    await task.value
+    #expect(!notified)
+    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
+    #expect(pending.failedFollowDIDs.count == 25)
+    #expect(pending.failedFollowDIDs.first == "did:plc:synthf000")
+    #expect(pending.failedPinnedFeedURIs.isEmpty)
+
+    // Retry succeeds and clears pending state
+    let retryTask = try #require(
+      manager.retryPendingCommit(
+        for: userDID,
+        customBatchExecutor: { _, _ in }
+      )
+    )
+    await retryTask.value
+    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+    #expect(manager.pendingCommitRetry == nil)
+  }
+
+  @Test("Pinned feed failure is captured in pending retry state and cleared on successful retry")
+  @MainActor
+  func pinnedFeedFailureCapturedAndRetried() async throws {
+    let suiteName = "test.onboarding.pinfail.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthpinfail"
+    let failingURI = "at://did:plc:synthfeed/app.bsky.feed.generator/fail"
+    let okURI = "at://did:plc:synthfeed/app.bsky.feed.generator/ok"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: defaults)
+    let payload = LensCalibrationCommitPayload(
+      userDID: userDID,
+      didsToFollow: [],
+      originalsOnlyDIDs: [],
+      quietedClusterIDs: [],
+      pinnedFeedURIs: [okURI, failingURI]
+    )
+
+    let task = manager.commitLensCalibration(
+      payload: payload,
+      sharedDefaultsOverride: defaults,
+      smartFilterDefaultsOverride: defaults,
+      customFeedPinExecutor: { uri in
+        if uri == failingURI {
+          throw URLError(.timedOut)
+        }
+      }
+    )
+    await task.value
+
+    let pending = try #require(manager.pendingCommitRetryState(for: userDID))
+    #expect(pending.failedFollowDIDs.isEmpty)
+    #expect(pending.failedPinnedFeedURIs == [failingURI])
+
+    let retryTask = try #require(
+      manager.retryPendingCommit(
+        for: userDID,
+        customFeedPinExecutor: { _ in }
+      )
+    )
+    await retryTask.value
+    #expect(manager.pendingCommitRetryState(for: userDID) == nil)
+  }
+
+  @Test("Detached commit tasks cancel on re-commit and on account switch via configure(accountDID:)")
+  @MainActor
+  func detachedCommitTasksCancelOnRecommitAndAccountSwitch() async throws {
+    let suiteName = "test.onboarding.cancel.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let accountA = "did:plc:synthaccounta"
+    let accountB = "did:plc:synthaccountb"
+    let manager = OnboardingManager(accountDID: accountA, userDefaults: defaults)
+    let payloadA = LensCalibrationCommitPayload(
+      userDID: accountA,
+      didsToFollow: ["did:plc:synthfollowa"],
+      originalsOnlyDIDs: [],
+      quietedClusterIDs: []
+    )
+
+    let firstTask = manager.commitLensCalibration(
+      payload: payloadA,
+      sharedDefaultsOverride: defaults,
+      smartFilterDefaultsOverride: defaults,
+      customBatchExecutor: { _, _ in
+        try await Task.sleep(for: .seconds(5))
+      }
+    )
+
+    // Re-commit for same account cancels firstTask
+    let secondTask = manager.commitLensCalibration(
+      payload: payloadA,
+      sharedDefaultsOverride: defaults,
+      smartFilterDefaultsOverride: defaults,
+      customBatchExecutor: { _, _ in
+        try await Task.sleep(for: .seconds(5))
+      }
+    )
+    #expect(firstTask.isCancelled)
+
+    // Switching account cancels secondTask
+    manager.configure(accountDID: accountB)
+    #expect(secondTask.isCancelled)
+
+    await firstTask.value
+    await secondTask.value
   }
 
   // MARK: - 5. Post-3rd-Message Labyrinth Backup JIT Trigger

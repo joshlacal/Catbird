@@ -44,3 +44,45 @@ struct ResumableLensPill: View {
     .accessibilityIdentifier("home.resumableLensPill")
   }
 }
+
+/// Non-blocking banner shown on Home when background onboarding follows or pinned feeds failed.
+struct OnboardingCommitRetryBanner: View {
+  let pendingState: PendingCommitRetryState
+  let isRetrying: Bool
+  let onRetry: () -> Void
+  let onDismiss: () -> Void
+
+  private var messageText: String {
+    let followCount = pendingState.failedFollowDIDs.count
+    let feedCount = pendingState.failedPinnedFeedURIs.count
+    if followCount > 0 && feedCount > 0 {
+      return String(
+        localized: "Couldn’t finish \(followCount) follows and \(feedCount) pinned feeds from setup.",
+        comment: "Home banner message when both onboarding follows and pinned feeds failed."
+      )
+    }
+    if followCount > 0 {
+      return String(
+        localized: "Couldn’t finish \(followCount) follows from setup.",
+        comment: "Home banner message when onboarding follows failed."
+      )
+    }
+    return String(
+      localized: "Couldn’t pin \(feedCount) feeds from setup.",
+      comment: "Home banner message when onboarding pinned feeds failed."
+    )
+  }
+
+  var body: some View {
+    CatbirdNotice(
+      tone: .warning,
+      message: Text(verbatim: messageText),
+      actionTitle: isRetrying ? Text("Retrying…") : Text("Retry"),
+      action: isRetrying ? nil : onRetry,
+      onDismiss: onDismiss
+    )
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.xs)
+    .accessibilityIdentifier("home.onboardingCommitRetryBanner")
+  }
+}

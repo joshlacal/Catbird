@@ -37,11 +37,30 @@ struct MacOSMainView: View {
         selectedItem = .feed(.feed(EditorialCalmFeedGenerator.defaultURI))
       }
       .safeAreaInset(edge: .top, spacing: 0) {
-        if appState.onboardingManager.showResumableLensPill {
-          ResumableLensPill(
-            onOpen: { showingResumableLensTuner = true },
-            onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
-          )
+        VStack(spacing: 0) {
+          if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
+            OnboardingCommitRetryBanner(
+              pendingState: pendingRetry,
+              isRetrying: appState.onboardingManager.isRetryingPendingCommit,
+              onRetry: {
+                appState.onboardingManager.retryPendingCommit(
+                  for: appState.userDID,
+                  atProtoClient: appState.atProtoClient,
+                  graphManager: appState.graphManager,
+                  feedLibraryActions: appState.feedLibraryActions
+                )
+              },
+              onDismiss: {
+                appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
+              }
+            )
+          }
+          if appState.onboardingManager.showResumableLensPill {
+            ResumableLensPill(
+              onOpen: { showingResumableLensTuner = true },
+              onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
+            )
+          }
         }
       }
       .sheet(isPresented: $showingResumableLensTuner) {
