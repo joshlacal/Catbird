@@ -303,6 +303,8 @@ struct SettingsView: View {
                     ModerationInboxUnreadBadge()
                 }
             }
+        } else if screen == .supportCatbird {
+            SupportCatbirdHomeRow(screen: screen, summary: summary(for: screen), symbol: symbol(for: screen), family: family(for: screen))
         } else {
             SettingsLink(screen: screen, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
         }
