@@ -126,6 +126,14 @@ actor CirclePostOpener {
   private let rawRecords: CircleRawRecordCache
   private var inFlight: [String: Task<Outcome, Never>] = [:]
   private var failedOpens: [String: Date] = [:]
+  /// When each Circle's keys were last fully refreshed for a batch. A post
+  /// sealed under a version this device has not been sent yet stays pending
+  /// across loads; without this every load, page and pull repeated the whole
+  /// key sync for that Circle.
+  private var lastKeyRefresh: [String: Date] = [:]
+  static let keyRefreshInterval: TimeInterval = 30
+  /// The time source for the key-refresh and failed-open windows.
+  private let now: @Sendable () -> Date
 
   init(
     crypto: any CircleCrypto,
@@ -135,8 +143,10 @@ actor CirclePostOpener {
     cache: CircleFeedCache = .shared,
     mediaLoader: CircleMediaLoader? = .shared,
     rawRecords: CircleRawRecordCache = .shared,
-    maxConcurrentOpens: Int = CirclePostOpener.defaultMaxConcurrentOpens
+    maxConcurrentOpens: Int = CirclePostOpener.defaultMaxConcurrentOpens,
+    now: @escaping @Sendable () -> Date = Date.init
   ) {
+    self.now = now
     self.rawRecords = rawRecords
     self.crypto = crypto
     self.keys = keys
@@ -206,7 +216,9 @@ actor CirclePostOpener {
       guard case .pendingKey? = results[request.uri] else { continue }
       pendingByCircle[request.circle.uri.uriString(), default: (request.circle, [])].requests.append(request)
     }
-    for (_, entry) in pendingByCircle {
+    for (circleKey, entry) in pendingByCircle {
+      if let last = lastKeyRefresh[circleKey], now().timeIntervalSince(last) < Self.keyRefreshInterval { continue }
+      lastKeyRefresh[circleKey] = now()
       guard let latest = await refreshKeys(circle: entry.circle) else { continue }
       let retry = entry.requests.filter { request in
         if case .pendingKey(_, let version)? = results[request.uri] { return version <= latest }
@@ -254,8 +266,8 @@ actor CirclePostOpener {
     // Guards run before any memo lookup: a memo never vouches for an envelope
     // presented under another Circle or at a non-canonical URI.
     guard envelope.record.circleId.description == circle.circleId.description,
-          envelope.record.keyVersion > 0,
-          Self.isCanonical(uri: uri, authorDID: envelope.author.did)
+      envelope.record.keyVersion > 0,
+      Self.isCanonical(uri: uri, authorDID: envelope.author.did)
     else { return .unverifiable(uri: uri) }
 
     let generation = cache.generation(accountDID: accountDID)
@@ -313,7 +325,7 @@ actor CirclePostOpener {
 
     let failureKey = Self.failureKey(envelope, space: circle.uri, circleKey: circleKey)
     if let failedAt = failedOpens[failureKey] {
-      if Date().timeIntervalSince(failedAt) < Self.failedOpenTTL { return .unverifiable }
+      if now().timeIntervalSince(failedAt) < Self.failedOpenTTL { return .unverifiable }
       failedOpens[failureKey] = nil
     }
 
@@ -324,22 +336,22 @@ actor CirclePostOpener {
     }
     let recordJSON = String(decoding: rawRecord, as: UTF8.self)
 
-    // Author-epoch fetches and the FFI open share the same bound.
-    await limiter.acquire()
+    // The author-epoch fetch runs outside the open bound: it is a read the
+    // resolver de-duplicates and caches per (author, head), and holding an
+    // open slot across it let one slow author PDS stall the whole page.
     let epochJSON: String
     do {
       epochJSON = try await epochs.epochJSON(did: envelope.author.did, epochHead: envelope.record.authorEpochHead.data)
     } catch let error as AuthorEpochResolverError {
-      await limiter.release()
       // A definitive answer (no such epoch), negative-cached by the resolver.
       logger.notice("Circles: author epoch unknown (\(String(describing: error), privacy: .public))")
       return .unverifiable
     } catch {
-      await limiter.release()
       // Offline or the author's PDS unreachable: not a verification failure.
       logger.notice("Circles: author epoch unavailable (\(String(describing: type(of: error)), privacy: .public))")
       return .retryLater
     }
+    await limiter.acquire()
     let payloadJSON: String
     do {
       payloadJSON = try await crypto.openPost(
@@ -354,7 +366,7 @@ actor CirclePostOpener {
       await limiter.release()
       // The error type and class only: FFI messages are not guaranteed free of input fragments.
       let failure = CircleOpenFailure(error)
-      if failure.isMemoizable { failedOpens[failureKey] = Date() }
+      if failure.isMemoizable { failedOpens[failureKey] = now() }
       switch failure {
       case .rejected:
         logger.notice("Circles: opening a post failed (\(String(describing: type(of: error)), privacy: .public))")
@@ -363,14 +375,15 @@ actor CirclePostOpener {
         logger.warning("Circles: a post's author could not be verified; retried on the next open")
         return .unverifiable
       case .transient:
-        logger.notice("Circles: opening a post is unavailable right now (\(String(describing: type(of: error)), privacy: .public))")
+        logger.notice(
+          "Circles: opening a post is unavailable right now (\(String(describing: type(of: error)), privacy: .public))")
         return .retryLater
       }
     }
 
     guard let payload = try? Self.parsePayload(payloadJSON, keyVersion: version) else {
       logger.notice("Circles: an opened payload was malformed")
-      failedOpens[failureKey] = Date()
+      failedOpens[failureKey] = now()
       return .unverifiable
     }
     cache.storeOpened(
@@ -439,6 +452,7 @@ actor CirclePostOpener {
       let key: [UInt8]
       let iv: [UInt8]
       let sha256: String
+      // swift-format-ignore: AlwaysUseLowerCamelCase
       let mime_type: String
       let alt: String?
       let width: Int?

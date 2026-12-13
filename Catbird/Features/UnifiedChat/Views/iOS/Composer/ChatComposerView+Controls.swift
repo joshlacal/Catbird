@@ -74,21 +74,9 @@ extension ChatComposerView {
   // MARK: - Capabilities
 
   func applyCapabilities() {
-    if usesKeyboardMenu {
-      // The glass menu over the keyboard opens from `attachTapped`.
-      attachButton.menu = nil
-      attachButton.showsMenuAsPrimaryAction = false
-    } else {
-      keyboardMenu.tearDown()
-      let actions = menuAttachmentKinds.compactMap { kind -> UIAction? in
-        guard let title = kind.menuTitle else { return nil }
-        return UIAction(title: String(localized: title), image: UIImage(systemName: kind.systemImage)) { [weak self] _ in
-          self?.pickAttachment(kind)
-        }
-      }
-      attachButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
-      attachButton.showsMenuAsPrimaryAction = true
-    }
+    // The plus button opens the glass menu over the keyboard from `attachTapped`.
+    attachButton.menu = nil
+    attachButton.showsMenuAsPrimaryAction = false
     if capabilities.allowsImages {
       textView.onPasteImage = { [weak self] data in
         guard let self else { return }
@@ -113,7 +101,7 @@ extension ChatComposerView {
   var hasAttachmentMenu: Bool { !menuAttachmentKinds.isEmpty }
 
   /// The glass menu's rows, top to bottom. The first kind in `capabilities` sits last,
-  /// nearest the plus button, where the system menu would put it first.
+  /// nearest the plus button.
   var keyboardMenuSections: [KeyboardMenuSection] {
     let entries = menuAttachmentKinds.reversed().compactMap { kind -> KeyboardMenuEntry? in
       guard let title = kind.menuTitle else { return nil }
@@ -138,7 +126,7 @@ extension ChatComposerView {
   }
 
   @objc func attachTapped() {
-    guard usesKeyboardMenu, hasAttachmentMenu, !isEditMode else { return }
+    guard hasAttachmentMenu, !isEditMode else { return }
     let theme = CatbirdThemeColors.resolve(
       themeManager: themeManager,
       colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,

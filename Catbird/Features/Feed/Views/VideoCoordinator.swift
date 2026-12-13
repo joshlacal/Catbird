@@ -31,6 +31,12 @@ final class VideoCoordinator {
   private var currentlyPlayingVideoId: String?
   private var manuallyPlayingVideoID: String?
   private var visiblePostDates: [String: Date] = [:]
+  #if os(iOS)
+  /// The on-screen view of each visible video, used to rank videos by their distance from the
+  /// middle of the screen. Weak so a reused or released cell never keeps a stale position.
+  private var viewportAnchors: [String: WeakViewportAnchor] = [:]
+  private var lastViewportRankAt: TimeInterval = 0
+  #endif
   private var loopingWrappers: [String: LoopingPlayerWrapper] = [:]
   private var statusObservers: [String: Task<Void, Never>] = [:]
   private var playbackObservers: [String: NSKeyValueObservation] = [:]
@@ -253,6 +259,7 @@ final class VideoCoordinator {
   func markForCleanup(_ modelId: String) {
     visibleVideoIDs.remove(modelId)
     visiblePostDates.removeValue(forKey: modelId)
+    removeViewportAnchor(modelId)
     if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
     updatePlaybackStates()
     guard activeVideos[modelId] != nil else { return }
@@ -307,6 +314,52 @@ final class VideoCoordinator {
 
   /// Update visibility of a video model
   func updateVisibility(_ isVisible: Bool, for modelId: String, postDate: Date? = nil) {
+    applyVisibility(isVisible, for: modelId, postDate: postDate)
+  }
+
+  #if os(iOS)
+  /// Update visibility of a video model shown by `anchor`. When several videos are visible, the one
+  /// whose anchor is closest to the middle of the screen plays.
+  func updateVisibility(_ isVisible: Bool, for modelId: String, postDate: Date? = nil, anchor: UIView?) {
+    if isVisible, let anchor { viewportAnchors[modelId] = WeakViewportAnchor(view: anchor) }
+    applyVisibility(isVisible, for: modelId, postDate: postDate)
+  }
+
+  /// Called by scrolling lists so the playing video follows the middle of the screen while the
+  /// user scrolls, not only when a row enters or leaves. Throttled; cheap when fewer than two
+  /// videos are visible.
+  func viewportDidScroll() {
+    guard visibleVideoIDs.count > 1 else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - lastViewportRankAt >= Self.viewportRankInterval else { return }
+    lastViewportRankAt = now
+    updatePlaybackStates()
+  }
+
+  private static let viewportRankInterval: TimeInterval = 0.15
+
+  private func removeViewportAnchor(_ modelId: String) {
+    viewportAnchors.removeValue(forKey: modelId)
+  }
+
+  /// Distance in points from the middle of the video's view to the middle of the visible part of
+  /// its window (inside the safe area), or nil when the view is unknown or off-window.
+  func viewportCenterDistance(for modelId: String) -> CGFloat? {
+    guard let view = viewportAnchors[modelId]?.view, let window = view.window, !view.isHidden else {
+      return nil
+    }
+    let frame = view.convert(view.bounds, to: window)
+    let viewport = window.bounds.inset(by: window.safeAreaInsets)
+    guard frame.intersects(viewport) else { return nil }
+    return abs(frame.midY - viewport.midY)
+  }
+  #else
+  private func removeViewportAnchor(_ modelId: String) {}
+
+  func viewportCenterDistance(for modelId: String) -> CGFloat? { nil }
+  #endif
+
+  private func applyVisibility(_ isVisible: Bool, for modelId: String, postDate: Date?) {
     // Cancel any pending visibility update tasks
     statusObservers[modelId]?.cancel()
 
@@ -334,6 +387,7 @@ final class VideoCoordinator {
 
         visibleVideoIDs.remove(modelId)
         visiblePostDates.removeValue(forKey: modelId)
+        self.removeViewportAnchor(modelId)
         if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
         lastVisibleTimes[modelId] = Date()
         enforceLRUCap()
@@ -448,6 +502,10 @@ final class VideoCoordinator {
     loopObserverTokens[modelId] = token
   }
 
+  /// How much closer to the middle of the screen another video must be before it takes playback
+  /// from the one already playing.
+  static let viewportCenterHysteresis: CGFloat = 24
+
   /// Coalesced update of playback state across managed videos (at most one pass per MainActor turn).
   private func updatePlaybackStates() {
     guard !playbackUpdateScheduled else { return }
@@ -472,12 +530,28 @@ final class VideoCoordinator {
           let rhsPreferred = rhs == preferredVideoID
           if lhsPreferred != rhsPreferred { return lhsPreferred }
 
+          let lhsPlaying = lhs == self.currentlyPlayingVideoId
+          let rhsPlaying = rhs == self.currentlyPlayingVideoId
+          switch (self.viewportCenterDistance(for: lhs), self.viewportCenterDistance(for: rhs)) {
+          case (let lhsDistance?, let rhsDistance?):
+            // Keep the playing video through small differences so two rows near the middle
+            // don't trade playback back and forth on every scroll tick.
+            if lhsPlaying != rhsPlaying, abs(lhsDistance - rhsDistance) < Self.viewportCenterHysteresis {
+              return lhsPlaying
+            }
+            if lhsDistance != rhsDistance { return lhsDistance < rhsDistance }
+          case (.some, nil):
+            return true
+          case (nil, .some):
+            return false
+          case (nil, nil):
+            break
+          }
+
           let lhsDate = self.visiblePostDates[lhs] ?? .distantPast
           let rhsDate = self.visiblePostDates[rhs] ?? .distantPast
           if lhsDate != rhsDate { return lhsDate > rhsDate }
 
-          let lhsPlaying = lhs == self.currentlyPlayingVideoId
-          let rhsPlaying = rhs == self.currentlyPlayingVideoId
           if lhsPlaying != rhsPlaying { return lhsPlaying }
           return lhs < rhs
         }
@@ -629,6 +703,7 @@ final class VideoCoordinator {
 
     visibleVideoIDs.remove(modelId)
     visiblePostDates.removeValue(forKey: modelId)
+    removeViewportAnchor(modelId)
     if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)
@@ -852,3 +927,10 @@ final class VideoCoordinator {
 private struct DetachedPlayerBox: @unchecked Sendable {
   let player: AVPlayer
 }
+
+#if os(iOS)
+/// A weak reference to the view showing a video, so the coordinator can find where it is on screen.
+private struct WeakViewportAnchor {
+  weak var view: UIView?
+}
+#endif

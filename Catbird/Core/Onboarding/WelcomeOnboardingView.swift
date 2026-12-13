@@ -4,13 +4,14 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
-/// Streamlined 3-step Welcome Onboarding flow:
-/// 1. Your Profile (`OnboardingAvatarStep`)
-/// 2. Choose Topics (`SceneExplorerBeatView`)
-/// 3. Feeds & Accounts (`StartingLineupBeatView` — feeds ON by default, suggested accounts opt-in)
+/// Two-pillar Welcome Onboarding flow:
+/// - Pillar 1: `OnboardingSpatialPrimerView` ("The Perch": one handle, two rooms, your own lens) with an
+///   inline optional avatar picker.
+/// - Pillar 2: `SceneIntelligenceOnboardingView` (Choose Topics, then the unified on-device lens surface
+///   in `UnifiedFocusPreviewBeatView`).
 ///
-/// Single unified progress chrome, zero nested progress bars, zero duplicate interest screens,
-/// and zero double completion screens.
+/// Every screen carries the 5-second Zero-Tax Skip: cold-start skippers land on the moderated Editorial Calm
+/// feed with a resumable "Tune your lens" pill, warm-start accounts go straight to their timeline.
 public struct WelcomeOnboardingView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
@@ -18,10 +19,15 @@ public struct WelcomeOnboardingView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dismiss) private var dismiss
 
-  @State private var currentStep: Int = 0
+  @State private var flowState: OnboardingFlowState = .spatialPrimer(
+    cohort: .coldStart(cameFromStarterPack: false)
+  )
+  /// Persisted resume position: 0 = primer, 1 = Choose Topics, 2 = lens surface (lineup).
+  @State private var resumeStep: Int = 0
   @State private var sceneViewModel: SceneOnboardingViewModel?
   @State private var boundUserDID: String?
   @State private var didFailToLoadInterests = false
+  @State private var isShowingUnsavedConfirmation = false
 
   private let isReplay: Bool
   private let initialStep: Int?
@@ -43,8 +49,30 @@ public struct WelcomeOnboardingView: View {
     self.preconfiguredSceneViewModel = preconfiguredSceneViewModel
     self.onDismissOverride = onDismissOverride
     if let initialStep {
-      _currentStep = State(initialValue: min(max(initialStep, 0), 2))
+      let clamped = min(max(initialStep, 0), 2)
+      _resumeStep = State(initialValue: clamped)
+      let cohort = preconfiguredSceneViewModel?.cohortBranch ?? .coldStart(cameFromStarterPack: false)
+      _flowState = State(initialValue: clamped >= 1 ? .lensCalibration(cohort: cohort) : .spatialPrimer(cohort: cohort))
     }
+  }
+
+  private var activeCohort: OnboardingCohortBranch {
+    switch flowState {
+    case .spatialPrimer(let cohort), .lensCalibration(let cohort):
+      return cohort
+    case .offlineFallbackSuggestedAccounts, .completed:
+      return sceneViewModel?.cohortBranch
+        ?? .coldStart(cameFromStarterPack: StarterPackOnboardingManager.shared.pendingContext != nil)
+    }
+  }
+
+  private var hasUnsavedChanges: Bool {
+    guard case .lensCalibration = flowState else { return false }
+    return sceneViewModel?.hasUnsavedCalibrationChanges ?? false
+  }
+
+  private var isBusy: Bool {
+    sceneViewModel?.isCommitting == true
   }
 
   public var body: some View {
@@ -70,26 +98,27 @@ public struct WelcomeOnboardingView: View {
     } else {
       NavigationStack {
         VStack(spacing: 0) {
-          progressHeader
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.top, Space.sm)
-            .padding(.bottom, Space.sm)
-
           starterPackNoticeSection
 
           activeStepContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .catbirdAnimation(Motion.enter, value: starterPackBannerAnimationValue)
+        .catbirdAnimation(Motion.enter, value: flowState)
         .background(catbirdTheme.surface(.canvas))
         .modifier(WelcomeInlineToolbarTitleModifier())
         .toolbar {
-          if currentStep > 0 {
+          if case .lensCalibration(let cohort) = flowState {
             ToolbarItem(placement: .cancellationAction) {
               Button("Back", systemImage: "chevron.backward") {
-                previousStep()
+                OnboardingHaptics.selection()
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+                  flowState = .spatialPrimer(cohort: cohort)
+                }
+                resumeStep = 0
+                appState.onboardingManager.saveStep(0, for: appState.userDID)
               }
-              .disabled(sceneViewModel?.isCommitting == true)
+              .disabled(isBusy)
               .accessibilityIdentifier("onboarding.nav.back")
             }
           }
@@ -98,18 +127,40 @@ public struct WelcomeOnboardingView: View {
               Button("Close", systemImage: "xmark") {
                 finishOnboarding()
               }
-              .disabled(sceneViewModel?.isCommitting == true)
+              .disabled(isBusy)
               .accessibilityIdentifier("onboarding.replay.close")
             }
-          } else if currentStep == 1 {
+          } else {
             ToolbarItem(placement: .confirmationAction) {
-              Button("Skip") {
-                finishOnboarding()
+              Button {
+                requestSkipToTimeline()
+              } label: {
+                Text("Skip to Timeline")
+                  .appFont(AppTextRole.subheadline.weight(.semibold))
+                  .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                  .contentShape(Rectangle())
               }
-              .disabled(sceneViewModel?.isCommitting == true)
-              .accessibilityIdentifier("onboarding.nav.skip")
+              .disabled(isBusy)
+              .accessibilityIdentifier("onboarding.skipToTimeline")
             }
           }
+        }
+        .confirmationDialog(
+          "Save your tuned lens to Timeline, or skip for now?",
+          isPresented: $isShowingUnsavedConfirmation,
+          titleVisibility: .visible
+        ) {
+          Button("Apply & Open Timeline") {
+            if let vm = sceneViewModel {
+              Task { await commitLens(vm: vm) }
+            } else {
+              finishOnboarding()
+            }
+          }
+          Button("Skip Without Saving", role: .destructive) {
+            skipToTimelineImmediately(step: "lensCalibrationDiscarded")
+          }
+          Button("Keep Tuning", role: .cancel) {}
         }
         .task(id: appState.userDID) {
           if let client = appState.atProtoClient, preconfiguredSceneViewModel == nil, injectedService == nil {
@@ -119,45 +170,12 @@ public struct WelcomeOnboardingView: View {
           await ensureSceneViewModelPrepared()
           finalizeStarterPackIfNeeded()
         }
-        .onChange(of: sceneViewModel?.exportExplorerSnapshot()) { _, snapshot in
-          if currentStep == 2, boundUserDID == appState.userDID, let snapshot {
-            appState.onboardingManager.saveExplorerSnapshot(snapshot, for: appState.userDID)
-          }
+        .onChange(of: sceneViewModel?.currentBeat) { _, beat in
+          persistLensProgress(beat: beat)
         }
       }
+      .modifier(WelcomeSheetFrameModifier())
       .interactiveDismissDisabled(!isReplay)
-      .modifier(WelcomeOnboardingSheetsModifier(viewModel: sceneViewModel))
-    }
-  }
-
-  // MARK: - Unified 3-Step Progress Header (Single Chrome)
-
-  private var activeFlowStep: OnboardingFlowStep {
-    OnboardingFlowStep(rawValue: min(max(currentStep, 0), 2)) ?? .avatar
-  }
-
-  private var progressHeader: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        ForEach(OnboardingFlowStep.allCases) { step in
-          Capsule(style: .continuous)
-            .fill(
-              step.rawValue <= currentStep
-                ? catbirdTheme.accentChrome
-                : catbirdTheme.border(.subtle)
-            )
-            .frame(height: Space.xs)
-        }
-      }
-      .catbirdAnimation(Motion.enter, value: currentStep)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(
-        Text(
-          "Step \(currentStep + 1) of \(OnboardingFlowStep.allCases.count): \(activeFlowStep.title)",
-          comment: "Accessibility summary for unified 3-step onboarding progress bar."
-        )
-      )
-      .accessibilityIdentifier("onboarding.progress.bar")
     }
   }
 
@@ -165,33 +183,45 @@ public struct WelcomeOnboardingView: View {
 
   @ViewBuilder
   private var activeStepContent: some View {
-    switch currentStep {
-    case 0:
-      OnboardingAvatarStep(
-        onContinue: { advanceFromAvatar() },
-        onSkip: { advanceFromAvatar() }
+    switch flowState {
+    case .spatialPrimer(let cohort):
+      OnboardingSpatialPrimerView(
+        cohort: cohort,
+        onContinueToCalibration: { advanceFromPrimerToCalibration(cohort: cohort) },
+        onSkipToTimeline: { skipToTimelineImmediately(step: "spatialPrimer") }
       )
-    case 1:
-      topicsAndScenesStepView
-    default:
-      feedsAndAccountsStepView
+      .transition(.opacity)
+
+    case .lensCalibration:
+      lensCalibrationStepView
+        .transition(.opacity)
+
+    case .offlineFallbackSuggestedAccounts:
+      suggestedAccountsFallback(interests: sceneViewModel?.interestsToPersist ?? [])
+        .transition(.opacity)
+
+    case .completed:
+      Color.clear
+        .onAppear { finishOnboarding() }
     }
   }
 
   @ViewBuilder
-  private var topicsAndScenesStepView: some View {
+  private var lensCalibrationStepView: some View {
     if let vm = sceneViewModel {
       if vm.shouldFallbackToLegacySuggested, !isReplay {
-        OnboardingSuggestedAccountsStep(
-          selectedInterests: vm.interestsToPersist,
-          onContinue: { finishOnboarding() },
-          onSkip: { finishOnboarding() }
-        )
+        suggestedAccountsFallback(interests: vm.interestsToPersist)
       } else {
-        SceneExplorerBeatView(
-          viewModel: vm,
-          onContinueToSetup: {
-            Task { await advanceFromExplorerToFeedsAndAccounts(vm: vm) }
+        SceneIntelligenceOnboardingView(
+          mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
+          preconfiguredViewModel: vm,
+          onComplete: { finishOnboarding() },
+          onSkip: {
+            if isReplay {
+              finishOnboarding()
+            } else {
+              skipToTimelineImmediately(step: "lensCalibration")
+            }
           }
         )
       }
@@ -200,29 +230,12 @@ public struct WelcomeOnboardingView: View {
     }
   }
 
-  @ViewBuilder
-  private var feedsAndAccountsStepView: some View {
-    if let vm = sceneViewModel {
-      if vm.shouldFallbackToLegacySuggested, !isReplay {
-        OnboardingSuggestedAccountsStep(
-          selectedInterests: vm.interestsToPersist,
-          onContinue: { finishOnboarding() },
-          onSkip: { finishOnboarding() }
-        )
-      } else {
-        StartingLineupBeatView(
-          viewModel: vm,
-          onCommitAndLaunch: {
-            Task { await commitSetupAndFinish(vm: vm) }
-          },
-          onSkipAll: {
-            finishOnboarding()
-          }
-        )
-      }
-    } else {
-      loadingSceneStepPlaceholder
-    }
+  private func suggestedAccountsFallback(interests: [String]) -> some View {
+    OnboardingSuggestedAccountsStep(
+      selectedInterests: interests,
+      onContinue: { finishOnboarding() },
+      onSkip: { skipToTimelineImmediately(step: "offlineFallback") }
+    )
   }
 
   @ViewBuilder
@@ -238,7 +251,7 @@ public struct WelcomeOnboardingView: View {
     } else {
       VStack(spacing: Space.md) {
         BirdSpinner(mood: .thinking)
-        Text("Loading topics and groups…")
+        Text("Focusing your lens…")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(catbirdTheme.text(.secondary))
       }
@@ -312,7 +325,7 @@ public struct WelcomeOnboardingView: View {
     }
   }
 
-  // MARK: - ViewModel Preparation & Step Navigation
+  // MARK: - ViewModel Preparation (warm-start prefetch, snapshot restore)
 
   @MainActor
   private func ensureSceneViewModelPrepared() async {
@@ -320,7 +333,7 @@ public struct WelcomeOnboardingView: View {
       if sceneViewModel == nil {
         self.sceneViewModel = preconfiguredSceneViewModel
       }
-      if currentStep == 2 && !preconfiguredSceneViewModel.hasPreparedSetup && !preconfiguredSceneViewModel.isSolvingBundle {
+      if resumeStep == 2 && !preconfiguredSceneViewModel.hasPreparedSetup && !preconfiguredSceneViewModel.isSolvingBundle {
         await preconfiguredSceneViewModel.solveStartingLineup()
       }
       return
@@ -358,17 +371,35 @@ public struct WelcomeOnboardingView: View {
       mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
       initialInterests: existingInterests
     )
-    let snapshot = appState.onboardingManager.savedExplorerSnapshot(for: accountDID)
-    await created.loadInitialCatalog()
-    if let snapshot {
+
+    // Existing-follow count decides the cohort (no MLS or Labyrinth involvement).
+    let cameFromStarterPack = StarterPackOnboardingManager.shared.pendingContext != nil
+    let seeds = await svc.fetchSeedFollowDIDs(limit: 24)
+    let effectiveFollows = seeds.count
+    let cohort: OnboardingCohortBranch
+    if effectiveFollows >= SceneOnboardingViewModel.warmStartFollowThreshold {
+      cohort = .warmStart(existingFollowsCount: effectiveFollows)
+    } else {
+      cohort = .coldStart(cameFromStarterPack: cameFromStarterPack || effectiveFollows > 0)
+    }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
+    applyCohort(cohort)
+    OnboardingTelemetry.emitSheetPresented(isWarmStart: cohort.isWarmStart)
+
+    if cohort.isWarmStart {
+      await created.prefetchWarmStartIfEligible(userDID: accountDID, followsCount: effectiveFollows)
+    } else {
+      await created.loadInitialCatalog()
+    }
+    if let snapshot = appState.onboardingManager.savedExplorerSnapshot(for: accountDID) {
       await created.restoreExplorerSnapshot(snapshot)
     }
     guard !Task.isCancelled, appState.userDID == accountDID else { return }
-    if currentStep == 2 {
+    if resumeStep == 2 {
       if created.canAdvanceFromExplorer {
         await created.advanceFromExplorerToSetup()
       } else {
-        self.currentStep = 1
+        resumeStep = 1
         appState.onboardingManager.saveStep(1, for: accountDID)
       }
     }
@@ -377,55 +408,113 @@ public struct WelcomeOnboardingView: View {
     sceneViewModel = created
   }
 
-  private func advanceFromAvatar() {
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-      currentStep = 1
+  /// Applies the detected cohort to the visible flow state without changing which screen is showing.
+  @MainActor
+  private func applyCohort(_ cohort: OnboardingCohortBranch) {
+    switch flowState {
+    case .spatialPrimer:
+      flowState = .spatialPrimer(cohort: cohort)
+    case .lensCalibration:
+      flowState = .lensCalibration(cohort: cohort)
+    case .offlineFallbackSuggestedAccounts, .completed:
+      break
     }
+  }
+
+  // MARK: - Navigation
+
+  @MainActor
+  private func advanceFromPrimerToCalibration(cohort: OnboardingCohortBranch) {
+    if sceneViewModel?.shouldFallbackToLegacySuggested == true, !isReplay {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        flowState = .offlineFallbackSuggestedAccounts
+      }
+      return
+    }
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      flowState = .lensCalibration(cohort: cohort)
+    }
+    resumeStep = max(resumeStep, 1)
     appState.onboardingManager.saveStep(1, for: appState.userDID)
   }
 
+  /// Remembers where the user is in the lens flow so a relaunch resumes there with their selections.
   @MainActor
-  private func advanceFromExplorerToFeedsAndAccounts(vm: SceneOnboardingViewModel) async {
-    appState.onboardingManager.saveExplorerSnapshot(
-      vm.exportExplorerSnapshot(),
-      for: appState.userDID
-    )
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-      currentStep = 2
+  private func persistLensProgress(beat: SceneOnboardingViewModel.Beat?) {
+    guard let beat, boundUserDID == appState.userDID, case .lensCalibration = flowState else { return }
+    if beat == .explorer {
+      resumeStep = 1
+      appState.onboardingManager.saveStep(1, for: appState.userDID)
+    } else if let vm = sceneViewModel {
+      resumeStep = 2
+      appState.onboardingManager.saveExplorerSnapshot(vm.exportExplorerSnapshot(), for: appState.userDID)
+      appState.onboardingManager.saveStep(2, for: appState.userDID)
     }
-    appState.onboardingManager.saveStep(2, for: appState.userDID)
-    await vm.advanceFromExplorerToSetup()
-  }
-
-  @MainActor
-  private func commitSetupAndFinish(vm: SceneOnboardingViewModel) async {
-    let receipt = await vm.commitStartingLineup(advanceToCelebration: false) { interests in
-      try await self.appState.preferencesManager.updateInterests(interests)
-    }
-    guard receipt != nil else { return }
-    finishOnboarding()
-  }
-
-  private func previousStep() {
-    guard currentStep > 0 else { return }
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-      currentStep -= 1
-    }
-    appState.onboardingManager.saveStep(currentStep, for: appState.userDID)
   }
 
   private func restoreSavedState() {
     if let requested = initialStep ?? appState.onboardingManager.requestedWelcomeStartStep {
       let clamped = min(max(requested, 0), 2)
-      self.currentStep = clamped
+      resumeStep = clamped
       appState.onboardingManager.requestedWelcomeStartStep = nil
-      return
+    } else {
+      let saved = appState.onboardingManager.savedStep(for: appState.userDID)
+      if saved > 0 {
+        resumeStep = min(saved, 2)
+        logger.debug("Restored onboarding step \(self.resumeStep) for user: \(self.appState.userDID)")
+      }
     }
-    let saved = appState.onboardingManager.savedStep(for: appState.userDID)
-    if saved > 0 {
-      self.currentStep = min(saved, 2)
-      logger.debug("Restored onboarding step \(self.currentStep) for user: \(self.appState.userDID)")
+    if resumeStep >= 1, case .spatialPrimer(let cohort) = flowState {
+      flowState = .lensCalibration(cohort: cohort)
     }
+  }
+
+  // MARK: - Skip, Commit & Finish
+
+  @MainActor
+  private func requestSkipToTimeline() {
+    if isReplay {
+      finishOnboarding()
+    } else if hasUnsavedChanges {
+      isShowingUnsavedConfirmation = true
+    } else {
+      let stepName: String = switch flowState {
+      case .spatialPrimer: "spatialPrimer"
+      case .lensCalibration: "lensCalibration"
+      case .offlineFallbackSuggestedAccounts: "offlineFallback"
+      case .completed: "completed"
+      }
+      skipToTimelineImmediately(step: stepName)
+    }
+  }
+
+  /// 5-second Zero-Tax Skip: completes onboarding at once. Cold-start accounts are routed to the
+  /// Editorial Calm feed with a resumable lens pill.
+  @MainActor
+  private func skipToTimelineImmediately(step: String) {
+    OnboardingHaptics.selection()
+    if case .spatialPrimer = flowState {
+      OnboardingTelemetry.emitPrimerCompleted(skipped: true)
+    }
+    appState.onboardingManager.skipToTimelineImmediately(
+      for: appState.userDID,
+      cohort: activeCohort,
+      skippedAtStep: step
+    )
+    closeOnboardingSheet()
+  }
+
+  @MainActor
+  private func commitLens(vm: SceneOnboardingViewModel) async {
+    _ = await vm.commitCalibrationAndDismiss(
+      appState: appState,
+      onboardingManager: appState.onboardingManager,
+      userDID: appState.userDID,
+      persistInterests: { interests in
+        try await self.appState.preferencesManager.updateInterests(interests)
+      },
+      onDismiss: { closeOnboardingSheet() }
+    )
   }
 
   private func finalizeStarterPackIfNeeded() {
@@ -470,6 +559,17 @@ public struct WelcomeOnboardingView: View {
     } else {
       dismiss()
     }
+  }
+}
+
+/// Gives the macOS sheet a usable size; a no-op elsewhere.
+private struct WelcomeSheetFrameModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+    content.frame(minWidth: 680, idealWidth: 740, minHeight: 560, idealHeight: 600)
+    #else
+    content
+    #endif
   }
 }
 

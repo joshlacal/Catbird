@@ -40,6 +40,9 @@ struct SceneCopilotRequest: Identifiable {
   let id: UUID
   let context: CopilotContext
   let contextPreview: AskCatbirdContextPreview?
+  /// What the person was looking at when they opened Ask Catbird, offered above the
+  /// composer for them to attach. Ask Catbird starts without it.
+  let offeredContext: CopilotContext?
   let initialPrompt: String?
   let autoSend: Bool
   let seedTurns: [CopilotStoredTurn]
@@ -51,6 +54,7 @@ struct SceneCopilotRequest: Identifiable {
     id: UUID = UUID(),
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    offeredContext: CopilotContext? = nil,
     initialPrompt: String? = nil,
     autoSend: Bool = false,
     seedTurns: [CopilotStoredTurn] = [],
@@ -61,6 +65,7 @@ struct SceneCopilotRequest: Identifiable {
     self.id = id
     self.context = context
     self.contextPreview = contextPreview
+    self.offeredContext = offeredContext
     self.initialPrompt = initialPrompt
     self.autoSend = autoSend
     self.seedTurns = seedTurns
@@ -182,6 +187,7 @@ final class SceneNavigationContext {
   func presentCopilot(
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    offeredContext: CopilotContext? = nil,
     initialPrompt: String? = nil,
     autoSend: Bool = false,
     seedTurns: [CopilotStoredTurn] = [],
@@ -193,6 +199,7 @@ final class SceneNavigationContext {
     copilotRequest = SceneCopilotRequest(
       context: context,
       contextPreview: contextPreview,
+      offeredContext: offeredContext,
       initialPrompt: initialPrompt,
       autoSend: autoSend,
       seedTurns: seedTurns,

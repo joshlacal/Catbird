@@ -24,7 +24,6 @@ let package = Package(
       url: "https://github.com/joshlacal/BluemojiKit",
       revision: "b816b25fdcbed70359979f1ae57ef6e7843334e9"
     ),
-    .package(url: "https://github.com/gh123man/LazyPager", from: "1.1.7"),
     .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.4"),
     .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "2.2.1"),
     .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.11.0")
@@ -41,7 +40,6 @@ let package = Package(
         .product(name: "Mantis", package: "Mantis", condition: .when(platforms: [.iOS])),
         .product(name: "CatbirdBrand", package: "CatbirdBrand"),
         .product(name: "BluemojiKit", package: "BluemojiKit"),
-        .product(name: "LazyPager", package: "LazyPager", condition: .when(platforms: [.iOS])),
         .product(name: "OrderedCollections", package: "swift-collections"),
         .product(name: "EmojiKit", package: "EmojiKit"),
         .product(name: "SQLCipher", package: "SQLCipher.swift")

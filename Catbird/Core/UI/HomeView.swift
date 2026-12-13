@@ -22,6 +22,7 @@ struct HomeView: View {
   // Local state
   @State private var showsAdjacentDetail = false
   @State private var showingQuickFilter = false
+  @State private var showingResumableLensTuner = false
   @State private var feedContext = HomeFeedContextModel()
   @State private var catchUpState: HomeCatchUpState?
   @State private var catchUpDateCache = HomeCatchUpPostDateCache()
@@ -43,6 +44,32 @@ struct HomeView: View {
             .applyAppStateEnvironment(capturedAppState)
             .environment(sceneContext)
             .environment(capturedAppState)
+        }
+        .sheet(isPresented: $showingResumableLensTuner) {
+          NavigationStack {
+            SceneIntelligenceOnboardingView(
+              mode: .tuneExistingFeed,
+              onComplete: {
+                capturedAppState.onboardingManager.dismissResumableLensPill(for: capturedAppState.userDID)
+                showingResumableLensTuner = false
+              },
+              onSkip: {
+                showingResumableLensTuner = false
+              }
+            )
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Close") { showingResumableLensTuner = false }
+              }
+            }
+          }
+          .applyAppStateEnvironment(capturedAppState)
+          .environment(sceneContext)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
+          guard let targetDID = note.object as? String, targetDID == capturedAppState.userDID else { return }
+          selectedFeed = .feed(EditorialCalmFeedGenerator.defaultURI)
+          currentFeedName = EditorialCalmFeedGenerator.displayName
         }
         .modifier(HomeFeedContextSheetsModifier(
           fetchType: selectedFeed,
@@ -157,7 +184,15 @@ struct HomeView: View {
 
   @ViewBuilder
   private func feedContentView(navigationPath: Binding<NavigationPath>) -> some View {
-    nativeFeedView(navigationPath: navigationPath)
+    VStack(spacing: 0) {
+      if appState.onboardingManager.showResumableLensPill {
+        ResumableLensPill(
+          onOpen: { showingResumableLensTuner = true },
+          onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
+        )
+      }
+      nativeFeedView(navigationPath: navigationPath)
+    }
   }
 
   @ViewBuilder

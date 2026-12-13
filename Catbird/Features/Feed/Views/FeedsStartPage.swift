@@ -71,6 +71,8 @@ enum FeedsStartPageLayoutMetrics {
 enum FeedsDrawerPreferences {
   static let showCirclesEntryKey = "feedsStartPage.showCirclesEntry"
   static let defaultShowCirclesEntry = true
+  static let showDefaultFeedHeroKey = "feedsStartPage.showDefaultFeedHero"
+  static let defaultShowDefaultFeedHero = true
 }
 
 enum FeedsDrawerCirclesLayout: Equatable, Sendable {
@@ -161,6 +163,9 @@ struct FeedsStartPage: View {
   @AppStorage("feedsStartPage.layoutMode") private var layoutModeRaw: String = FeedsLayoutMode.grid.rawValue
   @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
   private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
+
+  @AppStorage(FeedsDrawerPreferences.showDefaultFeedHeroKey)
+  private var showDefaultFeedHero: Bool = FeedsDrawerPreferences.defaultShowDefaultFeedHero
   private var layoutMode: FeedsLayoutMode {
     FeedsLayoutMode(rawValue: layoutModeRaw) ?? .grid
   }
@@ -522,6 +527,12 @@ struct FeedsStartPage: View {
           if inSideDrawer && isDefaultFeedDropTarget {
             Radius.xl.shape
               .strokeBorder(catbirdTheme.accentChrome, lineWidth: 2)
+          } else if inSideDrawer && selected {
+            Radius.xl.shape
+              .strokeBorder(
+                catbirdTheme.accentChrome,
+                lineWidth: catbirdTheme.isHighContrast ? 2 : 1.5
+              )
           }
         }
         .contentShape(Radius.xl.shape)
@@ -703,16 +714,8 @@ struct FeedsStartPage: View {
             .catbirdClip(.md)
         }
       } else {
-        // Default system "Timeline" icon
-        ZStack {
-          BrandGradientFill()
-
-          Image(systemName: "clock")
-            .appFont(size: 24)
-            .foregroundStyle(catbirdTheme.onAccent)
-        }
-        .frame(width: iconSize, height: iconSize)
-        .catbirdClip(.md)
+        CatbirdSymbolTile.timeline()
+          .frame(width: iconSize, height: iconSize)
       }
     }
     .frame(width: iconSize, height: iconSize)
@@ -740,14 +743,17 @@ struct FeedsStartPage: View {
   /// default feed itself is what's left first, fail to exclude it — both
   /// wrong. Filtering by identity keeps this correct regardless of search.
   private func displayFeeds(_ feeds: [String], category: String) -> [String] {
-    guard category == "pinned" else { return feeds }
+    guard showDefaultFeedHero, category == "pinned" else { return feeds }
     return feeds.filter { $0 != defaultFeed }
   }
 
   @ViewBuilder
   private func gridLayoutSection(for feeds: [String], category: String) -> some View {
     LazyVGrid(
-      columns: Array(repeating: GridItem(.flexible(), spacing: gridSpacing), count: columns),
+      columns: Array(
+        repeating: GridItem(.flexible(), spacing: gridSpacing, alignment: .top),
+        count: columns
+      ),
       spacing: gridSpacing
     ) {
       ForEach(displayFeeds(feeds, category: category), id: \.self) { feed in
@@ -820,14 +826,8 @@ struct FeedsStartPage: View {
 
   @ViewBuilder
   private func timelineListIcon() -> some View {
-    ZStack {
-      BrandGradientFill()
-      Image(systemName: "clock")
-        .appFont(size: 18)
-        .foregroundStyle(catbirdTheme.onAccent)
-    }
-    .frame(width: Self.listRowIconSize, height: Self.listRowIconSize)
-    .catbirdClip(.sm)
+    CatbirdSymbolTile.timeline(radius: .sm)
+      .frame(width: Self.listRowIconSize, height: Self.listRowIconSize)
   }
 
   @ViewBuilder
@@ -1121,14 +1121,7 @@ struct FeedsStartPage: View {
         iconSize: iconSize,
         itemWidth: itemWidth
       ) {
-        // Timeline icon
-        ZStack {
-          BrandGradientFill()
-
-          Image(systemName: "clock")
-            .appFont(size: 24)
-            .foregroundStyle(catbirdTheme.onAccent)
-        }
+        CatbirdSymbolTile.timeline()
       }
       .background(
         Group {
@@ -1292,14 +1285,7 @@ struct FeedsStartPage: View {
 
   @ViewBuilder
   private func feedPlaceholder(for title: String) -> some View {
-    ZStack {
-      BrandGradientFill()
-
-      // First letter of feed name
-      Text(title.prefix(1).uppercased())
-        .appFont(AppTextRole.from(.headline))
-        .foregroundStyle(catbirdTheme.onAccent)
-    }
+    CatbirdSymbolTile.monogram(for: title)
   }
 
   /// The feed search toggle lives in the bottom toolbar on iOS; macOS has no bottom bar.
@@ -1723,7 +1709,31 @@ struct FeedsStartPage: View {
               }
 
               // Big default feed hero paired with optional compact Circles companion tile
-              defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              if showDefaultFeedHero {
+                  defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              } else {
+                  let circlesMode = FeedsDrawerCirclesPolicy.displayMode(
+                      isCirclesAvailable: appState.circlesOffered,
+                      showCirclesEntry: showCirclesEntry,
+                      isEditingFeeds: isEditingFeeds,
+                      isAccessibilityDynamicType: true,
+                      drawerWidth: contentWidth > 0 ? contentWidth : drawerWidth
+                  )
+                  if case .entry = circlesMode {
+                      FeedsCirclesEntryButton(
+                          layout: .stackedCapsule,
+                          isEditingFeeds: isEditingFeeds,
+                          isCirclesEnabled: appState.circlesEnabled,
+                          isEnablingCircles: isEnablingCircles,
+                          onTap: handleCirclesEntryTap,
+                          onHide: hideCirclesEntry
+                      )
+                      .padding(.vertical, Space.xs)
+                  } else if circlesMode == .editModeRestorePill {
+                      FeedsCirclesRestorePill(action: restoreCirclesEntry)
+                          .padding(.vertical, Space.xs)
+                  }
+              }
 
               // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
               let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
@@ -1837,6 +1847,7 @@ struct FeedsStartPage: View {
       .padding(.horizontal, Space.md)
       .frame(minHeight: ControlHeight.minHitTarget)
       .catbirdCard(.panel, radius: .md)
+      .catbirdElevation(.raised)
     }
     .buttonStyle(.plain)
     .padding(.top, Space.sm)
@@ -1971,6 +1982,7 @@ struct FeedsAccountIdentity<Avatar: View>: View {
 }
 
 struct FeedsDefaultFeedLabel<Icon: View>: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let name: String
   let isSelected: Bool
   @ViewBuilder var icon: () -> Icon
@@ -1978,23 +1990,28 @@ struct FeedsDefaultFeedLabel<Icon: View>: View {
   var body: some View {
     HStack(spacing: Space.md) {
       icon()
+        .catbirdElevation(.raised)
       VStack(alignment: .leading, spacing: Space.xs) {
         Text("Default Feed")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
         Text(name)
           .appFont(AppTextRole.headline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(isSelected ? AnyShapeStyle(catbirdTheme.accentText) : AnyShapeStyle(.primary))
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.forward")
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+        .foregroundStyle(checkmarkStyle)
         .accessibilityHidden(true)
     }
     .multilineTextAlignment(.leading)
+  }
+
+  private var checkmarkStyle: AnyShapeStyle {
+    isSelected ? AnyShapeStyle(catbirdTheme.accentChrome) : AnyShapeStyle(.secondary)
   }
 }
 
@@ -2032,13 +2049,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
 
   @ViewBuilder
   private var heroContainer: some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: Space.sm) {
-        heroLayout
-      }
-    } else {
-      heroLayout
-    }
+    heroLayout
   }
 
   @ViewBuilder
@@ -2295,6 +2306,7 @@ struct FeedsGridFeedLabel<Icon: View>: View {
       icon()
         .frame(width: iconSize, height: iconSize)
         .catbirdClip(.md)
+        .catbirdElevation(.raised)
         .overlay(alignment: .bottomTrailing) {
           if isSelected {
             Image(systemName: "checkmark.circle.fill")
@@ -2308,14 +2320,17 @@ struct FeedsGridFeedLabel<Icon: View>: View {
       Text(title)
         .appFont(AppTextRole.footnote)
         .fontWeight(isSelected ? .semibold : .regular)
-        .foregroundStyle(.primary)
+        .foregroundStyle(titleStyle)
         .lineLimit(2)
-        .frame(minHeight: 32, alignment: .top)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
     }
     .padding(Space.sm)
     .frame(width: itemWidth)
+  }
+
+  private var titleStyle: AnyShapeStyle {
+    isSelected ? AnyShapeStyle(catbirdTheme.accentText) : AnyShapeStyle(.primary)
   }
 }
 

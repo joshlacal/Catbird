@@ -168,7 +168,7 @@ enum TrendingTopicPreviewPolicy {
     guard safeEmbed(post.embed, context: context, mutedWords: mutedWords, depth: 0) else { return false }
     if case .appBskyFeedDefsReasonRepost(let reason) = item.reason,
        !permitsAuthor(reason.by, context: context) { return false }
-    if context.feedPreference?.hideReposts == true && item.reason != nil { return false }
+    if context.feedPreference?.hideReposts == true, case .appBskyFeedDefsReasonRepost = item.reason { return false }
     if let reply = item.reply {
       if context.feedPreference?.hideReplies == true { return false }
       if let minimum = context.feedPreference?.hideRepliesByLikeCount, (post.likeCount ?? 0) < minimum { return false }

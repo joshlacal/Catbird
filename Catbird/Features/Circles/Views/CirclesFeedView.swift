@@ -130,8 +130,9 @@ struct CirclesFeedView: View {
         if newModel.accountDID == appState.userDID && !newModel.isInvalidated {
           let typed = error as? CircleError
           if newModel.accessState == .needsAuthorization || newModel.accessState == .expired {
-            if (typed == .authRequired || typed == .notAuthorized || typed == .accessExpired),
-               !authCoordinator.needsAuthorization(for: currentDID) {
+            if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
+              !authCoordinator.needsAuthorization(for: currentDID)
+            {
               errorMessage = CircleManagementCopy.feedConsentNotAccepted
             } else {
               errorMessage = nil
@@ -139,12 +140,16 @@ struct CirclesFeedView: View {
           } else {
             Logger(subsystem: "blue.catbird", category: "CirclesFeed")
               .error("Failed to load Circles feed: \(error.localizedDescription, privacy: .public)")
-            errorMessage = typed?.userFacingMessage(
-              action: String(localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
-            ) ?? UserFacingError.message(
-              for: error,
-              action: String(localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
-            )
+            errorMessage =
+              typed?.userFacingMessage(
+                action: String(
+                  localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+              )
+              ?? UserFacingError.message(
+                for: error,
+                action: String(
+                  localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+              )
           }
         }
       }
@@ -286,7 +291,9 @@ struct CirclesFeedView: View {
     CatbirdNotice(
       tone: .info,
       title: Text("Private feed for close friends"),
-      message: Text("Posts shared in a Circle are visible only to members you invite — separate from public Lists and encrypted group chats."),
+      message: Text(
+        "Posts shared in a Circle are visible only to members you invite — separate from public Lists and encrypted group chats."
+      ),
       actionTitle: circles.isEmpty ? nil : Text("Got It"),
       action: circles.isEmpty ? nil : { explainerDismissed = true }
     )
@@ -499,12 +506,14 @@ struct CirclesFeedView: View {
       guard appState.userDID == currentDID else { return }
       Logger(subsystem: "blue.catbird", category: "CirclesFeed")
         .error("Failed to list Circles: \(error.localizedDescription, privacy: .public)")
-      circlesErrorMessage = (error as? CircleError)?.userFacingMessage(
-        action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
-      ) ?? UserFacingError.message(
-        for: error,
-        action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
-      )
+      circlesErrorMessage =
+        (error as? CircleError)?.userFacingMessage(
+          action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+        )
+        ?? UserFacingError.message(
+          for: error,
+          action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+        )
     }
   }
 
@@ -598,7 +607,6 @@ struct CirclesFeedView: View {
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
     }
   }
 
@@ -655,7 +663,6 @@ struct CirclesFeedView: View {
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
       .accessibilityIdentifier("circles.authorizeAppView")
     }
   }
@@ -694,9 +701,9 @@ struct CirclesFeedView: View {
 private struct CirclesInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

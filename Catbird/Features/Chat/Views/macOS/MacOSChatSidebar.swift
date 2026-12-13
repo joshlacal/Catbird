@@ -298,6 +298,17 @@ struct MacOSChatSidebar: View {
     MessageRequestsInboxRow()
       .listRowBackground(Color.clear)
 
+    if coordinator.shouldShowLabyrinthBackupBanner {
+      LabyrinthBackupInlineBanner(
+        userDID: appState.userDID,
+        onConfiguredOrDismissed: {
+          coordinator.isLabyrinthBackupConfiguredOrDismissed = true
+        }
+      )
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+    }
+
     ForEach(coordinator.conversations) { item in
       MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)
         .tag(item.id)

@@ -46,7 +46,7 @@ struct SmartFilterEditorSheet: View {
     PresetOption(id: "reposts", label: "Hide reposts", accountPrompt: "Hide reposts from this person", homePrompt: "Hide reposts", action: .hide),
     PresetOption(id: "quotes", label: "Hide quote posts", accountPrompt: "Hide quote posts from this person", homePrompt: "Hide quote posts", action: .hide),
     PresetOption(id: "angry", label: "Collapse angry posts", accountPrompt: "Collapse angry posts from this person", homePrompt: "Collapse angry posts", action: .collapse),
-    PresetOption(id: "conflict", label: "Collapse conflict", accountPrompt: "Collapse posts with active conflict from this person", homePrompt: "Collapse posts with active conflict", action: .collapse)
+    PresetOption(id: "conflict", label: "Collapse arguments", accountPrompt: "Collapse arguments from this person", homePrompt: "Collapse arguments", action: .collapse)
   ]
 
   init(
@@ -222,7 +222,7 @@ struct SmartFilterEditorSheet: View {
 
           Text(
             selectedAction == .hide
-              ? "Hide removes matching posts from Home. Behavioral rules (conflict, insults, sarcasm, solicitation) always collapse so you can tap to reveal."
+              ? "Hide removes matching posts from Home. Rules about how a post is written (arguing, insults, sarcasm, asking for things) always collapse, so you can still tap to read it."
               : "Collapse folds matching posts behind a tap-to-reveal notice in Home instead of removing them."
           )
             .appFont(AppTextRole.caption)
@@ -250,7 +250,7 @@ struct SmartFilterEditorSheet: View {
             }
           }
 
-          Text("Supported: replies, reposts, quote posts, topics (e.g. “posts about sports”), expressed tones, insults, conflict, sarcasm, and solicitation. Smart Filters run locally and apply only to Home.")
+          Text("You can filter replies, reposts, quote posts, topics (like “posts about sports”), tone (like angry or sad), arguments, insults, sarcasm and posts asking for things. Smart Filters run on this device and apply only to Home.")
             .appFont(AppTextRole.caption)
             .foregroundStyle(theme.text(.secondary))
             .fixedSize(horizontal: false, vertical: true)

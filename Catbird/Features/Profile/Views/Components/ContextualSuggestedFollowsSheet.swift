@@ -192,7 +192,9 @@ public struct ContextualSuggestedFollowsSheet: View {
     ) async throws -> [AppBskyActorDefs.ProfileView] {
         let identifier = try ATIdentifier(string: actorDID)
         let params = AppBskyGraphGetSuggestedFollowsByActor.Parameters(actor: identifier)
-        let (code, output) = try await client.app.bsky.graph.getSuggestedFollowsByActor(input: params)
+        let (code, output) = try await BlueskyTopicsHeader.perform(client: client) {
+            try await client.app.bsky.graph.getSuggestedFollowsByActor(input: params)
+        }
         
         guard code == 200, let suggestionsOutput = output else {
             logger.warning("getSuggestedFollowsByActor returned HTTP \(code)")

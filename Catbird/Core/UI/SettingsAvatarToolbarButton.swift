@@ -285,6 +285,9 @@ private struct QuickFilterCountObserverModifier: ViewModifier {
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedFiltersChanged"))) { _ in
           refresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedPreferencesChanged"))) { _ in
+          refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LanguagePreferencesChanged"))) { _ in
           refresh()
         }

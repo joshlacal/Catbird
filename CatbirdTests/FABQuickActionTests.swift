@@ -33,7 +33,6 @@ struct FABQuickActionTests {
       recordVideoAction: {}
     )
     #expect(defaultFAB.askCatbirdAction == nil)
-    #expect(defaultFAB.askCatbirdFeedAction == nil)
 
     #expect(FAB.allowsAskCatbird(isAvailable: true, userDID: "did:plc:alice", allowsGeneralContent: true))
     #expect(!FAB.allowsAskCatbird(isAvailable: false, userDID: "did:plc:alice", allowsGeneralContent: true))

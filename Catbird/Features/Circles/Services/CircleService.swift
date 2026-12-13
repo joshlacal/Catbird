@@ -130,7 +130,9 @@ actor GatewayCircleTransport: CircleTransport {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await URLSession.shared.data(from: endpoint)
+      var request = URLRequest(url: endpoint)
+      request.timeoutInterval = capabilityRequestTimeout
+      (data, response) = try await URLSession.shared.data(for: request)
     } catch {
       throw CircleError.networkError(error.localizedDescription)
     }
@@ -150,6 +152,11 @@ actor GatewayCircleTransport: CircleTransport {
       supportsEncryptedPosts: output.supportsEncryptedPosts ?? false
     )
   }
+
+  /// The public capability probe answers from one small row; a server that
+  /// takes longer is treated as unavailable instead of holding every caller
+  /// for URLSession's default minute.
+  static let capabilityRequestTimeout: TimeInterval = 8
 
   static func isUnsupportedSpacesError(_ error: Error) -> Bool {
     guard let error = error as? ATProtoXRPCError else { return false }
@@ -810,6 +817,11 @@ actor CircleService {
   /// Coalesces concurrent `capabilities()` probes into a single transport request.
   private var inFlightCapabilities: (generation: UInt64, task: Task<CircleCapability, any Error>)?
   private var capabilityGeneration: UInt64 = 0
+  /// Encrypted Circles whose alpha rekey finished this session (a no-op from
+  /// then on), and when a failed one may be tried again.
+  private var alphaRekeyDone: Set<SpaceRef> = []
+  private var alphaRekeyRetryAfter: [SpaceRef: ContinuousClock.Instant] = [:]
+  static let alphaRekeyRetryDelay: Duration = .seconds(300)
 
   init(
     transport: any CircleTransport,
@@ -1058,21 +1070,34 @@ actor CircleService {
   }
 
   /// Off the list's path: each encrypted Circle listed gets one
-  /// `rekeyAlphaCircleIfNeeded`, a no-op unless this device held it during the
-  /// Spaces alpha. A failure is retried on the next listing.
+  /// `rekeyAlphaCircleIfNeeded` per session, a no-op unless this device held
+  /// it during the Spaces alpha. It shares the account's key queue with
+  /// foreground opens and posting, so a finished Circle is not asked again and
+  /// a failed one waits `alphaRekeyRetryDelay` before the next listing retries.
   private func scheduleAlphaRekeys(_ circles: [CircleSummary]) {
-    let encrypted = circles.filter(\.isEncrypted)
+    let now = ContinuousClock.now
+    let encrypted = circles.filter { circle in
+      circle.isEncrypted && !alphaRekeyDone.contains(circle.uri)
+        && alphaRekeyRetryAfter[circle.uri].map { now >= $0 } ?? true
+    }
     guard !encrypted.isEmpty else { return }
+    for circle in encrypted { alphaRekeyRetryAfter[circle.uri] = now + Self.alphaRekeyRetryDelay }
     Task {
       guard let manager = try? await self.requireKeyManager() else { return }
       for circle in encrypted {
         do {
           try await manager.rekeyAlphaCircleIfNeeded(circle: circle)
+          self.alphaRekeyFinished(circle.uri)
         } catch {
           Self.logger.notice("Circles: alpha rekey deferred (\(String(describing: type(of: error)), privacy: .public))")
         }
       }
     }
+  }
+
+  private func alphaRekeyFinished(_ space: SpaceRef) {
+    alphaRekeyDone.insert(space)
+    alphaRekeyRetryAfter[space] = nil
   }
 
   func getFeed(space: SpaceRef?, cursor: String? = nil) async throws -> CircleFeedPage {

@@ -10,7 +10,6 @@
 @_exported import Sentry
 
 #if os(iOS)
-  @_exported import LazyPager
   @_exported import Mantis
 #endif
 

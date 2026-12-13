@@ -123,6 +123,18 @@ final class UnifiedChatCoordinator {
     )
   }
 
+  /// Count of decrypted/sent local encrypted messages across MLS rooms for the active account.
+  var localEncryptedMessageCount: Int = 0
+
+  /// Whether Labyrinth zero-knowledge recovery backup is configured or dismissed for the active account.
+  var isLabyrinthBackupConfiguredOrDismissed: Bool = false
+
+  var shouldShowLabyrinthBackupBanner: Bool {
+    mlsEnabled
+      && localEncryptedMessageCount >= LabyrinthBackupJITCoordinator.minimumEncryptedMessagesForJIT
+      && !isLabyrinthBackupConfiguredOrDismissed
+  }
+
   func reset() {
     blueskyConversations = []
     blueskyLoading = false
@@ -130,6 +142,8 @@ final class UnifiedChatCoordinator {
     blueskyLastLoadFailed = false
     mlsState = .init()
     mlsEnabled = false
+    localEncryptedMessageCount = 0
+    isLabyrinthBackupConfiguredOrDismissed = false
     conversations = []
   }
 

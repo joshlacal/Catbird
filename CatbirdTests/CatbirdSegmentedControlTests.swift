@@ -24,9 +24,14 @@ struct CatbirdSegmentedControlTests {
     view.setNeedsLayout()
     view.layoutIfNeeded()
 
-    // A selected tint, a background color or a background image replaces the lens thumb
-    // with a flat fill, and an enclosing glass effect flattens it (glass on glass).
-    #expect(view.segmentedControl.selectedSegmentTintColor == nil)
+    // The selected segment rests on a translucent blended fill, which keeps the drag lens.
+    // A background color or image would replace the lens thumb with a flat fill, and an
+    // enclosing glass effect flattens it (glass on glass).
+    let tint = try #require(view.segmentedControl.selectedSegmentTintColor)
+    #expect(tint == CatbirdSegmentedControlView.selectedSegmentFill)
+    var alpha: CGFloat = 1
+    tint.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).getWhite(nil, alpha: &alpha)
+    #expect(alpha < 1, "An opaque selected tint drops the system drag lens")
     #expect(view.segmentedControl.backgroundColor == nil)
     #expect(view.segmentedControl.backgroundImage(for: .normal, barMetrics: .default) == nil)
     #expect(view.segmentedControl.superview === view)

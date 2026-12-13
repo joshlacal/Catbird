@@ -225,7 +225,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     VideoCoordinator.shared.appSettings = appSettings
 
     if let model = videoModel, activePlayer != nil {
-      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
       return
     }
     guard autoplayEnabled || video.isGif else { return }
@@ -411,7 +411,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       if !VideoCoordinator.shared.isRegistered(model.id) {
         VideoCoordinator.shared.register(model, player: player)
       }
-      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
       if forcePlay {
         VideoCoordinator.shared.forcePlayVideo(model.id)
       }
@@ -479,7 +479,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     if let appSettingsRef { VideoCoordinator.shared.appSettings = appSettingsRef }
     if model.isMuted { AudioSessionManager.shared.configureForSilentPlayback() }
     VideoCoordinator.shared.register(model, player: player)
-    VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+    VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
     if forcePlay {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     }

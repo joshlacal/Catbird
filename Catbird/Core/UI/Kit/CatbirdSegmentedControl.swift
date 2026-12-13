@@ -16,8 +16,10 @@ import UIKit
 ///
 /// Design notes (WWDC25 219 & 284):
 /// - The control is not placed inside another glass effect. Glass on glass flattens the lens.
-/// - `selectedSegmentTintColor`, background images and title colors stay unset. Any of them
-///   swaps the lens thumb for a flat fill and turns off the system's contrast adaptation.
+/// - The selected segment is tinted with the translucent `tertiarySystemFill`, so the resting
+///   thumb blends with what is behind the bar instead of sitting on it as an opaque white pill.
+///   A translucent tint keeps the refracting lens while a finger drags the thumb; an opaque
+///   tint, a background image or custom title colors would not, so those stay unset.
 /// - Segment titles resolve through `AppUIFont.font(...)` so the user's font family, size
 ///   scale, Bold Text and Dynamic Type cap apply.
 /// - Height is at least `ControlHeight.minHitTarget` and grows with the title font.
@@ -36,6 +38,10 @@ final class CatbirdSegmentedControlView: UIView {
 
   let segmentedControl: UISegmentedControl
 
+  /// The resting fill of the selected segment: the vibrant tertiary fill the earlier SwiftUI
+  /// profile tab bar used, translucent so the system keeps its drag lens.
+  static let selectedSegmentFill = UIColor.tertiarySystemFill
+
   private(set) var currentTitles: [String] = []
   private(set) var isApplyingExternalUpdate = false
   private(set) var titleFont: UIFont?
@@ -53,7 +59,7 @@ final class CatbirdSegmentedControlView: UIView {
     backgroundColor = .clear
     isOpaque = false
 
-    segmentedControl.selectedSegmentTintColor = nil
+    segmentedControl.selectedSegmentTintColor = Self.selectedSegmentFill
     segmentedControl.translatesAutoresizingMaskIntoConstraints = false
     addSubview(segmentedControl)
 

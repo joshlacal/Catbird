@@ -1,5 +1,5 @@
 {
-  "originHash" : "5a929a716e98a8b01e8598419019b50cf69ccad9bf295d6d407484cbf2be7419",
+  "originHash" : "e2e23850e0543a43d12c1d817661180a070edd49820e83d9e9859be696131984",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -43,15 +43,6 @@
       "state" : {
         "revision" : "b83108d10f42680d78f23fe4d4d80fc88dab3212",
         "version" : "7.11.1"
-      }
-    },
-    {
-      "identity" : "lazypager",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/gh123man/LazyPager",
-      "state" : {
-        "revision" : "be4b1952c1054e8b7802863005184eefd42104bd",
-        "version" : "1.2.1"
       }
     },
     {
@@ -176,8 +167,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/swift-serialization-simd.git",
       "state" : {
-        "revision" : "03183f7a5149f8d2baf9bfb19ce6b85deabebe6e",
-        "version" : "0.2.1"
+        "revision" : "d56b7964f8e30043886419aa1058eb522d94a6ff",
+        "version" : "0.3.0"
       }
     },
     {

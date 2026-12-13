@@ -599,6 +599,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard !CollectionViewCellResizeAnchor.isPerformingResize else { return }
     updatePinnedHeaderState()
+    VideoCoordinator.shared.viewportDidScroll()
     guard pendingScrollOffset == nil else { return }
     reportScrollOffset(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     if deferredSnapshot.pending, !isPulledPastTop { applySnapshot() }

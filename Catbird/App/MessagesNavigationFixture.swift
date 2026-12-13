@@ -29,6 +29,10 @@ struct MessagesNavigationFixture: View {
     ProcessInfo.processInfo.arguments.contains("--messages-navigation-initial-link")
   }
 
+  private var sharedPostScenario: Bool {
+    ProcessInfo.processInfo.arguments.contains(MessagesNavigationProtocol.sharedPostArgument)
+  }
+
   private var hideFixtureControls: Bool {
     ProcessInfo.processInfo.arguments.contains("--hide-messages-fixture-controls")
   }
@@ -46,6 +50,10 @@ struct MessagesNavigationFixture: View {
               fixtureControls(account: account, context: context)
             }
             MainContentView(selectedTab: $selectedTab)
+              // The fixture account is not the app's active account, so a shared post card
+              // would wait for a label scope forever; hand it the record directly instead.
+              .environment(\.chatPresentationFixtureRecords,
+                sharedPostScenario ? MessagesNavigationProtocol.sharedPostRecords : [:])
           }
           .overlay(alignment: .topLeading) {
             MessagesNavigationProbe(account: account, scene: context,
@@ -130,7 +138,7 @@ struct MessagesNavigationFixture: View {
   private func prepare() async {
     guard account == nil else { return }
     do {
-      try MessagesNavigationProtocol.prepare(failedLoad: failedLoadScenario)
+      try MessagesNavigationProtocol.prepare(failedLoad: failedLoadScenario, sharedPost: sharedPostScenario)
       guard URLProtocol.registerClass(MessagesNavigationProtocol.self) else {
         throw URLError(.cannotLoadFromNetwork)
       }
@@ -196,7 +204,22 @@ private final class MessagesNavigationProtocol: URLProtocol, @unchecked Sendable
   nonisolated(unsafe) private static var messageReads = 0
   nonisolated(unsafe) private static var writes = 0
 
-  static func prepare(failedLoad: Bool) throws {
+  /// Seeds the conversation with one message that shares a post, for the tap-to-open check.
+  static let sharedPostArgument = "--messages-navigation-shared-post"
+  static let sharedPostURI = "at://did:plc:messagesfixtureother/app.bsky.feed.post/3lfixturepost"
+  static let sharedPostText = "Shared fixture post"
+
+  nonisolated(unsafe) private static var sharedPostRecordJSON: [String: Any] = [:]
+
+  /// The shared post as the record a chat card renders, keyed by its URI.
+  static var sharedPostRecords: [String: AppBskyEmbedRecord.ViewRecordUnion] {
+    guard let data = try? JSONSerialization.data(withJSONObject: lock.withLock { sharedPostRecordJSON }),
+      let record = try? JSONDecoder().decode(AppBskyEmbedRecord.ViewRecordUnion.self, from: data)
+    else { return [:] }
+    return [sharedPostURI: record]
+  }
+
+  static func prepare(failedLoad: Bool, sharedPost: Bool = false) throws {
     let viewer: [String: Any] = ["did": "did:plc:messagesfixtureviewer", "handle": "messages-viewer.test", "displayName": "Local Messages Viewer"]
     let partner: [String: Any] = ["did": "did:plc:messagesfixturepartner", "handle": "messages-partner.test", "displayName": "Local Chat Partner"]
     let other: [String: Any] = ["did": "did:plc:messagesfixtureother", "handle": "messages-other.test", "displayName": "Another Local Chat"]
@@ -206,10 +229,28 @@ private final class MessagesNavigationProtocol: URLProtocol, @unchecked Sendable
     }
     let first = conversation("messages-navigation-fixture", peer: partner)
     let second = conversation("messages-navigation-other", peer: other)
+    let now = ISO8601DateFormatter().string(from: Date())
+    let sharedPostCID = "bafyreicj3hqoqmwwqfnf7juwf6pm5avc6imdw3lxw7lbcz63gumteobfnq"
+    let sharedPostAuthor: [String: Any] = ["did": "did:plc:messagesfixtureother", "handle": "messages-other.test",
+      "displayName": "Another Local Chat"]
+    let sharedPostRecord: [String: Any] = ["$type": "app.bsky.feed.post", "text": sharedPostText, "createdAt": now]
+    let sharedPostView: [String: Any] = ["uri": sharedPostURI, "cid": sharedPostCID, "author": sharedPostAuthor,
+      "record": sharedPostRecord, "indexedAt": now, "likeCount": 0, "repostCount": 0, "replyCount": 0]
+    let recordJSON: [String: Any] = ["$type": "app.bsky.embed.record#viewRecord", "uri": sharedPostURI,
+      "cid": sharedPostCID, "author": sharedPostAuthor, "value": sharedPostRecord, "indexedAt": now]
+    lock.withLock { sharedPostRecordJSON = sharedPost ? recordJSON : [:] }
+    let sharedPostMessage: [String: Any] = ["$type": "chat.bsky.convo.defs#messageView", "id": "shared-post-message",
+      "rev": "fixture-revision", "text": "",
+      "embed": ["$type": "app.bsky.embed.record#view",
+        "record": ["$type": "app.bsky.embed.record#viewRecord", "uri": sharedPostURI, "cid": sharedPostCID,
+          "author": sharedPostAuthor, "value": sharedPostRecord, "indexedAt": now]],
+      "sender": ["did": "did:plc:messagesfixturepartner"], "sentAt": now]
     let payloads: [String: [String: Any]] = [
       "chat.bsky.convo.listConvos": ["convos": [first, second]],
       "chat.bsky.convo.getConvo": ["convo": first],
-      "chat.bsky.convo.getMessages": ["messages": []],
+      "chat.bsky.convo.getMessages": ["messages": sharedPost ? [sharedPostMessage] : []],
+      "app.bsky.feed.getPosts": ["posts": [sharedPostView]],
+      "app.bsky.feed.getPostThread": ["thread": ["$type": "app.bsky.feed.defs#threadViewPost", "post": sharedPostView]],
       "app.bsky.actor.getPreferences": ["preferences": []],
       "app.bsky.feed.getTimeline": ["feed": []],
       "app.bsky.feed.getFeed": ["feed": []],

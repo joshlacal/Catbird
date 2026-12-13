@@ -2394,6 +2394,7 @@ extension ThreadViewController: UICollectionViewDelegate, UICollectionViewDataSo
 
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard !CollectionViewCellResizeAnchor.isPerformingResize else { return }
+    VideoCoordinator.shared.viewportDidScroll()
     // iOS 18: Simplified trigger detection
     let triggerThreshold = min(scrollView.frame.height * 0.2, 100.0)
     let isNearTop = scrollView.contentOffset.y < triggerThreshold
