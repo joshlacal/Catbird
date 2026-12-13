@@ -679,7 +679,7 @@ jobs:
   coverage-and-summary:
     name: Merge Coverage & PR Summary
     needs: [build-for-testing, test-shards]
-    if: always()
+    if: ${{ !cancelled() && needs.build-for-testing.result != 'cancelled' && needs.test-shards.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -753,7 +753,7 @@ jobs:
           cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload merged coverage and test summary
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-pr-coverage-summary
@@ -764,7 +764,7 @@ jobs:
 
       - name: Post or update PR coverage comment
         if: >-
-          always() &&
+          !cancelled() &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

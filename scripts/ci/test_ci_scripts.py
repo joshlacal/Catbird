@@ -390,5 +390,58 @@ class SummarizeCoverageUnitTest(unittest.TestCase):
         self.assertIn("aggregated across shards", md)
 
 
+class WorkflowSummaryCancellationGuardTest(unittest.TestCase):
+    """Ensure fan-in summary jobs skip on cancelled workflows instead of failing."""
+
+    def _job_if_condition(self, workflow_path: Path, job_id: str) -> str:
+        lines = workflow_path.read_text(encoding="utf-8").splitlines()
+        in_jobs = False
+        in_target_job = False
+        for line in lines:
+            if line.startswith("jobs:"):
+                in_jobs = True
+                continue
+            if not in_jobs:
+                continue
+            if line.startswith(f"  {job_id}:"):
+                in_target_job = True
+                continue
+            if in_target_job:
+                if line and not line.startswith("    "):
+                    break
+                stripped = line.strip()
+                if stripped.startswith("if:"):
+                    return stripped[len("if:"):].strip()
+        self.fail(f"Could not find job-level 'if:' for {job_id} in {workflow_path}")
+
+    def test_pr_and_nightly_summary_jobs_skip_when_cancelled(self) -> None:
+        checks = [
+            (
+                REPO_ROOT / ".github" / "workflows" / "ios-keychain-tests.yml",
+                "coverage-and-summary",
+                ["build-for-testing", "test-shards"],
+            ),
+            (
+                REPO_ROOT / ".github" / "workflows" / "ios-nightly-full-tests.yml",
+                "nightly-merge-and-report",
+                ["build-nightly", "nightly-unit-and-mls-tests", "nightly-ui-tests"],
+            ),
+        ]
+        for wf_path, job_id, upstream_jobs in checks:
+            cond = self._job_if_condition(wf_path, job_id)
+            self.assertNotEqual(
+                cond,
+                "always()",
+                msg=f"{wf_path.name}:{job_id} must not use 'if: always()' (fails cancelled runs)",
+            )
+            self.assertIn("!cancelled()", cond, msg=f"{wf_path.name}:{job_id} missing !cancelled()")
+            for upstream in upstream_jobs:
+                self.assertIn(
+                    f"needs.{upstream}.result != 'cancelled'",
+                    cond,
+                    msg=f"{wf_path.name}:{job_id} missing cancellation check for {upstream}",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
