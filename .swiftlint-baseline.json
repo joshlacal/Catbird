@@ -53572,7 +53572,7 @@
       "location": {
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "character": 44,
-        "line": 309
+        "line": 308
       },
       "ruleIdentifier": "trailing_comma",
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
@@ -53584,7 +53584,7 @@
   {
     "text": "struct AccountDeletionCoordinator {",
     "violation": {
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 601 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 569 lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
       "severity": "error",
@@ -53592,7 +53592,7 @@
       "location": {
         "character": 1,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
-        "line": 324
+        "line": 323
       }
     }
   },
@@ -53603,7 +53603,7 @@
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "location": {
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
-        "line": 357,
+        "line": 356,
         "character": 10
       },
       "ruleIdentifier": "function_body_length",
@@ -53615,7 +53615,7 @@
     "text": "      if FileManager.default.fileExists(atPath: dbURL.path + suffix) {",
     "violation": {
       "location": {
-        "line": 820,
+        "line": 819,
         "character": 7,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
@@ -53633,7 +53633,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleName": "Trailing Comma",
       "location": {
-        "line": 912,
+        "line": 911,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "character": 50
       },
@@ -53645,14 +53645,14 @@
     "text": "}",
     "violation": {
       "location": {
-        "line": 976,
+        "line": 975,
         "character": 1,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
       "ruleName": "File Length",
       "severity": "warning",
       "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 400 lines or less: currently contains 976",
+      "reason": "File should contain 400 lines or less: currently contains 975",
       "ruleIdentifier": "file_length"
     }
   },
@@ -54064,7 +54064,7 @@
   {
     "text": "struct AccountDeletionSheet: View {",
     "violation": {
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 698 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 716 lines",
       "ruleIdentifier": "type_body_length",
       "location": {
         "line": 17,
@@ -54077,21 +54077,6 @@
     }
   },
   {
-    "text": "  private func performPermanentAccountDeletion() {",
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
-        "character": 11,
-        "line": 597
-      },
-      "ruleName": "Function Body Length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines"
-    }
-  },
-  {
     "text": "  var onDismiss: (() -> Void)? = nil",
     "violation": {
       "ruleIdentifier": "implicit_optional_initialization",
@@ -54100,7 +54085,7 @@
       "reason": "Optional should be implicitly initialized without nil",
       "ruleName": "Implicit Optional Initialization",
       "location": {
-        "line": 827,
+        "line": 814,
         "character": 7,
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift"
       }
@@ -54109,12 +54094,12 @@
   {
     "text": "#endif",
     "violation": {
-      "reason": "File should contain 400 lines or less: currently contains 856",
+      "reason": "File should contain 400 lines or less: currently contains 843",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines.",
       "location": {
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
-        "line": 856,
+        "line": 843,
         "character": 1
       },
       "ruleIdentifier": "file_length",

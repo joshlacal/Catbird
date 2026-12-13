@@ -351,18 +351,16 @@ extension AccountDeletionCoordinator {
       } else {
         try await coordinator.deleteAccountData()
       }
-    } catch CatbirdMLS.MlsError.InvalidState(let message)
-      where message.contains("PeerErasurePending")
-    {
-      throw HostedPeerErasureError.pending
-    } catch CatbirdMLS.MlsError.InvalidState(let message)
-      where message.contains("PeerErasureUnverified")
-    {
-      throw HostedPeerErasureError.unverified
-    } catch CatbirdMLS.MlsError.InvalidState(let message)
-      where message.localizedCaseInsensitiveContains("enroll")
-    {
-      throw AccountErasureRecoveryRequired()
+    } catch CatbirdMLS.MlsError.InvalidState(let message) {
+      if message.contains("PeerErasurePending") {
+        throw HostedPeerErasureError.pending
+      } else if message.contains("PeerErasureUnverified") {
+        throw HostedPeerErasureError.unverified
+      } else if message.localizedCaseInsensitiveContains("enroll") {
+        throw AccountErasureRecoveryRequired()
+      } else {
+        throw CatbirdMLS.MlsError.InvalidState(message: message)
+      }
     }
   }
 
@@ -377,10 +375,11 @@ extension AccountDeletionCoordinator {
     }
     do {
       return try await coordinator.mintHostedAccountErasureCapability()
-    } catch CatbirdMLS.MlsError.InvalidState(let message)
-      where message.localizedCaseInsensitiveContains("enroll")
-    {
-      throw AccountErasureRecoveryRequired()
+    } catch CatbirdMLS.MlsError.InvalidState(let message) {
+      if message.localizedCaseInsensitiveContains("enroll") {
+        throw AccountErasureRecoveryRequired()
+      }
+      throw CatbirdMLS.MlsError.InvalidState(message: message)
     }
   }
 }

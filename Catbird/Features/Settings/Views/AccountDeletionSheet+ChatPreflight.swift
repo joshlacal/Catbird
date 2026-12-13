@@ -1,8 +1,14 @@
+import OSLog
 import SwiftUI
 
 extension AccountDeletionSheet {
   var isVerifiedNotEnrolledInChat: Bool {
     chatPreflightState == .notEnrolled
+  }
+
+  var hasInvalidConfirmationToken: Bool {
+    let trimmed = deletionConfirmationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !trimmed.isEmpty && !AccountDeletionConfirmationCode.isValid(deletionConfirmationToken)
   }
 
   var canProceedWithChatPreflight: Bool {
@@ -147,6 +153,20 @@ extension AccountDeletionSheet {
       return
     }
     chatPreflightState = result
+  }
+
+  func handlePermanentDeletionFailure(_ error: Error) {
+    Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+      .error("Failed to perform permanent account deletion: \(error.localizedDescription, privacy: .public)")
+    if let err = error as? PDSDirectDeletionError {
+      if case .authFactorTokenRequired = err {
+        requiresAuthFactorToken = true
+      }
+      permanentDeletionError = UserFacingError.message(for: err)
+    } else {
+      permanentDeletionError = Self.describePermanentDeletionError(error)
+    }
+    isDeletingHostedAccount = false
   }
 
   private var chatPreflightCheckingRow: some View {
