@@ -116,6 +116,41 @@ struct CatbirdShellEnvironmentTests {
     #expect(env.catbirdTheme == customTheme)
     #expect(env.composeOverlayActions === actions)
   }
+
+  @Test func fabHostViewAnchorsToSafeAreaLayoutGuideAndExposesZoomSource() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(
+      userDID: "did:plc:fabhost-\(UUID().uuidString.lowercased())",
+      client: client
+    )
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    defer {
+      sceneContext.invalidate()
+      appState.cleanup()
+    }
+
+    let parent = UIViewController()
+    parent.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    parent.additionalSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 83, right: 0)
+
+    let fabHost = CatbirdFABHostView(
+      appState: appState,
+      appStateManager: AppStateManager.isolatedForTesting(),
+      sceneContext: sceneContext,
+      shellEnvironment: CatbirdShellEnvironment()
+    ) {
+      Color.clear.frame(width: FAB.circleSize, height: FAB.circleSize)
+    }
+
+    fabHost.install(in: parent)
+    parent.view.layoutIfNeeded()
+
+    #expect(fabHost.zoomSourceView.isDescendant(of: fabHost))
+    #expect(fabHost.frame.width > 0)
+    #expect(fabHost.frame.height > 0)
+    #expect(abs(fabHost.frame.maxX - (parent.view.safeAreaLayoutGuide.layoutFrame.maxX - Space.xl)) <= 1)
+    #expect(abs(fabHost.frame.maxY - (parent.view.safeAreaLayoutGuide.layoutFrame.maxY - Space.xl)) <= 1)
+  }
 }
 
 @MainActor
