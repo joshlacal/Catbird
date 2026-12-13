@@ -16,8 +16,6 @@ import SwiftUI
 enum MacOSSettingsPane: Hashable, Sendable {
   case screen(SettingsScreenID)
   case dataBackup
-  case devices
-  case diagnostics
 
   var title: String {
     switch self {
@@ -25,10 +23,6 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return id.title
     case .dataBackup:
       return String(localized: "Data & Backup", comment: "macOS Settings sidebar item for Data & Backup.")
-    case .devices:
-      return String(localized: "Devices", comment: "macOS Settings sidebar item for Devices.")
-    case .diagnostics:
-      return String(localized: "Diagnostics", comment: "macOS Settings sidebar item for Diagnostics.")
     }
   }
 
@@ -38,10 +32,6 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return Self.symbol(for: id)
     case .dataBackup:
       return "externaldrive.fill"
-    case .devices:
-      return "laptopcomputer.and.iphone"
-    case .diagnostics:
-      return "stethoscope"
     }
   }
 
@@ -49,10 +39,8 @@ enum MacOSSettingsPane: Hashable, Sendable {
     switch self {
     case .screen(let id):
       return Self.family(for: id)
-    case .dataBackup, .diagnostics:
+    case .dataBackup:
       return .advanced
-    case .devices:
-      return .account
     }
   }
 
@@ -273,13 +261,6 @@ struct MacOSSettingsView: View {
             }
           }
 
-          Section("Encrypted Chat") {
-            sidebarRow(for: .devices)
-              .tag(MacOSSettingsPane.devices)
-            sidebarRow(for: .diagnostics)
-              .tag(MacOSSettingsPane.diagnostics)
-          }
-
           #if DEBUG
           if CatbirdFeatures.repositoryTools {
             Section("Public Repository Data") {
@@ -420,10 +401,16 @@ struct MacOSSettingsView: View {
                   .appFont(AppTextRole.subheadline.weight(.medium))
                   .foregroundStyle(theme.text(.primary))
                   .lineLimit(1)
-                Text(entry.breadcrumb)
+                Text(
+                  SettingsSearchSummaryFormatter.summary(
+                    for: entry,
+                    appState: appState,
+                    appLockEnabled: appStateManager.appLock.isEnabled
+                  )
+                )
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
-                  .lineLimit(1)
+                  .lineLimit(2)
               }
               Spacer(minLength: 0)
             }
@@ -448,10 +435,6 @@ struct MacOSSettingsView: View {
             .id("\(appState.userDID)-\(screen.rawValue)-\(activeControlFocus?.rawValue ?? "none")")
         case .dataBackup:
           DataBackupSettingsView()
-        case .devices:
-          DeviceManagementView()
-        case .diagnostics:
-          DiagnosticsSettingsView()
         case nil:
           ContentUnavailableView {
             Label("Settings", systemImage: "gearshape")

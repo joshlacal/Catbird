@@ -70,8 +70,6 @@ struct AskCatbirdSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
-      SettingsScopeSection(scope: "Current account on this device")
-
       if let errorMessage {
         Section {
           AskCatbirdNotice(
@@ -84,6 +82,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("Current account on this device")
         Picker("Default Model", selection: routeBinding) {
           Label("Private Cloud Compute", systemImage: "lock.icloud")
             .tag(CopilotModelRoute.privateCloudCompute)
@@ -99,6 +98,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("This device")
         Toggle("Long-Thread Summary Pill", isOn: threadSummaryBinding)
           .settingsControl(.init(rawValue: "askCatbird.threadSummarizePill"))
 
@@ -110,10 +110,11 @@ struct AskCatbirdSettingsView: View {
       } header: {
         Text("Quiet Assists")
       } footer: {
-        Text("Optional prompts stay out of the way until you ask. Ask Catbird only reads public Bluesky content and your saved lists or bookmarks when you ask—never private messages, Circles, or moderation lists.")
+        Text("Applies to all accounts on this device. Optional prompts stay out of the way until you ask. Ask Catbird only reads public Bluesky content and your saved lists or bookmarks when you ask—never private messages, Circles, or moderation lists.")
       }
 
       Section {
+        scopeRow("Current account on this device")
         Button {
           historySheetAccountDID = appState.userDID
           pendingConversationID = nil
@@ -203,6 +204,14 @@ struct AskCatbirdSettingsView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("This deletes every saved Ask Catbird conversation for this account.")
+    }
+  }
+
+  private func scopeRow(_ scope: LocalizedStringKey) -> some View {
+    LabeledContent {
+      Text(scope)
+    } label: {
+      Text("Applies to", comment: "Settings row label indicating whether a setting applies to the current account or this device.")
     }
   }
 
