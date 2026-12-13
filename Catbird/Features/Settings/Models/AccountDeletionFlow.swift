@@ -323,6 +323,119 @@ struct KeychainPendingLabyrinthErasureStore: PendingLabyrinthErasureStoring, Sen
 @MainActor
 struct AccountDeletionCoordinator {
   private static let logger = Logger(subsystem: "blue.catbird", category: "AccountDeletionCoordinator")
+  private static let remoteChatDeviceCollection = "blue.catbird.chat.device"
+  private static let remoteMailboxKeysCollection = "blue.catbird.labyrinth.mailboxKeys"
+
+  /// Classifies an account's Encrypted Chat enrollment status without initializing
+  /// `MLSClientCoordinator`, opening SQLCipher storage, enabling Encrypted Chat, or
+  /// publishing device key records.
+  ///
+  /// Offline, network, server, or missing-session lookup failures always classify as
+  /// `.verificationUnavailable` (never `.notEnrolled`) so enrolled accounts remain fail-closed.
+  static func resolveChatEnrollmentPreflight(
+    forDID did: String,
+    storageRoot: URL? = nil,
+    appStateOverride: AppState? = nil,
+    clientOverride: ATProtoClient? = nil,
+    coordinatorOverride: MLSClientCoordinator? = nil,
+    experimentalSettings: ExperimentalSettings = .shared,
+    hasLocalMLSArtifactsCheck: ((String, URL?) -> Bool)? = nil,
+    remoteDeviceCountLookup: (@MainActor @Sendable (String) async throws -> Int)? = nil
+  ) async -> AccountDeletionChatPreflightState {
+    guard !did.isEmpty else { return .verificationUnavailable }
+
+    let resolvedAppState = erasureAppState(for: did, override: appStateOverride)
+    var existingCoordinator = coordinatorOverride ?? resolvedAppState?.mlsCoordinator
+    if existingCoordinator?.isClosedForSession == true {
+      existingCoordinator = nil
+    }
+    if let coordinator = existingCoordinator, !coordinator.isHandleClosed {
+      do {
+        let isPending = try await coordinator.isDevicePendingApproval()
+        return isPending ? .requiresDeviceApproval : .approvedOnThisDevice
+      } catch {
+        logger.warning(
+          "Chat preflight could not verify coordinator approval state: \(error.localizedDescription)"
+        )
+        return .verificationUnavailable
+      }
+    }
+
+    let hasLocalArtifacts =
+      hasLocalMLSArtifactsCheck?(did, storageRoot)
+      ?? hasLocalMLSArtifacts(forDID: did, storageRoot: storageRoot)
+    let hasRecordedEnrollment = experimentalSettings.hasRecordedMLSEnrollment(for: did)
+
+    if hasLocalArtifacts && hasRecordedEnrollment {
+      return .approvedOnThisDevice
+    }
+    if hasLocalArtifacts || hasRecordedEnrollment {
+      return .requiresDeviceApproval
+    }
+
+    do {
+      let remoteRecordCount: Int
+      if let remoteDeviceCountLookup {
+        remoteRecordCount = try await remoteDeviceCountLookup(did)
+      } else {
+        let resolvedClient =
+          clientOverride
+          ?? resolvedAppState?.atProtoClient
+          ?? AppStateManager.shared.authentication.client
+        guard let client = resolvedClient,
+          (await client.getCurrentAccount())?.did == did
+        else {
+          return .verificationUnavailable
+        }
+        remoteRecordCount = try await fetchRemoteRegisteredChatDeviceCount(
+          forDID: did,
+          client: client
+        )
+      }
+      return remoteRecordCount > 0 ? .requiresDeviceApproval : .notEnrolled
+    } catch {
+      logger.warning(
+        "Chat enrollment preflight verification unavailable: \(error.localizedDescription)"
+      )
+      return .verificationUnavailable
+    }
+  }
+
+  /// Queries remote registered Encrypted Chat device and mailbox key records via `atProtoClient`
+  /// without touching `MLSClientCoordinator` or SQLCipher storage.
+  private static func fetchRemoteRegisteredChatDeviceCount(
+    forDID did: String,
+    client: ATProtoClient
+  ) async throws -> Int {
+    let repo = try ATIdentifier(string: did)
+    let deviceCollection = try NSID(nsidString: remoteChatDeviceCollection)
+    let (deviceStatus, deviceOutput) = try await client.com.atproto.repo.listRecords(
+      input: ComAtprotoRepoListRecords.Parameters(
+        repo: repo,
+        collection: deviceCollection,
+        limit: 1
+      )
+    )
+    guard (200..<300).contains(deviceStatus), let deviceOutput else {
+      throw URLError(.badServerResponse)
+    }
+    if !deviceOutput.records.isEmpty {
+      return deviceOutput.records.count
+    }
+
+    let mailboxKeysCollection = try NSID(nsidString: remoteMailboxKeysCollection)
+    let (mailboxStatus, mailboxOutput) = try await client.com.atproto.repo.listRecords(
+      input: ComAtprotoRepoListRecords.Parameters(
+        repo: repo,
+        collection: mailboxKeysCollection,
+        limit: 1
+      )
+    )
+    guard (200..<300).contains(mailboxStatus), let mailboxOutput else {
+      throw URLError(.badServerResponse)
+    }
+    return mailboxOutput.records.count
+  }
 
   /// Exchanges `(did, password)` for an in-memory-only PDS Bearer JWT and calls
   /// `com.atproto.server.requestAccountDelete` directly against `pdsURL`.
@@ -367,6 +480,9 @@ struct AccountDeletionCoordinator {
     appStateOverride: AppState? = nil,
     clientOverride: ATProtoClient? = nil,
     coordinatorOverride: MLSClientCoordinator? = nil,
+    chatPreflightState: AccountDeletionChatPreflightState? = nil,
+    experimentalSettings: ExperimentalSettings = .shared,
+    remoteDeviceCountLookup: (@MainActor @Sendable (String) async throws -> Int)? = nil,
     pendingErasureStore: any PendingLabyrinthErasureStoring = KeychainPendingLabyrinthErasureStore(),
     mintRemoteErasureCapability: (@MainActor @Sendable (String) async throws -> LabyrinthErasureCapability)? = nil,
     revokeRemoteErasureCapability: (@MainActor @Sendable (LabyrinthErasureCapability) async -> Void)? = nil,
@@ -384,9 +500,38 @@ struct AccountDeletionCoordinator {
       }
     }
 
+    let hasExplicitRemoteOverride =
+      mintRemoteErasureCapability != nil
+      || remoteMLSErasure != nil
+      || coordinatorOverride != nil
+    let hasLocalArtifacts = hasLocalMLSArtifacts(forDID: did, storageRoot: storageRoot)
+    let hasRecordedEnrollment = experimentalSettings.hasRecordedMLSEnrollment(for: did)
+    let resolvedPreflight: AccountDeletionChatPreflightState?
+    if hasExplicitRemoteOverride {
+      resolvedPreflight = nil
+    } else if let chatPreflightState, !hasLocalArtifacts, !hasRecordedEnrollment {
+      resolvedPreflight = chatPreflightState
+    } else {
+      resolvedPreflight = await resolveChatEnrollmentPreflight(
+        forDID: did,
+        storageRoot: storageRoot,
+        appStateOverride: appStateOverride,
+        clientOverride: clientOverride,
+        coordinatorOverride: coordinatorOverride,
+        experimentalSettings: experimentalSettings,
+        remoteDeviceCountLookup: remoteDeviceCountLookup
+      )
+    }
+    let requiresRemoteErasure =
+      hasExplicitRemoteOverride
+      || hasLocalArtifacts
+      || hasRecordedEnrollment
+      || resolvedPreflight != .notEnrolled
+
     return try await HostedAccountDeletionSequence.run(
       password: password,
       confirmationToken: confirmationToken,
+      requiresRemoteErasure: requiresRemoteErasure,
       authenticateHostedAccount: {
         try await directClient.createEphemeralSession(
           pdsURL: pdsURL,
@@ -395,7 +540,7 @@ struct AccountDeletionCoordinator {
           authFactorToken: authFactorToken
         )
       },
-      prepareRemoteErasure: {
+      prepareRemoteErasure: { () async throws -> LabyrinthErasureCapability? in
         if let mintRemoteErasureCapability {
           return try await mintRemoteErasureCapability(did)
         }
@@ -408,6 +553,9 @@ struct AccountDeletionCoordinator {
             expiresAt: Date().addingTimeInterval(300),
             kind: .deliveryServiceCapability
           )
+        }
+        if resolvedPreflight == .requiresDeviceApproval || resolvedPreflight == .verificationUnavailable {
+          throw AccountErasureRecoveryRequired()
         }
         let (coordinator, isTransient) = try await resolveCoordinatorForErasure(
           forDID: did,
@@ -578,7 +726,12 @@ struct AccountDeletionCoordinator {
     circleKeychain: any CircleKeychain = SystemCircleKeychain(),
     modelContext: ModelContext? = nil,
     skipRemoteMLSErasure: Bool = false,
+    appStateOverride: AppState? = nil,
+    clientOverride: ATProtoClient? = nil,
     coordinatorOverride: MLSClientCoordinator? = nil,
+    chatPreflightState: AccountDeletionChatPreflightState? = nil,
+    experimentalSettings: ExperimentalSettings = .shared,
+    remoteDeviceCountLookup: (@MainActor @Sendable (String) async throws -> Int)? = nil,
     remoteMLSErasure: (@MainActor @Sendable (String) async throws -> Void)? = nil,
     accountRemovalOverride: (@MainActor @Sendable (String) async throws -> Void)? = nil
   ) async throws {
@@ -596,7 +749,12 @@ struct AccountDeletionCoordinator {
         forDID: did,
         storageRoot: storageRoot,
         keystore: keystore,
+        appStateOverride: appStateOverride,
+        clientOverride: clientOverride,
         coordinatorOverride: coordinatorOverride,
+        chatPreflightState: chatPreflightState,
+        experimentalSettings: experimentalSettings,
+        remoteDeviceCountLookup: remoteDeviceCountLookup,
         remoteMLSErasure: remoteMLSErasure
       )
     }
@@ -672,6 +830,9 @@ struct AccountDeletionCoordinator {
     clientOverride: ATProtoClient? = nil,
     coordinatorOverride: MLSClientCoordinator? = nil,
     requirePeerErasureConfirmation: Bool = false,
+    chatPreflightState: AccountDeletionChatPreflightState? = nil,
+    experimentalSettings: ExperimentalSettings = .shared,
+    remoteDeviceCountLookup: (@MainActor @Sendable (String) async throws -> Int)? = nil,
     remoteMLSErasure: (@MainActor @Sendable (String) async throws -> Void)? = nil
   ) async throws {
     if let remoteMLSErasure {
@@ -682,6 +843,32 @@ struct AccountDeletionCoordinator {
     if let coordinatorOverride {
       try await eraseWithApprovedDevice(coordinatorOverride, requirePeerErasureConfirmation: requirePeerErasureConfirmation)
       return
+    }
+
+    let hasLocalArtifacts = hasLocalMLSArtifacts(forDID: did, storageRoot: storageRoot)
+    let hasRecordedEnrollment = experimentalSettings.hasRecordedMLSEnrollment(for: did)
+    if !hasLocalArtifacts && !hasRecordedEnrollment {
+      let resolvedPreflight: AccountDeletionChatPreflightState
+      if let chatPreflightState {
+        resolvedPreflight = chatPreflightState
+      } else {
+        resolvedPreflight = await resolveChatEnrollmentPreflight(
+          forDID: did,
+          storageRoot: storageRoot,
+          appStateOverride: appStateOverride,
+          clientOverride: clientOverride,
+          coordinatorOverride: coordinatorOverride,
+          experimentalSettings: experimentalSettings,
+          remoteDeviceCountLookup: remoteDeviceCountLookup
+        )
+      }
+      if resolvedPreflight == .notEnrolled {
+        logger.info("🗑️ Verified no local or remote Encrypted Chat enrollment; skipping Labyrinth erasure")
+        return
+      }
+      if resolvedPreflight == .requiresDeviceApproval || resolvedPreflight == .verificationUnavailable {
+        throw AccountErasureRecoveryRequired()
+      }
     }
 
     let resolvedAppState = erasureAppState(for: did, override: appStateOverride)
