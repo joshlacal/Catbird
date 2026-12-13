@@ -17,6 +17,21 @@ struct GalleryEmbedView: View {
   var visibilityContext: PostVisibilityContext = .public
   var authorDID: DID? = nil
   @State private var isBlurred: Bool
+  #if os(iOS)
+  @Environment(MediaZoomCoordinator.self) private var environmentMediaZoom: MediaZoomCoordinator?
+  @Environment(AppState.self) private var appState: AppState?
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @State private var instanceScopeID = UUID().uuidString
+
+  private var resolvedMediaZoom: MediaZoomCoordinator {
+    environmentMediaZoom ?? .shared
+  }
+
+  private func mediaItemID(forIndex index: Int) -> String {
+    MediaViewerItem.itemID(scopeID: instanceScopeID, index: index)
+  }
+  #elseif os(macOS)
   @State private var selectedImage: AppBskyEmbedImages.ViewImage?
   @State private var currentIndex: Int = 0 {
     didSet {
@@ -28,11 +43,8 @@ struct GalleryEmbedView: View {
   @State private var lastViewedIndex: Int = 0
   @State private var activeTransitionID: String?
   @Namespace private var imageTransition
-  @Environment(\.embedCornerRadius) private var embedCornerRadius
-
-  #if os(iOS)
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   #endif
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   // MARK: - Constants
   private static let itemSpacing: CGFloat = Space.sm
@@ -127,15 +139,68 @@ struct GalleryEmbedView: View {
     }
     .frame(height: height)
     .fixedSize(horizontal: false, vertical: true)
-#if os(iOS)
-    .fullScreenCover(item: $selectedImage) { initialImage in
-      viewerContent(images: images, initialImage: initialImage)
+    .modifier(macOSGallerySheetModifier(images: images))
+  }
+
+  private func macOSGallerySheetModifier(images: [AppBskyEmbedImages.ViewImage]) -> some ViewModifier {
+    #if os(macOS)
+    MacOSGallerySheetModifier(
+      images: images,
+      selectedImage: $selectedImage,
+      currentIndex: $currentIndex,
+      lastViewedIndex: $lastViewedIndex,
+      activeTransitionID: $activeTransitionID,
+      imageTransition: imageTransition
+    )
+    #else
+    EmptyModifier.identity
+    #endif
+  }
+
+  private func openCarouselViewer(
+    images: [AppBskyEmbedImages.ViewImage],
+    image: AppBskyEmbedImages.ViewImage,
+    index: Int,
+    itemSize: CGSize
+  ) {
+    #if os(iOS)
+    let items = MediaViewerItem.makeItems(from: images, scopeID: instanceScopeID)
+    var placeholders: [String: UIImage] = [:]
+    if items.indices.contains(index),
+       let thumbURL = URL(string: image.thumb.uriString()) {
+      let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: itemSize)
+      if let cached = ImageLoadingManager.cachedImage(for: request) {
+        placeholders[items[index].id] = cached
+      }
     }
-#elseif os(macOS)
-    .sheet(item: $selectedImage) { initialImage in
-      viewerContent(images: images, initialImage: initialImage)
-    }
-#endif
+    let resolvedFontManager = appState?.fontManager ?? fontManager
+    let accent = appState?.themeManager.currentAccentColor ?? .catbird
+    let viewerTheme = MediaZoomCoordinator.defaultDarkViewerTheme(accent: accent)
+    resolvedMediaZoom.presentViewer(
+      items: items,
+      initialIndex: index,
+      placeholderImages: placeholders,
+      fontManager: resolvedFontManager,
+      theme: viewerTheme
+    )
+    #elseif os(macOS)
+    currentIndex = index
+    lastViewedIndex = index
+    selectedImage = image
+    activeTransitionID = image.id
+    #endif
+  }
+
+  private func carouselZoomSourceModifier(forIndex index: Int) -> some ViewModifier {
+    #if os(iOS)
+    GalleryZoomSourceModifier(
+      id: mediaItemID(forIndex: index),
+      cornerRadius: embedCornerRadius,
+      coordinator: resolvedMediaZoom
+    )
+    #else
+    EmptyModifier.identity
+    #endif
   }
 
   @ViewBuilder
@@ -168,43 +233,41 @@ struct GalleryEmbedView: View {
         )
         .frame(width: width, height: height)
         .catbirdClip(embedCornerRadius)
-      } else if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
-        Image(platformImage: cached)
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-          .frame(width: width, height: height)
-          .catbirdClip(embedCornerRadius)
-          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
-          .contentShape(embedCornerRadius.shape)
-          .matchedTransitionSource(id: image.id, in: imageTransition) { source in
-            source
-              .clipShape(embedCornerRadius.shape)
-          }
       } else {
-        LazyImage(request: request) { state in
-          if let loadedImage = state.image {
-            loadedImage
+        Group {
+          if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
+            Image(platformImage: cached)
               .resizable()
-              .aspectRatio(contentMode: .fill)
+              .scaledToFill()
               .frame(width: width, height: height)
               .catbirdClip(embedCornerRadius)
               .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
               .contentShape(embedCornerRadius.shape)
-              .matchedTransitionSource(id: image.id, in: imageTransition) { source in
-                source
-                  .clipShape(embedCornerRadius.shape)
-              }
-          } else if state.error != nil {
-            Image(systemName: "photo")
-              .aspectRatio(contentMode: .fit)
-              .frame(width: width * 0.3, height: height * 0.3)
-              .foregroundStyle(.secondary)
           } else {
-            ProgressView()
-              .scaleEffect(0.7)
+            LazyImage(request: request) { state in
+              if let loadedImage = state.image {
+                loadedImage
+                  .resizable()
+                  .scaledToFill()
+                  .frame(width: width, height: height)
+                  .catbirdClip(embedCornerRadius)
+                  .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+                  .contentShape(embedCornerRadius.shape)
+              } else if state.error != nil {
+                Image(systemName: "photo")
+                  .scaledToFit()
+                  .frame(width: width * 0.3, height: height * 0.3)
+                  .foregroundStyle(.secondary)
+              } else {
+                ProgressView()
+                  .scaleEffect(0.7)
+              }
+            }
+            .pipeline(ImageLoadingManager.shared.pipeline)
           }
         }
-        .pipeline(ImageLoadingManager.shared.pipeline)
+        .frame(width: width, height: height)
+        .modifier(carouselZoomSourceModifier(forIndex: index))
       }
       if total > 1 {
         Text(verbatim: "\(index + 1)/\(total)")
@@ -229,19 +292,13 @@ struct GalleryEmbedView: View {
     )
     .accessibilityAddTraits(.isImage)
     .imagePreviewContextMenu(image, isEnabled: !isBlurred && visibilityContext == .public) {
-      currentIndex = index
-      lastViewedIndex = index
-      selectedImage = image
-      activeTransitionID = image.id
+      openCarouselViewer(images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height))
     }
     .onTapGesture {
       if shouldBlur {
         isBlurred.toggle()
       } else {
-        currentIndex = index
-        lastViewedIndex = index
-        selectedImage = image
-        activeTransitionID = image.id
+        openCarouselViewer(images: allImages, image: image, index: index, itemSize: CGSize(width: width, height: height))
       }
     }
     .onAppear {
@@ -258,36 +315,6 @@ struct GalleryEmbedView: View {
     }
   }
 
-  // MARK: - Fullscreen Viewer
-
-  @ViewBuilder
-  private func viewerContent(
-    images: [AppBskyEmbedImages.ViewImage], initialImage: AppBskyEmbedImages.ViewImage
-  ) -> some View {
-    // Derive the start index from the presented item itself: the cover content
-    // is built with view closures captured from the pre-tap render, so reading
-    // currentIndex here races the @State write from the tap handler and the
-    // viewer can open on the wrong page (header/alt showing item 1).
-    let startIndex = images.firstIndex { $0.id == initialImage.id } ?? 0
-    GalleryViewerHost(
-      images: images,
-      initialIndex: startIndex,
-      namespace: imageTransition,
-      onIndexChange: { newIndex in
-        currentIndex = newIndex
-        lastViewedIndex = newIndex
-        activeTransitionID = images[safe: newIndex]?.id
-      },
-      onDismiss: {
-        DispatchQueue.main.async {
-          selectedImage = nil
-        }
-      }
-    )
-    .onAppear {
-      activeTransitionID = initialImage.id
-    }
-  }
   // MARK: - Circle Grid
 
   @ViewBuilder
@@ -317,6 +344,50 @@ struct GalleryEmbedView: View {
       }
     }
     .catbirdClip(embedCornerRadius)
+  }
+}
+
+#if os(iOS)
+private struct GalleryZoomSourceModifier: ViewModifier {
+  let id: String
+  let cornerRadius: Radius
+  let coordinator: MediaZoomCoordinator
+
+  func body(content: Content) -> some View {
+    content.mediaZoomSource(id: id, cornerRadius: cornerRadius, coordinator: coordinator)
+  }
+}
+#elseif os(macOS)
+private struct MacOSGallerySheetModifier: ViewModifier {
+  let images: [AppBskyEmbedImages.ViewImage]
+  @Binding var selectedImage: AppBskyEmbedImages.ViewImage?
+  @Binding var currentIndex: Int
+  @Binding var lastViewedIndex: Int
+  @Binding var activeTransitionID: String?
+  let imageTransition: Namespace.ID
+
+  func body(content: Content) -> some View {
+    content.sheet(item: $selectedImage) { initialImage in
+      let startIndex = images.firstIndex { $0.id == initialImage.id } ?? 0
+      GalleryViewerHost(
+        images: images,
+        initialIndex: startIndex,
+        namespace: imageTransition,
+        onIndexChange: { newIndex in
+          currentIndex = newIndex
+          lastViewedIndex = newIndex
+          activeTransitionID = images[safe: newIndex]?.id
+        },
+        onDismiss: {
+          DispatchQueue.main.async {
+            selectedImage = nil
+          }
+        }
+      )
+      .onAppear {
+        activeTransitionID = initialImage.id
+      }
+    }
   }
 }
 
@@ -372,11 +443,6 @@ private struct GalleryViewerHost: View {
         namespace: namespace
       )
     }
-#if os(iOS)
-    .ignoresSafeArea()
-    .navigationTransition(
-      .zoom(sourceID: images[safe: index]?.id ?? "", in: namespace)
-    )
-#endif
   }
 }
+#endif
