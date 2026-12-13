@@ -6,6 +6,11 @@ name: Dependency Security
 
 on:
   pull_request:
+    paths:
+      - "**/Package.swift"
+      - "**/Package.resolved"
+      - "**/*.pbxproj"
+      - ".github/workflows/dependency-security.yml"
   push:
     branches: [main, staging]
   schedule:
