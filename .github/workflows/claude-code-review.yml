@@ -2,13 +2,12 @@ name: Claude Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+    types: [opened, synchronize, ready_for_review]
+    paths:
+      - "**/*.swift"
+      - ".design-lint-budget.json"
+      - ".swiftlint-design.yml"
+      - ".swiftlint.yml"
 
 concurrency:
   group: claude-code-review-${{ github.event.pull_request.number || github.ref }}
@@ -16,8 +15,12 @@ concurrency:
 
 jobs:
   claude-review:
-    # Skip fork PRs explicitly (pull_request events from forks do not inherit repository secrets)
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # Skip fork, draft, and bot PRs (forks and bot PRs do not inherit repository secrets)
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !endsWith(github.actor, '[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
