@@ -26,6 +26,9 @@ enum CopilotAvailability {
   @MainActor static var unavailableMessage: String? { unavailableMessage(for: status) }
 
   @MainActor static func refresh() { shared.refresh() }
+  @MainActor static func refreshAsync() {
+    shared.refreshAsync(probe: { Self.modelStatus() })
+  }
   @MainActor static func setApplicationActive(_ isActive: Bool) {
     shared.setApplicationActiveAsync(isActive, probe: { Self.modelStatus() })
   }
@@ -55,11 +58,34 @@ enum CopilotAvailability {
     case .available:
       return nil
     case .appleIntelligenceNotEnabled:
-      return String(localized: "Turn on Apple Intelligence in Settings to use Ask Catbird.", comment: "Copilot availability message when Apple Intelligence is disabled.")
+      #if os(macOS)
+        return String(
+          localized: "Turn on Apple Intelligence in System Settings to use Ask Catbird.",
+          comment: "Copilot availability message when Apple Intelligence is disabled on macOS."
+        )
+      #else
+        return String(
+          localized: "Turn on Apple Intelligence in Settings to use Ask Catbird.",
+          comment: "Copilot availability message when Apple Intelligence is disabled."
+        )
+      #endif
     case .modelNotReady:
-      return String(localized: "Apple Intelligence is still getting ready. Try again later.", comment: "Copilot availability message while on-device model downloads.")
+      return String(
+        localized: "Apple Intelligence is still getting ready. Try again later.",
+        comment: "Copilot availability message while on-device model downloads."
+      )
     case .requiresNewerOS:
-      return String(localized: "Ask Catbird requires iOS 26 or later.", comment: "Copilot availability message on older OS versions.")
+      #if os(macOS)
+        return String(
+          localized: "Ask Catbird requires macOS 26 or later.",
+          comment: "Copilot availability message on older macOS versions."
+        )
+      #else
+        return String(
+          localized: "Ask Catbird requires iOS 26 or later.",
+          comment: "Copilot availability message on older OS versions."
+        )
+      #endif
     case .disabled, .deviceNotEligible:
       return String(localized: "Ask Catbird isn’t available on this device.", comment: "Copilot availability message on unsupported devices.")
     }
@@ -144,7 +170,7 @@ final class CopilotAvailabilityStore {
     scheduleModelDownloadRetry()
   }
 
-  private func refreshAsync(probe: @escaping @Sendable () -> CopilotAvailability.Status) {
+  func refreshAsync(probe: @escaping @Sendable () -> CopilotAvailability.Status) {
     probeGeneration &+= 1
     let generation = probeGeneration
     probeTask?.cancel()

@@ -63,35 +63,6 @@ import Foundation
         let validationFailureReason: String?
     }
 
-    // MARK: - MLS Conversation Detail View
-
-    /// Chat interface for an end-to-end encrypted MLS conversation with E2EE badge
-    /// Tracks which MLS conversations are currently visible in the foreground.
-    /// Used by NotificationManager to suppress banners for the active chat.
-    final class MLSActiveConversationTracker: @unchecked Sendable {
-        static let shared = MLSActiveConversationTracker()
-        private let lock = NSLock()
-        private var activeIDs: Set<String> = []
-
-        func setActive(_ conversationID: String) {
-            lock.lock()
-            activeIDs.insert(conversationID)
-            lock.unlock()
-        }
-
-        func setInactive(_ conversationID: String) {
-            lock.lock()
-            activeIDs.remove(conversationID)
-            lock.unlock()
-        }
-
-        func isActive(_ conversationID: String) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return activeIDs.contains(conversationID)
-        }
-    }
-
 #endif
 
 struct MLSMessageEditSession {
@@ -120,5 +91,33 @@ struct MLSMessageEditSession {
   mutating func cancel() {
     message = nil
     draftText = nil
+  }
+}
+
+// MARK: - Active Conversation Tracker
+
+/// Tracks which MLS conversations are currently visible in the foreground across iOS and macOS.
+/// Used by NotificationManager to suppress banners for the active chat.
+final class MLSActiveConversationTracker: @unchecked Sendable {
+  static let shared = MLSActiveConversationTracker()
+  private let lock = NSLock()
+  private var activeIDs: Set<String> = []
+
+  func setActive(_ conversationID: String) {
+    lock.lock()
+    activeIDs.insert(conversationID)
+    lock.unlock()
+  }
+
+  func setInactive(_ conversationID: String) {
+    lock.lock()
+    activeIDs.remove(conversationID)
+    lock.unlock()
+  }
+
+  func isActive(_ conversationID: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return activeIDs.contains(conversationID)
   }
 }

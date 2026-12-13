@@ -31,6 +31,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   var composerPlaceholder: String?
   var isComposerDisabled: Bool = false
   var onRestoreFromBackup: (() -> Void)? = nil
+  var onDeleteMessageForMe: ((String) -> Void)? = nil
   var isOtherMemberDeleted: Bool = false
   var unavailableComposerReason: String? = nil
 
@@ -339,7 +340,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
       for: message,
       callbacks: ChatMessageMenuCallbacks(
         canReply: onReply != nil,
-        canDelete: onDeleteMessage != nil,
+        canDelete: onDeleteMessage != nil || onDeleteMessageForMe != nil,
         canReport: onReportMessage != nil
       ),
       quickReactions: UnifiedQuickReactionBar.defaultQuickReactions
@@ -423,7 +424,13 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
         showUnsendStatus(dataSource.message(for: messageID) == nil ? .unsent : .failed)
       }
     case .deleteForMe:
-      onDeleteMessage?(message)
+      if let onDeleteMessage {
+        onDeleteMessage(message)
+      } else if let onDeleteMessageForMe {
+        onDeleteMessageForMe(messageID)
+      } else {
+        Task { await dataSource.deleteMessageForMe(messageID: messageID) }
+      }
     case .report:
       onReportMessage?(message)
     case .reaction(let emoji):
