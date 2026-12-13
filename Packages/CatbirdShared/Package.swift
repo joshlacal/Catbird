@@ -7,7 +7,7 @@ let package = Package(
   platforms: [
     .iOS(.v18),
     .macOS(.v15),
-    .macCatalyst(.v18),
+    .macCatalyst(.v18)
   ],
   products: [
     .library(
@@ -19,7 +19,7 @@ let package = Package(
       name: "CatbirdSharedIntents",
       type: .static,
       targets: ["CatbirdSharedIntents"]
-    ),
+    )
   ],
   targets: [
     .target(
@@ -33,6 +33,6 @@ let package = Package(
     .testTarget(
       name: "CatbirdSharedTests",
       dependencies: ["CatbirdShared"]
-    ),
+    )
   ]
 )

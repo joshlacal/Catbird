@@ -75,19 +75,35 @@ struct CopilotRoutePreferenceTests {
     let suite = try #require(UserDefaults(suiteName: suiteName))
     defer { suite.removePersistentDomain(forName: suiteName) }
 
+    let accountA = "did:plc:account-a"
+    let accountB = "did:plc:account-b"
     let settings = AskCatbirdSettings(defaults: suite)
-    #expect(settings.showThreadSummarizePill == false)
-    #expect(settings.showComposerWritingTools == true)
-    #expect(settings.offerCatchUpAfterTimeAway == false)
 
-    settings.showThreadSummarizePill = true
-    settings.showComposerWritingTools = false
-    settings.offerCatchUpAfterTimeAway = true
+    #expect(settings.showThreadSummarizePill(for: accountA) == false)
+    #expect(settings.showComposerWritingTools(for: accountA) == true)
+    #expect(settings.offerCatchUpAfterTimeAway(for: accountA) == false)
+
+    settings.setShowThreadSummarizePill(true, for: accountA)
+    settings.setShowComposerWritingTools(false, for: accountA)
+    settings.setOfferCatchUpAfterTimeAway(true, for: accountA)
+
+    // Account B retains defaults and is unaffected by Account A's toggles.
+    #expect(settings.showThreadSummarizePill(for: accountB) == false)
+    #expect(settings.showComposerWritingTools(for: accountB) == true)
+    #expect(settings.offerCatchUpAfterTimeAway(for: accountB) == false)
 
     let reloaded = AskCatbirdSettings(defaults: suite)
-    #expect(reloaded.showThreadSummarizePill == true)
-    #expect(reloaded.showComposerWritingTools == false)
-    #expect(reloaded.offerCatchUpAfterTimeAway == true)
+    #expect(reloaded.showThreadSummarizePill(for: accountA) == true)
+    #expect(reloaded.showComposerWritingTools(for: accountA) == false)
+    #expect(reloaded.offerCatchUpAfterTimeAway(for: accountA) == true)
+    #expect(reloaded.showThreadSummarizePill(for: accountB) == false)
+    #expect(reloaded.showComposerWritingTools(for: accountB) == true)
+    #expect(reloaded.offerCatchUpAfterTimeAway(for: accountB) == false)
+
+    reloaded.clear(for: accountA)
+    #expect(reloaded.showThreadSummarizePill(for: accountA) == false)
+    #expect(reloaded.showComposerWritingTools(for: accountA) == true)
+    #expect(reloaded.offerCatchUpAfterTimeAway(for: accountA) == false)
   }
 
   @Test @MainActor func catchUpAbsenceWindowRequires8Hours20ItemsAndRespectsDismissal() throws {
@@ -102,12 +118,13 @@ struct CopilotRoutePreferenceTests {
     settings.recordFeedVisit(for: "did:plc:a", at: t0)
     #expect(!settings.shouldOfferCatchUp(for: "did:plc:a", unreadCount: 25, now: t0.addingTimeInterval(9 * 3600)))
 
-    settings.offerCatchUpAfterTimeAway = true
+    settings.setOfferCatchUpAfterTimeAway(true, for: "did:plc:a")
     #expect(!settings.shouldOfferCatchUp(for: "did:plc:a", unreadCount: 25, now: t0.addingTimeInterval(7 * 3600)))
     #expect(!settings.shouldOfferCatchUp(for: "did:plc:a", unreadCount: 19, now: t0.addingTimeInterval(9 * 3600)))
     #expect(settings.shouldOfferCatchUp(for: "did:plc:a", unreadCount: 25, now: t0.addingTimeInterval(9 * 3600)))
 
-    // Account isolation: account B has no recorded visit.
+    // Account isolation: account B has neither opt-in nor recorded visit.
+    settings.recordFeedVisit(for: "did:plc:b", at: t0)
     #expect(!settings.shouldOfferCatchUp(for: "did:plc:b", unreadCount: 40, now: t0.addingTimeInterval(9 * 3600)))
 
     // Dismissing suppresses until a newer feed visit + another 8h gap.
