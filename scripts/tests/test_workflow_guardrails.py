@@ -194,6 +194,38 @@ jobs:
       errors = guardrails.check_workflow(wf_path, root=Path(tmp))
     self.assertEqual(errors, [])
 
+  def test_test_without_building_shard_does_not_require_setup_action(self):
+    workflow = f"""\
+name: Sharded Test Runner
+on:
+  workflow_dispatch:
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test-shards:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+      - name: Run shard
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \\
+            -xctestrun /tmp/Products/Catbird.xctestrun \\
+            -destination "platform=iOS Simulator,id=1234"
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "shards.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
   unittest.main()

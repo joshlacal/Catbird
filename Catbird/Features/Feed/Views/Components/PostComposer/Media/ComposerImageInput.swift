@@ -56,9 +56,27 @@ enum ComposerImageInput {
 
   @MainActor
   private static func loadFileURL(from provider: NSItemProvider) async throws -> URL {
-    try await withCheckedThrowingContinuation { continuation in
+    if provider.canLoadObject(ofClass: NSURL.self) {
+      if let url = try? await loadURLObject(from: provider), url.isFileURL {
+        return url
+      }
+    }
+    return try await withCheckedThrowingContinuation { continuation in
       _ = provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
         if let url = resolveFileURL(from: item) {
+          continuation.resume(returning: url)
+        } else {
+          continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private static func loadURLObject(from provider: NSItemProvider) async throws -> URL {
+    try await withCheckedThrowingContinuation { continuation in
+      _ = provider.loadObject(ofClass: NSURL.self) { object, error in
+        if let url = object as? URL {
           continuation.resume(returning: url)
         } else {
           continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
@@ -72,6 +90,13 @@ enum ComposerImageInput {
       return url.isFileURL ? url : nil
     }
     if let data = item as? Data {
+      if let nsURL = try? NSURL.object(
+        withItemProviderData: data,
+        typeIdentifier: UTType.fileURL.identifier
+      ) {
+        let url = nsURL as URL
+        if url.isFileURL { return url }
+      }
       if let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
         return url
       }

@@ -1,5 +1,5 @@
-import SwiftUI
 import Petrel
+import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
@@ -81,7 +81,12 @@ struct SettingsView: View {
                         }
                         ForEach(results) { entry in
                             NavigationLink(value: entry.target) {
-                                SettingsNavigationRow(title: entry.title, summary: resultSummary(entry), systemImage: symbol(for: entry.target.screen), family: family(for: entry.target.screen))
+                                SettingsNavigationRow(
+                                    title: entry.title,
+                                    summary: SettingsSearchSummaryFormatter.summary(for: entry, appState: appState),
+                                    systemImage: symbol(for: entry.target.screen),
+                                    family: family(for: entry.target.screen)
+                                )
                             }
                             .accessibilityIdentifier("settings.result." + (entry.target.control?.rawValue ?? entry.target.screen.rawValue))
                         }
@@ -254,44 +259,6 @@ struct SettingsView: View {
             if !did.isEmpty {
                 sceneContext.navigationManager.navigate(to: .profile(did))
             }
-        }
-    }
-    private func resultSummary(_ entry: SettingsSearchEntry) -> String {
-        let location = "\(entry.breadcrumb) · \(entry.scope)"
-        guard let value = confirmedValue(for: entry.target) else { return location }
-        return "\(location) · \(value)"
-    }
-    private func confirmedValue(for target: SettingsTarget) -> String? {
-        let onLabel = String(localized: "On", comment: "Toggle state value shown in Settings search results.")
-        let offLabel = String(localized: "Off", comment: "Toggle state value shown in Settings search results.")
-        guard let id = target.control?.rawValue else { return target.screen == .notifications ? appState.notificationManager.settingsSummary : nil }
-        if id == "account.appLock" { return AppStateManager.shared.appLock.isEnabled ? onLabel : offLabel }
-        guard appState.appSettings.persistenceState == .ready else { return nil }
-        let settings = appState.appSettings
-        switch id {
-        case "media.autoplayVideos": return settings.autoplayVideos ? onLabel : offLabel
-        case "appearance.theme":
-            switch settings.theme {
-            case "system": return String(localized: "Follow System", comment: "Theme setting value.")
-            case "light": return String(localized: "Light", comment: "Theme setting value.")
-            case "dark": return String(localized: "Dark", comment: "Theme setting value.")
-            default: return settings.theme.localizedCapitalized
-            }
-        case "text.fontSize":
-            switch settings.fontSize {
-            case "small": return String(localized: "Small", comment: "Font size setting value.")
-            case "default": return String(localized: "Default", comment: "Font size setting value.")
-            case "large": return String(localized: "Large", comment: "Font size setting value.")
-            case "extraLarge": return String(localized: "Extra Large", comment: "Font size setting value.")
-            default: return settings.fontSize.localizedCapitalized
-            }
-        case "accessibility.altText": return settings.requireAltText ? onLabel : offLabel
-        case "accessibility.reduceMotion": return settings.effectiveReduceMotion ? onLabel : offLabel
-        case "accessibility.increaseContrast": return settings.effectiveIncreaseContrast ? onLabel : offLabel
-        case "accessibility.boldText": return settings.effectiveBoldText ? onLabel : offLabel
-        case "languages.hideOtherLanguages": return (settings.hideNonPreferredLanguages || appState.feedFilterSettings.isFilterEnabled(name: "Filter by Language")) ? onLabel : offLabel
-        case "privacy.attribution": return settings.enableViaAttribution ? onLabel : offLabel
-        default: return nil
         }
     }
     @ViewBuilder private func homeRow(for screen: SettingsScreenID) -> some View {
