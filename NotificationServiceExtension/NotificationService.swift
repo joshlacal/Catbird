@@ -206,7 +206,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     guard let wake else {
       // A like, reply or other social push. Fold suspected spam labels or zero-latency
-      // structural reply cloaks before fetching any image attachment or alerting the user.
+      // structural reply cloaks before fetching any image attachment, avatar, or alerting the user.
       let spamVerdict = NotificationSpamShield.evaluatePushUserInfo(
         userInfo,
         recipientDID: resolvedRecipientDID
@@ -215,11 +215,13 @@ class NotificationService: UNNotificationServiceExtension {
         contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict))
         return
       }
-      // The gateway marks it mutable only when it carries a picture, so the only work here
-      // is to fetch and attach that picture.
       Task {
-        await NotificationImageAttachment.attach(to: mutable, userInfo: userInfo)
-        contentHandler(mutable)
+        let enriched = await Self.enrichSocialPush(
+          mutable,
+          userInfo: userInfo,
+          resolvedRecipientDID: resolvedRecipientDID
+        )
+        contentHandler(enriched)
       }
       return
     }
@@ -457,12 +459,109 @@ class NotificationService: UNNotificationServiceExtension {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
+  private static let speechSocialReasons: Set<String> = ["reply", "mention", "quote"]
+  private static let passiveReactionReasons: Set<String> = [
+    "like", "via_like", "like-via-repost", "repost", "via_repost", "repost-via-repost", "follow",
+  ]
+
+  static func isSpeechSocialReason(_ reason: String?) -> Bool {
+    guard let reason else { return false }
+    return speechSocialReasons.contains(reason)
+  }
+
+  static func isPassiveReactionReason(_ reason: String?) -> Bool {
+    guard let reason else { return false }
+    return passiveReactionReasons.contains(reason)
+  }
+
+  static func enrichSocialPush(
+    _ content: UNMutableNotificationContent,
+    userInfo: [AnyHashable: Any],
+    resolvedRecipientDID: String?,
+    appGroupContainer: URL? = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: appGroupSuite
+    ),
+    avatarLoader: ((URL) async -> Data?)? = nil,
+    interactionDonator: ((INInteraction) async throws -> Void)? = nil
+  ) async -> UNNotificationContent {
+    await NotificationImageAttachment.attach(to: content, userInfo: userInfo)
+
+    let reason = userInfo["reason"] as? String
+    if isPassiveReactionReason(reason) {
+      content.interruptionLevel = .passive
+      return content
+    }
+
+    guard isSpeechSocialReason(reason) else {
+      return content
+    }
+
+    content.interruptionLevel = .active
+
+    let actorDID = canonicalRootDID(userInfo["actorDid"] as? String)
+    guard !actorDID.isEmpty,
+          let senderName = nonEmpty(userInfo["actorLabel"] as? String) ?? nonEmpty(content.title)
+    else {
+      return content
+    }
+
+    let recipientAccountHash = recipientAccountHash(
+      from: userInfo,
+      resolvedRecipientDID: resolvedRecipientDID
+    )
+    var avatarData = appGroupContainer.flatMap {
+      savedAvatar(forDID: actorDID, recipientAccountHash: recipientAccountHash, container: $0)
+    }
+    if avatarData == nil,
+       let rawAvatarURL = userInfo["actorAvatarUrl"] as? String,
+       let avatarURL = NotificationImageAttachment.imageURL(
+         from: [NotificationImageAttachment.userInfoKey: rawAvatarURL]
+       )
+    {
+      if let avatarLoader {
+        let loaded = await avatarLoader(avatarURL)
+        avatarData = loaded?.isEmpty == false ? loaded : nil
+      } else {
+        avatarData = await NotificationImageAttachment.downloadData(from: rawAvatarURL)
+      }
+    }
+
+    let conversationID = nonEmpty(content.threadIdentifier)
+      ?? "social:\(reason ?? "speech"):\(actorDID)"
+    let intent = incomingMessageIntent(
+      senderID: actorDID,
+      senderName: senderName,
+      conversationID: conversationID,
+      groupTitle: nil,
+      senderAvatar: avatarData
+    )
+    let interaction = incomingMessageInteraction(
+      intent: intent,
+      recipientAccountHash: recipientAccountHash
+    )
+    if interaction.groupIdentifier != nil {
+      if let interactionDonator {
+        try? await interactionDonator(interaction)
+      } else {
+        try? await interaction.donate()
+      }
+    }
+    return (try? content.updating(from: intent)) ?? content
+  }
+
+  private static func mlsThreadIdentifier(
+    for wake: PushWakePayload,
+    conversationId: String
+  ) -> String {
+    "mls-\(wake.recipientAccountHash.lowercased().prefix(16))-\(conversationId)"
+  }
+
   private static func applyFallback(to content: UNMutableNotificationContent, wake: PushWakePayload) {
     content.title = wake.kind.contains("request")
       ? String(localized: "Message Request", comment: "Notification title for an incoming chat message request.")
       : "Catbird"
     content.body = MLSPushExtensionProcessor.genericFallbackBody
-    content.threadIdentifier = "mls-\(wake.conversationId)"
+    content.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: wake.conversationId)
     content.categoryIdentifier = "MLS_MESSAGE"
     // The wake carries no sound of its own, so an encrypted message would arrive silently.
     content.sound = PushNotificationSound.message.notificationSound
@@ -843,7 +942,7 @@ class NotificationService: UNNotificationServiceExtension {
       base.subtitle = senderName
     }
     base.body = body
-    base.threadIdentifier = "mls-\(preview.conversationId)"
+    base.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: preview.conversationId)
     base.categoryIdentifier = "MLS_MESSAGE"
     base.sound = PushNotificationSound.message.notificationSound
     var info = base.userInfo

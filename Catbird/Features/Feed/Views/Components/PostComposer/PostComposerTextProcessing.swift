@@ -282,7 +282,34 @@ extension PostComposerViewModel {
     }
     
     // MARK: - URL Handling
-    
+
+    /// Returns `true` when `urlString` is eligible for link-card preview fetching.
+    ///
+    /// Encrypted MLS invite links and non-HTTP(S) URLs are never eligible.
+    nonisolated static func isEligibleForURLCard(_ urlString: String) -> Bool {
+        URLCardService.makeExtractRequestURL(for: urlString) != nil
+    }
+
+    /// Returns the first detected URL that is eligible for link-card embedding.
+    nonisolated static func firstEligibleEmbedURL(from urls: [String]) -> String? {
+        urls.first { isEligibleForURLCard($0) }
+    }
+
+    /// Strips any `#fragment` from a URL string so secret payloads are never written to logs.
+    nonisolated static func redactedURLForLogging(_ urlString: String) -> String {
+        if var components = URLComponents(string: urlString) {
+            guard components.fragment != nil else { return urlString }
+            components.fragment = nil
+            if let stripped = components.string {
+                return stripped
+            }
+        }
+        if let hashIndex = urlString.firstIndex(of: "#") {
+            return String(urlString[..<hashIndex])
+        }
+        return urlString
+    }
+
     private func handleDetectedURLs(_ urls: [String]) {
         handleDetectedURLsOptimized(urls)
     }
@@ -319,10 +346,11 @@ extension PostComposerViewModel {
         // Cancel any pending URL selection task
         urlEmbedSelectionTask?.cancel()
         
-        // Set the first URL as the selected embed URL if none is set and we have URLs
+        let firstEligibleURL = Self.firstEligibleEmbedURL(from: urls)
+
+        // Set the first eligible URL as the selected embed URL if none is set
         // Use debouncing to allow user to finish typing (e.g., "google.com" not "google.co")
-        if selectedEmbedURL == nil && !urls.isEmpty {
-            let firstURL = urls.first!
+        if selectedEmbedURL == nil, let firstURL = firstEligibleURL {
             urlEmbedSelectionTask = Task { @MainActor in
                 // Wait 750ms to allow user to finish typing
                 try? await Task.sleep(for: .milliseconds(750))
@@ -330,12 +358,13 @@ extension PostComposerViewModel {
                 // Check if task was cancelled or URL is no longer valid
                 guard !Task.isCancelled, 
                       detectedURLs.contains(firstURL),
+                      Self.isEligibleForURLCard(firstURL),
                       selectedEmbedURL == nil else {
                     return
                 }
                 
                 selectedEmbedURL = firstURL
-                logger.debug("RT: Set first URL as selected embed after debounce: \(firstURL)")
+                logger.debug("RT: Set first URL as selected embed after debounce: \(Self.redactedURLForLogging(firstURL))")
             }
         }
 
@@ -346,7 +375,7 @@ extension PostComposerViewModel {
                 // URL was manually deleted - keep it for embed automatically
                 // This makes cards "sticky" - they persist unless explicitly removed via X button
                 urlsKeptForEmbed.insert(selectedURL)
-                logger.debug("RT: Automatically kept selected embed URL after manual text deletion: \(selectedURL)")
+                logger.debug("RT: Automatically kept selected embed URL after manual text deletion: \(Self.redactedURLForLogging(selectedURL))")
             } else {
                 logger.debug("RT: Kept selected embed URL even though it's not in text (user removed text but kept card)")
             }
@@ -361,9 +390,9 @@ extension PostComposerViewModel {
         // Cards are only removed explicitly via removeURLCard() method
         logger.debug("RT: Maintaining \(self.urlCards.count) existing URL cards (sticky behavior)")
 
-        // Only load card for the first detected URL (which will be the embed)
+        // Only load card for the first eligible detected URL (which will be the embed)
         // This prevents multiple cards from being loaded and displayed
-        if let firstURL = urls.first, urlCards[firstURL] == nil {
+        if let firstURL = firstEligibleURL, urlCards[firstURL] == nil {
             // Check if this is a bsky.app post URL — convert to quote post instead of link card
             if quotedPost == nil, let postInfo = parseBskyAppPostURL(firstURL) {
                 Task {
@@ -378,6 +407,8 @@ extension PostComposerViewModel {
                     self?.startURLCardLoad(for: firstURL)
                 }
             }
+        } else {
+            urlCardDebounceTask?.cancel()
         }
     }
     
@@ -417,7 +448,7 @@ extension PostComposerViewModel {
             guard responseCode >= 200 && responseCode < 300,
                   let posts = response?.posts,
                   let post = posts.first else {
-                logger.warning("RT: Failed to fetch post for quote from URL: \(urlString)")
+                logger.warning("RT: Failed to fetch post for quote from URL: \(Self.redactedURLForLogging(urlString))")
                 // Fall back to URL card
                 await loadURLCard(for: urlString)
                 return
@@ -447,7 +478,9 @@ extension PostComposerViewModel {
     /// is not tied to the debounce, so further typing doesn't cancel a request in flight.
     @MainActor
     private func startURLCardLoad(for urlString: String) {
-        guard urlCards[urlString] == nil, urlCardLoadsInFlight.insert(urlString).inserted else { return }
+        guard Self.isEligibleForURLCard(urlString),
+              urlCards[urlString] == nil,
+              urlCardLoadsInFlight.insert(urlString).inserted else { return }
         Task { [weak self] in
             await self?.loadURLCard(for: urlString)
             self?.urlCardLoadsInFlight.remove(urlString)
@@ -456,8 +489,9 @@ extension PostComposerViewModel {
     
     @MainActor
     func loadURLCard(for urlString: String) async {
-        guard let url = URL(string: urlString),
-              let client = appState.atProtoClient else { return }
+        guard Self.isEligibleForURLCard(urlString),
+              URL(string: urlString) != nil,
+              appState.atProtoClient != nil else { return }
         
         isLoadingURLCard = true
         
@@ -468,7 +502,7 @@ extension PostComposerViewModel {
             // Start the thumbnail upload now if this card is already the embed (P176).
             preUploadThumbnails()
         } catch {
-            logger.error("Failed to load URL card for \(urlString): \(error)")
+            logger.error("Failed to load URL card for \(Self.redactedURLForLogging(urlString)): \(error)")
         }
         isLoadingURLCard = false
     }
@@ -719,7 +753,7 @@ extension PostComposerViewModel {
     
     @available(iOS 26.0, macOS 15.0, *)
     func insertLinkWithAttributedString(url: URL, displayText: String? = nil, at range: Range<AttributedString.Index>) {
-        logger.debug("RT: insertLinkWithAttributedString url=\(url.absoluteString) displayText='\(displayText ?? "nil")' range=\(range)")
+        logger.debug("RT: insertLinkWithAttributedString url=\(Self.redactedURLForLogging(url.absoluteString)) displayText='\(displayText ?? "nil")' range=\(range)")
         
         // Use provided display text when present. If inserting at the caret with no
         // selection, avoid appending the full URL into the user's text which feels
@@ -751,7 +785,7 @@ extension PostComposerViewModel {
         richAttributedText = NSAttributedString(attributedPostText)
         
         let counts = summarizeNS(richAttributedText)
-        logger.debug("RT: insertLink success url=\(url.absoluteString) text='\(linkText)' runs=\(counts.runs) linkRuns=\(counts.linkRuns)")
+        logger.debug("RT: insertLink success url=\(Self.redactedURLForLogging(url.absoluteString)) text='\(linkText)' runs=\(counts.runs) linkRuns=\(counts.linkRuns)")
         
         // Generate facets from the AttributedString so links survive even when the
         // displayed text is a shortened form that NSDataDetector might not match.

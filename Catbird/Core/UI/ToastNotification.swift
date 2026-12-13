@@ -41,6 +41,15 @@ final class ToastManager {
     announce(toast.message)
   }
 
+  /// Formats `error` via `UserFacingError.message(for:action:)` and presents a warning toast.
+  /// Silently ignores cancellation errors (`CancellationError`, `URLError.cancelled`, etc.).
+  func showError(_ error: Error, action: String) {
+    guard let message = UserFacingError.message(for: error, action: action) else {
+      return
+    }
+    show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+  }
+
   func dismiss() {
     dismissTask?.cancel()
     dismissTask = nil

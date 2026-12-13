@@ -406,7 +406,14 @@ struct ProfileHeader: View {
             do {
                 success = try await appState.follow(did: did)
             } catch {
-                logger.debug("Error following: \(error.localizedDescription)")
+                logger.error("Error following \(did): \(error.localizedDescription)")
+                appState.toastManager.showError(
+                    error,
+                    action: String(
+                        localized: "follow this account",
+                        comment: "Action phrase when following an account fails."
+                    )
+                )
                 success = false
             }
             writes.end(success: success)
@@ -440,12 +447,20 @@ struct ProfileHeader: View {
             let success: Bool
             do {
                 if let followURI {
-                    success = try await appState.graphManager.unfollowByUri(followingUri: followURI)
+                    try await appState.graphManager.unfollowByUri(followingUri: followURI)
+                    success = true
                 } else {
                     success = try await appState.unfollow(did: did)
                 }
             } catch {
-                logger.debug("Error unfollowing: \(error.localizedDescription)")
+                logger.error("Error unfollowing \(did): \(error.localizedDescription)")
+                appState.toastManager.showError(
+                    error,
+                    action: String(
+                        localized: "unfollow this account",
+                        comment: "Action phrase when unfollowing an account fails."
+                    )
+                )
                 success = false
             }
             writes.end(success: success)
@@ -1240,10 +1255,11 @@ struct ProfileHeader: View {
                         try await viewModel.unsubscribeFromLabeler()
                     } catch {
                         logger.error("Error unsubscribing from labeler: \(error.localizedDescription)")
-                        appState.toastManager.show(
-                            ToastItem(
-                                message: String(localized: "Couldn’t unsubscribe. Try again.", comment: "Toast shown when unsubscribing from a moderation labeler fails."),
-                                icon: "exclamationmark.triangle.fill"
+                        appState.toastManager.showError(
+                            error,
+                            action: String(
+                                localized: "unsubscribe",
+                                comment: "Action phrase when unsubscribing from a moderation labeler fails."
                             )
                         )
                     }
@@ -1265,10 +1281,11 @@ struct ProfileHeader: View {
                         try await viewModel.subscribeToLabeler()
                     } catch {
                         logger.error("Error subscribing to labeler: \(error.localizedDescription)")
-                        appState.toastManager.show(
-                            ToastItem(
-                                message: String(localized: "Couldn’t subscribe. Try again.", comment: "Toast shown when subscribing to a moderation labeler fails."),
-                                icon: "exclamationmark.triangle.fill"
+                        appState.toastManager.showError(
+                            error,
+                            action: String(
+                                localized: "subscribe",
+                                comment: "Action phrase when subscribing to a moderation labeler fails."
                             )
                         )
                     }

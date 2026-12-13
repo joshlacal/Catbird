@@ -16,37 +16,6 @@ enum PetrelSentryBridge {
                 SentryService.captureMessage(message, level: level, category: "Petrel.Authentication", extras: extras)
             }
         }
-
-        // Keep legacy log observer for non-auth breadcrumbs (network, general)
-        // Note: Auth logs no longer trigger this due to LogManager optimization
-        PetrelLog.addObserver { event in
-            // Skip debug-level events to reduce Sentry breadcrumb overhead
-            guard event.level != .debug else { return }
-
-            let category: String
-            switch event.category {
-            case .network: category = "Petrel.Network"
-            case .authentication: category = "Petrel.Authentication"
-            case .general: category = "Petrel.General"
-            }
-
-            let lvl: String = {
-                switch event.level {
-                case .debug: return "debug"
-                case .info: return "info"
-                case .warning: return "warning"
-                case .error: return "error"
-                }
-            }()
-
-            // Add breadcrumb for all non-debug events
-            SentryService.addBreadcrumb(level: lvl, category: category, message: event.message)
-
-            // Promote errors to Sentry events
-            if event.level == .error {
-                SentryService.captureMessage(event.message, level: "error", category: category)
-            }
-        }
     }
 
     // MARK: - Auth Event Helpers

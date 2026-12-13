@@ -1,0 +1,177 @@
+import CatbirdMLSCore
+import Foundation
+import OSLog
+import Observation
+import SwiftUI
+
+/// Shared `@MainActor @Observable` controller that owns MLS conversation detail state,
+/// metadata, mute persistence, history backup, admin member removal, pending-creation
+/// retry/cancel error handling, live coordinator event reactions, and active-conversation
+/// tracking across iOS and macOS.
+@MainActor
+@Observable
+final class MLSConversationDetailController {
+  let conversationId: String
+
+  var dataSource: MLSConversationDataSource?
+  var groupTitle: String?
+  var groupDescription: String = ""
+  var spaceURI: String?
+  var memberDIDs: [String] = []
+  var isMuted: Bool = false
+  var groupInfoError: String?
+  var historyBackupEnabled: Bool?
+  var isUpdatingHistoryBackup: Bool = false
+  var pendingCreationStatus: PendingGroupCreationStatus?
+  var isMutatingPendingCreation: Bool = false
+  var inviteLinks: [InviteLinkInfo] = []
+  var joinRequests: [JoinRequestInfo] = []
+  var isInviteLinkAdmin: Bool = false
+  var hasLocalConversationRow: Bool = true
+  var isSavingDetails: Bool = false
+  var didSaveDetails: Bool = false
+
+  let operations: MLSConversationDetailOperations
+  let userDefaults: UserDefaults
+  let notificationCenter: NotificationCenter
+  let activeTracker: MLSActiveConversationTracker
+  let logger = Logger(subsystem: "blue.catbird", category: "MLSConversationDetail")
+
+  init(
+    conversationId: String,
+    operations: MLSConversationDetailOperations = .live,
+    userDefaults: UserDefaults = MLSConversationMuteStore.defaults,
+    notificationCenter: NotificationCenter = .default,
+    activeTracker: MLSActiveConversationTracker = .shared
+  ) {
+    self.conversationId = conversationId
+    self.operations = operations
+    self.userDefaults = userDefaults
+    self.notificationCenter = notificationCenter
+    self.activeTracker = activeTracker
+  }
+
+  // MARK: - Participants & Display Title
+
+  func nonSelfParticipantDIDs(currentUserDID: String) -> [String] {
+    deduplicatedNonSelfDIDs(
+      from: memberDIDs + (dataSource?.participantDIDs ?? []),
+      currentUserDID: currentUserDID
+    )
+  }
+
+  func nonSelfParticipants(currentUserDID: String) -> [MLSParticipantViewModel] {
+    participantModels(for: nonSelfParticipantDIDs(currentUserDID: currentUserDID))
+  }
+
+  func titleParticipants(currentUserDID: String) -> [MLSParticipantViewModel] {
+    let sourceDIDs = memberDIDs.isEmpty
+      ? nonSelfParticipantDIDs(currentUserDID: currentUserDID)
+      : deduplicatedNonSelfDIDs(from: memberDIDs, currentUserDID: currentUserDID)
+    return participantModels(for: sourceDIDs)
+  }
+
+  func isGroup(currentUserDID: String) -> Bool {
+    nonSelfParticipantDIDs(currentUserDID: currentUserDID).count > 1 || isInviteLinkAdmin
+  }
+
+  func displayTitle(currentUserDID: String, fallback: String) -> String {
+    let storedTitle = groupTitle == fallback ? nil : groupTitle
+    return MLSConversationDisplayTitle.resolve(
+      storedTitle: storedTitle,
+      participants: titleParticipants(currentUserDID: currentUserDID),
+      currentUserDID: currentUserDID
+    ) ?? fallback
+  }
+
+  private func deduplicatedNonSelfDIDs(from rawDIDs: [String], currentUserDID: String) -> [String] {
+    var seen = Set<String>()
+    var combined: [String] = []
+    for raw in rawDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(raw)
+      let candidate = root.isEmpty ? raw : root
+      guard !candidate.isEmpty,
+        !MLSCredentialBinding.isSameAccount(candidate, as: currentUserDID),
+        seen.insert(candidate).inserted
+      else {
+        continue
+      }
+      combined.append(candidate)
+    }
+    return combined
+  }
+
+  private func participantModels(for dids: [String]) -> [MLSParticipantViewModel] {
+    dids.map { did in
+      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
+      return MLSParticipantViewModel(
+        id: did,
+        handle: profile?.handle ?? did,
+        displayName: profile?.displayName,
+        avatarURL: profile?.avatarURL
+      )
+    }
+  }
+
+  // MARK: - Lifecycle & Live Events
+
+  func handleOnAppear(isChatTabActive: Bool) {
+    if isChatTabActive {
+      activeTracker.setActive(conversationId)
+    }
+  }
+
+  func handleOnDisappear() {
+    activeTracker.setInactive(conversationId)
+    dataSource?.stopObserving()
+  }
+
+  func handleChatTabActiveChange(_ isActive: Bool) {
+    if isActive {
+      activeTracker.setActive(conversationId)
+    } else {
+      activeTracker.setInactive(conversationId)
+    }
+  }
+
+  func handleScenePhaseChange(_ phase: ScenePhase, isChatTabActive: Bool, appState: AppState) {
+    dataSource?.setForegroundActive(phase == .active)
+    if phase == .active {
+      if isChatTabActive {
+        activeTracker.setActive(conversationId)
+      }
+      let expectedUserDID = appState.userDID
+      Task { @MainActor [weak self] in
+        guard let self, appState.userDID == expectedUserDID else { return }
+        await self.dataSource?.loadMessages()
+      }
+    } else {
+      activeTracker.setInactive(conversationId)
+    }
+  }
+
+  func handleCoordinatorChangeEvent(_ event: PlatformChangeEvent?, appState: AppState) {
+    guard let event else { return }
+    let expectedUserDID = appState.userDID
+    switch event {
+    case .inviteLinksUpdated(let cid) where cid == conversationId,
+      .joinRequestsUpdated(let cid, _, _) where cid == conversationId:
+      Task { @MainActor [weak self] in
+        guard let self, appState.userDID == expectedUserDID else { return }
+        await self.refreshInviteLinksAndRequests(appState: appState)
+      }
+    case .conversationsUpdated:
+      Task { @MainActor [weak self] in
+        guard let self, appState.userDID == expectedUserDID else { return }
+        await self.refreshMetadata(appState: appState)
+      }
+    case .messagesUpdated(let cid) where cid == conversationId:
+      Task { @MainActor [weak self] in
+        guard let self, appState.userDID == expectedUserDID else { return }
+        await self.refreshMetadata(appState: appState)
+      }
+    default:
+      break
+    }
+  }
+}

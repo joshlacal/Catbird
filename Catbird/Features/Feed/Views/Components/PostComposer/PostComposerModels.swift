@@ -1,6 +1,7 @@
 import CatbirdShared
 import CryptoKit
 import Foundation
+import os
 import Petrel
 import SwiftUI
 
@@ -322,18 +323,30 @@ struct CodableMediaItem: Codable, Hashable {
         return DraftImageWrite(urlString: fileURL.absoluteString, created: false)
       }
     }
+    #if os(iOS)
+      let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+    #else
+      let writeOptions: Data.WritingOptions = [.atomic]
+    #endif
     do {
-      try data.write(to: fileURL, options: .atomic)
+      try data.write(to: fileURL, options: writeOptions)
+      LocalCacheFileProtection.protect(draftsDir, logger: draftImageLogger)
+      LocalCacheFileProtection.protect(fileURL, logger: draftImageLogger)
       return DraftImageWrite(urlString: fileURL.absoluteString, created: true)
     } catch {
       // The directory may have been removed since it was created.
-      guard (try? fileManager.createDirectory(at: draftsDir, withIntermediateDirectories: true)) != nil,
-            (try? data.write(to: fileURL, options: .atomic)) != nil else { return nil }
+      guard (try? fileManager.createDirectory(at: draftsDir, withIntermediateDirectories: true)) != nil else {
+        return nil
+      }
+      LocalCacheFileProtection.protect(draftsDir, logger: draftImageLogger)
+      guard (try? data.write(to: fileURL, options: writeOptions)) != nil else { return nil }
+      LocalCacheFileProtection.protect(fileURL, logger: draftImageLogger)
       return DraftImageWrite(urlString: fileURL.absoluteString, created: true)
     }
   }
 
   private static let draftImageWriteLock = NSLock()
+  private static let draftImageLogger = Logger(subsystem: "blue.catbird", category: "CodableMediaItem")
 
   /// The App Group folder draft photos are written to.
   static let draftImagesDirectory: URL? = {
@@ -342,6 +355,7 @@ struct CodableMediaItem: Codable, Hashable {
     ) else { return nil }
     let draftsDir = container.appendingPathComponent("SharedDrafts", isDirectory: true)
     try? FileManager.default.createDirectory(at: draftsDir, withIntermediateDirectories: true)
+    LocalCacheFileProtection.protect(draftsDir, logger: draftImageLogger)
     return draftsDir
   }()
   
