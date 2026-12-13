@@ -421,7 +421,7 @@ private struct SwiftUIThreadView: View {
                 isActionLoading: isLoadingHiddenReplies,
                 onAction: { loadHiddenReplies() }
             )
-        case .ancestor, .reply, .tombstone, .readMore:
+        case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
             ThreadRowView(
                 row: row,
                 threadItem: threadItemsByID[row.id],
@@ -600,8 +600,10 @@ private struct SwiftUIThreadView: View {
         }
         parentPosts = parents
 
-        // Check if the topmost parent has moreParents flag
-        if let topParent = parentItems.first,
+        // Check if the topmost parent has moreParents flag (never paginate above a collapsed cycle)
+        let hasCycle = ThreadRowBuilder.hasCyclicParentChain(in: thread.map(ThreadRowBuilder.Item.init))
+        if !hasCycle,
+           let topParent = parentItems.first,
            case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = topParent.value {
             hasMoreParents = itemPost.moreParents
         } else {

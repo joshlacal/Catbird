@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// Manages a dedicated ephemeral directory inside `temporaryDirectory` for sensitive temporary
-/// files such as MLS voice recordings and Bluesky direct message exports.
+/// files such as MLS voice recordings, Bluesky direct message exports, and diagnostic bundles.
 ///
 /// On iOS, the directory and all files written through this store receive
 /// `FileProtectionType.complete` (encrypted whenever the device is locked), owner-only POSIX
@@ -13,6 +13,8 @@ struct SensitiveTempFileStore: Sendable {
 
   static let defaultDirectoryName = "catbird-sensitive-temp"
   static let legacyVoiceTrashDirectoryName = "catbird-voice-trash"
+  static let legacyDiagnosticsDirectoryName = "CatbirdDiagnostics"
+  static let diagnosticBundlePrefix = "catbird-diagnostics-"
   static let legacyChatExportPrefix = "bluesky-chat-export-"
   static let legacyChatExportSuffix = ".jsonl"
   static let legacyVoiceFilePrefix = "catbird-mls-voice-"
@@ -124,13 +126,44 @@ struct SensitiveTempFileStore: Sendable {
   }
 
   /// Deletes the entire ephemeral directory and sweeps legacy temporary locations
-  /// (`catbird-voice-trash` and top-level `bluesky-chat-export-*.jsonl` / `catbird-mls-voice-*`).
+  /// (`catbird-voice-trash`, `CatbirdDiagnostics`, and top-level `bluesky-chat-export-*.jsonl` /
+  /// `catbird-mls-voice-*`).
   func purgeAll() {
     removeItemIgnoringMissing(at: directoryURL)
     purgeLegacyArtifacts()
   }
 
-  /// Removes legacy uncleaned temporary voice and chat export artifacts from
+  /// Deletes exported diagnostic bundle files inside the protected ephemeral directory and
+  /// removes any legacy `CatbirdDiagnostics` directory without touching voice or chat exports.
+  func purgeDiagnosticBundles() {
+    let legacyDiagnosticsURL = baseTemporaryDirectory.appendingPathComponent(
+      Self.legacyDiagnosticsDirectoryName,
+      isDirectory: true
+    )
+    removeItemIgnoringMissing(at: legacyDiagnosticsURL)
+
+    let contents: [URL]
+    do {
+      contents = try FileManager.default.contentsOfDirectory(
+        at: directoryURL,
+        includingPropertiesForKeys: nil,
+        options: []
+      )
+    } catch where Self.isMissingFileError(error) {
+      return
+    } catch {
+      logger.error(
+        "Failed to scan sensitive temp directory for diagnostic bundles: \(error.localizedDescription, privacy: .public)"
+      )
+      return
+    }
+
+    for itemURL in contents where itemURL.lastPathComponent.hasPrefix(Self.diagnosticBundlePrefix) {
+      removeItemIgnoringMissing(at: itemURL)
+    }
+  }
+
+  /// Removes legacy uncleaned temporary voice, chat export, and diagnostic artifacts from
   /// `baseTemporaryDirectory` without disturbing unrelated temporary files.
   func purgeLegacyArtifacts() {
     let legacyTrashURL = baseTemporaryDirectory.appendingPathComponent(
@@ -138,6 +171,12 @@ struct SensitiveTempFileStore: Sendable {
       isDirectory: true
     )
     removeItemIgnoringMissing(at: legacyTrashURL)
+
+    let legacyDiagnosticsURL = baseTemporaryDirectory.appendingPathComponent(
+      Self.legacyDiagnosticsDirectoryName,
+      isDirectory: true
+    )
+    removeItemIgnoringMissing(at: legacyDiagnosticsURL)
 
     let contents: [URL]
     do {
@@ -166,6 +205,11 @@ struct SensitiveTempFileStore: Sendable {
         removeItemIgnoringMissing(at: itemURL)
       }
     }
+  }
+
+  /// Purges exported diagnostic bundles and legacy diagnostic directories from the shared store.
+  static func purgeDiagnosticBundles() {
+    shared.purgeDiagnosticBundles()
   }
 
   /// Purges the shared ephemeral store and legacy temporary artifacts synchronously.

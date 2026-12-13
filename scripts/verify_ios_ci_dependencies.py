@@ -22,6 +22,7 @@ MACRO_TRUST = ROOT / "ci_scripts/macros.json"
 MACRO_TRUST_FIELDS = {"fingerprint", "packageIdentity", "targetName"}
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
 LOCAL_PACKAGES = {
+    "catbirddependencies": Path("Packages/CatbirdDependencies"),
     "catbirdmacros": Path("Packages/CatbirdMacros"),
     "catbirdshared": Path("Packages/CatbirdShared"),
 }

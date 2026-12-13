@@ -60,6 +60,9 @@ SETUP_XCODE_WORKSPACE_ACTION = "./Catbird/.github/actions/setup-xcode-workspace"
 XCODEBUILD_CMD_RE = re.compile(
     r"""(?:^|[;&|(`]|(?:\b(?:then|do|else|elif|if)\s+)|(?:!\s+)|(?:\b[A-Za-z_][A-Za-z0-9_]*=\S+\s+))\s*(?:[^\s;&|(`]*/)?xcodebuild(?:\s|$)"""
 )
+XCODEBUILD_TEST_WITHOUT_BUILDING_RE = re.compile(
+    r"""\bxcodebuild\b[^\n]*\btest-without-building\b"""
+)
 DIRECT_METAL_TOOLCHAIN_RE = re.compile(
     r"""\bxcodebuild\b[^\n]*-downloadComponent\s+MetalToolchain\b"""
 )
@@ -485,7 +488,7 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
 
             for cmd_line, cmd in iter_shell_commands(step.run_lines):
                 if XCODEBUILD_CMD_RE.search(cmd):
-                    if first_xcodebuild_line is None:
+                    if first_xcodebuild_line is None and not XCODEBUILD_TEST_WITHOUT_BUILDING_RE.search(cmd):
                         first_xcodebuild_line = cmd_line
                     if DIRECT_METAL_TOOLCHAIN_RE.search(cmd):
                         errors.append(

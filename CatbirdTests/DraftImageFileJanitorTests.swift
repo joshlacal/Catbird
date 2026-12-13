@@ -219,5 +219,59 @@ struct DraftImageFileJanitorTests {
     #expect(names(Data(String(first.dropLast(2)).utf8)).isEmpty, "a name cut off at the end of the bytes")
     #expect(names(Data()).isEmpty)
   }
+
+  @Test("CodableMediaItem.writeImageData applies backup exclusion and file protection to draft photos")
+  func writeImageDataProtectsDirectoryAndFile() throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let bytes = Data("protected-draft-photo-bytes".utf8)
+    let write = try #require(CodableMediaItem.writeImageData(bytes, directory: sandbox.directory))
+    let fileURL = try #require(URL(string: write.urlString))
+
+    #expect(write.created)
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(sandbox.directory))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(fileURL))
+    #if os(iOS)
+      let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+      #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
+    #endif
+  }
+
+  @Test("Outbox account purge immediately unpins orphaned photos while keeping photos shared with another account")
+  func outboxPurgeUnpinsOnlyOrphanedPhotos() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let exclusivePhoto = try sandbox.managedFile()
+    let sharedPhoto = try sandbox.managedFile()
+    let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue)
+
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: exclusivePhoto),
+      accountDID: "did:plc:departing",
+      recordKeys: ["3ldepart000001"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: sharedPhoto),
+      accountDID: "did:plc:departing",
+      recordKeys: ["3ldepart000002"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: sharedPhoto),
+      accountDID: "did:plc:remaining",
+      recordKeys: ["3lremain000001"]
+    )
+
+    outbox.removeAll(accountDID: "did:plc:departing") { mediaURLs in
+      let outcome = sandbox.janitor().removeUnreferenced(mediaURLs)
+      #expect(!outcome.cancelled)
+      #expect(outcome.removed == [exclusivePhoto.absoluteString])
+      #expect(outcome.kept == [sharedPhoto.absoluteString])
+    }
+
+    #expect(!DraftPhotoSandbox.exists(exclusivePhoto))
+    #expect(DraftPhotoSandbox.exists(sharedPhoto))
+  }
 }
 #endif

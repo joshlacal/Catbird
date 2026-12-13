@@ -188,13 +188,42 @@ struct DiagnosticBundleFile: Transferable, Sendable, Equatable {
   let filename: String
   let content: String
 
+  /// Writes the bundle content through `SensitiveTempFileStore` so exported files receive
+  /// `FileProtectionType.complete` (iOS), `0o600` permissions, and backup exclusion.
+  func writeProtectedFile(
+    using store: SensitiveTempFileStore = .shared
+  ) throws -> URL {
+    let prefix = Self.sanitizedFilenamePrefix(from: filename)
+    return try store.writeProtectedData(
+      Data(content.utf8),
+      prefix: prefix,
+      fileExtension: "txt"
+    )
+  }
+
+  private static func sanitizedFilenamePrefix(from filename: String) -> String {
+    let baseName = URL(fileURLWithPath: filename).lastPathComponent
+    let withoutExtension: String
+    if baseName.lowercased().hasSuffix(".txt") {
+      withoutExtension = String(baseName.dropLast(4))
+    } else {
+      withoutExtension = baseName
+    }
+    let trimmed = withoutExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      return SensitiveTempFileStore.diagnosticBundlePrefix.trimmingCharacters(
+        in: CharacterSet(charactersIn: "-")
+      )
+    }
+    if trimmed.hasPrefix(SensitiveTempFileStore.diagnosticBundlePrefix) {
+      return trimmed
+    }
+    return "\(SensitiveTempFileStore.diagnosticBundlePrefix)\(trimmed)"
+  }
+
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(exportedContentType: .plainText) { file in
-      let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("CatbirdDiagnostics", isDirectory: true)
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let url = directory.appendingPathComponent(file.filename)
-      try Data(file.content.utf8).write(to: url, options: .atomic)
+      let url = try file.writeProtectedFile()
       return SentTransferredFile(url)
     }
   }
@@ -202,8 +231,8 @@ struct DiagnosticBundleFile: Transferable, Sendable, Equatable {
 
 // MARK: - Redactor
 
-/// Strips AT Protocol DIDs, authorization headers, OAuth/DPoP tokens, JWTs,
-/// session cookies, and private message bodies from diagnostic text.
+/// Strips AT Protocol DIDs, email addresses, Bluesky handles, authorization headers,
+/// OAuth/DPoP tokens, JWTs, session cookies, and private message bodies from diagnostic text.
 enum DiagnosticBundleRedactor: Sendable {
   private struct RedactionRule: Sendable {
     let regex: NSRegularExpression
@@ -258,6 +287,30 @@ enum DiagnosticBundleRedactor: Sendable {
         #"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b"#,
         "[REDACTED_JWT]"
       ),
+      // Email addresses (must run before @-prefixed handle rules)
+      (
+        #"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+\b"#,
+        "[REDACTED_EMAIL]"
+      ),
+      // Structured handle fields in JSON or key-value logs
+      (
+        #"(?i)("?(?:handle|user_handle|userHandle|actor_handle|actorHandle)"?\s*[:=]\s*)"[^"]*""#,
+        #"$1"[REDACTED_HANDLE]""#
+      ),
+      (
+        #"(?i)\b((?:handle|user_handle|userHandle|actor_handle|actorHandle)\s*[:=]\s*)@?[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+\b"#,
+        "$1[REDACTED_HANDLE]"
+      ),
+      // @-prefixed domain handles
+      (
+        #"(?i)(?<![A-Z0-9._%+-])@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+\b"#,
+        "[REDACTED_HANDLE]"
+      ),
+      // Bare *.bsky.social handles (preserving XRPC host URLs)
+      (
+        #"(?i)(?<![A-Z0-9._-])(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+bsky\.social\b(?!/xrpc\b)"#,
+        "[REDACTED_HANDLE]"
+      )
     ]
 
     return patterns.compactMap { pattern, replacement in

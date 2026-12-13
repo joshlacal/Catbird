@@ -25,9 +25,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # identity (lowercased repository name, as in Package.resolved) -> reason.
 ALLOWLIST = {
-    # BluemojiKit@b816b25fdc pulls PetrelBluemoji transitively via branch
-    # agy/petrel-unknown-redesign until it moves to a tagged release.
-    "petrelbluemoji": "pre-existing branch pin (agy/petrel-unknown-redesign); move to a tagged release",
+    # BluemojiKit@b816b25fdcbed70359979f1ae57ef6e7843334e9 still pulls
+    # PetrelBluemoji via branch agy/petrel-unknown-redesign.
+    # TODO: move PetrelBluemoji to a tagged release, then delete this entry.
+    "petrelbluemoji": "transitive branch pin from BluemojiKit@b816b25fdc (agy/petrel-unknown-redesign); TODO: move PetrelBluemoji to a tagged release, then delete this entry",
 }
 
 SKIP_PARTS = {".build", ".git", ".jj", "DerivedData", "SourcePackages", "_trash"}
