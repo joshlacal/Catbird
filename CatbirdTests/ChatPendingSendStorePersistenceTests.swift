@@ -81,21 +81,29 @@ struct ChatPendingSendStorePersistenceTests {
     return url
   }
 
-  private func makeMLSSend(id: String, text: String) -> PersistedMLSPendingSend {
+  private func makeMLSSend(
+    id: String,
+    text: String,
+    createdAt: Date = Date(timeIntervalSince1970: 1_750_000_000)
+  ) -> PersistedMLSPendingSend {
     PersistedMLSPendingSend(
       id: id,
       clientMessageID: "client-\(id)",
       text: text,
-      createdAt: Date(timeIntervalSince1970: 1_750_000_000),
+      createdAt: createdAt,
       state: .failed("Offline")
     )
   }
 
-  private func makeBlueskySend(id: String, text: String) -> PersistedBlueskyPendingSend {
+  private func makeBlueskySend(
+    id: String,
+    text: String,
+    sentAt: Date = Date(timeIntervalSince1970: 1_750_000_000)
+  ) -> PersistedBlueskyPendingSend {
     PersistedBlueskyPendingSend(
       id: id,
       text: text,
-      sentAt: Date(timeIntervalSince1970: 1_750_000_000),
+      sentAt: sentAt,
       state: .failed("Offline")
     )
   }
@@ -203,7 +211,7 @@ struct ChatPendingSendStorePersistenceTests {
     let restarted = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
     #expect(restarted.hasFailedSend(for: keyA) == false)
 
-    restarted.replaceMLSPendingSends([makeMLSSend(id: "live-a", text: "Live A")], for: keyA)
+    restarted.replaceMLSPendingSends([makeMLSSend(id: "old-a", text: "Live A")], for: keyA)
     await restarted.flush(accountDID: accountDID)
 
     #expect(restarted.mlsPendingSends(for: keyA).map(\.text) == ["Live A"])
@@ -259,5 +267,69 @@ struct ChatPendingSendStorePersistenceTests {
     keychain.setReadError(nil)
     await restarted.ensureHydrated(accountDID: accountDID)
     #expect(restarted.mlsPendingSends(for: key).map(\.text) == ["Wait for unlock"])
+  }
+
+  @Test("Pre-hydration sends merge with existing disk failed sends in chronological order")
+  func preHydrationSendsMergeWithExistingDiskFailedSends() async throws {
+    let dir = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let keychain = CountingChatPendingSendKeychain()
+    let accountDID = "did:plc:alice"
+    let key = ChatPendingSendKey(accountDID: accountDID, conversationID: "convo-merge")
+    let earlier = Date(timeIntervalSince1970: 1_750_000_000)
+    let later = Date(timeIntervalSince1970: 1_750_000_060)
+
+    let seedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    seedStore.replaceBlueskyPendingSends([makeBlueskySend(id: "b1", text: "Disk Bluesky", sentAt: earlier)], for: key)
+    seedStore.replaceMLSPendingSends([makeMLSSend(id: "m1", text: "Disk MLS", createdAt: earlier)], for: key)
+    await seedStore.flush(accountDID: accountDID)
+
+    keychain.setReadDelay(seconds: 0.04)
+    let coldStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    coldStore.replaceBlueskyPendingSends([makeBlueskySend(id: "b2", text: "New Bluesky", sentAt: later)], for: key)
+    coldStore.replaceMLSPendingSends([makeMLSSend(id: "m2", text: "New MLS", createdAt: later)], for: key)
+    await coldStore.ensureHydrated(accountDID: accountDID)
+    await coldStore.flush(accountDID: accountDID)
+
+    #expect(coldStore.blueskyPendingSends(for: key).map(\.text) == ["Disk Bluesky", "New Bluesky"])
+    #expect(coldStore.mlsPendingSends(for: key).map(\.text) == ["Disk MLS", "New MLS"])
+
+    keychain.setReadDelay(seconds: 0)
+    let verified = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await verified.ensureHydrated(accountDID: accountDID)
+    #expect(verified.blueskyPendingSends(for: key).map(\.text) == ["Disk Bluesky", "New Bluesky"])
+    #expect(verified.mlsPendingSends(for: key).map(\.text) == ["Disk MLS", "New MLS"])
+  }
+
+  @Test("Permanently missing MLS Keychain key completes hydration and persists new sends with fresh key")
+  func permanentlyMissingKeychainKeyAllowsHydrationAndPersist() async throws {
+    let dir = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let keychain = CountingChatPendingSendKeychain()
+    let accountDID = "did:plc:alice"
+    let key = ChatPendingSendKey(accountDID: accountDID, conversationID: "convo-orphaned")
+
+    let seedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    seedStore.replaceMLSPendingSends([makeMLSSend(id: "m-old", text: "Orphaned")], for: key)
+    await seedStore.flush(accountDID: accountDID)
+    let originalKey = try #require(keychain.rawKey(service: ChatPendingSendStore.keychainService, account: accountDID))
+
+    try keychain.delete(service: ChatPendingSendStore.keychainService, account: accountDID)
+    #expect(FileManager.default.fileExists(atPath: seedStore.mlsFileURL(for: accountDID).path))
+    #expect(keychain.rawKey(service: ChatPendingSendStore.keychainService, account: accountDID) == nil)
+
+    let restarted = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await restarted.ensureHydrated(accountDID: accountDID)
+    #expect(restarted.mlsPendingSends(for: key).isEmpty)
+
+    restarted.replaceMLSPendingSends([makeMLSSend(id: "m-new", text: "After key loss")], for: key)
+    await restarted.flush(accountDID: accountDID)
+
+    let freshKey = try #require(keychain.rawKey(service: ChatPendingSendStore.keychainService, account: accountDID))
+    #expect(freshKey != originalKey)
+
+    let verified = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await verified.ensureHydrated(accountDID: accountDID)
+    #expect(verified.mlsPendingSends(for: key).map(\.text) == ["After key loss"])
   }
 }

@@ -519,8 +519,9 @@ private actor ChatPendingSendPersistenceActor {
     do {
       let ciphertext = try Data(contentsOf: url)
       guard let key = try readExistingSymmetricKey(for: accountDID) else {
-        logger.warning("Missing MLS pending send key for encrypted file; skipping restore")
-        return MLSLoadResult(conversations: [:], recoveredAnyStale: false, keyUnavailable: true)
+        logger.warning("Missing MLS pending send key for encrypted file; clearing unrecoverable ciphertext")
+        try? fileManager.removeItem(at: url)
+        return MLSLoadResult(conversations: [:], recoveredAnyStale: false, keyUnavailable: false)
       }
       let sealedBox = try AES.GCM.SealedBox(combined: ciphertext)
       let plaintext = try AES.GCM.open(sealedBox, using: key)
@@ -744,7 +745,14 @@ final class ChatPendingSendStore {
     let isLoaded = loadedBlueskyAccounts.contains(key.accountDID)
     if isLoaded, entry.blueskySends == sends { return }
     entry.blueskySends = sends
-    pendingRemovedBlueskyIDs.removeValue(forKey: key)
+    if var removed = pendingRemovedBlueskyIDs[key] {
+      removed.subtract(sends.map(\.id))
+      if removed.isEmpty {
+        pendingRemovedBlueskyIDs.removeValue(forKey: key)
+      } else {
+        pendingRemovedBlueskyIDs[key] = removed
+      }
+    }
     if isLoaded {
       enqueueWrite(accountDID: key.accountDID, bluesky: true, mls: false)
     } else {
@@ -761,7 +769,14 @@ final class ChatPendingSendStore {
     let isLoaded = loadedMLSAccounts.contains(key.accountDID)
     if isLoaded, entry.mlsSends == sends { return }
     entry.mlsSends = sends
-    pendingRemovedMLSIDs.removeValue(forKey: key)
+    if var removed = pendingRemovedMLSIDs[key] {
+      removed.subtract(sends.map(\.id))
+      if removed.isEmpty {
+        pendingRemovedMLSIDs.removeValue(forKey: key)
+      } else {
+        pendingRemovedMLSIDs[key] = removed
+      }
+    }
     if isLoaded {
       enqueueWrite(accountDID: key.accountDID, bluesky: false, mls: true)
     } else {
@@ -920,7 +935,8 @@ final class ChatPendingSendStore {
   }
 
   private static func defaultStorageDirectory(fileManager: FileManager) -> URL {
-    let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    let appSupport =
+      fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? fileManager.temporaryDirectory
     return appSupport.appendingPathComponent("Catbird/PendingSends", isDirectory: true)
   }
@@ -1015,14 +1031,23 @@ extension ChatPendingSendStore {
   ) {
     let dirty = dirtyBlueskyConversations.removeValue(forKey: accountDID) ?? []
     var needsRewrite = deferredBlueskyWriteAccounts.remove(accountDID) != nil
-    for (conversationID, sends) in conversations where !dirty.contains(conversationID) {
+    for (conversationID, sends) in conversations {
       let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
       let removedIDs = pendingRemovedBlueskyIDs.removeValue(forKey: key) ?? []
       let filtered = removedIDs.isEmpty ? sends : sends.filter { !removedIDs.contains($0.id) }
       if filtered.count != sends.count {
         needsRewrite = true
       }
-      entry(for: key).blueskySends = filtered
+      let target = entry(for: key)
+      if dirty.contains(conversationID) {
+        let merged = mergeBlueskySends(inMemory: target.blueskySends, hydrated: filtered)
+        if merged != target.blueskySends {
+          target.blueskySends = merged
+          needsRewrite = true
+        }
+      } else {
+        target.blueskySends = filtered
+      }
     }
     pendingRemovedBlueskyIDs = pendingRemovedBlueskyIDs.filter { $0.key.accountDID != accountDID }
     loadedBlueskyAccounts.insert(accountDID)
@@ -1042,14 +1067,23 @@ extension ChatPendingSendStore {
     }
     let dirty = dirtyMLSConversations.removeValue(forKey: accountDID) ?? []
     var needsRewrite = deferredMLSWriteAccounts.remove(accountDID) != nil
-    for (conversationID, sends) in conversations where !dirty.contains(conversationID) {
+    for (conversationID, sends) in conversations {
       let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
       let removedIDs = pendingRemovedMLSIDs.removeValue(forKey: key) ?? []
       let filtered = removedIDs.isEmpty ? sends : sends.filter { !removedIDs.contains($0.id) }
       if filtered.count != sends.count {
         needsRewrite = true
       }
-      entry(for: key).mlsSends = filtered
+      let target = entry(for: key)
+      if dirty.contains(conversationID) {
+        let merged = mergeMLSSends(inMemory: target.mlsSends, hydrated: filtered)
+        if merged != target.mlsSends {
+          target.mlsSends = merged
+          needsRewrite = true
+        }
+      } else {
+        target.mlsSends = filtered
+      }
     }
     pendingRemovedMLSIDs = pendingRemovedMLSIDs.filter { $0.key.accountDID != accountDID }
     mlsKeyUnavailableAccounts.remove(accountDID)
@@ -1057,6 +1091,31 @@ extension ChatPendingSendStore {
     if needsRewrite {
       enqueueWrite(accountDID: accountDID, bluesky: false, mls: true)
     }
+  }
+
+  private func mergeBlueskySends(
+    inMemory: [PersistedBlueskyPendingSend],
+    hydrated: [PersistedBlueskyPendingSend]
+  ) -> [PersistedBlueskyPendingSend] {
+    guard !hydrated.isEmpty else { return inMemory }
+    let existingIDs = Set(inMemory.map(\.id))
+    let nonColliding = hydrated.filter { !existingIDs.contains($0.id) }
+    guard !nonColliding.isEmpty else { return inMemory }
+    return (nonColliding + inMemory).sorted { $0.sentAt < $1.sentAt }
+  }
+
+  private func mergeMLSSends(
+    inMemory: [PersistedMLSPendingSend],
+    hydrated: [PersistedMLSPendingSend]
+  ) -> [PersistedMLSPendingSend] {
+    guard !hydrated.isEmpty else { return inMemory }
+    let existingIDs = Set(inMemory.map(\.id))
+    let existingClientMessageIDs = Set(inMemory.map(\.clientMessageID))
+    let nonColliding = hydrated.filter {
+      !existingIDs.contains($0.id) && !existingClientMessageIDs.contains($0.clientMessageID)
+    }
+    guard !nonColliding.isEmpty else { return inMemory }
+    return (nonColliding + inMemory).sorted { $0.createdAt < $1.createdAt }
   }
 
   private func enqueueWrite(accountDID: String, bluesky: Bool, mls: Bool) {
