@@ -3732,4 +3732,17 @@ final class ChatManager: StateInvalidationSubscriber {
       errorState = .generalError(error)
     }
   }
+
+  #if DEBUG
+    func setMessageLoadStateForTesting(_ state: MessageLoadState, for convoID: String) {
+      messageLoadStates[convoID] = state
+    }
+
+    func setOriginalMessagesForTesting(
+      _ messages: [String: ChatBskyConvoDefs.MessageView],
+      for convoID: String
+    ) {
+      originalMessagesMap[convoID] = messages
+    }
+  #endif
 }

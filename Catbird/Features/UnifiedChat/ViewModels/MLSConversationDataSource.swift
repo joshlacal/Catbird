@@ -20,6 +20,7 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
   let clientMessageID: String
   let text: String
   let embed: MLSEmbedData?
+  let replyToMessageID: String?
   let createdAt: Date
   var state: MessageSendState
   var confirmedMessageID: String?
@@ -31,6 +32,7 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
     clientMessageID: String,
     text: String,
     embed: MLSEmbedData?,
+    replyToMessageID: String? = nil,
     createdAt: Date,
     state: MessageSendState,
     confirmedMessageID: String? = nil
@@ -39,6 +41,7 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
     self.clientMessageID = clientMessageID
     self.text = text
     self.embed = embed
+    self.replyToMessageID = replyToMessageID
     self.createdAt = createdAt
     self.state = state
     self.confirmedMessageID = confirmedMessageID
@@ -47,6 +50,7 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
   init(
     text: String,
     embed: MLSEmbedData?,
+    replyToMessageID: String? = nil,
     clientMessageID: String = UUID().uuidString.lowercased(),
     state: MessageSendState = .sending
   ) {
@@ -54,6 +58,7 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
     self.clientMessageID = clientMessageID
     self.text = text
     self.embed = embed
+    self.replyToMessageID = replyToMessageID
     self.createdAt = Date()
     self.state = state
   }
@@ -82,7 +87,7 @@ struct MLSMessageActionPerformer {
 }
 
 private enum DecodedMLSRowEvent {
-  case display(text: String, isSystemMessage: Bool, embed: MLSEmbedData?)
+  case display(text: String, isSystemMessage: Bool, embed: MLSEmbedData?, replyToMessageID: String?)
   case edit(MLSEditPayload)
   case reaction(MLSReactionPayload)
 }
@@ -247,6 +252,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   var draftText = ""
   var attachedEmbed: MLSEmbedData?
+  var replyTarget: MLSMessageAdapter?
+  @ObservationIgnored private var deletedMessageIDs: Set<String> = []
 
   @ObservationIgnored private var loadedRowsByID: [String: MLSMessageRow] = [:]
   @ObservationIgnored private var sortedLoadedRows: [MLSMessageRow] = []
@@ -537,6 +544,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       },
       reactions: [],
       embed: pending.embed,
+      replyToMessageID: pending.replyToMessageID,
+      replyContext: hydrateReplyContext(for: pending.replyToMessageID),
       sendState: pending.state,
       precomputedIsFromCurrentUser: !currentUserRootDID.isEmpty
     )
@@ -555,9 +564,15 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   func beginPendingSend(
     text: String,
     embed: MLSEmbedData?,
+    replyToMessageID: String? = nil,
     clientMessageID: String = UUID().uuidString.lowercased()
   ) -> String {
-    let pending = PendingMLSSend(text: text, embed: embed, clientMessageID: clientMessageID)
+    let pending = PendingMLSSend(
+      text: text,
+      embed: embed,
+      replyToMessageID: replyToMessageID,
+      clientMessageID: clientMessageID
+    )
     pendingSends.append(pending)
     syncPendingSendsToStore()
     let adapter = makePendingAdapter(for: pending)
@@ -655,6 +670,29 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
+  /// Exercises full window reload reconciliation (including empty transient reloads) in unit tests.
+  func applyWindowReloadForTesting(_ rows: [MLSMessageRow]) {
+    var nextRowsByID: [String: MLSMessageRow] = [:]
+    nextRowsByID.reserveCapacity(rows.count)
+    for row in rows {
+      nextRowsByID[row.messageId] = row
+    }
+    let nextOldestSeq = rows.lazy.map(\.seq).filter { $0 > 0 }.min()
+    reconcileDeletedMessageIDs(
+      forWindowRows: rows,
+      nextRowsByID: nextRowsByID,
+      nextOldestSeq: nextOldestSeq
+    )
+    loadedRowsByID = nextRowsByID
+    sortedLoadedRows = Self.sortRowsChronologically(rows)
+    oldestLoadedSeq = nextOldestSeq
+    maxLoadedSeq = rows.lazy.map(\.seq).max() ?? 0
+    confirmedMessages = MLSMessageAdapter.sortedForDisplay(
+      buildAdapters(fromChronologicalRows: sortedLoadedRows)
+    )
+    rebuildVisibleMessages()
+  }
+
   /// Applies strictly newer rows (`seq > maxLoadedSeq`) in O(1) per row without scanning or
   /// reconstructing the rest of the thread. Returns `false` if any row is out-of-order,
   /// overwrites an existing row, or matches a previously unresolved edit/reaction target.
@@ -682,7 +720,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       guard let event = cached.event else { continue }
 
       switch event {
-      case let .display(text, isSystemMessage, embed):
+      case let .display(text, isSystemMessage, embed, replyToMessageID):
         let profile = profileCache[cached.canonicalSenderDID]
         let adapter = MLSMessageAdapter(
           id: row.messageId,
@@ -697,6 +735,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           },
           reactions: [],
           embed: embed,
+          replyToMessageID: replyToMessageID,
+          replyContext: hydrateReplyContext(for: replyToMessageID),
           sendState: .sent,
           epoch: Int(row.epoch),
           sequence: Int(row.seq),
@@ -752,6 +792,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
             at: idx,
             with: existing.withEditedText(trimmedNewText, editedAt: cached.sentAt)
           )
+          refreshReplyContexts(referencing: targetID)
         } else if loadedRowsByID[targetID] == nil {
           unresolvedTargetIDs.insert(targetID)
         }
@@ -809,6 +850,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func loadMessages() async {
+    await hydratePendingSendsIfNeeded()
     if let existingTask = inFlightLoadTask {
       await existingTask.value
       return
@@ -827,6 +869,23 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     }
     await task.value
+  }
+
+  private func hydratePendingSendsIfNeeded() async {
+    guard let pendingSendStore else { return }
+    await pendingSendStore.ensureHydrated(accountDID: currentUserDID)
+    let restored = pendingSendStore.mlsPendingSends(for: pendingSendKey).map { $0.toPendingMLSSend() }
+    guard !restored.isEmpty else { return }
+    let existingIDs = Set(pendingSends.map(\.id))
+    let existingClientIDs = Set(pendingSends.map(\.clientMessageID))
+    let newItems = restored.filter { item in
+      !existingIDs.contains(item.id)
+        && !existingClientIDs.contains(item.clientMessageID)
+        && confirmedIndexByID[item.clientMessageID] == nil
+    }
+    guard !newItems.isEmpty else { return }
+    pendingSends.insert(contentsOf: newItems, at: 0)
+    rebuildVisibleMessages()
   }
 
   private func performLoadMessages() async {
@@ -1129,6 +1188,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
 
       // Prune decoded cache entries for evicted/deleted rows so memory stays bounded to window.
+      let nextOldestSeq = window.rows.lazy.map(\.seq).filter { $0 > 0 }.min()
+      reconcileDeletedMessageIDs(
+        forWindowRows: window.rows,
+        nextRowsByID: nextRowsByID,
+        nextOldestSeq: nextOldestSeq
+      )
       if decodedRowCache.count > nextRowsByID.count + 32 {
         decodedRowCache = decodedRowCache.filter { nextRowsByID[$0.key] != nil }
       }
@@ -1138,7 +1203,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       sortedLoadedRows = Self.sortRowsChronologically(
         window.rows.count == nextRowsByID.count ? window.rows : Array(nextRowsByID.values)
       )
-      oldestLoadedSeq = window.rows.lazy.map(\.seq).filter { $0 > 0 }.min()
+      oldestLoadedSeq = nextOldestSeq
       maxLoadedSeq = maxSeq
       optimisticReactionsByMessageID.removeAll()
 
@@ -1503,6 +1568,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       var text: String
       let isSystemMessage: Bool
       let embed: MLSEmbedData?
+      let replyToMessageID: String?
       var isEdited: Bool
       var editedAt: Date?
     }
@@ -1519,13 +1585,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let cached = decodeRowCached(row)
       guard let event = cached.event else { continue }
       switch event {
-      case let .display(text, isSystemMessage, embed):
+      case let .display(text, isSystemMessage, embed, replyToMessageID):
         baseByID[row.messageId] = BaseDisplayEntry(
           row: row,
           cached: cached,
           text: text,
           isSystemMessage: isSystemMessage,
           embed: embed,
+          replyToMessageID: replyToMessageID,
           isEdited: false,
           editedAt: nil
         )
@@ -1601,8 +1668,26 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         messageID: id
       )
       let targetDiffableID = pendingIDAliases[row.messageId] ?? row.messageId
+      let hydratedReplyContext: UnifiedMessageReplyContext? = entry.replyToMessageID.flatMap { targetID -> UnifiedMessageReplyContext? in
+        guard !targetID.isEmpty else { return nil }
+        if let targetEntry = baseByID[targetID] {
+          return makeHydratedReplyContext(
+            ReplyTargetSnapshot(
+              targetID: targetID,
+              senderDID: targetEntry.row.senderDid,
+              canonicalSenderDID: targetEntry.cached.canonicalSenderDID,
+              text: targetEntry.text,
+              embed: targetEntry.embed,
+              isSystemMessage: targetEntry.isSystemMessage,
+              isTombstone: false,
+              isReadable: !targetEntry.text.isEmpty || targetEntry.embed != nil
+            )
+          )
+        }
+        return hydrateReplyContext(for: targetID)
+      }
 
-      // Reuse existing adapter in O(1) when row content, profile, reactions, and diffableID are unchanged.
+      // Reuse existing adapter in O(1) when row content, profile, reactions, reply, and diffableID are unchanged.
       if let existingIdx = confirmedIndexByID[row.messageId] {
         let existing = confirmedMessages[existingIdx]
         if existing.text == entry.text,
@@ -1610,6 +1695,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
            existing.sentAt == cached.sentAt,
            existing.mlsConversationID == row.conversationId,
            existing.mlsEmbed == entry.embed,
+           existing.replyToMessageID == entry.replyToMessageID,
+           existing.replyContext == hydratedReplyContext,
            existing.isSystemMessage == entry.isSystemMessage,
            existing.isEdited == entry.isEdited,
            existing.editedAt == entry.editedAt,
@@ -1640,6 +1727,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         },
         reactions: effectiveReactions,
         embed: entry.embed,
+        replyToMessageID: entry.replyToMessageID,
+        replyContext: hydratedReplyContext,
         sendState: .sent,
         epoch: Int(row.epoch),
         sequence: Int(row.seq),
@@ -1721,19 +1810,29 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if let nestedPayload = try? MLSMessagePayload.decodeFromJSON(Data(text.utf8)) {
         return classifyPayload(nestedPayload)
       }
-      return .display(text: text, isSystemMessage: false, embed: nil)
+      return .display(text: text, isSystemMessage: false, embed: nil, replyToMessageID: nil)
     }
 
     guard !row.plaintextJson.hasPrefix("[control:") else { return nil }
-    return .display(text: row.plaintextJson, isSystemMessage: false, embed: nil)
+    return .display(text: row.plaintextJson, isSystemMessage: false, embed: nil, replyToMessageID: nil)
   }
 
   private func classifyPayload(_ payload: MLSMessagePayload) -> DecodedMLSRowEvent? {
     switch payload.messageType {
     case .text:
-      return .display(text: payload.text ?? "", isSystemMessage: false, embed: payload.embed)
+      return .display(
+        text: payload.text ?? "",
+        isSystemMessage: false,
+        embed: payload.embed,
+        replyToMessageID: payload.replyTo?.messageId
+      )
     case .system:
-      return .display(text: MLSSystemMessagePresentation.text(payload), isSystemMessage: true, embed: nil)
+      return .display(
+        text: MLSSystemMessagePresentation.text(payload),
+        isSystemMessage: true,
+        embed: nil,
+        replyToMessageID: nil
+      )
     case .edit:
       guard let edit = payload.edit else { return nil }
       return .edit(edit)
@@ -1765,16 +1864,20 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     guard !trimmed.isEmpty || attachedEmbed != nil else { return }
 
     let embed = attachedEmbed
+    let replyToMessageID = replyTarget?.id
     draftText = ""
     attachedEmbed = nil
+    replyTarget = nil
     CatbirdFeedback.play(.messageSent)
-    await submitMessage(text: trimmed, embed: embed)
+    await submitMessage(text: trimmed, embed: embed, replyToMessageID: replyToMessageID)
   }
 
   func sendVoiceMessage(_ audioEmbed: MLSAudioEmbed) async {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else { return }
+    let replyToMessageID = replyTarget?.id
+    replyTarget = nil
     CatbirdFeedback.play(.messageSent)
-    await submitMessage(text: "", embed: .audio(audioEmbed))
+    await submitMessage(text: "", embed: .audio(audioEmbed), replyToMessageID: replyToMessageID)
   }
 
   func retryFailedSend(pendingID: String) async {
@@ -1792,6 +1895,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     await submitMessage(
       text: pending.text,
       embed: pending.embed,
+      replyToMessageID: pending.replyToMessageID,
       clientMessageID: pending.clientMessageID
     )
   }
@@ -1799,12 +1903,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func submitMessage(
     text trimmedText: String,
     embed: MLSEmbedData?,
+    replyToMessageID: String? = nil,
     clientMessageID: String = UUID().uuidString.lowercased()
   ) async {
     if isSendBlockedByRecovery || isWaitingForGroupMembers {
       let pendingID = beginPendingSend(
         text: trimmedText,
         embed: embed,
+        replyToMessageID: replyToMessageID,
         clientMessageID: clientMessageID
       )
       let blockedReason: String
@@ -1832,6 +1938,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     let pendingID = beginPendingSend(
       text: trimmedText,
       embed: embed,
+      replyToMessageID: replyToMessageID,
       clientMessageID: clientMessageID
     )
     guard let coordinator = activeCoordinator else {
@@ -1850,8 +1957,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
     do {
       let wireText: String
-      if let embed,
-         let encoded = try? MLSMessagePayload.text(trimmedText, embed: embed).encodeToJSON(),
+      let replyRef = replyToMessageID.map { MLSReplyReference(messageId: $0) }
+      if embed != nil || replyRef != nil,
+         let encoded = try? MLSMessagePayload.text(
+           trimmedText,
+           embed: embed,
+           replyTo: replyRef
+         ).encodeToJSON(),
          let jsonString = String(data: encoded, encoding: .utf8)
       {
         wireText = jsonString
@@ -1895,6 +2007,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         },
         reactions: [],
         embed: embed,
+        replyToMessageID: replyToMessageID,
+        replyContext: hydrateReplyContext(for: replyToMessageID),
         sendState: .sent,
         epoch: Int(sentRow.epoch),
         sequence: Int(sentRow.seq),
@@ -2101,27 +2215,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
       if let index = confirmedMessages.firstIndex(where: { $0.id == resolvedMessageID }) {
         let old = confirmedMessages[index]
-        confirmedMessages[index] = MLSMessageAdapter(
-          id: old.id,
-          convoID: old.mlsConversationID,
-          text: trimmedText,
-          senderDID: old.senderID,
-          currentUserDID: currentUserDID,
-          sentAt: old.sentAt,
-          isSystemMessage: old.isSystemMessage,
-          isEdited: true,
-          editedAt: Date(),
-          isTombstone: old.isTombstone,
-          deletedAt: old.deletedAt,
-          senderProfile: old.mlsProfile,
-          reactions: old.mlsReactions,
-          embed: old.mlsEmbed,
-          sendState: old.sendState,
-          epoch: old.mlsEpoch,
-          sequence: old.mlsSequence,
-          diffableID: old.diffableID,
-          precomputedIsFromCurrentUser: old.isFromCurrentUser
-        )
+        confirmedMessages[index] = old.withEditedText(trimmedText, editedAt: Date())
+        refreshReplyContexts(referencing: resolvedMessageID, rebuildVisible: false)
         rebuildVisibleMessages()
       }
       return true
@@ -2230,7 +2325,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   /// overlay, decrypted attachment bytes in the image cache, and any delivered notification
   /// that still shows its text. The native store has already erased the durable copy.
   private func purgeErasedMessage(_ messageID: String, blobIDs: [String]) {
+    deletedMessageIDs.insert(messageID)
+    if replyTarget?.id == messageID {
+      replyTarget = nil
+    }
     confirmedMessages.removeAll { $0.id == messageID }
+    confirmedIndexByID.removeValue(forKey: messageID)
     sortedLoadedRows.removeAll { $0.messageId == messageID }
     loadedRowsByID.removeValue(forKey: messageID)
     decodedRowCache.removeValue(forKey: messageID)
@@ -2238,6 +2338,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     optimisticReactionsByMessageID.removeValue(forKey: messageID)
     maxLoadedSeq = sortedLoadedRows.lazy.map(\.seq).max() ?? 0
     oldestLoadedSeq = sortedLoadedRows.lazy.map(\.seq).filter { $0 > 0 }.min()
+    refreshReplyContexts(referencing: messageID, rebuildVisible: false)
     rebuildVisibleMessages()
 
     let userDID = currentUserDID
@@ -2399,26 +2500,226 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
+  // MARK: - Reply Context Hydration
+
+  func replyPreviewText(for message: MLSMessageAdapter) -> String {
+    Self.replyPreviewText(text: message.text, embed: message.mlsEmbed)
+  }
+
+  private static func replyPreviewText(text: String, embed: MLSEmbedData?) -> String {
+    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return text
+    }
+    switch embed {
+    case .image:
+      return String(localized: "Photo", comment: "Reply preview label for a photo message without caption")
+    case .gif:
+      return String(localized: "GIF", comment: "Reply preview label for a GIF message without caption")
+    case .audio:
+      return String(localized: "Voice message", comment: "Reply preview label for a voice message")
+    case .post:
+      return String(localized: "Shared post", comment: "Reply preview label for a shared post without caption")
+    case .link:
+      return String(localized: "Link", comment: "Reply preview label for a link message without caption")
+    case .groupInvitation:
+      return String(localized: "Group invite", comment: "Reply preview label for a group invitation message")
+    case .unknown, nil:
+      return ""
+    }
+  }
+
+  private func profileDisplayName(forCanonicalDID canonicalDID: String) -> String? {
+    guard let profile = profileCache[canonicalDID] else { return nil }
+    if let name = profile.displayName, !name.isEmpty {
+      return name
+    }
+    if !profile.handle.isEmpty {
+      return profile.handle
+    }
+    return nil
+  }
+
+  private func makeDeletedReplyContext() -> UnifiedMessageReplyContext {
+    UnifiedMessageReplyContext(
+      kind: .deleted,
+      referencedMessageID: nil,
+      senderDisplayName: nil,
+      previewText: String(
+        localized: "Deleted message",
+        comment: "Reply preview placeholder when the referenced message was deleted"
+      ),
+      isTappable: false
+    )
+  }
+
+  private func makeUnavailableReplyContext() -> UnifiedMessageReplyContext {
+    UnifiedMessageReplyContext(
+      kind: .beforeUserJoined,
+      referencedMessageID: nil,
+      senderDisplayName: nil,
+      previewText: String(
+        localized: "Original message unavailable",
+        comment: "Reply preview placeholder when the referenced encrypted message is unavailable locally"
+      ),
+      isTappable: false
+    )
+  }
+
+  private struct ReplyTargetSnapshot {
+    let targetID: String
+    let senderDID: String
+    let canonicalSenderDID: String
+    let text: String
+    let embed: MLSEmbedData?
+    let isSystemMessage: Bool
+    let isTombstone: Bool
+    let isReadable: Bool
+  }
+
+  /// Reconciles `deletedMessageIDs` against a newly loaded message window.
+  ///
+  /// Only infers deletions from missing window rows when the window is non-empty and has a
+  /// positive sequence lower bound (`nextOldestSeq != nil`), so an empty transient reload never
+  /// falsely marks previously loaded messages as deleted.
+  private func reconcileDeletedMessageIDs(
+    forWindowRows rows: [MLSMessageRow],
+    nextRowsByID: [String: MLSMessageRow],
+    nextOldestSeq: Int64?
+  ) {
+    for row in rows {
+      deletedMessageIDs.remove(row.messageId)
+    }
+    guard !rows.isEmpty, let nextOldestSeq else { return }
+    for (oldID, oldRow) in loadedRowsByID where nextRowsByID[oldID] == nil && oldRow.seq >= nextOldestSeq {
+      deletedMessageIDs.insert(oldID)
+    }
+  }
+
+  private func makeHydratedReplyContext(_ target: ReplyTargetSnapshot) -> UnifiedMessageReplyContext {
+    if target.isTombstone {
+      return makeDeletedReplyContext()
+    }
+    guard !target.isSystemMessage, target.isReadable else {
+      return makeUnavailableReplyContext()
+    }
+    let senderDisplayName = profileDisplayName(forCanonicalDID: target.canonicalSenderDID)
+    let previewText = Self.replyPreviewText(text: target.text, embed: target.embed)
+    return UnifiedMessageReplyContext(
+      kind: .message(
+        id: target.targetID,
+        senderDID: target.senderDID,
+        senderDisplayName: senderDisplayName,
+        text: previewText
+      ),
+      referencedMessageID: target.targetID,
+      senderDisplayName: senderDisplayName,
+      previewText: previewText,
+      isTappable: true
+    )
+  }
+
+  private func hydrateReplyContext(for targetMessageID: String?) -> UnifiedMessageReplyContext? {
+    guard let targetID = targetMessageID, !targetID.isEmpty else { return nil }
+
+    if let idx = confirmedIndexByID[targetID],
+       idx < confirmedMessages.count,
+       confirmedMessages[idx].id == targetID
+    {
+      let target = confirmedMessages[idx]
+      let canonicalSender = MLSProfileEnricher.canonicalDID(target.senderID)
+      return makeHydratedReplyContext(
+        ReplyTargetSnapshot(
+          targetID: targetID,
+          senderDID: target.senderID,
+          canonicalSenderDID: canonicalSender,
+          text: target.text,
+          embed: target.mlsEmbed,
+          isSystemMessage: target.isSystemMessage,
+          isTombstone: target.isTombstone,
+          isReadable: target.isDecryptedAndValid
+        )
+      )
+    }
+
+    if let row = loadedRowsByID[targetID] {
+      let cached = decodeRowCached(row)
+      if case let .display(text, isSystemMessage, embed, _)? = cached.event {
+        return makeHydratedReplyContext(
+          ReplyTargetSnapshot(
+            targetID: targetID,
+            senderDID: row.senderDid,
+            canonicalSenderDID: cached.canonicalSenderDID,
+            text: text,
+            embed: embed,
+            isSystemMessage: isSystemMessage,
+            isTombstone: false,
+            isReadable: !text.isEmpty || embed != nil
+          )
+        )
+      }
+      return makeUnavailableReplyContext()
+    }
+
+    if deletedMessageIDs.contains(targetID) {
+      return makeDeletedReplyContext()
+    }
+
+    return makeUnavailableReplyContext()
+  }
+
+  private func refreshReplyContexts(referencing targetID: String, rebuildVisible: Bool = true) {
+    let updatedContext = hydrateReplyContext(for: targetID)
+    var updatedAny = false
+    for idx in confirmedMessages.indices where confirmedMessages[idx].replyToMessageID == targetID {
+      let existing = confirmedMessages[idx]
+      if existing.replyContext != updatedContext {
+        if rebuildVisible {
+          replaceConfirmedAdapterInPlace(at: idx, with: existing.withUpdatedReplyContext(updatedContext))
+        } else {
+          confirmedMessages[idx] = existing.withUpdatedReplyContext(updatedContext)
+        }
+        updatedAny = true
+      }
+    }
+    if rebuildVisible && !updatedAny && pendingSends.contains(where: { $0.replyToMessageID == targetID }) {
+      rebuildVisibleMessages()
+    }
+  }
+
   private func rebuildMessagesWithProfiles() {
     confirmedMessages = confirmedMessages.map { adapter in
       let canonicalSender = MLSProfileEnricher.canonicalDID(adapter.senderID)
-      guard let profile = profileCache[canonicalSender] else {
-        return adapter
-      }
-      if adapter.mlsProfile?.displayName == profile.displayName,
-         adapter.mlsProfile?.avatarURL == profile.avatarURL,
-         adapter.mlsProfile?.handle == profile.handle
+      let profile = profileCache[canonicalSender]
+      let profileChanged: Bool
+      let nextSenderProfile: MLSMessageAdapter.MLSProfileData?
+      if let profile,
+         adapter.mlsProfile?.displayName != profile.displayName
+         || adapter.mlsProfile?.avatarURL != profile.avatarURL
+         || adapter.mlsProfile?.handle != profile.handle
       {
+        profileChanged = true
+        nextSenderProfile = MLSMessageAdapter.MLSProfileData(
+          displayName: profile.displayName,
+          avatarURL: profile.avatarURL,
+          handle: profile.handle
+        )
+      } else {
+        profileChanged = false
+        nextSenderProfile = adapter.mlsProfile
+      }
+
+      let updatedReplyContext = adapter.replyToMessageID != nil
+        ? hydrateReplyContext(for: adapter.replyToMessageID)
+        : adapter.replyContext
+      let replyChanged = updatedReplyContext != adapter.replyContext
+
+      guard profileChanged || replyChanged else {
         return adapter
       }
-      let senderProfile = MLSMessageAdapter.MLSProfileData(
-        displayName: profile.displayName,
-        avatarURL: profile.avatarURL,
-        handle: profile.handle
-      )
       return adapter.withUpdatedProfile(
-        senderProfile,
-        reactions: adapter.isDecryptedAndValid ? nil : []
+        nextSenderProfile,
+        reactions: adapter.isDecryptedAndValid ? nil : [],
+        replyContext: replyChanged ? .some(updatedReplyContext) : nil
       )
     }
     rebuildVisibleMessages()

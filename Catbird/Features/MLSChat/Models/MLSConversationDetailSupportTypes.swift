@@ -63,36 +63,58 @@ import Foundation
         let validationFailureReason: String?
     }
 
-    struct MLSMessageEditSession {
-        private(set) var message: MLSMessageAdapter?
-        private(set) var draftText: String?
-
-        internal init() {}
-
-        mutating func begin(_ message: MLSMessageAdapter) {
-            self.message = message
-            draftText = message.text
-        }
-
-        mutating func prepareSubmission(draftText: String) -> MLSMessageAdapter? {
-            guard let message else { return nil }
-            self.draftText = draftText
-            return message
-        }
-
-        mutating func finish(succeeded: Bool) {
-            guard succeeded else { return }
-            message = nil
-            draftText = nil
-        }
-
-        mutating func cancel() {
-            message = nil
-            draftText = nil
-        }
-    }
-
 #endif
+
+struct MLSConversationModerationTarget: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let did: String
+  let handle: String?
+  let displayName: String?
+  let messageId: String?
+
+  init(
+    id: UUID = UUID(),
+    did: String,
+    handle: String?,
+    displayName: String?,
+    messageId: String? = nil
+  ) {
+    self.id = id
+    self.did = did
+    self.handle = handle
+    self.displayName = displayName
+    self.messageId = messageId
+  }
+}
+
+struct MLSMessageEditSession {
+  private(set) var message: MLSMessageAdapter?
+  private(set) var draftText: String?
+
+  internal init() {}
+
+  mutating func begin(_ message: MLSMessageAdapter) {
+    self.message = message
+    draftText = message.text
+  }
+
+  mutating func prepareSubmission(draftText: String) -> MLSMessageAdapter? {
+    guard let message else { return nil }
+    self.draftText = draftText
+    return message
+  }
+
+  mutating func finish(succeeded: Bool) {
+    guard succeeded else { return }
+    message = nil
+    draftText = nil
+  }
+
+  mutating func cancel() {
+    message = nil
+    draftText = nil
+  }
+}
 
 // MARK: - Active Conversation Tracker
 

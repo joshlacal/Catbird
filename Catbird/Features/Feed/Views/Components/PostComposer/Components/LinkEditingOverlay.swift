@@ -73,13 +73,10 @@ struct LinkEditingOverlay: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(
+    .catbirdGlass(.regular)
+    .overlay(
             Capsule()
-                .fill(.regularMaterial)
-                .overlay(
-                    Capsule()
-                        .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
-                )
+        .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
         )
         .opacity(hoveredLinkRange != nil ? 1 : 0)
         .animation(.easeInOut(duration: 0.2), value: hoveredLinkRange)

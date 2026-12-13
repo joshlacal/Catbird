@@ -40,7 +40,10 @@ struct AppLockOverlay: View {
             Task { await appLock.unlock() }
           } label: {
             Label {
-              Text("Unlock with \(unlockMethodName)", comment: "Button on lock screen to unlock app — variable is the unlock method such as Face ID, Touch ID or Passcode.")
+              Text(
+                "Unlock with \(unlockMethodName)",
+                comment: "Unlock button on lock screen (variable is Face ID, Touch ID, or Passcode)."
+              )
             } icon: {
               Image(systemName: unlockIcon)
             }
@@ -69,6 +72,25 @@ struct AppLockOverlay: View {
     case .opticID: "opticid"
     default: "lock.shield"
     }
+  }
+}
+
+/// Non-interactive privacy cover rendered immediately when the app resigns active on iOS
+/// so the App Switcher never captures chats, feeds, or account metadata. Unlike
+/// `AppLockOverlay`, this view never calls `appLock.unlock()` or triggers `LAContext`.
+struct AppLockPrivacyShield: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  var body: some View {
+    ZStack {
+      catbirdTheme.surface(.canvas)
+        .platformIgnoresSafeArea()
+
+      BirdSpinner(size: AvatarSize.xxl, role: .companion)
+        .accessibilityHidden(true)
+    }
+    .allowsHitTesting(true)
+    .accessibilityHidden(true)
   }
 }
 

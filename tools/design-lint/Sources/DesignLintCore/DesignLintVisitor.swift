@@ -44,6 +44,14 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
+        if normalized.hasSuffix("Core/UI/AdaptiveGlassEffect.swift") {
+            exempt.insert(.rawGlassEffect)
+        }
+
+        if normalized.hasSuffix("Core/UI/CatbirdUIKitBackdrop.swift") {
+            exempt.insert(.legacyMaterial)
+        }
+
         if normalized.contains("Tests/")
             || normalized.hasSuffix("Tests.swift")
             || normalized.hasSuffix("Fixture.swift")
@@ -690,6 +698,20 @@ public final class DesignLintVisitor: SyntaxVisitor {
             )
             return
         }
+
+    if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+      member.base != nil,
+      member.declName.baseName.text == "glassEffect"
+    {
+      record(
+        .rawGlassEffect,
+        at: node,
+        message:
+          "Direct .glassEffect(...) bypasses Reduce Transparency and True Black; "
+          + "use .catbirdGlass(...) from AdaptiveGlassEffect.swift."
+      )
+      return
+    }
 
         // Catch shorthand `.bar` ONLY inside background/foregroundStyle/toolbarBackground material slots
         if let member = node.calledExpression.as(MemberAccessExprSyntax.self),

@@ -494,11 +494,13 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       do {
         try FileManager.default.removeItem(at: queueURL)
       } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        LiveDraftMediaReferences.recordMutation()
         return true
       } catch {
         logger.error("Outbox: failed to remove empty queue file: \(error.localizedDescription)")
         return false
       }
+      LiveDraftMediaReferences.recordMutation()
       return true
     }
 
@@ -513,6 +515,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       #endif
       try data.write(to: queueURL, options: writeOptions)
       applyQueueFileProtection(at: queueURL)
+      LiveDraftMediaReferences.recordMutation()
       return true
     } catch {
       logger.error("Outbox: persist failed: \(error.localizedDescription)")

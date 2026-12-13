@@ -50,6 +50,35 @@ final class NotificationWidgetPublication: @unchecked Sendable {
   }
 }
 
+/// Holds notification tap payloads received while App Lock withholds content so no
+/// account switch, network prefetch, or route submission occurs until unlock succeeds.
+@MainActor
+final class DeferredNotificationTapQueue {
+  static let shared = DeferredNotificationTapQueue()
+  static let maxPendingTaps = 8
+
+  private var pendingUserInfos: [[AnyHashable: Any]] = []
+
+  var pendingCount: Int { pendingUserInfos.count }
+
+  func enqueue(userInfo: [AnyHashable: Any]) {
+    if pendingUserInfos.count >= Self.maxPendingTaps {
+      pendingUserInfos.removeFirst()
+    }
+    pendingUserInfos.append(userInfo)
+  }
+
+  func drain() -> [[AnyHashable: Any]] {
+    let drained = pendingUserInfos
+    pendingUserInfos.removeAll()
+    return drained
+  }
+
+  func clear() {
+    pendingUserInfos.removeAll()
+  }
+}
+
 /// Manages push notifications registration and handling for the Catbird app
 @Observable
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
@@ -2659,10 +2688,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Create a standalone ATProtoClient for a specific user
-  /// The client will read auth tokens from the shared keychain
-  private func createStandaloneClientForUser(_ userDid: String) async -> ATProtoClient? {
+  /// The client will read auth tokens from the shared keychain without mutating shared currentDID
+  func createStandaloneClientForUser(_ userDid: String) async -> ATProtoClient? {
     notificationLogger.info(
-      "🔐 [FG] Creating standalone ATProtoClient for: \(userDid.prefix(24))...")
+      "🔐 [FG] Creating pinned standalone ATProtoClient for: \(userDid.prefix(24))...")
 
     #if targetEnvironment(simulator)
       let accessGroup: String? = nil
@@ -2678,28 +2707,32 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       client = try await ATProtoClient(
         oauthConfig: oauthConfig,
         namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: CatbirdGatewayConfiguration.current.origin)),
+        authMode: .gateway(
+          try CatbirdGatewayConfiguration.petrelGateway(
+            origin: CatbirdGatewayConfiguration.current.origin)),
         userAgent: "Catbird/1.0",
         bskyAppViewDID: "did:web:api.bsky.app#bsky_appview",
         bskyChatDID: "did:web:api.bsky.chat#bsky_chat",
-        accessGroup: accessGroup
+        accessGroup: accessGroup,
+        accountSelectionMode: .pinned(did: userDid)
       )
       await client.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
     } catch {
       notificationLogger.error(
-        "❌ [FG] Failed to create ATProtoClient: \(error.localizedDescription)")
+        "❌ [FG] Failed to create pinned ATProtoClient: \(error.localizedDescription)")
       return nil
     }
 
-    do {
-      try await client.switchToAccount(did: userDid)
-      notificationLogger.info("✅ [FG] Standalone client switched to user: \(userDid.prefix(24))...")
-      return client
-    } catch {
+    guard await client.getCurrentAccount()?.did == userDid else {
       notificationLogger.error(
-        "❌ [FG] Failed to switch standalone client to user: \(error.localizedDescription)")
+        "❌ [FG] Pinned standalone client account unavailable in storage for: \(userDid.prefix(24))..."
+      )
       return nil
     }
+
+    notificationLogger.info(
+      "✅ [FG] Standalone client pinned to user: \(userDid.prefix(24))...")
+    return client
   }
 
   /// Get AppState for a specific user DID (for multi-account support)
@@ -3005,6 +3038,42 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let userInfo = response.notification.request.content.userInfo
+    if Thread.isMainThread {
+      MainActor.assumeIsolated {
+        handleNotificationTapIfUnlocked(userInfo: userInfo, completionHandler: completionHandler)
+      }
+    } else {
+      nonisolated(unsafe) let payload = userInfo
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self.handleNotificationTapIfUnlocked(userInfo: payload, completionHandler: completionHandler)
+        }
+      }
+    }
+  }
+
+  /// Defers notification tap handling while App Lock withholds content; otherwise
+  /// processes the tap immediately.
+  @MainActor
+  func handleNotificationTapIfUnlocked(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
+    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
+      notificationLogger.info("Deferring notification tap until App Lock unlocks")
+      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      completionHandler()
+      return
+    }
+    handleNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
+  }
+
+  /// Processes a notification tap payload once App Lock allows account access.
+  @MainActor
+  func handleNotificationTap(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
     notificationLogger.info("User interacted with notification: \(userInfo)")
     if let kind = userInfo["kind"] as? String, kind == "circle_activity" {
       Task { @MainActor in
@@ -3459,7 +3528,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   /// Handle navigation from a notification tap
   private func handleNotificationNavigation(uriString: String, type: String, target: NavigationTarget) async {
-    #if os(iOS)
     // Handle chat notifications differently
     if type == "chat" {
       await handleChatNotificationNavigation(uriString, target: target)
@@ -3471,7 +3539,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       await handleMLSNotificationNavigation(uriString, target: target)
       return
     }
-    #endif
 
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3507,7 +3574,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Handle navigation from an MLS message notification tap
-  #if os(iOS)
   private func handleMLSNotificationNavigation(_ convoId: String, target: NavigationTarget) async {
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3533,7 +3599,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     notificationLogger.info("Waiting for MLS service to be ready (max \(maxWaitTime)s)...")
 
-    #if os(iOS)
     while shouldWait && elapsed < maxWaitTime {
       let status = await MainActor.run { currentAppState.mlsServiceState.status }
       switch status {
@@ -3551,7 +3616,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         elapsed += checkInterval
       }
     }
-    #endif
 
     if elapsed >= maxWaitTime {
       notificationLogger.warning(
@@ -3566,28 +3630,25 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       await currentAppState.loadMLSConversations()
       resolved = await resolveMLSConversationRoute(convoId, recipientDID: currentAppState.userDID)
     }
-    let canonicalConvoID: String
-    if let resolved {
-      canonicalConvoID = resolved.conversationID
-    } else if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-      canonicalConvoID = convoId
-    } else {
-      notificationLogger.warning("Refusing MLS notification navigation for unresolved route")
-      return
-    }
-
     await MainActor.run {
-      guard AppStateManager.shared.lifecycle.userDID == target.accountDID else { return }
-      SceneRouteCoordinator.shared.submit(SceneRouteRequest(accountDID: target.accountDID,
-        command: .navigate(.mlsConversation(canonicalConvoID), tabIndex: AppNavigationManager.chatTabIndex),
-        preferredSceneID: target.preferredSceneID))
-      notificationLogger.info("Successfully navigated to MLS conversation \(canonicalConvoID.prefix(16))...")
+      guard
+        let request = Self.mlsNotificationRouteRequest(
+          resolvedConversationID: resolved?.conversationID,
+          fallbackConversationID: convoId,
+          accountDID: target.accountDID,
+          activeAccountDID: AppStateManager.shared.lifecycle.userDID,
+          preferredSceneID: target.preferredSceneID
+        )
+      else {
+        notificationLogger.warning("Refusing MLS notification navigation for unresolved route or inactive account")
+        return
+      }
+      SceneRouteCoordinator.shared.submit(request)
+      notificationLogger.info("Successfully navigated to MLS conversation")
     }
   }
-  #endif
 
   /// Handle navigation from a chat notification tap
-  #if os(iOS)
   private func handleChatNotificationNavigation(_ uriString: String, target: NavigationTarget) async {
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3608,13 +3669,17 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let conversationID = uriString
 
     await MainActor.run {
-      guard AppStateManager.shared.lifecycle.userDID == target.accountDID else { return }
-      SceneRouteCoordinator.shared.submit(SceneRouteRequest(accountDID: target.accountDID,
-        command: .navigate(.conversation(conversationID), tabIndex: AppNavigationManager.chatTabIndex),
-        preferredSceneID: target.preferredSceneID))
+      guard
+        let request = Self.chatNotificationRouteRequest(
+          conversationID: conversationID,
+          accountDID: target.accountDID,
+          activeAccountDID: AppStateManager.shared.lifecycle.userDID,
+          preferredSceneID: target.preferredSceneID
+        )
+      else { return }
+      SceneRouteCoordinator.shared.submit(request)
     }
   }
-  #endif
 
   // MARK: - Circle Push Notifications
 

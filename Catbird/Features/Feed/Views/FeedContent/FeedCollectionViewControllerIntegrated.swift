@@ -1339,6 +1339,7 @@ import os
         // A failed supplemental request can still have accepted cached rows to display.
       }
 
+      let explicitSmartFilterChangedIDs = manager.consumeSmartFilterChangedPostIDs()
       let capturedPosts = manager.posts
       var capturedPostsByID: [String: CachedFeedViewPost] = [:]
       capturedPostsByID.reserveCapacity(capturedPosts.count)
@@ -1349,11 +1350,18 @@ import os
         let id = post.id
         guard capturedPostsByID[id] == nil else { continue }
         capturedPostsByID[id] = post
-        if let existing = appliedPostSignatures[id], existing.matches(post) {
+        if !explicitSmartFilterChangedIDs.contains(id),
+           let existing = appliedPostSignatures[id],
+           existing.matches(post) {
           capturedSignatures[id] = existing
         } else {
           capturedSignatures[id] = FeedPostContentSignature(post)
           changedSignatureIDs.insert(id)
+        }
+      }
+      if !explicitSmartFilterChangedIDs.isEmpty {
+        for id in explicitSmartFilterChangedIDs where capturedPostsByID[id] == nil {
+          rowHeightCache.invalidate(postID: id)
         }
       }
       nativeRows.update(

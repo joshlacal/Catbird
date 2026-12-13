@@ -29,9 +29,14 @@ final class SceneWindowState {
   @ObservationIgnored private var starterPackResolution: Task<Void, Never>?
   @ObservationIgnored private var lifetimeObservation: SceneWindowLifetimeObservation?
   #if os(iOS)
-  @ObservationIgnored private weak var presentingController: UIViewController?
+    @ObservationIgnored private weak var presentingController: UIViewController?
+    @ObservationIgnored private weak var hostWindow: UIWindow?
+    @ObservationIgnored private(set) var privacyShieldWindow: UIWindow?
+    @ObservationIgnored private var privacyShieldHost: UIHostingController<AppLockPrivacyShieldWindowRoot>?
+    @ObservationIgnored private var wantsPrivacyShieldWindow = false
+    @ObservationIgnored private var privacyShieldTheme: CatbirdThemeColors = .environmentDefault
   #elseif os(macOS)
-  @ObservationIgnored private weak var platformWindow: NSWindow?
+    @ObservationIgnored private weak var platformWindow: NSWindow?
   #endif
 
   init(
@@ -171,38 +176,43 @@ final class SceneWindowState {
     claimedComposerReopen.reopen = nil
     feedActivity.disconnect()
     lifetimeObservation = nil
+    #if os(iOS)
+      tearDownPrivacyShieldWindow()
+    #endif
   }
 
   #if os(iOS)
-  func attach(to window: UIWindow, presenter: UIViewController?) {
-    guard !isDisconnected else { return }
-    presentingController = presenter
-    if let presenter {
-      context?.urlHandler.registerTopViewController(presenter)
+    func attach(to window: UIWindow, presenter: UIViewController?) {
+      guard !isDisconnected else { return }
+      hostWindow = window
+      presentingController = presenter
+      if let presenter {
+        context?.urlHandler.registerTopViewController(presenter)
+      }
+      if lifetimeObservation?.matches(window) != true {
+        lifetimeObservation?.stopObserving()
+        lifetimeObservation = SceneWindowLifetimeObservation(
+          window: window, owner: self, coordinator: coordinator, feedActivity: feedActivity
+        )
+        let sessionID = window.windowScene?.session.persistentIdentifier ?? sceneID.uuidString
+        window.restorationIdentifier = "Catbird-\(sessionID)"
+        window.shouldGroupAccessibilityChildren = true
+      }
+      setPresentationAttached(true)
+      applyPrivacyShieldWindowVisibility()
     }
-    if lifetimeObservation?.matches(window) != true {
-      lifetimeObservation?.stopObserving()
-      lifetimeObservation = SceneWindowLifetimeObservation(
-        window: window, owner: self, coordinator: coordinator, feedActivity: feedActivity
-      )
-      let sessionID = window.windowScene?.session.persistentIdentifier ?? sceneID.uuidString
-      window.restorationIdentifier = "Catbird-\(sessionID)"
-      window.shouldGroupAccessibilityChildren = true
-    }
-    setPresentationAttached(true)
-  }
   #elseif os(macOS)
-  func attach(to window: NSWindow) {
-    guard !isDisconnected else { return }
-    platformWindow = window
-    if lifetimeObservation?.matches(window) != true {
-      lifetimeObservation?.stopObserving()
-      lifetimeObservation = SceneWindowLifetimeObservation(
-        window: window, owner: self, coordinator: coordinator, feedActivity: feedActivity
-      )
+    func attach(to window: NSWindow) {
+      guard !isDisconnected else { return }
+      platformWindow = window
+      if lifetimeObservation?.matches(window) != true {
+        lifetimeObservation?.stopObserving()
+        lifetimeObservation = SceneWindowLifetimeObservation(
+          window: window, owner: self, coordinator: coordinator, feedActivity: feedActivity
+        )
+      }
+      setPresentationAttached(true)
     }
-    setPresentationAttached(true)
-  }
   #endif
 
   // MARK: - App Lock
@@ -211,25 +221,94 @@ final class SceneWindowState {
   /// an in-window lock screen. Fails closed (true) when the window is unknown.
   var hasModalPresentationForAppLock: Bool {
     #if os(iOS)
-    guard let window = presentingController?.viewIfLoaded?.window else { return true }
-    return window.rootViewController?.presentedViewController != nil
+      guard let window = hostWindow ?? presentingController?.viewIfLoaded?.window else {
+        return true
+      }
+      return window.rootViewController?.presentedViewController != nil
     #elseif os(macOS)
-    guard let window = platformWindow else { return true }
-    return window.attachedSheet != nil || (window.childWindows ?? []).contains { $0.isVisible }
+      guard let window = platformWindow else { return true }
+      return window.attachedSheet != nil || (window.childWindows ?? []).contains { $0.isVisible }
     #else
-    return true
+      return true
     #endif
   }
+
+  #if os(iOS)
+    /// Shows or hides a non-interactive scene-level overlay `UIWindow` above all presented
+    /// modals (`UIWindow.Level.alert + 1`) so iOS App Switcher snapshots cannot capture open
+    /// sheets or full-screen covers during `willResignActive`.
+    func updatePrivacyShieldWindow(
+      visible: Bool,
+      theme: CatbirdThemeColors = .environmentDefault
+    ) {
+      wantsPrivacyShieldWindow = visible
+      privacyShieldTheme = theme
+      applyPrivacyShieldWindowVisibility()
+    }
+
+    private func applyPrivacyShieldWindowVisibility() {
+      guard !isDisconnected else {
+        tearDownPrivacyShieldWindow()
+        return
+      }
+      guard wantsPrivacyShieldWindow else {
+        privacyShieldWindow?.isHidden = true
+        return
+      }
+      let window = hostWindow ?? presentingController?.viewIfLoaded?.window
+      guard let windowScene = window?.windowScene else { return }
+      let rootView = AppLockPrivacyShieldWindowRoot(theme: privacyShieldTheme)
+      if let existing = privacyShieldWindow, existing.windowScene === windowScene {
+        privacyShieldHost?.rootView = rootView
+        existing.windowLevel = .alert + 1
+        existing.isUserInteractionEnabled = false
+        existing.isHidden = false
+        existing.layoutIfNeeded()
+        return
+      }
+      tearDownPrivacyShieldWindow()
+      let shieldWindow = UIWindow(windowScene: windowScene)
+      shieldWindow.windowLevel = .alert + 1
+      shieldWindow.isUserInteractionEnabled = false
+      shieldWindow.backgroundColor = .clear
+      let hosting = UIHostingController(rootView: rootView)
+      hosting.view.backgroundColor = .clear
+      shieldWindow.rootViewController = hosting
+      shieldWindow.isHidden = false
+      shieldWindow.layoutIfNeeded()
+      privacyShieldWindow = shieldWindow
+      privacyShieldHost = hosting
+    }
+
+    private func tearDownPrivacyShieldWindow() {
+      wantsPrivacyShieldWindow = false
+      privacyShieldWindow?.isHidden = true
+      privacyShieldWindow?.rootViewController = nil
+      privacyShieldWindow = nil
+      privacyShieldHost = nil
+    }
+  #endif
 
   /// Drops keyboard focus so typing cannot reach content concealed under the lock screen.
   func resignKeyboardFocusForAppLock() {
     #if os(iOS)
-    presentingController?.viewIfLoaded?.window?.endEditing(true)
+      (hostWindow ?? presentingController?.viewIfLoaded?.window)?.endEditing(true)
     #elseif os(macOS)
-    platformWindow?.makeFirstResponder(nil)
+      platformWindow?.makeFirstResponder(nil)
     #endif
   }
 }
+
+#if os(iOS)
+  fileprivate struct AppLockPrivacyShieldWindowRoot: View {
+    let theme: CatbirdThemeColors
+
+    var body: some View {
+      AppLockPrivacyShield()
+        .environment(\.catbirdTheme, theme)
+    }
+  }
+#endif
 
 struct SceneStarterPackLandingItem: Identifiable {
   let flowID = UUID()
@@ -286,6 +365,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
   /// A link opened while App Lock hides this window, handled after unlock.
   @State private var urlDeferredByAppLock: URL?
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   init(
     sceneID: UUID,
@@ -314,11 +394,13 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         // account must still replace the context that captured the previous one.
         scene.updateAccount(appStateManager.lifecycle.appState)
         onAccountReady(scene)
+        guard !isContentLocked else { return }
         scene.reopenTransferredComposer(using: appStateManager)
         // A share-extension or Siri draft saved while signed out (or before restore) opens now.
         IncomingSharedDraftHandler.importIfAvailable()
       }
       .onChange(of: appStateManager.pendingComposerReopenRevision, initial: true) { _, _ in
+        guard !isContentLocked else { return }
         scene.reopenTransferredComposer(using: appStateManager)
       }
       .onChange(of: scenePhase, initial: true) { oldPhase, phase in
@@ -327,7 +409,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
            let accountDID = scene.context?.accountDID, !accountDID.isEmpty {
           AskCatbirdSettings.shared.recordFeedVisit(for: accountDID)
         }
-        if phase == .active {
+        if phase == .active, !isContentLocked {
           scene.reopenTransferredComposer(using: appStateManager)
           // Drafts handed over by the share extension while Catbird was in the background.
           IncomingSharedDraftHandler.importIfAvailable()
@@ -343,18 +425,38 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
           onOpenURL(url, scene)
         }
       }
-      .onChange(of: isContentLocked) { _, locked in
+      .onChange(of: isContentLocked, initial: true) { _, locked in
         if locked {
           scene.resignKeyboardFocusForAppLock()
-        } else if let url = urlDeferredByAppLock {
-          urlDeferredByAppLock = nil
-          onOpenURL(url, scene)
+        } else {
+          if let url = urlDeferredByAppLock {
+            urlDeferredByAppLock = nil
+            onOpenURL(url, scene)
+          }
+          scene.reopenTransferredComposer(using: appStateManager)
+          IncomingSharedDraftHandler.importIfAvailable()
         }
+      }
+      .onChange(of: shouldShowPrivacyShieldWindow, initial: true) { _, visible in
+        #if os(iOS)
+          scene.updatePrivacyShieldWindow(visible: visible, theme: catbirdTheme)
+        #endif
       }
   }
 
   private var isContentLocked: Bool {
     appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
+  }
+
+  private var isPrivacyShieldActive: Bool {
+    appStateManager.appLock.shouldShowPrivacyShield(for: appStateManager.lifecycle)
+  }
+
+  private var shouldShowPrivacyShieldWindow: Bool {
+    let appLock = appStateManager.appLock
+    guard appLock.isEnabled, appLock.isPrivacyShieldActive else { return false }
+    if case .unauthenticated = appStateManager.lifecycle { return false }
+    return true
   }
 
   /// App Lock is enforced here, at the root of every window (main, compose, settings),
@@ -367,16 +469,19 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
       for: appStateManager.lifecycle,
       windowHasModalPresentation: isContentLocked && scene.hasModalPresentationForAppLock
     )
+    let showPrivacyShield = presentation == .visible && isPrivacyShieldActive
     return ZStack {
       if presentation != .withheld {
         content(scene)
-          .appLockConcealed(presentation == .concealed)
+          .appLockConcealed(presentation == .concealed || showPrivacyShield)
       }
       if presentation != .visible {
         AppLockOverlay(
           appLock: appStateManager.appLock,
           biometryType: appStateManager.authentication.biometricType
         )
+      } else if showPrivacyShield {
+        AppLockPrivacyShield()
       }
     }
   }
@@ -477,7 +582,8 @@ struct SceneNavigationHost<Content: View>: View {
           context: context
         )
       )
-      .task(id: context.pendingCopilotRoute?.id) {
+      .task(id: pendingCopilotTaskID) {
+        guard !isContentLocked else { return }
         guard context.pendingCopilotRoute != nil else { return }
         guard let pending = context.consumePendingCopilotRoute() else { return }
         guard AskCatbirdSceneRoutePolicy.canDeliverCopilotRoute(
@@ -502,6 +608,14 @@ struct SceneNavigationHost<Content: View>: View {
         }
       }
       .platformAgePresentation(appState: appState, manager: appStateManager, context: context)
+  }
+
+  private var isContentLocked: Bool {
+    appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
+  }
+
+  private var pendingCopilotTaskID: String {
+    "\(context.pendingCopilotRoute?.id.uuidString ?? "none")-\(isContentLocked)"
   }
 
   @ViewBuilder
@@ -643,6 +757,7 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
     CopilotAvailability.isAvailable
       && !appState.userDID.isEmpty
       && appState.ageAccess.allows(.generalContent)
+      && !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
   }
 
   private var sheetRequestBinding: Binding<SceneCopilotRequest?> {

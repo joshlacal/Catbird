@@ -946,6 +946,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1209,6 +1210,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1347,7 +1349,9 @@ final class AppState {
     updateChatUnreadCount()
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
 
@@ -1426,7 +1430,9 @@ final class AppState {
     #endif
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
@@ -1848,6 +1854,26 @@ final class AppState {
       )
     }
   #endif
+
+  /// True only when this account has already acknowledged Encrypted Chat/Spaces or holds a
+  /// confirmed Circle AppView grant (or an E2E Circle fixture). Fresh sign-ins stay 100%
+  /// silent (`ctl #2`) until the user opens Feeds/Circles/Account settings or enables MLS.
+  @MainActor
+  var shouldAutoProbeCircleCapabilities: Bool {
+    #if DEBUG
+      if e2eCircleTransport != nil { return true }
+    #endif
+    if isMLSRuntimeAllowed { return true }
+    if !CircleAppViewAuthCoordinator.shared.needsAuthorization(for: userDID) { return true }
+    return false
+  }
+
+  /// Lazily probes Circle capabilities once when a user opens a surface that offers Circles.
+  @MainActor
+  func probeCircleCapabilitiesIfNeeded() async {
+    guard circleCapabilityProbeState == .notStarted else { return }
+    await probeCircleCapabilities()
+  }
 
   /// Require both the active PDS Spaces API and the shared Circle service.
   /// Unknown errors hide entry points without classifying the PDS as unsupported.
@@ -2935,6 +2961,9 @@ final class AppState {
 
     for circleAccount in circleKeysToDelete {
       deleteAccountItem(service: circlesService, account: circleAccount, accessGroup: nil, dataProtection: true)
+    }
+    if !preservingCircleKeys {
+      CircleKeyStore.invalidateCachedBlobs(accountDID: accountDid)
     }
 
     // Sweep legacy pre-clean-slate shared MLS Keychain services (`blue.catbird.mls`, `MLS`, etc.)
@@ -4111,6 +4140,7 @@ final class AppState {
       transportOverride: transportOverride
     )
     try? CircleKeyStore.wipe(accountDID: did, keychain: SystemCircleKeychain())
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
     wipeLocalMLSArtifacts(
       for: did,
       storageRoot: storageRoot,
@@ -4120,11 +4150,153 @@ final class AppState {
     )
   }
 
+  /// Injectable storage and transport overrides for `loadSecondaryAccountDeviceApprovalState`.
+  struct SecondaryApprovalLookupContext {
+    let storageRoot: URL?
+    let keystore: any PlatformKeyStore
+    let sharedDefaults: UserDefaults?
+    let transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
+
+    init(
+      storageRoot: URL? = nil,
+      keystore: any PlatformKeyStore = KeychainPlatformKeyStore(),
+      sharedDefaults: UserDefaults? = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier),
+      transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil
+    ) {
+      self.storageRoot = storageRoot
+      self.keystore = keystore
+      self.sharedDefaults = sharedDefaults
+      self.transportOverride = transportOverride
+    }
+  }
+
+  /// Loads `DeviceApprovalState` for an unloaded secondary account using a bounded (<= 3s),
+  /// read-only lookup. Reads the device ID exclusively via `existingMLSDeviceID(for:)` (never
+  /// minting a new device ID) and never retires or wipes the device.
+  @MainActor
+  static func loadSecondaryAccountDeviceApprovalState(
+    for did: String,
+    now: Date = Date(),
+    timeoutSeconds: TimeInterval = 3.0,
+    context: SecondaryApprovalLookupContext = SecondaryApprovalLookupContext()
+  ) async -> DeviceApprovalState? {
+    let clampedTimeout = min(max(0.05, timeoutSeconds), 3.0)
+    guard AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: did, storageRoot: context.storageRoot),
+      let deviceId = existingMLSDeviceID(
+        for: did,
+        in: context.sharedDefaults,
+        keystore: (context.keystore as? KeychainPlatformKeyStore) ?? KeychainPlatformKeyStore()
+      ),
+      deviceId != unpersistedLockedDeviceID,
+      let resolvedRoot = try? (context.storageRoot ?? MLSAppGroupStorage.defaultStorageRoot())
+    else {
+      return nil
+    }
+
+    let gatewayOrigin = CatbirdGatewayConfiguration.current.origin
+    let mlsServiceDID = CatbirdGatewayConfiguration.current.mlsServiceDID(for: did)
+    let environment: MLSEnvironment = mlsServiceDID.map { .custom(serviceDID: $0) } ?? .production
+    guard let transport = await makeSecondaryApprovalTransport(
+      did: did,
+      deviceId: deviceId,
+      gatewayOrigin: gatewayOrigin,
+      environment: environment,
+      transportOverride: context.transportOverride
+    ) else {
+      return nil
+    }
+
+    let config = CatbirdMlsClientConfig(
+      storageRoot: resolvedRoot.path,
+      accountDid: did,
+      deviceId: deviceId,
+      homeDsDid: environment.bareServiceDID,
+      homeDsEndpoint: environment.endpointURL.absoluteString,
+      pdsEndpoint: gatewayOrigin.absoluteString
+    )
+    guard let registeredDevices = await fetchSecondaryRegisteredDevices(
+      config: config,
+      keystore: context.keystore,
+      transport: transport,
+      timeoutSeconds: clampedTimeout
+    ) else {
+      return nil
+    }
+
+    let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
+    guard !rows.isEmpty else { return nil }
+    return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+  }
+
+  private static func fetchSecondaryRegisteredDevices(
+    config: CatbirdMlsClientConfig,
+    keystore: any PlatformKeyStore,
+    transport: PetrelPlatformTransport,
+    timeoutSeconds: TimeInterval
+  ) async -> [RegisteredDeviceInfo]? {
+    guard let outcome = await runBoundedAsync(
+      timeoutSeconds: timeoutSeconds,
+      operation: {
+        let coordinator = try await MLSClientCoordinator.open(
+          config: config,
+          keystore: keystore,
+          transport: transport
+        )
+        let devices: [RegisteredDeviceInfo]
+        do {
+          devices = try await coordinator.listDevices()
+        } catch {
+          await coordinator.close()
+          throw error
+        }
+        await coordinator.close()
+        return devices
+      }
+    ),
+      case .success(let registeredDevices) = outcome
+    else {
+      return nil
+    }
+    return registeredDevices
+  }
+
+  @MainActor
+  private static func makeSecondaryApprovalTransport(
+    did: String,
+    deviceId: String,
+    gatewayOrigin: URL,
+    environment: MLSEnvironment,
+    transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
+  ) async -> PetrelPlatformTransport? {
+    if let transportOverride {
+      return PetrelPlatformTransport(
+        atProtoClient: nil,
+        homeDsEndpoint: environment.endpointURL,
+        homeDsDid: environment.bareServiceDID,
+        ownPdsEndpoint: gatewayOrigin,
+        actorDeviceId: deviceId,
+        allowLoopbackForTesting: true,
+        httpOverride: transportOverride
+      )
+    }
+    let tokens = await AccountDeletionCoordinator.resolveAuthTokensForRevocation(forDID: did, explicitToken: nil)
+    guard let bearerToken = tokens.first else {
+      return nil
+    }
+    return makeSecondaryAccountGatewayTransport(
+      bearerToken: bearerToken,
+      gatewayOrigin: gatewayOrigin,
+      homeDsEndpoint: environment.endpointURL,
+      homeDsDid: environment.bareServiceDID,
+      deviceId: deviceId
+    )
+  }
+
   /// Detaches this account's chat runtime from the app: cancels coordinator start-up, takes the
   /// open coordinator out of `mlsCoordinator` and clears every in-memory chat value. Persistent
   /// state is untouched; the caller decides whether to close or erase it.
   @MainActor
-  private func detachMLSRuntime() -> MLSClientCoordinator? {
+  private func detachMLSRuntime() async -> MLSClientCoordinator? {
     pendingMLSDeviceRevocationReceipt = nil
     pendingMLSRecoveryCodeReceipt = nil
     pendingMLSPasskeyRekeyReceipt = nil
@@ -4141,6 +4313,7 @@ final class AppState {
     mlsUnreadCount = 0
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: userDID)
     return coordinator
   }
 
@@ -4152,7 +4325,7 @@ final class AppState {
   /// `eraseMLSFromThisDevice()`.
   @MainActor
   func closeMLSForSignOut() async {
-    guard let coordinator = detachMLSRuntime() else { return }
+    guard let coordinator = await detachMLSRuntime() else { return }
     _ = await Self.runBoundedAsync(timeoutSeconds: 1.5) {
       await coordinator.close()
     }
@@ -4166,7 +4339,7 @@ final class AppState {
   func eraseMLSFromThisDevice() async {
     let accountDid = userDID
     let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
-    var coordinator = detachMLSRuntime()
+    var coordinator = await detachMLSRuntime()
 
     let activeClientDid = (await client.getActiveAccountInfo()).did
     if activeClientDid == accountDid {
@@ -4225,6 +4398,7 @@ final class AppState {
     } catch {
       logger.error("Circles: key wipe while erasing chats failed: \(error.localizedDescription)")
     }
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: accountDid)
     Self.wipeLocalMLSArtifacts(for: accountDid)
     await MLSImageCache.shared.purge(for: accountDid)
   }
@@ -4310,6 +4484,13 @@ final class AppState {
   }
 
   // MARK: - User Profile Methods
+
+  /// Refresh the current user's profile after an inline profile update (such as onboarding avatar upload).
+  @MainActor
+  func refreshCurrentUserProfile() async {
+    guard !userDID.isEmpty else { return }
+    await loadCurrentUserProfile(did: userDID)
+  }
 
   /// Load the current user's profile for optimistic updates
   @MainActor
@@ -4655,7 +4836,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #elseif os(macOS)
@@ -4669,7 +4852,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #endif
@@ -5599,19 +5784,25 @@ final class AppState {
 
   /// Remove an account (delegates to AppStateManager's authentication manager)
   @MainActor
-  func removeAccount(did: String) async throws {
-    logger.info("Removing account: \(did)")
+  func removeAccount(did: String, erasingChats: Bool = false) async throws {
+    logger.info("Removing account: \(did) (erasingChats: \(erasingChats))")
 
     if did == userDID {
-      await eraseMLSFromThisDevice()
+      if erasingChats {
+        await eraseMLSFromThisDevice()
+      } else {
+        await closeMLSForSignOut()
+      }
     }
 
-    // Secondary accounts are retired + wiped inside AppStateManager.removeAccount(_:)
-    // BEFORE AuthManager deletes their stored session token.
-    try await AppStateManager.shared.authentication.removeAccount(did: did)
+    // Secondary accounts are retired + wiped inside AppStateManager.removeAccount(_:erasingChats:)
+    // when erasingChats is true, BEFORE AuthManager deletes their stored session token.
+    try await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: erasingChats)
 
     if did != userDID {
-      Self.wipeLocalMLSArtifacts(for: did)
+      if erasingChats {
+        Self.wipeLocalMLSArtifacts(for: did)
+      }
       await MLSImageCache.shared.purge(for: did)
     }
 

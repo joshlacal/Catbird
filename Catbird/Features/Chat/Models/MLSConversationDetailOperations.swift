@@ -81,7 +81,7 @@ struct MLSConversationDetailOperations: Sendable {
         throw MlsError.ContextNotInitialized(message: "")
       }
       let meta = try await coordinator.getGroupMetadata(conversationId: convoId)
-      return MLSGroupMetadataSnapshot(title: meta.title, description: meta.description)
+      return MLSGroupMetadataSnapshot(title: meta?.title, description: meta?.description)
     },
     updateGroupMetadata: { appState, convoId, title, description in
       guard let coordinator = appState.mlsCoordinator else {

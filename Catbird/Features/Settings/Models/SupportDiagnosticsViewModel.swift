@@ -25,10 +25,16 @@ final class SupportDiagnosticsViewModel {
     }
   }
 
+  private struct PayloadCacheKey: Equatable, Hashable, Sendable {
+    let includeAppLogs: Bool
+    let logTimeRange: LogTimeRange
+    let includeMLSDiagnostics: Bool
+  }
+
   // MARK: - State
 
   var category: DiagnosticProblemCategory
-  var userNotes: String = ""
+  var userNotes: String
   var includeAppLogs: Bool = true
   var includeMLSDiagnostics: Bool
   var logTimeRange: LogTimeRange = .lastHour
@@ -42,7 +48,11 @@ final class SupportDiagnosticsViewModel {
   private let tempFileStore: SensitiveTempFileStore
   private let supportURLProvider: () -> URL?
   private let supportEmailProvider: () -> String?
+  private let notesDebounceDuration: Duration
+  private var cachedPayloadKey: PayloadCacheKey?
+  private var cachedPayload: DiagnosticCollectedPayload?
   private var buildTask: Task<Void, Never>?
+  private var notesDebounceTask: Task<Void, Never>?
   private var feedbackTask: Task<Void, Never>?
 
   // MARK: - Initialization
@@ -51,19 +61,23 @@ final class SupportDiagnosticsViewModel {
     mlsRuntimeAllowed: Bool,
     initialCategory: DiagnosticProblemCategory = .general,
     defaultIncludeMLSDiagnostics: Bool = false,
+    initialNotes: String = "",
     environment: DiagnosticEnvironmentMetadata? = nil,
     builder: DiagnosticsBundleBuilder = DiagnosticsBundleBuilder(),
     tempFileStore: SensitiveTempFileStore = .shared,
     supportURLProvider: @escaping () -> URL? = { LegalConfig.supportURL },
-    supportEmailProvider: @escaping () -> String? = { LegalConfig.supportEmail }
+    supportEmailProvider: @escaping () -> String? = { LegalConfig.supportEmail },
+    notesDebounceDuration: Duration = .milliseconds(250)
   ) {
     self.environment = environment ?? DiagnosticEnvironmentMetadata.current(mlsRuntimeAllowed: mlsRuntimeAllowed)
     self.category = initialCategory
+    self.userNotes = DiagnosticBundleRedactor.redact(initialNotes)
     self.includeMLSDiagnostics = mlsRuntimeAllowed && defaultIncludeMLSDiagnostics
     self.builder = builder
     self.tempFileStore = tempFileStore
     self.supportURLProvider = supportURLProvider
     self.supportEmailProvider = supportEmailProvider
+    self.notesDebounceDuration = notesDebounceDuration
   }
 
   // MARK: - Derived Properties
@@ -73,14 +87,30 @@ final class SupportDiagnosticsViewModel {
   }
 
   var summaryText: String {
-    bundle?.summaryText ?? [
-      "Category: \(category.exportLabel)",
-      environment.formattedSummary,
-    ].joined(separator: "\n")
+    DiagnosticsBundleBuilder.buildSummaryText(for: makeBundleRequest())
   }
 
   var supportWebURL: URL? {
     supportURLProvider()
+  }
+
+  /// Support web URL enriched with safe, redacted device/category metadata query parameters.
+  /// Never includes raw logs, handles, DIDs, tokens, or free-form user notes.
+  var supportHandoffURL: URL? {
+    guard let baseURL = supportWebURL else { return nil }
+    guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+      return baseURL
+    }
+    let metadataItems: [URLQueryItem] = [
+      URLQueryItem(name: "category", value: DiagnosticBundleRedactor.redact(category.rawValue)),
+      URLQueryItem(name: "app_version", value: DiagnosticBundleRedactor.redact(environment.appVersion)),
+      URLQueryItem(name: "platform", value: DiagnosticBundleRedactor.redact(environment.platform)),
+      URLQueryItem(name: "os_version", value: DiagnosticBundleRedactor.redact(environment.osVersion))
+    ]
+    let metadataKeys = Set(metadataItems.map(\.name))
+    let existingItems = (components.queryItems ?? []).filter { !metadataKeys.contains($0.name) }
+    components.queryItems = existingItems + metadataItems
+    return components.url ?? baseURL
   }
 
   var supportMailtoURL: URL? {
@@ -88,9 +118,11 @@ final class SupportDiagnosticsViewModel {
     var components = URLComponents()
     components.scheme = "mailto"
     components.path = email
+    let hasNotes = !userNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let prompt = hasNotes ? "Additional details:" : "Describe what happened:"
     components.queryItems = [
       URLQueryItem(name: "subject", value: "Catbird Support — \(category.exportLabel)"),
-      URLQueryItem(name: "body", value: "\(summaryText)\n\nDescribe what happened:\n"),
+      URLQueryItem(name: "body", value: "\(summaryText)\n\n\(prompt)\n")
     ]
     return components.url ?? URL(string: "mailto:\(email)")
   }
@@ -102,25 +134,52 @@ final class SupportDiagnosticsViewModel {
   // MARK: - Actions
 
   func rebuildBundle() {
+    notesDebounceTask?.cancel()
+    notesDebounceTask = nil
+
+    let cacheKey = currentPayloadCacheKey
+    if cachedPayloadKey == cacheKey, let payload = cachedPayload {
+      buildTask?.cancel()
+      buildTask = nil
+      bundle = DiagnosticsBundleBuilder.formatBundle(for: makeBundleRequest(), payload: payload)
+      isBuilding = false
+      return
+    }
+
     buildTask?.cancel()
     isBuilding = true
 
-    let request = DiagnosticBundleRequest(
-      environment: environment,
-      category: category,
-      userNotes: userNotes,
-      includeAppLogs: includeAppLogs,
-      includeMLSDiagnostics: environment.mlsRuntimeAllowed && includeMLSDiagnostics,
-      logTimeRange: logTimeRange
-    )
+    let request = makeBundleRequest()
     let builder = self.builder
 
     buildTask = Task { [weak self] in
-      let built = await builder.buildBundle(for: request)
+      let payload = await builder.collectPayload(
+        includeAppLogs: request.includeAppLogs,
+        logTimeRange: request.logTimeRange,
+        includeMLSDiagnostics: request.includeMLSDiagnostics,
+        mlsRuntimeAllowed: request.environment.mlsRuntimeAllowed
+      )
       guard !Task.isCancelled else { return }
       guard let self else { return }
-      self.bundle = built
+      self.cachedPayloadKey = cacheKey
+      self.cachedPayload = payload
+      self.bundle = DiagnosticsBundleBuilder.formatBundle(for: self.makeBundleRequest(), payload: payload)
       self.isBuilding = false
+      self.buildTask = nil
+    }
+  }
+
+  func scheduleNotesRebuild() {
+    notesDebounceTask?.cancel()
+    let delay = notesDebounceDuration
+    notesDebounceTask = Task { [weak self] in
+      if delay > .zero {
+        try? await Task.sleep(for: delay)
+      }
+      guard !Task.isCancelled else { return }
+      guard let self else { return }
+      self.reformatCachedBundleIfAvailable()
+      self.notesDebounceTask = nil
     }
   }
 
@@ -130,6 +189,11 @@ final class SupportDiagnosticsViewModel {
   }
 
   func copyFullBundleToClipboard() {
+    if cachedPayloadKey == currentPayloadCacheKey, let payload = cachedPayload {
+      notesDebounceTask?.cancel()
+      notesDebounceTask = nil
+      bundle = DiagnosticsBundleBuilder.formatBundle(for: makeBundleRequest(), payload: payload)
+    }
     let text = bundle?.fullText ?? summaryText
     PlatformApplication.copyToClipboard(text)
     showCopyFeedback(.bundleCopied)
@@ -137,7 +201,20 @@ final class SupportDiagnosticsViewModel {
 
   func cancelPendingTasks() {
     buildTask?.cancel()
+    buildTask = nil
+    notesDebounceTask?.cancel()
+    notesDebounceTask = nil
     feedbackTask?.cancel()
+    feedbackTask = nil
+  }
+
+  func waitForPendingBuild() async {
+    if let buildTask {
+      await buildTask.value
+    }
+    if let notesDebounceTask {
+      await notesDebounceTask.value
+    }
   }
 
   func cleanupExportedFiles() {
@@ -145,6 +222,35 @@ final class SupportDiagnosticsViewModel {
   }
 
   // MARK: - Private Helpers
+
+  private var currentPayloadCacheKey: PayloadCacheKey {
+    PayloadCacheKey(
+      includeAppLogs: includeAppLogs,
+      logTimeRange: logTimeRange,
+      includeMLSDiagnostics: environment.mlsRuntimeAllowed && includeMLSDiagnostics
+    )
+  }
+
+  private func makeBundleRequest() -> DiagnosticBundleRequest {
+    DiagnosticBundleRequest(
+      environment: environment,
+      category: category,
+      userNotes: userNotes,
+      includeAppLogs: includeAppLogs,
+      includeMLSDiagnostics: environment.mlsRuntimeAllowed && includeMLSDiagnostics,
+      logTimeRange: logTimeRange
+    )
+  }
+
+  private func reformatCachedBundleIfAvailable() {
+    let cacheKey = currentPayloadCacheKey
+    if cachedPayloadKey == cacheKey, let payload = cachedPayload {
+      bundle = DiagnosticsBundleBuilder.formatBundle(for: makeBundleRequest(), payload: payload)
+      isBuilding = false
+    } else if buildTask == nil {
+      rebuildBundle()
+    }
+  }
 
   private func showCopyFeedback(_ feedback: CopyFeedback) {
     copyFeedback = feedback

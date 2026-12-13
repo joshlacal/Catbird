@@ -83,6 +83,7 @@ struct LoginView: View {
     @State private var hasEnteredSignedOutAccountSwitcher = false
     @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
+  @State var supportSheetRequest: SupportSheetRequest?
     // Advisory-only custom-domain handle probing; never gates or alters sign-in.
     @State private var domainResolution: HandleResolutionState = .idle
     @State private var showResolvedServerDetails = false
@@ -237,8 +238,7 @@ struct LoginView: View {
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .clipShape(Capsule())
+                .catbirdGlass(.clear)
                             .padding(.bottom, Space.xs)
                         }
 
@@ -359,21 +359,19 @@ struct LoginView: View {
                                 .multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Button(appStateManager.authentication.expiredAccountInfo != nil ? "Sign In Again" : "Try Again") {
-                                // Check if we have an expired account to re-authenticate
+                signInErrorActions(
+                  errorMessage: errorMessage,
+                  hasExpiredAccount: appStateManager.authentication.expiredAccountInfo != nil
+                ) {
                                 if let expiredAccount = appStateManager.authentication.expiredAccountInfo {
-                                    // Automatically start OAuth flow for the expired account
                                     Task {
                                         await startReAuthenticationForExpiredAccount(expiredAccount)
                                     }
                                 } else {
-                                    // Reset error state and go back to selection
                                     error = nil
                                     appStateManager.authentication.resetError()
                                 }
                             }
-                            .buttonStyle(.catbird(.tonal, size: .md))
-                            .padding(.top, 4)
                         }
                         .padding()
                         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
@@ -433,6 +431,7 @@ struct LoginView: View {
             AccountSwitcherView()
                 .environment(appStateManager)
         }
+    .sheet(item: $supportSheetRequest) { supportReportSheet(for: $0) }
         .sheet(isPresented: isShowingAgreement) {
             CommunityStandardsAgreementView(
                 onAgree: {
@@ -701,6 +700,8 @@ struct LoginView: View {
                 .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
                 .accessibilityIdentifier("login.expired.useAnother")
             }
+
+      expiredSessionReportProblemButton(errorContext: error)
         }
         .padding(Space.lg)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
@@ -954,6 +955,7 @@ struct LoginView: View {
                 .frame(minHeight: ControlHeight.minHitTarget)
                 .accessibilityIdentifier("login.communityGuidelines")
         }
+    helpFooterButton(errorContext: error)
     }
 
     /// Parsed representation of the text currently typed into the handle field.

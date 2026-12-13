@@ -201,9 +201,8 @@ struct ComposerChipsStrip: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 5)
-    .background(.regularMaterial, in: Capsule())
+    .catbirdGlass(.regular)
     .foregroundStyle(.secondary)
-    .clipShape(Capsule())
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityLabel)
   }
