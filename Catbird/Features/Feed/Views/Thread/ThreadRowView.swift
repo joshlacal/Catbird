@@ -123,6 +123,17 @@ struct ThreadRowView: View {
     case .tombstone:
       tombstoneContent
 
+    case .collapsedCycle(let collapsedCount):
+      CatbirdNotice(
+        tone: .warning,
+        title: Text(
+          "Circular reply chain collapsed",
+          comment: "Notice title when a cyclic or self-referential parent chain in a thread is collapsed."
+        ),
+        message: collapsedCycleMessage(count: collapsedCount)
+      )
+      .accessibilityIdentifier("thread.collapsedCycleNotice")
+
     case .readMore(let count, let target):
       Button {
         switch visibilityContext {
@@ -162,6 +173,19 @@ struct ThreadRowView: View {
 
   private var tombstoneContent: ThreadTombstoneRow {
     ThreadTombstoneRow(threadItem: threadItem, path: $path, appState: appState)
+  }
+
+  private func collapsedCycleMessage(count: Int) -> Text {
+    if count <= 1 {
+      return Text(
+        "A self-referential parent post was collapsed so this thread can be viewed safely.",
+        comment: "Notice body when a single self-referential parent post in a thread is collapsed."
+      )
+    }
+    return Text(
+      "\(count) circular parent posts were collapsed so this thread can be viewed safely.",
+      comment: "Notice body when multiple cyclic parent posts in a thread are collapsed."
+    )
   }
 
   /// Extra hit area around compact text controls so they reach the 44pt minimum.
