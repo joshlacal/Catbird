@@ -43,7 +43,7 @@ struct NotificationSpamShieldTests {
       "eventPath": "app.bsky.feed.post/3self",
       "subjectUri": selfURI,
       "threadRootUri": selfURI,
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
 
     let output = await deliverThroughNSE(userInfo)
@@ -68,7 +68,7 @@ struct NotificationSpamShieldTests {
       "subjectUri": "at://\(Self.spammerDID)/app.bsky.feed.post/3step2",
       "replyParentUri": "at://\(Self.spammerDID)/app.bsky.feed.post/3step1",
       "threadRootUri": "at://\(Self.spammerDID)/app.bsky.feed.post/3step0",
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
 
     let output = await deliverThroughNSE(userInfo)
@@ -85,7 +85,7 @@ struct NotificationSpamShieldTests {
       "actorDid": Self.spammerDID,
       "eventPath": "app.bsky.feed.post/3lbl",
       "labels": [label],
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
 
     let output = await deliverThroughNSE(userInfo)
@@ -93,6 +93,37 @@ struct NotificationSpamShieldTests {
     #expect(output.sound == nil)
     #expect(output.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] as? Bool == true)
     #expect(output.userInfo[NotificationSpamShield.spamCloakReasonKey] as? String == "spam_label")
+  }
+
+  @Test("ATProto label negation matches (src, uri, val) so another issuer cannot cancel an active spam label")
+  func labelNegationScopedByIssuerAndURI() async {
+    let postURI = "at://\(Self.spammerDID)/app.bsky.feed.post/3lbl"
+    let crossIssuerNegated: [AnyHashable: Any] = [
+      "reason": "mention",
+      "actorDid": Self.spammerDID,
+      "eventPath": "app.bsky.feed.post/3lbl",
+      "labels": [
+        ["src": "did:plc:catbirdlabeler", "uri": postURI, "val": "spam"],
+        ["src": "did:plc:otherlabeler", "uri": postURI, "val": "spam", "neg": true]
+      ],
+      "recipientDid": Self.viewerDID
+    ]
+    let crossOutput = await deliverThroughNSE(crossIssuerNegated)
+    #expect(crossOutput.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] as? Bool == true)
+    #expect(crossOutput.userInfo[NotificationSpamShield.spamCloakReasonKey] as? String == "spam_label")
+
+    let sameIssuerNegated: [AnyHashable: Any] = [
+      "reason": "mention",
+      "actorDid": Self.friendDID,
+      "eventPath": "app.bsky.feed.post/3oklbl",
+      "labels": [
+        ["src": "did:plc:catbirdlabeler", "uri": postURI, "val": "spam"],
+        ["src": "did:plc:catbirdlabeler", "uri": postURI, "val": "spam", "neg": true]
+      ],
+      "recipientDid": Self.viewerDID
+    ]
+    let sameOutput = await deliverThroughNSE(sameIssuerNegated)
+    #expect(sameOutput.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] == nil)
   }
 
   @Test("NSE preserves legitimate direct reply, followed OP self-thread mention, and subscribed activity")
@@ -104,7 +135,7 @@ struct NotificationSpamShieldTests {
       "subjectUri": "at://\(Self.friendDID)/app.bsky.feed.post/3reply",
       "replyParentUri": "at://\(Self.viewerDID)/app.bsky.feed.post/3mine",
       "threadRootUri": "at://\(Self.viewerDID)/app.bsky.feed.post/3mine",
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
     let replyOutput = await deliverThroughNSE(directReply)
     #expect(replyOutput.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] == nil)
@@ -117,7 +148,7 @@ struct NotificationSpamShieldTests {
       "replyParentUri": "at://\(Self.friendDID)/app.bsky.feed.post/3part1",
       "threadRootUri": "at://\(Self.friendDID)/app.bsky.feed.post/3part1",
       "actorFollowed": true,
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
     let opOutput = await deliverThroughNSE(followedOPThread)
     #expect(opOutput.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] == nil)
@@ -128,7 +159,7 @@ struct NotificationSpamShieldTests {
       "actorDid": Self.friendDID,
       "eventPath": "app.bsky.feed.post/3sub2",
       "threadRootUri": "at://\(Self.friendDID)/app.bsky.feed.post/3sub1",
-      "recipientDid": Self.viewerDID,
+      "recipientDid": Self.viewerDID
     ]
     let subOutput = await deliverThroughNSE(subscribedOP)
     #expect(subOutput.userInfo[NotificationSpamShield.suppressedForSpamCloakKey] == nil)
@@ -144,7 +175,7 @@ struct NotificationSpamShieldTests {
         "actorDid": Self.spammerDID,
         "eventPath": "app.bsky.feed.post/3self",
         "threadRootUri": "at://\(Self.spammerDID)/app.bsky.feed.post/3self",
-        "recipientDid": Self.viewerDID,
+        "recipientDid": Self.viewerDID
       ],
       recipientDID: Self.viewerDID,
       presence: presence,
@@ -156,7 +187,7 @@ struct NotificationSpamShieldTests {
     let nseFoldedOptions = NotificationManager.foregroundPresentationOptions(
       userInfo: [
         NotificationSpamShield.suppressedForSpamCloakKey: true,
-        NotificationSpamShield.spamCloakReasonKey: "own_repo_cold_mention_cloak",
+        NotificationSpamShield.spamCloakReasonKey: "own_repo_cold_mention_cloak"
       ],
       recipientDID: Self.viewerDID,
       presence: presence,
@@ -172,7 +203,7 @@ struct NotificationSpamShieldTests {
         "eventPath": "app.bsky.feed.post/3ok",
         "replyParentUri": "at://\(Self.viewerDID)/app.bsky.feed.post/3mine",
         "threadRootUri": "at://\(Self.viewerDID)/app.bsky.feed.post/3mine",
-        "recipientDid": Self.viewerDID,
+        "recipientDid": Self.viewerDID
       ],
       recipientDID: Self.viewerDID,
       presence: presence,
