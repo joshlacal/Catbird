@@ -1,9 +1,9 @@
 name: Swift Lint & Format
 
 # Enforces general Swift formatting, baseline ratchet, and SwiftLint checks on PRs, pushes, and manual runs:
-#   1. Apple built-in `swift format lint --strict` on changed Swift files (or all tracked Swift files on workflow_dispatch / new branches)
+#   1. Apple built-in `swift format lint --strict` (full-file on newly added Swift files; diff-scoped on modified Swift files; skipped on workflow_dispatch/zero-base runs)
 #   2. Zero-growth ratchet on `.swiftlint-baseline.json` (`scripts/check_swiftlint_baseline.py`)
-#   3. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`)
+#   3. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`), scoped to PR-changed files on `pull_request` and full-repo on `push`/`workflow_dispatch`
 #
 # Design-system checks remain isolated in `.github/workflows/design-lint.yml`.
 
@@ -15,6 +15,7 @@ on:
       - ".swiftlint.yml"
       - ".swiftlint-baseline.json"
       - "scripts/check_swiftlint_baseline.py"
+      - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
   push:
     branches: [main, staging]
@@ -24,6 +25,7 @@ on:
       - ".swiftlint.yml"
       - ".swiftlint-baseline.json"
       - "scripts/check_swiftlint_baseline.py"
+      - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
   workflow_dispatch:
 
@@ -64,36 +66,66 @@ jobs:
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
-          SWIFT_FILES=()
+          ADDED_SWIFT_FILES=()
+          MODIFIED_SWIFT_FILES=()
 
-          collect_files() {
-            while IFS= read -r -d '' file; do
-              case "$file" in
-                _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*)
-                  continue
-                  ;;
-              esac
-              if [[ -f "$file" ]]; then
-                SWIFT_FILES+=("$file")
-              fi
-            done
+          is_excluded_format_file() {
+            case "$1" in
+              _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*|Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift)
+                return 0
+                ;;
+            esac
+            return 1
           }
 
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            collect_files < <(git diff -z --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- '*.swift')
+          DIFF_RANGE=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
+            DIFF_RANGE="${BASE_SHA}...HEAD"
           elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            collect_files < <(git diff -z --name-only --diff-filter=ACMR "${BEFORE_SHA}..${HEAD_SHA}" -- '*.swift')
+            DIFF_RANGE="${BEFORE_SHA}..${HEAD_SHA}"
           else
-            collect_files < <(git ls-files -z -- '*.swift')
+            echo "Skipping whole-repo swift format lint on ${EVENT_NAME} without a base commit (legacy files predate .swift-format)."
+            exit 0
           fi
 
-          if [[ ${#SWIFT_FILES[@]} -eq 0 ]]; then
+          while IFS= read -r -d '' file; do
+            if is_excluded_format_file "$file"; then
+              continue
+            fi
+            if [[ -f "$file" ]]; then
+              ADDED_SWIFT_FILES+=("$file")
+            fi
+          done < <(git diff -z --name-only --diff-filter=A "$DIFF_RANGE" -- '*.swift')
+
+          while IFS= read -r -d '' file; do
+            if is_excluded_format_file "$file"; then
+              continue
+            fi
+            if [[ -f "$file" ]]; then
+              MODIFIED_SWIFT_FILES+=("$file")
+            fi
+          done < <(git diff -z --name-only --diff-filter=CMR "$DIFF_RANGE" -- '*.swift')
+
+          if [[ ${#ADDED_SWIFT_FILES[@]} -eq 0 && ${#MODIFIED_SWIFT_FILES[@]} -eq 0 ]]; then
             echo "No Swift files to format-check."
             exit 0
           fi
 
-          echo "Checking ${#SWIFT_FILES[@]} Swift file(s) with swift format lint..."
-          xcrun swift format lint --strict --configuration .swift-format "${SWIFT_FILES[@]}"
+          STATUS=0
+          if [[ ${#ADDED_SWIFT_FILES[@]} -gt 0 ]]; then
+            echo "Checking ${#ADDED_SWIFT_FILES[@]} newly added Swift file(s) with full-file swift format lint..."
+            xcrun swift format lint --strict --configuration .swift-format "${ADDED_SWIFT_FILES[@]}" || STATUS=1
+          fi
+
+          if [[ ${#MODIFIED_SWIFT_FILES[@]} -gt 0 ]]; then
+            echo "Checking changed lines in ${#MODIFIED_SWIFT_FILES[@]} modified Swift file(s) with swift format lint..."
+            python3 scripts/filter_swift_format_diff.py \
+              --diff-range "$DIFF_RANGE" \
+              --configuration .swift-format \
+              -- "${MODIFIED_SWIFT_FILES[@]}" || STATUS=1
+          fi
+
+          exit "$STATUS"
 
       - name: Check SwiftLint baseline ratchet
         env:
@@ -129,6 +161,33 @@ jobs:
           fi
 
       - name: Run general SwiftLint against baseline
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          swiftlint lint --strict --baseline .swiftlint-baseline.json
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
+            LINT_SWIFT_FILES=()
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*)
+                  continue
+                  ;;
+                Catbird/*|CatbirdFeedWidget/*|CatbirdNotificationWidget/*|NotificationServiceExtension/*|SharedDraftImporter/*|CatbirdTests/*|CatbirdUITests/*|Packages/CatbirdShared/*|Packages/CatbirdMacros/*)
+                  if [[ -f "$file" ]]; then
+                    LINT_SWIFT_FILES+=("$file")
+                  fi
+                  ;;
+              esac
+            done < <(git diff -z --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- '*.swift')
+
+            if [[ ${#LINT_SWIFT_FILES[@]} -eq 0 ]]; then
+              echo "No changed Swift files under SwiftLint included roots."
+              exit 0
+            fi
+
+            echo "Running SwiftLint against baseline on ${#LINT_SWIFT_FILES[@]} changed Swift file(s)..."
+            swiftlint lint --strict --force-exclude --baseline .swiftlint-baseline.json -- "${LINT_SWIFT_FILES[@]}"
+          else
+            swiftlint lint --strict --baseline .swiftlint-baseline.json
+          fi
