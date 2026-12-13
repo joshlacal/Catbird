@@ -158,7 +158,7 @@ struct NavigationHandler {
         #if os(iOS)
         .toolbarTitleDisplayMode(.large)
         #endif
-        .id("bookmarks")
+        .id("bookmarks_\(appState.userDID)")
 
     case .activitySubscriptions:
       ActivitySubscriptionsView()

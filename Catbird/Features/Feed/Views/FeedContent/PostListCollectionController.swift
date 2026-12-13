@@ -111,6 +111,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   var pinnedHeaderView: AnyView?
   var rowViewBuilder: ((PostListEntry) -> AnyView)?
   var emptyView: AnyView?
+  var footerView: AnyView?
   var hostingEnvironment = EnvironmentValues() {
     didSet {
       if oldValue.colorScheme != hostingEnvironment.colorScheme
@@ -503,9 +504,13 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       case .empty:
         content = self.emptyView ?? AnyView(EmptyView())
       case .footer:
-        content = AnyView(PostListPaginationFooterView(state: self.footerState) { [weak self] in
-          self?.triggerLoadMoreTask()
-        })
+        if let footerView = self.footerView {
+          content = footerView
+        } else {
+          content = AnyView(PostListPaginationFooterView(state: self.footerState) { [weak self] in
+            self?.triggerLoadMoreTask()
+          })
+        }
       }
       let invalidateHeight: () -> Void = { [weak self, weak cell] in
         guard let self else { return }
@@ -566,7 +571,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     for item in [Item.header, .empty] where previous.indexOfItem(item) != nil && snapshot.indexOfItem(item) != nil {
       changed.append(item)
     }
-    if (needsRowReconfiguration || previousFooterState != footerState),
+    if (needsRowReconfiguration || previousFooterState != footerState || footerView != nil),
        previous.indexOfItem(.footer) != nil, snapshot.indexOfItem(.footer) != nil {
       changed.append(.footer)
     }
@@ -615,7 +620,9 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     guard footerState != .failed, let item = dataSource.itemIdentifier(for: indexPath) else { return }
     switch item {
     case .footer:
-      triggerLoadMoreTask()
+      if footerView == nil {
+        triggerLoadMoreTask()
+      }
     case .row(let id):
       if let index = entryIndicesByID[id], index >= max(0, entries.count - loadMorePrefetchThreshold) {
         triggerLoadMoreTask()
@@ -735,7 +742,7 @@ extension PostListCollectionController {
     if pinnedHeaderView != nil { snapshot.appendSections([.content]) }
     snapshot.appendItems(entries.map { .row($0.id) })
     if entries.isEmpty, emptyView != nil { snapshot.appendItems([.empty]) }
-    if footerState != .hidden, footerState != .end { snapshot.appendItems([.footer]) }
+    if footerView != nil || (footerState != .hidden && footerState != .end) { snapshot.appendItems([.footer]) }
     return snapshot
   }
 
@@ -912,6 +919,7 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       controller.pinnedHeaderView = list.pinnedHeaderView
       controller.rowViewBuilder = list.rowView
       controller.emptyView = list.emptyView
+      controller.footerView = list.footerView
       controller.onLoadMore = list.onLoadMore
       controller.onRefresh = list.onRefresh
       controller.onRemoveBookmark = list.onRemoveBookmark
@@ -942,6 +950,7 @@ struct PostListCollectionView: View {
   var pinnedHeaderView: AnyView?
   var rowView: (PostListEntry) -> AnyView
   var emptyView: AnyView?
+  var footerView: AnyView?
   var hasMore: Bool
   var isLoadingMore: Bool
   var footerState: PostListFooterState
@@ -985,6 +994,7 @@ struct PostListCollectionView: View {
     pinnedHeaderView: AnyView? = nil,
     rowView: @escaping (PostListEntry) -> AnyView,
     emptyView: AnyView? = nil,
+    footerView: AnyView? = nil,
     hasMore: Bool = false,
     isLoadingMore: Bool = false,
     footerState: PostListFooterState = .hidden,
@@ -1004,6 +1014,7 @@ struct PostListCollectionView: View {
     self.pinnedHeaderView = pinnedHeaderView
     self.rowView = rowView
     self.emptyView = emptyView
+    self.footerView = footerView
     self.hasMore = hasMore
     self.isLoadingMore = isLoadingMore
     self.footerState = footerState
@@ -1090,7 +1101,9 @@ struct PostListCollectionView: View {
   init(
     bookmarks: [AppBskyBookmarkDefs.BookmarkView],
     headerView: AnyView? = nil,
+    pinnedHeaderView: AnyView? = nil,
     emptyView: AnyView? = nil,
+    footerView: AnyView? = nil,
     hasMore: Bool = false,
     isLoadingMore: Bool = false,
     footerState: PostListFooterState = .hidden,
@@ -1108,11 +1121,12 @@ struct PostListCollectionView: View {
     self.init(
       entries: bookmarks.map { .bookmark(EquatableBox($0)) },
       headerView: headerView,
+      pinnedHeaderView: pinnedHeaderView,
       rowView: { entry in
         if case .bookmark(let box) = entry { return AnyView(rowView(box.value)) }
         return AnyView(EmptyView())
       },
-      emptyView: emptyView, hasMore: hasMore, isLoadingMore: isLoadingMore,
+      emptyView: emptyView, footerView: footerView, hasMore: hasMore, isLoadingMore: isLoadingMore,
       footerState: footerState, onLoadMore: onLoadMore, onRefresh: onRefresh,
       onRemoveBookmark: onRemoveBookmark,
       onScrollOffsetChanged: onScrollOffsetChanged, scrollsToTop: scrollsToTop,
@@ -1182,7 +1196,12 @@ private struct MacOSPostListBody: View {
               }
             }
         }
-        if list.footerState == .failed {
+        if let footerView = list.footerView {
+          footerView
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        } else if list.footerState == .failed {
           PostListPaginationFooterView(state: .failed) {
             Task { await list.onLoadMore?() }
           }
