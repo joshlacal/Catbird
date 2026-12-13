@@ -253,6 +253,72 @@ struct DraftImageOrphanSweepTests {
     #expect(files.filter(DraftPhotoSandbox.exists).count == 3)
   }
 
+  @Test("A multi-batch sweep collects stored references once and reuses the snapshot across batches")
+  func singleSnapshotAcrossMultipleBatches() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+    let now = Date()
+    let aged = now.addingTimeInterval(-8 * Self.day)
+    let namedFirst = try sandbox.managedFile(modifiedAt: aged)
+    let namedLast = try sandbox.managedFile(modifiedAt: aged)
+    let orphans = try (0..<68).map { _ in try sandbox.managedFile(modifiedAt: aged) }
+    let storedData = [DraftPhotoSandbox.naming(namedFirst), DraftPhotoSandbox.naming(namedLast)]
+    let referenceFetches = AsyncCounter()
+    let janitorBuilds = Counter()
+    let sweep = DraftImageOrphanSweep(
+      directory: sandbox.directory,
+      quarantineDirectory: sandbox.quarantine,
+      storeResetDate: nil,
+      janitor: {
+        janitorBuilds.value += 1
+        return DraftImageFileJanitor(
+          directory: sandbox.directory,
+          storedReferences: {
+            await referenceFetches.increment()
+            return storedData
+          }
+        )
+      },
+      interruption: { nil }
+    )
+
+    let report = await sweep.run(now: now)
+
+    #expect(await referenceFetches.value == 1, "stored references must be scanned once across all 32-file batches")
+    #expect(janitorBuilds.value == 1)
+    #expect(report.removed == 68)
+    #expect(report.keptNamed == 2)
+    #expect(report.stopReason == nil)
+    #expect(DraftPhotoSandbox.exists(namedFirst))
+    #expect(DraftPhotoSandbox.exists(namedLast))
+    #expect(orphans.allSatisfy { !DraftPhotoSandbox.exists($0) })
+  }
+
+  @Test("A concurrent draft mutation between batches stops the sweep cleanly and preserves remaining files")
+  func stopsCleanlyOnConcurrentDraftMutation() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+    let now = Date()
+    let aged = now.addingTimeInterval(-8 * Self.day)
+    let files = try (0..<5).map { _ in try sandbox.managedFile(modifiedAt: aged) }
+    let checks = Counter()
+
+    let report = await sandbox.sweep(batchSize: 2, interruption: {
+      checks.value += 1
+      if checks.value == 2 {
+        _ = try? sandbox.persistence.saveDraft(
+          DraftPhotoSandbox.draft(naming: files.last),
+          accountDID: account
+        )
+      }
+      return nil
+    }).run(now: now)
+
+    #expect(report.removed == 2)
+    #expect(report.stopReason == .draftStoreMutated)
+    #expect(files.filter(DraftPhotoSandbox.exists).count == 3)
+  }
+
   @Test("A folder that cannot be read stops the run; a missing draft folder has nothing to sweep")
   func unreadableFolders() async throws {
     let now = Date()
@@ -523,6 +589,11 @@ let draftPhotoSweepGateCases: [DraftPhotoSweepGateCase] = [
 @MainActor
 private final class Counter {
   var value = 0
+}
+
+private actor AsyncCounter {
+  private(set) var value = 0
+  func increment() { value += 1 }
 }
 
 /// A Bluesky drafts transport with no drafts, whose listing can fail or wait until released.

@@ -15,7 +15,7 @@ import OSLog
 @MainActor
 final class DraftPersistence {
     private let logger = Logger(subsystem: "blue.catbird", category: "DraftPersistence")
-    private let modelContainer: ModelContainer
+    let modelContainer: ModelContainer
     
     init(modelContext: ModelContext) {
         self.modelContainer = modelContext.container
@@ -41,6 +41,7 @@ final class DraftPersistence {
         try model.apply(draft)
         model.touch()
         try modelContainer.mainContext.save()
+        LiveDraftMediaReferences.recordMutation()
     }
     
     func fetchDraftsAsync(for accountDID: String) async throws -> [DraftPost] {
@@ -69,6 +70,7 @@ final class DraftPersistence {
         let modelContext = modelContainer.mainContext
         modelContext.delete(draft)
         try modelContext.save()
+        LiveDraftMediaReferences.recordMutation()
         logger.info("✅ Deleted draft \(id.uuidString)")
         await removeOwnedCapturedVideos(referencedBy: Array(referencedVideoURLs))
     }
@@ -92,6 +94,7 @@ final class DraftPersistence {
         let modelContext = modelContainer.mainContext
         modelContext.insert(draftPost)
         try modelContext.save()
+        LiveDraftMediaReferences.recordMutation()
         logger.info("✅ Migrated legacy draft \(id.uuidString)")
     }
     
@@ -105,6 +108,7 @@ final class DraftPersistence {
         let draftPost = try DraftPost.create(from: draft, accountDID: accountDID)
         modelContext.insert(draftPost)
         try modelContext.save()
+        LiveDraftMediaReferences.recordMutation()
         
         logger.info("✅ Saved draft \(draftPost.id.uuidString)")
         return draftPost.id
@@ -146,6 +150,7 @@ final class DraftPersistence {
     func saveSyncState(_ state: DraftSyncState, for model: DraftPost) throws {
         model.syncMetadata = try Self.syncMetadataEncoder.encode(state)
         try modelContainer.mainContext.save()
+        LiveDraftMediaReferences.recordMutation()
     }
 
     /// Keep deletion intent in the same durable row as its remote identity. A
@@ -170,13 +175,34 @@ final class DraftPersistence {
     /// resolve it to a server draft. An "undo delete" or "Recently Deleted" for drafts would have
     /// to count tombstones again for as long as it can bring one back.
     func storedMediaReferenceData() throws -> [Data] {
+        try Self.extractStoredMediaReferenceData(
+            from: try modelContainer.mainContext.fetch(FetchDescriptor<DraftPost>()),
+            decoder: Self.syncMetadataDecoder
+        )
+    }
+
+    /// Flushes any uncommitted `mainContext` edits so a background `@ModelActor` sees the latest
+    /// state.
+    ///
+    /// No-op when `mainContext` has no pending changes.
+    func flushPendingMainContextChangesIfNeeded() throws {
+        if modelContainer.mainContext.hasChanges {
+            try modelContainer.mainContext.save()
+        }
+    }
+
+    nonisolated static func extractStoredMediaReferenceData(
+        from models: [DraftPost],
+        decoder: JSONDecoder
+    ) throws -> [Data] {
         var stored: [Data] = []
-        for model in try modelContainer.mainContext.fetch(FetchDescriptor<DraftPost>()) {
+        stored.reserveCapacity(models.count)
+        for model in models {
             guard let metadata = model.syncMetadata else {
                 stored.append(model.draftData)
                 continue
             }
-            let fields = try JSONDecoder().decode(StoredSyncFields.self, from: metadata)
+            let fields = try decoder.decode(StoredDraftSyncFields.self, from: metadata)
             if fields.deletedAt != nil && fields.pendingCreate == nil { continue }
             stored.append(model.draftData)
             // The local baseline is plain JSON inside these bytes, so searching them covers it.
@@ -184,16 +210,6 @@ final class DraftPersistence {
             stored += [fields.baselineRemote, fields.pendingCreate].compactMap { $0 }
         }
         return stored
-    }
-
-    /// The DraftSyncState fields draft photo cleanup needs: the tombstone date, and the two
-    /// snapshots whose bytes are base64 inside the stored JSON, so a search of the raw metadata
-    /// cannot see file names in them. Decoding only these keeps one row whose local baseline no
-    /// longer decodes as a PostComposerDraft from turning the cleanup off.
-    private struct StoredSyncFields: Decodable {
-        var baselineRemote: Data?
-        var pendingCreate: Data?
-        var deletedAt: Date?
     }
 
     /// False in safe mode, where drafts live in an in-memory store and the rows that name draft
@@ -215,6 +231,7 @@ final class DraftPersistence {
         copy.syncMetadata = try JSONEncoder().encode(state)
         modelContainer.mainContext.insert(copy)
         try modelContainer.mainContext.save()
+        LiveDraftMediaReferences.recordMutation()
         return copy.id
     }
 
@@ -238,6 +255,7 @@ final class DraftPersistence {
         model.remoteMediaDeviceName = remoteMediaDeviceName
         modelContext.insert(model)
         try modelContext.save()
+        LiveDraftMediaReferences.recordMutation()
         logger.info("⬇️ Materialized remote draft \(remoteId) as local \(model.id.uuidString)")
         return model.id
     }
@@ -259,6 +277,35 @@ final class DraftPersistence {
                 logger.error("Failed post-delete captured-video cleanup: \(error.localizedDescription)")
             }
         }
+    }
+}
+
+// MARK: - Background Reference Reader
+
+/// The DraftSyncState fields draft photo cleanup needs: the tombstone date, and the two
+/// snapshots whose bytes are base64 inside the stored JSON, so a search of the raw metadata
+/// cannot see file names in them.
+///
+/// Decoding only these keeps one row whose local baseline no longer decodes as a
+/// PostComposerDraft from turning the cleanup off.
+private struct StoredDraftSyncFields: Decodable, Sendable {
+    var baselineRemote: Data?
+    var pendingCreate: Data?
+    var deletedAt: Date?
+}
+
+/// Background SwiftData actor that reads `DraftPost` rows off `@MainActor` using its own
+/// `ModelContext` via `DefaultSerialModelExecutor`, backed by the shared `ModelContainer`.
+@ModelActor
+actor DraftMediaReferenceModelActor {
+    private let syncFieldsDecoder = JSONDecoder()
+
+    func storedMediaReferenceData() throws -> [Data] {
+        let models = try modelContext.fetch(FetchDescriptor<DraftPost>())
+        return try DraftPersistence.extractStoredMediaReferenceData(
+            from: models,
+            decoder: syncFieldsDecoder
+        )
     }
 }
 

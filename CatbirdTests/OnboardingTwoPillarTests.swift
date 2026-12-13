@@ -3,6 +3,7 @@ import Foundation
 import Petrel
 import PetrelCatbird
 import Testing
+
 @testable import Catbird
 
 @Suite("Two-Pillar Onboarding: Handle Probing, vDSP Lens, Zero-Tax Skip & Atomic Commit")
@@ -22,24 +23,24 @@ struct OnboardingTwoPillarTests {
       }
       if url.host() == "plc.directory" && url.path().contains("did:plc:synthalicesov123") {
         let doc = """
-        {
-          "id": "did:plc:synthalicesov123",
-          "verificationMethod": [
-            {
-              "id": "did:plc:synthalicesov123#atproto",
-              "type": "Multikey",
-              "publicKeyMultibase": "zQ3shSyntheticSecp256k1Key"
-            }
-          ],
-          "service": [
-            {
-              "id": "#atproto_pds",
-              "type": "AtprotoPersonalDataServer",
-              "serviceEndpoint": "https://pds.sovereign.example"
-            }
-          ]
-        }
-        """
+          {
+            "id": "did:plc:synthalicesov123",
+            "verificationMethod": [
+              {
+                "id": "did:plc:synthalicesov123#atproto",
+                "type": "Multikey",
+                "publicKeyMultibase": "zQ3shSyntheticSecp256k1Key"
+              }
+            ],
+            "service": [
+              {
+                "id": "#atproto_pds",
+                "type": "AtprotoPersonalDataServer",
+                "serviceEndpoint": "https://pds.sovereign.example"
+              }
+            ]
+          }
+          """
         return (Data(doc.utf8), response)
       }
       throw URLError(.badURL)
@@ -56,39 +57,40 @@ struct OnboardingTwoPillarTests {
 
     let custom = await prober.probeHandle("alice.sovereign.example")
     #expect(
-      custom == .verifiedCustomPDS(
-        handle: "alice.sovereign.example",
-        did: "did:plc:synthalicesov123",
-        pdsEndpoint: URL(string: "https://pds.sovereign.example")!,
-        signingKeyType: "ES256K"
-      )
+      custom
+        == .verifiedCustomPDS(
+          handle: "alice.sovereign.example",
+          did: "did:plc:synthalicesov123",
+          pdsEndpoint: URL(string: "https://pds.sovereign.example")!,
+          signingKeyType: "ES256K"
+        )
     )
   }
 
   @Test("DoH TXT parser extracts did= record and P-256 multibase key")
   func dohAndP256Parsing() throws {
     let dohJSON = """
-    {
-      "Status": 0,
-      "Answer": [
-        { "name": "_atproto.craft.example", "type": 16, "data": "\\"did=did:web:pds.craft.example\\"" }
-      ]
-    }
-    """
+      {
+        "Status": 0,
+        "Answer": [
+          { "name": "_atproto.craft.example", "type": 16, "data": "\\"did=did:web:pds.craft.example\\"" }
+        ]
+      }
+      """
     let parsedDID = LiveHandleDomainProber.parseDoHTXTRecord(from: Data(dohJSON.utf8))
     #expect(parsedDID == "did:web:pds.craft.example")
 
     let p256Doc = """
-    {
-      "id": "did:web:pds.craft.example",
-      "verificationMethod": [
-        { "id": "#atproto", "type": "Multikey", "publicKeyMultibase": "zDnaerSyntheticP256Key" }
-      ],
-      "service": [
-        { "id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": "https://pds.craft.example" }
-      ]
-    }
-    """
+      {
+        "id": "did:web:pds.craft.example",
+        "verificationMethod": [
+          { "id": "#atproto", "type": "Multikey", "publicKeyMultibase": "zDnaerSyntheticP256Key" }
+        ],
+        "service": [
+          { "id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": "https://pds.craft.example" }
+        ]
+      }
+      """
     let summary = try #require(LiveHandleDomainProber.parseDIDDocument(data: Data(p256Doc.utf8)))
     #expect(summary.pdsEndpoint.absoluteString == "https://pds.craft.example")
     #expect(summary.signingKeyType == "P-256")
@@ -124,134 +126,6 @@ struct OnboardingTwoPillarTests {
     #expect(abs(scores[0] - 1.0) < 1e-4)
     #expect(abs(scores[1] - 0.0) < 1e-4)
     #expect(abs(scores[2] - (-1.0)) < 1e-4)
-  }
-
-  @MainActor
-  private final class StubWarmIntelService: @unchecked Sendable, CatbirdIntelligenceServicing {
-    func fetchSeedFollowDIDs(limit: Int) async -> [String] {
-      (0..<24).map { "did:plc:synthseed\($0)" }
-    }
-
-    func getCatalog(
-      seedFollowDIDs: [String],
-      query: String?,
-      macroCategory: String?,
-      limit: Int
-    ) async throws -> BlueCatbirdOnboardingGetCatalog.Output {
-      let postURI = try ATProtocolURI(uriString: "at://did:plc:synth1/app.bsky.feed.post/3l1")
-      let did = try DID(didString: "did:plc:synth1")
-      let c1 = BlueCatbirdIntelDefs.CommunitySummary(
-        communityId: 101,
-        title: "Swift & Apple Craft",
-        description: "Native iOS & macOS engineering.",
-        sceneId: 1,
-        sceneSlug: "swift_apple",
-        sceneTitle: "Apple Craft",
-        macroCategory: "software_ai_tech",
-        symbolName: "swift",
-        eligibleCount: 50,
-        postCoherenceBps: 8200,
-        socialCoherenceBps: 7900,
-        curatedListTags: ["swiftui"],
-        neighborCommunityIds: [202],
-        samplePostUris: [postURI],
-        sampleAccountDids: [did],
-        feedGeneratorUris: [],
-        starterPackUris: []
-      )
-      let c2 = BlueCatbirdIntelDefs.CommunitySummary(
-        communityId: 202,
-        title: "Cable News & Dunks",
-        description: "Hot takes and quote piles.",
-        sceneId: 2,
-        sceneSlug: "news_dunks",
-        sceneTitle: "News & Dunks",
-        macroCategory: "news_politics",
-        symbolName: "newspaper",
-        eligibleCount: 40,
-        postCoherenceBps: 6100,
-        socialCoherenceBps: 5900,
-        curatedListTags: [],
-        neighborCommunityIds: [101],
-        samplePostUris: [postURI],
-        sampleAccountDids: [did],
-        feedGeneratorUris: [],
-        starterPackUris: []
-      )
-      return .init(
-        catalogVersion: "v4_synth",
-        totalCommunities: 1016,
-        scenes: [],
-        featuredCommunities: [c1, c2],
-        warmStartCommunities: [c1, c2]
-      )
-    }
-
-    func listCommunities(
-      query: String?,
-      macroCategory: String?,
-      sceneSlug: String?,
-      limit: Int,
-      cursor: String?
-    ) async throws -> BlueCatbirdIntelListCommunities.Output {
-      .init(catalogVersion: "v4_synth", totalCount: 0, cursor: nil, scenes: [], communities: [])
-    }
-
-    func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {
-      throw CatbirdIntelligenceError.serviceUnavailable
-    }
-
-    func getCalibrationSwipes(
-      selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
-      seedFollowDIDs: [String],
-      maxSwipes: Int
-    ) async throws -> BlueCatbirdOnboardingGetCalibrationSwipes.Output {
-      let uriA = try ATProtocolURI(uriString: "at://did:plc:syntha/app.bsky.feed.post/3la")
-      let uriB = try ATProtocolURI(uriString: "at://did:plc:synthb/app.bsky.feed.post/3lb")
-      let cards = (0..<5).map { idx in
-        BlueCatbirdOnboardingDefs.CalibrationSwipeCard(
-          swipeId: "duel_\(idx)",
-          step: idx + 1,
-          kind: "subscene_split",
-          prompt: "Comparison \(idx)",
-          optionA: .init(communityId: 101, title: "A", subtitle: "Sub A", sceneTitle: "S", samplePostUris: [uriA]),
-          optionB: .init(communityId: 202, title: "B", subtitle: "Sub B", sceneTitle: "S", samplePostUris: [uriB])
-        )
-      }
-      return .init(catalogVersion: "v4_synth", swipes: cards)
-    }
-
-    func previewTimeline(
-      selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
-      swipes: [BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer],
-      controls: BlueCatbirdOnboardingDefs.BundleControls,
-      limit: Int
-    ) async throws -> BlueCatbirdOnboardingPreviewTimeline.Output {
-      .init(catalogVersion: "v4_synth", items: [], estimatedDailyPosts: 54)
-    }
-
-    func solveBundle(
-      input: BlueCatbirdOnboardingSolveBundle.Input
-    ) async throws -> BlueCatbirdOnboardingSolveBundle.Output {
-      throw CatbirdIntelligenceError.serviceUnavailable
-    }
-
-    func hydratePosts(
-      uris: [ATProtocolURI],
-      attributionByURI: [String: PostAttributionMetadata]
-    ) async -> [HydratedSamplePost] { [] }
-
-    func hydrateProfiles(dids: [DID]) async -> [String: HydratedRecommendedProfile] { [:] }
-    func hydrateFeeds(recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]) async -> [HydratedFeedOption] { [] }
-    func hydrateStarterPacks(recommended: [BlueCatbirdOnboardingDefs.RecommendedStarterPack]) async -> [HydratedStarterPackOption] { [] }
-
-    func commitLineup(
-      followDIDs: [String],
-      originalsOnlyDIDs: Set<String>,
-      pinnedFeedURIs: [String]
-    ) async throws -> OnboardingCommitReceipt {
-      .init(followedCount: followDIDs.count, batchCount: 1, originalsOnlyCount: originalsOnlyDIDs.count, pinnedFeedsCount: 0)
-    }
   }
 
   @Test("Warm-start catalog path populates Orbit clusters, caps Taste Duels at 3, and re-ranks in <2ms")
@@ -646,11 +520,113 @@ struct OnboardingTwoPillarTests {
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let userDID = "did:plc:synthchatters"
-    #expect(!LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 0, userDID: userDID, defaults: defaults))
-    #expect(!LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 2, userDID: userDID, defaults: defaults))
-    #expect(LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 3, userDID: userDID, defaults: defaults))
+    #expect(
+      !LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 0, userDID: userDID, defaults: defaults)
+    )
+    #expect(
+      !LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 2, userDID: userDID, defaults: defaults)
+    )
+    #expect(
+      LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 3, userDID: userDID, defaults: defaults))
 
     LabyrinthBackupJITCoordinator.markConfigured(true, for: userDID, defaults: defaults)
-    #expect(!LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 5, userDID: userDID, defaults: defaults))
+    #expect(
+      !LabyrinthBackupJITCoordinator.shouldShowJITBanner(encryptedMessageCount: 5, userDID: userDID, defaults: defaults)
+    )
+  }
+}
+
+extension OnboardingTwoPillarTests {
+  @Test("Detached commit batch-pins unique valid feeds in order with one persist and invalidation")
+  @MainActor
+  func commitLensCalibrationBatchPinsValidUniqueFeedsInOrder() async throws {
+    let suiteName = "test.onboarding.pinbatch.\(UUID().uuidString)"
+    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthpinbatch"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
+    let preferences = Preferences(accountDID: userDID)
+    preferences.pinnedFeeds = ["following"]
+
+    var (readCount, persistCount, invalidateCount) = (0, 0, 0)
+    let actions = FeedLibraryActions(
+      accountDID: userDID,
+      read: {
+        readCount += 1
+        return preferences
+      },
+      persist: { _ in
+        persistCount += 1
+        return .synced
+      },
+      invalidate: { invalidateCount += 1 }
+    )
+
+    let feedAlpha = "at://did:plc:synthfeed/app.bsky.feed.generator/alpha"
+    let feedBeta = "at://did:plc:synthfeed/app.bsky.feed.generator/beta"
+    let feedGamma = "at://did:plc:synthfeed/app.bsky.feed.generator/gamma"
+    let payload = LensCalibrationCommitPayload(
+      userDID: userDID, didsToFollow: [], originalsOnlyDIDs: [],
+      quietedClusterIDs: [],
+      pinnedFeedURIs: [feedAlpha, "not-a-valid-uri", feedBeta, feedAlpha, feedGamma]
+    )
+
+    let task = manager.commitLensCalibration(
+      payload: payload, feedLibraryActions: actions,
+      sharedDefaultsOverride: isolatedDefaults, smartFilterDefaultsOverride: isolatedDefaults
+    )
+    await task.value
+
+    #expect(readCount == 1)
+    #expect(persistCount == 1)
+    #expect(invalidateCount == 1)
+    #expect(preferences.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
+    #expect(actions.pinnedFeeds == ["following", feedAlpha, feedBeta, feedGamma])
+  }
+
+  @Test("Detached commit skips feed library persist and invalidation for empty or malformed URIs")
+  @MainActor
+  func commitLensCalibrationSkipsPinningForEmptyOrMalformedURIs() async throws {
+    let suiteName = "test.onboarding.pinskip.\(UUID().uuidString)"
+    let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+    let userDID = "did:plc:synthpinskip"
+    let manager = OnboardingManager(accountDID: userDID, userDefaults: isolatedDefaults)
+    let preferences = Preferences(accountDID: userDID)
+    preferences.pinnedFeeds = ["following"]
+
+    var (readCount, persistCount, invalidateCount) = (0, 0, 0)
+    let actions = FeedLibraryActions(
+      accountDID: userDID,
+      read: {
+        readCount += 1
+        return preferences
+      },
+      persist: { _ in
+        persistCount += 1
+        return .synced
+      },
+      invalidate: { invalidateCount += 1 }
+    )
+
+    for pinnedFeedURIs in [[], ["", "not-a-valid-uri", "https://example.com/feed"]] {
+      let payload = LensCalibrationCommitPayload(
+        userDID: userDID, didsToFollow: [], originalsOnlyDIDs: [],
+        quietedClusterIDs: [], pinnedFeedURIs: pinnedFeedURIs
+      )
+      let task = manager.commitLensCalibration(
+        payload: payload, feedLibraryActions: actions,
+        sharedDefaultsOverride: isolatedDefaults, smartFilterDefaultsOverride: isolatedDefaults
+      )
+      await task.value
+    }
+
+    #expect(readCount == 0)
+    #expect(persistCount == 0)
+    #expect(invalidateCount == 0)
+    #expect(preferences.pinnedFeeds == ["following"])
+    #expect(actions.pinnedFeeds.isEmpty)
   }
 }

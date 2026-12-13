@@ -24,6 +24,7 @@ struct NotificationsView: View {
   @State private var expandedFollowGroupIDs: Set<String> = []
   /// Grouped notification whose full actor list sheet is open.
   @State private var inspectingActorsGroup: GroupedNotification?
+  @State private var isFoldedSpamExpanded = false
   @State private var capturedCatchUpUnreadCount = 0
   @State private var catchUpRefreshTick = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -324,7 +325,7 @@ struct NotificationsView: View {
         )
       } else if (viewModel.isLoading || viewModel.isRefreshing) && viewModel.groupedNotifications.isEmpty {
         loadingView
-      } else if viewModel.groupedNotifications.isEmpty {
+      } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty {
         emptyView
       } else {
         notificationsList(navigationPath: navigationPath)
@@ -434,7 +435,7 @@ struct NotificationsView: View {
           .padding(.vertical, Space.xl)
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        } else if viewModel.groupedNotifications.isEmpty && appState.circlesEnabled {
+        } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty && appState.circlesEnabled {
           emptyView
             .padding(.vertical, Space.xxl)
             .listRowSeparator(.hidden)
@@ -522,6 +523,37 @@ struct NotificationsView: View {
                 .listRowSeparator(isLast ? .visible : .hidden, edges: .bottom)
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+              }
+            }
+          }
+
+          if !viewModel.foldedSpamNotifications.isEmpty {
+            FoldedSpamNotificationsRow(
+              count: viewModel.foldedSpamCount,
+              isExpanded: $isFoldedSpamExpanded
+            )
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.vertical, Space.sm)
+            .catbirdMeasure(.feed)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+
+            if isFoldedSpamExpanded {
+              ForEach(viewModel.foldedSpamNotifications) { group in
+                NotificationCard(
+                  group: group,
+                  onTap: { destination in
+                    navigationPath.wrappedValue.append(destination)
+                  }, path: navigationPath,
+                  isFollowExpanded: false,
+                  onToggleFollowExpanded: {},
+                  onInspectActors: { inspectingActorsGroup = group }
+                )
+                .equatable()
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.visible)
                 .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
               }
             }

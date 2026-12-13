@@ -91,7 +91,6 @@ extension NativeFeedRowSupport {
     /// so they render natively in `NativeFeedPostCell` with identical geometry to `FeedExpandedThread`.
     let twoPostSliceParentBox: NativeFeedRowPostBox?
     let twoPostSliceChildURI: ATProtocolURI?
-    let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
@@ -107,7 +106,6 @@ extension NativeFeedRowSupport {
         twoPostSliceParentBox = nil
         twoPostSliceChildURI = nil
       }
-      intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
       isSmartFilterPending = cached.isSmartFilterPending
     }
@@ -126,7 +124,7 @@ extension NativeFeedRowSupport {
   /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
   ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated/5+-gallery quotes)
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
-  /// - Smart Filter and intent states: `FeedPostRow`
+  /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
@@ -193,7 +191,7 @@ extension NativeFeedRowSupport {
         return .hosted(.replyContext)
       }
     }
-    if entry.intentHiddenRuleText != nil || entry.smartFilterCollapseRuleID != nil {
+    if entry.smartFilterCollapseRuleID != nil {
       return .hosted(.rowFilter)
     }
     if entry.isSmartFilterPending { return .hosted(.pendingClassification) }

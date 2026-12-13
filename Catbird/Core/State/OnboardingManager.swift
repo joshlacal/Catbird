@@ -23,9 +23,9 @@ public enum OnboardingFlowState: Equatable, Sendable {
 }
 
 public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
-  case cool = 80         // maxRageBaitPermille = 80: also folds replies and quotes that turn into arguments
-  case warm = 250        // maxRageBaitPermille = 250 (default)
-  case unfiltered = 1000 // maxRageBaitPermille = 1000: no tone filtering
+  case cool = 80  // maxRageBaitPermille = 80: also folds replies and quotes that turn into arguments
+  case warm = 250  // maxRageBaitPermille = 250 (default)
+  case unfiltered = 1000  // maxRageBaitPermille = 1000: no tone filtering
 
   public var id: Int { rawValue }
 
@@ -39,9 +39,16 @@ public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
 
   public var subtitle: String {
     switch self {
-    case .cool: String(localized: "Fold replies and quotes that turn into arguments", comment: "Onboarding explanation for showing fewer arguments.")
-    case .warm: String(localized: "Keep disagreement, skip posts made to provoke", comment: "Onboarding explanation for the default tone setting.")
-    case .unfiltered: String(localized: "Show everything as it’s posted", comment: "Onboarding explanation for no tone filtering.")
+    case .cool:
+      String(
+        localized: "Fold replies and quotes that turn into arguments",
+        comment: "Onboarding explanation for showing fewer arguments.")
+    case .warm:
+      String(
+        localized: "Keep disagreement, skip posts made to provoke",
+        comment: "Onboarding explanation for the default tone setting.")
+    case .unfiltered:
+      String(localized: "Show everything as it’s posted", comment: "Onboarding explanation for no tone filtering.")
     }
   }
 }
@@ -113,17 +120,17 @@ extension Notification.Name {
 @Observable
 final class OnboardingManager {
   // MARK: - Properties
-  
+
   private let logger = Logger(subsystem: "blue.catbird", category: "OnboardingManager")
   private let defaults: UserDefaults
-  
+
   /// Current account DID scoping this manager instance
   var accountDID: String?
-  
+
   // Onboarding completion states
   var hasCompletedWelcome: Bool = false
   var hasSeenSettingsTip: Bool = false
-  
+
   // Control visibility of welcome sheet
   var showWelcomeSheet: Bool = false
   /// True when the user explicitly chose to rerun onboarding from Settings or Replay Tips.
@@ -145,7 +152,7 @@ final class OnboardingManager {
 
   @ObservationIgnored private var detachedCommitTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var activeCommitIDs: [String: UUID] = [:]
-  
+
   // UserDefaults keys for persistence
   private enum UserDefaultsKeys {
     static let hasCompletedWelcome = "onboarding.hasCompletedWelcome"
@@ -253,24 +260,24 @@ final class OnboardingManager {
       self.tasteControls = tasteControls
     }
   }
-  
+
   /// Set when the user asks to replay tips; the app resets TipKit's datastore before configuring it on next launch.
   static let resetTipsOnNextLaunchKey = "tips.resetOnNextLaunch"
-  
+
   // Current onboarding version - increment when adding new flows
   private let currentOnboardingVersion = 1
-  
+
   // MARK: - Initialization
-  
+
   init(accountDID: String? = nil, userDefaults: UserDefaults = .standard) {
     self.accountDID = accountDID
     self.defaults = userDefaults
     loadOnboardingState()
     logger.debug("OnboardingManager initialized for account: \(accountDID ?? "global")")
   }
-  
+
   // MARK: - Account Configuration
-  
+
   /// Configure manager for a specific account DID
   func configure(accountDID: String) {
     if let previousDID = self.accountDID, previousDID != accountDID {
@@ -296,7 +303,7 @@ final class OnboardingManager {
     detachedCommitTasks.removeAll()
     activeCommitIDs.removeAll()
   }
-  
+
   /// Helper to generate scoped UserDefaults keys
   func scopedKey(_ key: String, for did: String? = nil) -> String {
     let targetDID = did ?? accountDID
@@ -305,9 +312,9 @@ final class OnboardingManager {
     }
     return key
   }
-  
+
   // MARK: - State Management
-  
+
   /// Load onboarding state from UserDefaults and sync with TipKit
   private func loadOnboardingState() {
     let savedVersion = defaults.integer(forKey: UserDefaultsKeys.onboardingVersion)
@@ -315,46 +322,48 @@ final class OnboardingManager {
       logger.info("Onboarding version updated from \(savedVersion) to \(self.currentOnboardingVersion)")
       resetOnboardingForNewVersion()
     }
-    
+
     let welcomeKey = scopedKey(UserDefaultsKeys.hasCompletedWelcome)
     self.hasCompletedWelcome = defaults.bool(forKey: welcomeKey)
     self.hasSeenSettingsTip = defaults.bool(forKey: UserDefaultsKeys.hasSeenSettingsTip)
     self.showResumableLensPill = defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding))
     self.pendingCommitRetry = pendingCommitRetryState(for: accountDID)
-    
+
     // Invalidate tip if already seen
     Task {
       if self.hasSeenSettingsTip {
         self.settingsAccessTip.invalidate(reason: .actionPerformed)
       }
     }
-    
-    logger.debug("Loaded onboarding state - welcome: \(self.hasCompletedWelcome), settings: \(self.hasSeenSettingsTip) for account: \(self.accountDID ?? "global")")
+
+    logger.debug(
+      "Loaded onboarding state - welcome: \(self.hasCompletedWelcome), settings: \(self.hasSeenSettingsTip) for account: \(self.accountDID ?? "global")"
+    )
   }
-  
+
   /// Save onboarding state to UserDefaults
   private func saveOnboardingState(for did: String? = nil) {
     let welcomeKey = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
     defaults.set(self.hasCompletedWelcome, forKey: welcomeKey)
     defaults.set(self.hasSeenSettingsTip, forKey: UserDefaultsKeys.hasSeenSettingsTip)
     defaults.set(self.currentOnboardingVersion, forKey: UserDefaultsKeys.onboardingVersion)
-    
+
     logger.debug("Saved onboarding state for account: \(did ?? self.accountDID ?? "global")")
   }
-  
+
   /// Reset onboarding state for new app version
   private func resetOnboardingForNewVersion() {
     defaults.set(self.currentOnboardingVersion, forKey: UserDefaultsKeys.onboardingVersion)
   }
-  
+
   // MARK: - Account Scoped Queries
-  
+
   /// Check if a specific account DID has completed welcome onboarding
   func hasCompletedWelcome(for did: String) -> Bool {
     let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
     return defaults.bool(forKey: key)
   }
-  
+
   /// Set onboarding completion for a specific account DID
   func setCompletedWelcome(_ completed: Bool, for did: String) {
     let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
@@ -363,13 +372,13 @@ final class OnboardingManager {
       hasCompletedWelcome = completed
     }
   }
-  
+
   /// Get saved step for an account DID
   func savedStep(for did: String) -> Int {
     let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
     return defaults.integer(forKey: key)
   }
-  
+
   /// Save step progress for an account DID
   func saveStep(_ step: Int, for did: String) {
     let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
@@ -432,9 +441,9 @@ final class OnboardingManager {
     showWelcomeSheet = true
     logger.info("Presenting manual welcome onboarding replay at step \(clampedStep) for: \(targetDID ?? "global")")
   }
-  
+
   // MARK: - Onboarding Actions
-  
+
   /// Check if user should see welcome onboarding after first successful login
   @MainActor
   func checkForWelcomeOnboarding(for did: String? = nil, isFirstLogin: Bool = false) {
@@ -480,7 +489,7 @@ final class OnboardingManager {
     }
     return hasCompletedWelcome
   }
-  
+
   /// Mark welcome onboarding as completed
   @MainActor
   func completeWelcomeOnboarding(for did: String? = nil) {
@@ -489,7 +498,7 @@ final class OnboardingManager {
     showWelcomeSheet = false
     isManualWelcomeReplay = false
     requestedWelcomeStartStep = nil
-    
+
     if let targetDID {
       setCompletedWelcome(true, for: targetDID)
       saveStep(0, for: targetDID)
@@ -500,22 +509,22 @@ final class OnboardingManager {
     }
     logger.info("Welcome onboarding completed for: \(targetDID ?? "global")")
   }
-  
+
   /// Mark settings tip as seen and invalidate TipKit tip
   @MainActor
   func markSettingsTipAsSeen() {
     hasSeenSettingsTip = true
     saveOnboardingState()
-    
+
     Task {
       settingsAccessTip.invalidate(reason: .actionPerformed)
     }
-    
+
     logger.info("Settings tip marked as seen")
   }
-  
+
   // MARK: - Utility Methods
-  
+
   /// Reset all onboarding state (for testing or "show tips again" feature)
   @MainActor
   func resetAllOnboarding(for did: String? = nil) {
@@ -525,7 +534,7 @@ final class OnboardingManager {
     showWelcomeSheet = false
     isManualWelcomeReplay = false
     requestedWelcomeStartStep = nil
-    
+
     if let targetDID {
       setCompletedWelcome(false, for: targetDID)
       saveStep(0, for: targetDID)
@@ -533,38 +542,38 @@ final class OnboardingManager {
       defaults.set(true, forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
     }
     saveOnboardingState(for: targetDID)
-    
+
     // TipKit can only reset its datastore before Tips.configure runs, so defer it to the next launch.
     defaults.set(true, forKey: Self.resetTipsOnNextLaunchKey)
-    
+
     logger.info("All onboarding state reset for: \(targetDID ?? "global")")
   }
-  
+
   /// Force the settings tip to show again (for debugging)
   @MainActor
   func forceShowSettingsTip() {
     hasSeenSettingsTip = false
     saveOnboardingState()
-    
+
     Task {
       settingsAccessTip.invalidate(reason: .actionPerformed)
       logger.info("Settings tip invalidated and reset for debugging")
     }
   }
-  
+
   /// Check if all onboarding has been completed
   var hasCompletedAllOnboarding: Bool {
     return hasCompletedWelcome && hasSeenSettingsTip
   }
-  
+
   // MARK: - Signup Queue Management (G67)
-  
+
   public struct SignupQueueState: Equatable, Sendable {
     public var isQueued: Bool
     public var placeInQueue: Int?
     public var estimatedTimeMs: Int?
     public var lastChecked: Date
-    
+
     public init(
       isQueued: Bool = false,
       placeInQueue: Int? = nil,
@@ -577,7 +586,7 @@ final class OnboardingManager {
       self.lastChecked = lastChecked
     }
   }
-  
+
   /// Check signup queue status via com.atproto.temp.checkSignupQueue
   @MainActor
   func checkSignupQueue(client: ATProtoClient) async throws -> ComAtprotoTempCheckSignupQueue.Output? {
@@ -913,16 +922,13 @@ final class OnboardingManager {
       }
     }
 
-    for uriString in request.pinnedFeedURIs {
+    if !request.pinnedFeedURIs.isEmpty {
       guard !Task.isCancelled else { return outcome }
-      let pinned = await pinFeedURI(
-        uriString,
+      outcome.failedPinnedFeedURIs = await pinFeedURIs(
+        request.pinnedFeedURIs,
         feedLibraryActions: request.feedLibraryActions,
         customFeedPinExecutor: request.customFeedPinExecutor
       )
-      if !pinned {
-        outcome.failedPinnedFeedURIs.append(uriString)
-      }
     }
 
     if !signaledInitialSuccess, request.followChunks.isEmpty, !request.pinnedFeedURIs.isEmpty,
@@ -934,27 +940,38 @@ final class OnboardingManager {
     return outcome
   }
 
-  private nonisolated static func pinFeedURI(
-    _ uriString: String,
+  private nonisolated static func pinFeedURIs(
+    _ uriStrings: [String],
     feedLibraryActions: FeedLibraryActions?,
     customFeedPinExecutor: (@Sendable (String) async throws -> Void)?
-  ) async -> Bool {
+  ) async -> [String] {
     if let customFeedPinExecutor {
-      do {
-        try await customFeedPinExecutor(uriString)
-        return true
-      } catch {
-        return false
+      var failed: [String] = []
+      for uriString in uriStrings {
+        guard !Task.isCancelled else { return failed }
+        do {
+          try await customFeedPinExecutor(uriString)
+        } catch {
+          failed.append(uriString)
+        }
       }
+      return failed
     }
-    guard let feedLibraryActions, let uri = try? ATProtocolURI(uriString: uriString) else {
-      return false
+
+    var seen = Set<String>()
+    let parsedEntries: [(raw: String, uri: ATProtocolURI)] = uriStrings.compactMap { uriString in
+      guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
+      let canonical = uri.uriString()
+      guard seen.insert(canonical).inserted else { return nil }
+      return (uriString, uri)
     }
+    guard !parsedEntries.isEmpty else { return [] }
+    guard let feedLibraryActions else { return parsedEntries.map(\.raw) }
     do {
-      _ = try await feedLibraryActions.add(uri, to: .pinned)
-      return true
+      _ = try await feedLibraryActions.add(parsedEntries.map(\.uri), to: .pinned)
+      return []
     } catch {
-      return false
+      return parsedEntries.map(\.raw)
     }
   }
 

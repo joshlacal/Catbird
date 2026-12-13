@@ -136,7 +136,7 @@ struct AskCatbirdThreadDigestCard: View {
     AskCatbirdThreadDigestPolicy.isEligible(
       visibilityContext: visibilityContext,
       isCopilotAvailable: CopilotAvailability.isAvailable,
-      isSettingEnabled: AskCatbirdSettings.shared.showThreadSummarizePill,
+      isSettingEnabled: AskCatbirdSettings.shared.showThreadSummarizePill(for: appState.userDID),
       accountDID: appState.userDID,
       isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
       allowsGeneralContent: appState.ageAccess.allows(.generalContent),

@@ -577,6 +577,38 @@ struct ModerationPreferenceTests {
         #expect(!matches(word(targets: []), text: "cafe"))
     }
 
+    @Test("Full preference sync preserves server isBetaUser and extraFields on BskyAppStatePref")
+    @MainActor
+    func fullSyncPreservesBskyAppStateBetaFlagAndExtraFields() async throws {
+        let extraFields: [String: ATProtoData] = ["serverManagedFlag": .bool(true)]
+        let fixture = SafetyPreferencesFixture(items: [
+            .bskyAppStatePref(
+                AppBskyActorDefs.BskyAppStatePref(
+                    activeProgressGuide: nil,
+                    isBetaUser: true,
+                    queuedNudges: ["existing-nudge"],
+                    nuxs: nil,
+                    extraFields: extraFields
+                )
+            )
+        ])
+        let (manager, local) = try fixture.makeManager()
+        local.activeProgressGuide = "onboarding-v2"
+        local.queuedNudges = ["updated-nudge"]
+
+        try await manager.saveAndSyncPreferences(local)
+
+        let syncedAppState = fixture.items.compactMap { item -> AppBskyActorDefs.BskyAppStatePref? in
+            if case .bskyAppStatePref(let value) = item { return value }
+            return nil
+        }.first
+        let appState = try #require(syncedAppState)
+        #expect(appState.activeProgressGuide?.guide == "onboarding-v2")
+        #expect(appState.queuedNudges == ["updated-nudge"])
+        #expect(appState.isBetaUser == true)
+        #expect(appState.extraFields == extraFields)
+    }
+
 }
 
 

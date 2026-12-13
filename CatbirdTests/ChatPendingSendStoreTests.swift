@@ -46,7 +46,7 @@ struct ChatPendingSendStoreTests {
   }
 
   @Test("Bluesky pending sends persist text, embed, reply, timestamp, and failure reason across restarts")
-  func blueskyPersistenceRoundTrip() throws {
+  func blueskyPersistenceRoundTrip() async throws {
     let dir = try makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let keychain = FakeChatPendingSendKeychain()
@@ -73,9 +73,11 @@ struct ChatPendingSendStoreTests {
     let firstStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
     firstStore.replaceBlueskyPendingSends([record], for: key)
     #expect(firstStore.hasFailedSend(for: key) == true)
+    await firstStore.flush(accountDID: "did:plc:alice")
 
     // Simulate cold relaunch with a brand-new store instance reading from the same directory.
     let restartedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await restartedStore.ensureHydrated(accountDID: "did:plc:alice")
     let restored = restartedStore.blueskyPendingSends(for: key)
     #expect(restored == [record])
     #expect(restartedStore.hasFailedSend(for: key) == true)
@@ -89,7 +91,7 @@ struct ChatPendingSendStoreTests {
   }
 
   @Test("Cold launch converts stale .sending records to .failed Not Delivered for both Bluesky and MLS")
-  func coldLaunchConvertsStaleSendingToFailed() throws {
+  func coldLaunchConvertsStaleSendingToFailed() async throws {
     let dir = try makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let keychain = FakeChatPendingSendKeychain()
@@ -121,9 +123,11 @@ struct ChatPendingSendStoreTests {
       ],
       for: mlsKey
     )
+    await firstStore.flush(accountDID: "did:plc:alice")
 
     // Fresh store instance simulates cold launch after crash/termination mid-send.
     let restartedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await restartedStore.ensureHydrated(accountDID: "did:plc:alice")
     let restoredDM = try #require(restartedStore.blueskyPendingSends(for: dmKey).first)
     let restoredMLS = try #require(restartedStore.mlsPendingSends(for: mlsKey).first)
 
@@ -134,7 +138,7 @@ struct ChatPendingSendStoreTests {
   }
 
   @Test("MLS pending sends are encrypted at rest with a Keychain-backed key and never write plaintext to disk")
-  func mlsPendingSendsEncryptedAtRest() throws {
+  func mlsPendingSendsEncryptedAtRest() async throws {
     let dir = try makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let keychain = FakeChatPendingSendKeychain()
@@ -156,6 +160,7 @@ struct ChatPendingSendStoreTests {
       state: .failed("No network")
     )
     store.replaceMLSPendingSends([pending], for: key)
+    await store.flush(accountDID: accountDID)
 
     // Keychain must hold the per-account symmetric key.
     #expect(keychain.hasKey(service: ChatPendingSendStore.keychainService, account: accountDID) == true)
@@ -170,17 +175,19 @@ struct ChatPendingSendStoreTests {
 
     // Cold-launch store with the same Keychain decrypts cleanly.
     let restartedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await restartedStore.ensureHydrated(accountDID: accountDID)
     let restored = restartedStore.mlsPendingSends(for: key)
     #expect(restored == [pending])
 
     // Without the Keychain key, encrypted bytes cannot be restored.
     let emptyKeychain = FakeChatPendingSendKeychain()
     let lockedStore = ChatPendingSendStore(storageDirectory: dir, keychain: emptyKeychain)
+    await lockedStore.ensureHydrated(accountDID: accountDID)
     #expect(lockedStore.mlsPendingSends(for: key).isEmpty)
   }
 
   @Test("Account isolation and removeAll wipes memory, disk files, and Keychain key for only that account")
-  func accountIsolationAndWipe() throws {
+  func accountIsolationAndWipe() async throws {
     let dir = try makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let keychain = FakeChatPendingSendKeychain()
@@ -219,8 +226,10 @@ struct ChatPendingSendStoreTests {
       for: bobKey
     )
 
+    await store.flush()
+
     // Wipe Alice (sign-out / removal / retirement).
-    store.removeAll(accountDID: alice)
+    await store.removeAllAndWait(accountDID: alice)
 
     #expect(store.blueskyPendingSends(for: aliceKey).isEmpty)
     #expect(store.mlsPendingSends(for: aliceKey).isEmpty)
@@ -282,6 +291,7 @@ struct ChatPendingSendStoreTests {
     let firstSent = await firstSource.sendMessage(text: "Will retry later", embed: nil, replyTo: nil)
     #expect(firstSent == false)
     #expect(store.hasFailedSend(for: key) == true)
+    await store.flush(accountDID: "did:plc:alice")
 
     // Second session (reopening thread after restart): hydrates failed bubble and retries successfully.
     shouldSucceed = true
@@ -308,6 +318,7 @@ struct ChatPendingSendStoreTests {
       pendingSendStore: restartedStore
     )
 
+    await secondSource.loadMessages()
     let restored = try #require(secondSource.pendingSends.first)
     #expect(restored.text == "Will retry later")
     await secondSource.retryFailedSend(pendingID: restored.id)
@@ -347,6 +358,7 @@ struct ChatPendingSendStoreTests {
     )
     firstSource.failPendingSend(id: pendingID, reason: "Offline")
     #expect(store.hasFailedSend(for: key) == true)
+    await store.flush(accountDID: "did:plc:alice")
 
     // Simulate cold restart and reopening the encrypted thread.
     let restartedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
@@ -357,6 +369,7 @@ struct ChatPendingSendStoreTests {
       pendingSendStore: restartedStore
     )
 
+    await secondSource.loadMessages()
     let restored = try #require(secondSource.pendingSends.first)
     #expect(restored.id == pendingID)
     #expect(restored.clientMessageID == "stable-client-id-42")

@@ -93,7 +93,7 @@ public struct WelcomeOnboardingView: View {
             appState.onboardingManager.signupQueueState = nil
             appState.onboardingManager.showWelcomeSheet = false
             closeOnboardingSheet()
-            try? await AppStateManager.shared.authentication.removeAccount(did: did)
+            try? await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: true)
           }
         }
       )
