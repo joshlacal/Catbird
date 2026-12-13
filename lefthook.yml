@@ -27,7 +27,7 @@ pre-commit:
       fail_text: "Design-system lint failed. Fix violations or review .design-lint-budget.json."
 
     swiftlint:
-      glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests}/**.swift"
+      glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests,Packages/CatbirdShared,Packages/CatbirdMacros}/**.swift"
       run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
       fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
 

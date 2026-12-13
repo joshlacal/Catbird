@@ -3,10 +3,10 @@
 //  Catbird
 //
 
-import SwiftUI
 import Petrel
-import os
 import PhotosUI
+import SwiftUI
+import os
 
 private let pcActionsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerActions")
 
@@ -18,6 +18,14 @@ extension PostComposerViewUIKit {
       defer { pendingPasteCount -= 1 }
       await vm.handleMediaPaste(providers)
     }
+  }
+
+  func handleDroppedImageProviders(_ providers: [NSItemProvider], to vm: PostComposerViewModel) -> Bool {
+    guard !isSubmitting, vm.canAddMoreMedia else { return false }
+    let accepted = providers.filter(ComposerImageInput.canAcceptDrop)
+    guard !accepted.isEmpty else { return false }
+    attachPastedImages(accepted, to: vm)
+    return true
   }
 
   

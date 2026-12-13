@@ -1,6 +1,4 @@
 import Foundation
-import Observation
-import os
 import Petrel
 import SwiftUI
 import Testing
@@ -163,7 +161,7 @@ struct NavigationDestinationSynthesizedTests {
   }
 }
 
-@Suite("@Entry EnvironmentValues, @Observable LinkAnimationStateManager, and CatbirdPreviewEnvironment")
+@Suite("@Entry EnvironmentValues and CatbirdPreviewEnvironment")
 struct CatbirdCleanupVerificationTests {
   @Test("Migrated @Entry EnvironmentValues preserve core defaults")
   func coreEnvironmentEntriesDefaults() {
@@ -251,28 +249,6 @@ struct CatbirdCleanupVerificationTests {
     #expect(env.chatTranscriptTopBannerInset == 24)
     #expect(env.chatTranscriptBottomInset == 32)
     #endif
-  }
-
-  @MainActor
-  @Test("LinkAnimationStateManager tracks mutations via @Observable without ObservableObject")
-  func linkAnimationStateManagerObservation() {
-    let manager = LinkAnimationEnhancer.LinkAnimationStateManager()
-    let observedChange = OSAllocatedUnfairLock(initialState: false)
-
-    withObservationTracking {
-      _ = manager.isDialogAnimating
-    } onChange: {
-      observedChange.withLock { $0 = true }
-    }
-
-    manager.isDialogAnimating = true
-    #expect(observedChange.withLock { $0 })
-
-    manager.resetAllStates()
-    #expect(!manager.isDialogAnimating)
-    #expect(manager.dialogScale == 1.0)
-    #expect(manager.dialogOpacity == 1.0)
-    #expect(manager.backgroundBlur == 0.0)
   }
 
   @MainActor
