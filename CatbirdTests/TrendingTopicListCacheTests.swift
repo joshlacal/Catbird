@@ -480,12 +480,14 @@ struct TrendingTopicCacheCleanupWiringTests {
     for signature in [
       "func logout(isManual: Bool = true, erasingChats: Bool = false) async",
       "private func retireSessionEndedAccount(_ did: String) async",
-      "func removeAccount(_ userDID: String) async throws"
+      "func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws"
     ] {
       let body = try #require(functionBody(signature, in: manager), "Missing \(signature)")
       #expect(body.contains("TrendingTopicsDiskCache.remove(accountDID:"), "\(signature) must delete stored trends")
     }
-    let removal = try #require(functionBody("func removeAccount(_ userDID: String) async throws", in: manager))
+    let removal = try #require(
+      functionBody("func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws", in: manager)
+    )
     let deleted = try #require(removal.range(of: "TrendingTopicsDiskCache.remove(accountDID:"))
     let throwingReset = try #require(removal.range(of: "MLSClient.shared.clearStorage"))
     #expect(

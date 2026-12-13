@@ -306,7 +306,7 @@ struct ComposerOutboxTests {
     // Both photos are protected in memory (LiveDraftMediaReferences) and on disk (composer_outbox.json).
     #expect(outbox.heldDraftMediaURLStrings.contains(publishedPhoto.absoluteString))
     #expect(outbox.heldDraftMediaURLStrings.contains(discardedPhoto.absoluteString))
-    let protectedOutcome = sandbox.janitor().removeUnreferenced([
+    let protectedOutcome = await sandbox.janitor().removeUnreferenced([
       publishedPhoto.absoluteString,
       discardedPhoto.absoluteString,
     ])
@@ -315,21 +315,25 @@ struct ComposerOutboxTests {
     #expect(DraftPhotoSandbox.exists(discardedPhoto))
 
     // Publishing itemToPublish removes it from composer_outbox.json and cleans up its photo.
+    var publishedCleanupURLs: Set<String> = []
     await outbox.processAll(
       accountDID: "did:plc:alice",
       targetItemID: itemToPublish.id,
       publish: { _ in },
       cleanupMedia: { urls in
-        _ = sandbox.janitor().removeUnreferenced(urls)
+        publishedCleanupURLs.formUnion(urls)
       }
     )
+    _ = await sandbox.janitor().removeUnreferenced(publishedCleanupURLs)
     #expect(!DraftPhotoSandbox.exists(publishedPhoto))
     #expect(DraftPhotoSandbox.exists(discardedPhoto))
 
     // Discarding itemToDiscard removes it and cleans up its photo.
+    var discardedCleanupURLs: Set<String> = []
     outbox.discard(id: itemToDiscard.id) { urls in
-      _ = sandbox.janitor().removeUnreferenced(urls)
+      discardedCleanupURLs.formUnion(urls)
     }
+    _ = await sandbox.janitor().removeUnreferenced(discardedCleanupURLs)
     #expect(!DraftPhotoSandbox.exists(discardedPhoto))
     #expect(outbox.items.isEmpty)
   }
@@ -413,8 +417,8 @@ struct ComposerOutboxTests {
     let removedAliceMedia = outbox.removeAll(accountDID: "did:plc:alice") { urls in
       cleanedForAlice = urls
       #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
-      _ = sandbox.janitor().removeUnreferenced(urls)
     }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForAlice)
 
     #expect(removedAliceMedia == [alicePhoto.absoluteString])
     #expect(cleanedForAlice == [alicePhoto.absoluteString])
@@ -424,9 +428,11 @@ struct ComposerOutboxTests {
     #expect(FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
 
     // Removing the last remaining account deletes composer_outbox.json from disk.
+    var cleanedForBob: Set<String> = []
     outbox.removeAll(accountDID: "did:plc:bob") { urls in
-      _ = sandbox.janitor().removeUnreferenced(urls)
+      cleanedForBob = urls
     }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForBob)
     #expect(outbox.items.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
     #expect(!DraftPhotoSandbox.exists(bobPhoto))

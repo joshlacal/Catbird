@@ -1064,6 +1064,7 @@ final class PostComposerViewModel {
   /// composition the write was started for; a file the write created becomes one of its files.
   func rememberDraftImageFile(_ file: DraftImageWrite, for id: UUID, data: Data, claim: ComposerDraftClaim?) {
     draftImageFiles[id] = DraftImageFile(data: data, urlString: file.urlString)
+    LiveDraftMediaReferences.recordMutation()
     noteCreatedDraftImageFile(file, claim: claim)
   }
 
