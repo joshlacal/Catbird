@@ -46539,124 +46539,124 @@
     "text": "  var currentDeviceId: String? = nil"
   },
   {
+    "text": "struct MLSOrdinaryConversationDetailView: View {",
     "violation": {
       "severity": "error",
+      "ruleIdentifier": "type_body_length",
       "location": {
-        "line": 39,
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
+        "line": 39,
         "character": 1
       },
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleName": "Type Body Length",
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1352 lines",
-      "ruleIdentifier": "type_body_length"
-    },
-    "text": "struct MLSOrdinaryConversationDetailView: View {"
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1126 lines"
+    }
   },
   {
+    "text": "  private func topBannersInset(for dataSource: MLSConversationDataSource) -> some View {",
     "violation": {
       "location": {
-        "line": 568,
         "character": 11,
+        "line": 555,
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift"
       },
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "reason": "Function should have complexity 10 or less; currently complexity is 12",
       "ruleIdentifier": "cyclomatic_complexity",
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "reason": "Function should have complexity 10 or less; currently complexity is 13",
       "ruleName": "Cyclomatic Complexity",
       "severity": "warning"
-    },
-    "text": "  private func topBannersInset(for dataSource: MLSConversationDataSource) -> some View {"
+    }
   },
   {
+    "text": "  private func topBannersInset(for dataSource: MLSConversationDataSource) -> some View {",
     "violation": {
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 139 lines",
-      "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "error",
       "location": {
-        "line": 568,
         "character": 11,
-        "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift"
-      }
-    },
-    "text": "  private func topBannersInset(for dataSource: MLSConversationDataSource) -> some View {"
-  },
-  {
-    "violation": {
-      "severity": "warning",
-      "reason": "Function should have complexity 10 or less; currently complexity is 11",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "location": {
-        "line": 740,
-        "character": 11,
+        "line": 555,
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift"
       },
+      "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 147 lines",
+      "ruleName": "Function Body Length",
+      "severity": "error"
+    }
+  },
+  {
+    "violation": {
+      "location": {
+        "line": 735,
+        "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
+        "character": 11
+      },
+      "reason": "Function should have complexity 10 or less; currently complexity is 11",
+      "ruleDescription": "Complexity of function bodies should be limited.",
       "ruleName": "Cyclomatic Complexity",
-      "ruleDescription": "Complexity of function bodies should be limited."
+      "ruleIdentifier": "cyclomatic_complexity",
+      "severity": "warning"
     },
     "text": "  private func makeComposerConfig(for dataSource: MLSConversationDataSource) -> InlineComposerConfig? {"
   },
   {
     "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
       "location": {
-        "line": 740,
+        "line": 735,
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
         "character": 11
       },
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 135 lines",
       "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 126 lines",
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
       "severity": "error"
     },
     "text": "  private func makeComposerConfig(for dataSource: MLSConversationDataSource) -> InlineComposerConfig? {"
   },
   {
     "violation": {
-      "ruleName": "Multiple Closures with Trailing Closure",
-      "severity": "warning",
       "location": {
-        "character": 7,
+        "line": 1027,
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
-        "line": 1064
+        "character": 7
       },
       "reason": "Trailing closure syntax should not be used when passing more than one closure argument",
+      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument",
+      "ruleName": "Multiple Closures with Trailing Closure",
       "ruleIdentifier": "multiple_closures_with_trailing_closure",
-      "ruleDescription": "Trailing closure syntax should not be used when passing more than one closure argument"
+      "severity": "warning"
     },
     "text": "    ) {"
   },
   {
+    "text": "  private func initializeConversation() async {",
     "violation": {
       "location": {
         "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
-        "line": 1243,
-        "character": 11
+        "character": 11,
+        "line": 1142
       },
       "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 78 lines",
       "ruleName": "Function Body Length",
-      "severity": "warning"
-    },
-    "text": "  private func initializeConversation() async {"
+      "severity": "warning",
+      "ruleDescription": "Function bodies should not span too many lines"
+    }
   },
   {
+    "text": "#endif",
     "violation": {
-      "ruleIdentifier": "file_length",
-      "ruleDescription": "Files should not span too many lines.",
-      "ruleName": "File Length",
       "location": {
-        "line": 1463,
+        "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift",
         "character": 1,
-        "file": "Catbird/Features/MLSChat/MLSConversationDetailView.swift"
+        "line": 1224
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1463",
-      "severity": "error"
-    },
-    "text": "#endif"
+      "ruleIdentifier": "file_length",
+      "reason": "File should contain 1000 lines or less: currently contains 1224",
+      "ruleName": "File Length",
+      "severity": "error",
+      "ruleDescription": "Files should not span too many lines."
+    }
   },
   {
     "violation": {
@@ -55424,7 +55424,7 @@
       "ruleIdentifier": "statement_position",
       "ruleName": "Statement Position"
     },
-    "text": "        if isLoadingProviders { Section { ProgressView(\"Loading servers\u2026\") } }"
+    "text": "        if isLoadingProviders { Section { ProgressView(\"Loading servers…\") } }"
   },
   {
     "violation": {
@@ -55918,7 +55918,7 @@
       "ruleDescription": "Else and catch should be on the same line, one space after the previous declaration",
       "ruleName": "Statement Position"
     },
-    "text": "        } else if isLoading { ProgressView(\"Loading Bluesky preferences\u2026\") }"
+    "text": "        } else if isLoading { ProgressView(\"Loading Bluesky preferences…\") }"
   },
   {
     "violation": {
@@ -57269,34 +57269,19 @@
     "text": "}"
   },
   {
+    "text": "}",
     "violation": {
-      "reason": "Class body should span 250 lines or less excluding comments and whitespace: currently spans 296 lines",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleIdentifier": "type_body_length",
-      "ruleName": "Type Body Length",
-      "severity": "warning",
       "location": {
         "file": "Catbird/Features/UnifiedChat/Models/ChatPendingSendStore.swift",
-        "character": 7,
-        "line": 369
-      }
-    },
-    "text": "final class ChatPendingSendStore {"
-  },
-  {
-    "violation": {
-      "ruleIdentifier": "file_length",
-      "severity": "warning",
-      "ruleName": "File Length",
-      "location": {
         "character": 1,
-        "file": "Catbird/Features/UnifiedChat/Models/ChatPendingSendStore.swift",
-        "line": 730
+        "line": 849
       },
-      "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 400 lines or less: currently contains 730"
-    },
-    "text": "}"
+      "ruleIdentifier": "file_length",
+      "reason": "File should contain 400 lines or less: currently contains 849",
+      "ruleName": "File Length",
+      "severity": "warning",
+      "ruleDescription": "Files should not span too many lines."
+    }
   },
   {
     "text": "  static func isInLeadingEdge(x: CGFloat, containerWidth: CGFloat, isRightToLeft: Bool) -> Bool {",
@@ -57314,79 +57299,79 @@
     }
   },
   {
-    "text": "struct MLSMessageAdapter: UnifiedChatMessage {",
     "violation": {
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 609 lines",
       "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "severity": "error",
+      "ruleDescription": "Type bodies should not span too many lines",
       "location": {
-        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
         "character": 1,
+        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
         "line": 46
-      }
-    }
+      },
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 659 lines"
+    },
+    "text": "struct MLSMessageAdapter: UnifiedChatMessage {"
   },
   {
-    "text": "  static func sortedForDisplay(_ messages: [MLSMessageAdapter]) -> [MLSMessageAdapter] {",
     "violation": {
-      "reason": "Function should have complexity 10 or less; currently complexity is 12",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
-        "line": 433,
-        "character": 3
-      },
       "ruleName": "Cyclomatic Complexity",
       "ruleIdentifier": "cyclomatic_complexity",
       "severity": "warning",
-      "ruleDescription": "Complexity of function bodies should be limited."
-    }
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "location": {
+        "character": 3,
+        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
+        "line": 479
+      },
+      "reason": "Function should have complexity 10 or less; currently complexity is 12"
+    },
+    "text": "  static func sortedForDisplay(_ messages: [MLSMessageAdapter]) -> [MLSMessageAdapter] {"
   },
   {
-    "text": "  static func sortedForDisplay(_ messages: [MLSMessageAdapter]) -> [MLSMessageAdapter] {",
     "violation": {
-      "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
       "severity": "warning",
       "ruleDescription": "Function bodies should not span too many lines",
       "location": {
-        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
         "character": 10,
-        "line": 433
+        "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
+        "line": 479
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 59 lines"
-    }
+    },
+    "text": "  static func sortedForDisplay(_ messages: [MLSMessageAdapter]) -> [MLSMessageAdapter] {"
   },
   {
-    "text": "  private static func convertEmbedStatic(_ embed: MLSEmbedData?) -> UnifiedEmbed? {",
     "violation": {
+      "ruleName": "Function Body Length",
       "severity": "warning",
       "location": {
-        "character": 18,
         "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
-        "line": 671
+        "line": 726,
+        "character": 18
       },
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
+      "ruleIdentifier": "function_body_length",
       "ruleDescription": "Function bodies should not span too many lines"
-    }
+    },
+    "text": "  private static func convertEmbedStatic(_ embed: MLSEmbedData?) -> UnifiedEmbed? {"
   },
   {
-    "text": "}",
     "violation": {
       "ruleName": "File Length",
-      "ruleIdentifier": "file_length",
+      "severity": "warning",
       "location": {
         "file": "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift",
-        "character": 1,
-        "line": 741
+        "line": 796,
+        "character": 1
       },
-      "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 400 lines or less: currently contains 741",
-      "severity": "warning"
-    }
+      "reason": "File should contain 400 lines or less: currently contains 796",
+      "ruleIdentifier": "file_length",
+      "ruleDescription": "Files should not span too many lines."
+    },
+    "text": "}"
   },
   {
     "text": "      systemSignature,",
@@ -57525,347 +57510,332 @@
   },
   {
     "violation": {
-      "ruleIdentifier": "implicit_optional_initialization",
       "ruleName": "Implicit Optional Initialization",
       "severity": "warning",
       "location": {
-        "line": 79,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "line": 84,
         "character": 7
       },
-      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
-      "reason": "Optional should be implicitly initialized without nil"
+      "reason": "Optional should be implicitly initialized without nil",
+      "ruleIdentifier": "implicit_optional_initialization",
+      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without."
     },
     "text": "  var react: (@MainActor (_ conversationID: String, _ messageID: String, _ emoji: String, _ action: MLSReactionPayload.ReactionAction) async throws -> Void)? = nil"
   },
   {
     "violation": {
-      "severity": "warning",
-      "reason": "Optional should be implicitly initialized without nil",
       "ruleName": "Implicit Optional Initialization",
       "location": {
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 80,
-        "character": 7
+        "character": 7,
+        "line": 85
       },
       "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
+      "severity": "warning",
+      "reason": "Optional should be implicitly initialized without nil",
       "ruleIdentifier": "implicit_optional_initialization"
     },
     "text": "  var deleteForMe: (@MainActor (_ conversationID: String, _ messageID: String) async throws -> Void)? = nil"
   },
   {
     "violation": {
+      "ruleName": "Implicit Optional Initialization",
       "location": {
-        "character": 7,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 81
+        "character": 7,
+        "line": 86
       },
       "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
-      "ruleName": "Implicit Optional Initialization",
       "severity": "warning",
-      "ruleIdentifier": "implicit_optional_initialization",
-      "reason": "Optional should be implicitly initialized without nil"
+      "reason": "Optional should be implicitly initialized without nil",
+      "ruleIdentifier": "implicit_optional_initialization"
     },
     "text": "  var warmSendServiceAuth: (@MainActor (_ conversationID: String) -> Void)? = nil"
   },
   {
     "violation": {
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1989 lines",
       "location": {
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 151,
-        "character": 7
+        "character": 7,
+        "line": 156
       },
-      "severity": "error"
+      "ruleDescription": "Type bodies should not span too many lines",
+      "severity": "error",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 2257 lines",
+      "ruleIdentifier": "type_body_length"
     },
     "text": "final class MLSConversationDataSource: UnifiedChatDataSource {"
   },
   {
     "violation": {
+      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
+      "reason": "Tuples should have at most 2 members",
       "ruleIdentifier": "large_tuple",
       "ruleName": "Large Tuple",
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 254,
-        "character": 65
-      },
       "severity": "warning",
-      "reason": "Tuples should have at most 2 members"
+      "location": {
+        "line": 261,
+        "character": 65,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
+      }
     },
     "text": "  @ObservationIgnored private var senderIdentityCache: [String: (canonicalDID: String, rootDID: String, isCurrentUser: Bool)] = [:]"
   },
   {
     "violation": {
-      "ruleIdentifier": "cyclomatic_complexity",
       "ruleDescription": "Complexity of function bodies should be limited.",
       "reason": "Function should have complexity 10 or less; currently complexity is 18",
-      "location": {
-        "line": 661,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "character": 11
-      },
-      "severity": "warning",
-      "ruleName": "Cyclomatic Complexity"
-    },
-    "text": "  private func tryApplyStrictlyNewerRowsIncrementally(_ rows: [MLSMessageRow]) -> Bool {"
-  },
-  {
-    "violation": {
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 95 lines",
-      "ruleIdentifier": "function_body_length",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 661,
-        "character": 11
-      },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleName": "Function Body Length",
-      "severity": "warning"
-    },
-    "text": "  private func tryApplyStrictlyNewerRowsIncrementally(_ rows: [MLSMessageRow]) -> Bool {"
-  },
-  {
-    "violation": {
       "ruleIdentifier": "cyclomatic_complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 11",
-      "location": {
-        "line": 832,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "character": 11
-      },
-      "ruleDescription": "Complexity of function bodies should be limited.",
       "ruleName": "Cyclomatic Complexity",
-      "severity": "warning"
-    },
-    "text": "  private func performLoadMessages() async {"
-  },
-  {
-    "violation": {
-      "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "warning",
       "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "line": 699,
         "character": 11,
-        "line": 832
-      },
-      "ruleName": "Function Body Length",
-      "severity": "warning",
-      "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines"
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
+      }
     },
-    "text": "  private func performLoadMessages() async {"
+    "text": "  private func tryApplyStrictlyNewerRowsIncrementally(_ rows: [MLSMessageRow]) -> Bool {"
   },
   {
     "violation": {
-      "reason": "Function should have complexity 10 or less; currently complexity is 24",
-      "severity": "error",
-      "ruleIdentifier": "cyclomatic_complexity",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 98 lines",
+      "ruleIdentifier": "function_body_length",
+      "ruleName": "Function Body Length",
+      "severity": "warning",
+      "location": {
+        "line": 699,
+        "character": 11,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
+      }
+    },
+    "text": "  private func tryApplyStrictlyNewerRowsIncrementally(_ rows: [MLSMessageRow]) -> Bool {"
+  },
+  {
+    "text": "  private func performLoadMessages() async {",
+    "violation": {
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "location": {
+        "character": 11,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "line": 891
+      },
       "ruleName": "Cyclomatic Complexity",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1043,
-        "character": 11
-      },
-      "ruleDescription": "Complexity of function bodies should be limited."
-    },
-    "text": "  private func refreshFromCoordinator("
+      "ruleIdentifier": "cyclomatic_complexity",
+      "severity": "warning",
+      "reason": "Function should have complexity 10 or less; currently complexity is 11"
+    }
   },
   {
+    "text": "  private func performLoadMessages() async {",
     "violation": {
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1043,
-        "character": 11
-      },
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 111 lines",
       "ruleDescription": "Function bodies should not span too many lines",
-      "severity": "error"
+      "location": {
+        "character": 11,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "line": 891
+      },
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
+      "severity": "warning",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines"
+    }
+  },
+  {
+    "text": "  private func refreshFromCoordinator(",
+    "violation": {
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "location": {
+        "character": 11,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "line": 1102
+      },
+      "ruleName": "Cyclomatic Complexity",
+      "ruleIdentifier": "cyclomatic_complexity",
+      "severity": "error",
+      "reason": "Function should have complexity 10 or less; currently complexity is 24"
+    }
+  },
+  {
+    "violation": {
+      "ruleIdentifier": "function_body_length",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "severity": "error",
+      "location": {
+        "line": 1102,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "character": 11
+      },
+      "ruleName": "Function Body Length",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 117 lines"
     },
     "text": "  private func refreshFromCoordinator("
   },
   {
     "violation": {
-      "ruleName": "Function Body Length",
       "ruleIdentifier": "function_body_length",
       "ruleDescription": "Function bodies should not span too many lines",
       "severity": "warning",
       "location": {
+        "line": 1458,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1393,
         "character": 11
       },
+      "ruleName": "Function Body Length",
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines"
     },
     "text": "  private func resolveConsentAndRecovery(using coordinator: MLSClientCoordinator, request: UUID? = nil) async {"
   },
   {
     "violation": {
-      "ruleName": "Identifier Name",
-      "location": {
-        "line": 1478,
-        "character": 9,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
-      },
+      "ruleIdentifier": "identifier_name",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "severity": "error",
-      "ruleIdentifier": "identifier_name"
+      "location": {
+        "line": 1543,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
+        "character": 9
+      },
+      "ruleName": "Identifier Name",
+      "reason": "Variable name 'i' should be between 3 and 40 characters long"
     },
     "text": "    for i in 1..<rows.count {"
   },
   {
     "violation": {
-      "ruleDescription": "Complexity of function bodies should be limited.",
+      "ruleName": "Cyclomatic Complexity",
+      "ruleIdentifier": "cyclomatic_complexity",
       "location": {
-        "line": 1499,
+        "line": 1564,
         "character": 11,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning",
-      "ruleIdentifier": "cyclomatic_complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 20"
-    },
-    "text": "  private func buildAdapters(fromChronologicalRows chronologicalRows: [MLSMessageRow]) -> [MLSMessageAdapter] {"
-  },
-  {
-    "violation": {
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 141 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function should have complexity 10 or less; currently complexity is 22",
       "severity": "error",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "location": {
-        "character": 11,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1499
-      }
+      "ruleDescription": "Complexity of function bodies should be limited."
     },
     "text": "  private func buildAdapters(fromChronologicalRows chronologicalRows: [MLSMessageRow]) -> [MLSMessageAdapter] {"
   },
   {
     "violation": {
-      "reason": "Tuples should have at most 2 members",
-      "ruleIdentifier": "large_tuple",
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
+      "ruleName": "Function Body Length",
+      "ruleIdentifier": "function_body_length",
       "location": {
-        "character": 24,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1514
+        "line": 1564,
+        "character": 11,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 163 lines",
+      "severity": "error",
+      "ruleDescription": "Function bodies should not span too many lines"
+    },
+    "text": "  private func buildAdapters(fromChronologicalRows chronologicalRows: [MLSMessageRow]) -> [MLSMessageAdapter] {"
+  },
+  {
+    "violation": {
       "ruleName": "Large Tuple",
-      "severity": "warning"
+      "ruleIdentifier": "large_tuple",
+      "location": {
+        "line": 1580,
+        "character": 24,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
+      },
+      "reason": "Tuples should have at most 2 members",
+      "severity": "warning",
+      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead."
     },
     "text": "    var pendingEdits: [(row: MLSMessageRow, cached: CachedDecodedRow, payload: MLSEditPayload)] = []"
   },
   {
+    "text": "    let identity: (canonicalDID: String, rootDID: String, isCurrentUser: Bool)",
     "violation": {
+      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
       "ruleName": "Large Tuple",
       "severity": "warning",
-      "reason": "Tuples should have at most 2 members",
-      "ruleIdentifier": "large_tuple",
       "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1689,
-        "character": 19
+        "character": 19,
+        "line": 1776,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead."
-    },
-    "text": "    let identity: (canonicalDID: String, rootDID: String, isCurrentUser: Bool)"
-  },
-  {
-    "text": "  private func submitMessage(",
-    "violation": {
-      "ruleIdentifier": "cyclomatic_complexity",
-      "severity": "warning",
-      "ruleName": "Cyclomatic Complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 12",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "location": {
-        "character": 11,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "line": 1799
-      }
+      "reason": "Tuples should have at most 2 members",
+      "ruleIdentifier": "large_tuple"
     }
   },
   {
     "text": "  private func submitMessage(",
     "violation": {
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "ruleName": "Cyclomatic Complexity",
+      "severity": "warning",
       "location": {
         "character": 11,
-        "line": 1799,
+        "line": 1901,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
-      "severity": "error",
+      "reason": "Function should have complexity 10 or less; currently complexity is 12",
+      "ruleIdentifier": "cyclomatic_complexity"
+    }
+  },
+  {
+    "text": "  private func submitMessage(",
+    "violation": {
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 122 lines"
+      "severity": "error",
+      "location": {
+        "character": 11,
+        "line": 1901,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
+      },
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 131 lines",
+      "ruleIdentifier": "function_body_length"
     }
   },
   {
     "text": "  private func applyAndSendReaction(",
     "violation": {
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "character": 11,
-        "line": 1976
-      },
-      "severity": "warning",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length"
-    }
-  },
-  {
-    "text": "  func editMessage(messageID: String, newText: String) async -> Bool {",
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleDescription": "Function bodies should not span too many lines",
       "ruleName": "Function Body Length",
-      "severity": "warning",
       "location": {
-        "line": 2070,
-        "character": 3,
+        "character": 11,
+        "line": 2088,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines"
+      "ruleIdentifier": "function_body_length",
+      "severity": "warning",
+      "ruleDescription": "Function bodies should not span too many lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 55 lines"
     }
   },
   {
     "text": "  private func enrichMissingProfilesIfNeeded(observationID: UUID) async {",
     "violation": {
-      "ruleIdentifier": "cyclomatic_complexity",
-      "reason": "Function should have complexity 10 or less; currently complexity is 12",
       "ruleName": "Cyclomatic Complexity",
       "location": {
         "character": 11,
-        "line": 2319,
+        "line": 2418,
         "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
+      "ruleIdentifier": "cyclomatic_complexity",
       "severity": "warning",
-      "ruleDescription": "Complexity of function bodies should be limited."
+      "ruleDescription": "Complexity of function bodies should be limited.",
+      "reason": "Function should have complexity 10 or less; currently complexity is 12"
     }
   },
   {
     "text": "}",
     "violation": {
-      "ruleDescription": "Files should not span too many lines.",
-      "severity": "error",
+      "ruleName": "File Length",
       "location": {
-        "line": 2426,
-        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift",
-        "character": 1
+        "character": 1,
+        "line": 2725,
+        "file": "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift"
       },
       "ruleIdentifier": "file_length",
-      "reason": "File should contain 1000 lines or less: currently contains 2426",
-      "ruleName": "File Length"
+      "severity": "error",
+      "ruleDescription": "Files should not span too many lines.",
+      "reason": "File should contain 1000 lines or less: currently contains 2725"
     }
   },
   {
@@ -58061,7 +58031,7 @@
       },
       "reason": "Collection literals should not have trailing commas"
     },
-    "text": "        UnifiedReaction(messageID: \"1\", emoji: \"\u2764\ufe0f\", senderDID: \"user2\", isFromCurrentUser: false, reactedAt: nil),"
+    "text": "        UnifiedReaction(messageID: \"1\", emoji: \"❤️\", senderDID: \"user2\", isFromCurrentUser: false, reactedAt: nil),"
   },
   {
     "violation": {
@@ -58076,7 +58046,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleIdentifier": "trailing_comma"
     },
-    "text": "        UnifiedReaction(messageID: \"2\", emoji: \"\ud83d\ude02\", senderDID: \"user1\", isFromCurrentUser: false, reactedAt: nil),"
+    "text": "        UnifiedReaction(messageID: \"2\", emoji: \"😂\", senderDID: \"user1\", isFromCurrentUser: false, reactedAt: nil),"
   },
   {
     "violation": {
@@ -61298,7 +61268,7 @@
         "character": 36
       }
     },
-    "text": "                \"Hello \u0645\u0631\u062d\u0628\u0627 World\", // Mixed LTR/RTL"
+    "text": "                \"Hello مرحبا World\", // Mixed LTR/RTL"
   },
   {
     "violation": {
@@ -71886,7 +71856,7 @@
       "ruleIdentifier": "trailing_comma",
       "severity": "warning"
     },
-    "text": "      (\"f\u00fcnfzig rabatt\", [\"content\"], \"exclude-following\"),"
+    "text": "      (\"fünfzig rabatt\", [\"content\"], \"exclude-following\"),"
   },
   {
     "violation": {
@@ -74163,7 +74133,7 @@
         "line": 336
       }
     },
-    "text": "      \"Unicode emoji \ud83d\ude80\ud83d\udd12 and CJK sentence\u3002See https://catbird.blue\","
+    "text": "      \"Unicode emoji 🚀🔒 and CJK sentence。See https://catbird.blue\","
   },
   {
     "violation": {
@@ -77598,7 +77568,7 @@
       "ruleIdentifier": "trailing_comma",
       "ruleName": "Trailing Comma"
     },
-    "text": "      MutedWord(id: \"3\", value: \"\u0e01\", targets: [\"content\"], actorTarget: nil, expiresAt: nil),"
+    "text": "      MutedWord(id: \"3\", value: \"ก\", targets: [\"content\"], actorTarget: nil, expiresAt: nil),"
   },
   {
     "violation": {
@@ -77613,7 +77583,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "reason": "Collection literals should not have trailing commas"
     },
-    "text": "      (\"\u0e44\u0e1b\u0e01\u0e34\u0e19\u0e02\u0e49\u0e32\u0e27\", \"Thai consonant with combining vowel\"),"
+    "text": "      (\"ไปกินข้าว\", \"Thai consonant with combining vowel\"),"
   },
   {
     "text": "    let fp = ModerationDecisionCache.PostFingerprint(post: post)",
@@ -80658,7 +80628,7 @@
       "ruleName": "Trailing Comma",
       "severity": "warning"
     },
-    "text": "    \"short\", String(repeating: \"wrapping words across several lines \", count: 12), \"emoji \ud83e\udd8b\ud83c\udff3\ufe0f\u200d\ud83c\udf08\ud83d\udc69\ud83c\udffd\u200d\ud83d\udcbb mixed\","
+    "text": "    \"short\", String(repeating: \"wrapping words across several lines \", count: 12), \"emoji 🦋🏳️‍🌈👩🏽‍💻 mixed\","
   },
   {
     "violation": {
@@ -89249,7 +89219,7 @@
         "line": 138
       }
     },
-    "text": "    \"Aurora Watch\", \"A Much Longer Trending Topic Title That Wraps Onto More Lines\", \"\u00dcn\u00efc\u00f6d\u00e9 \ud83e\udd8b Topic\","
+    "text": "    \"Aurora Watch\", \"A Much Longer Trending Topic Title That Wraps Onto More Lines\", \"Ünïcödé 🦋 Topic\","
   },
   {
     "violation": {
@@ -89761,7 +89731,7 @@
     }
   },
   {
-    "text": "        let r1 = UnifiedReaction(messageID: \"m1\", emoji: \"\ud83d\udc4d\", senderDID: \"a\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r1 = UnifiedReaction(messageID: \"m1\", emoji: \"👍\", senderDID: \"a\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "location": {
         "character": 13,
@@ -89776,7 +89746,7 @@
     }
   },
   {
-    "text": "        let r2 = UnifiedReaction(messageID: \"m1\", emoji: \"\ud83d\udc4d\", senderDID: \"b\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r2 = UnifiedReaction(messageID: \"m1\", emoji: \"👍\", senderDID: \"b\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
@@ -89791,7 +89761,7 @@
     }
   },
   {
-    "text": "        let r3 = UnifiedReaction(messageID: \"m1\", emoji: \"\u2764\ufe0f\", senderDID: \"c\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r3 = UnifiedReaction(messageID: \"m1\", emoji: \"❤️\", senderDID: \"c\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "reason": "Variable name 'r3' should be between 3 and 40 characters long",
       "ruleIdentifier": "identifier_name",

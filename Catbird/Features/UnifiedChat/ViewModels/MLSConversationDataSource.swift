@@ -670,6 +670,29 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
   }
 
+  /// Exercises full window reload reconciliation (including empty transient reloads) in unit tests.
+  func applyWindowReloadForTesting(_ rows: [MLSMessageRow]) {
+    var nextRowsByID: [String: MLSMessageRow] = [:]
+    nextRowsByID.reserveCapacity(rows.count)
+    for row in rows {
+      nextRowsByID[row.messageId] = row
+    }
+    let nextOldestSeq = rows.lazy.map(\.seq).filter { $0 > 0 }.min()
+    reconcileDeletedMessageIDs(
+      forWindowRows: rows,
+      nextRowsByID: nextRowsByID,
+      nextOldestSeq: nextOldestSeq
+    )
+    loadedRowsByID = nextRowsByID
+    sortedLoadedRows = Self.sortRowsChronologically(rows)
+    oldestLoadedSeq = nextOldestSeq
+    maxLoadedSeq = rows.lazy.map(\.seq).max() ?? 0
+    confirmedMessages = MLSMessageAdapter.sortedForDisplay(
+      buildAdapters(fromChronologicalRows: sortedLoadedRows)
+    )
+    rebuildVisibleMessages()
+  }
+
   /// Applies strictly newer rows (`seq > maxLoadedSeq`) in O(1) per row without scanning or
   /// reconstructing the rest of the thread. Returns `false` if any row is out-of-order,
   /// overwrites an existing row, or matches a previously unresolved edit/reaction target.
@@ -1166,18 +1189,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
       // Prune decoded cache entries for evicted/deleted rows so memory stays bounded to window.
       let nextOldestSeq = window.rows.lazy.map(\.seq).filter { $0 > 0 }.min()
-      for row in window.rows {
-        deletedMessageIDs.remove(row.messageId)
-      }
-      for (oldID, oldRow) in loadedRowsByID where nextRowsByID[oldID] == nil {
-        if let nextOldestSeq {
-          if oldRow.seq >= nextOldestSeq {
-            deletedMessageIDs.insert(oldID)
-          }
-        } else {
-          deletedMessageIDs.insert(oldID)
-        }
-      }
+      reconcileDeletedMessageIDs(
+        forWindowRows: window.rows,
+        nextRowsByID: nextRowsByID,
+        nextOldestSeq: nextOldestSeq
+      )
       if decodedRowCache.count > nextRowsByID.count + 32 {
         decodedRowCache = decodedRowCache.filter { nextRowsByID[$0.key] != nil }
       }
@@ -2547,32 +2563,53 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     )
   }
 
-  private func makeHydratedReplyContext(
-    targetID: String,
-    senderDID: String,
-    canonicalSenderDID: String,
-    text: String,
-    embed: MLSEmbedData?,
-    isSystemMessage: Bool,
-    isTombstone: Bool,
-    isReadable: Bool
-  ) -> UnifiedMessageReplyContext {
-    if isTombstone {
+  private struct ReplyTargetSnapshot {
+    let targetID: String
+    let senderDID: String
+    let canonicalSenderDID: String
+    let text: String
+    let embed: MLSEmbedData?
+    let isSystemMessage: Bool
+    let isTombstone: Bool
+    let isReadable: Bool
+  }
+
+  /// Reconciles `deletedMessageIDs` against a newly loaded message window.
+  ///
+  /// Only infers deletions from missing window rows when the window is non-empty and has a
+  /// positive sequence lower bound (`nextOldestSeq != nil`), so an empty transient reload never
+  /// falsely marks previously loaded messages as deleted.
+  private func reconcileDeletedMessageIDs(
+    forWindowRows rows: [MLSMessageRow],
+    nextRowsByID: [String: MLSMessageRow],
+    nextOldestSeq: Int64?
+  ) {
+    for row in rows {
+      deletedMessageIDs.remove(row.messageId)
+    }
+    guard !rows.isEmpty, let nextOldestSeq else { return }
+    for (oldID, oldRow) in loadedRowsByID where nextRowsByID[oldID] == nil && oldRow.seq >= nextOldestSeq {
+      deletedMessageIDs.insert(oldID)
+    }
+  }
+
+  private func makeHydratedReplyContext(_ target: ReplyTargetSnapshot) -> UnifiedMessageReplyContext {
+    if target.isTombstone {
       return makeDeletedReplyContext()
     }
-    guard !isSystemMessage, isReadable else {
+    guard !target.isSystemMessage, target.isReadable else {
       return makeUnavailableReplyContext()
     }
-    let senderDisplayName = profileDisplayName(forCanonicalDID: canonicalSenderDID)
-    let previewText = Self.replyPreviewText(text: text, embed: embed)
+    let senderDisplayName = profileDisplayName(forCanonicalDID: target.canonicalSenderDID)
+    let previewText = Self.replyPreviewText(text: target.text, embed: target.embed)
     return UnifiedMessageReplyContext(
       kind: .message(
-        id: targetID,
-        senderDID: senderDID,
+        id: target.targetID,
+        senderDID: target.senderDID,
         senderDisplayName: senderDisplayName,
         text: previewText
       ),
-      referencedMessageID: targetID,
+      referencedMessageID: target.targetID,
       senderDisplayName: senderDisplayName,
       previewText: previewText,
       isTappable: true
@@ -2589,14 +2626,16 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let target = confirmedMessages[idx]
       let canonicalSender = MLSProfileEnricher.canonicalDID(target.senderID)
       return makeHydratedReplyContext(
-        targetID: targetID,
-        senderDID: target.senderID,
-        canonicalSenderDID: canonicalSender,
-        text: target.text,
-        embed: target.mlsEmbed,
-        isSystemMessage: target.isSystemMessage,
-        isTombstone: target.isTombstone,
-        isReadable: target.isDecryptedAndValid
+        ReplyTargetSnapshot(
+          targetID: targetID,
+          senderDID: target.senderID,
+          canonicalSenderDID: canonicalSender,
+          text: target.text,
+          embed: target.mlsEmbed,
+          isSystemMessage: target.isSystemMessage,
+          isTombstone: target.isTombstone,
+          isReadable: target.isDecryptedAndValid
+        )
       )
     }
 
@@ -2604,14 +2643,16 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let cached = decodeRowCached(row)
       if case let .display(text, isSystemMessage, embed, _)? = cached.event {
         return makeHydratedReplyContext(
-          targetID: targetID,
-          senderDID: row.senderDid,
-          canonicalSenderDID: cached.canonicalSenderDID,
-          text: text,
-          embed: embed,
-          isSystemMessage: isSystemMessage,
-          isTombstone: false,
-          isReadable: !text.isEmpty || embed != nil
+          ReplyTargetSnapshot(
+            targetID: targetID,
+            senderDID: row.senderDid,
+            canonicalSenderDID: cached.canonicalSenderDID,
+            text: text,
+            embed: embed,
+            isSystemMessage: isSystemMessage,
+            isTombstone: false,
+            isReadable: !text.isEmpty || embed != nil
+          )
         )
       }
       return makeUnavailableReplyContext()

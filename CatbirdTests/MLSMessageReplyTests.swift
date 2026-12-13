@@ -62,7 +62,7 @@ struct MLSMessageReplyCapabilityTests {
   }
 
   @Test("PersistedMLSPendingSend preserves replyToMessageID across encrypted store restarts")
-  func persistedMLSPendingSendRoundTripsReplyToMessageID() throws {
+  func persistedMLSPendingSendRoundTripsReplyToMessageID() async throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("mls-reply-pending-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -84,8 +84,10 @@ struct MLSMessageReplyCapabilityTests {
 
     let firstStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
     firstStore.replaceMLSPendingSends([persisted], for: key)
+    await firstStore.flush(accountDID: selfDID)
 
     let restartedStore = ChatPendingSendStore(storageDirectory: dir, keychain: keychain)
+    await restartedStore.ensureHydrated(accountDID: selfDID)
     let restored = try #require(restartedStore.mlsPendingSends(for: key).first)
     #expect(restored.replyToMessageID == "msg-original-42")
 
@@ -139,7 +141,7 @@ struct MLSMessageReplyHydrationTests {
     payload: MLSMessagePayload,
     createdAtMs: Int64
   ) throws -> MLSMessageRow {
-    let json = try String(decoding: payload.encodeToJSON(), as: UTF8.self)
+    let json = try #require(String(bytes: payload.encodeToJSON(), encoding: .utf8))
     return MLSMessageRow(
       messageId: id,
       conversationId: convoID,
@@ -304,5 +306,42 @@ struct MLSMessageReplyHydrationTests {
     )
     let replyEntry = try #require(snapshot.entries.last)
     #expect(replyEntry.replyToID == "msg-1")
+  }
+
+  @Test("Empty transient window reload does not mark previously loaded messages as deleted")
+  func emptyTransientWindowReloadDoesNotMarkLoadedMessagesAsDeleted() throws {
+    let dataSource = makeDataSource()
+    let parentRow = try makeRow(
+      id: "msg-1",
+      seq: 1,
+      senderDID: peerDID,
+      payload: .text("Still here after transient reload"),
+      createdAtMs: 1_750_000_001_000
+    )
+    let replyRow = try makeRow(
+      id: "msg-2",
+      seq: 2,
+      senderDID: selfDID,
+      payload: .text("Replying to msg-1", replyTo: MLSReplyReference(messageId: "msg-1")),
+      createdAtMs: 1_750_000_002_000
+    )
+    dataSource.ingestRowsForTesting([parentRow, replyRow])
+    #expect(dataSource.message(for: "msg-2")?.replyContext?.isTappable == true)
+
+    // Simulate an empty transient window reload (nextOldestSeq == nil).
+    dataSource.applyWindowReloadForTesting([])
+
+    // Reloading the reply without the parent must not classify msg-1 as deleted.
+    dataSource.applyWindowReloadForTesting([replyRow])
+    let afterEmptyContext = try #require(dataSource.message(for: "msg-2")?.replyContext)
+    #expect(afterEmptyContext.kind == .beforeUserJoined)
+    #expect(afterEmptyContext.previewText == "Original message unavailable")
+
+    // Once the parent row returns, normal live hydration resumes.
+    dataSource.applyWindowReloadForTesting([parentRow, replyRow])
+    let restoredContext = try #require(dataSource.message(for: "msg-2")?.replyContext)
+    #expect(restoredContext.isTappable)
+    #expect(restoredContext.referencedMessageID == "msg-1")
+    #expect(restoredContext.previewText == "Still here after transient reload")
   }
 }
