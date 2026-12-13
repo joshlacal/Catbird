@@ -272,18 +272,22 @@ struct AccountLocalDataPurgerTests {
     #expect(await fixture.profiles.read(accountDID: accountB, did: contact)?.handle == "a.test")
   }
 
-  @Test("Each teardown path names its purge scope; only a session that ended on its own keeps history")
+  @Test("Each teardown path names its purge scope; chat-retaining removal keeps history")
   func teardownPathsCallPurgerWithScope() throws {
     let manager = try sourceFile("Catbird/Core/State/AppStateManager.swift")
     for (signature, scope) in [
       ("func logout(isManual: Bool = true, erasingChats: Bool = false) async", ".allLocalData"),
-      ("private func retireSessionEndedAccount(_ did: String) async", ".rebuildableCachesOnly"),
-      ("func removeAccount(_ userDID: String) async throws", ".allLocalData")
+      ("private func retireSessionEndedAccount(_ did: String) async", ".rebuildableCachesOnly")
     ] {
       let body = try #require(functionBody(signature, in: manager), "Missing \(signature)")
       #expect(body.contains("AccountLocalDataPurger.purge(accountDID:"), "\(signature) must purge local account data")
       #expect(body.contains("scope: \(scope))"), "\(signature) must purge with \(scope)")
     }
+    let removeSignature = "func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws"
+    let removeBody = try #require(functionBody(removeSignature, in: manager), "Missing \(removeSignature)")
+    #expect(removeBody.contains("AccountLocalDataPurger.purge(accountDID:"))
+    #expect(removeBody.contains(".allLocalData"))
+    #expect(removeBody.contains(".rebuildableCachesOnly"))
     let deletion = try sourceFile("Catbird/Features/Settings/Models/AccountDeletionFlow.swift")
     let purge = try #require(
       functionBody("private static func purgeFilesystemData(forDID did: String) async", in: deletion))
