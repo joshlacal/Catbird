@@ -15,6 +15,7 @@
 		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
+		21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000002 /* CatbirdNetGuard */; };
 		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000002 /* CatbirdShared */; };
 		21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000004 /* CatbirdSharedIntents */; };
@@ -358,6 +359,7 @@
 				2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */,
 				219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */,
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
+				21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */,
 				21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */,
 				21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */,
 				21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */,
@@ -516,6 +518,7 @@
 				218866B0300B7000000000A2 /* PetrelOzone */,
 				2188669B300B600600215DE7 /* PetrelCatbird */,
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
+				21A0C1AA300D000500000002 /* CatbirdNetGuard */,
 				21A0C1AA300D000200000002 /* CatbirdMacros */,
 				21A0C1AA300D000300000002 /* CatbirdShared */,
 				21A0C1AA300D000300000004 /* CatbirdSharedIntents */,
@@ -1788,6 +1791,10 @@
 		2188669E300B606F00215DE7 /* CatbirdMLSCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdMLSCore;
+		};
+		21A0C1AA300D000500000002 /* CatbirdNetGuard */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdNetGuard;
 		};
 		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
 			isa = XCSwiftPackageProductDependency;
