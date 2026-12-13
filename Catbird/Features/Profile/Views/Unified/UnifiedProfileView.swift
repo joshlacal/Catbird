@@ -995,15 +995,28 @@ struct UnifiedProfileView: View {
         // Labeler-specific subscription option (retain Search, Mute, Block below)
         if viewModel.isLabeler {
           Button {
+            let wasSubscribed = viewModel.isSubscribedToLabeler
             Task {
               do {
-                if viewModel.isSubscribedToLabeler {
+                if wasSubscribed {
                   try await viewModel.unsubscribeFromLabeler()
                 } else {
                   try await viewModel.subscribeToLabeler()
                 }
               } catch {
                 logger.error("Error toggling labeler subscription: \(error.localizedDescription)")
+                appState.toastManager.showError(
+                  error,
+                  action: wasSubscribed
+                    ? String(
+                      localized: "unsubscribe",
+                      comment: "Action phrase when unsubscribing from a moderation labeler fails."
+                    )
+                    : String(
+                      localized: "subscribe",
+                      comment: "Action phrase when subscribing to a moderation labeler fails."
+                    )
+                )
               }
             }
           } label: {
@@ -1065,6 +1078,8 @@ struct UnifiedProfileView: View {
             Label("Hide Reposts", systemImage: "arrow.2.squarepath")
           }
         }
+
+        TimelineAuthorChoiceMenuItems(did: targetDID, handle: profile.handle.description)
 
         Divider()
 

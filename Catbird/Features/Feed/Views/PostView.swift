@@ -987,6 +987,13 @@ private struct PostContentLayout: View {
       
       // Only show mute/block for other users' posts
       if !postState.isOwnPost {
+        TimelineAuthorChoiceMenuItems(
+          did: displayed.value.author.did.didString(),
+          handle: displayed.value.author.handle.description
+        )
+
+        Divider()
+
         Menu {
           ForEach(TimedMuteDuration.allCases) { duration in
             Button {

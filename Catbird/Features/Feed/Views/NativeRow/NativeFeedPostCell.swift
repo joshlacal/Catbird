@@ -1,193 +1,318 @@
 #if os(iOS)
-import OSLog
-import Petrel
-import UIKit
+  import OSLog
+  import Petrel
+  import UIKit
 
-private let nativeRowLogger = Logger(subsystem: "blue.catbird", category: "NativeFeedRow")
+  private let nativeRowLogger = Logger(subsystem: "blue.catbird", category: "NativeFeedRow")
 
-// MARK: - Native Feed Post Cell
+  // MARK: - Native Feed Post Cell
 
-/// A feed post drawn in UIKit. Every subview sits at a frame from the row's precomputed
-/// `FeedRowLayout`; the cell never measures its content, and its self-sizing height is the
-/// layout's height.
-///
-/// Taps: the avatar opens the profile, a link run opens the link, the action bar and the options
-/// button handle their own taps, and a tap anywhere else opens the post. For VoiceOver the content
-/// view keeps the hosted row's `post.<uri>` identifier, and the content view, the post text and
-/// the author's name offer an "Open post" action. The post text is identified
-/// `textAccessibilityIdentifier`, which tells UI tests a native row from a hosted one.
-///
-/// When the cell is sized to a width its layout was not computed for, it logs a fault and asks
-/// the controller for a new layout through `NativeFeedRowActions.layoutWidthChanged`; until then it
-/// keeps drawing the old layout.
-final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDelegate {
-  private let sectionController = NativePostSectionController(isParent: false)
-  private let divider = UIView()
-  /// Mirrors hosted `PostView`'s accessibility container frame (`post.<uri>`) when a repost
-  /// banner or parent post sits above the main post, so VoiceOver and UI tests observe the exact
-  /// `PostView` bounds. Allocated lazily so standard posts avoid an unused view/layer during
-  /// cell init and `prepareForReuse()`.
-  private var postAccessibilityContainer: UIView?
-  private var repostBannerView: FeedPostRepostBannerView?
-  private var parentSectionView: FeedPostParentSectionView?
-  private var threadLineView: UIView?
-  private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
+  /// A feed post drawn in UIKit. Every subview sits at a frame from the row's precomputed
+  /// `FeedRowLayout`; the cell never measures its content, and its self-sizing height is the
+  /// layout's height.
+  ///
+  /// Taps: the avatar opens the profile, a link run opens the link, the action bar and the options
+  /// button handle their own taps, and a tap anywhere else opens the post. For VoiceOver the content
+  /// view keeps the hosted row's `post.<uri>` identifier, and the content view, the post text and
+  /// the author's name offer an "Open post" action. The post text is identified
+  /// `textAccessibilityIdentifier`, which tells UI tests a native row from a hosted one.
+  ///
+  /// When the cell is sized to a width its layout was not computed for, it logs a fault and asks
+  /// the controller for a new layout through `NativeFeedRowActions.layoutWidthChanged`; until then it
+  /// keeps drawing the old layout.
+  final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDelegate {
+    private let sectionController = NativePostSectionController(isParent: false)
+    private let divider = UIView()
+    /// Mirrors hosted `PostView`'s accessibility container frame (`post.<uri>`) when a repost
+    /// banner or parent post sits above the main post, so VoiceOver and UI tests observe the exact
+    /// `PostView` bounds. Allocated lazily so standard posts avoid an unused view/layer during
+    /// cell init and `prepareForReuse()`.
+    private var postAccessibilityContainer: UIView?
+    private var repostBannerView: FeedPostRepostBannerView?
+    private var parentSectionView: FeedPostParentSectionView?
+    private var threadLineView: UIView?
+    private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
 
-  private var layout: FeedRowLayout?
-  private var currentReposterDID: String?
-  private var actions: NativeFeedRowActions?
-  /// The last width reported through `layoutWidthChanged` for the current configuration.
-  private var reportedMismatchWidth: CGFloat?
+    private var layout: FeedRowLayout?
+    private var currentReposterDID: String?
+    private var actions: NativeFeedRowActions?
+    /// The last width reported through `layoutWidthChanged` for the current configuration.
+    private var reportedMismatchWidth: CGFloat?
 
-  /// Cell-owned reusable forwarding closure so `configure` allocates zero closures per dequeue.
-  private lazy var repostTapHandler: () -> Void = { [weak self] in
-    guard let self, let did = self.currentReposterDID, let actions = self.actions else { return }
-    actions.openProfile(did)
-  }
-
-  /// Reuse identifier for direct `UICollectionView` registration (avoids `CellRegistration`
-  /// Objective-C bridging overhead on every native cell dequeue).
-  static let reuseIdentifier = "NativeFeedPostCell"
-
-  static func reuseIdentifier(for archetype: NativeFeedCellArchetype) -> String {
-    archetype.reuseIdentifier
-  }
-
-  /// The post text's accessibility identifier; only native rows have it.
-  static let textAccessibilityIdentifier = NativePostSectionController.textAccessibilityIdentifier
-
-  var postURI: String? { sectionController.postURI }
-  var parentPostURI: String? {
-    guard let section = parentSectionView, !section.isHidden else { return nil }
-    return section.postURI
-  }
-
-  /// Returns the boxed source `PostView` currently displayed by this cell (main post or parent post)
-  /// matching `uri`, avoiding value-type copies during coordinator-driven shadow updates.
-  func postBoxForShadowUpdate(uri: String) -> NativeFeedRowPostBox? {
-    if sectionController.matchesPostURI(uri) { return sectionController.postBox }
-    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
-      return section.postBoxForShadowUpdate
+    /// Cell-owned reusable forwarding closure so `configure` allocates zero closures per dequeue.
+    private lazy var repostTapHandler: () -> Void = { [weak self] in
+      guard let self, let did = self.currentReposterDID, let actions = self.actions else { return }
+      actions.openProfile(did)
     }
-    return nil
-  }
 
-  /// Whether the action bar for `uri` currently displays a modified `PostShadow`.
-  func hasAppliedShadow(forURI uri: String) -> Bool {
-    if sectionController.matchesPostURI(uri) { return sectionController.hasAppliedShadow }
-    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
-      return section.hasAppliedShadow
+    /// Reuse identifier for direct `UICollectionView` registration (avoids `CellRegistration`
+    /// Objective-C bridging overhead on every native cell dequeue).
+    static let reuseIdentifier = "NativeFeedPostCell"
+
+    static func reuseIdentifier(for archetype: NativeFeedCellArchetype) -> String {
+      archetype.reuseIdentifier
     }
-    return false
-  }
 
-  /// Returns the source `PostView` currently displayed by this cell (main post or parent post)
-  /// matching `uri`, for coordinator-pushed shadow updates.
-  func postForShadowUpdate(uri: String) -> AppBskyFeedDefs.PostView? {
-    postBoxForShadowUpdate(uri: uri)?.post
-  }
+    /// The post text's accessibility identifier; only native rows have it.
+    static let textAccessibilityIdentifier = NativePostSectionController.textAccessibilityIdentifier
 
-  /// Applies a live optimistic shadow update directly to the matching action bar without spawning
-  /// per-cell async streams or relayouting the row.
-  func applyShadowUpdate(uri: String, merged: AppBskyFeedDefs.PostView, hasShadow: Bool = false) {
-    if sectionController.matchesPostURI(uri) {
-      sectionController.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
+    var postURI: String? { sectionController.postURI }
+    var parentPostURI: String? {
+      guard let section = parentSectionView, !section.isHidden else { return nil }
+      return section.postURI
     }
-    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
-      section.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
-    }
-  }
 
-  var textViewForTesting: FeedPostTextView { sectionController.textView }
-  var avatarViewForTesting: FeedPostAvatarView { sectionController.avatarView }
-  var headerViewForTesting: FeedPostHeaderLineView { sectionController.headerView }
-  var actionBarForTesting: FeedActionBarView { sectionController.actionBar }
-  var optionsButtonForTesting: PostOptionsMenuButtonView { sectionController.optionsButton }
-  var dividerForTesting: UIView { divider }
-  var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }
-  var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { sectionController.replyIndicatorView }
-  var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
-  var threadLineViewForTesting: UIView? { threadLineView }
-  var imageGridViewForTesting: FeedPostImageGridView? { sectionController.imageGridView }
-  var externalEmbedViewForTesting: FeedPostExternalEmbedView? { sectionController.externalEmbedView }
-  var quoteCardViewForTesting: FeedPostQuoteCardView? { sectionController.quoteCardView }
-  var videoEmbedViewForTesting: FeedPostVideoEmbedView? { sectionController.videoEmbedView }
-  var galleryCarouselViewForTesting: FeedPostGalleryCarouselView? { sectionController.galleryCarouselView }
-  var hasOptionsMenuForTesting: Bool { sectionController.hasOptionsMenu }
-
-  func didEnterViewport(appSettings: AppSettings) {
-    sectionController.didEnterViewport(appSettings: appSettings)
-    if let parentSectionView, !parentSectionView.isHidden {
-      parentSectionView.didEnterViewport(appSettings: appSettings)
-    }
-  }
-
-  func didLeaveViewport() {
-    sectionController.didLeaveViewport()
-    if let parentSectionView, !parentSectionView.isHidden {
-      parentSectionView.didLeaveViewport()
-    }
-  }
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
-    automaticallyUpdatesContentConfiguration = false
-    automaticallyUpdatesBackgroundConfiguration = false
-    layoutMargins = .zero
-    directionalLayoutMargins = .zero
-    backgroundConfiguration = .clear()
-    selectedBackgroundView = nil
-    sectionController.mount(in: contentView)
-    contentView.addSubview(divider)
-    divider.backgroundColor = .separator
-    rowTap.delegate = self
-    contentView.addGestureRecognizer(rowTap)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-  // MARK: - Configuration
-
-  func configure(
-    _ content: NativeFeedRowContent, typography: FeedRowTypography, actions: NativeFeedRowActions,
-    shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
-  ) {
-    layout = content.layout
-    currentReposterDID = content.repost?.reposterDID
-    self.actions = actions
-    reportedMismatchWidth = nil
-
-    // Optional parent post + vertical thread connector line for native 2-post reply context rows.
-    let activeParentSection: FeedPostParentSectionView?
-    if let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout {
-      let section = ensureParentSectionView()
-      if section.frame != parentLayout.postContainerFrame {
-        section.frame = parentLayout.postContainerFrame
+    /// Returns the boxed source `PostView` currently displayed by this cell (main post or parent post)
+    /// matching `uri`, avoiding value-type copies during coordinator-driven shadow updates.
+    func postBoxForShadowUpdate(uri: String) -> NativeFeedRowPostBox? {
+      if sectionController.matchesPostURI(uri) { return sectionController.postBox }
+      if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+        return section.postBoxForShadowUpdate
       }
-      section.configure(
-        parentContent,
-        postID: content.postID,
-        layout: parentLayout,
-        typography: typography,
-        metadataColor: content.metadataColor,
-        cardColors: content.cardColors,
-        largerAltTextBadges: content.largerAltTextBadges,
-        autoplayVideos: content.autoplayVideos,
-        actions: actions,
-        shadowUpdates: shadowUpdates)
-      if section.isHidden { section.isHidden = false }
-      activeParentSection = section
+      return nil
+    }
 
-      if let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 {
-        let line = ensureThreadLineView()
-        if line.frame != lineFrame { line.frame = lineFrame }
-        if line.isHidden { line.isHidden = false }
-      } else if let line = threadLineView, !line.isHidden {
-        line.isHidden = true
+    /// Whether the action bar for `uri` currently displays a modified `PostShadow`.
+    func hasAppliedShadow(forURI uri: String) -> Bool {
+      if sectionController.matchesPostURI(uri) { return sectionController.hasAppliedShadow }
+      if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+        return section.hasAppliedShadow
       }
-    } else {
+      return false
+    }
+
+    /// Returns the source `PostView` currently displayed by this cell (main post or parent post)
+    /// matching `uri`, for coordinator-pushed shadow updates.
+    func postForShadowUpdate(uri: String) -> AppBskyFeedDefs.PostView? {
+      postBoxForShadowUpdate(uri: uri)?.post
+    }
+
+    /// Applies a live optimistic shadow update directly to the matching action bar without spawning
+    /// per-cell async streams or relayouting the row.
+    func applyShadowUpdate(uri: String, merged: AppBskyFeedDefs.PostView, hasShadow: Bool = false) {
+      if sectionController.matchesPostURI(uri) {
+        sectionController.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
+      }
+      if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+        section.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
+      }
+    }
+
+    var textViewForTesting: FeedPostTextView { sectionController.textView }
+    var avatarViewForTesting: FeedPostAvatarView { sectionController.avatarView }
+    var headerViewForTesting: FeedPostHeaderLineView { sectionController.headerView }
+    var actionBarForTesting: FeedActionBarView { sectionController.actionBar }
+    var optionsButtonForTesting: PostOptionsMenuButtonView { sectionController.optionsButton }
+    var dividerForTesting: UIView { divider }
+    var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }
+    var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { sectionController.replyIndicatorView }
+    var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
+    var threadLineViewForTesting: UIView? { threadLineView }
+    var imageGridViewForTesting: FeedPostImageGridView? { sectionController.imageGridView }
+    var externalEmbedViewForTesting: FeedPostExternalEmbedView? { sectionController.externalEmbedView }
+    var quoteCardViewForTesting: FeedPostQuoteCardView? { sectionController.quoteCardView }
+    var videoEmbedViewForTesting: FeedPostVideoEmbedView? { sectionController.videoEmbedView }
+    var galleryCarouselViewForTesting: FeedPostGalleryCarouselView? { sectionController.galleryCarouselView }
+    var hasOptionsMenuForTesting: Bool { sectionController.hasOptionsMenu }
+
+    func didEnterViewport(appSettings: AppSettings) {
+      sectionController.didEnterViewport(appSettings: appSettings)
+      if let parentSectionView, !parentSectionView.isHidden {
+        parentSectionView.didEnterViewport(appSettings: appSettings)
+      }
+    }
+
+    func didLeaveViewport() {
+      sectionController.didLeaveViewport()
+      if let parentSectionView, !parentSectionView.isHidden {
+        parentSectionView.didLeaveViewport()
+      }
+    }
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
+      automaticallyUpdatesContentConfiguration = false
+      automaticallyUpdatesBackgroundConfiguration = false
+      layoutMargins = .zero
+      directionalLayoutMargins = .zero
+      backgroundConfiguration = .clear()
+      selectedBackgroundView = nil
+      sectionController.mount(in: contentView)
+      contentView.addSubview(divider)
+      divider.backgroundColor = .separator
+      rowTap.delegate = self
+      contentView.addGestureRecognizer(rowTap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: - Configuration
+
+    func configure(
+      _ content: NativeFeedRowContent, typography: FeedRowTypography, actions: NativeFeedRowActions,
+      shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
+    ) {
+      layout = content.layout
+      currentReposterDID = content.repost?.reposterDID
+      self.actions = actions
+      reportedMismatchWidth = nil
+
+      // Optional parent post + vertical thread connector line for native 2-post reply context rows.
+      let activeParentSection: FeedPostParentSectionView?
+      if let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout {
+        let section = ensureParentSectionView()
+        if section.frame != parentLayout.postContainerFrame {
+          section.frame = parentLayout.postContainerFrame
+        }
+        section.configure(
+          NativePostSectionContent(parentContent: parentContent, from: content),
+          layout: parentLayout,
+          typography: typography,
+          actions: actions,
+          shadowUpdates: shadowUpdates)
+        if section.isHidden { section.isHidden = false }
+        activeParentSection = section
+
+        if let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 {
+          let line = ensureThreadLineView()
+          if line.frame != lineFrame { line.frame = lineFrame }
+          if line.isHidden { line.isHidden = false }
+        } else if let line = threadLineView, !line.isHidden {
+          line.isHidden = true
+        }
+      } else {
+        if let section = parentSectionView, !section.isHidden {
+          section.prepareForReuse()
+          section.isHidden = true
+        }
+        if let line = threadLineView, !line.isHidden {
+          line.isHidden = true
+        }
+        activeParentSection = nil
+      }
+
+      // Optional repost banner above the post.
+      let activeRepostBanner: FeedPostRepostBannerView?
+      if let repost = content.repost, content.layout.repostBannerFrame != nil {
+        let banner = ensureRepostBannerView()
+        banner.configure(
+          repost,
+          typography: typography,
+          metadataColor: content.metadataColor,
+          accentColor: content.cardColors.accentChrome)
+        banner.onTap = repostTapHandler
+        if banner.isHidden { banner.isHidden = false }
+        activeRepostBanner = banner
+      } else {
+        if let banner = repostBannerView, !banner.isHidden {
+          banner.prepareForReuse()
+          banner.isHidden = true
+        }
+        activeRepostBanner = nil
+      }
+
+      let postIdentifier = sectionController.configure(
+        NativePostSectionContent(rowContent: content),
+        context: NativePostSectionConfigureContext(
+          layout: content.layout.postSectionLayout,
+          origin: .zero,
+          typography: typography,
+          displayScale: traitCollection.displayScale,
+          actions: actions,
+          shadowUpdates: shadowUpdates
+        )
+      )
+
+      // Update VoiceOver reading order. Only rebuild the bridged `accessibilityElements` array when
+      // the active optional subview shape actually changes from the previous configuration.
+      if let activeParentSection {
+        let container = ensurePostAccessibilityContainer()
+        if container.frame != content.layout.postContainerFrame {
+          container.frame = content.layout.postContainerFrame
+        }
+        container.accessibilityIdentifier = postIdentifier
+        if container.isHidden { container.isHidden = false }
+        if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
+        if sectionController.applyAccessibilityIfNeeded(to: container, hasParent: true) {
+          container.accessibilityCustomActions = contentView.accessibilityCustomActions
+          contentView.accessibilityElements = [activeParentSection, container]
+        }
+      } else if let activeRepostBanner {
+        let container = ensurePostAccessibilityContainer()
+        if container.frame != content.layout.postContainerFrame {
+          container.frame = content.layout.postContainerFrame
+        }
+        container.accessibilityIdentifier = postIdentifier
+        if container.isHidden { container.isHidden = false }
+        if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
+        if sectionController.applyAccessibilityIfNeeded(to: container, hasRepost: true) {
+          container.accessibilityCustomActions = contentView.accessibilityCustomActions
+          contentView.accessibilityElements = [activeRepostBanner, container]
+        }
+      } else {
+        if let container = postAccessibilityContainer, !container.isHidden {
+          container.isHidden = true
+          container.accessibilityIdentifier = nil
+          container.accessibilityElements = nil
+        }
+        contentView.accessibilityIdentifier = postIdentifier
+        sectionController.applyAccessibilityIfNeeded(to: contentView)
+      }
+
+      setNeedsLayout()
+    }
+
+    private func ensureRepostBannerView() -> FeedPostRepostBannerView {
+      if let repostBannerView { return repostBannerView }
+      let view = FeedPostRepostBannerView()
+      // Keep behind `avatarView` so the banner's expanded vertical touch target never steals taps
+      // aimed at the author's avatar below.
+      contentView.insertSubview(view, belowSubview: sectionController.avatarView)
+      repostBannerView = view
+      return view
+    }
+
+    private func ensureParentSectionView() -> FeedPostParentSectionView {
+      if let parentSectionView { return parentSectionView }
+      let view = FeedPostParentSectionView()
+      contentView.insertSubview(view, belowSubview: sectionController.avatarView)
+      parentSectionView = view
+      return view
+    }
+
+    private func ensurePostAccessibilityContainer() -> UIView {
+      if let postAccessibilityContainer { return postAccessibilityContainer }
+      let view = UIView()
+      view.isUserInteractionEnabled = false
+      view.isHidden = true
+      contentView.insertSubview(view, at: 0)
+      postAccessibilityContainer = view
+      return view
+    }
+
+    private func ensureThreadLineView() -> UIView {
+      if let threadLineView { return threadLineView }
+      let view = UIView()
+      view.backgroundColor = .systemGray4
+      view.isUserInteractionEnabled = false
+      view.isAccessibilityElement = false
+      contentView.insertSubview(view, at: 0)
+      threadLineView = view
+      return view
+    }
+
+    /// The next `configure` replaces everything the previous post showed; the text in particular
+    /// is not cleared here, since `configure` always sets it. A cell that is not configured after
+    /// reuse is cleared with `clearContent()`.
+    override func prepareForReuse() {
+      super.prepareForReuse()
+      sectionController.prepareForReuse()
+      if let banner = repostBannerView, !banner.isHidden {
+        banner.prepareForReuse()
+        banner.isHidden = true
+      }
       if let section = parentSectionView, !section.isHidden {
         section.prepareForReuse()
         section.isHidden = true
@@ -195,272 +320,148 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if let line = threadLineView, !line.isHidden {
         line.isHidden = true
       }
-      activeParentSection = nil
-    }
-
-    // Optional repost banner above the post.
-    let activeRepostBanner: FeedPostRepostBannerView?
-    if let repost = content.repost, content.layout.repostBannerFrame != nil {
-      let banner = ensureRepostBannerView()
-      banner.configure(
-        repost,
-        typography: typography,
-        metadataColor: content.metadataColor,
-        accentColor: content.cardColors.accentChrome)
-      banner.onTap = repostTapHandler
-      if banner.isHidden { banner.isHidden = false }
-      activeRepostBanner = banner
-    } else {
-      if let banner = repostBannerView, !banner.isHidden {
-        banner.prepareForReuse()
-        banner.isHidden = true
-      }
-      activeRepostBanner = nil
-    }
-
-    let postIdentifier = sectionController.configure(
-      NativePostSectionContent(rowContent: content),
-      layout: content.layout.postSectionLayout,
-      origin: .zero,
-      typography: typography,
-      displayScale: traitCollection.displayScale,
-      actions: actions,
-      shadowUpdates: shadowUpdates)
-
-    // Update VoiceOver reading order. Only rebuild the bridged `accessibilityElements` array when
-    // the active optional subview shape actually changes from the previous configuration.
-    if let activeParentSection {
-      let container = ensurePostAccessibilityContainer()
-      if container.frame != content.layout.postContainerFrame {
-        container.frame = content.layout.postContainerFrame
-      }
-      container.accessibilityIdentifier = postIdentifier
-      if container.isHidden { container.isHidden = false }
-      if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
-      if sectionController.applyAccessibilityIfNeeded(to: container, hasParent: true) {
-        container.accessibilityCustomActions = contentView.accessibilityCustomActions
-        contentView.accessibilityElements = [activeParentSection, container]
-      }
-    } else if let activeRepostBanner {
-      let container = ensurePostAccessibilityContainer()
-      if container.frame != content.layout.postContainerFrame {
-        container.frame = content.layout.postContainerFrame
-      }
-      container.accessibilityIdentifier = postIdentifier
-      if container.isHidden { container.isHidden = false }
-      if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
-      if sectionController.applyAccessibilityIfNeeded(to: container, hasRepost: true) {
-        container.accessibilityCustomActions = contentView.accessibilityCustomActions
-        contentView.accessibilityElements = [activeRepostBanner, container]
-      }
-    } else {
       if let container = postAccessibilityContainer, !container.isHidden {
         container.isHidden = true
         container.accessibilityIdentifier = nil
         container.accessibilityElements = nil
+        sectionController.resetAccessibilityShape()
       }
-      contentView.accessibilityIdentifier = postIdentifier
-      sectionController.applyAccessibilityIfNeeded(to: contentView)
+      currentReposterDID = nil
+      layout = nil
+      actions = nil
+      reportedMismatchWidth = nil
     }
 
-    setNeedsLayout()
-  }
-
-  private func ensureRepostBannerView() -> FeedPostRepostBannerView {
-    if let repostBannerView { return repostBannerView }
-    let view = FeedPostRepostBannerView()
-    // Keep behind `avatarView` so the banner's expanded vertical touch target never steals taps
-    // aimed at the author's avatar below.
-    contentView.insertSubview(view, belowSubview: sectionController.avatarView)
-    repostBannerView = view
-    return view
-  }
-
-  private func ensureParentSectionView() -> FeedPostParentSectionView {
-    if let parentSectionView { return parentSectionView }
-    let view = FeedPostParentSectionView()
-    contentView.insertSubview(view, belowSubview: sectionController.avatarView)
-    parentSectionView = view
-    return view
-  }
-
-  private func ensurePostAccessibilityContainer() -> UIView {
-    if let postAccessibilityContainer { return postAccessibilityContainer }
-    let view = UIView()
-    view.isUserInteractionEnabled = false
-    view.isHidden = true
-    contentView.insertSubview(view, at: 0)
-    postAccessibilityContainer = view
-    return view
-  }
-
-  private func ensureThreadLineView() -> UIView {
-    if let threadLineView { return threadLineView }
-    let view = UIView()
-    view.backgroundColor = .systemGray4
-    view.isUserInteractionEnabled = false
-    view.isAccessibilityElement = false
-    contentView.insertSubview(view, at: 0)
-    threadLineView = view
-    return view
-  }
-
-  /// The next `configure` replaces everything the previous post showed; the text in particular
-  /// is not cleared here, since `configure` always sets it. A cell that is not configured after
-  /// reuse is cleared with `clearContent()`.
-  override func prepareForReuse() {
-    super.prepareForReuse()
-    sectionController.prepareForReuse()
-    if let banner = repostBannerView, !banner.isHidden {
-      banner.prepareForReuse()
-      banner.isHidden = true
+    /// Removes the previous post's text from a reused cell that cannot be configured, so it never
+    /// shows a post it no longer belongs to.
+    func clearContent() {
+      sectionController.clearContent()
+      parentSectionView?.clearContent()
     }
-    if let section = parentSectionView, !section.isHidden {
-      section.prepareForReuse()
-      section.isHidden = true
+
+    // MARK: - Layout
+
+    override func preferredLayoutAttributesFitting(
+      _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+      guard let layout else { return super.preferredLayoutAttributesFitting(layoutAttributes) }
+      // A width the layout was not computed for is reported; the height stays the layout's until
+      // the controller reconfigures the item with a layout for the new width.
+      checkLayoutWidth(contentWidth(forCellWidth: layoutAttributes.size.width))
+      let attributes = layoutAttributes
+      attributes.size.height = layout.height
+      return attributes
     }
-    if let line = threadLineView, !line.isHidden {
-      line.isHidden = true
-    }
-    if let container = postAccessibilityContainer, !container.isHidden {
-      container.isHidden = true
-      container.accessibilityIdentifier = nil
-      container.accessibilityElements = nil
-      sectionController.resetAccessibilityShape()
-    }
-    currentReposterDID = nil
-    layout = nil
-    actions = nil
-    reportedMismatchWidth = nil
-  }
 
-  /// Removes the previous post's text from a reused cell that cannot be configured, so it never
-  /// shows a post it no longer belongs to.
-  func clearContent() {
-    sectionController.clearContent()
-    parentSectionView?.clearContent()
-  }
-
-  // MARK: - Layout
-
-  override func preferredLayoutAttributesFitting(
-    _ layoutAttributes: UICollectionViewLayoutAttributes
-  ) -> UICollectionViewLayoutAttributes {
-    guard let layout else { return super.preferredLayoutAttributesFitting(layoutAttributes) }
-    // A width the layout was not computed for is reported; the height stays the layout's until
-    // the controller reconfigures the item with a layout for the new width.
-    checkLayoutWidth(contentWidth(forCellWidth: layoutAttributes.size.width))
-    let attributes = layoutAttributes
-    attributes.size.height = layout.height
-    return attributes
-  }
-
-  /// The width `contentView` occupies inside a cell `cellWidth` wide. `UICollectionViewListCell`
-  /// insets `contentView` horizontally by the cell's horizontal `safeAreaInsets`, so in landscape
-  /// on devices with side safe areas `layoutAttributes.size.width` (the outer cell width) is wider
-  /// than `contentView.bounds.width`. During safe-area propagation or initial self-sizing, the
-  /// owning collection view's `safeAreaInsets` can update before the cell receives its own, so
-  /// prefer the collection view's horizontal safe area when the cell spans the collection view's
-  /// width.
-  private func contentWidth(forCellWidth cellWidth: CGFloat) -> CGFloat {
-    guard cellWidth > 0 else { return 0 }
-    let insets: UIEdgeInsets
-    if let collectionView = superview as? UICollectionView,
-       abs(cellWidth - collectionView.bounds.width) < 1 {
-      insets = collectionView.safeAreaInsets
-    } else {
-      insets = safeAreaInsets
-    }
-    return max(0, cellWidth - max(0, insets.left) - max(0, insets.right))
-  }
-
-  /// Whether this full-width cell's horizontal `safeAreaInsets` have not yet caught up with its
-  /// owning collection view's during safe-area propagation. While propagating, `contentView` still
-  /// reflects the previous safe area and must not be reported as a width mismatch.
-  private var isAwaitingHorizontalSafeAreaPropagation: Bool {
-    guard let collectionView = superview as? UICollectionView,
-          abs(bounds.width - collectionView.bounds.width) < 1
-    else { return false }
-    let cellLeft = max(0, safeAreaInsets.left)
-    let cellRight = max(0, safeAreaInsets.right)
-    let collectionLeft = max(0, collectionView.safeAreaInsets.left)
-    let collectionRight = max(0, collectionView.safeAreaInsets.right)
-    return abs(cellLeft - collectionLeft) > 0.5 || abs(cellRight - collectionRight) > 0.5
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    guard let layout else { return }
-    if let parentLayout = layout.parentPostLayout, let parentSectionView, !parentSectionView.isHidden {
-      if parentSectionView.frame != parentLayout.postContainerFrame {
-        parentSectionView.frame = parentLayout.postContainerFrame
+    /// The width `contentView` occupies inside a cell `cellWidth` wide. `UICollectionViewListCell`
+    /// insets `contentView` horizontally by the cell's horizontal `safeAreaInsets`, so in landscape
+    /// on devices with side safe areas `layoutAttributes.size.width` (the outer cell width) is wider
+    /// than `contentView.bounds.width`. During safe-area propagation or initial self-sizing, the
+    /// owning collection view's `safeAreaInsets` can update before the cell receives its own, so
+    /// prefer the collection view's horizontal safe area when the cell spans the collection view's
+    /// width.
+    private func contentWidth(forCellWidth cellWidth: CGFloat) -> CGFloat {
+      guard cellWidth > 0 else { return 0 }
+      let insets: UIEdgeInsets
+      if let collectionView = superview as? UICollectionView,
+        abs(cellWidth - collectionView.bounds.width) < 1
+      {
+        insets = collectionView.safeAreaInsets
+      } else {
+        insets = safeAreaInsets
       }
-      if let lineFrame = layout.threadLineFrame, let threadLineView, !threadLineView.isHidden,
-         threadLineView.frame != lineFrame {
-        threadLineView.frame = lineFrame
+      return max(0, cellWidth - max(0, insets.left) - max(0, insets.right))
+    }
+
+    /// Whether this full-width cell's horizontal `safeAreaInsets` have not yet caught up with its
+    /// owning collection view's during safe-area propagation. While propagating, `contentView` still
+    /// reflects the previous safe area and must not be reported as a width mismatch.
+    private var isAwaitingHorizontalSafeAreaPropagation: Bool {
+      guard let collectionView = superview as? UICollectionView,
+        abs(bounds.width - collectionView.bounds.width) < 1
+      else { return false }
+      let cellLeft = max(0, safeAreaInsets.left)
+      let cellRight = max(0, safeAreaInsets.right)
+      let collectionLeft = max(0, collectionView.safeAreaInsets.left)
+      let collectionRight = max(0, collectionView.safeAreaInsets.right)
+      return abs(cellLeft - collectionLeft) > 0.5 || abs(cellRight - collectionRight) > 0.5
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard let layout else { return }
+      if let parentLayout = layout.parentPostLayout, let parentSectionView, !parentSectionView.isHidden {
+        if parentSectionView.frame != parentLayout.postContainerFrame {
+          parentSectionView.frame = parentLayout.postContainerFrame
+        }
+        if let lineFrame = layout.threadLineFrame, let threadLineView, !threadLineView.isHidden,
+          threadLineView.frame != lineFrame
+        {
+          threadLineView.frame = lineFrame
+        }
+        if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
+          container.frame = layout.postContainerFrame
+        }
+      } else if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
+        if repostBannerView.frame != bannerFrame {
+          repostBannerView.frame = bannerFrame
+        }
+        if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
+          container.frame = layout.postContainerFrame
+        }
       }
-      if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
-        container.frame = layout.postContainerFrame
-      }
-    } else if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
-      if repostBannerView.frame != bannerFrame {
-        repostBannerView.frame = bannerFrame
-      }
-      if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
-        container.frame = layout.postContainerFrame
+      sectionController.layoutSubviews()
+      if divider.frame != layout.dividerFrame { divider.frame = layout.dividerFrame }
+      if !isAwaitingHorizontalSafeAreaPropagation {
+        checkLayoutWidth(contentView.bounds.width)
       }
     }
-    sectionController.layoutSubviews()
-    if divider.frame != layout.dividerFrame { divider.frame = layout.dividerFrame }
-    if !isAwaitingHorizontalSafeAreaPropagation {
-      checkLayoutWidth(contentView.bounds.width)
+
+    /// Reports, once per width and configuration, that the cell is sized to a width its layout was
+    /// not computed for: its frames would run past a narrower cell or leave a wider one partly
+    /// empty. Zero widths (a cell not sized yet) are ignored.
+    private func checkLayoutWidth(_ width: CGFloat) {
+      guard let layout, let postBox = sectionController.postBox, let actions, width > 0 else { return }
+      let tolerance = 1 / max(traitCollection.displayScale, 1)
+      guard abs(width - layout.width) > tolerance, reportedMismatchWidth != width else { return }
+      reportedMismatchWidth = width
+      nativeRowLogger.fault(
+        "Native feed row sized to \(Double(width), privacy: .public) pt with a layout for \(Double(layout.width), privacy: .public) pt"
+      )
+      if let postID = sectionController.currentPostID, let handler = actions.layoutWidthChangedForRow {
+        handler(postID, width)
+      } else {
+        actions.layoutWidthChanged(postBox.post, width)
+      }
+    }
+
+    // MARK: - Opening the Post
+
+    /// Whether a tap at `point` (content view coordinates) opens a post (either the parent post or
+    /// the main post). Taps on avatars, repost banner, embeds, controls (action bar buttons, options
+    /// buttons), and text links belong to them.
+    func tapOpensPost(at point: CGPoint) -> Bool {
+      tapTargetPost(at: point) != nil
+    }
+
+    /// The post opened by a tap at `point` (content view coordinates), or `nil` when the tap belongs
+    /// to an interactive child control, avatar, embed, or text link.
+    func tapTargetPost(at point: CGPoint) -> AppBskyFeedDefs.PostView? {
+      if let parentSectionView, !parentSectionView.isHidden, parentSectionView.frame.contains(point) {
+        let local = contentView.convert(point, to: parentSectionView)
+        return parentSectionView.tapOpensPost(at: local) ? parentSectionView.post : nil
+      }
+      return sectionController.tapOpensPost(at: point, excluding: repostBannerView) ? sectionController.post : nil
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard gestureRecognizer === rowTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+      return tapOpensPost(at: gestureRecognizer.location(in: contentView))
+    }
+
+    @objc private func openPost(_ recognizer: UITapGestureRecognizer) {
+      guard let target = tapTargetPost(at: recognizer.location(in: contentView)), let actions else { return }
+      actions.openPost(target)
     }
   }
-
-  /// Reports, once per width and configuration, that the cell is sized to a width its layout was
-  /// not computed for: its frames would run past a narrower cell or leave a wider one partly
-  /// empty. Zero widths (a cell not sized yet) are ignored.
-  private func checkLayoutWidth(_ width: CGFloat) {
-    guard let layout, let postBox = sectionController.postBox, let actions, width > 0 else { return }
-    let tolerance = 1 / max(traitCollection.displayScale, 1)
-    guard abs(width - layout.width) > tolerance, reportedMismatchWidth != width else { return }
-    reportedMismatchWidth = width
-    nativeRowLogger.fault(
-      "Native feed row sized to \(Double(width), privacy: .public) pt with a layout for \(Double(layout.width), privacy: .public) pt")
-    if let postID = sectionController.currentPostID, let handler = actions.layoutWidthChangedForRow {
-      handler(postID, width)
-    } else {
-      actions.layoutWidthChanged(postBox.post, width)
-    }
-  }
-
-  // MARK: - Opening the Post
-
-  /// Whether a tap at `point` (content view coordinates) opens a post (either the parent post or
-  /// the main post). Taps on avatars, repost banner, embeds, controls (action bar buttons, options
-  /// buttons), and text links belong to them.
-  func tapOpensPost(at point: CGPoint) -> Bool {
-    tapTargetPost(at: point) != nil
-  }
-
-  /// The post opened by a tap at `point` (content view coordinates), or `nil` when the tap belongs
-  /// to an interactive child control, avatar, embed, or text link.
-  func tapTargetPost(at point: CGPoint) -> AppBskyFeedDefs.PostView? {
-    if let parentSectionView, !parentSectionView.isHidden, parentSectionView.frame.contains(point) {
-      let local = contentView.convert(point, to: parentSectionView)
-      return parentSectionView.tapOpensPost(at: local) ? parentSectionView.post : nil
-    }
-    return sectionController.tapOpensPost(at: point, excluding: repostBannerView) ? sectionController.post : nil
-  }
-
-  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    guard gestureRecognizer === rowTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-    return tapOpensPost(at: gestureRecognizer.location(in: contentView))
-  }
-
-  @objc private func openPost(_ recognizer: UITapGestureRecognizer) {
-    guard let target = tapTargetPost(at: recognizer.location(in: contentView)), let actions else { return }
-    actions.openPost(target)
-  }
-}
 #endif

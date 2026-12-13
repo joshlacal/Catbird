@@ -167,4 +167,197 @@ struct PostListCollectionControllerTests {
     #expect(reported250(), "Delivered after the update")
   }
 }
+
+extension PostListCollectionControllerTests {
+  @Test("Calling setEntries with identical entries, footerState, and slot presence skips snapshot application")
+  func noOpSetEntriesSkipsSnapshot() throws {
+    let controller = PostListCollectionController()
+    controller.headerView = AnyView(Color.clear.frame(height: 100))
+    controller.rowViewBuilder = { _ in AnyView(Color.clear.frame(height: 80)) }
+    controller.loadViewIfNeeded()
+    controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    defer { controller.cancelTasks() }
+
+    let entries = try PostListTestSupport.bookmarkEntries(count: 5)
+    controller.setEntries(entries, hasMore: true, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    let revisionAfterInitial = controller.snapshotRevision
+
+    controller.setEntries(entries, hasMore: true, isLoadingMore: false, footerState: .hidden)
+    #expect(controller.snapshotRevision == revisionAfterInitial)
+
+    controller.setEntries(entries + [entries[0]], hasMore: true, isLoadingMore: false, footerState: .hidden)
+    #expect(controller.snapshotRevision == revisionAfterInitial)
+
+    controller.setEntries(entries, hasMore: true, isLoadingMore: true, footerState: .loading)
+    let revisionAfterFooter = controller.snapshotRevision
+    #expect(revisionAfterFooter > revisionAfterInitial)
+
+    controller.setEntries(entries, hasMore: true, isLoadingMore: true, footerState: .loading)
+    #expect(controller.snapshotRevision == revisionAfterFooter)
+
+    controller.updateScrollPosition(key: nil, requestID: 1)
+    controller.setEntries(entries, hasMore: true, isLoadingMore: true, footerState: .loading)
+    let revisionAfterScrollRequest = controller.snapshotRevision
+    #expect(revisionAfterScrollRequest > revisionAfterFooter)
+
+    let shorter = Array(entries.prefix(3))
+    controller.setEntries(shorter, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    #expect(controller.snapshotRevision > revisionAfterScrollRequest)
+  }
+
+  @Test("Updating headerView and emptyView content updates in place without snapshot rebuild or replacing contentConfiguration")
+  func headerAndEmptySlotsUpdateInPlaceWithoutReconfiguring() async throws {
+    let headerProbe = PostListTestSupport.SlotProbeBox()
+    let emptyProbe = PostListTestSupport.SlotProbeBox()
+    let controller = PostListCollectionController()
+    controller.headerView = AnyView(PostListTestSupport.SlotProbeView(title: "Initial Header", height: 100, box: headerProbe))
+    controller.emptyView = AnyView(PostListTestSupport.SlotProbeView(title: "Initial Empty", height: 80, box: emptyProbe))
+    defer { controller.cancelTasks() }
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    try await PostListTestSupport.waitUntil(window: window) {
+      headerProbe.latestTitle == "Initial Header" && emptyProbe.latestTitle == "Initial Empty"
+    }
+
+    let collection = try #require(controller.collectionView)
+    let headerCell = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)))
+    let emptyCell = try #require(collection.cellForItem(at: IndexPath(item: 1, section: 0)))
+    let headerContentView = headerCell.contentView
+    let emptyContentView = emptyCell.contentView
+    let revisionBefore = controller.snapshotRevision
+
+    controller.headerView = AnyView(PostListTestSupport.SlotProbeView(title: "Updated Header", height: 100, box: headerProbe))
+    controller.emptyView = AnyView(PostListTestSupport.SlotProbeView(title: "Updated Empty", height: 80, box: emptyProbe))
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+
+    #expect(controller.snapshotRevision == revisionBefore)
+    try await PostListTestSupport.waitUntil(window: window) {
+      headerProbe.latestTitle == "Updated Header" && emptyProbe.latestTitle == "Updated Empty"
+    }
+    #expect(headerCell.contentView === headerContentView)
+    #expect(emptyCell.contentView === emptyContentView)
+    #expect(headerProbe.appearCount == 1)
+    #expect(emptyProbe.appearCount == 1)
+  }
+
+  @Test("Expanding headerView content grows cell height without incrementing snapshotRevision")
+  func headerHeightGrowthUpdatesCellWithoutSnapshotRebuild() async throws {
+    let controller = PostListCollectionController()
+    controller.headerView = AnyView(Color.clear.frame(height: 120))
+    controller.rowViewBuilder = { _ in AnyView(Color.clear.frame(height: 80)) }
+    defer { controller.cancelTasks() }
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    let entries = try PostListTestSupport.bookmarkEntries(count: 5)
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    let collection = try #require(controller.collectionView)
+    try await PostListTestSupport.waitUntil(window: window) {
+      guard let cell = collection.cellForItem(at: IndexPath(item: 0, section: 0)) else { return false }
+      return abs(cell.frame.height - 120) < 1.5
+    }
+
+    let revisionBefore = controller.snapshotRevision
+    controller.headerView = AnyView(Color.clear.frame(height: 260))
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    #expect(controller.snapshotRevision == revisionBefore)
+
+    try await PostListTestSupport.waitUntil(window: window) {
+      guard let cell = collection.cellForItem(at: IndexPath(item: 0, section: 0)) else { return false }
+      return abs(cell.frame.height - 260) < 1.5
+    }
+  }
+
+  @Test("Toggling headerView and emptyView between nil and non-nil applies structural snapshots")
+  func togglingHeaderAndEmptyViewPresenceAppliesStructuralSnapshots() throws {
+    let controller = PostListCollectionController()
+    controller.loadViewIfNeeded()
+    controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    defer { controller.cancelTasks() }
+
+    let collection = try #require(controller.collectionView)
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(collection.numberOfItems(inSection: 0) == 0)
+
+    let rev0 = controller.snapshotRevision
+    controller.headerView = AnyView(Color.clear.frame(height: 80))
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > rev0)
+    #expect(collection.numberOfItems(inSection: 0) == 1)
+
+    let rev1 = controller.snapshotRevision
+    controller.emptyView = AnyView(Color.clear.frame(height: 60))
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > rev1)
+    #expect(collection.numberOfItems(inSection: 0) == 2)
+
+    let rev2 = controller.snapshotRevision
+    controller.headerView = nil
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > rev2)
+    #expect(collection.numberOfItems(inSection: 0) == 1)
+
+    let rev3 = controller.snapshotRevision
+    controller.emptyView = nil
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > rev3)
+    #expect(collection.numberOfItems(inSection: 0) == 0)
+  }
+
+  @Test("Live trait and hostingEnvironment updates propagate to header slots in place")
+  func liveAppearanceUpdatesPropagateToHeaderSlot() async throws {
+    let probe = PostListTestSupport.SlotProbeBox()
+    let controller = PostListCollectionController()
+    controller.refreshesFromHeaderPull = true
+    controller.headerView = AnyView(PostListTestSupport.SlotProbeView(title: "Theme Header", height: 100, box: probe))
+    defer { controller.cancelTasks() }
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    window.overrideUserInterfaceStyle = .light
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    controller.setEntries([], hasMore: false, isLoadingMore: false, footerState: .hidden)
+    try await PostListTestSupport.waitUntil(window: window) { probe.lastColorScheme == .light }
+
+    let collection = try #require(controller.collectionView)
+    let headerCell = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)))
+    let headerContentView = headerCell.contentView
+
+    window.overrideUserInterfaceStyle = .dark
+    var updatedEnv = controller.hostingEnvironment
+    updatedEnv.dynamicTypeSize = .accessibility2
+    controller.hostingEnvironment = updatedEnv
+
+    try await PostListTestSupport.waitUntil(window: window) {
+      probe.lastColorScheme == .dark && probe.lastDynamicTypeSize == .accessibility2
+    }
+    #expect(headerCell.contentView === headerContentView)
+    #expect(probe.appearCount == 1)
+  }
+}
 #endif

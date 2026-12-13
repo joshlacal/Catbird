@@ -105,6 +105,30 @@ struct FeedFilterRule: Codable, Identifiable, Hashable, Sendable {
     }
 
     var requiresSemanticClassification: Bool { !semanticGroups.isEmpty }
+
+    /// The name shown in Smart Filters. Rules made during setup keep their stored text, which
+    /// identifies them when setup runs again, but show a plain description.
+    var displayText: String {
+        if rawText.hasPrefix("Onboarding Discourse:") {
+            return String(localized: "Fold replies and quotes that turn into arguments", comment: "Smart Filter created during setup that folds arguments.")
+        }
+        if rawText.hasPrefix("Onboarding Quiet:") {
+            var topic = rawText.dropFirst("Onboarding Quiet:".count).trimmingCharacters(in: .whitespaces)
+            if let bracket = topic.range(of: " [", options: .backwards) {
+                topic = String(topic[..<bracket.lowerBound])
+            }
+            return String(localized: "Fewer posts about \(topic)", comment: "Smart Filter created during setup — variable is a topic or community name.")
+        }
+        return rawText
+    }
+
+    /// Older onboarding builds stored Home-wide rules with this target instead of the account DID.
+    static let legacyEveryoneTarget = "*"
+
+    /// Applies to every other account in Home rather than one person.
+    var isHomeWide: Bool {
+        targetActorDID == accountDID || targetActorDID == Self.legacyEveryoneTarget
+    }
 }
 
 struct FeedFilterCandidate: Hashable, Sendable {

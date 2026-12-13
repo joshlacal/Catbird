@@ -13,6 +13,13 @@
 # The CatbirdMLSFFI binary target is a remote, checksummed artifact on the
 # public CatbirdMLSCore release (nativeArtifact in the manifest), which Swift
 # Package Manager downloads itself; nothing extra is fetched here.
+#
+# Xcode refuses to run a Swift macro from a remote package until someone trusts
+# it, and Xcode Cloud has no place to do that. ci_scripts/macros.json lists the
+# remote macros Catbird trusts, each pinned to the exact commit Package.resolved
+# resolves. This script installs that list as SwiftPM's macro trust file, so
+# Xcode Cloud runs those macros at those commits and still refuses any other
+# macro. Every other macro check stays on; nothing here skips validation.
 set -euo pipefail
 
 : "${CI_PRIMARY_REPOSITORY_PATH:?CI_PRIMARY_REPOSITORY_PATH must be set (Xcode Cloud provides it)}"
@@ -20,6 +27,8 @@ set -euo pipefail
 REPO_ROOT="$CI_PRIMARY_REPOSITORY_PATH"
 SIBLINGS_DIR="$(dirname "$REPO_ROOT")"
 MANIFEST="$REPO_ROOT/.github/ci/ios-dependencies.json"
+MACRO_TRUST="$REPO_ROOT/ci_scripts/macros.json"
+SWIFTPM_SECURITY_DIR="$HOME/Library/org.swift.swiftpm/security"
 VERIFIER="$REPO_ROOT/scripts/verify_ios_ci_dependencies.py"
 PACKAGES=(Petrel PetrelCatbird CatbirdMLSCore)
 
@@ -30,11 +39,38 @@ fail() {
 
 [[ -f "$MANIFEST" ]] || fail "missing dependency manifest: $MANIFEST"
 [[ -f "$VERIFIER" ]] || fail "missing manifest verifier: $VERIFIER"
+[[ -f "$MACRO_TRUST" ]] || fail "missing macro trust list: $MACRO_TRUST"
 
 # Reuse the GitHub Actions parser: it validates the schema, the exact package
 # set, each repository name and each full revision, then prints
 # "<lowercased name>_revision=<sha>" lines.
 manifest_output="$(python3 "$VERIFIER" manifest)" || fail "dependency manifest failed validation"
+
+# The verifier checks each trusted macro's fingerprint against Package.resolved
+# and prints the validated list.
+trusted_macros="$(python3 "$VERIFIER" macro-trust)" || fail "macro trust list failed validation"
+mkdir -p "$SWIFTPM_SECURITY_DIR"
+# Keep any entries already on the machine and add Catbird's.
+TRUSTED_MACROS="$trusted_macros" python3 - "$SWIFTPM_SECURITY_DIR/macros.json" <<'PY' ||
+import json, os, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+entries = json.loads(path.read_text()) if path.is_file() else []
+if not isinstance(entries, list):
+    raise SystemExit(f"{path} is not a JSON list")
+for entry in json.loads(os.environ["TRUSTED_MACROS"]):
+    if entry not in entries:
+        entries.append(entry)
+path.write_text(json.dumps(entries, indent=2) + "\n")
+PY
+  fail "could not install the macro trust list"
+echo "Trusted macros installed in $SWIFTPM_SECURITY_DIR/macros.json:"
+printf '%s\n' "$trusted_macros" | python3 -c '
+import json, sys
+for entry in json.load(sys.stdin):
+    print("  %(packageIdentity)s %(targetName)s @ %(fingerprint)s" % entry)
+'
 
 # Every sibling the project references by relative path must be in the manifest.
 project_paths="$(sed -n 's/.*relativePath = \.\.\/\([^;]*\);.*/\1/p' "$REPO_ROOT/Catbird.xcodeproj/project.pbxproj" | sort -u | tr '\n' ' ')"

@@ -16,8 +16,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / ".github/ci/ios-dependencies.json"
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+# Remote Swift macros that Xcode Cloud may run, each trusted at one exact commit.
+# ci_scripts/ci_post_clone.sh installs this list as SwiftPM's macro trust file.
+MACRO_TRUST = ROOT / "ci_scripts/macros.json"
+MACRO_TRUST_FIELDS = {"fingerprint", "packageIdentity", "targetName"}
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
 LOCAL_PACKAGES = {
+    "catbirddependencies": Path("Packages/CatbirdDependencies"),
     "catbirdmacros": Path("Packages/CatbirdMacros"),
     "catbirdshared": Path("Packages/CatbirdShared"),
 }
@@ -52,6 +57,28 @@ def manifest():
     require(artifact["url"].startswith("https://github.com/joshlacal/CatbirdMLSCore/releases/download/"), "Expected a published native artifact")
     require(re.fullmatch(r"[0-9a-f]{64}", artifact["checksum"]), "Invalid native artifact checksum")
     return value
+
+
+def macro_trust():
+    entries = json.loads(MACRO_TRUST.read_text())
+    require(isinstance(entries, list) and entries, "ci_scripts/macros.json must list at least one trusted macro")
+    pins = {pin["identity"]: pin for pin in json.loads(RESOLVED.read_text())["pins"]}
+    seen = set()
+    for entry in entries:
+        require(isinstance(entry, dict) and set(entry) == MACRO_TRUST_FIELDS, f"Trusted macro entries need exactly {sorted(MACRO_TRUST_FIELDS)}: {entry}")
+        identity, target, fingerprint = entry["packageIdentity"], entry["targetName"], entry["fingerprint"]
+        require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", target), f"Invalid macro target name: {target}")
+        require((identity, target) not in seen, f"Duplicate trusted macro: {identity} {target}")
+        seen.add((identity, target))
+        pin = pins.get(identity)
+        require(pin is not None and pin.get("kind") == "remoteSourceControl", f"Trusted macro package {identity} is not a pinned remote package in Package.resolved")
+        revision = pin["state"]["revision"]
+        require(
+            fingerprint == revision,
+            f"ci_scripts/macros.json trusts {identity} {target} at {fingerprint}, but Package.resolved pins {revision}. "
+            "Review the macro at the new revision, then set its fingerprint to that revision.",
+        )
+    return entries
 
 
 def checkouts(expected, reports):
@@ -152,12 +179,15 @@ def resolved(expected, reports, packages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("manifest", "checkouts", "resolved"))
+    parser.add_argument("stage", choices=("manifest", "macro-trust", "checkouts", "resolved"))
     parser.add_argument("--reports", type=Path)
     parser.add_argument("--source-packages", type=Path)
     args = parser.parse_args()
     expected = manifest()
-    if args.stage == "manifest":
+    trusted_macros = macro_trust()
+    if args.stage == "macro-trust":
+        print(json.dumps(trusted_macros, indent=2))
+    elif args.stage == "manifest":
         for name, package in expected["packages"].items():
             print(f"{name.lower()}_revision={package['revision']}")
     else:

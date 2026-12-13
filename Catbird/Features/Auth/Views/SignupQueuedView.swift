@@ -373,7 +373,7 @@ public struct SignupQueuedView: View {
                 let did = appState.userDID
                 dismiss()
                 // Removing the signed-in account signs it out first and returns to sign-in.
-                try? await AppStateManager.shared.authentication.removeAccount(did: did)
+                try? await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: true)
             }
         }
     }

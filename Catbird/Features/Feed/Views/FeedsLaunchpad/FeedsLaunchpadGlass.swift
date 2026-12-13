@@ -14,12 +14,6 @@ private func resolveLaunchpadRadius(_ value: CGFloat) -> Radius {
   Radius.allCases.min(by: { abs($0.value - value) < abs($1.value - value) }) ?? .md
 }
 
-extension EnvironmentValues {
-  /// Whether a launchpad cell sits on the solid accent selection surface, so its
-  /// label draws in the on-accent ink instead of the primary text colour.
-  @Entry var launchpadSelectionOnAccent = false
-}
-
 #if os(iOS)
 
 struct LaunchpadGlassChip: ViewModifier {
@@ -37,7 +31,9 @@ struct LaunchpadGlassChip: ViewModifier {
 
   func body(content: Content) -> some View {
     if isEnabled {
-      content.catbirdGlass(.regular, in: radius.shape, interactive: true)
+      content
+        .catbirdGlass(.regular, in: radius.shape, interactive: true)
+        .catbirdElevation(.raised)
     } else {
       content
     }
@@ -49,17 +45,19 @@ struct LaunchpadGlassCircle: ViewModifier {
 
   func body(content: Content) -> some View {
     if isEnabled {
-      content.catbirdGlass(.regular, in: Circle(), interactive: true)
+      content
+        .catbirdGlass(.regular, in: Circle(), interactive: true)
+        .catbirdElevation(.raised)
     } else {
       content
     }
   }
 }
 
-/// Selection state for launchpad feed cells: the selected cell carries
-/// theme-tinted glass with a stable `glassEffectID` so selection changes morph
-/// the glass between cells on iOS 26+, and falls back to an opaque accent fill
-/// with high-contrast borders in True Black or Reduce Transparency modes.
+/// Selection state for launchpad feed cells: the selected cell is lit rather than
+/// filled. It carries clear glass with a stable `glassEffectID` (so selection
+/// morphs between cells on iOS 26+), an accent rim and an accent glow; in True
+/// Black or Reduce Transparency the glass becomes an opaque elevated surface.
 /// The drop-target state shows a themed accent ring + scale with Reduce Motion support.
 struct LaunchpadSelectionGlass: ViewModifier {
   let isSelected: Bool
@@ -120,42 +118,38 @@ struct LaunchpadSelectionGlass: ViewModifier {
   @ViewBuilder
   private func selectionSurface(_ content: Content) -> some View {
     if isSelected {
-      if reduceTransparency || theme.isTrueBlack {
-        content
-          .environment(\.launchpadSelectionOnAccent, true)
-          .background {
-            radius.shape.fill(theme.accentChrome)
-          }
-          .overlay {
-            radius.shape.strokeBorder(
-              theme.border(.prominent),
-              lineWidth: theme.isHighContrast ? 1.5 : 1
-            )
-          }
-      } else {
-        translucentSelectionSurface(content.environment(\.launchpadSelectionOnAccent, true))
-      }
+      selectedSurface(content)
+        .overlay {
+          radius.shape.strokeBorder(
+            theme.accentChrome,
+            lineWidth: theme.isHighContrast ? 2 : 1.5
+          )
+        }
+        .catbirdGlow()
     } else {
       content
     }
   }
 
   @ViewBuilder
-  private func translucentSelectionSurface(_ content: some View) -> some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      content
-        .glassEffect(
-          .regular.tint(theme.accentChrome).interactive(),
-          in: radius.shape
-        )
-        .glassEffectID("selected-feed", in: namespace)
+  private func selectedSurface(_ content: Content) -> some View {
+    if reduceTransparency || theme.isTrueBlack {
+      content.background {
+        radius.shape.fill(theme.surface(.elevated))
+      }
     } else {
-      content.catbirdGlass(.regular, in: radius.shape, interactive: true, tinted: true)
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        content
+          .glassEffect(.regular.interactive(), in: radius.shape)
+          .glassEffectID("selected-feed", in: namespace)
+      } else {
+        content.catbirdGlass(.regular, in: radius.shape, interactive: true)
+      }
+      #else
+      content.catbirdGlass(.regular, in: radius.shape, interactive: true)
+      #endif
     }
-    #else
-    content.catbirdGlass(.regular, in: radius.shape, interactive: true, tinted: true)
-    #endif
   }
 }
 

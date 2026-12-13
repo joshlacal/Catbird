@@ -1,5 +1,5 @@
 {
-  "originHash" : "5a929a716e98a8b01e8598419019b50cf69ccad9bf295d6d407484cbf2be7419",
+  "originHash" : "e2e23850e0543a43d12c1d817661180a070edd49820e83d9e9859be696131984",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -15,7 +15,6 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/BluemojiKit",
       "state" : {
-        "branch" : "agy/petrel-unknown-redesign",
         "revision" : "b816b25fdcbed70359979f1ae57ef6e7843334e9"
       }
     },
@@ -44,15 +43,6 @@
       "state" : {
         "revision" : "b83108d10f42680d78f23fe4d4d80fc88dab3212",
         "version" : "7.11.1"
-      }
-    },
-    {
-      "identity" : "lazypager",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/gh123man/LazyPager",
-      "state" : {
-        "revision" : "be4b1952c1054e8b7802863005184eefd42104bd",
-        "version" : "1.2.1"
       }
     },
     {
@@ -114,8 +104,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sqlcipher/SQLCipher.swift.git",
       "state" : {
-        "revision" : "f879fffaaa3ad3541a77830daad4a28726dfa927",
-        "version" : "4.18.0"
+        "revision" : "3e5fff3f81d21f5605270454482c14ac512eb54e",
+        "version" : "4.21.0"
       }
     },
     {
@@ -150,8 +140,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "f8fad2f95ad67b45f6340c0960e2396094d67e07",
-        "version" : "5.1.1"
+        "revision" : "3280a5f72874d2f73bf25551bbb64f524c76d834",
+        "version" : "5.1.2"
       }
     },
     {
@@ -177,8 +167,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/swift-serialization-simd.git",
       "state" : {
-        "revision" : "03183f7a5149f8d2baf9bfb19ce6b85deabebe6e",
-        "version" : "0.2.1"
+        "revision" : "d56b7964f8e30043886419aa1058eb522d94a6ff",
+        "version" : "0.3.0"
       }
     },
     {

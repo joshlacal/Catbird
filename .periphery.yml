@@ -1,0 +1,15 @@
+project: Catbird.xcodeproj
+schemes:
+  - Catbird
+build_arguments:
+  - -destination
+  - "generic/platform=iOS Simulator"
+retain_public: true
+retain_swift_ui_previews: true
+retain_objc_accessible: true
+retain_codable_properties: true
+report_include:
+  - Catbird/Features/**
+report_exclude:
+  - Catbird/Features/**/*Tests.swift
+  - Catbird/Features/**/*Preview*.swift
