@@ -678,7 +678,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
       action = { [weak self] in self?.loadHiddenRepliesFromButton() }
     case .readMoreUp:
       action = { [weak self] in self?.loadMoreParents() }
-    case .ancestor, .anchor, .reply, .tombstone, .readMore:
+    case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
       action = nil
     }
     cell.configure(
@@ -916,8 +916,11 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   /// Whether the topmost loaded ancestor is the thread's root, or one that can't
-  /// be walked past (deleted, blocked or hidden), so no earlier posts can load.
+  /// be walked past (deleted, blocked, hidden, or cyclic), so no earlier posts can load.
   private static func isTopOfThreadLoaded(in thread: [AppBskyUnspeccedGetPostThreadV2.ThreadItem]) -> Bool {
+    if ThreadRowBuilder.hasCyclicParentChain(in: thread.map(ThreadRowBuilder.Item.init)) {
+      return true
+    }
     guard let topmost = thread.filter({ $0.depth < 0 }).min(by: { $0.depth < $1.depth }) else {
       return true
     }

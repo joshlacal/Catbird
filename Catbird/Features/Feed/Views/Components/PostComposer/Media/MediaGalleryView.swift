@@ -5,9 +5,8 @@
 //  Created by Josh LaCalamito on 3/24/25.
 //
 
-import SwiftUI
 import PhotosUI
-import UniformTypeIdentifiers
+import SwiftUI
 
 /// A horizontally scrolling gallery of media items with an option to add more
 struct MediaGalleryView: View {
@@ -27,13 +26,9 @@ struct MediaGalleryView: View {
     var onPaste: (() -> Void)?
     var hasClipboardMedia: Bool = false
     var onReorder: ((Int, Int) -> Void)? = nil
-    #if os(iOS)
-    var onExternalImageDrop: (([Data]) -> Void)? = nil
-    #endif
 
     @Environment(\.catbirdTheme) private var theme
     @State private var draggingId: UUID?
-    @State private var isExternalTargeted: Bool = false
     
     private let itemSize: CGFloat = 100
     private let spacing: CGFloat = Space.md
@@ -78,14 +73,6 @@ struct MediaGalleryView: View {
                                     }
                                     return true
                                 }
-                                .modifier(
-                                    ExternalImageDropModifier(
-                                        maxImagesAllowed: maxImagesAllowed,
-                                        currentCount: mediaItems.count,
-                                        isTargeted: $isExternalTargeted,
-                                        onExternalImageDrop: externalDropHandler
-                                    )
-                                )
                                 if mediaItems.count > 1 && (onMoveLeft != nil || onMoveRight != nil) {
                                     HStack(spacing: Space.xs) {
                                         if let onMoveLeft {
@@ -128,14 +115,6 @@ struct MediaGalleryView: View {
         }
     }
 
-    private var externalDropHandler: (([Data]) -> Void)? {
-        #if os(iOS)
-        onExternalImageDrop
-        #else
-        nil
-        #endif
-    }
-    
     /// Button to paste media from clipboard
     private func pasteButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -207,66 +186,6 @@ struct MediaGalleryView: View {
         mediaItems.insert(item, at: destinationIndex)
     }
 }
-
-private struct ExternalImageDropModifier: ViewModifier {
-    let maxImagesAllowed: Int
-    let currentCount: Int
-    @Binding var isTargeted: Bool
-    let onExternalImageDrop: (([Data]) -> Void)?
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content
-            .onDrop(of: [UTType.image], isTargeted: $isTargeted) { providers in
-                guard let onExternalImageDrop else { return false }
-                let collected = DroppedImageDataCollector()
-                let group = DispatchGroup()
-                for p in providers {
-                    group.enter()
-                    p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                        if let data { collected.append(data) }
-                        group.leave()
-                    }
-                }
-                group.notify(queue: .main) {
-                    let room = max(0, maxImagesAllowed - currentCount)
-                    let datas = Array(collected.values.prefix(room))
-                    if !datas.isEmpty { onExternalImageDrop(datas) }
-                }
-                return true
-            }
-            .overlay(alignment: .topTrailing) {
-                if isTargeted {
-                    Image(systemName: "plus.circle.fill")
-                        .foregroundStyle(Color.accentColor)
-                        .padding(Space.xs)
-                }
-            }
-        #else
-        content
-        #endif
-    }
-}
-
-#if os(iOS)
-/// Thread-safe buffer for image data loaded from dropped item providers.
-private final class DroppedImageDataCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [Data] = []
-
-    func append(_ data: Data) {
-        lock.lock()
-        storage.append(data)
-        lock.unlock()
-    }
-
-    var values: [Data] {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage
-    }
-}
-#endif
 
 #if DEBUG
 #Preview(traits: .catbirdEnvironment) {
