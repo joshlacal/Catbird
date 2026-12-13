@@ -142,6 +142,9 @@ jobs:
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
 
+      - name: Install trusted Swift macros
+        run: python3 scripts/install_trusted_macros.py --install
+
       - name: Resolve and verify Swift packages
         run: |
           set -euo pipefail
@@ -212,7 +215,7 @@ jobs:
             -archivePath "$archive_path" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -authenticationKeyPath "$asc_key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
@@ -397,6 +400,9 @@ jobs:
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
 
+      - name: Install trusted Swift macros
+        run: python3 scripts/install_trusted_macros.py --install
+
       - name: Resolve and verify Swift packages
         run: |
           set -euo pipefail
@@ -467,7 +473,7 @@ jobs:
             -archivePath "$archive_path" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -authenticationKeyPath "$asc_key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \

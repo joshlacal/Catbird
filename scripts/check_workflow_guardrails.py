@@ -11,6 +11,10 @@ and fails if any of the following guardrails are violated:
      workflow top level).
   4. Every non-reusable job must declare a positive integer `timeout-minutes`.
   5. Every `actions/checkout` step must set `with.persist-credentials: false`.
+  6. No `run:` block may pass `-skipMacroValidation`.
+  7. No `run:` block may interpolate untrusted GitHub contexts (such as
+     `github.ref_name`, `github.head_ref`, `github.base_ref`, or PR/issue/commit
+     titles/bodies/messages) directly via `${{ ... }}`; pass them through `env:`.
 
 Uses only the Python 3 standard library so it runs without third-party packages
 on GitHub-hosted Linux runners and local developer machines.
@@ -33,6 +37,21 @@ BLOCK_SCALAR_RE = re.compile(r"^[|>][0-9+-]*$")
 KEY_VALUE_RE = re.compile(
     r"""^(?P<key>'[^']*'|"[^"]*"|[A-Za-z0-9_.-]+)\s*:(?:\s+(?P<val>.*))?$"""
 )
+GITHUB_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}")
+UNTRUSTED_RUN_CONTEXT_RE = re.compile(
+    r"\b("
+    r"github\.ref_name"
+    r"|github\.head_ref"
+    r"|github\.base_ref"
+    r"|github\.event\.pull_request\.(?:title|body|head\.(?:ref|label))"
+    r"|github\.event\.issue\.(?:title|body)"
+    r"|github\.event\.comment\.body"
+    r"|github\.event\.review\.body"
+    r"|github\.event\.head_commit\.message"
+    r"|github\.event\.commits"
+    r")\b"
+)
+SKIP_MACRO_VALIDATION_RE = re.compile(r"(?:^|[\s'\"=])-skipMacroValidation(?=$|[\s'\"\\])")
 
 
 @dataclasses.dataclass
@@ -40,6 +59,7 @@ class Step:
     line: int
     uses: tuple[str, int] | None = None
     persist_credentials: str | None = None
+    run_lines: list[tuple[int, str]] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -118,6 +138,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     lines = path.read_text(encoding="utf-8").splitlines()
 
     block_scalar_parent_indent: int | None = None
+    capturing_run_block = False
     in_jobs = False
     job_indent: int | None = None
     current_job: Job | None = None
@@ -129,7 +150,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     step_with_indent: int | None = None
 
     def process_step_kv(key: str, val: str, lineno: int, key_indent: int) -> None:
-        nonlocal in_step_with, step_with_indent, block_scalar_parent_indent
+        nonlocal in_step_with, step_with_indent, block_scalar_parent_indent, capturing_run_block
         assert current_step is not None
         if key == "uses":
             current_step.uses = (unquote(val), lineno)
@@ -143,10 +164,18 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             else:
                 in_step_with = True
                 step_with_indent = key_indent
+        elif key == "run":
+            in_step_with = False
+            if BLOCK_SCALAR_RE.match(val):
+                block_scalar_parent_indent = key_indent
+                capturing_run_block = True
+            elif val:
+                current_step.run_lines.append((lineno, val))
         else:
             in_step_with = False
             if BLOCK_SCALAR_RE.match(val):
                 block_scalar_parent_indent = key_indent
+                capturing_run_block = False
 
     for lineno, raw_line in enumerate(lines, start=1):
         stripped_raw = raw_line.strip()
@@ -157,8 +186,11 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
 
         if block_scalar_parent_indent is not None:
             if indent > block_scalar_parent_indent:
+                if capturing_run_block and current_step is not None:
+                    current_step.run_lines.append((lineno, raw_line))
                 continue
             block_scalar_parent_indent = None
+            capturing_run_block = False
 
         cleaned = strip_comment(raw_line)
         if not cleaned.strip():
@@ -372,17 +404,36 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
                     )
 
         for step in job.steps:
-            if step.uses is None:
-                continue
-            uses_ref, uses_line = step.uses
-            err = validate_uses(shown, uses_ref, uses_line)
-            if err:
-                errors.append(err)
-            if uses_ref == "actions/checkout" or uses_ref.startswith("actions/checkout@"):
-                if (step.persist_credentials or "").lower() != "false":
+            if step.uses is not None:
+                uses_ref, uses_line = step.uses
+                err = validate_uses(shown, uses_ref, uses_line)
+                if err:
+                    errors.append(err)
+                if uses_ref == "actions/checkout" or uses_ref.startswith("actions/checkout@"):
+                    if (step.persist_credentials or "").lower() != "false":
+                        errors.append(
+                            f"::error file={shown},line={uses_line}::actions/checkout step in job "
+                            f"'{job.name}' must set 'with.persist-credentials: false'."
+                        )
+
+            for run_lineno, run_line in step.run_lines:
+                # GitHub Actions substitutes `${{ ... }}` before bash parses comments,
+                # so inspect every line in the run block for untrusted expressions.
+                for expr_match in GITHUB_EXPR_RE.finditer(run_line):
+                    expr_body = expr_match.group(1)
+                    for ctx_match in UNTRUSTED_RUN_CONTEXT_RE.finditer(expr_body):
+                        errors.append(
+                            f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                            f"interpolates untrusted GitHub context '{ctx_match.group(1)}' "
+                            "directly inside a 'run:' block. Pass it via step 'env:' instead."
+                        )
+
+                stripped_run = run_line.lstrip()
+                if not stripped_run.startswith("#") and SKIP_MACRO_VALIDATION_RE.search(run_line):
                     errors.append(
-                        f"::error file={shown},line={uses_line}::actions/checkout step in job "
-                        f"'{job.name}' must set 'with.persist-credentials: false'."
+                        f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                        "passes '-skipMacroValidation'. Trust approved macros via "
+                        ".github/ci/trusted-macros.json instead."
                     )
 
     return errors

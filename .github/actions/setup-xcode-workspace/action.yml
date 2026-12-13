@@ -169,6 +169,11 @@ runs:
         restore-keys: |
           derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
 
+    - name: Install trusted Swift macros
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      run: python3 scripts/install_trusted_macros.py --install
+
     - name: Resolve and verify Swift packages
       shell: bash
       working-directory: ${{ inputs.working_directory }}

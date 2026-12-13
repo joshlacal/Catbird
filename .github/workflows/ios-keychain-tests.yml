@@ -16,6 +16,8 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
+      - "scripts/install_trusted_macros.py"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
@@ -33,6 +35,8 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/trusted-macros.json"
+      - "scripts/install_trusted_macros.py"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
@@ -218,7 +222,7 @@ jobs:
             -resultBundlePath "$VALIDATION_DIR/keychain-tests.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -jobs 3 \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \

@@ -1,0 +1,22 @@
+[
+  {
+    "fingerprint": "e30d4cd47693de68280226dd6e12ce39c3ac635fde7a5d7c703b8c11bdc93d95",
+    "packageIdentity": "catbirdmacros",
+    "targetName": "CatbirdMacrosPlugin"
+  },
+  {
+    "fingerprint": "bd8ecbda5fc2fb97f1105f931e4033ef16001162",
+    "packageIdentity": "catbirdmlscore",
+    "targetName": "CatbirdMLSCoreMacrosPlugin"
+  },
+  {
+    "fingerprint": "0917105ec47cc4cea96dd53bc6425eb767fd9434",
+    "packageIdentity": "petrel",
+    "targetName": "PetrelMacrosPlugin"
+  },
+  {
+    "fingerprint": "d56b7964f8e30043886419aa1058eb522d94a6ff",
+    "packageIdentity": "swift-serialization-simd",
+    "targetName": "SIMDSerializationMacros"
+  }
+]
