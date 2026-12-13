@@ -1,5 +1,5 @@
 {
-  "originHash" : "3394c92d01c8feb61858e8d766c608e98216363b07bc0f81c11b9b7239cb5949",
+  "originHash" : "e2e23850e0543a43d12c1d817661180a070edd49820e83d9e9859be696131984",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -43,15 +43,6 @@
       "state" : {
         "revision" : "b83108d10f42680d78f23fe4d4d80fc88dab3212",
         "version" : "7.11.1"
-      }
-    },
-    {
-      "identity" : "lazypager",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/gh123man/LazyPager",
-      "state" : {
-        "revision" : "be4b1952c1054e8b7802863005184eefd42104bd",
-        "version" : "1.2.1"
       }
     },
     {
