@@ -5660,7 +5660,6 @@ final class AppState {
 
   // MARK: - Social Graph Methods
 
-  @discardableResult
   func follow(did: String) async throws -> Bool {
     // graphManager is non-optional, direct access is safe if initialized correctly
     // Throwing an error if client isn't set might be handled within GraphManager itself
@@ -5668,7 +5667,6 @@ final class AppState {
   }
 
   /// Using GraphError instead of AuthError
-  @discardableResult
   func unfollow(did: String) async throws -> Bool {
     // graphManager is non-optional, direct access is safe if initialized correctly
     // Throwing an error if client isn't set might be handled within GraphManager itself
