@@ -52,11 +52,8 @@ struct FeedSnapshotUpdateTests {
     post.isSmartFilterPending = true
     #expect(collapsed != FeedPostContentSignature(post))
     let pending = FeedPostContentSignature(post)
-    post.intentHiddenRuleText = "fixture text"
-    #expect(pending != FeedPostContentSignature(post))
-    let hidden = FeedPostContentSignature(post)
     post.isTemporary = true
-    #expect(hidden != FeedPostContentSignature(post))
+    #expect(pending != FeedPostContentSignature(post))
   }
 
   @Test("Publications during a snapshot wait and coalesce to the latest state")

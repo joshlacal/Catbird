@@ -24756,36 +24756,6 @@
   },
   {
     "violation": {
-      "severity": "warning",
-      "ruleDescription": "String enum values can be omitted when they are equal to the enumcase name",
-      "ruleIdentifier": "redundant_string_enum_value",
-      "location": {
-        "file": "Catbird/Features/Feed/Models/IntentRuleModels.swift",
-        "line": 12,
-        "character": 17
-      },
-      "reason": "String enum values can be omitted when they are equal to the enumcase name",
-      "ruleName": "Redundant String Enum Value"
-    },
-    "text": "    case hide = \"hide\""
-  },
-  {
-    "violation": {
-      "ruleDescription": "String enum values can be omitted when they are equal to the enumcase name",
-      "location": {
-        "line": 13,
-        "character": 19,
-        "file": "Catbird/Features/Feed/Models/IntentRuleModels.swift"
-      },
-      "severity": "warning",
-      "reason": "String enum values can be omitted when they are equal to the enumcase name",
-      "ruleName": "Redundant String Enum Value",
-      "ruleIdentifier": "redundant_string_enum_value"
-    },
-    "text": "    case demote = \"demote\""
-  },
-  {
-    "violation": {
       "location": {
         "character": 12,
         "file": "Catbird/Features/Feed/Models/PostInteractionSettingsState.swift",
@@ -26311,81 +26281,6 @@
       "ruleDescription": "Files should not span too many lines.",
       "ruleName": "File Length",
       "reason": "File should contain 400 lines or less: currently contains 471"
-    }
-  },
-  {
-    "text": "        for (k, _) in toRemove {",
-    "violation": {
-      "ruleIdentifier": "identifier_name",
-      "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
-      "ruleName": "Identifier Name",
-      "severity": "error",
-      "reason": "Variable name 'k' should be between 3 and 40 characters long",
-      "location": {
-        "character": 14,
-        "file": "Catbird/Features/Feed/Services/IntentRuleEvaluator.swift",
-        "line": 93
-      }
-    }
-  },
-  {
-    "text": "    private func evaluateWithFoundationModels(",
-    "violation": {
-      "ruleIdentifier": "cyclomatic_complexity",
-      "ruleDescription": "Complexity of function bodies should be limited.",
-      "ruleName": "Cyclomatic Complexity",
-      "severity": "warning",
-      "location": {
-        "line": 138,
-        "character": 13,
-        "file": "Catbird/Features/Feed/Services/IntentRuleEvaluator.swift"
-      },
-      "reason": "Function should have complexity 10 or less; currently complexity is 20"
-    }
-  },
-  {
-    "text": "    private func evaluateWithFoundationModels(",
-    "violation": {
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "location": {
-        "file": "Catbird/Features/Feed/Services/IntentRuleEvaluator.swift",
-        "line": 138,
-        "character": 13
-      },
-      "ruleDescription": "Function bodies should not span too many lines",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 114 lines",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "        var postsNeedingEvaluation: [(index: Int, post: CachedFeedViewPost, uri: String, text: String)] = []",
-    "violation": {
-      "location": {
-        "line": 149,
-        "character": 38,
-        "file": "Catbird/Features/Feed/Services/IntentRuleEvaluator.swift"
-      },
-      "ruleIdentifier": "large_tuple",
-      "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
-      "ruleName": "Large Tuple",
-      "reason": "Tuples should have at most 2 members",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "            var matchedRule: IntentRule? = nil",
-    "violation": {
-      "ruleName": "Implicit Optional Initialization",
-      "reason": "Optional should be implicitly initialized without nil",
-      "ruleIdentifier": "implicit_optional_initialization",
-      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
-      "severity": "warning",
-      "location": {
-        "file": "Catbird/Features/Feed/Services/IntentRuleEvaluator.swift",
-        "line": 154,
-        "character": 17
-      }
     }
   },
   {

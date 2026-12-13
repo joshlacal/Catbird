@@ -33,7 +33,6 @@ struct FeedPostRow: View, Identifiable {
     @Environment(\.feedInteractionTarget) private var feedInteractionTarget
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
     @State private var isSmartFilterRevealed = false
-    @State private var isIntentRevealed = false
 
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
@@ -58,31 +57,7 @@ struct FeedPostRow: View, Identifiable {
     
     var body: some View {
         VStack(spacing: 0) {
-            if let ruleText = viewModel.post.intentHiddenRuleText, !isIntentRevealed {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hidden by your rule: \(ruleText)")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
-                        Text("Filtered on-device by intent controls.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        withoutRevealAnimation {
-                            isIntentRevealed = true
-                        }
-                        effectiveInvalidateHeight?()
-                    } label: {
-                        Text("Show", comment: "Button to reveal a post hidden by an on-device intent rule")
-                    }
-                    .buttonStyle(.catbird(.muted, size: .sm))
-                }
-                .padding()
-                .accessibilityElement(children: .combine)
-            } else if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
+            if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
                 HStack(spacing: 12) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .foregroundStyle(.secondary)
@@ -204,7 +179,6 @@ struct FeedPostRow: View, Identifiable {
         #endif
         .onChange(of: viewModel.post.id) { _, _ in
             isSmartFilterRevealed = false
-            isIntentRevealed = false
         }
     }
 }
