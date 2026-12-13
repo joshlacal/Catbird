@@ -170,6 +170,41 @@ def _normalize_suite_ref(ref: str, target: str) -> str:
     return f"{target}/{ref}"
 
 
+def load_skipped_suites_from_test_plan(path: Path, target: str) -> set[str]:
+    """Extract suite-level skippedTests entries for target from an .xctestplan JSON file."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    excluded: set[str] = set()
+    for entry in data.get("testTargets") or []:
+        if not isinstance(entry, dict):
+            continue
+        target_info = entry.get("target") or {}
+        if str(target_info.get("name") or "") != target:
+            continue
+        for item in entry.get("skippedTests") or []:
+            raw = str(item).strip()
+            if not raw:
+                continue
+            # Only exclude whole-suite entries from shard_tests.py (individual
+            # test-case skips are honored natively by the .xctestplan).
+            if raw.startswith(f"{target}/"):
+                suffix = raw[len(target) + 1 :]
+            else:
+                suffix = raw
+            if "/" not in suffix:
+                excluded.add(f"{target}/{suffix}")
+    return excluded
+
+
+def _parse_exclude_suites(specs: list[str], target: str) -> set[str]:
+    excluded: set[str] = set()
+    for spec in specs:
+        for item in spec.split(","):
+            norm = _normalize_suite_ref(item, target)
+            if norm:
+                excluded.add(norm)
+    return excluded
+
+
 def _parse_suite_overrides(specs: list[str], target: str) -> dict[str, str]:
     overrides: dict[str, str] = {}
     for spec in specs:
@@ -312,6 +347,17 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Replace a suite identifier with a narrower test-case filter: Suite=Target/Suite/testCase",
     )
+    parser.add_argument(
+        "--test-plan",
+        type=Path,
+        help="Optional .xctestplan path whose skippedTests suites for --target are excluded from sharding",
+    )
+    parser.add_argument(
+        "--exclude-suites",
+        action="append",
+        default=[],
+        help="Comma-separated suite names to exclude from sharding (repeatable)",
+    )
     parser.add_argument("--general-shards", type=int, default=4, help="Number of balanced general shards")
     parser.add_argument("--general-prefix", default="unit", help="Name prefix for general shards")
     parser.add_argument(
@@ -347,6 +393,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: no suites discovered for target {args.target}", file=sys.stderr)
         return 1
 
+    excluded_suites: set[str] = _parse_exclude_suites(args.exclude_suites, args.target)
+    if args.test_plan:
+        excluded_suites |= load_skipped_suites_from_test_plan(args.test_plan, args.target)
+    removed_suites = sorted(s for s in excluded_suites if s in suites)
+    if removed_suites:
+        suites = {k: v for k, v in suites.items() if k not in excluded_suites}
+
     if args.min_suites > 0 and len(suites) < args.min_suites:
         print(
             f"Error: discovered only {len(suites)} suites for {args.target} via {discovery_source}, "
@@ -366,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
         suite_overrides=overrides,
     )
     manifest["discoverySource"] = discovery_source
+    if excluded_suites:
+        manifest["excludedSuites"] = sorted(excluded_suites)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n", encoding="utf-8")

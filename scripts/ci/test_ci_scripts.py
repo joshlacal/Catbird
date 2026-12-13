@@ -222,6 +222,45 @@ class ShardTestsUnitTest(unittest.TestCase):
         self.assertIn("CatbirdUITests/InlineReplyComposerUITests", ui_suites)
         self.assertTrue(all(count > 0 for count in ui_suites.values()))
 
+    def test_test_plan_skipped_tests_and_exclude_suites(self) -> None:
+        pr_plan = REPO_ROOT / "TestPlans" / "PRUnitTests.xctestplan"
+        skipped = shard_tests.load_skipped_suites_from_test_plan(pr_plan, "CatbirdTests")
+        self.assertIn("CatbirdTests/BulkheadSealTests", skipped)
+        self.assertIn("CatbirdTests/MLSResurrectionWave0Tests", skipped)
+        self.assertGreaterEqual(len(skipped), 17)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "shards.json"
+            rc = shard_tests.main(
+                [
+                    "--target",
+                    "CatbirdTests",
+                    "--source-dir",
+                    str(REPO_ROOT / "CatbirdTests"),
+                    "--test-plan",
+                    str(pr_plan),
+                    "--exclude-suites",
+                    "ExtraExcludedSuite",
+                    "--dedicated-shard",
+                    "critical:GatewaySessionRejectionTests,CrossLanguageRealFFITests",
+                    "--general-shards",
+                    "2",
+                    "--general-prefix",
+                    "unit",
+                    "--min-suites",
+                    "350",
+                    "--output",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            manifest = json.loads(out_path.read_text(encoding="utf-8"))
+            assigned = {s for items in manifest["shards"].values() for s in items}
+            for quarantined in skipped:
+                self.assertNotIn(quarantined, assigned)
+            self.assertIn("CatbirdTests/ExtraExcludedSuite", manifest["excludedSuites"])
+            self.assertIn("CatbirdTests/GatewaySessionRejectionTests", manifest["shards"]["critical"])
+
 
 class SummarizeCoverageUnitTest(unittest.TestCase):
     def test_build_summary_markdown_and_json(self) -> None:

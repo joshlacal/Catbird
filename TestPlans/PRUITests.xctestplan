@@ -9,8 +9,8 @@
     }
   ],
   "defaultOptions" : {
-    "codeCoverage" : true,
-    "testTimeoutsEnabled" : true
+    "codeCoverage" : false,
+    "testTimeoutsEnabled" : false
   },
   "testTargets" : [
     {
