@@ -6,7 +6,7 @@ This checklist breaks the remaining work into clear, parallel tracks with depend
 - Entry points: `PostComposerViewUIKit.swift` (single production composer), `PostComposerViewModel.swift` + extensions (domain), `Components/*`, `Media/*`, `Utils/*`.
 
 ## 0) Adoption & Single Composer Standardization (Completed)
-- [x] Standardize on `PostComposerViewUIKit` across all presentation sites (`ContentView`, `CatbirdApp`, `AppState`, `ActionButtonsView`, `TabViewBottomAccessoryWrapper`, `ThreadComposePrompt`).
+- [x] Standardize on `PostComposerViewUIKit` across all presentation sites (`ContentView`, `CatbirdApp`, `AppState`, `ActionButtonsView`, `ThreadComposePrompt`).
 - [x] Delete legacy `PostComposerView.swift` and retire dual-view fallback/feature flag.
 - [x] Ensure restore‑from‑draft path instantiates `PostComposerViewUIKit` directly.
 - Acceptance: Single UIKit composer active everywhere with no fallback or feature flag.
@@ -36,7 +36,7 @@ This checklist breaks the remaining work into clear, parallel tracks with depend
 - Depends on: `PostComposerCore` URL handling + thumbnail cache.
 
 ## 4) Threading UI in UIKit Shell
-- [ ] Reuse `ThreadPostEditorView` via `UIHostingController` inside UIKit composer; wire tap handlers to VM.
+- [ ] Wire thread entry editing inside UIKit composer to VM tap handlers.
 - [ ] Ensure `addNewThreadEntry`, `updateCurrentThreadEntry`, `loadEntryState` work with UIKit view.
 - [ ] Provide “Create Thread”/“Exit Thread” toggles and vertical thread list.
 - Acceptance: Create, navigate, remove, and post threads end‑to‑end from UIKit composer.

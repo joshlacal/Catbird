@@ -10,6 +10,8 @@ import PhotosUI
 
 /// A view representing a single media item in the composer
 struct MediaItemView: View {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     let item: PostComposerViewModel.MediaItem
     let onRemove: () -> Void
     let onEditAlt: () -> Void
@@ -82,7 +84,7 @@ struct MediaItemView: View {
                         Button(action: onEditImage) {
                             Image(systemName: "slider.horizontal.3")
                                 .appFont(size: 14)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(catbirdTheme.text(.primary))
                                 .padding(Space.sm)
                         }
                         .buttonStyle(.plain)
@@ -152,10 +154,12 @@ struct MediaItemView: View {
 
 /// The remove control drawn over composer media, matching the glass edit button on iOS 26.
 struct ComposerAttachmentRemoveLabel: View {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     var body: some View {
         Image(systemName: "xmark")
             .appFont(size: 11, weight: .bold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(catbirdTheme.text(.primary))
             .frame(width: 26, height: 26)
             .contentShape(Circle())
             .catbirdGlass(.regular, in: Circle(), interactive: true)
@@ -163,9 +167,11 @@ struct ComposerAttachmentRemoveLabel: View {
 }
 
 private struct MediaAltBadgeBackground: ViewModifier {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(.primary)
+            .foregroundStyle(catbirdTheme.text(.primary))
             .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
     }
 }
