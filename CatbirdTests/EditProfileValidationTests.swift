@@ -1,8 +1,8 @@
 import Foundation
-@testable import Petrel
 import Testing
 
 @testable import Catbird
+@testable import Petrel
 
 @Suite("Edit profile validation and image removal", .serialized)
 @MainActor
@@ -17,7 +17,7 @@ struct EditProfileValidationTests {
       ("sub.example.co.uk:8443/path?a=1#frag", "https://sub.example.co.uk:8443/path?a=1#frag"),
       ("https://catbird.blue", "https://catbird.blue"),
       ("http://example.org/blog", "http://example.org/blog"),
-      ("HTTPS://EXAMPLE.COM/Path", "HTTPS://EXAMPLE.COM/Path"),
+      ("HTTPS://EXAMPLE.COM/Path", "HTTPS://EXAMPLE.COM/Path")
     ]
   )
   func validWebsitesNormalizeAndParse(raw: String, expected: String) throws {
@@ -49,7 +49,7 @@ struct EditProfileValidationTests {
       "https://.com",
       "https://example.",
       "https://example..com",
-      "https://-example.com",
+      "https://-example.com"
     ]
   )
   func invalidWebsitesFailValidation(raw: String) {
@@ -161,7 +161,7 @@ struct EditProfileValidationTests {
     defer { EditProfileStubProtocol.release(server) }
     let viewModel = try await Self.makeViewModel(server: server)
 
-    // Default call preserves both avatar and banner (matches OnboardingAvatarStep / text-only edits).
+    // Default call preserves both avatar and banner (matches text-only edits).
     try await viewModel.updateProfile(displayName: "Keep Images")
     let preservedRecord = try #require(server.putRecordPayloads.last?["record"] as? [String: Any])
     #expect(preservedRecord["avatar"] != nil)

@@ -307,15 +307,12 @@ actor CirclePostOpener {
 
     let circleKey: Data
     do {
-      guard let key = try await keys.key(circle: circle, version: version) else {
-        let latest = try await keys.latestLocalVersion(circle: circle) ?? 0
-        if version > latest { return .pendingKey(version) }
-        if let earliest = try await keys.earliestLocalVersion(circle: circle), version < earliest {
-          return .postedBeforeJoined(version)
-        }
-        return .unverifiable
+      switch try await keys.lookupKey(circle: circle, version: version) {
+      case .found(let key):
+        circleKey = key
+      case .missing(let earliest, let latest):
+        return Self.missingKeyOutcome(version: version, earliest: earliest, latest: latest)
       }
-      circleKey = key
     } catch {
       // I3: the local key store failed (e.g. the Keychain before first
       // unlock). Not a verdict on the post, so not memoized.
@@ -391,6 +388,12 @@ actor CirclePostOpener {
     )
     await register(payload.media, circle: circle, authorDID: envelope.author.did, generation: generation)
     return .payload(payload)
+  }
+
+  private static func missingKeyOutcome(version: UInt64, earliest: UInt64?, latest: UInt64?) -> Outcome {
+    if version > (latest ?? 0) { return .pendingKey(version) }
+    if let earliest, version < earliest { return .postedBeforeJoined(version) }
+    return .unverifiable
   }
 
   /// Registers media keys unless the account or Space was purged since

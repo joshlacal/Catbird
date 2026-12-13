@@ -179,6 +179,34 @@ struct DesignLintTests {
         #expect(matViolations.count == 3)
     }
 
+  // MARK: - e2) raw_glass_effect
+
+  @Test("Catches raw .glassEffect(...) in feature files while exempting AdaptiveGlassEffect.swift")
+  func rawGlassEffectRules() {
+    let src = """
+      import SwiftUI
+      struct S: View {
+        var body: some View {
+          VStack {
+            Text("a")
+              .glassEffect(.regular.interactive())
+            Text("b")
+              .glassEffect(.regular, in: Circle())
+            Text("c")
+              .catbirdGlass(.regular, in: Circle(), interactive: true)
+          }
+        }
+      }
+      """
+    let featureViolations = linter.lint(source: src, relativePath: "Catbird/Features/Test/Sample.swift")
+    let rawGlassInFeature = featureViolations.filter { $0.rule == LintRuleID.rawGlassEffect.rawValue }
+    #expect(rawGlassInFeature.count == 2)
+
+    let coreViolations = linter.lint(source: src, relativePath: "Catbird/Core/UI/AdaptiveGlassEffect.swift")
+    let rawGlassInCore = coreViolations.filter { $0.rule == LintRuleID.rawGlassEffect.rawValue }
+    #expect(rawGlassInCore.isEmpty)
+  }
+
     // MARK: - f) raw_animation
 
     @Test("Catches raw .animation, withAnimation, and UIView.animate while allowing Motion.* and nil")

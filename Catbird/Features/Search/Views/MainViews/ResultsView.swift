@@ -143,25 +143,13 @@ struct ResultsView: View {
         appState: appState,
         accessibilityIdentifier: "search.postResults"
       ) { post in
-        Button { path.append(NavigationDestination.post(post.uri)) } label: {
-          VStack(spacing: 0) {
-            PostView(
-              post: post,
-              grandparentAuthor: nil,
-              isParentPost: false,
-              isSelectable: false,
-              path: $path,
-              appState: appState
-            )
-            .mainContentFrame()
-            .padding(.horizontal, baseUnit * 1.5)
-            .padding(.top, baseUnit * 3)
-
-            CatbirdHairline(extent: .fullWidth)
-              .platformIgnoresSafeArea(.container, edges: .horizontal)
-          }
-        }
-        .buttonStyle(.plain)
+        SearchPostResultRow(
+          post: post,
+          viewModel: viewModel,
+          path: $path,
+          appState: appState,
+          baseUnit: baseUnit
+        )
       }
     }
   }
@@ -510,5 +498,44 @@ struct ResultsView: View {
     viewModel.searchError = nil
     viewModel.loadMoreError = nil
     await viewModel.refreshSearch(client: client, displayScale: displayScale)
+  }
+}
+
+/// Renders a single post search result and observes `viewModel.replyParentAuthors`
+/// so reply posts display "In reply to @handle" or "In reply to you".
+private struct SearchPostResultRow: View {
+  let post: AppBskyFeedDefs.PostView
+  let viewModel: RefinedSearchViewModel
+  @Binding var path: NavigationPath
+  let appState: AppState
+  let baseUnit: CGFloat
+
+  var body: some View {
+    let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
+    let isToYou = parentDID != nil && parentDID == appState.userDID
+    let replyParentAuthor = isToYou ? nil : viewModel.replyParentAuthor(for: post)
+
+    Button {
+      path.append(NavigationDestination.post(post.uri))
+    } label: {
+      VStack(spacing: 0) {
+        PostView(
+          post: post,
+          grandparentAuthor: replyParentAuthor,
+          isParentPost: false,
+          isSelectable: false,
+          path: $path,
+          appState: appState,
+          isToYou: isToYou
+        )
+        .mainContentFrame()
+        .padding(.horizontal, baseUnit * 1.5)
+        .padding(.top, baseUnit * 3)
+
+        CatbirdHairline(extent: .fullWidth)
+          .platformIgnoresSafeArea(.container, edges: .horizontal)
+      }
+    }
+    .buttonStyle(.plain)
   }
 }

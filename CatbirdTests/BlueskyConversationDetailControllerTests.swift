@@ -136,13 +136,16 @@ struct BlueskyConversationDetailControllerTests {
     controller.ensureDataSource(appState: appState)
     #expect(controller.transcriptOverlayState == .loading)
 
-    controller.dataSource?.messageLoadState = .loaded
+    appState.chatManager.setMessageLoadStateForTesting(.loaded, for: "convo-overlay")
     #expect(controller.transcriptOverlayState == .empty)
 
-    controller.dataSource?.messageLoadState = .interrupted
+    appState.chatManager.setMessageLoadStateForTesting(.interrupted, for: "convo-overlay")
     #expect(controller.transcriptOverlayState == .interrupted)
 
-    controller.dataSource?.messageLoadState = .failed(ChatManager.ChatError.networkError("offline"))
+    appState.chatManager.setMessageLoadStateForTesting(
+      .failed(ChatManager.ChatError.networkError(code: 503)),
+      for: "convo-overlay"
+    )
     if case .failed(let message) = controller.transcriptOverlayState {
       #expect(!message.isEmpty)
     } else {

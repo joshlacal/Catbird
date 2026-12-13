@@ -921,8 +921,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Photos")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "mediaActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             Button(action: { self.onVideo?() }) {
@@ -932,8 +935,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Video")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "mediaActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             if allowTenor {
@@ -952,8 +958,11 @@ struct KeyboardToolbarView: View {
                   .contentShape(Rectangle())
               }
               .accessibilityLabel("Add GIF")
-              .glassEffect(.regular.interactive())
-              .glassEffectUnion(id: "mediaActions", namespace: glassNamespace)
+                .catbirdGlass(
+                  .regular,
+                  interactive: true,
+                  glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+                )
               .catalystPlainButtons()
             }
 
@@ -964,8 +973,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Record Audio")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "mediaActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "mediaActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
           }
           .padding(Space.xs)
@@ -993,8 +1005,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Post Settings")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "controlActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
 
             Button(action: { self.onThread?() }) {
               Image(systemName: "plus")
@@ -1003,8 +1018,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Add Post to Thread")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "controlActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
 
             Button(action: { self.onLink?() }) {
@@ -1014,8 +1032,11 @@ struct KeyboardToolbarView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Insert Link")
-            .glassEffect(.regular.interactive())
-            .glassEffectUnion(id: "controlActions", namespace: glassNamespace)
+              .catbirdGlass(
+                .regular,
+                interactive: true,
+                glassEffectUnion: (id: "controlActions", namespace: glassNamespace)
+              )
             .catalystPlainButtons()
           }
           .padding(Space.xs)

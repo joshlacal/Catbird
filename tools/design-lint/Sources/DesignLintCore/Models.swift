@@ -7,6 +7,7 @@ public enum LintRuleID: String, CaseIterable, Codable, Sendable, Comparable {
     case rawFont = "raw_font"
     case rawColor = "raw_color"
     case legacyMaterial = "legacy_material"
+  case rawGlassEffect = "raw_glass_effect"
     case rawAnimation = "raw_animation"
     case rawSymbolEffect = "raw_symbol_effect"
     case rawTransition = "raw_transition"

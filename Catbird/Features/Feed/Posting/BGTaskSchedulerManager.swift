@@ -50,8 +50,17 @@ enum BGTaskSchedulerManager {
 
   /// Whether the active authenticated account currently has retryable outbox items.
   @MainActor
+  static func shouldSchedule(outbox: ComposerOutbox = .shared) -> Bool {
+    shouldSchedule(
+      activeAccountDID: AppStateManager.shared.lifecycle.appState?.userDID,
+      outbox: outbox
+    )
+  }
+
+  /// Whether the specified authenticated account currently has retryable outbox items.
+  @MainActor
   static func shouldSchedule(
-    activeAccountDID: String? = AppStateManager.shared.lifecycle.appState?.userDID,
+    activeAccountDID: String?,
     outbox: ComposerOutbox = .shared
   ) -> Bool {
     guard let activeAccountDID, !activeAccountDID.isEmpty else {

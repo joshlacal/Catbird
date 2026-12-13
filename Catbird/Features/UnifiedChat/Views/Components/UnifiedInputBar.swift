@@ -10,6 +10,12 @@ struct UnifiedInputBar: View {
   var onMicTapped: (() -> Void)?
   var onFocus: (() -> Void)? = nil
   var isRecording: Bool = false
+  var replyBannerTitle: String?
+  var replyBannerText: String?
+  var onCancelReply: (() -> Void)?
+  var isEditing: Bool = false
+  var editingPreviewText: String?
+  var onCancelEdit: (() -> Void)?
   var placeholder: String = String(localized: "Message", comment: "Placeholder text in the chat message input bar")
   var isDisabled: Bool = false
   var showsInputBackground: Bool = true
@@ -25,6 +31,25 @@ struct UnifiedInputBar: View {
 
   var body: some View {
     VStack(spacing: 8) {
+      if isEditing {
+        UnifiedInputModeBanner(
+          systemImage: "pencil",
+          title: String(localized: "Editing message", comment: "Banner title while editing a sent chat message"),
+          previewText: editingPreviewText,
+          cancelLabel: "Cancel editing",
+          onCancel: { onCancelEdit?() }
+        )
+      } else if replyBannerTitle != nil || replyBannerText != nil {
+        UnifiedInputModeBanner(
+          systemImage: "arrowshape.turn.up.left.fill",
+          title: replyBannerTitle
+            ?? String(localized: "Replying", comment: "Fallback banner title while replying to a chat message"),
+          previewText: replyBannerText,
+          cancelLabel: "Cancel reply",
+          onCancel: { onCancelReply?() }
+        )
+      }
+
       // Attached embed preview
       if let embed = attachedEmbed {
         attachedEmbedPreview(embed)
@@ -86,7 +111,17 @@ struct UnifiedInputBar: View {
         )
 
       // Send or Mic button
-      if canSend {
+      if isRecording, let onMic = onMicTapped {
+        CatbirdIconButton(
+          systemImage: "stop.fill",
+          label: "Stop voice recording",
+          size: .sm,
+          style: .destructive,
+          action: onMic
+        )
+        .catbirdAnimation(MotionIntent.instant, value: isRecording)
+        .accessibilityHint("Stops recording and attaches audio")
+      } else if canSend {
         CatbirdIconButton(
           systemImage: "arrow.up",
           label: "Send message",
@@ -99,14 +134,14 @@ struct UnifiedInputBar: View {
         .accessibilityHint("Sends the current message")
       } else if let onMic = onMicTapped {
         CatbirdIconButton(
-          systemImage: isRecording ? "stop.fill" : "mic.fill",
-          label: isRecording ? "Stop voice recording" : "Record voice message",
+          systemImage: "mic.fill",
+          label: "Record voice message",
           size: .sm,
-          style: isRecording ? .destructive : .muted,
+          style: .muted,
           action: onMic
         )
         .catbirdAnimation(MotionIntent.instant, value: isRecording)
-        .accessibilityHint(isRecording ? "Stops recording and attaches audio" : "Begins recording a voice message")
+        .accessibilityHint("Begins recording a voice message")
       } else {
         CatbirdIconButton(
           systemImage: "arrow.up",
@@ -214,6 +249,55 @@ struct UnifiedInputBar: View {
     guard canSend else { return }
     onSend(trimmed)
     if clearsDraftOnSend { text = "" }
+  }
+}
+
+// MARK: - Reply & Edit Mode Banner
+
+private struct UnifiedInputModeBanner: View {
+  @Environment(\.catbirdTheme) private var theme
+
+  let systemImage: String
+  let title: String
+  let previewText: String?
+  let cancelLabel: LocalizedStringKey
+  let onCancel: () -> Void
+
+  var body: some View {
+    HStack(spacing: Space.sm) {
+      Image(systemName: systemImage)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.accentText)
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(title)
+          .appFont(AppTextRole.caption)
+          .fontWeight(.medium)
+          .foregroundStyle(theme.accentText)
+          .lineLimit(1)
+
+        if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Text(previewText)
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(theme.text(.secondary))
+            .lineLimit(1)
+        }
+      }
+
+      Spacer(minLength: Space.xs)
+
+      CatbirdIconButton(
+        systemImage: "xmark.circle.fill",
+        label: cancelLabel,
+        size: .sm,
+        style: .quiet,
+        action: onCancel
+      )
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .catbirdCard(.embed)
   }
 }
 

@@ -101,7 +101,7 @@ struct UserMentionSuggestionView: View {
     let enable: Bool
     func body(content: Content) -> some View {
       if enable {
-        content.glassEffect(.regular, in: .rect(cornerRadius: 12))
+        content.catbirdGlass(.regular, in: Radius.md.shape)
       } else {
         content
       }

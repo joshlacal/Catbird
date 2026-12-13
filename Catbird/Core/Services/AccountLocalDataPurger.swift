@@ -31,6 +31,9 @@ enum AccountLocalDataPurger {
     profileCache: ProfileCacheDatabase = .shared,
     imageCache: MLSImageCache = .shared,
     chatAvatars: ChatAvatarStore = .shared,
+    circleKeyStoreRegistry: CircleKeyStoreRegistry = .shared,
+    defaults: UserDefaults = .standard,
+    askCatbirdSettings: AskCatbirdSettings? = nil,
     composerOutbox: ComposerOutbox? = nil,
     cleanupOutboxMedia: (@MainActor @Sendable (Set<String>) -> Void)? = nil,
     refreshBackgroundTasks: (@MainActor @Sendable () -> Void)? = nil,
@@ -40,11 +43,24 @@ enum AccountLocalDataPurger {
     await imageCache.purge(for: accountDID)
     await profileCache.clear(accountDID: accountDID)
     await chatAvatars.clear(accountDID: accountDID)
+    await circleKeyStoreRegistry.invalidate(accountDID: accountDID)
     if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
       await deleteSiriInteractions(accountDidHash)
     }
     if scope == .allLocalData {
       await copilotHistory.clear(accountDID: accountDID)
+      ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
+      CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
+      if let askCatbirdSettings {
+        await askCatbirdSettings.clear(for: accountDID)
+      } else {
+        AskCatbirdSettings.clear(for: accountDID, in: defaults)
+        if defaults === UserDefaults.standard {
+          await MainActor.run {
+            AskCatbirdSettings.shared.notifyPreferencesChanged()
+          }
+        }
+      }
       await MainActor.run {
         let outbox = composerOutbox ?? ComposerOutbox.shared
         let cleanup = cleanupOutboxMedia ?? Self.defaultCleanupOutboxMedia
@@ -62,10 +78,13 @@ enum AccountLocalDataPurger {
     let persistence = AppStateManager.shared.modelContainerState.container.map {
       DraftPersistence(modelContext: $0.mainContext)
     }
-    _ = DraftImageFileJanitor.standard(
+    let janitor = DraftImageFileJanitor.standard(
       persistence: persistence,
       recoveryDefaults: .standard
-    ).removeUnreferenced(mediaURLs)
+    )
+    Task.detached(priority: .utility) {
+      _ = await janitor.removeUnreferenced(mediaURLs)
+    }
   }
 
   @MainActor
@@ -79,7 +98,8 @@ enum AccountLocalDataPurger {
     do {
       try await INInteraction.delete(with: accountDidHash)
     } catch {
-      logger.debug("Could not delete Siri interactions for departed account: \(error.localizedDescription, privacy: .public)")
+      logger.debug(
+        "Could not delete Siri interactions for departed account: \(error.localizedDescription, privacy: .public)")
     }
   }
 }
@@ -113,7 +133,8 @@ enum ChatAvatarPrivacyMigration {
           try FileManager.default.removeItem(at: legacyDir)
         } catch {
           legacyRemoved = false
-          logger.error("Failed to remove legacy chat-avatars directory: \(error.localizedDescription, privacy: .public)")
+          logger.error(
+            "Failed to remove legacy chat-avatars directory: \(error.localizedDescription, privacy: .public)")
         }
       }
     }
@@ -129,5 +150,17 @@ enum ChatAvatarPrivacyMigration {
     if legacyRemoved && interactionsCleared {
       defaults.set(true, forKey: completedDefaultsKey)
     }
+  }
+}
+
+/// One-time upgrade cleanup removing the legacy unscoped `chat.smartReply.encryptedChats`
+/// global key without migrating it to any account, so no account gains silent consent.
+enum LegacySmartReplyPreferenceMigration {
+  static let completedDefaultsKey = "chatSmartReplyLegacyGlobalKeyRemovedV1"
+
+  static func runIfNeeded(defaults: UserDefaults = .standard) {
+    guard !defaults.bool(forKey: completedDefaultsKey) else { return }
+    ChatSmartReplyPreference.removeLegacyGlobalPreference(in: defaults)
+    defaults.set(true, forKey: completedDefaultsKey)
   }
 }
