@@ -353,6 +353,12 @@ final class ThreadManager {
       return false
     }
 
+    // Do not request additional parents when the loaded parent chain is already cyclic or self-referential.
+    if ThreadRowBuilder.hasCyclicParentChain(in: currentData.thread.map(ThreadRowBuilder.Item.init)) {
+      logger.warning("Detected cyclic parent chain; skipping loadMoreParents")
+      return false
+    }
+
     // Find the topmost parent in current data
     let parentItems = currentData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
     
@@ -390,13 +396,14 @@ final class ThreadManager {
 
         // Merge the new parent posts with existing thread data
         var mergedThread = currentData.thread
+        var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
         var addedCount = 0
 
         // The new parents' depths are relative to the topmost parent we used as
         // the anchor, so rebase them onto the current thread's depth scale.
         let depthOffset = topmostParent.depth
         for newItem in output.thread.filter({ $0.depth < 0 }) {
-          if !mergedThread.contains(where: { $0.uri == newItem.uri }) {
+          if seenURIs.insert(newItem.uri.uriString()).inserted {
             mergedThread.append(
               AppBskyUnspeccedGetPostThreadV2.ThreadItem(
                 uri: newItem.uri,
@@ -433,13 +440,19 @@ final class ThreadManager {
   /// with explicit depth values (negative for parents, 0 for anchor, positive for replies).
   public static func flattenThreadViewPost(_ root: AppBskyFeedDefs.ThreadViewPost) -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
     var items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem] = []
+    var visitedURIs: Set<String> = [root.post.uri.uriString()]
 
-    // Parents (traverse parent chain upwards)
+    // Parents (traverse parent chain upwards with cycle protection)
     var parents: [AppBskyFeedDefs.PostView] = []
     var currentParent = root.parent
     while let p = currentParent {
       switch p {
       case .appBskyFeedDefsThreadViewPost(let parentThreadPost):
+        let parentURI = parentThreadPost.post.uri.uriString()
+        guard visitedURIs.insert(parentURI).inserted else {
+          currentParent = nil
+          break
+        }
         parents.append(parentThreadPost.post)
         currentParent = parentThreadPost.parent
       default:
@@ -488,12 +501,14 @@ final class ThreadManager {
       )
     )
 
-    // Replies (recursively traverse replies)
+    // Replies (recursively traverse replies with cycle protection)
     func addReplies(from replies: [AppBskyFeedDefs.ThreadViewPostRepliesUnion]?, currentDepth: Int) {
       guard let replies else { return }
       for replyUnion in replies {
         switch replyUnion {
         case .appBskyFeedDefsThreadViewPost(let replyPost):
+          let replyURI = replyPost.post.uri.uriString()
+          guard visitedURIs.insert(replyURI).inserted else { continue }
           let replyItemPost = AppBskyUnspeccedDefs.ThreadItemPost(
             post: replyPost.post,
             moreParents: false,

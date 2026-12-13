@@ -20,37 +20,24 @@ struct MacOSChatContentView: View {
 
   var onExternalNewConversation: (() -> Void)?
 
-  @State private var selectedConvoId: String?
+  @State private var session = ChatTabSessionController()
   @State private var pendingInspectorConvoId: String?
-  @State private var searchText = ""
-  @State private var coordinator = UnifiedChatCoordinator()
-  @State private var mlsController = MLSUnifiedListController()
   @State private var showingNewMessageSheet = false
-  @State private var isShowingErrorAlert = false
-  @State private var lastErrorMessage: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSChatTab")
 
-  /// Per-account MLS chat enabled state
-  private var mlsChatEnabledForCurrentAccount: Bool {
-    appState.isMLSRuntimeAllowed
-  }
-
-  private var blueskyLoadSnapshot: UnifiedChatCoordinator.BlueskyLoadSnapshot {
-    UnifiedChatCoordinator.BlueskyLoadSnapshot(
-      isLoading: appState.chatManager.loadingConversations,
-      hasAttemptedLoad: appState.chatManager.hasAttemptedConversationsLoad,
-      lastLoadFailed: appState.chatManager.lastConversationsLoadFailed
+  private var macOSBehavior: ChatTabSessionBehavior {
+    ChatTabSessionBehavior(
+      userInitiatedBlueskyLoad: false,
+      reloadBeforeMLSFallbackPoll: true,
+      clearStaleMLSSelection: true
     )
   }
 
   var body: some View {
     HSplitView {
       MacOSChatSidebar(
-        coordinator: coordinator,
-        mlsController: mlsController,
-        selectedConvoId: $selectedConvoId,
-        searchText: $searchText,
+        session: session,
         onNewConversation: {
           if let onExternalNewConversation {
             onExternalNewConversation()
@@ -59,21 +46,23 @@ struct MacOSChatContentView: View {
           }
         },
         onRefresh: {
-          Task { await refreshAllConversations() }
+          Task {
+            await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
+          }
         },
         onOpenMLSConversationInfo: { convoID in
-          selectedConvoId = convoID
+          session.selectedConvoId = convoID
           pendingInspectorConvoId = convoID
         },
         onMLSError: { message in
-          presentError(message)
+          session.presentError(message)
         }
       )
       .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
 
       MacOSChatDetailRouter(
-        coordinator: coordinator,
-        selectedConvoId: selectedConvoId,
+        coordinator: session.coordinator,
+        selectedConvoId: session.selectedConvoId,
         selectedTab: .constant(4),
         pendingInspectorConvoId: $pendingInspectorConvoId
       )
@@ -91,73 +80,78 @@ struct MacOSChatContentView: View {
       #endif
     }
     .onAppear(perform: handleOnAppear)
-    .onDisappear(perform: handleOnDisappear)
+    .onDisappear {
+      session.handleOnDisappear(appState: appState)
+    }
     .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
       guard MacOSRefreshScope.matches(notification, sceneID: sceneContext.sceneID) else { return }
-      Task { await refreshAllConversations() }
+      Task {
+        await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
+      }
+    }
+    .onChange(of: session.selectedConvoId) { _, _ in
+      session.publishOpenConversation(appState: appState)
     }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
-      resetUnifiedListForCurrentAccountIfNeeded()
-      guard mlsController.accountDID == appState.userDID else { return }
-      coordinator.blueskyConversations = newValue
+      session.syncAcceptedConversations(newValue, appState: appState) {
+        pendingInspectorConvoId = nil
+      }
     }
-    .onChange(of: blueskyLoadSnapshot) { _, newValue in
-      coordinator.syncBlueskyLoadState(newValue)
+    .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
+      session.coordinator.syncBlueskyLoadState(newValue)
     }
     .onChange(of: appState.userDID) { _, _ in
-      handleAccountContextChanged()
+      session.handleAccountContextChanged(
+        appState: appState,
+        behavior: macOSBehavior,
+        onAccountReset: {
+          pendingInspectorConvoId = nil
+        }
+      )
     }
     .onChange(of: sceneContext.navigationManager.targetConversationId) { _, newValue in
       guard let convoId = newValue else { return }
-      if convoId != selectedConvoId { selectedConvoId = convoId }
+      if convoId != session.selectedConvoId { session.selectedConvoId = convoId }
       sceneContext.navigationManager.targetConversationId = nil
     }
     .onChange(of: sceneContext.navigationManager.targetMLSConversationId) { _, newValue in
       guard let requestedID = newValue else { return }
+      let expectedUserDID = appState.userDID
       Task { @MainActor in
-        guard let canonicalID = await canonicalMLSRoute(for: requestedID) else {
+        guard let canonicalID = await session.canonicalMLSRoute(for: requestedID, appState: appState) else {
           logger.warning("Refusing unresolved macOS MLS route")
           sceneContext.navigationManager.targetMLSConversationId = nil
           return
         }
-        if canonicalID != selectedConvoId {
-          selectedConvoId = canonicalID
+        guard appState.userDID == expectedUserDID else { return }
+        if canonicalID != session.selectedConvoId {
+          session.selectedConvoId = canonicalID
         }
         sceneContext.navigationManager.targetMLSConversationId = nil
       }
     }
     .onChange(of: appState.chatManager.errorState) { oldError, newError in
-      handleErrorStateChange(oldError: oldError, newError: newError)
+      session.handleErrorStateChange(oldError: oldError, newError: newError)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationLeft"))) { note in
-      // See ChatTabView's identical handler: MLSConversationDetailView is hosted
-      // inline here too, so its own dismiss() after a Chat-Info-sheet leave is a
-      // no-op — this is what actually clears the detail pane back to empty.
-      if let convoID = note.object as? String, convoID == selectedConvoId {
-        selectedConvoId = nil
-      }
+      session.handleMLSConversationLeftNotification(note)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
-      guard let convoID = note.object as? String else { return }
-      if let noteDID = note.userInfo?["userDID"] as? String, noteDID != appState.userDID {
-        return
-      }
-      mlsController.removeConversationLocally(convoID, appState: appState, from: coordinator)
-      if convoID == selectedConvoId {
-        selectedConvoId = nil
-      }
+      session.handleMLSConversationDeletedNotification(note, appState: appState)
     }
-    .alert("Chat Error", isPresented: $isShowingErrorAlert) {
+    .alert("Chat Error", isPresented: $session.isShowingErrorAlert) {
       Button("OK", role: .cancel) {
-        appState.chatManager.errorState = nil
-        lastErrorMessage = nil
+        session.dismissErrorAlert(appState: appState)
       }
     } message: {
-      Text(lastErrorMessage ?? String(localized: "An unknown error occurred", comment: "Fallback chat error alert message."))
+      Text(
+        session.lastErrorMessage
+          ?? String(localized: "An unknown error occurred", comment: "Fallback chat error alert message.")
+      )
     }
     .onKeyPress(.escape) {
-      if selectedConvoId != nil {
-        selectedConvoId = nil
+      if session.selectedConvoId != nil {
+        session.selectedConvoId = nil
         return .handled
       }
       return .ignored
@@ -172,173 +166,40 @@ struct MacOSChatContentView: View {
 
   // MARK: - Event Handlers
 
-  @MainActor
-  private func refreshAllConversations() async {
-    async let bsky: Void = appState.chatManager.loadConversations(refresh: true, userInitiated: true)
-    async let mls: Void = {
-      if mlsChatEnabledForCurrentAccount {
-        await appState.reloadMLSConversations()
-        await loadMLSConversations()
-      }
-    }()
-    _ = await (bsky, mls)
-    coordinator.blueskyConversations = appState.chatManager.acceptedConversations
-    coordinator.syncBlueskyLoadState(blueskyLoadSnapshot)
-  }
-
   private func handleOnAppear() {
-    resetUnifiedListForCurrentAccountIfNeeded()
-
-    // Bluesky DMs
-    Task {
-      if appState.chatManager.acceptedConversations.isEmpty && !appState.chatManager.loadingConversations {
-        await appState.chatManager.loadConversations(refresh: true)
+    session.handleOnAppear(
+      appState: appState,
+      behavior: macOSBehavior,
+      onAccountReset: {
+        pendingInspectorConvoId = nil
       }
-    }
-    appState.chatManager.startConversationsPolling()
-    coordinator.blueskyConversations = appState.chatManager.acceptedConversations
-    coordinator.syncBlueskyLoadState(blueskyLoadSnapshot)
+    )
 
     if let convoId = sceneContext.navigationManager.targetConversationId {
-      selectedConvoId = convoId
+      session.selectedConvoId = convoId
       sceneContext.navigationManager.targetConversationId = nil
     }
 
-    // MLS
-    coordinator.mlsEnabled = mlsChatEnabledForCurrentAccount
-    if mlsChatEnabledForCurrentAccount {
-      Task { await loadMLSConversations() }
-      startMLSPolling()
-      Task {
-        if let errorMessage = await mlsController.initializeMLSIfNeeded(
-          appState: appState,
-          coordinator: coordinator,
-          onCanonicalIDsLoaded: { canonicalIDs in
-            clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-          }
-        ) {
-          presentError(errorMessage)
-        }
-      }
-    }
-
     if let requestedID = sceneContext.navigationManager.targetMLSConversationId {
+      let expectedUserDID = appState.userDID
       Task { @MainActor in
-        guard let canonicalID = await canonicalMLSRoute(for: requestedID) else {
+        guard let canonicalID = await session.canonicalMLSRoute(for: requestedID, appState: appState) else {
           sceneContext.navigationManager.targetMLSConversationId = nil
           return
         }
-        selectedConvoId = canonicalID
+        guard appState.userDID == expectedUserDID else { return }
+        session.selectedConvoId = canonicalID
         sceneContext.navigationManager.targetMLSConversationId = nil
       }
     }
   }
 
-  private func handleOnDisappear() {
-    mlsController.stopPolling()
-  }
-
-  @MainActor
-  private func resetUnifiedListForCurrentAccountIfNeeded() {
-    if mlsController.resetForAccountIfNeeded(appState: appState, coordinator: coordinator) {
-      selectedConvoId = nil
-      pendingInspectorConvoId = nil
-      searchText = ""
-    }
-  }
-
-  private func handleAccountContextChanged() {
-    mlsController.stopPolling()
-    Task { @MainActor in
-      resetUnifiedListForCurrentAccountIfNeeded()
-      await appState.chatManager.loadConversations(refresh: true)
-      if mlsChatEnabledForCurrentAccount {
-        await appState.reloadMLSConversations()
-        await loadMLSConversations()
-        startMLSPolling()
-      }
-    }
-  }
-
-  private func presentError(_ message: String) {
-    lastErrorMessage = message
-    isShowingErrorAlert = true
-  }
-
-  private func handleErrorStateChange(oldError: ChatManager.ChatError?, newError: ChatManager.ChatError?) {
-    if let error = newError, !isShowingErrorAlert {
-      let errorMessage = error.localizedDescription
-      if lastErrorMessage != errorMessage {
-        presentError(errorMessage)
-      }
-    } else if newError == nil {
-      isShowingErrorAlert = false
-      lastErrorMessage = nil
-    }
-  }
-
-  // MARK: - MLS Data Loading
-
-  @MainActor
-  private func loadMLSConversations() async {
-    await mlsController.loadConversations(
-      appState: appState,
-      coordinator: coordinator,
-      onCanonicalIDsLoaded: { canonicalIDs in
-        clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-      }
-    )
-  }
-
-  @MainActor
-  private func clearStaleMLSSelectionIfNeeded(canonicalIDs: Set<String>) {
-    // Only deselect if the active selection is an MLS conversation that no longer
-    // exists; never clear an active Bluesky DM during an MLS refresh/poll.
-    if let selectedConvoId,
-       !coordinator.blueskyConversations.contains(where: { $0.id == selectedConvoId }),
-       UnifiedConversation.idLooksLikeMLSConversation(selectedConvoId),
-       !canonicalIDs.contains(selectedConvoId)
-    {
-      self.selectedConvoId = nil
-    }
-  }
-
-  @MainActor
-  private func canonicalMLSRoute(for requestedID: String) async -> String? {
-    if MLSConversationIdentityBoundary.isCanonicalStableID(requestedID) {
-      return requestedID
-    }
-    guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator(),
-          let rows = try? await mlsCoordinator.listConversations(limit: 100) else {
-      return nil
-    }
-    let records = rows.map {
-      MLSConversationIdentityBoundary.Record(
-        conversationID: $0.conversationId,
-        groupID: $0.groupId.hexEncodedString()
-      )
-    }
-    return try? MLSConversationIdentityBoundary.resolve(requestedID, in: records)
-  }
-
-  // MARK: - MLS Polling
-
-  private func startMLSPolling() {
-    mlsController.startPolling(
-      appState: appState,
-      coordinator: coordinator,
-      reloadBeforeFallbackPoll: true,
-      onCanonicalIDsLoaded: { canonicalIDs in
-        clearStaleMLSSelectionIfNeeded(canonicalIDs: canonicalIDs)
-      }
-    )
-  }
-
   // MARK: - Window Subtitle
 
   private var selectedConversationSubtitle: String {
-    guard let convoId = selectedConvoId,
-          let item = coordinator.conversations.first(where: { $0.id == convoId }) else {
+    guard let convoId = session.selectedConvoId,
+      let item = session.coordinator.conversations.first(where: { $0.id == convoId })
+    else {
       return ""
     }
     switch item {

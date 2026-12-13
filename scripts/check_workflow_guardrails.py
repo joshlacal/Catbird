@@ -11,6 +11,14 @@ and fails if any of the following guardrails are violated:
      workflow top level).
   4. Every non-reusable job must declare a positive integer `timeout-minutes`.
   5. Every `actions/checkout` step must set `with.persist-credentials: false`.
+  6. Every job whose steps invoke `xcodebuild` must call
+     `./Catbird/.github/actions/setup-xcode-workspace` and must not directly
+     invoke `xcodebuild -downloadComponent MetalToolchain` or
+     `xcodebuild -resolvePackageDependencies`.
+  7. No `run:` block may pass `-skipMacroValidation`.
+  8. No `run:` block may interpolate untrusted GitHub contexts (such as
+     `github.ref_name`, `github.head_ref`, `github.base_ref`, or PR/issue/commit
+     titles/bodies/messages) directly via `${{ ... }}`; pass them through `env:`.
 
 Uses only the Python 3 standard library so it runs without third-party packages
 on GitHub-hosted Linux runners and local developer machines.
@@ -33,6 +41,34 @@ BLOCK_SCALAR_RE = re.compile(r"^[|>][0-9+-]*$")
 KEY_VALUE_RE = re.compile(
     r"""^(?P<key>'[^']*'|"[^"]*"|[A-Za-z0-9_.-]+)\s*:(?:\s+(?P<val>.*))?$"""
 )
+GITHUB_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}")
+UNTRUSTED_RUN_CONTEXT_RE = re.compile(
+    r"\b("
+    r"github\.ref_name"
+    r"|github\.head_ref"
+    r"|github\.base_ref"
+    r"|github\.event\.pull_request\.(?:title|body|head\.(?:ref|label))"
+    r"|github\.event\.issue\.(?:title|body)"
+    r"|github\.event\.comment\.body"
+    r"|github\.event\.review\.body"
+    r"|github\.event\.head_commit\.message"
+    r"|github\.event\.commits"
+    r")\b"
+)
+SKIP_MACRO_VALIDATION_RE = re.compile(r"(?:^|[\s'\"=])-skipMacroValidation(?=$|[\s'\"\\])")
+SETUP_XCODE_WORKSPACE_ACTION = "./Catbird/.github/actions/setup-xcode-workspace"
+XCODEBUILD_CMD_RE = re.compile(
+    r"""(?:^|[;&|(`]|(?:\b(?:then|do|else|elif|if)\s+)|(?:!\s+)|(?:\b[A-Za-z_][A-Za-z0-9_]*=\S+\s+))\s*(?:[^\s;&|(`]*/)?xcodebuild(?:\s|$)"""
+)
+XCODEBUILD_TEST_WITHOUT_BUILDING_RE = re.compile(
+    r"""\bxcodebuild\b[^\n]*\btest-without-building\b"""
+)
+DIRECT_METAL_TOOLCHAIN_RE = re.compile(
+    r"""\bxcodebuild\b[^\n]*-downloadComponent\s+MetalToolchain\b"""
+)
+DIRECT_RESOLVE_PACKAGES_RE = re.compile(
+    r"""\bxcodebuild\b[^\n]*-resolvePackageDependencies\b"""
+)
 
 
 @dataclasses.dataclass
@@ -40,6 +76,7 @@ class Step:
     line: int
     uses: tuple[str, int] | None = None
     persist_credentials: str | None = None
+    run_lines: list[tuple[int, str]] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -118,6 +155,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     lines = path.read_text(encoding="utf-8").splitlines()
 
     block_scalar_parent_indent: int | None = None
+    capturing_step_run = False
     in_jobs = False
     job_indent: int | None = None
     current_job: Job | None = None
@@ -129,11 +167,18 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     step_with_indent: int | None = None
 
     def process_step_kv(key: str, val: str, lineno: int, key_indent: int) -> None:
-        nonlocal in_step_with, step_with_indent, block_scalar_parent_indent
+        nonlocal in_step_with, step_with_indent, block_scalar_parent_indent, capturing_step_run
         assert current_step is not None
         if key == "uses":
             current_step.uses = (unquote(val), lineno)
             in_step_with = False
+        elif key == "run":
+            in_step_with = False
+            if BLOCK_SCALAR_RE.match(val):
+                block_scalar_parent_indent = key_indent
+                capturing_step_run = True
+            elif val:
+                current_step.run_lines.append((lineno, unquote(val)))
         elif key == "with":
             if val.startswith("{"):
                 flow = parse_flow_mapping(val)
@@ -147,6 +192,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             in_step_with = False
             if BLOCK_SCALAR_RE.match(val):
                 block_scalar_parent_indent = key_indent
+                capturing_step_run = False
 
     for lineno, raw_line in enumerate(lines, start=1):
         stripped_raw = raw_line.strip()
@@ -157,8 +203,11 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
 
         if block_scalar_parent_indent is not None:
             if indent > block_scalar_parent_indent:
+                if capturing_step_run and current_step is not None:
+                    current_step.run_lines.append((lineno, raw_line[indent:]))
                 continue
             block_scalar_parent_indent = None
+            capturing_step_run = False
 
         cleaned = strip_comment(raw_line)
         if not cleaned.strip():
@@ -307,6 +356,34 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     return wf
 
 
+def iter_shell_commands(run_lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Collapse backslash-continued shell lines into logical commands."""
+    commands: list[tuple[int, str]] = []
+    start_line: int | None = None
+    parts: list[str] = []
+
+    for lineno, raw in run_lines:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if not parts and stripped.startswith("#"):
+            continue
+        if start_line is None:
+            start_line = lineno
+        if stripped.endswith("\\") and not stripped.endswith("\\\\"):
+            parts.append(stripped[:-1].rstrip())
+        else:
+            parts.append(stripped)
+            commands.append((start_line, " ".join(p for p in parts if p)))
+            start_line = None
+            parts = []
+
+    if parts and start_line is not None:
+        commands.append((start_line, " ".join(p for p in parts if p)))
+
+    return commands
+
+
 def validate_uses(shown: pathlib.Path, uses_ref: str, lineno: int) -> str | None:
     if uses_ref.startswith("./"):
         return None
@@ -371,19 +448,66 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
                         f"(got '{job.timeout_value}')."
                     )
 
+        uses_setup_xcode = False
+        first_xcodebuild_line: int | None = None
+
         for step in job.steps:
-            if step.uses is None:
-                continue
-            uses_ref, uses_line = step.uses
-            err = validate_uses(shown, uses_ref, uses_line)
-            if err:
-                errors.append(err)
-            if uses_ref == "actions/checkout" or uses_ref.startswith("actions/checkout@"):
-                if (step.persist_credentials or "").lower() != "false":
+            if step.uses is not None:
+                uses_ref, uses_line = step.uses
+                err = validate_uses(shown, uses_ref, uses_line)
+                if err:
+                    errors.append(err)
+                if uses_ref == "actions/checkout" or uses_ref.startswith("actions/checkout@"):
+                    if (step.persist_credentials or "").lower() != "false":
+                        errors.append(
+                            f"::error file={shown},line={uses_line}::actions/checkout step in job "
+                            f"'{job.name}' must set 'with.persist-credentials: false'."
+                        )
+                if uses_ref == SETUP_XCODE_WORKSPACE_ACTION:
+                    uses_setup_xcode = True
+
+            for run_lineno, run_line in step.run_lines:
+                # GitHub Actions substitutes `${{ ... }}` before bash parses comments,
+                # so inspect every line in the run block for untrusted expressions.
+                for expr_match in GITHUB_EXPR_RE.finditer(run_line):
+                    expr_body = expr_match.group(1)
+                    for ctx_match in UNTRUSTED_RUN_CONTEXT_RE.finditer(expr_body):
+                        errors.append(
+                            f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                            f"interpolates untrusted GitHub context '{ctx_match.group(1)}' "
+                            "directly inside a 'run:' block. Pass it via step 'env:' instead."
+                        )
+
+                stripped_run = run_line.lstrip()
+                if not stripped_run.startswith("#") and SKIP_MACRO_VALIDATION_RE.search(run_line):
                     errors.append(
-                        f"::error file={shown},line={uses_line}::actions/checkout step in job "
-                        f"'{job.name}' must set 'with.persist-credentials: false'."
+                        f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
+                        "passes '-skipMacroValidation'. Trust approved macros via "
+                        "ci_scripts/macros.json instead."
                     )
+
+            for cmd_line, cmd in iter_shell_commands(step.run_lines):
+                if XCODEBUILD_CMD_RE.search(cmd):
+                    if first_xcodebuild_line is None and not XCODEBUILD_TEST_WITHOUT_BUILDING_RE.search(cmd):
+                        first_xcodebuild_line = cmd_line
+                    if DIRECT_METAL_TOOLCHAIN_RE.search(cmd):
+                        errors.append(
+                            f"::error file={shown},line={cmd_line}::Job '{job.name}' must not "
+                            "directly invoke 'xcodebuild -downloadComponent MetalToolchain' "
+                            f"(use '{SETUP_XCODE_WORKSPACE_ACTION}')."
+                        )
+                    if DIRECT_RESOLVE_PACKAGES_RE.search(cmd):
+                        errors.append(
+                            f"::error file={shown},line={cmd_line}::Job '{job.name}' must not "
+                            "directly invoke 'xcodebuild -resolvePackageDependencies' "
+                            f"(use '{SETUP_XCODE_WORKSPACE_ACTION}')."
+                        )
+
+        if first_xcodebuild_line is not None and not uses_setup_xcode:
+            errors.append(
+                f"::error file={shown},line={first_xcodebuild_line}::Job '{job.name}' invokes "
+                f"'xcodebuild' without calling '{SETUP_XCODE_WORKSPACE_ACTION}'."
+            )
 
     return errors
 

@@ -87,7 +87,12 @@ struct ChatSettingsView: View {
   var body: some View {
     Group {
       if presentation == .modal {
-        NavigationStack { settingsContent }
+        NavigationStack {
+          settingsContent
+            .navigationDestination(for: SettingsTarget.self) { target in
+              SettingsDestinationView(target: target)
+            }
+        }
       } else {
         settingsContent
       }
@@ -226,7 +231,6 @@ struct ChatSettingsView: View {
       }
       .task(id: appState.userDID) {
         loadOptInStatus()
-        // Chat Backup & Recovery reads the coordinator, so open it alongside the privacy loads.
         async let coordinatorOpen: Void = openCoordinatorIfOptedIn()
         async let blueskyLoad: Void = loadPrivacyEditor()
         async let encryptedLoad: Void = loadEncryptedPrivacyEditorIfOptedIn()
@@ -296,24 +300,16 @@ struct ChatSettingsView: View {
           Label("Chat Checkup", systemImage: "stethoscope")
         }
         .settingsControl(.init(rawValue: "messages.chatCheckup"))
-        NavigationLink {
-          LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID()
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-        } label: {
-          Label("Chat Backup & Recovery", systemImage: "key.icloud")
-        }
-        .settingsControl(.init(rawValue: "messages.chatBackup"))
-        NavigationLink {
-          DeviceManagementView()
-        } label: {
-          Label("Devices", systemImage: "laptopcomputer.and.iphone")
-        }
-        .settingsControl(.init(rawValue: "messages.devices"))
+
+        SettingsLink(
+          screen: .accountSecurity,
+          summary: "Manage Devices and Chat Backup & Recovery",
+          systemImage: "person.fill",
+          family: .account,
+          control: .init(rawValue: "account.mlsDevices")
+        )
       } footer: {
-        Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
+        Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Manage authorized devices and Chat Backup & Recovery in Account.")
       }
     }
   }

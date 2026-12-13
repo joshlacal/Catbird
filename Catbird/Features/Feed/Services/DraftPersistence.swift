@@ -182,10 +182,12 @@ final class DraftPersistence {
     }
 
     /// Flushes any uncommitted `mainContext` edits so a background `@ModelActor` sees the latest
-    /// state. No-op when `mainContext` has no pending changes.
-    func flushPendingMainContextChangesIfNeeded() {
+    /// state.
+    ///
+    /// No-op when `mainContext` has no pending changes.
+    func flushPendingMainContextChangesIfNeeded() throws {
         if modelContainer.mainContext.hasChanges {
-            try? modelContainer.mainContext.save()
+            try modelContainer.mainContext.save()
         }
     }
 
@@ -282,8 +284,10 @@ final class DraftPersistence {
 
 /// The DraftSyncState fields draft photo cleanup needs: the tombstone date, and the two
 /// snapshots whose bytes are base64 inside the stored JSON, so a search of the raw metadata
-/// cannot see file names in them. Decoding only these keeps one row whose local baseline no
-/// longer decodes as a PostComposerDraft from turning the cleanup off.
+/// cannot see file names in them.
+///
+/// Decoding only these keeps one row whose local baseline no longer decodes as a
+/// PostComposerDraft from turning the cleanup off.
 private struct StoredDraftSyncFields: Decodable, Sendable {
     var baselineRemote: Data?
     var pendingCreate: Data?

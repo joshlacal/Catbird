@@ -104,6 +104,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ComposerOutbox")
   @ObservationIgnored private let queueURL: URL
+  @ObservationIgnored private let legacyQueueURL: URL?
   @ObservationIgnored private let now: @MainActor () -> Date
   @ObservationIgnored private let isConnectedProvider: @MainActor () -> Bool
   @ObservationIgnored private let defaultPublishHandler: (@MainActor (ComposerOutboxItem, AppState) async throws -> Void)
@@ -130,15 +131,27 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     items.flatMap { $0.draft.referencedFileURLStrings }
   }
 
+  /// Legacy location in Documents from builds predating protected Application Support storage.
+  nonisolated static var legacyQueueFileURL: URL? {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("composer_outbox.json")
+  }
+
   /// Where the queue is stored. `DraftImageFileJanitor` scans this file so queued photos
   /// remain protected on disk.
   nonisolated static var queueFileURL: URL {
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-    return dir.appendingPathComponent("composer_outbox.json")
+    let base = FileManager.default.urls(
+      for: .applicationSupportDirectory,
+      in: .userDomainMask
+    ).first ?? FileManager.default.temporaryDirectory
+    return base
+      .appendingPathComponent("Catbird", isDirectory: true)
+      .appendingPathComponent("composer_outbox.json")
   }
 
   init(
     queueURL: URL = ComposerOutbox.queueFileURL,
+    legacyQueueURL: URL? = nil,
     now: @escaping @MainActor () -> Date = { Date() },
     isConnectedProvider: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
     publishHandler: @escaping @MainActor (ComposerOutboxItem, AppState) async throws -> Void = { item, appState in
@@ -152,6 +165,13 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     feedbackHandler: @escaping @MainActor () -> Void = { CatbirdFeedback.play(.postPublished) }
   ) {
     self.queueURL = queueURL
+    if let legacyQueueURL {
+      self.legacyQueueURL = legacyQueueURL
+    } else if queueURL.standardizedFileURL == Self.queueFileURL.standardizedFileURL {
+      self.legacyQueueURL = Self.legacyQueueFileURL
+    } else {
+      self.legacyQueueURL = nil
+    }
     self.now = now
     self.isConnectedProvider = isConnectedProvider
     self.defaultPublishHandler = publishHandler
@@ -230,6 +250,31 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     if !mediaURLs.isEmpty {
       cleanupMedia(mediaURLs)
     }
+  }
+
+  /// Removes every queued item belonging to `accountDID`, persists the updated queue
+  /// (removing the file when empty), and invokes `cleanupMedia` with the union of removed
+  /// referenced file URLs. Returns the removed referenced file URLs.
+  @discardableResult
+  func removeAll(
+    accountDID: String,
+    cleanupMedia: (@MainActor (Set<String>) -> Void)? = nil
+  ) -> Set<String> {
+    guard !accountDID.isEmpty else { return [] }
+    let removedItems = items.filter { $0.accountDID == accountDID }
+    guard !removedItems.isEmpty else { return [] }
+
+    items.removeAll { $0.accountDID == accountDID }
+    persist()
+
+    let removedMediaURLs = removedItems.reduce(into: Set<String>()) { result, item in
+      result.formUnion(item.referencedFileURLStrings)
+    }
+    logger.info("Outbox: purged \(removedItems.count) item(s) for departed account")
+    if !removedMediaURLs.isEmpty {
+      cleanupMedia?(removedMediaURLs)
+    }
+    return removedMediaURLs
   }
 
   /// Removes an item from the outbox without deleting its media files.
@@ -443,21 +488,87 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   // MARK: - Persistence
 
-  private func persist() {
-    do {
-      let data = try JSONEncoder().encode(items)
-      try data.write(to: queueURL, options: .atomic)
+  @discardableResult
+  private func persist() -> Bool {
+    if items.isEmpty {
+      do {
+        try FileManager.default.removeItem(at: queueURL)
+      } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        LiveDraftMediaReferences.recordMutation()
+        return true
+      } catch {
+        logger.error("Outbox: failed to remove empty queue file: \(error.localizedDescription)")
+        return false
+      }
       LiveDraftMediaReferences.recordMutation()
+      return true
+    }
+
+    do {
+      let parentDir = queueURL.deletingLastPathComponent()
+      try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+      let data = try JSONEncoder().encode(items)
+      #if os(iOS)
+        let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+      #else
+        let writeOptions: Data.WritingOptions = [.atomic]
+      #endif
+      try data.write(to: queueURL, options: writeOptions)
+      applyQueueFileProtection(at: queueURL)
+      LiveDraftMediaReferences.recordMutation()
+      return true
     } catch {
       logger.error("Outbox: persist failed: \(error.localizedDescription)")
+      return false
+    }
+  }
+
+  private func applyQueueFileProtection(at url: URL) {
+    LocalCacheFileProtection.protect(url, logger: logger)
+    do {
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    } catch {
+      logger.debug("Outbox: could not set POSIX permissions: \(error.localizedDescription)")
     }
   }
 
   private func load() {
+    let fileManager = FileManager.default
+    let hasPrimary = fileManager.fileExists(atPath: queueURL.path)
+
+    if hasPrimary {
+      items = decodeItems(from: queueURL) ?? []
+      applyQueueFileProtection(at: queueURL)
+      removeLegacyQueueFileIfPresent()
+      return
+    }
+
+    if let legacyQueueURL,
+      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
+      fileManager.fileExists(atPath: legacyQueueURL.path)
+    {
+      guard let migrated = decodeItems(from: legacyQueueURL) else {
+        items = []
+        return
+      }
+      items = migrated
+      if items.isEmpty {
+        removeLegacyQueueFileIfPresent()
+      } else if persist() {
+        removeLegacyQueueFileIfPresent()
+        logger.info("Outbox: migrated \(self.items.count) legacy item(s) to protected storage")
+      }
+      return
+    }
+
+    items = []
+  }
+
+  private func decodeItems(from url: URL) -> [ComposerOutboxItem]? {
     do {
-      let data = try Data(contentsOf: queueURL)
+      let data = try Data(contentsOf: url)
       let decoded = try JSONDecoder().decode([LossyOutboxItem].self, from: data).compactMap(\.value)
-      items = decoded.map { item in
+      return decoded.map { item in
         var normalized = item
         if normalized.status == .sending {
           normalized.status = .pending
@@ -465,7 +576,22 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
         return normalized
       }
     } catch {
-      items = []
+      logger.error("Outbox: load failed for \(url.lastPathComponent): \(error.localizedDescription)")
+      return nil
+    }
+  }
+
+  private func removeLegacyQueueFileIfPresent() {
+    guard let legacyQueueURL,
+      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
+      FileManager.default.fileExists(atPath: legacyQueueURL.path)
+    else { return }
+    do {
+      try FileManager.default.removeItem(at: legacyQueueURL)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return
+    } catch {
+      logger.error("Outbox: could not remove legacy queue file: \(error.localizedDescription)")
     }
   }
 }

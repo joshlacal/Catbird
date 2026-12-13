@@ -64,6 +64,27 @@ struct DraftImageFileJanitorTests {
     #expect(DraftPhotoSandbox.exists(file))
   }
 
+  @Test("A failing main-actor state flush cancels the pass and deletes no files")
+  func throwingPrepareMainActorStateCancels() async throws {
+    struct FlushError: Error {}
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+    let file = try sandbox.managedFile()
+    let janitor = DraftImageFileJanitor(
+      directory: sandbox.directory,
+      storedReferences: { [] },
+      prepareMainActorState: { throw FlushError() }
+    )
+
+    let snapshot = await janitor.collectReferenceSnapshot()
+    let outcome = await janitor.removeUnreferenced([file.absoluteString])
+
+    #expect(snapshot == nil)
+    #expect(outcome.cancelled)
+    #expect(outcome.removed.isEmpty)
+    #expect(DraftPhotoSandbox.exists(file))
+  }
+
   @Test("A legacy-drafts folder that cannot be listed cancels the pass")
   func unreadableLegacyDraftsCancels() async throws {
     let sandbox = try DraftPhotoSandbox()
@@ -180,7 +201,9 @@ struct DraftImageFileJanitorTests {
     ]
     let managed = try sandbox.managedFile()
 
-    let outcome = await sandbox.janitor().removeUnreferenced(Set(untouched.map(\.absoluteString) + [managed.absoluteString]))
+    let outcome = await sandbox.janitor().removeUnreferenced(
+      Set(untouched.map(\.absoluteString) + [managed.absoluteString])
+    )
 
     #expect(untouched.allSatisfy(DraftPhotoSandbox.exists))
     #expect(outcome.ignored == Set(untouched.map(\.absoluteString)))
@@ -283,6 +306,62 @@ struct DraftImageFileJanitorTests {
     #expect(names(Data("draft_image_\(hex)a.jpg".utf8)).isEmpty, "a 65th hex character before .jpg")
     #expect(names(Data(String(first.dropLast(2)).utf8)).isEmpty, "a name cut off at the end of the bytes")
     #expect(names(Data()).isEmpty)
+  }
+
+  @Test("CodableMediaItem.writeImageData applies backup exclusion and file protection to draft photos")
+  func writeImageDataProtectsDirectoryAndFile() throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let bytes = Data("protected-draft-photo-bytes".utf8)
+    let write = try #require(CodableMediaItem.writeImageData(bytes, directory: sandbox.directory))
+    let fileURL = try #require(URL(string: write.urlString))
+
+    #expect(write.created)
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(sandbox.directory))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(fileURL))
+    #if os(iOS)
+      let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+      #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
+    #endif
+  }
+
+  @Test("Outbox account purge immediately unpins orphaned photos while keeping photos shared with another account")
+  func outboxPurgeUnpinsOnlyOrphanedPhotos() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let exclusivePhoto = try sandbox.managedFile()
+    let sharedPhoto = try sandbox.managedFile()
+    let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue)
+
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: exclusivePhoto),
+      accountDID: "did:plc:departing",
+      recordKeys: ["3ldepart000001"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: sharedPhoto),
+      accountDID: "did:plc:departing",
+      recordKeys: ["3ldepart000002"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: sharedPhoto),
+      accountDID: "did:plc:remaining",
+      recordKeys: ["3lremain000001"]
+    )
+
+    var cleanedMediaURLs: Set<String> = []
+    outbox.removeAll(accountDID: "did:plc:departing") { mediaURLs in
+      cleanedMediaURLs = mediaURLs
+    }
+    let outcome = await sandbox.janitor().removeUnreferenced(cleanedMediaURLs)
+    #expect(!outcome.cancelled)
+    #expect(outcome.removed == [exclusivePhoto.absoluteString])
+    #expect(outcome.kept == [sharedPhoto.absoluteString])
+
+    #expect(!DraftPhotoSandbox.exists(exclusivePhoto))
+    #expect(DraftPhotoSandbox.exists(sharedPhoto))
   }
 }
 

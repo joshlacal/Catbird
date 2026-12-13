@@ -1,20 +1,23 @@
 name: CatbirdMacros Tests
 
-# Runs the CatbirdMacros package's own unit tests (macro expansion and
-# @CachedJSON cache behaviour). The Catbird scheme does not include
-# CatbirdMacrosTests, so without this job those tests never run in CI.
-# `swift test` needs no simulator and no sibling checkouts, so this job is
-# short; it only starts when the package or this workflow changes.
+# Runs the CatbirdMacros and CatbirdShared packages' own unit tests (macro
+# expansion, @CachedJSON cache behaviour, and app-extension IPC contracts).
+# The Catbird scheme does not include CatbirdMacrosTests or CatbirdSharedTests,
+# so without this job those tests never run in CI. `swift test` needs no
+# simulator and no sibling checkouts, so this job is short; it only starts when
+# either package or this workflow changes.
 
 on:
   pull_request:
     paths:
       - "Packages/CatbirdMacros/**"
+      - "Packages/CatbirdShared/**"
       - ".github/workflows/catbird-macros-tests.yml"
   push:
     branches: [main, staging]
     paths:
       - "Packages/CatbirdMacros/**"
+      - "Packages/CatbirdShared/**"
       - ".github/workflows/catbird-macros-tests.yml"
   workflow_dispatch:
 
@@ -61,5 +64,33 @@ jobs:
           # Guard against a run that silently discovers no XCTest cases.
           if ! grep -Eq "Executed [1-9][0-9]* tests?, with 0 failures" "$RUNNER_TEMP/macros-tests.log"; then
             echo "CatbirdMacros tests did not report a passing XCTest run" >&2
+            exit 1
+          fi
+
+      - name: Cache CatbirdShared SwiftPM build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Packages/CatbirdShared/.build
+          key: catbird-shared-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Packages/CatbirdShared/Package.swift', 'Packages/CatbirdShared/Sources/**') }}
+          restore-keys: |
+            catbird-shared-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run CatbirdShared tests
+        working-directory: Packages/CatbirdShared
+        run: |
+          set -euo pipefail
+          xcrun swift test 2>&1 | tee "$RUNNER_TEMP/shared-tests.log"
+          # Guard against a run that silently discovers fewer than 14 Swift Testing cases or reports failures.
+          clean_log="$RUNNER_TEMP/shared-tests-clean.log"
+          sed -E $'s/\x1b\\[[0-9;]*m//g' "$RUNNER_TEMP/shared-tests.log" > "$clean_log"
+          if grep -Eq "Test run with [0-9]+ tests?( in [0-9]+ suites?)? failed" "$clean_log"; then
+            echo "CatbirdShared tests reported a failing Swift Testing run" >&2
+            exit 1
+          fi
+          passed_count="$(
+            sed -nE 's/.*Test run with ([0-9]+) tests?( in [0-9]+ suites?)? passed.*/\1/p' "$clean_log" | tail -n 1
+          )"
+          if [[ -z "$passed_count" || "$passed_count" -lt 14 ]]; then
+            echo "CatbirdShared tests expected at least 14 passing Swift Testing cases (got '${passed_count:-0}')" >&2
             exit 1
           fi

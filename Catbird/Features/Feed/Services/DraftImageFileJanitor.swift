@@ -47,14 +47,14 @@ actor DraftImageFileJanitor {
 
   /// The folder draft photos are written to.
   let directory: URL?
-  /// Stored bytes that may name a draft file. Executed off `@MainActor`; throwing cancels the pass.
+  /// Stored bytes that may name a draft file, executed off `@MainActor`; throwing cancels the pass.
   private let storedReferences: @Sendable () async throws -> [Data]
   /// File names that open editors, scene sessions and pending handoffs hold in memory.
   private let liveFileNames: @MainActor @Sendable () -> Set<String>
   /// Monotonic main-actor counter incremented whenever any draft store or live claim mutates.
   private let mutationGeneration: @MainActor @Sendable () -> UInt64
   /// Optional hook run on `@MainActor` before scanning (e.g. flushing uncommitted `mainContext` edits).
-  private let prepareMainActorState: @MainActor @Sendable () -> Void
+  private let prepareMainActorState: @MainActor @Sendable () throws -> Void
   private let fileManagerProvider: @Sendable () -> FileManager
 
   private static let logger = Logger(subsystem: "blue.catbird", category: "DraftImageFileJanitor")
@@ -64,7 +64,7 @@ actor DraftImageFileJanitor {
     storedReferences: @escaping @Sendable () async throws -> [Data],
     liveFileNames: @escaping @MainActor @Sendable () -> Set<String> = { LiveDraftMediaReferences.fileNames() },
     mutationGeneration: @escaping @MainActor @Sendable () -> UInt64 = { LiveDraftMediaReferences.mutationGeneration },
-    prepareMainActorState: @escaping @MainActor @Sendable () -> Void = {},
+    prepareMainActorState: @escaping @MainActor @Sendable () throws -> Void = {},
     fileManager: @escaping @Sendable () -> FileManager = { .default }
   ) {
     self.directory = directory
@@ -76,21 +76,34 @@ actor DraftImageFileJanitor {
   }
 
   /// Collects all stored and live draft media references once, off `@MainActor`, along with the
-  /// main-actor mutation generation observed before reading any store. Returns `nil` when any
-  /// store cannot be read (fail-closed).
+  /// main-actor mutation generation observed before reading any store.
+  ///
+  /// Returns `nil` when main-actor state preparation fails or any store cannot be read
+  /// (fail-closed).
   func collectReferenceSnapshot() async -> ReferenceSnapshot? {
     let prepareMainActorState = self.prepareMainActorState
     let mutationGeneration = self.mutationGeneration
     let liveFileNames = self.liveFileNames
-    let (initialGeneration, initialLive) = await MainActor.run {
-      prepareMainActorState()
-      return (mutationGeneration(), liveFileNames())
+    let initialGeneration: UInt64
+    let initialLive: Set<String>
+    do {
+      (initialGeneration, initialLive) = try await MainActor.run {
+        try prepareMainActorState()
+        return (mutationGeneration(), liveFileNames())
+      }
+    } catch {
+      Self.logger.error(
+        "Could not prepare main-actor draft state (\(error.localizedDescription)); cancelled reference scan"
+      )
+      return nil
     }
     let stored: [Data]
     do {
       stored = try await storedReferences()
     } catch {
-      Self.logger.error("Could not read every draft store (\(error.localizedDescription)); cancelled reference scan")
+      Self.logger.error(
+        "Could not read every draft store (\(error.localizedDescription)); cancelled reference scan"
+      )
       return nil
     }
     // One pass over the stored bytes for every name they hold, however many candidates there are.
@@ -131,6 +144,7 @@ actor DraftImageFileJanitor {
   }
 
   /// Removes the files in `urlStrings` that are not named in a previously collected `snapshot`.
+  ///
   /// Re-verifies the main-actor mutation counter and `LiveDraftMediaReferences` before unlinking
   /// any candidate so a concurrent save or live editor claim cancels or preserves the file.
   func removeUnreferenced(
@@ -327,8 +341,7 @@ extension DraftImageFileJanitor {
   ///   (`DraftMediaReferenceModelActor.storedMediaReferenceData`);
   /// - every scene's recovery envelope and the legacy minimized draft (`recoveryDefaults`);
   /// - the App Group handoff slot the share extension and the Draft Post intent fill;
-  /// - the composer outbox queue. It holds no media today; it is searched so that an outbox
-  ///   that starts carrying photos keeps them without another change here;
+  /// - the composer outbox queue (and any un-migrated legacy outbox file in Documents);
   /// - open editors, scene sessions, and account handoffs both queued and claimed by a window
   ///   that has not opened them yet (LiveDraftMediaReferences).
   @MainActor
@@ -364,15 +377,24 @@ extension DraftImageFileJanitor {
           guard let bytes = slot as? Data else { throw ReferenceStoreError.unreadable(handoffSlotName) }
           stored.append(bytes)
         }
-        if let outboxQueueURL, FileManager.default.fileExists(atPath: outboxQueueURL.path) {
-          stored.append(try Data(contentsOf: outboxQueueURL))
+        if let outboxQueueURL {
+          if FileManager.default.fileExists(atPath: outboxQueueURL.path) {
+            stored.append(try Data(contentsOf: outboxQueueURL))
+          }
+          if outboxQueueURL.standardizedFileURL == ComposerOutbox.queueFileURL.standardizedFileURL,
+            let legacyURL = ComposerOutbox.legacyQueueFileURL,
+            legacyURL.standardizedFileURL != outboxQueueURL.standardizedFileURL,
+            FileManager.default.fileExists(atPath: legacyURL.path)
+          {
+            stored.append(try Data(contentsOf: legacyURL))
+          }
         }
         return stored
       },
       liveFileNames: { LiveDraftMediaReferences.fileNames() },
       mutationGeneration: { LiveDraftMediaReferences.mutationGeneration },
       prepareMainActorState: {
-        persistence?.flushPendingMainContextChangesIfNeeded()
+        try persistence?.flushPendingMainContextChangesIfNeeded()
       },
       fileManager: fileManager
     )

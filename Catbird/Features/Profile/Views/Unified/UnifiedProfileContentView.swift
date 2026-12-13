@@ -26,7 +26,7 @@ struct UnifiedProfileContentView: View {
 
   #if os(iOS)
   @State private var headerGeometry = FlexibleHeaderGeometry()
-  @State private var lastReportedScrolledPast: Bool?
+  @State private var scrollThresholdTracker = ScrollThresholdTracker()
   #endif
 
   var body: some View {
@@ -74,8 +74,8 @@ struct UnifiedProfileContentView: View {
             headerGeometry.offset = clamped
           }
           let scrolledPast = normalizedOffset > Self.bannerHeight
-          if lastReportedScrolledPast != scrolledPast {
-            lastReportedScrolledPast = scrolledPast
+          if scrollThresholdTracker.lastReportedScrolledPast != scrolledPast {
+            scrollThresholdTracker.lastReportedScrolledPast = scrolledPast
             onHeaderScrolledPastChange(scrolledPast)
           }
         },
@@ -1043,3 +1043,11 @@ struct InlineSuggestedFollowsCard: View {
     .frame(maxHeight: .infinity, alignment: .top)
   }
 }
+
+#if os(iOS)
+/// Tracks the last reported banner-scroll threshold without triggering SwiftUI view updates.
+@MainActor
+private final class ScrollThresholdTracker {
+  var lastReportedScrolledPast: Bool?
+}
+#endif

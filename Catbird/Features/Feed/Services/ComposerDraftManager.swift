@@ -10,7 +10,6 @@ import OSLog
 import SwiftUI
 import SwiftData
 import Petrel
-import OSLog
 
 @MainActor
 @Observable
@@ -358,11 +357,13 @@ final class ComposerDraftManager {
   // MARK: - Draft photo files
 
   /// Schedules background deletion of draft photo files that a composition wrote and no longer
-  /// uses, unless a live saved draft of any account, a recovery envelope in `recoveryDefaults`
-  /// (this manager's when nil), the App Group handoff slot, the outbox, a legacy JSON draft, an
-  /// open editor or a pending account handoff still names them. Cleanup requests are serialized
-  /// off `@MainActor` so composer lifecycle and outbox callers return without blocking. The
-  /// main-actor scheduling step is signposted ("DraftPhotoCleanup").
+  /// uses.
+  ///
+  /// Files are kept if a live saved draft of any account, a recovery envelope in
+  /// `recoveryDefaults` (this manager's when nil), the App Group handoff slot, the outbox, a
+  /// legacy JSON draft, an open editor, or a pending account handoff still names them. Cleanup
+  /// requests are serialized off `@MainActor` so composer lifecycle and outbox callers return
+  /// without blocking. The main-actor scheduling step is signposted ("DraftPhotoCleanup").
   func removeUnreferencedDraftImageFiles(
     _ urlStrings: Set<String>,
     recoveryDefaults: UserDefaults? = nil

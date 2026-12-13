@@ -18,8 +18,10 @@ enum DraftImageOrphanSweepGate {
     /// Saved drafts live in an in-memory store (safe mode), so the rows that name photos are not
     /// all present.
     case storeNotDurable
-    /// The app is in the foreground. The sweep runs only in the background to avoid competing
-    /// with active foreground work and draft edits.
+    /// The app is in the foreground.
+    ///
+    /// The sweep runs only in the background to avoid competing with active foreground work and
+    /// draft edits.
     case appInForeground
     /// A Bluesky draft sync is running and may import a draft that names a file.
     case draftSyncRunning
