@@ -12,6 +12,24 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @Bindable var dataSource: DataSource
   @Binding var navigationPath: NavigationPath
   var onRequestEmojiPicker: ((String) -> Void)?
+  var onReply: ((DataSource.Message) -> Void)?
+  var onEditMessage: ((DataSource.Message) -> Void)?
+  var onReportMessage: ((DataSource.Message) -> Void)?
+  var onDeleteMessage: ((DataSource.Message) -> Void)?
+  var attachedEmbed: UnifiedEmbed?
+  var onRemoveEmbed: (() -> Void)?
+  var onAttachTapped: (() -> Void)?
+  var onMicTapped: (() -> Void)?
+  var isRecording: Bool = false
+  var replyBannerTitle: String?
+  var replyBannerText: String?
+  var onCancelReply: (() -> Void)?
+  var isEditing: Bool = false
+  var editingPreviewText: String?
+  var onCancelEdit: (() -> Void)?
+  var onSendOverride: ((String) -> Void)?
+  var composerPlaceholder: String?
+  var isComposerDisabled: Bool = false
   var onRestoreFromBackup: (() -> Void)? = nil
   var isOtherMemberDeleted: Bool = false
   var unavailableComposerReason: String? = nil
@@ -195,7 +213,9 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
             }
           ),
           onSend: { text in
-            if let blueskyDataSource = dataSource as? BlueskyConversationDataSource {
+            if let onSendOverride {
+              onSendOverride(text)
+            } else if let blueskyDataSource = dataSource as? BlueskyConversationDataSource {
               blueskyDataSource.submitDraft()
             } else {
               Task {
@@ -203,9 +223,23 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
               }
             }
           },
+          attachedEmbed: isEditing ? nil : attachedEmbed,
+          onRemoveEmbed: isEditing ? nil : onRemoveEmbed,
+          onAttachTapped: isEditing ? nil : onAttachTapped,
+          onMicTapped: isEditing ? nil : onMicTapped,
           onFocus: {
             dataSource.warmSendServiceAuthIfNeeded()
           },
+          isRecording: isRecording,
+          replyBannerTitle: replyBannerTitle,
+          replyBannerText: replyBannerText,
+          onCancelReply: onCancelReply,
+          isEditing: isEditing,
+          editingPreviewText: editingPreviewText,
+          onCancelEdit: onCancelEdit,
+          placeholder: composerPlaceholder
+            ?? String(localized: "Message", comment: "Placeholder text in the chat message input bar"),
+          isDisabled: isComposerDisabled,
           clearsDraftOnSend: false
         )
         .padding(.horizontal, 16)
@@ -279,45 +313,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
           timeReveal: timeReveal
         )
         .contextMenu {
-          Button("Copy") {
-            if let message = dataSource.message(for: id) {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(message.text, forType: .string)
-            }
-          }
-
-          // A send the server has not confirmed has only a local ID to react to,
-          // and one still on its way cannot be recalled by deleting its row.
-          if message.canReact {
-            Menu("React") {
-              ForEach(["👍", "❤️", "😂", "😮", "😢"], id: \.self) { emoji in
-                Button(emoji) {
-                  dataSource.addReaction(messageID: id, emoji: emoji)
-                }
-              }
-              Divider()
-              Button("More...") {
-                onRequestEmojiPicker?(id)
-              }
-            }
-          }
-
-          if message.canUnsend || message.canDeleteForMe {
-            Divider()
-          }
-          if message.canUnsend {
-            Button("Unsend", role: .destructive) {
-              Task {
-                await dataSource.deleteMessage(messageID: id)
-                showUnsendStatus(dataSource.message(for: id) == nil ? .unsent : .failed)
-              }
-            }
-          }
-          if message.canDeleteForMe {
-            Button("Delete for Me", role: .destructive) {
-              Task { await dataSource.deleteMessageForMe(messageID: id) }
-            }
-          }
+          messageContextMenu(for: message)
         }
         .id(id)
         .padding(.horizontal, 12)
@@ -332,6 +328,108 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
 
     case .historyBoundary(_, let text):
       HistoryBoundaryView(text: text, onRestoreFromBackup: onRestoreFromBackup)
+    }
+  }
+
+  // MARK: - Context Menu
+
+  @ViewBuilder
+  private func messageContextMenu(for message: DataSource.Message) -> some View {
+    let actions = ChatMessageMenuActions.available(
+      for: message,
+      callbacks: ChatMessageMenuCallbacks(
+        canReply: onReply != nil,
+        canDelete: onDeleteMessage != nil,
+        canReport: onReportMessage != nil
+      ),
+      quickReactions: UnifiedQuickReactionBar.defaultQuickReactions
+    )
+    let quickEmojis = actions.compactMap { action -> String? in
+      if case .reaction(let emoji) = action { return emoji }
+      return nil
+    }
+    let hasMoreReactions = actions.contains(.moreReactions)
+    let standardActions = actions.filter { isStandardMenuAction($0) }
+    let destructiveActions = actions.filter(\.isDestructive)
+
+    ForEach(standardActions, id: \.identifier) { action in
+      menuActionButton(action, for: message)
+    }
+
+    if !quickEmojis.isEmpty || hasMoreReactions {
+      Menu("React") {
+        ForEach(quickEmojis, id: \.self) { emoji in
+          Button(emoji) {
+            dataSource.addReaction(messageID: message.diffableID, emoji: emoji)
+          }
+        }
+        if hasMoreReactions {
+          Divider()
+          Button(ChatMessageMenuAction.moreReactions.title) {
+            onRequestEmojiPicker?(message.diffableID)
+          }
+        }
+      }
+    }
+
+    if !destructiveActions.isEmpty {
+      Divider()
+      ForEach(destructiveActions, id: \.identifier) { action in
+        menuActionButton(action, for: message)
+      }
+    }
+  }
+
+  private func isStandardMenuAction(_ action: ChatMessageMenuAction) -> Bool {
+    switch action {
+    case .reply, .copy:
+      return true
+    case .edit:
+      return onEditMessage != nil
+    case .reaction, .moreReactions, .deleteForMe, .report, .unsend:
+      return false
+    }
+  }
+
+  @ViewBuilder
+  private func menuActionButton(
+    _ action: ChatMessageMenuAction,
+    for message: DataSource.Message
+  ) -> some View {
+    Button(role: action.isDestructive ? .destructive : nil) {
+      performMenuAction(action, for: message)
+    } label: {
+      if let symbolName = action.symbolName {
+        Label(action.title, systemImage: symbolName)
+      } else {
+        Text(action.title)
+      }
+    }
+  }
+
+  private func performMenuAction(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
+    let messageID = message.diffableID
+    switch action {
+    case .reply:
+      onReply?(message)
+    case .copy:
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(message.text, forType: .string)
+    case .edit:
+      onEditMessage?(message)
+    case .unsend:
+      Task {
+        await dataSource.deleteMessage(messageID: messageID)
+        showUnsendStatus(dataSource.message(for: messageID) == nil ? .unsent : .failed)
+      }
+    case .deleteForMe:
+      onDeleteMessage?(message)
+    case .report:
+      onReportMessage?(message)
+    case .reaction(let emoji):
+      dataSource.addReaction(messageID: messageID, emoji: emoji)
+    case .moreReactions:
+      onRequestEmojiPicker?(messageID)
     }
   }
 

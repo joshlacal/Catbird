@@ -10,12 +10,14 @@ import CatbirdMLSCore
 import OSLog
 import Petrel
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct MacOSModerationTarget: Identifiable {
   let id = UUID()
   let did: String
   let handle: String?
   let displayName: String?
+  let messageId: String?
 }
 
 struct MacOSMLSConversationView: View {
@@ -83,6 +85,15 @@ struct MacOSMLSOrdinaryConversationView: View {
   @State private var memberToRemove: MLSParticipantViewModel?
   @State private var pendingCreationStatus: PendingGroupCreationStatus?
   @State private var isMutatingPendingCreation = false
+  @State private var editSession = MLSMessageEditSession()
+  @State private var deleteForMeMessageID: String?
+  @State private var imageSender: MLSImageSender?
+  @State private var voiceSender = MLSVoiceSender()
+  @State private var showingAttachmentMenu = false
+  @State private var showingImageImporter = false
+  @State private var showingGifPicker = false
+  @State private var showingPostPicker = false
+  @State private var attachmentError: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSMLSConvo")
 
@@ -129,6 +140,32 @@ struct MacOSMLSOrdinaryConversationView: View {
     nonSelfParticipants.count > 1 || isInviteLinkAdmin
   }
 
+  private var showsComposer: Bool {
+    guard let dataSource,
+          dataSource.hasResolvedConsent,
+          !dataSource.isPendingRequest,
+          !dataSource.isRemovedFromGroup
+    else {
+      return false
+    }
+    return !SendBlockedNotice.hidesComposer(
+      for: dataSource.conversationRecoveryState,
+      leave: dataSource.leavePresentation
+    )
+  }
+
+  private var isComposerDisabled: Bool {
+    guard let dataSource else { return true }
+    return dataSource.isSendBlockedByRecovery
+      || dataSource.isWaitingForGroupMembers
+      || voiceSender.isUploading
+      || (imageSender?.isUploading == true)
+  }
+
+  private var isUploadingAttachment: Bool {
+    (imageSender?.isUploading == true) || voiceSender.isUploading
+  }
+
   /// Title shown in the window and toolbar. A chat with one other person shows that
   /// person's current profile name, so a rename on Bluesky shows up here; `groupTitle`
   /// stays the stored title that the rename field edits.
@@ -167,9 +204,51 @@ struct MacOSMLSOrdinaryConversationView: View {
             emojiPickerMessageID = messageID
             showingEmojiPicker = true
           },
+          onEditMessage: showsComposer
+            ? { message in
+              guard message.canEdit else { return }
+              editSession.begin(message)
+              dataSource.draftText = message.text
+            }
+            : nil,
+          onReportMessage: { message in
+            reportMessage(message, in: dataSource)
+          },
+          onDeleteMessage: { message in
+            guard message.canDeleteForMe else { return }
+            deleteForMeMessageID = message.id
+          },
+          attachedEmbed: MLSMessageAdapter.convertEmbedStatic(dataSource.attachedEmbed),
+          onRemoveEmbed: {
+            dataSource.attachedEmbed = nil
+          },
+          onAttachTapped: showsComposer && !isComposerDisabled
+            ? {
+              dataSource.warmSendServiceAuthIfNeeded()
+              showingAttachmentMenu = true
+            }
+            : nil,
+          onMicTapped: showsComposer && !isComposerDisabled
+            ? {
+              handleMicTapped(for: dataSource)
+            }
+            : nil,
+          isRecording: voiceSender.isRecording,
+          isEditing: editSession.message != nil,
+          editingPreviewText: editSession.message?.text,
+          onCancelEdit: {
+            editSession.cancel()
+            dataSource.draftText = ""
+          },
+          onSendOverride: { text in
+            handleSend(text: text, dataSource: dataSource)
+          },
+          composerPlaceholder: dataSource.composerPlaceholder,
+          isComposerDisabled: isComposerDisabled,
           onRestoreFromBackup: {
             showingLabyrinthSettings = true
-          }
+          },
+          unavailableComposerReason: showsComposer ? nil : dataSource.composerPlaceholder
         )
         .overlay(alignment: .top) {
           VStack(spacing: Space.sm) {
@@ -210,6 +289,27 @@ struct MacOSMLSOrdinaryConversationView: View {
               )
               .padding(.horizontal, Space.md)
               .padding(.top, Space.sm)
+            }
+            if isUploadingAttachment {
+              HStack(spacing: Space.xs) {
+                ProgressView()
+                  .controlSize(.small)
+                Text(
+                  voiceSender.isUploading
+                    ? String(
+                      localized: "Encrypting & uploading voice message…",
+                      comment: "Status pill while uploading encrypted voice message"
+                    )
+                    : String(
+                      localized: "Encrypting & uploading image…",
+                      comment: "Status pill while uploading encrypted image"
+                    )
+                )
+                .appFont(AppTextRole.footnote)
+              }
+              .padding(.horizontal, Space.sm)
+              .padding(.vertical, Space.xs)
+              .catbirdGlass(.regular, in: Capsule())
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
               Button {
@@ -292,9 +392,76 @@ struct MacOSMLSOrdinaryConversationView: View {
       MLSReportSpamSheet(
         conversationId: conversationId,
         reportedDid: target.did,
-        reportedDisplayName: target.displayName.macOSNonEmpty ?? target.handle.map { "@\($0)" } ?? target.did
+        reportedDisplayName: target.displayName.macOSNonEmpty ?? target.handle.map { "@\($0)" } ?? target.did,
+        messageId: target.messageId
       )
       .environment(appState)
+      .frame(minWidth: 420, minHeight: 460)
+    }
+    .sheet(isPresented: $showingGifPicker) {
+      GifPickerView { gif in
+        attachSelectedGIF(gif)
+      }
+      .environment(appState)
+      .frame(minWidth: 520, minHeight: 540)
+    }
+    .sheet(isPresented: $showingPostPicker) {
+      MLSPostPickerView { post in
+        dataSource?.attachedEmbed = .post(PendingChatShare.makeMLSPostEmbed(from: post))
+      }
+      .environment(appState)
+      .frame(minWidth: 460, minHeight: 520)
+    }
+    .confirmationDialog("Attach", isPresented: $showingAttachmentMenu) {
+      Button("Photo or File") {
+        showingImageImporter = true
+      }
+      Button("GIF") {
+        showingGifPicker = true
+      }
+      Button("Share Bluesky Post") {
+        showingPostPicker = true
+      }
+      Button("Cancel", role: .cancel) {}
+    }
+    .fileImporter(
+      isPresented: $showingImageImporter,
+      allowedContentTypes: [.image]
+    ) { result in
+      handleImportedImage(result)
+    }
+    .alert(
+      "Delete for Me?",
+      isPresented: Binding(
+        get: { deleteForMeMessageID != nil },
+        set: { if !$0 { deleteForMeMessageID = nil } }
+      )
+    ) {
+      Button("Cancel", role: .cancel) {
+        deleteForMeMessageID = nil
+      }
+      Button("Delete", role: .destructive) {
+        guard let messageID = deleteForMeMessageID, let dataSource else { return }
+        deleteForMeMessageID = nil
+        Task { await dataSource.deleteMessageForMe(messageID: messageID) }
+      }
+    } message: {
+      Text(
+        "This erases the message and its attachments from this device. Others in the conversation will still have it."
+      )
+    }
+    .alert(
+      "Attachment Error",
+      isPresented: Binding(
+        get: { attachmentError != nil },
+        set: { if !$0 { attachmentError = nil } }
+      )
+    ) {
+      Button("OK", role: .cancel) {
+        attachmentError = nil
+      }
+    } message: {
+      Text(attachmentError ?? "")
     }
     .sheet(item: $blockTarget) { target in
       BlockChatSenderSheet(
@@ -352,7 +519,15 @@ struct MacOSMLSOrdinaryConversationView: View {
         Task { await dataSource?.loadMessages() }
       }
     }
+    .onChange(of: voiceSender.voiceError) { _, newError in
+      if let newError {
+        attachmentError = newError
+        voiceSender.voiceError = nil
+      }
+    }
     .onDisappear {
+      voiceSender.cancelOrDiscard()
+      editSession.cancel()
       dataSource?.stopObserving()
     }
     .customEmojiPicker(isPresented: $showingEmojiPicker) { emoji in
@@ -470,14 +645,16 @@ struct MacOSMLSOrdinaryConversationView: View {
                 reportTarget = MacOSModerationTarget(
                   did: member.id,
                   handle: member.handle,
-                  displayName: memberDisplayName(member)
+                  displayName: memberDisplayName(member),
+                  messageId: nil
                 )
               }
               Button("Block…", role: .destructive) {
                 blockTarget = MacOSModerationTarget(
                   did: member.id,
                   handle: member.handle,
-                  displayName: member.displayName
+                  displayName: member.displayName,
+                  messageId: nil
                 )
               }
               if isInviteLinkAdmin, nonSelfParticipants.count > 1 {
@@ -573,6 +750,131 @@ struct MacOSMLSOrdinaryConversationView: View {
     return String(localized: "Someone", comment: "Fallback name for participant whose profile has not loaded")
   }
 
+  // MARK: - Composer, Media & Message Actions
+
+  private func handleSend(text: String, dataSource: MLSConversationDataSource) {
+    if let messageToEdit = editSession.prepareSubmission(draftText: text) {
+      Task { @MainActor in
+        let succeeded = await dataSource.editMessage(
+          messageID: messageToEdit.id,
+          newText: text
+        )
+        editSession.finish(succeeded: succeeded)
+        if succeeded {
+          dataSource.draftText = ""
+        }
+      }
+    } else {
+      Task { @MainActor in
+        await dataSource.sendMessage(text: text)
+      }
+    }
+  }
+
+  private func reportMessage(_ message: MLSMessageAdapter, in dataSource: MLSConversationDataSource) {
+    let rootDID = MLSCredentialBinding.credentialRootDID(message.senderID)
+    let resolvedDID = rootDID.isEmpty ? message.senderID : rootDID
+    guard !MLSCredentialBinding.isSameAccount(resolvedDID, as: appState.userDID) else { return }
+    let profile = dataSource.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(resolvedDID)]
+    reportTarget = MacOSModerationTarget(
+      did: resolvedDID,
+      handle: profile?.handle,
+      displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
+      messageId: message.id
+    )
+  }
+
+  private func handleMicTapped(for dataSource: MLSConversationDataSource) {
+    if voiceSender.isRecording {
+      Task { @MainActor in
+        await voiceSender.stopRecordingToPreview()
+        if let error = voiceSender.voiceError {
+          attachmentError = error
+          voiceSender.voiceError = nil
+          return
+        }
+        if let audioEmbed = await voiceSender.sendPreview(
+          convoId: conversationId,
+          coordinator: appState.mlsCoordinator
+        ) {
+          dataSource.attachedEmbed = .audio(audioEmbed)
+        } else if let error = voiceSender.voiceError {
+          attachmentError = error
+          voiceSender.voiceError = nil
+        }
+      }
+    } else {
+      dataSource.warmSendServiceAuthIfNeeded()
+      voiceSender.startRecording()
+    }
+  }
+
+  private func handleImportedImage(_ result: Result<URL, Error>) {
+    switch result {
+    case .failure(let error):
+      attachmentError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this image", comment: "Action phrase when importing an image file fails")
+      )
+    case .success(let url):
+      Task { @MainActor in
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+          if accessed {
+            url.stopAccessingSecurityScopedResource()
+          }
+        }
+        do {
+          let data = try Data(contentsOf: url)
+          if imageSender == nil {
+            imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
+          }
+          guard let sender = imageSender else { return }
+          if let embed = await sender.processImage(
+            data: data,
+            convoId: conversationId,
+            coordinator: appState.mlsCoordinator
+          ) {
+            dataSource?.attachedEmbed = .image(embed)
+          } else {
+            attachmentError = sender.uploadError
+              ?? String(
+                localized: "Could not attach image. Please try again.",
+                comment: "Fallback alert message when encrypting or uploading an MLS chat image fails"
+              )
+          }
+        } catch {
+          attachmentError = UserFacingError.message(
+            for: error,
+            action: String(localized: "load this image", comment: "Action phrase when reading an image file fails")
+          )
+        }
+      }
+    }
+  }
+
+  private func attachSelectedGIF(_ gif: TenorGif) {
+    let mp4URL = gif.media_formats.mp4?.url
+      ?? gif.media_formats.loopedmp4?.url
+      ?? gif.media_formats.tinymp4?.url
+      ?? gif.media_formats.nanomp4?.url
+    guard let mp4URL else { return }
+    let thumbnailURL = gif.media_formats.tinygif?.url ?? gif.media_formats.gif?.url
+    let dims = gif.media_formats.mp4?.dims
+    let width = dims?.first
+    let height = (dims?.count ?? 0) > 1 ? dims?[1] : nil
+    dataSource?.attachedEmbed = .gif(
+      MLSGIFEmbed(
+        tenorURL: "https://tenor.com/view/\(gif.id)",
+        mp4URL: mp4URL,
+        title: gif.content_description,
+        thumbnailURL: thumbnailURL,
+        width: width,
+        height: height
+      )
+    )
+  }
+
   // MARK: - Actions & Data
 
   private func toggleMute() {
@@ -623,6 +925,8 @@ struct MacOSMLSOrdinaryConversationView: View {
 
   @MainActor
   private func initializeConversation() async {
+    voiceSender.cancelOrDiscard()
+    editSession.cancel()
     dataSource?.stopObserving()
     isMuted = MLSConversationMuteStore.isMuted(accountDID: appState.userDID, conversationID: conversationId)
     let source = MLSConversationDataSource(

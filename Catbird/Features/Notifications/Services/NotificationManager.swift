@@ -3527,7 +3527,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   /// Handle navigation from a notification tap
   private func handleNotificationNavigation(uriString: String, type: String, target: NavigationTarget) async {
-    #if os(iOS)
     // Handle chat notifications differently
     if type == "chat" {
       await handleChatNotificationNavigation(uriString, target: target)
@@ -3539,7 +3538,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       await handleMLSNotificationNavigation(uriString, target: target)
       return
     }
-    #endif
 
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3575,7 +3573,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Handle navigation from an MLS message notification tap
-  #if os(iOS)
   private func handleMLSNotificationNavigation(_ convoId: String, target: NavigationTarget) async {
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3601,7 +3598,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     notificationLogger.info("Waiting for MLS service to be ready (max \(maxWaitTime)s)...")
 
-    #if os(iOS)
     while shouldWait && elapsed < maxWaitTime {
       let status = await MainActor.run { currentAppState.mlsServiceState.status }
       switch status {
@@ -3619,7 +3615,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         elapsed += checkInterval
       }
     }
-    #endif
 
     if elapsed >= maxWaitTime {
       notificationLogger.warning(
@@ -3652,10 +3647,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       notificationLogger.info("Successfully navigated to MLS conversation \(canonicalConvoID.prefix(16))...")
     }
   }
-  #endif
 
   /// Handle navigation from a chat notification tap
-  #if os(iOS)
   private func handleChatNotificationNavigation(_ uriString: String, target: NavigationTarget) async {
     // CRITICAL FIX: Get the CURRENT AppState from AppStateManager, not the cached reference
     // After account switch, self.appState may point to the OLD account's AppState
@@ -3682,7 +3675,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         preferredSceneID: target.preferredSceneID))
     }
   }
-  #endif
 
   // MARK: - Circle Push Notifications
 

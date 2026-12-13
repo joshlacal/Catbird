@@ -92,33 +92,33 @@ import Foundation
         }
     }
 
-    struct MLSMessageEditSession {
-        private(set) var message: MLSMessageAdapter?
-        private(set) var draftText: String?
-
-        internal init() {}
-
-        mutating func begin(_ message: MLSMessageAdapter) {
-            self.message = message
-            draftText = message.text
-        }
-
-        mutating func prepareSubmission(draftText: String) -> MLSMessageAdapter? {
-            guard let message else { return nil }
-            self.draftText = draftText
-            return message
-        }
-
-        mutating func finish(succeeded: Bool) {
-            guard succeeded else { return }
-            message = nil
-            draftText = nil
-        }
-
-        mutating func cancel() {
-            message = nil
-            draftText = nil
-        }
-    }
-
 #endif
+
+struct MLSMessageEditSession {
+  private(set) var message: MLSMessageAdapter?
+  private(set) var draftText: String?
+
+  internal init() {}
+
+  mutating func begin(_ message: MLSMessageAdapter) {
+    self.message = message
+    draftText = message.text
+  }
+
+  mutating func prepareSubmission(draftText: String) -> MLSMessageAdapter? {
+    guard let message else { return nil }
+    self.draftText = draftText
+    return message
+  }
+
+  mutating func finish(succeeded: Bool) {
+    guard succeeded else { return }
+    message = nil
+    draftText = nil
+  }
+
+  mutating func cancel() {
+    message = nil
+    draftText = nil
+  }
+}

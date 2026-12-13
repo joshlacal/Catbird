@@ -668,7 +668,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
 
   // MARK: - Embed Conversion
 
-  private static func convertEmbedStatic(_ embed: MLSEmbedData?) -> UnifiedEmbed? {
+  static func convertEmbedStatic(_ embed: MLSEmbedData?) -> UnifiedEmbed? {
     guard let embed else { return nil }
     switch embed {
     case .link(let link):

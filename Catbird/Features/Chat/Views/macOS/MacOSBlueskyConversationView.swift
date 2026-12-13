@@ -19,6 +19,9 @@ struct MacOSBlueskyConversationView: View {
   @State private var emojiPickerMessageID: String?
   @State private var showingDeleteAlert = false
   @State private var messageToDelete: String?
+  @State private var showingReportSheet = false
+  @State private var messageToReport: String?
+  @State private var showingPostPicker = false
 
   private var chatNavigationPath: Binding<NavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
@@ -71,12 +74,44 @@ struct MacOSBlueskyConversationView: View {
   var body: some View {
     Group {
       if let dataSource {
+        let canCompose = unavailableComposerReason == nil
+        let draft = dataSource.draft.value
         ChatListView(
           dataSource: dataSource,
           navigationPath: chatNavigationPath,
           onRequestEmojiPicker: { messageID in
             emojiPickerMessageID = messageID
             showingEmojiPicker = true
+          },
+          onReply: canCompose
+            ? { message in
+              guard !message.isSystemMessage, message.canReply else { return }
+              dataSource.draft.value.replyTarget = message
+            }
+            : nil,
+          onReportMessage: { message in
+            messageToReport = message.id
+            showingReportSheet = true
+          },
+          onDeleteMessage: { message in
+            messageToDelete = message.id
+            showingDeleteAlert = true
+          },
+          attachedEmbed: stagedPostEmbed(from: draft),
+          onRemoveEmbed: {
+            dataSource.draft.value.attachedEmbed = nil
+            dataSource.draft.value.postRef = nil
+          },
+          onAttachTapped: canCompose ? { showingPostPicker = true } : nil,
+          replyBannerTitle: draft.replyTarget.map {
+            String(
+              localized: "Replying to \($0.senderDisplayName)",
+              comment: "Reply banner title showing who is being replied to"
+            )
+          },
+          replyBannerText: draft.replyTarget?.text,
+          onCancelReply: {
+            dataSource.draft.value.replyTarget = nil
           },
           isOtherMemberDeleted: isOtherMemberDeleted,
           unavailableComposerReason: unavailableComposerReason
@@ -132,15 +167,62 @@ struct MacOSBlueskyConversationView: View {
       emojiPickerMessageID = nil
     }
     .alert("Delete Message", isPresented: $showingDeleteAlert) {
-      Button("Cancel", role: .cancel) {}
+      Button("Cancel", role: .cancel) {
+        messageToDelete = nil
+      }
       Button("Delete", role: .destructive) {
         if let messageId = messageToDelete {
-          Task { await dataSource?.deleteMessage(messageID: messageId) }
+          Task { await dataSource?.deleteMessageForMe(messageID: messageId) }
         }
+        messageToDelete = nil
       }
     } message: {
       Text("This will delete the message for you. Others will still be able to see it.")
     }
+    .sheet(isPresented: $showingReportSheet, onDismiss: { messageToReport = nil }) {
+      if let messageId = messageToReport,
+         !convoId.isEmpty,
+         let originalMessage = chatManager.originalMessagesMap[convoId]?[messageId]
+      {
+        ReportChatMessageView(
+          message: originalMessage,
+          convoId: convoId,
+          onDismiss: { showingReportSheet = false }
+        )
+        .environment(appState)
+        .frame(minWidth: 420, minHeight: 460)
+      }
+    }
+    .sheet(isPresented: $showingPostPicker) {
+      MLSPostPickerView { post in
+        attachPickedPost(post)
+      }
+      .environment(appState)
+      .frame(minWidth: 460, minHeight: 520)
+    }
+  }
+
+  // MARK: - Composer Helpers
+
+  private func stagedPostEmbed(from draft: BlueskyConversationDraft) -> UnifiedEmbed? {
+    guard let preview = draft.attachedEmbed else { return nil }
+    let authorLabel = preview.authorDisplayName ?? preview.authorHandle.map { "@\($0)" }
+    return .post(
+      PostEmbedData(
+        uri: draft.postRef?.uri.uriString() ?? "",
+        cid: draft.postRef?.cid.string ?? "",
+        authorDID: "",
+        authorHandle: authorLabel,
+        text: preview.text
+      )
+    )
+  }
+
+  @MainActor
+  private func attachPickedPost(_ post: AppBskyFeedDefs.PostView) {
+    guard let draft = dataSource?.draft else { return }
+    draft.value.attachedEmbed = PendingChatShare.makePreviewEmbed(from: post)
+    draft.value.postRef = ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)
   }
 
   // MARK: - Data Source
