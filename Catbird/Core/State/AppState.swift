@@ -946,6 +946,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -1209,6 +1210,7 @@ final class AppState {
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
     timedMuteManager.deactivate()
+    onboardingManager.cancelAllDetachedCommitTasks()
     feedFeedbackManager.discardPending()
     trendingTopicMediaStore.invalidateForSuspension()
     settingsUpdateDebounceTimer?.invalidate()
@@ -4472,6 +4474,13 @@ final class AppState {
   }
 
   // MARK: - User Profile Methods
+
+  /// Refresh the current user's profile after an inline profile update (such as onboarding avatar upload).
+  @MainActor
+  func refreshCurrentUserProfile() async {
+    guard !userDID.isEmpty else { return }
+    await loadCurrentUserProfile(did: userDID)
+  }
 
   /// Load the current user's profile for optimistic updates
   @MainActor

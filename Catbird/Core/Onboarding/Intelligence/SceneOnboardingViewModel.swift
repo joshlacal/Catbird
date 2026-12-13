@@ -1527,6 +1527,23 @@ public final class SceneOnboardingViewModel {
     rerankPreviewPostsLocally()
   }
 
+  /// Pre-seeds lens calibration controls from Pillar 1's 3-detent Optical Focus slider
+  /// (`0 = Unfiltered`, `1 = Balanced`, `2 = Crisp Originals`).
+  public func applyPrimerFocusDetent(_ detent: Int) {
+    switch detent {
+    case 0:
+      selectedTemperature = .unfiltered
+      originalsOnlyForHeavyReposters = false
+    case 1:
+      selectedTemperature = .warm
+      originalsOnlyForHeavyReposters = true
+    default:
+      selectedTemperature = .cool
+      originalsOnlyForHeavyReposters = true
+    }
+    rerankPreviewPostsLocally()
+  }
+
   public func setSmartRepostTamer(_ enabled: Bool) async {
     guard originalsOnlyForHeavyReposters != enabled else { return }
     originalsOnlyForHeavyReposters = enabled
@@ -2394,17 +2411,6 @@ public final class SceneOnboardingViewModel {
     }
 
     let quietedClusters = detectedOrbitClusters.filter { $0.disposition == .quiet }
-    let boostedClusters = detectedOrbitClusters.filter { $0.disposition == .boost }
-
-    var boostedIDs = boostedClusters.map(\.id)
-    var boostedTitles = boostedClusters.map(\.title)
-    for cid in orderedSelectedCommunityIds where (selectionWeights[cid] ?? 0) >= 2 {
-      let idStr = String(cid)
-      if !boostedIDs.contains(idStr) {
-        boostedIDs.append(idStr)
-        boostedTitles.append(knownCommunitiesById[cid]?.title ?? "Scene \(cid)")
-      }
-    }
 
     let orderedFeeds = hydratedFeeds
       .map(\.uri)
@@ -2416,8 +2422,6 @@ public final class SceneOnboardingViewModel {
       originalsOnlyDIDs: effectiveOriginalsOnly,
       quietedClusterIDs: quietedClusters.map(\.id),
       quietedClusterTitles: quietedClusters.map(\.title),
-      boostedClusterIDs: boostedIDs,
-      boostedClusterTitles: boostedTitles,
       pinnedFeedURIs: orderedFeeds,
       pace: pace,
       temperature: selectedTemperature
