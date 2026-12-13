@@ -50,6 +50,35 @@ final class NotificationWidgetPublication: @unchecked Sendable {
   }
 }
 
+/// Holds notification tap payloads received while App Lock withholds content so no
+/// account switch, network prefetch, or route submission occurs until unlock succeeds.
+@MainActor
+final class DeferredNotificationTapQueue {
+  static let shared = DeferredNotificationTapQueue()
+  static let maxPendingTaps = 8
+
+  private var pendingUserInfos: [[AnyHashable: Any]] = []
+
+  var pendingCount: Int { pendingUserInfos.count }
+
+  func enqueue(userInfo: [AnyHashable: Any]) {
+    if pendingUserInfos.count >= Self.maxPendingTaps {
+      pendingUserInfos.removeFirst()
+    }
+    pendingUserInfos.append(userInfo)
+  }
+
+  func drain() -> [[AnyHashable: Any]] {
+    let drained = pendingUserInfos
+    pendingUserInfos.removeAll()
+    return drained
+  }
+
+  func clear() {
+    pendingUserInfos.removeAll()
+  }
+}
+
 /// Manages push notifications registration and handling for the Catbird app
 @Observable
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
@@ -2997,6 +3026,42 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let userInfo = response.notification.request.content.userInfo
+    if Thread.isMainThread {
+      MainActor.assumeIsolated {
+        handleNotificationTapIfUnlocked(userInfo: userInfo, completionHandler: completionHandler)
+      }
+    } else {
+      nonisolated(unsafe) let payload = userInfo
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self.handleNotificationTapIfUnlocked(userInfo: payload, completionHandler: completionHandler)
+        }
+      }
+    }
+  }
+
+  /// Defers notification tap handling while App Lock withholds content; otherwise
+  /// processes the tap immediately.
+  @MainActor
+  func handleNotificationTapIfUnlocked(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
+    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
+      notificationLogger.info("Deferring notification tap until App Lock unlocks")
+      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      completionHandler()
+      return
+    }
+    handleNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
+  }
+
+  /// Processes a notification tap payload once App Lock allows account access.
+  @MainActor
+  func handleNotificationTap(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
     notificationLogger.info("User interacted with notification: \(userInfo)")
     if let kind = userInfo["kind"] as? String, kind == "circle_activity" {
       Task { @MainActor in

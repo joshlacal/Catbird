@@ -285,4 +285,22 @@ final class SceneRouteCoordinatorTests: XCTestCase {
     XCTAssertEqual(reentrantResults, [.duplicate, .duplicate])
     XCTAssertEqual(scene.navigationManager.tabPaths[1]?.count, 2)
   }
+
+  @MainActor
+  func testPausedDeliveryQueuesRoutesUntilUnpaused() async {
+    let account = await makeAccount("app-lock-pause")
+    let scene = SceneNavigationContext(appState: account, sceneID: UUID())
+    let coordinator = SceneRouteCoordinator()
+    coordinator.register(scene)
+    coordinator.setActive(sceneID: scene.sceneID, isActive: true)
+
+    coordinator.setDeliveryPaused(true)
+    XCTAssertEqual(coordinator.submit(route(account.userDID)), .queued)
+    XCTAssertEqual(coordinator.pendingRequestCount, 1)
+    XCTAssertEqual(scene.navigationManager.tabPaths[1]?.count, 0)
+
+    coordinator.setDeliveryPaused(false)
+    XCTAssertEqual(coordinator.pendingRequestCount, 0)
+    XCTAssertEqual(scene.navigationManager.tabPaths[1]?.count, 1)
+  }
 }

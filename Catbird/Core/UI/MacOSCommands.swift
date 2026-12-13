@@ -159,7 +159,7 @@ struct MacOSAppCommands: Commands {
         Text("Timeline", comment: "macOS Navigate menu item for Timeline.")
       }
       .keyboardShortcut("1", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.selectItem(.search)
@@ -167,7 +167,7 @@ struct MacOSAppCommands: Commands {
         Text("Search", comment: "macOS Navigate menu item for Search.")
       }
       .keyboardShortcut("2", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.selectItem(.notifications)
@@ -175,7 +175,7 @@ struct MacOSAppCommands: Commands {
         Text("Notifications", comment: "macOS Navigate menu item for Notifications.")
       }
       .keyboardShortcut("3", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.selectItem(.chat)
@@ -183,7 +183,7 @@ struct MacOSAppCommands: Commands {
         Text("Chat", comment: "macOS Navigate menu item for Chat.")
       }
       .keyboardShortcut("4", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.selectItem(.profile)
@@ -191,7 +191,7 @@ struct MacOSAppCommands: Commands {
         Text("Profile", comment: "macOS Navigate menu item for Profile.")
       }
       .keyboardShortcut("5", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.selectItem(.bookmarks)
@@ -199,7 +199,7 @@ struct MacOSAppCommands: Commands {
         Text("Bookmarks", comment: "macOS Navigate menu item for Bookmarks.")
       }
       .keyboardShortcut("6", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Divider()
 
@@ -209,7 +209,7 @@ struct MacOSAppCommands: Commands {
         Text("Find in Search", comment: "macOS Navigate menu shortcut for Cmd+F search.")
       }
       .keyboardShortcut("f", modifiers: .command)
-      .disabled(windowActions == nil)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         windowActions?.toggleAskCatbird()
@@ -225,7 +225,7 @@ struct MacOSAppCommands: Commands {
         Text("Back", comment: "macOS Navigate menu item to pop back one screen.")
       }
       .keyboardShortcut("[", modifiers: .command)
-      .disabled(windowActions?.canNavigateBack != true)
+      .disabled(!isAuthenticated || windowActions?.canNavigateBack != true)
     }
 
     // View → Refresh & Sidebar toggle
@@ -247,6 +247,7 @@ struct MacOSAppCommands: Commands {
         Text("Toggle Sidebar", comment: "macOS View menu item to show or hide the sidebar.")
       }
       .keyboardShortcut("s", modifiers: [.command, .control])
+      .disabled(!isAuthenticated)
     }
   }
 }

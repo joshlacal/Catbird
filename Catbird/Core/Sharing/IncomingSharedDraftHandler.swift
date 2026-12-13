@@ -115,8 +115,10 @@ enum IncomingSharedDraftHandler {
   }
 
   static func importIfAvailable() {
-    guard let defaults = AppGroupConstants.sharedDefaults,
-          let accountDID = AppStateManager.shared.lifecycle.appState?.userDID else { return }
+    let appStateManager = AppStateManager.shared
+    guard !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle),
+          let defaults = AppGroupConstants.sharedDefaults,
+          let accountDID = appStateManager.lifecycle.appState?.userDID else { return }
     let coordinator = SceneRouteCoordinator.shared
     importIfAvailable(
       defaults: defaults,
