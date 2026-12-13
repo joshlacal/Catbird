@@ -104,7 +104,7 @@ struct CatbirdSharedTests {
         handle: "bob.bsky.social",
         displayName: "Bob",
         avatarURL: nil
-      ),
+      )
     ]
     let data = try #require(SharedIPCSerialization.encode(accounts, context: "test"))
     let decoded = try #require(
