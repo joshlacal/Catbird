@@ -12,24 +12,26 @@ import SwiftUI
 struct SupportReportSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.openURL) private var openURL
+  @Environment(\.openURL) var openURL
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
-  @State private var viewModel: SupportDiagnosticsViewModel
+  @State var viewModel: SupportDiagnosticsViewModel
   @State private var isPreviewExpanded = false
 
   @MainActor
   init(
     mlsRuntimeAllowed: Bool,
     initialCategory: DiagnosticProblemCategory = .general,
-    defaultIncludeMLSDiagnostics: Bool = false
+    defaultIncludeMLSDiagnostics: Bool = false,
+    initialNotes: String = ""
   ) {
     self._viewModel = State(
       initialValue: SupportDiagnosticsViewModel(
         mlsRuntimeAllowed: mlsRuntimeAllowed,
         initialCategory: initialCategory,
-        defaultIncludeMLSDiagnostics: defaultIncludeMLSDiagnostics
+        defaultIncludeMLSDiagnostics: defaultIncludeMLSDiagnostics,
+        initialNotes: initialNotes
       )
     )
   }
@@ -55,21 +57,11 @@ struct SupportReportSheet: View {
       .catbirdSheetToolbar(cancelTitle: "Close", onCancel: { dismiss() })
     }
     .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
-    .task {
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.category) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.includeAppLogs) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.includeMLSDiagnostics) { _, _ in
-      viewModel.rebuildBundle()
-    }
-    .onChange(of: viewModel.logTimeRange) { _, _ in
-      viewModel.rebuildBundle()
-    }
+    .task { viewModel.rebuildBundle() }
+    .onChange(of: viewModel.category) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.includeAppLogs) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.includeMLSDiagnostics) { _, _ in viewModel.rebuildBundle() }
+    .onChange(of: viewModel.logTimeRange) { _, _ in viewModel.rebuildBundle() }
     .onDisappear {
       viewModel.cancelPendingTasks()
       viewModel.cleanupExportedFiles()
@@ -79,21 +71,14 @@ struct SupportReportSheet: View {
   // MARK: - Sections
 
   private var privacyNotice: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      CatbirdNotice(
-        tone: .info,
-        title: "Prepared On This Device",
-        message: "Account IDs, auth tokens, cookies, and private message contents are automatically redacted before anything is shown or shared."
-      )
-
-      if let feedback = viewModel.copyFeedback {
-        CatbirdNotice(
-          tone: .success,
-          message: Text(verbatim: feedback.message)
-        )
-        .catbirdAnimation(MotionIntent.enter, value: viewModel.copyFeedback)
-      }
-    }
+    CatbirdNotice(
+      tone: .info,
+      title: "Prepared On This Device",
+      message: """
+        Account IDs, auth tokens, cookies, and private message contents are \
+        automatically redacted before anything is shown or shared.
+        """
+    )
   }
 
   private var categorySection: some View {
@@ -161,12 +146,8 @@ struct SupportReportSheet: View {
       .padding(Space.md)
       .frame(minHeight: ControlHeight.minHitTarget, alignment: .topLeading)
       .catbirdCard(.embed)
-      .onSubmit {
-        viewModel.rebuildBundle()
-      }
-      .onChange(of: viewModel.userNotes) { _, _ in
-        viewModel.rebuildBundle()
-      }
+      .onSubmit { viewModel.rebuildBundle() }
+      .onChange(of: viewModel.userNotes) { _, _ in viewModel.scheduleNotesRebuild() }
     }
   }
 
@@ -229,8 +210,10 @@ struct SupportReportSheet: View {
       .catbirdCard(.embed)
     }
   }
+}
 
-  private var previewSection: some View {
+extension SupportReportSheet {
+  fileprivate var previewSection: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.sm) {
         VStack(alignment: .leading, spacing: Space.hairline) {
@@ -281,84 +264,9 @@ struct SupportReportSheet: View {
     }
   }
 
-  private var handoffActionsSection: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      CatbirdSectionHeader(
-        "Share or Contact Support",
-        subtitle: "Export the diagnostic file or copy your device summary before opening support."
-      )
-
-      if let bundle = viewModel.bundle {
-        ShareLink(
-          item: bundle.file,
-          preview: SharePreview(bundle.suggestedFilename, icon: Image(systemName: "doc.text"))
-        ) {
-          Label("Share Diagnostic File", systemImage: "square.and.arrow.up")
-        }
-        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-      } else {
-        Button {
-          viewModel.rebuildBundle()
-        } label: {
-          Label("Preparing Diagnostic File…", systemImage: "square.and.arrow.up")
-        }
-        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: true))
-        .disabled(true)
-      }
-
-      if dynamicTypeSize.isAccessibilitySize {
-        VStack(spacing: Space.sm) {
-          copyActionButtons
-        }
-      } else {
-        HStack(spacing: Space.sm) {
-          copyActionButtons
-        }
-      }
-
-      if let supportWebURL = viewModel.supportWebURL {
-        Button {
-          openURL(supportWebURL)
-        } label: {
-          Label("Open Catbird Support", systemImage: "arrow.up.right.square")
-        }
-        .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
-        .accessibilityHint("Opens outside Catbird")
-      }
-
-      if let mailtoURL = viewModel.supportMailtoURL {
-        Button {
-          openURL(mailtoURL)
-        } label: {
-          Label("Email Catbird Support", systemImage: "envelope")
-        }
-        .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
-        .accessibilityHint("Opens your mail app")
-      }
-    }
-  }
-
   // MARK: - Helpers
 
-  @ViewBuilder
-  private var copyActionButtons: some View {
-    Button {
-      viewModel.copySummaryToClipboard()
-    } label: {
-      Label("Copy Summary", systemImage: "doc.on.doc")
-    }
-    .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-
-    Button {
-      viewModel.copyFullBundleToClipboard()
-    } label: {
-      Label("Copy Full Bundle", systemImage: "doc.plaintext")
-    }
-    .buttonStyle(.catbird(.muted, size: .md, fullWidth: true))
-    .disabled(viewModel.bundle == nil)
-  }
-
-  private var previewSubtitle: String {
+  fileprivate var previewSubtitle: String {
     if viewModel.isBuilding {
       return String(localized: "Refreshing redacted diagnostics…", comment: "Status subtitle while building diagnostic bundle.")
     }
@@ -377,7 +285,7 @@ struct SupportReportSheet: View {
     )
   }
 
-  private func summaryRow(label: LocalizedStringKey, value: String) -> some View {
+  fileprivate func summaryRow(label: LocalizedStringKey, value: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
       Text(label)
         .appFont(AppTextRole.subheadline)

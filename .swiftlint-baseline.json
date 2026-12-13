@@ -10348,171 +10348,6 @@
     }
   },
   {
-    "text": "      \"Generated: \\(timestamp)\",",
-    "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "ruleName": "Trailing Comma",
-      "location": {
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "line": 136,
-        "character": 32
-      },
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "reason": "Collection literals should not have trailing commas"
-    }
-  },
-  {
-    "text": "      ),",
-    "violation": {
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "location": {
-        "line": 260,
-        "character": 8,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift"
-      },
-      "ruleName": "Trailing Comma"
-    }
-  },
-  {
-    "text": "  func buildBundle(for request: DiagnosticBundleRequest) async -> DiagnosticBundle {",
-    "violation": {
-      "ruleName": "Function Body Length",
-      "ruleIdentifier": "function_body_length",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "location": {
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "character": 3,
-        "line": 311
-      },
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "      summary,",
-    "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "location": {
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "character": 14,
-        "line": 315
-      },
-      "reason": "Collection literals should not have trailing commas",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "          DiagnosticBundleRedactor.redact(trimmedNotes),",
-    "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "location": {
-        "line": 323,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "character": 56
-      },
-      "severity": "warning",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleName": "Trailing Comma",
-      "reason": "Collection literals should not have trailing commas"
-    }
-  },
-  {
-    "text": "            logBody,",
-    "violation": {
-      "location": {
-        "character": 20,
-        "line": 340,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift"
-      },
-      "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleIdentifier": "trailing_comma",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    }
-  },
-  {
-    "text": "            \"Unable to read OSLogStore entries: \\(safeError)\",",
-    "violation": {
-      "reason": "Collection literals should not have trailing commas",
-      "severity": "warning",
-      "ruleName": "Trailing Comma",
-      "location": {
-        "character": 62,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "line": 348
-      },
-      "ruleIdentifier": "trailing_comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    }
-  },
-  {
-    "text": "            redactedMLS,",
-    "violation": {
-      "ruleName": "Trailing Comma",
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "location": {
-        "line": 362,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "character": 24
-      }
-    }
-  },
-  {
-    "text": "            \"No encrypted chat diagnostic events recorded on this device.\",",
-    "violation": {
-      "ruleName": "Trailing Comma",
-      "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleIdentifier": "trailing_comma",
-      "location": {
-        "character": 75,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "line": 369
-      },
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced."
-    }
-  },
-  {
-    "text": "      request.environment.formattedSummary,",
-    "violation": {
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "location": {
-        "line": 391,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift",
-        "character": 43
-      },
-      "ruleIdentifier": "trailing_comma",
-      "reason": "Collection literals should not have trailing commas",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "}",
-    "violation": {
-      "ruleIdentifier": "file_length",
-      "ruleDescription": "Files should not span too many lines.",
-      "ruleName": "File Length",
-      "reason": "File should contain 400 lines or less: currently contains 402",
-      "severity": "warning",
-      "location": {
-        "character": 1,
-        "line": 402,
-        "file": "Catbird/Core/Services/DiagnosticsBundleBuilder.swift"
-      }
-    }
-  },
-  {
     "violation": {
       "ruleIdentifier": "identifier_name",
       "reason": "Variable name 'db' should be between 3 and 40 characters long",
@@ -18467,7 +18302,7 @@
         "line": 14,
         "file": "Catbird/Features/Auth/Views/LoginView.swift"
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1759 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1764 lines",
       "ruleName": "Type Body Length",
       "ruleDescription": "Type bodies should not span too many lines"
     }
@@ -18475,12 +18310,12 @@
   {
     "violation": {
       "severity": "warning",
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 89 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "location": {
         "character": 13,
         "file": "Catbird/Features/Auth/Views/LoginView.swift",
-        "line": 603
+        "line": 609
       },
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length"
@@ -18569,10 +18404,10 @@
       "ruleIdentifier": "file_length",
       "location": {
         "character": 1,
-        "line": 2284,
+        "line": 2287,
         "file": "Catbird/Features/Auth/Views/LoginView.swift"
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2284",
+      "reason": "File should contain 1000 lines or less: currently contains 2287",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines."
     }
@@ -54018,36 +53853,6 @@
   },
   {
     "violation": {
-      "ruleIdentifier": "trailing_comma",
-      "ruleName": "Trailing Comma",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "location": {
-        "character": 35,
-        "file": "Catbird/Features/Settings/Models/SupportDiagnosticsViewModel.swift",
-        "line": 75
-      },
-      "reason": "Collection literals should not have trailing commas",
-      "severity": "warning"
-    },
-    "text": "      environment.formattedSummary,"
-  },
-  {
-    "violation": {
-      "location": {
-        "file": "Catbird/Features/Settings/Models/SupportDiagnosticsViewModel.swift",
-        "character": 87,
-        "line": 90
-      },
-      "ruleIdentifier": "trailing_comma",
-      "severity": "warning",
-      "reason": "Collection literals should not have trailing commas",
-      "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
-      "ruleName": "Trailing Comma"
-    },
-    "text": "      URLQueryItem(name: \"body\", value: \"\\(summaryText)\\n\\nDescribe what happened:\\n\"),"
-  },
-  {
-    "violation": {
       "location": {
         "line": 186,
         "file": "Catbird/Features/Settings/Services/SupportTipStore.swift",
@@ -55542,36 +55347,6 @@
         "file": "Catbird/Features/Settings/Views/SideDrawer.swift"
       },
       "ruleName": "File Length"
-    }
-  },
-  {
-    "text": "struct SupportReportSheet: View {",
-    "violation": {
-      "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "ruleIdentifier": "type_body_length",
-      "location": {
-        "character": 1,
-        "file": "Catbird/Features/Settings/Views/SupportReportSheet.swift",
-        "line": 12
-      },
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 348 lines",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "}",
-    "violation": {
-      "reason": "File should contain 400 lines or less: currently contains 408",
-      "ruleName": "File Length",
-      "ruleDescription": "Files should not span too many lines.",
-      "ruleIdentifier": "file_length",
-      "severity": "warning",
-      "location": {
-        "character": 1,
-        "file": "Catbird/Features/Settings/Views/SupportReportSheet.swift",
-        "line": 408
-      }
     }
   },
   {
