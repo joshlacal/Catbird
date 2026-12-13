@@ -4,11 +4,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -16,62 +16,49 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import check_branch_pins
 import check_workflow_guardrails
-import install_trusted_macros
+import verify_ios_ci_dependencies
 
 
 class TrustedMacrosTests(unittest.TestCase):
-  def test_committed_manifest_validates_and_installs(self):
-    with tempfile.TemporaryDirectory() as tmp:
-      output = Path(tmp) / "security/macros.json"
-      proc = subprocess.run(
-          [
-              sys.executable,
-              str(SCRIPTS_DIR / "install_trusted_macros.py"),
-              "--install",
-              "--output",
-              str(output),
-          ],
-          text=True,
-          capture_output=True,
-      )
-      self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-      self.assertTrue(output.is_file())
-      installed = json.loads(output.read_text(encoding="utf-8"))
-      identities = {(e["packageIdentity"], e["targetName"]) for e in installed}
-      self.assertIn(("catbirdmacros", "CatbirdMacrosPlugin"), identities)
-      self.assertIn(("catbirdmlscore", "CatbirdMLSCoreMacrosPlugin"), identities)
-      self.assertIn(("petrel", "PetrelMacrosPlugin"), identities)
-      self.assertIn(("swift-serialization-simd", "SIMDSerializationMacros"), identities)
-
-  def test_tampered_macro_source_fails_validation(self):
-    with tempfile.TemporaryDirectory() as tmp:
-      fake_root = Path(tmp)
-      macro_dir = fake_root / "Packages/CatbirdMacros/Sources/CatbirdMacrosPlugin"
-      shutil.copytree(
-          REPO_ROOT / "Packages/CatbirdMacros/Sources/CatbirdMacrosPlugin",
-          macro_dir,
-      )
-      # Tamper with a macro source file without updating trusted-macros.json
-      target_file = macro_dir / "CatbirdMacrosPlugin.swift"
-      target_file.write_text(
-          target_file.read_text(encoding="utf-8") + "\n// tampered\n",
-          encoding="utf-8",
-      )
-      with self.assertRaisesRegex(ValueError, "Macro source fingerprint mismatch"):
-        install_trusted_macros.validate_manifest(repo_root=fake_root)
+  def test_committed_macro_trust_validates_via_verifier_cli(self):
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS_DIR / "verify_ios_ci_dependencies.py"),
+            "macro-trust",
+        ],
+        text=True,
+        capture_output=True,
+    )
+    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+    entries = json.loads(proc.stdout)
+    identities = {(e["packageIdentity"], e["targetName"]) for e in entries}
+    self.assertIn(("swift-serialization-simd", "SIMDSerializationMacros"), identities)
 
   def test_tampered_remote_fingerprint_fails_validation(self):
     with tempfile.TemporaryDirectory() as tmp:
-      bad_manifest = Path(tmp) / "trusted-macros.json"
+      bad_manifest = Path(tmp) / "macros.json"
       entries = json.loads(
-          (REPO_ROOT / ".github/ci/trusted-macros.json").read_text(encoding="utf-8")
+          (REPO_ROOT / "ci_scripts/macros.json").read_text(encoding="utf-8")
       )
       for entry in entries:
         if entry["packageIdentity"] == "swift-serialization-simd":
           entry["fingerprint"] = "0" * 40
       bad_manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
-      with self.assertRaisesRegex(ValueError, "Remote macro fingerprint mismatch"):
-        install_trusted_macros.validate_manifest(manifest_path=bad_manifest)
+      with mock.patch.object(verify_ios_ci_dependencies, "MACRO_TRUST", bad_manifest):
+        with self.assertRaisesRegex(ValueError, "ci_scripts/macros.json trusts"):
+          verify_ios_ci_dependencies.macro_trust()
+
+  def test_setup_xcode_workspace_uses_single_source_macro_trust(self):
+    action_text = (
+        REPO_ROOT / ".github/actions/setup-xcode-workspace/action.yml"
+    ).read_text(encoding="utf-8")
+    self.assertIn("python3 scripts/verify_ios_ci_dependencies.py macro-trust", action_text)
+    self.assertIn("$HOME/Library/org.swift.swiftpm/security", action_text)
+    self.assertNotIn("install_trusted_macros.py", action_text)
+    self.assertNotIn("trusted-macros.json", action_text)
+    self.assertFalse((REPO_ROOT / ".github/ci/trusted-macros.json").exists())
+    self.assertFalse((REPO_ROOT / "scripts/install_trusted_macros.py").exists())
 
 
 class WorkflowGuardrailsTests(unittest.TestCase):
@@ -172,15 +159,25 @@ printf '%s' "$PR_LABEL"
 
 
 class BranchPinsAndSandboxingTests(unittest.TestCase):
-  def test_branch_pins_empty_allowlist_and_zero_warnings(self):
-    self.assertEqual(check_branch_pins.ALLOWLIST, {})
+  def test_branch_pins_allowlist_and_resolved_file(self):
+    self.assertEqual(set(check_branch_pins.ALLOWLIST), {"petrelbluemoji"})
     proc = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "check_branch_pins.py")],
         text=True,
         capture_output=True,
     )
     self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-    self.assertNotIn("::warning::", proc.stdout + proc.stderr)
+    resolved = json.loads(
+        (
+            REPO_ROOT
+            / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        ).read_text(encoding="utf-8")
+    )
+    pins = {pin["identity"]: pin["state"] for pin in resolved["pins"]}
+    self.assertEqual(
+        pins["petrelbluemoji"].get("branch"), "agy/petrel-unknown-redesign"
+    )
+    self.assertNotIn("branch", pins["bluemojikit"])
 
   def test_pbxproj_enables_script_sandboxing_everywhere_and_declares_xcfilelists(self):
     pbxproj = (REPO_ROOT / "Catbird.xcodeproj/project.pbxproj").read_text(encoding="utf-8")

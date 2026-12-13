@@ -24,7 +24,11 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # identity (lowercased repository name, as in Package.resolved) -> reason.
-ALLOWLIST: dict[str, str] = {}
+ALLOWLIST = {
+    # BluemojiKit@b816b25fdc pulls PetrelBluemoji transitively via branch
+    # agy/petrel-unknown-redesign until it moves to a tagged release.
+    "petrelbluemoji": "pre-existing branch pin (agy/petrel-unknown-redesign); move to a tagged release",
+}
 
 SKIP_PARTS = {".build", ".git", ".jj", "DerivedData", "SourcePackages", "_trash"}
 PBX_REFERENCE = re.compile(

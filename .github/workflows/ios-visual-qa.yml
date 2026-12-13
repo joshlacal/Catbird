@@ -16,9 +16,9 @@ on:
       - "CatbirdUITests/CatbirdDesignCatalogUITests.swift"
       - "scripts/visual-qa/**"
       - ".github/actions/setup-xcode-workspace/**"
-      - ".github/ci/trusted-macros.json"
       - ".github/workflows/ios-visual-qa.yml"
-      - "scripts/install_trusted_macros.py"
+      - "ci_scripts/macros.json"
+      - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
     inputs:
       fail_on_violations:

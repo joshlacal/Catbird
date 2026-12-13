@@ -20,8 +20,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/release-build.yml"
       - ".github/ci/ios-dependencies.json"
-      - ".github/ci/trusted-macros.json"
-      - "scripts/install_trusted_macros.py"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main]
@@ -39,8 +38,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/release-build.yml"
       - ".github/ci/ios-dependencies.json"
-      - ".github/ci/trusted-macros.json"
-      - "scripts/install_trusted_macros.py"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 

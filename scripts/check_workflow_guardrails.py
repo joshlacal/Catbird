@@ -480,7 +480,7 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
                     errors.append(
                         f"::error file={shown},line={run_lineno}::Step in job '{job.name}' "
                         "passes '-skipMacroValidation'. Trust approved macros via "
-                        ".github/ci/trusted-macros.json instead."
+                        "ci_scripts/macros.json instead."
                     )
 
             for cmd_line, cmd in iter_shell_commands(step.run_lines):

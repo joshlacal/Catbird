@@ -16,8 +16,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
-      - ".github/ci/trusted-macros.json"
-      - "scripts/install_trusted_macros.py"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
@@ -35,8 +34,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
-      - ".github/ci/trusted-macros.json"
-      - "scripts/install_trusted_macros.py"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
