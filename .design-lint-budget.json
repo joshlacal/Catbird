@@ -82,9 +82,6 @@
     "Catbird/Core/Navigation/VideoFeedZoomSource.swift" : {
       "raw_corner_radius" : 1
     },
-    "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift" : {
-      "raw_error_copy" : 1
-    },
     "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift" : {
       "raw_error_copy" : 1
     },
@@ -669,7 +666,7 @@
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedPostRow.swift" : {
       "raw_color" : 2,
-      "raw_spacing" : 4
+      "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/FeedContent/PostListCollectionController.swift" : {
       "raw_spacing" : 3
@@ -1470,9 +1467,9 @@
     "raw_animation" : 75,
     "raw_color" : 772,
     "raw_corner_radius" : 162,
-    "raw_error_copy" : 64,
+    "raw_error_copy" : 63,
     "raw_font" : 322,
-    "raw_spacing" : 1298,
+    "raw_spacing" : 1296,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 34,
     "swiftlint.no_hardcoded_blue" : 9,
@@ -1484,5 +1481,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3285
+  "totalViolations" : 3282
 }

@@ -634,7 +634,7 @@ struct AccountDeletionCoordinator {
       if let accountRemovalOverride {
         try await accountRemovalOverride(did)
       } else {
-        try await AppStateManager.shared.authentication.removeAccount(did: did)
+        try await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: true)
       }
       try? CircleKeyStore.wipe(accountDID: did, keychain: circleKeychain)
       AppState.wipeLocalMLSArtifacts(for: did, storageRoot: storageRoot, keystore: keystore)

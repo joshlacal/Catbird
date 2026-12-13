@@ -10,7 +10,6 @@ import OSLog
 import SwiftUI
 import SwiftData
 import Petrel
-import OSLog
 
 @MainActor
 @Observable
@@ -25,6 +24,7 @@ final class ComposerDraftManager {
   @ObservationIgnored private var draftSyncService: DraftSyncService?
   @ObservationIgnored private var accountObservation: Task<Void, Never>?
   @ObservationIgnored private var deferredLaunchLoadTask: Task<Void, Never>?
+  @ObservationIgnored private var pendingDraftImageCleanupTask: Task<Void, Never>?
   private struct SavedDraftClaimKey: Hashable {
     let accountDID: String
     let id: UUID
@@ -73,6 +73,7 @@ final class ComposerDraftManager {
     accountObservation = nil
     deferredLaunchLoadTask?.cancel()
     deferredLaunchLoadTask = nil
+    pendingDraftImageCleanupTask = nil
     draftSyncService?.cancelPendingWork()
     draftSyncService = nil
     draftSyncIssue = nil
@@ -104,6 +105,16 @@ final class ComposerDraftManager {
   func useDraftSyncServiceForTesting(_ service: DraftSyncService) {
     draftSyncService?.cancelPendingWork()
     draftSyncService = service
+  }
+
+  /// Waits for all scheduled background draft photo cleanups to finish.
+  func waitForPendingDraftImageCleanup() async {
+    while let task = pendingDraftImageCleanupTask {
+      await task.value
+      if pendingDraftImageCleanupTask == task {
+        break
+      }
+    }
   }
   #endif
 
@@ -208,6 +219,7 @@ final class ComposerDraftManager {
     }
     let draft = try model.decodeDraft()
     Self.savedDraftClaims[key] = claim
+    LiveDraftMediaReferences.recordMutation()
     return draft
   }
 
@@ -257,6 +269,7 @@ final class ComposerDraftManager {
       try model.apply(draftToSave)
       model.touch()
       try context.save()
+      LiveDraftMediaReferences.recordMutation()
       id = savedID
     } else {
       id = try persistence.saveDraft(snapshot.draft, accountDID: snapshot.claim.accountDID)
@@ -310,6 +323,7 @@ final class ComposerDraftManager {
     }
     context.insert(model)
     try context.save()
+    LiveDraftMediaReferences.recordMutation()
     reloadSavedDrafts()
     if effectiveReason == nil {
       scheduleRemotePush(draftId: model.id, accountDID: snapshot.claim.accountDID)
@@ -342,21 +356,27 @@ final class ComposerDraftManager {
 
   // MARK: - Draft photo files
 
-  /// Deletes draft photo files that a composition wrote and no longer uses, unless a live saved
-  /// draft of any account, a recovery envelope in `recoveryDefaults` (this manager's when nil),
-  /// the App Group handoff slot, the outbox, a legacy JSON draft, an open editor or a pending
-  /// account handoff still names them. Posting and saving a draft call this on the main actor,
-  /// so the pass is signposted ("DraftPhotoCleanup").
-  @discardableResult
+  /// Schedules background deletion of draft photo files that a composition wrote and no longer
+  /// uses.
+  ///
+  /// Files are kept if a live saved draft of any account, a recovery envelope in
+  /// `recoveryDefaults` (this manager's when nil), the App Group handoff slot, the outbox, a
+  /// legacy JSON draft, an open editor, or a pending account handoff still names them. Cleanup
+  /// requests are serialized off `@MainActor` so composer lifecycle and outbox callers return
+  /// without blocking. The main-actor scheduling step is signposted ("DraftPhotoCleanup").
   func removeUnreferencedDraftImageFiles(
     _ urlStrings: Set<String>,
     recoveryDefaults: UserDefaults? = nil
-  ) -> DraftImageFileJanitor.Outcome {
-    guard !urlStrings.isEmpty else { return DraftImageFileJanitor.Outcome() }
+  ) {
+    guard !urlStrings.isEmpty else { return }
     let signpost = PerformanceSignposts.beginInterval("DraftPhotoCleanup")
-    defer { PerformanceSignposts.endInterval("DraftPhotoCleanup", signpost) }
-    return draftImageFileJanitor(recoveryDefaults: recoveryDefaults ?? self.recoveryDefaults)
-      .removeUnreferenced(urlStrings)
+    let janitor = draftImageFileJanitor(recoveryDefaults: recoveryDefaults ?? self.recoveryDefaults)
+    let previousTask = pendingDraftImageCleanupTask
+    pendingDraftImageCleanupTask = Task.detached(priority: .utility) {
+      await previousTask?.value
+      _ = await janitor.removeUnreferenced(urlStrings)
+    }
+    PerformanceSignposts.endInterval("DraftPhotoCleanup", signpost)
   }
 
   /// A janitor over every draft store, honouring a test's stand-ins.
@@ -605,6 +625,7 @@ final class ComposerDraftManager {
       if state.isEmpty {
         model.syncMetadata = nil
         try? modelContext?.save()
+        LiveDraftMediaReferences.recordMutation()
       } else {
         try? persistence.saveSyncState(state, for: model)
       }

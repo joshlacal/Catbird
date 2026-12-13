@@ -245,8 +245,6 @@ struct OnboardingIntelligenceUIFixture: View {
 
       if initialBeatArg == "lineup" || initialBeatArg == "setup" {
         await vm.advanceFromExplorerToSetup()
-      } else if initialBeatArg == "calibration" {
-        await vm.openOptionalTasteTuneSheet()
       }
 
       if let peekCid = openPeekArg {

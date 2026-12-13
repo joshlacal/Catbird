@@ -306,7 +306,7 @@ struct ComposerOutboxTests {
     // Both photos are protected in memory (LiveDraftMediaReferences) and on disk (composer_outbox.json).
     #expect(outbox.heldDraftMediaURLStrings.contains(publishedPhoto.absoluteString))
     #expect(outbox.heldDraftMediaURLStrings.contains(discardedPhoto.absoluteString))
-    let protectedOutcome = sandbox.janitor().removeUnreferenced([
+    let protectedOutcome = await sandbox.janitor().removeUnreferenced([
       publishedPhoto.absoluteString,
       discardedPhoto.absoluteString,
     ])
@@ -315,23 +315,239 @@ struct ComposerOutboxTests {
     #expect(DraftPhotoSandbox.exists(discardedPhoto))
 
     // Publishing itemToPublish removes it from composer_outbox.json and cleans up its photo.
+    var publishedCleanupURLs: Set<String> = []
     await outbox.processAll(
       accountDID: "did:plc:alice",
       targetItemID: itemToPublish.id,
       publish: { _ in },
       cleanupMedia: { urls in
-        _ = sandbox.janitor().removeUnreferenced(urls)
+        publishedCleanupURLs.formUnion(urls)
       }
     )
+    _ = await sandbox.janitor().removeUnreferenced(publishedCleanupURLs)
     #expect(!DraftPhotoSandbox.exists(publishedPhoto))
     #expect(DraftPhotoSandbox.exists(discardedPhoto))
 
     // Discarding itemToDiscard removes it and cleans up its photo.
+    var discardedCleanupURLs: Set<String> = []
     outbox.discard(id: itemToDiscard.id) { urls in
-      _ = sandbox.janitor().removeUnreferenced(urls)
+      discardedCleanupURLs.formUnion(urls)
     }
+    _ = await sandbox.janitor().removeUnreferenced(discardedCleanupURLs)
     #expect(!DraftPhotoSandbox.exists(discardedPhoto))
     #expect(outbox.items.isEmpty)
+  }
+
+  @Test("DraftsListView shows Outbox instead of emptyState when pending outbox items exist")
+  func draftsEmptyStateVisibilityAccountsForOutbox() {
+    #expect(
+      DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: true
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 1,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: true,
+        hasPendingOutboxItems: false
+      )
+    )
+  }
+
+  @Test("Banner mode and Drafts Retry All threshold switch at two queued items")
+  func bannerModeAndRetryAllThreshold() {
+    #expect(ComposerOutboxBannerMode.mode(for: 0) == .hidden)
+    #expect(ComposerOutboxBannerMode.mode(for: 1) == .singleItem)
+    #expect(ComposerOutboxBannerMode.mode(for: 2) == .multiItem)
+    #expect(ComposerOutboxBannerMode.mode(for: 5) == .multiItem)
+
+    #expect(!OutboxItemPresentation.showsRetryAll(for: 0))
+    #expect(!OutboxItemPresentation.showsRetryAll(for: 1))
+    #expect(OutboxItemPresentation.showsRetryAll(for: 2))
+    #expect(OutboxItemPresentation.showsRetryAll(for: 3))
+  }
+
+  @Test("OutboxItemPresentation maps status badges, paused errors, and sending control disabling")
+  func outboxItemPresentationStates() {
+    let draft = sampleDraft(text: "Offline note", isThread: true)
+
+    let pendingItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lpending00001", "3lpending00002"],
+      status: .pending,
+      lastErrorMessage: "Transient timeout"
+    )
+    let pendingPresentation = OutboxItemPresentation(item: pendingItem)
+    #expect(pendingPresentation.statusTitle == "Waiting to send")
+    #expect(pendingPresentation.statusTone == .info)
+    #expect(!pendingPresentation.areControlsDisabled)
+    #expect(pendingPresentation.pausedErrorMessage == nil)
+
+    let sendingItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lsending00001", "3lsending00002"],
+      status: .sending
+    )
+    let sendingPresentation = OutboxItemPresentation(item: sendingItem)
+    #expect(sendingPresentation.statusTitle == "Sending…")
+    #expect(sendingPresentation.statusTone == .accent)
+    #expect(sendingPresentation.areControlsDisabled)
+    #expect(sendingPresentation.pausedErrorMessage == nil)
+
+    let pausedItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lpaused000001", "3lpaused000002"],
+      status: .paused,
+      lastErrorMessage: "Upload failed. Check your connection and try again."
+    )
+    let pausedPresentation = OutboxItemPresentation(item: pausedItem)
+    #expect(pausedPresentation.statusTitle == "Paused")
+    #expect(pausedPresentation.statusTone == .warning)
+    #expect(!pausedPresentation.areControlsDisabled)
+    #expect(pausedPresentation.pausedErrorMessage == "Upload failed. Check your connection and try again.")
+  }
+
+  @Test("Confirmed discard copy explains removal of queued post and attached media")
+  func confirmedDiscardCopyExplainsMediaRemoval() throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let textOnly = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: sampleDraft(text: "Text only"),
+      recordKeys: ["3ltext00000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.title == "Discard Queued Post?")
+    #expect(ComposerOutboxDiscardCopy.confirmButtonTitle == "Discard Post")
+    #expect(ComposerOutboxDiscardCopy.message(for: textOnly).contains("attached media"))
+
+    let photo1 = try sandbox.managedFile()
+    let onePhoto = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: DraftPhotoSandbox.draft(naming: photo1),
+      recordKeys: ["3lphoto1000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.message(for: onePhoto).contains("attached photo"))
+
+    let photo2 = try sandbox.managedFile()
+    let twoPhotoDraft = PostComposerDraft(
+      postText: "Ferry sunset",
+      mediaItems: [
+        DraftPhotoSandbox.draft(naming: photo1).mediaItems[0],
+        DraftPhotoSandbox.draft(naming: photo2).mediaItems[0]
+      ],
+      videoItem: nil,
+      selectedGif: nil,
+      selectedLanguages: [],
+      selectedLabels: [],
+      outlineTags: [],
+      threadEntries: [],
+      isThreadMode: false,
+      currentThreadIndex: 0,
+      parentPostURI: nil,
+      quotedPostURI: nil
+    )
+    let twoPhotos = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: twoPhotoDraft,
+      recordKeys: ["3lphoto2000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.message(for: twoPhotos).contains("2 attached photos"))
+  }
+
+  @Test("Per-item retry, edit, and confirmed discard operate on item 2 without altering items 1 or 3")
+  func perItemIsolationAcrossThreeQueuedPosts() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let photo1 = try sandbox.managedFile()
+    let photo2 = try sandbox.managedFile()
+    let photo3 = try sandbox.managedFile()
+
+    let outbox = ComposerOutbox(
+      queueURL: sandbox.outboxQueue,
+      isConnectedProvider: { true },
+      feedbackHandler: {}
+    )
+
+    let item1 = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo1),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem10000001"]
+    )
+    let item2 = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo2),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem20000001"]
+    )
+    let item3 = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo3),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem30000001"]
+    )
+
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item2.id, item3.id])
+
+    // Retrying only item 2 targets item 2 and leaves items 1 and 3 queued untouched.
+    var publishedIDs: [UUID] = []
+    await outbox.processAll(
+      accountDID: "did:plc:alice",
+      targetItemID: item2.id,
+      forceRetry: true,
+      publish: { item in
+        publishedIDs.append(item.id)
+        throw PlatformAgeAccess.AccessError.restricted(.generalContent)
+      },
+      cleanupMedia: { _ in }
+    )
+    #expect(publishedIDs == [item2.id])
+    let afterRetry = outbox.items(for: "did:plc:alice")
+    #expect(afterRetry.map(\.id) == [item1.id, item2.id, item3.id])
+    #expect(afterRetry[0].status == .pending)
+    #expect(afterRetry[1].status == .paused)
+    #expect(afterRetry[2].status == .pending)
+
+    // Taking item 2 for editing removes only item 2 and preserves its photo on disk.
+    let taken = outbox.takeForEditing(id: item2.id)
+    #expect(taken?.id == item2.id)
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
+    #expect(DraftPhotoSandbox.exists(photo2))
+
+    // Re-enqueue a replacement item 2 to verify confirmed discard removes only that item and its photo.
+    let replacementItem2 = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo2),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem20000002"]
+    )
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id, replacementItem2.id])
+
+    // Confirmed discard removes replacementItem2 and cleans up photo2 while keeping items 1 and 3 intact.
+    outbox.discard(id: replacementItem2.id) { urls in
+      _ = sandbox.janitor().removeUnreferenced(urls)
+    }
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
+    #expect(!DraftPhotoSandbox.exists(photo2))
+    #expect(DraftPhotoSandbox.exists(photo1))
+    #expect(DraftPhotoSandbox.exists(photo3))
   }
 
   @Test("Persists composer_outbox.json in Application Support with backup exclusion, 0o600 permissions, and protection")
@@ -413,8 +629,8 @@ struct ComposerOutboxTests {
     let removedAliceMedia = outbox.removeAll(accountDID: "did:plc:alice") { urls in
       cleanedForAlice = urls
       #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
-      _ = sandbox.janitor().removeUnreferenced(urls)
     }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForAlice)
 
     #expect(removedAliceMedia == [alicePhoto.absoluteString])
     #expect(cleanedForAlice == [alicePhoto.absoluteString])
@@ -424,9 +640,11 @@ struct ComposerOutboxTests {
     #expect(FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
 
     // Removing the last remaining account deletes composer_outbox.json from disk.
+    var cleanedForBob: Set<String> = []
     outbox.removeAll(accountDID: "did:plc:bob") { urls in
-      _ = sandbox.janitor().removeUnreferenced(urls)
+      cleanedForBob = urls
     }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForBob)
     #expect(outbox.items.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
     #expect(!DraftPhotoSandbox.exists(bobPhoto))
