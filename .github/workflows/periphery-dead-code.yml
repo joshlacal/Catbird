@@ -9,6 +9,7 @@ on:
     paths:
       - "Catbird/**"
       - "Catbird.xcodeproj/**"
+      - "ci_scripts/macros.json"
       - ".periphery.yml"
       - ".periphery-baseline.json"
       - "scripts/check_periphery_baseline.py"
@@ -18,6 +19,7 @@ on:
     paths:
       - "Catbird/**"
       - "Catbird.xcodeproj/**"
+      - "ci_scripts/macros.json"
       - ".periphery.yml"
       - ".periphery-baseline.json"
       - "scripts/check_periphery_baseline.py"
@@ -80,7 +82,7 @@ jobs:
             -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             COMPILER_INDEX_STORE_ENABLE=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             DEBUG_INFORMATION_FORMAT=dwarf \
