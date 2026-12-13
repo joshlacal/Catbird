@@ -2680,10 +2680,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Create a standalone ATProtoClient for a specific user
-  /// The client will read auth tokens from the shared keychain
-  private func createStandaloneClientForUser(_ userDid: String) async -> ATProtoClient? {
+  /// The client will read auth tokens from the shared keychain without mutating shared currentDID
+  func createStandaloneClientForUser(_ userDid: String) async -> ATProtoClient? {
     notificationLogger.info(
-      "🔐 [FG] Creating standalone ATProtoClient for: \(userDid.prefix(24))...")
+      "🔐 [FG] Creating pinned standalone ATProtoClient for: \(userDid.prefix(24))...")
 
     #if targetEnvironment(simulator)
       let accessGroup: String? = nil
@@ -2699,28 +2699,32 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       client = try await ATProtoClient(
         oauthConfig: oauthConfig,
         namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: CatbirdGatewayConfiguration.current.origin)),
+        authMode: .gateway(
+          try CatbirdGatewayConfiguration.petrelGateway(
+            origin: CatbirdGatewayConfiguration.current.origin)),
         userAgent: "Catbird/1.0",
         bskyAppViewDID: "did:web:api.bsky.app#bsky_appview",
         bskyChatDID: "did:web:api.bsky.chat#bsky_chat",
-        accessGroup: accessGroup
+        accessGroup: accessGroup,
+        accountSelectionMode: .pinned(did: userDid)
       )
       await client.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
     } catch {
       notificationLogger.error(
-        "❌ [FG] Failed to create ATProtoClient: \(error.localizedDescription)")
+        "❌ [FG] Failed to create pinned ATProtoClient: \(error.localizedDescription)")
       return nil
     }
 
-    do {
-      try await client.switchToAccount(did: userDid)
-      notificationLogger.info("✅ [FG] Standalone client switched to user: \(userDid.prefix(24))...")
-      return client
-    } catch {
+    guard await client.getCurrentAccount()?.did == userDid else {
       notificationLogger.error(
-        "❌ [FG] Failed to switch standalone client to user: \(error.localizedDescription)")
+        "❌ [FG] Pinned standalone client account unavailable in storage for: \(userDid.prefix(24))..."
+      )
       return nil
     }
+
+    notificationLogger.info(
+      "✅ [FG] Standalone client pinned to user: \(userDid.prefix(24))...")
+    return client
   }
 
   /// Get AppState for a specific user DID (for multi-account support)
