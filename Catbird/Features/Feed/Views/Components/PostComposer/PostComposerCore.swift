@@ -1090,11 +1090,6 @@ extension PostComposerViewModel {
             }
         }
 
-        // Start MetricKit tracking for post composition
-        if #available(iOS 26, macOS 26, *) {
-          await MetricKitSignposts.beginPostComposition()
-        }
-
         logger.info("Creating post with the selected destination")
         // Process facets and embeds concurrently
         logger.debug("Processing facets...")
@@ -1187,34 +1182,23 @@ extension PostComposerViewModel {
 
             logger.info("Calling postManager.createPost with text: '\(self.postText)', languages: \(self.selectedLanguages.count), facets: \(facets.count), hasEmbed: \(embed != nil), isReply: \(self.parentPost != nil)")
 
-            do {
-                try appState.ageAccess.require(.generalContent)
-                try await postManager.createPost(
-                    postText,
-                    languages: selectedLanguages,
-                    metadata: [:],
-                    hashtags: outlineTags,
-                    facets: facets,
-                    parentPost: parentPost,
-                    selfLabels: selfLabels,
-                    embed: embed,
-                    threadgateAllowRules: threadgateRules,
-                    postgateEmbeddingRules: postgateRules,
-                    preassignedRKey: recordKey,
-                    expectedAccountDID: appState.userDID,
-                    playFeedback: playFeedback
-                )
-            } catch {
-                // Failures propagate so the composer stays open with the draft intact.
-                if #available(iOS 26, macOS 26, *) {
-                    await MetricKitSignposts.endPostComposition(
-                        posted: false,
-                        mediaCount: mediaItems.count,
-                        characterCount: postText.count
-                    )
-                }
-                throw error
-            }
+            // Failures propagate so the composer stays open with the draft intact.
+            try appState.ageAccess.require(.generalContent)
+            try await postManager.createPost(
+                postText,
+                languages: selectedLanguages,
+                metadata: [:],
+                hashtags: outlineTags,
+                facets: facets,
+                parentPost: parentPost,
+                selfLabels: selfLabels,
+                embed: embed,
+                threadgateAllowRules: threadgateRules,
+                postgateEmbeddingRules: postgateRules,
+                preassignedRKey: recordKey,
+                expectedAccountDID: appState.userDID,
+                playFeedback: playFeedback
+            )
 
         case let .circle(circle):
             logger.info("Calling CircleService.publishPost to space: '\(circle.uri.uriString())'")
@@ -1255,22 +1239,10 @@ extension PostComposerViewModel {
                 )
             } catch {
                 logger.error("Circle post creation failed: \(error.localizedDescription)")
-                if #available(iOS 26, macOS 26, *) {
-                    await MetricKitSignposts.endPostComposition(
-                        posted: false,
-                        mediaCount: mediaItems.count,
-                        characterCount: postText.count
-                    )
-                }
                 throw error
             }
         }
         published = true
-
-        // End MetricKit tracking for successful post
-        if #available(iOS 26, macOS 26, *) {
-          await MetricKitSignposts.endPostComposition(posted: true, mediaCount: mediaItems.count, characterCount: postText.count)
-        }
 
         logger.info("Post created successfully")
         return completeEditingSubmission(submissionSnapshot, content: submittedContent)
