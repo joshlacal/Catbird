@@ -432,8 +432,11 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
       }
 
       ToolbarItem(placement: .primaryAction) {
+        HomeQuickFilterToolbarButton(action: onOpenQuickFilter)
+      }
+
+      ToolbarItem(placement: .primaryAction) {
         SettingsAvatarToolbarButton(
-          onOpenQuickFilters: onOpenQuickFilter,
           action: onOpenSettings
         )
       }

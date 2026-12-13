@@ -370,6 +370,9 @@ struct MLSOrdinaryConversationDetailView: View {
         await sender.processImage(from: newItem, convoId: conversationId, coordinator: appState.mlsCoordinator)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      smartReplyPreferenceRevision &+= 1
+    }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
         conversationId: conversationId,

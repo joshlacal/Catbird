@@ -1347,7 +1347,9 @@ final class AppState {
     updateChatUnreadCount()
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
 
@@ -1426,7 +1428,9 @@ final class AppState {
     #endif
 
     accountServiceWork.start { [self] in
-      await probeCircleCapabilities()
+      if shouldAutoProbeCircleCapabilities {
+        await probeCircleCapabilities()
+      }
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
@@ -1848,6 +1852,26 @@ final class AppState {
       )
     }
   #endif
+
+  /// True only when this account has already acknowledged Encrypted Chat/Spaces or holds a
+  /// confirmed Circle AppView grant (or an E2E Circle fixture). Fresh sign-ins stay 100%
+  /// silent (`ctl #2`) until the user opens Feeds/Circles/Account settings or enables MLS.
+  @MainActor
+  var shouldAutoProbeCircleCapabilities: Bool {
+    #if DEBUG
+      if e2eCircleTransport != nil { return true }
+    #endif
+    if isMLSRuntimeAllowed { return true }
+    if !CircleAppViewAuthCoordinator.shared.needsAuthorization(for: userDID) { return true }
+    return false
+  }
+
+  /// Lazily probes Circle capabilities once when a user opens a surface that offers Circles.
+  @MainActor
+  func probeCircleCapabilitiesIfNeeded() async {
+    guard circleCapabilityProbeState == .notStarted else { return }
+    await probeCircleCapabilities()
+  }
 
   /// Require both the active PDS Spaces API and the shared Circle service.
   /// Unknown errors hide entry points without classifying the PDS as unsupported.
@@ -4148,7 +4172,11 @@ final class AppState {
   ) async -> DeviceApprovalState? {
     let clampedTimeout = min(max(0.05, timeoutSeconds), 3.0)
     guard AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: did, storageRoot: context.storageRoot),
-      let deviceId = existingMLSDeviceID(for: did, in: context.sharedDefaults, keystore: context.keystore),
+      let deviceId = existingMLSDeviceID(
+        for: did,
+        in: context.sharedDefaults,
+        keystore: (context.keystore as? KeychainPlatformKeyStore) ?? KeychainPlatformKeyStore()
+      ),
       deviceId != unpersistedLockedDeviceID,
       let resolvedRoot = try? (context.storageRoot ?? MLSAppGroupStorage.defaultStorageRoot())
     else {
@@ -4789,7 +4817,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #elseif os(macOS)
@@ -4803,7 +4833,9 @@ final class AppState {
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           await self.refreshPreferencesIfStale()
-          await self.probeCircleCapabilities()
+          if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
+            await self.probeCircleCapabilities()
+          }
         }
       }
     #endif

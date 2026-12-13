@@ -133,7 +133,11 @@ struct CreateCircleView: View {
             Section {
               VStack(alignment: .leading, spacing: Space.xs) {
                 CatbirdBadge("End-to-end encrypted", systemImage: "lock.fill", tone: .success)
-                Text("Posts and media in this Circle are encrypted so only members' devices can read them.")
+                Text(
+                  appState.circleSupportsImages
+                    ? String(localized: "Posts and media in this Circle are encrypted so only members' devices can read them.")
+                    : String(localized: "Posts in this Circle are encrypted so only members' devices can read them.")
+                )
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(catbirdTheme.text(.secondary))
               }

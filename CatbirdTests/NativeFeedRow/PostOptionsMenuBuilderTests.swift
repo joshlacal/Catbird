@@ -81,5 +81,38 @@ struct PostOptionsMenuBuilderTests {
     #expect(unmutedTitles.contains("Mute Thread"))
     #expect(!unmutedTitles.contains("Unmute Thread"))
   }
+
+  @Test("Circle posts omit public Bluesky actions (List, Bookmark, Hide, Mute Thread, Pin, Interaction Settings, Labels)")
+  func circlePostsOmitPublicBlueskyActions() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let post = try FeedRowTestPosts.cachedPost().feedViewPost.post
+    let circle = CircleTestFixtures.family
+
+    // Another author's Circle post: only Mute User, Block User, Report Post
+    let otherAppState = AppState(userDID: "did:plc:viewer", client: client)
+    let otherContext = PostOptionsMenuContext(
+      postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
+      contextMenuViewModel: PostContextMenuViewModel(appState: otherAppState, post: post),
+      viewModel: PostViewModel(post: post, appState: otherAppState, visibilityContext: .circle(circle)),
+      appState: otherAppState, feedInteractionTarget: nil, visibilityContext: .circle(circle)
+    )
+    let otherSections = PostOptionsMenuBuilder.elements(post: post, context: otherContext).map { section in
+      (section as? UIMenu)?.children.map(\.title) ?? []
+    }
+    #expect(otherSections == [["Mute User", "Block User", "Report Post"]])
+
+    // Viewer's own Circle post: only Delete Post
+    let ownAppState = AppState(userDID: "did:plc:fixture", client: client)
+    let ownContext = PostOptionsMenuContext(
+      postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:fixture"),
+      contextMenuViewModel: PostContextMenuViewModel(appState: ownAppState, post: post),
+      viewModel: PostViewModel(post: post, appState: ownAppState, visibilityContext: .circle(circle)),
+      appState: ownAppState, feedInteractionTarget: nil, visibilityContext: .circle(circle)
+    )
+    let ownSections = PostOptionsMenuBuilder.elements(post: post, context: ownContext).map { section in
+      (section as? UIMenu)?.children.map(\.title) ?? []
+    }
+    #expect(ownSections == [["Delete Post"]])
+  }
 }
 #endif
