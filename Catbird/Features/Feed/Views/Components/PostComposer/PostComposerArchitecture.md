@@ -21,7 +21,6 @@ PostComposerViewUIKit (SwiftUI shell with UIKit text editor)
 │   └── ModernTextEditor (AttributedString)
 ├── RichTextEditor (UIKit Wrapper)
 │   └── RichTextView (Custom UITextView)
-└── ThreadPostEditorView (Thread UI)
 ```
 
 ### State Management Architecture

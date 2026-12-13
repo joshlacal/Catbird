@@ -6,10 +6,10 @@
 //
 
 import Foundation
-import SwiftUI
 import Petrel
-import os
 import SwiftData
+import SwiftUI
+import os
 
 @MainActor @Observable
 final class FeedStateStore: StateInvalidationSubscriber {
@@ -52,16 +52,18 @@ final class FeedStateStore: StateInvalidationSubscriber {
   // Scene roots register independently; data managers remain account/feed scoped.
   private var sceneLifecycle = FeedSceneLifecycle()
   private var lastBackgroundTime: TimeInterval = 0
-  
+  private var activeResumeRefreshTask: Task<Void, Never>?
+  private var activeResumeRefreshRevision: UInt64?
+
   private init() {
     #if canImport(UIKit) && !os(watchOS)
-    memoryWarningObserver = NotificationCenter.default.addObserver(
-      forName: UIApplication.didReceiveMemoryWarningNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.handleMemoryWarning()
-    }
+      memoryWarningObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.handleMemoryWarning()
+      }
     #endif
   }
 
@@ -196,6 +198,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
 
   private func applySceneTransition(_ transition: FeedSceneLifecycle.Transition) async {
     logger.debug("Aggregate feed scene phase: \(String(describing: transition.previousPhase)) -> \(String(describing: transition.phase)), scenes: \(self.sceneLifecycle.phases.count)")
+    cancelActiveResumeRefresh()
     if transition.phase == .background { lastBackgroundTime = Date().timeIntervalSince1970 }
     var resumedManagers: Set<ObjectIdentifier> = []
     await FeedSceneLifecycleEffects.apply(
@@ -261,55 +264,6 @@ final class FeedStateStore: StateInvalidationSubscriber {
     }
   }
   
-  // Public method to trigger feed loading after authentication
-  func triggerPostAuthenticationFeedLoad() async {
-    logger.debug("Triggering post-authentication feed loading for all active feeds")
-    
-    for (identifier, stateManager) in stateManagers {
-      // Force initial load for all feeds after authentication, even if empty
-      logger.debug("Post-auth loading feed: \(identifier)")
-      await stateManager.loadInitialDataWithSystemFlag()
-    }
-  }
-  
-  // iOS 18+: Smart refresh for all active feeds after long background
-  private func performSmartRefreshForAllFeeds(
-    transition: FeedSceneLifecycle.Transition, resumedManagers: Set<ObjectIdentifier>
-  ) async {
-    logger.debug("Performing smart refresh for all feeds after long background")
-    
-    for (identifier, stateManager) in stateManagers {
-      guard sceneLifecycle.isCurrent(transition) else { return }
-      guard resumedManagers.contains(ObjectIdentifier(stateManager)) else { continue }
-      // Only refresh feeds that have posts (indicating they were actively used)
-      if !stateManager.posts.isEmpty {
-        logger.debug("Smart refreshing feed: \(identifier)")
-        await stateManager.smartRefresh()
-      }
-    }
-  }
-  
-  // iOS 18+: Check for new content without disrupting UI
-  private func checkForNewContentNonDisruptive(
-    transition: FeedSceneLifecycle.Transition, resumedManagers: Set<ObjectIdentifier>
-  ) async {
-    logger.debug("Checking for new content non-disruptively")
-    
-    for (identifier, stateManager) in stateManagers {
-      guard sceneLifecycle.isCurrent(transition) else { return }
-      guard resumedManagers.contains(ObjectIdentifier(stateManager)) else { continue }
-      if !stateManager.posts.isEmpty {
-        // Check if refresh is needed based on feed-specific logic
-        if await shouldRefreshFeed(identifier) {
-          logger.debug("Background refresh needed for: \(identifier)")
-          // Perform background refresh that doesn't disrupt current UI
-          guard sceneLifecycle.isCurrent(transition) else { return }
-          await stateManager.backgroundRefresh()
-        }
-      }
-    }
-  }
-  
   // iOS 18+: Determine if a feed should be refreshed
   private func shouldRefreshFeed(_ feedIdentifier: String) async -> Bool {
     return await PersistentFeedStateManager.shared.shouldRefreshFeed(
@@ -334,6 +288,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
   }
   
   func clearAllStateManagers() {
+    cancelActiveResumeRefresh()
     for (_, stateManager) in stateManagers {
        stateManager.cleanup()
     }
@@ -386,15 +341,34 @@ final class FeedStateStore: StateInvalidationSubscriber {
     resumedManagers: Set<ObjectIdentifier>
   ) async {
     guard sceneLifecycle.isCurrent(transition), !resumedManagers.isEmpty else { return }
-    if backgroundDuration > 1800 {
-      await performSmartRefreshForAllFeeds(transition: transition, resumedManagers: resumedManagers)
-    } else if backgroundDuration > 600 {
-      await checkForNewContentNonDisruptive(transition: transition, resumedManagers: resumedManagers)
+    let refreshTask = Task { @MainActor in
+      if backgroundDuration > 1800 {
+        await self.performSmartRefreshForAllFeeds(transition: transition, resumedManagers: resumedManagers)
+      } else if backgroundDuration > 600 {
+        await self.checkForNewContentNonDisruptive(transition: transition, resumedManagers: resumedManagers)
+      }
+    }
+    activeResumeRefreshTask = refreshTask
+    activeResumeRefreshRevision = transition.revision
+    await withTaskCancellationHandler {
+      await refreshTask.value
+    } onCancel: {
+      refreshTask.cancel()
+    }
+    if activeResumeRefreshRevision == transition.revision {
+      activeResumeRefreshTask = nil
+      activeResumeRefreshRevision = nil
     }
     // A short background needs no store-driven loading-state reset. Each
     // manager restores only its own canceled work when it actually resumes.
     guard sceneLifecycle.isCurrent(transition) else { return }
     await cleanupStaleData()
+  }
+
+  private func cancelActiveResumeRefresh() {
+    activeResumeRefreshTask?.cancel()
+    activeResumeRefreshTask = nil
+    activeResumeRefreshRevision = nil
   }
 
   private func notifyManagers(
@@ -412,6 +386,96 @@ final class FeedStateStore: StateInvalidationSubscriber {
     return resumedManagers
   }
 
+}
+
+// MARK: - Prioritized Refresh
+
+extension FeedStateStore {
+  /// Snapshots eligible managers before suspending and orders them into tiers:
+  /// tier 1 (`accessOrder.last`), tier 2 (other attached feeds in reverse recency),
+  /// and tier 3 (unattached retained feeds in reverse recency).
+  func prioritizedRefreshPlan(
+    filtering include: (String, FeedStateManager) -> Bool = { _, _ in true }
+  ) -> FeedRefreshScheduler.Plan<FeedStateManager> {
+    var snapshot: [String: FeedStateManager] = [:]
+    for (identifier, stateManager) in stateManagers where include(identifier, stateManager) {
+      snapshot[identifier] = stateManager
+    }
+    return FeedRefreshScheduler.makePlan(
+      candidates: snapshot,
+      accessOrder: accessOrder,
+      isAttached: { self.isAttached(cacheKey: $0) }
+    )
+  }
+
+  /// Triggers feed loading after authentication with active-feed priority
+  /// and bounded concurrency for remaining feeds.
+  func triggerPostAuthenticationFeedLoad() async {
+    logger.debug("Triggering post-authentication feed loading for all active feeds")
+    let plan = prioritizedRefreshPlan()
+    await FeedRefreshScheduler.run(plan: plan) { [weak self] entry in
+      guard let self, !entry.candidate.isCleanedUp else { return }
+      // Force initial load for all feeds after authentication, even if empty
+      self.logger.debug("Post-auth loading feed: \(entry.identifier)")
+      await entry.candidate.loadInitialDataWithSystemFlag()
+    }
+  }
+
+  /// Smart refresh for resumed feeds after a long background interval.
+  private func performSmartRefreshForAllFeeds(
+    transition: FeedSceneLifecycle.Transition, resumedManagers: Set<ObjectIdentifier>
+  ) async {
+    logger.debug("Performing smart refresh for all feeds after long background")
+    guard sceneLifecycle.isCurrent(transition) else { return }
+    let plan = prioritizedRefreshPlan { _, stateManager in
+      resumedManagers.contains(ObjectIdentifier(stateManager)) && !stateManager.posts.isEmpty
+    }
+    await FeedRefreshScheduler.run(
+      plan: plan,
+      isCurrent: { [weak self] in
+        self?.sceneLifecycle.isCurrent(transition) ?? false
+      }
+    ) { [weak self] entry in
+      guard let self,
+            self.sceneLifecycle.isCurrent(transition),
+            !entry.candidate.isCleanedUp,
+            !entry.candidate.posts.isEmpty
+      else { return }
+      self.logger.debug("Smart refreshing feed: \(entry.identifier)")
+      await entry.candidate.smartRefresh()
+    }
+  }
+
+  /// Checks for new content without disrupting UI after a moderate background interval.
+  private func checkForNewContentNonDisruptive(
+    transition: FeedSceneLifecycle.Transition, resumedManagers: Set<ObjectIdentifier>
+  ) async {
+    logger.debug("Checking for new content non-disruptively")
+    guard sceneLifecycle.isCurrent(transition) else { return }
+    let plan = prioritizedRefreshPlan { _, stateManager in
+      resumedManagers.contains(ObjectIdentifier(stateManager)) && !stateManager.posts.isEmpty
+    }
+    await FeedRefreshScheduler.run(
+      plan: plan,
+      isCurrent: { [weak self] in
+        self?.sceneLifecycle.isCurrent(transition) ?? false
+      }
+    ) { [weak self] entry in
+      guard let self,
+            self.sceneLifecycle.isCurrent(transition),
+            !entry.candidate.isCleanedUp,
+            !entry.candidate.posts.isEmpty
+      else { return }
+      if await self.shouldRefreshFeed(entry.identifier) {
+        self.logger.debug("Background refresh needed for: \(entry.identifier)")
+        guard !Task.isCancelled,
+              self.sceneLifecycle.isCurrent(transition),
+              !entry.candidate.isCleanedUp
+        else { return }
+        await entry.candidate.backgroundRefresh()
+      }
+    }
+  }
 }
 
 // MARK: - StateInvalidationSubscriber

@@ -256,10 +256,10 @@ extension PostComposerViewModel {
             selectedEmbedURL = nil
             logger.debug("Cleared selected embed URL after card removal")
 
-            // Try to create an embed for the next URL in the array
-            if let nextURL = detectedURLs.first {
+            // Try to create an embed for the next eligible URL in the array
+            if let nextURL = Self.firstEligibleEmbedURL(from: detectedURLs) {
                 selectedEmbedURL = nextURL
-                logger.debug("Set next URL as selected embed: \(nextURL)")
+                logger.debug("Set next URL as selected embed: \(Self.redactedURLForLogging(nextURL))")
 
                 // Load card for the next URL if not already loaded
                 if urlCards[nextURL] == nil {
