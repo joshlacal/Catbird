@@ -75,7 +75,7 @@
 
     private func showImageGrid(
       images: [AppBskyEmbedImages.ViewImage],
-      layout: FeedRowImageGridLayout,
+      layout: FeedRowEmbedLayout.ImagesLayout,
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
     ) {
@@ -92,7 +92,7 @@
 
     private func showExternalEmbed(
       _ extContent: NativeFeedRowEmbedContent.ExternalContent,
-      layout: FeedRowExternalEmbedLayout,
+      layout: FeedRowEmbedLayout.ExternalLayout,
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
     ) {
@@ -106,7 +106,7 @@
 
     private func showQuoteCard(
       _ quoteContent: NativeFeedRowEmbedContent.QuoteContent,
-      layout: FeedRowQuoteCardLayout,
+      layout: FeedRowEmbedLayout.QuoteLayout,
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
     ) {
