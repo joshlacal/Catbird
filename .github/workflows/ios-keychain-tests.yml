@@ -17,6 +17,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
       - "scripts/ci/**"
   push:
@@ -36,6 +37,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
       - "scripts/ci/**"
   workflow_dispatch:
@@ -109,7 +111,7 @@ jobs:
             -destination "$destination" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -enableCodeCoverage YES \
             -jobs 3 \
             CODE_SIGNING_ALLOWED=YES \
@@ -127,7 +129,7 @@ jobs:
             -destination "$destination" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -enableCodeCoverage YES \
             -jobs 3 \
             CODE_SIGNING_ALLOWED=YES \

@@ -17,6 +17,8 @@ on:
       - "scripts/visual-qa/**"
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-visual-qa.yml"
+      - "ci_scripts/macros.json"
+      - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
     inputs:
       fail_on_violations:
@@ -124,7 +126,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -jobs 3 \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \
@@ -148,7 +150,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier1-snapshots.xcresult" \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdTests/DesignConsistencySnapshotTests \
@@ -178,7 +180,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier2-catalog-ui.xcresult" \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdUITests/CatbirdDesignCatalogUITests \
@@ -190,6 +192,9 @@ jobs:
 
       - name: Build Screen Wall, Diff Strip & Interactive HTML Viewer
         id: wall
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           BUILDER=""
@@ -203,7 +208,11 @@ jobs:
             fi
           done
 
-          PR_LABEL="${{ github.event.pull_request.number && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}"
+          if [[ -n "$PR_NUMBER" ]]; then
+            PR_LABEL="PR #${PR_NUMBER}"
+          else
+            PR_LABEL="$REF_NAME"
+          fi
           TITLE="Catbird iOS Visual QA Screen Wall (${PR_LABEL})"
 
           # Tier-1 (`DesignConsistencySnapshotTests`) and Tier-2 (`CatbirdDesignCatalogUITests`)
