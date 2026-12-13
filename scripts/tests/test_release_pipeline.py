@@ -430,7 +430,8 @@ class WorkflowValidationTests(unittest.TestCase):
   def test_release_build_workflow_structure_and_shell_syntax(self):
     data = self._check_workflow_shell_steps(RELEASE_BUILD_WORKFLOW)
     on_block = data.get("on", data.get(True, data.get("true")))
-    self.assertIn("pull_request", on_block)
+    self.assertNotIn("pull_request", on_block)
+    self.assertIn("workflow_dispatch", on_block)
     self.assertIn("push", on_block)
     self.assertIn("main", on_block["push"]["branches"])
 
