@@ -352,3 +352,145 @@ struct DiagnosticsBundleBuilderTests {
     #expect(diagnosticsMatches.contains { $0.target.screen == .helpAbout && $0.target.control?.rawValue == "support.reportProblem" })
   }
 }
+
+@Suite("Diagnostic Bundle Security & Log Filtering")
+struct DiagnosticBundleSecurityTests {
+
+  private func makeIsolatedRoot() throws -> URL {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("DiagnosticBundleSecurityTests-\(UUID().uuidString.lowercased())", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+  }
+
+  @Test("DiagnosticBundleFile writes protected, owner-only, backup-excluded files through SensitiveTempFileStore")
+  func diagnosticBundleFileWritesProtectedFile() throws {
+    let root = try makeIsolatedRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: root)
+    let file = DiagnosticBundleFile(
+      filename: "catbird-diagnostics-20261211-050000.txt",
+      content: "=== Catbird Diagnostic Bundle ===\nStatus: OK"
+    )
+
+    let exportedURL = try file.writeProtectedFile(using: store)
+
+    #expect(exportedURL.deletingLastPathComponent().standardizedFileURL == store.directoryURL.standardizedFileURL)
+    #expect(exportedURL.lastPathComponent.hasPrefix("catbird-diagnostics-20261211-050000-"))
+    #expect(exportedURL.pathExtension == "txt")
+    #expect(try String(contentsOf: exportedURL, encoding: .utf8) == file.content)
+
+    let legacyDir = root.appendingPathComponent("CatbirdDiagnostics", isDirectory: true)
+    #expect(!FileManager.default.fileExists(atPath: legacyDir.path))
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: exportedURL.path)
+    let permissions = try #require(attributes[.posixPermissions] as? Int)
+    #expect(permissions == 0o600)
+
+    let resourceValues = try exportedURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(resourceValues.isExcludedFromBackup == true)
+
+    #if os(iOS) && !targetEnvironment(simulator)
+    let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
+    #expect(protection == .complete)
+    #endif
+  }
+
+  @Test("SupportDiagnosticsViewModel.cleanupExportedFiles sweeps diagnostic files without touching chat exports")
+  @MainActor
+  func viewModelCleanupExportedFilesSweepsDiagnosticsOnly() throws {
+    let root = try makeIsolatedRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: root)
+    let bundleFile = DiagnosticBundleFile(
+      filename: "catbird-diagnostics-20261211-050000.txt",
+      content: "diagnostics"
+    )
+    let exportedURL = try bundleFile.writeProtectedFile(using: store)
+    let chatExportURL = try store.writeProtectedData(
+      Data("chat".utf8),
+      prefix: "bluesky-chat-export-2026-01-01",
+      fileExtension: "jsonl"
+    )
+
+    let viewModel = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: false,
+      environment: DiagnosticEnvironmentMetadata(
+        appVersion: "2.4.0 (412)",
+        osVersion: "26.0.1",
+        deviceModel: "iPhone",
+        platform: "iOS",
+        mlsRuntimeAllowed: false
+      ),
+      tempFileStore: store
+    )
+
+    viewModel.cleanupExportedFiles()
+
+    #expect(!FileManager.default.fileExists(atPath: exportedURL.path))
+    #expect(FileManager.default.fileExists(atPath: chatExportURL.path))
+  }
+
+  @Test("DiagnosticBundleRedactor redacts emails and Bluesky handles while preserving log headers and XRPC hosts")
+  func redactorStripsEmailsAndHandlesWithoutCorruptingHeadersOrXRPCHosts() {
+    let input = """
+    [2026-12-11T05:00:00.000Z] [ERROR] [blue.catbird/Feed] Failed to handle: timeout
+    Contact alice.smith+support@example.co.uk or user@bsky.social
+    Mentioned @alice.example.com and @bob-2.bsky.social in reply
+    Bare handle carol.bsky.social and sub.dave.bsky.social
+    {"handle":"eve.custom.dev","actorHandle":"frank.org"}
+    handle=grace.example.org user_handle: @heidi.io
+    GET https://bsky.social/xrpc/app.bsky.actor.getProfile?actor=ivan.bsky.social
+    GET https://api.bsky.social/xrpc/app.bsky.feed.getFeed
+    """
+
+    let redacted = DiagnosticBundleRedactor.redact(input)
+
+    #expect(redacted.contains("[blue.catbird/Feed] Failed to handle: timeout"))
+    #expect(redacted.contains("https://bsky.social/xrpc/app.bsky.actor.getProfile?actor=[REDACTED_HANDLE]"))
+    #expect(redacted.contains("https://api.bsky.social/xrpc/app.bsky.feed.getFeed"))
+    #expect(redacted.contains("Contact [REDACTED_EMAIL] or [REDACTED_EMAIL]"))
+    #expect(redacted.contains("Mentioned [REDACTED_HANDLE] and [REDACTED_HANDLE] in reply"))
+    #expect(redacted.contains("Bare handle [REDACTED_HANDLE] and [REDACTED_HANDLE]"))
+    #expect(redacted.contains(#"{"handle":"[REDACTED_HANDLE]","actorHandle":"[REDACTED_HANDLE]"}"#))
+    #expect(redacted.contains("handle=[REDACTED_HANDLE] user_handle: [REDACTED_HANDLE]"))
+    #expect(!redacted.contains("alice.smith+support@example.co.uk"))
+    #expect(!redacted.contains("user@bsky.social"))
+    #expect(!redacted.contains("alice.example.com"))
+    #expect(!redacted.contains("bob-2.bsky.social"))
+    #expect(!redacted.contains("carol.bsky.social"))
+    #expect(!redacted.contains("eve.custom.dev"))
+    #expect(!redacted.contains("grace.example.org"))
+    #expect(!redacted.contains("ivan.bsky.social"))
+  }
+
+  @Test("SystemLogService diagnostic log filter includes Catbird subsystems and excludes system noise")
+  func systemLogServiceFiltersToCatbirdSubsystems() {
+    let defaultPrefixes = SystemLogService.defaultDiagnosticSubsystemPrefixes
+    #expect(defaultPrefixes.contains("blue.catbird"))
+
+    let prefixes = ["blue.catbird", "blue.catbird.Catbird"]
+    let startDate = Date(timeIntervalSince1970: 1_765_432_800)
+    let predicate = SystemLogService.diagnosticLogPredicate(
+      startDate: startDate,
+      allowedSubsystemPrefixes: prefixes
+    )
+
+    let recentDate = startDate.addingTimeInterval(30) as NSDate
+    let olderDate = startDate.addingTimeInterval(-30) as NSDate
+
+    #expect(predicate.evaluate(with: ["date": recentDate, "subsystem": "blue.catbird"]))
+    #expect(predicate.evaluate(with: ["date": recentDate, "subsystem": "blue.catbird.Catbird"]))
+    #expect(predicate.evaluate(with: ["date": recentDate, "subsystem": "blue.catbird.mls"]))
+    #expect(!predicate.evaluate(with: ["date": recentDate, "subsystem": "com.apple.UIKit"]))
+    #expect(!predicate.evaluate(with: ["date": recentDate, "subsystem": "com.apple.network"]))
+    #expect(!predicate.evaluate(with: ["date": olderDate, "subsystem": "blue.catbird"]))
+
+    #expect(SystemLogService.matchesAllowedSubsystem("blue.catbird", allowedPrefixes: prefixes))
+    #expect(SystemLogService.matchesAllowedSubsystem("blue.catbird.Feed", allowedPrefixes: prefixes))
+    #expect(!SystemLogService.matchesAllowedSubsystem("com.apple.UIKit", allowedPrefixes: prefixes))
+    #expect(!SystemLogService.matchesAllowedSubsystem("", allowedPrefixes: prefixes))
+  }
+}

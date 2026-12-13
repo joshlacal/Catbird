@@ -142,15 +142,20 @@ struct BlockedContentCard: View {
       defer { cardState.isUnblocking = false }
       do {
         // Tombstone stays until the mutation succeeds — no optimistic reveal.
-        try await appState.unblock(did: authorDid)
+        guard try await appState.unblock(did: authorDid) else { return }
         withoutRevealAnimation {
           cardState.unblockSucceeded = true
         }
         invalidateFeedRowHeight?()
       } catch {
         Self.logger.error("unblock failed: \(error.localizedDescription)")
-        appState.toastManager.show(ToastItem(
-          message: "Couldn’t unblock this account. Try again.", icon: "exclamationmark.triangle.fill"))
+        appState.toastManager.showError(
+          error,
+          action: String(
+            localized: "unblock this account",
+            comment: "Action phrase when unblocking an account fails."
+          )
+        )
       }
     }
   }

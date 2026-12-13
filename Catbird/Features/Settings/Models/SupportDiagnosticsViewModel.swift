@@ -45,6 +45,7 @@ final class SupportDiagnosticsViewModel {
   private(set) var copyFeedback: CopyFeedback?
 
   private let builder: DiagnosticsBundleBuilder
+  private let tempFileStore: SensitiveTempFileStore
   private let supportURLProvider: () -> URL?
   private let supportEmailProvider: () -> String?
   private let notesDebounceDuration: Duration
@@ -63,6 +64,7 @@ final class SupportDiagnosticsViewModel {
     initialNotes: String = "",
     environment: DiagnosticEnvironmentMetadata? = nil,
     builder: DiagnosticsBundleBuilder = DiagnosticsBundleBuilder(),
+    tempFileStore: SensitiveTempFileStore = .shared,
     supportURLProvider: @escaping () -> URL? = { LegalConfig.supportURL },
     supportEmailProvider: @escaping () -> String? = { LegalConfig.supportEmail },
     notesDebounceDuration: Duration = .milliseconds(250)
@@ -72,6 +74,7 @@ final class SupportDiagnosticsViewModel {
     self.userNotes = DiagnosticBundleRedactor.redact(initialNotes)
     self.includeMLSDiagnostics = mlsRuntimeAllowed && defaultIncludeMLSDiagnostics
     self.builder = builder
+    self.tempFileStore = tempFileStore
     self.supportURLProvider = supportURLProvider
     self.supportEmailProvider = supportEmailProvider
     self.notesDebounceDuration = notesDebounceDuration
@@ -212,6 +215,10 @@ final class SupportDiagnosticsViewModel {
     if let notesDebounceTask {
       await notesDebounceTask.value
     }
+  }
+
+  func cleanupExportedFiles() {
+    tempFileStore.purgeDiagnosticBundles()
   }
 
   // MARK: - Private Helpers

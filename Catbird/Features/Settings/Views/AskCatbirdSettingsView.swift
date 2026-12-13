@@ -1,9 +1,17 @@
 import OSLog
 import SwiftUI
 
+#if canImport(AppKit)
+  import AppKit
+#endif
+#if canImport(UIKit)
+  import UIKit
+#endif
+
 struct AskCatbirdSettingsView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
 
   var initialFocus: SettingsControlID? = nil
 
@@ -36,41 +44,41 @@ struct AskCatbirdSettingsView: View {
 
   private var threadSummaryBinding: Binding<Bool> {
     Binding(
-      get: { settings.showThreadSummarizePill },
-      set: { settings.showThreadSummarizePill = $0 }
+      get: { settings.showThreadSummarizePill(for: appState.userDID) },
+      set: { settings.setShowThreadSummarizePill($0, for: appState.userDID) }
     )
   }
 
   private var composerWritingToolsBinding: Binding<Bool> {
     Binding(
-      get: { settings.showComposerWritingTools },
-      set: { settings.showComposerWritingTools = $0 }
+      get: { settings.showComposerWritingTools(for: appState.userDID) },
+      set: { settings.setShowComposerWritingTools($0, for: appState.userDID) }
     )
   }
 
   private var catchUpBinding: Binding<Bool> {
     Binding(
-      get: { settings.offerCatchUpAfterTimeAway },
-      set: { settings.offerCatchUpAfterTimeAway = $0 }
+      get: { settings.offerCatchUpAfterTimeAway(for: appState.userDID) },
+      set: { settings.setOfferCatchUpAfterTimeAway($0, for: appState.userDID) }
     )
   }
 
+  private var availability: AskCatbirdSettingsAvailabilityPresentation {
+    AskCatbirdSettingsAvailabilityPresentation(status: CopilotAvailability.status)
+  }
+
   private var modelFootnote: String {
-    if let reason = cloudStatus?.unavailableReason {
-      return reason
-    }
-    guard cloudStatus != nil else {
-      return String(localized: "Checking Private Cloud Compute availability…", comment: "Settings footer while probing Apple Private Cloud Compute.")
-    }
-    return String(
-      localized: "Private Cloud Compute is the default when available and uses larger Apple models for deeper research; Apple states requests are not stored or accessible to Apple. On Device runs privately on this device and works offline.",
-      comment: "Settings footer explaining Ask Catbird model routing and Apple privacy guarantees."
-    )
+    availability.modelFooter(cloudStatus: cloudStatus)
   }
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
-      SettingsScopeSection(scope: "Current account on this device")
+      if availability.showsAvailabilityBanner {
+        AskCatbirdAvailabilityBannerSection(
+          presentation: availability,
+          onOpenSettings: openSystemSettings
+        )
+      }
 
       if let errorMessage {
         Section {
@@ -84,6 +92,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("Current account on this device")
         Picker("Default Model", selection: routeBinding) {
           Label("Private Cloud Compute", systemImage: "lock.icloud")
             .tag(CopilotModelRoute.privateCloudCompute)
@@ -91,6 +100,7 @@ struct AskCatbirdSettingsView: View {
           Label("On Device", systemImage: "iphone")
             .tag(CopilotModelRoute.onDevice)
         }
+        .disabled(availability.controlsDisabled)
         .settingsControl(.init(rawValue: "askCatbird.modelRoute"))
       } header: {
         Text("Model")
@@ -99,21 +109,26 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("This device")
         Toggle("Long-Thread Summary Pill", isOn: threadSummaryBinding)
+          .disabled(availability.controlsDisabled)
           .settingsControl(.init(rawValue: "askCatbird.threadSummarizePill"))
 
         Toggle("Composer Writing Tools", isOn: composerWritingToolsBinding)
+          .disabled(availability.controlsDisabled)
           .settingsControl(.init(rawValue: "askCatbird.composerWritingTools"))
 
         Toggle("Catch-Up Prompt After Time Away", isOn: catchUpBinding)
+          .disabled(availability.controlsDisabled)
           .settingsControl(.init(rawValue: "askCatbird.catchUpPrompt"))
       } header: {
         Text("Quiet Assists")
       } footer: {
-        Text("Optional prompts stay out of the way until you ask. Ask Catbird only reads public Bluesky content and your saved lists or bookmarks when you ask—never private messages, Circles, or moderation lists.")
+        Text(availability.quietAssistsFooter)
       }
 
       Section {
+        scopeRow("Current account on this device")
         Button {
           historySheetAccountDID = appState.userDID
           pendingConversationID = nil
@@ -152,7 +167,15 @@ struct AskCatbirdSettingsView: View {
     .task(id: appState.userDID) {
       routeRevision &+= 1
       pendingConversationID = nil
+      CopilotAvailability.refreshAsync()
       cloudStatus = await CopilotCloudStatus.current()
+    }
+    .onChange(of: scenePhase) { _, newPhase in
+      guard newPhase == .active else { return }
+      CopilotAvailability.refreshAsync()
+      Task {
+        cloudStatus = await CopilotCloudStatus.current()
+      }
     }
     .sheet(isPresented: $showingHistorySheet, onDismiss: {
       guard let selectedID = pendingConversationID else { return }
@@ -204,6 +227,30 @@ struct AskCatbirdSettingsView: View {
     } message: {
       Text("This deletes every saved Ask Catbird conversation for this account.")
     }
+  }
+
+  private func scopeRow(_ scope: LocalizedStringKey) -> some View {
+    LabeledContent {
+      Text(scope)
+    } label: {
+      Text(
+        "Applies to",
+        comment:
+          "Settings row label indicating whether a setting applies to the current account or this device."
+      )
+    }
+  }
+
+  private func openSystemSettings() {
+    #if os(iOS)
+      if let url = URL(string: UIApplication.openSettingsURLString) {
+        UIApplication.shared.open(url)
+      }
+    #elseif os(macOS)
+      if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
+        NSWorkspace.shared.open(url)
+      }
+    #endif
   }
 
   @MainActor
