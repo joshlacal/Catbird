@@ -58965,21 +58965,6 @@
   },
   {
     "violation": {
-      "ruleName": "Type Body Length",
-      "ruleDescription": "Type bodies should not span too many lines",
-      "reason": "Struct body should span 250 lines or less excluding comments and whitespace: currently spans 335 lines",
-      "location": {
-        "file": "Catbird/Features/UnifiedChat/Views/macOS/ChatListView.swift",
-        "line": 9,
-        "character": 3
-      },
-      "ruleIdentifier": "type_body_length",
-      "severity": "warning"
-    },
-    "text": "  struct ChatListView<DataSource: UnifiedChatDataSource>: View {"
-  },
-  {
-    "violation": {
       "ruleDescription": "String enum values can be omitted when they are equal to the enumcase name",
       "ruleName": "Redundant String Enum Value",
       "ruleIdentifier": "redundant_string_enum_value",

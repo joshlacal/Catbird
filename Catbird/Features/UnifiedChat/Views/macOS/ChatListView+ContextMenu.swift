@@ -11,6 +11,43 @@
   // MARK: - Context Menu & Typing Indicator
 
   extension ChatListView {
+    enum UnsendStatus {
+      case unsent
+      case failed
+
+      var message: LocalizedStringResource {
+        switch self {
+        case .unsent:
+          return LocalizedStringResource("Message unsent for everyone.")
+        case .failed:
+          return LocalizedStringResource("Message could not be unsent. Try again.")
+        }
+      }
+
+      var systemImage: String {
+        switch self {
+        case .unsent: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+      }
+    }
+
+    func showUnsendStatus(_ status: UnsendStatus) {
+      unsendDismissTask?.cancel()
+      unsendStatus = status
+      unsendDismissTask = Task { @MainActor in
+        try? await Task.sleep(for: .seconds(3.5))
+        guard !Task.isCancelled else { return }
+        unsendStatus = nil
+      }
+    }
+
+    func dismissUnsendStatus() {
+      unsendDismissTask?.cancel()
+      unsendDismissTask = nil
+      unsendStatus = nil
+    }
+
     @ViewBuilder
     func reactionOverlayView(overlay: ReactionOverlayState) -> some View {
       GeometryReader { geo in

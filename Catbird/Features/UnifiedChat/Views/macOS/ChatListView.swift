@@ -71,35 +71,14 @@
     /// The one message whose exact time is showing under its bubble.
     @State private var timeReveal = ChatTimeRevealModel()
 
-    enum UnsendStatus {
-      case unsent
-      case failed
-
-      var message: LocalizedStringResource {
-        switch self {
-        case .unsent:
-          return LocalizedStringResource("Message unsent for everyone.")
-        case .failed:
-          return LocalizedStringResource("Message could not be unsent. Try again.")
-        }
-      }
-
-      var systemImage: String {
-        switch self {
-        case .unsent: return "checkmark.circle.fill"
-        case .failed: return "exclamationmark.triangle.fill"
-        }
-      }
-    }
-
     @State private var scrollProxy: ScrollViewProxy?
     @State var reactionOverlay: ReactionOverlayState?
     @State var reactionBarSize: CGSize = .zero
     @State private var hasPerformedInitialScroll = false
     @State private var lastScrollToBottomTrigger: Int = 0
     @State private var isLoadingOlderMessages = false
-    @State private var unsendStatus: UnsendStatus?
-    @State private var unsendDismissTask: Task<Void, Never>?
+    @State var unsendStatus: UnsendStatus?
+    @State var unsendDismissTask: Task<Void, Never>?
 
     // MARK: - Body
 
@@ -252,9 +231,11 @@
         await dataSource.loadMessages()
       }
     }
+  }
 
-    // MARK: - Items
+  // MARK: - Items & Actions
 
+  extension ChatListView {
     /// Build the flat list of display items from the data source, inserting date separators
     /// and handling history boundary markers, exactly like the iOS snapshot builder.
     private var items: [Item] {
@@ -346,22 +327,6 @@
           localized: "This account has been deleted", comment: "Banner shown when messaging a deleted account on macOS")
       }
       return nil
-    }
-
-    func showUnsendStatus(_ status: UnsendStatus) {
-      unsendDismissTask?.cancel()
-      unsendStatus = status
-      unsendDismissTask = Task { @MainActor in
-        try? await Task.sleep(for: .seconds(3.5))
-        guard !Task.isCancelled else { return }
-        unsendStatus = nil
-      }
-    }
-
-    private func dismissUnsendStatus() {
-      unsendDismissTask?.cancel()
-      unsendDismissTask = nil
-      unsendStatus = nil
     }
 
     // MARK: - Actions
