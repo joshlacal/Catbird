@@ -2,7 +2,6 @@ import CatbirdMLSCore
 import CryptoKit
 import Foundation
 import Observation
-import OSLog
 import Petrel
 import Security
 
@@ -20,75 +19,6 @@ struct ChatPendingSendKey: Hashable, Sendable {
 
   static func canonicalAccountDID(_ did: String) -> String {
     did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
-}
-
-// MARK: - Keychain Seam
-
-/// Minimal generic-password Keychain seam for per-account MLS pending-send encryption keys.
-/// Production uses `SystemChatPendingSendKeychain`; tests supply an in-memory fake.
-protocol ChatPendingSendKeychain: Sendable {
-  func read(service: String, account: String) throws -> Data?
-  func write(service: String, account: String, data: Data, accessibility: String) throws
-  func delete(service: String, account: String) throws
-}
-
-enum ChatPendingSendKeychainError: Error, Equatable, Sendable {
-  case status(OSStatus)
-}
-
-/// Keychain implementation over Security.framework via Petrel's `KeychainSecItem`.
-/// Uses the data-protection keychain on both iOS and macOS and never syncs to iCloud.
-struct SystemChatPendingSendKeychain: ChatPendingSendKeychain {
-  static func baseQuery(service: String, account: String) -> [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-      kSecUseDataProtectionKeychain as String: true
-    ]
-  }
-
-  func read(service: String, account: String) throws -> Data? {
-    var query = Self.baseQuery(service: service, account: account)
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    let status = KeychainSecItem.copyMatching(query as CFDictionary, &result)
-    switch status {
-    case errSecSuccess:
-      return result as? Data
-    case errSecItemNotFound:
-      return nil
-    default:
-      throw ChatPendingSendKeychainError.status(status)
-    }
-  }
-
-  func write(service: String, account: String, data: Data, accessibility: String) throws {
-    let query = Self.baseQuery(service: service, account: account)
-    let attributes: [String: Any] = [
-      kSecValueData as String: data,
-      kSecAttrAccessible as String: accessibility
-    ]
-    let updateStatus = KeychainSecItem.update(query as CFDictionary, attributes as CFDictionary)
-    if updateStatus == errSecSuccess { return }
-    guard updateStatus == errSecItemNotFound else {
-      throw ChatPendingSendKeychainError.status(updateStatus)
-    }
-    let addQuery = query.merging(attributes) { _, new in new }
-    let addStatus = KeychainSecItem.add(addQuery as CFDictionary, nil)
-    guard addStatus == errSecSuccess else {
-      throw ChatPendingSendKeychainError.status(addStatus)
-    }
-  }
-
-  func delete(service: String, account: String) throws {
-    let status = KeychainSecItem.delete(Self.baseQuery(service: service, account: account) as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw ChatPendingSendKeychainError.status(status)
-    }
   }
 }
 
@@ -342,16 +272,20 @@ struct PersistedMLSPendingSend: Codable, Equatable, Sendable, Identifiable {
   }
 }
 
-// MARK: - On-Disk Envelopes
+// MARK: - Persistence Coordination
 
-private struct BlueskyAccountPendingFile: Codable, Sendable {
-  let version: Int
-  var conversations: [String: [PersistedBlueskyPendingSend]]
+private struct PendingPersistenceWork {
+  var needsDelete = false
+  var needsBlueskyWrite = false
+  var needsMLSWrite = false
 }
 
-private struct MLSAccountPendingFile: Codable, Sendable {
-  let version: Int
-  var conversations: [String: [PersistedMLSPendingSend]]
+private struct HydrationRequest: Sendable {
+  let accountDID: String
+  let hydrationID: UUID
+  let generation: UInt64
+  let loadBluesky: Bool
+  let loadMLS: Bool
 }
 
 // MARK: - ChatPendingSendStore
@@ -369,19 +303,20 @@ private struct MLSAccountPendingFile: Codable, Sendable {
 ///   stored in the local data-protection Keychain (never synced to iCloud) before touching disk.
 /// - Stale `.sending` / `.retrying` records discovered on cold launch are converted into
 ///   `.failed` ("Not Delivered") so interrupted sends never spin indefinitely.
+/// - All disk I/O, Keychain access, and AES-GCM operations run on a dedicated background actor
+///   with a per-account symmetric key cache so `@MainActor` reads and mutations never block UI.
 @MainActor
 @Observable
 final class ChatPendingSendStore {
   static let shared = ChatPendingSendStore()
 
-  static let keychainService = "blue.catbird.chat.pending-sends.key"
-  static let keychainAccessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
-  static let coldLaunchNotDeliveredReason = String(
+  nonisolated static let keychainService = "blue.catbird.chat.pending-sends.key"
+  nonisolated static let keychainAccessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+  nonisolated static let coldLaunchNotDeliveredReason = String(
     localized: "Not Delivered",
     comment: "Failure status applied on app launch to outgoing chat messages interrupted mid-send"
   )
-
-  private static let fileFormatVersion = 1
+  nonisolated static let fileFormatVersion = 1
 
   /// One conversation's pending sends. A reader of `hasFailedSend` observes only this entry.
   @MainActor
@@ -400,98 +335,175 @@ final class ChatPendingSendStore {
   }
 
   @ObservationIgnored private var entries: [ChatPendingSendKey: Entry] = [:]
-  @ObservationIgnored private var loadedAccounts: Set<String> = []
+  @ObservationIgnored private var loadedBlueskyAccounts: Set<String> = []
+  @ObservationIgnored private var loadedMLSAccounts: Set<String> = []
+  @ObservationIgnored private var mlsKeyUnavailableAccounts: Set<String> = []
+  @ObservationIgnored private var inFlightHydrations: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+  @ObservationIgnored private var accountGenerations: [String: UInt64] = [:]
+  @ObservationIgnored private var dirtyBlueskyConversations: [String: Set<String>] = [:]
+  @ObservationIgnored private var dirtyMLSConversations: [String: Set<String>] = [:]
+  @ObservationIgnored private var pendingRemovedBlueskyIDs: [ChatPendingSendKey: Set<String>] = [:]
+  @ObservationIgnored private var pendingRemovedMLSIDs: [ChatPendingSendKey: Set<String>] = [:]
+  @ObservationIgnored private var deferredBlueskyWriteAccounts: Set<String> = []
+  @ObservationIgnored private var deferredMLSWriteAccounts: Set<String> = []
+  @ObservationIgnored private var pendingPersistenceWork: [String: PendingPersistenceWork] = [:]
+  @ObservationIgnored private var persistenceTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let storageDirectory: URL
-  @ObservationIgnored private let keychain: any ChatPendingSendKeychain
-  @ObservationIgnored private let fileManager: FileManager
-  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ChatPendingSendStore")
+  @ObservationIgnored private let persistence: ChatPendingSendPersistenceActor
 
   init(
     storageDirectory: URL? = nil,
     keychain: any ChatPendingSendKeychain = SystemChatPendingSendKeychain(),
     fileManager: FileManager = .default
   ) {
-    self.storageDirectory = storageDirectory ?? Self.defaultStorageDirectory(fileManager: fileManager)
-    self.keychain = keychain
-    self.fileManager = fileManager
+    let resolvedDirectory = storageDirectory ?? Self.defaultStorageDirectory(fileManager: fileManager)
+    self.storageDirectory = resolvedDirectory
+    self.persistence = ChatPendingSendPersistenceActor(
+      storageDirectory: resolvedDirectory,
+      keychain: keychain
+    )
   }
 
   // MARK: - Queries
 
   /// Whether this conversation currently has at least one failed outgoing message.
+  /// Non-blocking: reads cached in-memory state and triggers deduplicated background hydration if needed.
   func hasFailedSend(for key: ChatPendingSendKey) -> Bool {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return false }
-    ensureLoaded(accountDID: key.accountDID)
+    triggerHydrationIfNeeded(accountDID: key.accountDID)
     return entry(for: key).hasFailedSend
   }
 
   /// Number of failed outgoing messages in this conversation.
+  /// Non-blocking: reads cached in-memory state and triggers deduplicated background hydration if needed.
   func failedSendCount(for key: ChatPendingSendKey) -> Int {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return 0 }
-    ensureLoaded(accountDID: key.accountDID)
+    triggerHydrationIfNeeded(accountDID: key.accountDID)
     return entry(for: key).failedSendCount
   }
 
-  /// Persisted Bluesky pending sends for this conversation (hydrating from disk on first access).
+  /// Cached Bluesky pending sends for this conversation (triggering background hydration if needed).
   func blueskyPendingSends(for key: ChatPendingSendKey) -> [PersistedBlueskyPendingSend] {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return [] }
-    ensureLoaded(accountDID: key.accountDID)
+    triggerHydrationIfNeeded(accountDID: key.accountDID)
     return entry(for: key).blueskySends
   }
 
-  /// Persisted MLS pending sends for this conversation (hydrating & decrypting on first access).
+  /// Cached MLS pending sends for this conversation (triggering background hydration if needed).
   func mlsPendingSends(for key: ChatPendingSendKey) -> [PersistedMLSPendingSend] {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return [] }
-    ensureLoaded(accountDID: key.accountDID)
+    triggerHydrationIfNeeded(accountDID: key.accountDID)
     return entry(for: key).mlsSends
+  }
+
+  /// Awaits deduplicated background hydration for `accountDID`, retrying MLS decryption if
+  /// Keychain was previously unavailable.
+  func ensureHydrated(accountDID: String) async {
+    let canonical = ChatPendingSendKey.canonicalAccountDID(accountDID)
+    guard !canonical.isEmpty else { return }
+    if loadedBlueskyAccounts.contains(canonical), loadedMLSAccounts.contains(canonical) {
+      return
+    }
+    let task = startHydrationTaskIfNeeded(accountDID: canonical)
+    await task.value
   }
 
   // MARK: - Mutations
 
-  /// Replaces the Bluesky pending sends for `key` and persists the account's Bluesky file.
+  /// Replaces the Bluesky pending sends for `key` and enqueues a coalesced background write.
   func replaceBlueskyPendingSends(_ sends: [PersistedBlueskyPendingSend], for key: ChatPendingSendKey) {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return }
-    ensureLoaded(accountDID: key.accountDID)
     let entry = entry(for: key)
-    guard entry.blueskySends != sends else { return }
+    let isLoaded = loadedBlueskyAccounts.contains(key.accountDID)
+    if isLoaded, entry.blueskySends == sends { return }
     entry.blueskySends = sends
-    persistBlueskyAccount(accountDID: key.accountDID)
+    if var removed = pendingRemovedBlueskyIDs[key] {
+      removed.subtract(sends.map(\.id))
+      if removed.isEmpty {
+        pendingRemovedBlueskyIDs.removeValue(forKey: key)
+      } else {
+        pendingRemovedBlueskyIDs[key] = removed
+      }
+    }
+    if isLoaded {
+      enqueueWrite(accountDID: key.accountDID, bluesky: true, mls: false)
+    } else {
+      dirtyBlueskyConversations[key.accountDID, default: []].insert(key.conversationID)
+      deferredBlueskyWriteAccounts.insert(key.accountDID)
+      _ = startHydrationTaskIfNeeded(accountDID: key.accountDID)
+    }
   }
 
-  /// Replaces the MLS pending sends for `key` and persists the account's encrypted MLS file.
+  /// Replaces the MLS pending sends for `key` and enqueues a coalesced encrypted background write.
   func replaceMLSPendingSends(_ sends: [PersistedMLSPendingSend], for key: ChatPendingSendKey) {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return }
-    ensureLoaded(accountDID: key.accountDID)
     let entry = entry(for: key)
-    guard entry.mlsSends != sends else { return }
+    let isLoaded = loadedMLSAccounts.contains(key.accountDID)
+    if isLoaded, entry.mlsSends == sends { return }
     entry.mlsSends = sends
-    persistMLSAccount(accountDID: key.accountDID)
+    if var removed = pendingRemovedMLSIDs[key] {
+      removed.subtract(sends.map(\.id))
+      if removed.isEmpty {
+        pendingRemovedMLSIDs.removeValue(forKey: key)
+      } else {
+        pendingRemovedMLSIDs[key] = removed
+      }
+    }
+    if isLoaded {
+      enqueueWrite(accountDID: key.accountDID, bluesky: false, mls: true)
+    } else {
+      dirtyMLSConversations[key.accountDID, default: []].insert(key.conversationID)
+      deferredMLSWriteAccounts.insert(key.accountDID)
+      _ = startHydrationTaskIfNeeded(accountDID: key.accountDID)
+    }
   }
 
-  /// Removes a single Bluesky pending send by ID if present.
+  /// Removes a single Bluesky pending send by ID if present and enqueues a coalesced background write.
   func removeBlueskyPendingSend(id: String, for key: ChatPendingSendKey) {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return }
-    ensureLoaded(accountDID: key.accountDID)
     let entry = entry(for: key)
     let updated = entry.blueskySends.filter { $0.id != id }
-    guard updated != entry.blueskySends else { return }
-    entry.blueskySends = updated
-    persistBlueskyAccount(accountDID: key.accountDID)
+    let changedInMemory = updated != entry.blueskySends
+    if changedInMemory {
+      entry.blueskySends = updated
+    }
+    if loadedBlueskyAccounts.contains(key.accountDID) {
+      if changedInMemory {
+        enqueueWrite(accountDID: key.accountDID, bluesky: true, mls: false)
+      }
+    } else {
+      pendingRemovedBlueskyIDs[key, default: []].insert(id)
+      if changedInMemory {
+        deferredBlueskyWriteAccounts.insert(key.accountDID)
+      }
+      _ = startHydrationTaskIfNeeded(accountDID: key.accountDID)
+    }
   }
 
-  /// Removes a single MLS pending send by ID if present.
+  /// Removes a single MLS pending send by ID if present and enqueues a coalesced background write.
   func removeMLSPendingSend(id: String, for key: ChatPendingSendKey) {
     guard !key.accountDID.isEmpty, !key.conversationID.isEmpty else { return }
-    ensureLoaded(accountDID: key.accountDID)
     let entry = entry(for: key)
     let updated = entry.mlsSends.filter { $0.id != id }
-    guard updated != entry.mlsSends else { return }
-    entry.mlsSends = updated
-    persistMLSAccount(accountDID: key.accountDID)
+    let changedInMemory = updated != entry.mlsSends
+    if changedInMemory {
+      entry.mlsSends = updated
+    }
+    if loadedMLSAccounts.contains(key.accountDID) {
+      if changedInMemory {
+        enqueueWrite(accountDID: key.accountDID, bluesky: false, mls: true)
+      }
+    } else {
+      pendingRemovedMLSIDs[key, default: []].insert(id)
+      if changedInMemory {
+        deferredMLSWriteAccounts.insert(key.accountDID)
+      }
+      _ = startHydrationTaskIfNeeded(accountDID: key.accountDID)
+    }
   }
 
-  /// Clears all in-memory entries, on-disk pending send files, and the MLS encryption key
-  /// for `accountDID` (sign-out, account switch retirement, or account removal).
+  /// Clears all in-memory entries immediately and enqueues background deletion of on-disk files,
+  /// Keychain key, and cached symmetric key for `accountDID`.
   func removeAll(accountDID: String) {
     let canonical = ChatPendingSendKey.canonicalAccountDID(accountDID)
     guard !canonical.isEmpty else { return }
@@ -504,176 +516,66 @@ final class ChatPendingSendStore {
         entry.mlsSends = []
       }
     }
-    loadedAccounts.remove(canonical)
 
-    let blueskyURL = blueskyFileURL(for: canonical)
-    let mlsURL = mlsFileURL(for: canonical)
-    for url in [blueskyURL, mlsURL] where fileManager.fileExists(atPath: url.path) {
-      do {
-        try fileManager.removeItem(at: url)
-      } catch {
-        logger.error("Failed to delete pending send file: \(error.localizedDescription, privacy: .public)")
-      }
+    accountGenerations[canonical, default: 0] &+= 1
+    if let inFlight = inFlightHydrations.removeValue(forKey: canonical) {
+      inFlight.task.cancel()
     }
+    loadedBlueskyAccounts.insert(canonical)
+    loadedMLSAccounts.insert(canonical)
+    mlsKeyUnavailableAccounts.remove(canonical)
+    dirtyBlueskyConversations.removeValue(forKey: canonical)
+    dirtyMLSConversations.removeValue(forKey: canonical)
+    deferredBlueskyWriteAccounts.remove(canonical)
+    deferredMLSWriteAccounts.remove(canonical)
+    pendingRemovedBlueskyIDs = pendingRemovedBlueskyIDs.filter { $0.key.accountDID != canonical }
+    pendingRemovedMLSIDs = pendingRemovedMLSIDs.filter { $0.key.accountDID != canonical }
 
-    do {
-      try keychain.delete(service: Self.keychainService, account: canonical)
-    } catch {
-      logger.error("Failed to delete pending send encryption key: \(error.localizedDescription, privacy: .public)")
-    }
+    pendingPersistenceWork[canonical] = PendingPersistenceWork(needsDelete: true)
+    startPersistenceDrainIfNeeded(accountDID: canonical)
   }
 
-  // MARK: - Cold-Launch Hydration
-
-  private func ensureLoaded(accountDID: String) {
-    guard !accountDID.isEmpty, !loadedAccounts.contains(accountDID) else { return }
-    loadedAccounts.insert(accountDID)
-
-    let blueskyRecovered = loadBlueskyAccount(accountDID: accountDID)
-    if blueskyRecovered {
-      persistBlueskyAccount(accountDID: accountDID)
-    }
-
-    let mlsRecovered = loadMLSAccount(accountDID: accountDID)
-    if mlsRecovered {
-      persistMLSAccount(accountDID: accountDID)
-    }
+  /// Clears all state for `accountDID` and awaits completion of background file deletion,
+  /// Keychain deletion, and key cache eviction.
+  func removeAllAndWait(accountDID: String) async {
+    removeAll(accountDID: accountDID)
+    await flush(accountDID: accountDID)
   }
 
-  private func loadBlueskyAccount(accountDID: String) -> Bool {
-    let url = blueskyFileURL(for: accountDID)
-    guard fileManager.fileExists(atPath: url.path) else { return false }
-    do {
-      let data = try Data(contentsOf: url)
-      let decoded = try makeDecoder().decode(BlueskyAccountPendingFile.self, from: data)
-      var recoveredAnyStale = false
-      for (conversationID, sends) in decoded.conversations {
-        var normalized = sends
-        for index in normalized.indices where normalized[index].state.isStaleOnColdLaunch {
-          normalized[index].state = .failed(Self.coldLaunchNotDeliveredReason)
-          recoveredAnyStale = true
+  /// Awaits all in-flight hydrations and queued background persistence work for `accountDID`
+  /// (or all accounts when `accountDID` is `nil`).
+  func flush(accountDID: String? = nil) async {
+    if let accountDID {
+      let canonical = ChatPendingSendKey.canonicalAccountDID(accountDID)
+      guard !canonical.isEmpty else { return }
+      while true {
+        if let hydration = inFlightHydrations[canonical]?.task {
+          await hydration.value
+          continue
         }
-        let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
-        entry(for: key).blueskySends = normalized
-      }
-      return recoveredAnyStale
-    } catch {
-      logger.error("Failed to load Bluesky pending sends: \(error.localizedDescription, privacy: .public)")
-      return false
-    }
-  }
-
-  private func loadMLSAccount(accountDID: String) -> Bool {
-    let url = mlsFileURL(for: accountDID)
-    guard fileManager.fileExists(atPath: url.path) else { return false }
-    do {
-      let ciphertext = try Data(contentsOf: url)
-      guard let key = try readExistingSymmetricKey(for: accountDID) else {
-        logger.warning("Missing MLS pending send key for encrypted file; skipping restore")
-        return false
-      }
-      let sealedBox = try AES.GCM.SealedBox(combined: ciphertext)
-      let plaintext = try AES.GCM.open(sealedBox, using: key)
-      let decoded = try makeDecoder().decode(MLSAccountPendingFile.self, from: plaintext)
-      var recoveredAnyStale = false
-      for (conversationID, sends) in decoded.conversations {
-        var normalized = sends
-        for index in normalized.indices where normalized[index].state.isStaleOnColdLaunch {
-          normalized[index].state = .failed(Self.coldLaunchNotDeliveredReason)
-          recoveredAnyStale = true
+        if let task = persistenceTasks[canonical] {
+          await task.value
+          continue
         }
-        let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
-        entry(for: key).mlsSends = normalized
-      }
-      return recoveredAnyStale
-    } catch {
-      logger.error("Failed to decrypt or decode MLS pending sends: \(error.localizedDescription, privacy: .public)")
-      return false
-    }
-  }
-
-  // MARK: - Persistence
-
-  private func persistBlueskyAccount(accountDID: String) {
-    var conversations: [String: [PersistedBlueskyPendingSend]] = [:]
-    for (key, entry) in entries where key.accountDID == accountDID && !entry.blueskySends.isEmpty {
-      conversations[key.conversationID] = entry.blueskySends
-    }
-
-    let url = blueskyFileURL(for: accountDID)
-    if conversations.isEmpty {
-      if fileManager.fileExists(atPath: url.path) {
-        try? fileManager.removeItem(at: url)
+        break
       }
       return
     }
 
-    do {
-      try ensureStorageDirectoryExists()
-      let payload = BlueskyAccountPendingFile(version: Self.fileFormatVersion, conversations: conversations)
-      let data = try makeEncoder().encode(payload)
-      try writeProtectedFile(data, to: url)
-    } catch {
-      logger.error("Failed to persist Bluesky pending sends: \(error.localizedDescription, privacy: .public)")
-    }
-  }
-
-  private func persistMLSAccount(accountDID: String) {
-    var conversations: [String: [PersistedMLSPendingSend]] = [:]
-    for (key, entry) in entries where key.accountDID == accountDID && !entry.mlsSends.isEmpty {
-      conversations[key.conversationID] = entry.mlsSends
-    }
-
-    let url = mlsFileURL(for: accountDID)
-    if conversations.isEmpty {
-      if fileManager.fileExists(atPath: url.path) {
-        try? fileManager.removeItem(at: url)
+    while true {
+      if let hydration = inFlightHydrations.values.first?.task {
+        await hydration.value
+        continue
       }
-      return
-    }
-
-    do {
-      try ensureStorageDirectoryExists()
-      let key = try getOrCreateSymmetricKey(for: accountDID)
-      let payload = MLSAccountPendingFile(version: Self.fileFormatVersion, conversations: conversations)
-      let plaintext = try makeEncoder().encode(payload)
-      let sealed = try AES.GCM.seal(plaintext, using: key)
-      guard let combined = sealed.combined else {
-        logger.error("AES.GCM.seal produced empty combined representation")
-        return
+      if let task = persistenceTasks.values.first {
+        await task.value
+        continue
       }
-      try writeProtectedFile(combined, to: url)
-    } catch {
-      logger.error("Failed to encrypt and persist MLS pending sends: \(error.localizedDescription, privacy: .public)")
+      break
     }
   }
 
-  // MARK: - Key Management
-
-  private func readExistingSymmetricKey(for accountDID: String) throws -> SymmetricKey? {
-    guard let data = try keychain.read(service: Self.keychainService, account: accountDID),
-          data.count == 32 else {
-      return nil
-    }
-    return SymmetricKey(data: data)
-  }
-
-  private func getOrCreateSymmetricKey(for accountDID: String) throws -> SymmetricKey {
-    if let existing = try readExistingSymmetricKey(for: accountDID) {
-      return existing
-    }
-    let key = SymmetricKey(size: .bits256)
-    let rawData = key.withUnsafeBytes { Data($0) }
-    try keychain.write(
-      service: Self.keychainService,
-      account: accountDID,
-      data: rawData,
-      accessibility: Self.keychainAccessibility
-    )
-    return key
-  }
-
-  // MARK: - File Helpers
+  // MARK: - Helpers
 
   private func entry(for key: ChatPendingSendKey) -> Entry {
     if let existing = entries[key] { return existing }
@@ -682,54 +584,266 @@ final class ChatPendingSendStore {
     return created
   }
 
-  private func ensureStorageDirectoryExists() throws {
-    if !fileManager.fileExists(atPath: storageDirectory.path) {
-      try fileManager.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-      LocalCacheFileProtection.protect(storageDirectory, logger: logger)
-    }
-  }
-
-  private func writeProtectedFile(_ data: Data, to url: URL) throws {
-    #if os(iOS)
-    try data.write(to: url, options: [.atomic, .completeFileProtection])
-    #else
-    try data.write(to: url, options: [.atomic])
-    #endif
-    var target = url
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    try? target.setResourceValues(values)
-  }
-
   func blueskyFileURL(for accountDID: String) -> URL {
-    storageDirectory.appendingPathComponent("\(Self.accountHash(accountDID)).bluesky.json")
+    Self.blueskyFileURL(in: storageDirectory, accountDID: accountDID)
   }
 
   func mlsFileURL(for accountDID: String) -> URL {
-    storageDirectory.appendingPathComponent("\(Self.accountHash(accountDID)).mls.enc")
+    Self.mlsFileURL(in: storageDirectory, accountDID: accountDID)
   }
 
-  private static func accountHash(_ accountDID: String) -> String {
+  nonisolated static func blueskyFileURL(in storageDirectory: URL, accountDID: String) -> URL {
+    storageDirectory.appendingPathComponent("\(accountHash(accountDID)).bluesky.json")
+  }
+
+  nonisolated static func mlsFileURL(in storageDirectory: URL, accountDID: String) -> URL {
+    storageDirectory.appendingPathComponent("\(accountHash(accountDID)).mls.enc")
+  }
+
+  private nonisolated static func accountHash(_ accountDID: String) -> String {
     let canonical = ChatPendingSendKey.canonicalAccountDID(accountDID)
     let digest = SHA256.hash(data: Data(canonical.utf8))
     return digest.map { String(format: "%02x", $0) }.joined()
   }
 
   private static func defaultStorageDirectory(fileManager: FileManager) -> URL {
-    let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    let appSupport =
+      fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? fileManager.temporaryDirectory
     return appSupport.appendingPathComponent("Catbird/PendingSends", isDirectory: true)
   }
+}
 
-  private func makeEncoder() -> JSONEncoder {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    return encoder
+// MARK: - Cold-Launch Hydration & Coalesced Ordered Persistence
+
+extension ChatPendingSendStore {
+  private func hasAttemptedHydration(for accountDID: String) -> Bool {
+    loadedBlueskyAccounts.contains(accountDID)
+      && (loadedMLSAccounts.contains(accountDID) || mlsKeyUnavailableAccounts.contains(accountDID))
   }
 
-  private func makeDecoder() -> JSONDecoder {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    return decoder
+  private func triggerHydrationIfNeeded(accountDID: String) {
+    guard !accountDID.isEmpty, !hasAttemptedHydration(for: accountDID) else { return }
+    _ = startHydrationTaskIfNeeded(accountDID: accountDID)
+  }
+
+  private func startHydrationTaskIfNeeded(accountDID: String) -> Task<Void, Never> {
+    if let existing = inFlightHydrations[accountDID] {
+      return existing.task
+    }
+
+    let request = HydrationRequest(
+      accountDID: accountDID,
+      hydrationID: UUID(),
+      generation: accountGenerations[accountDID, default: 0],
+      loadBluesky: !loadedBlueskyAccounts.contains(accountDID),
+      loadMLS: !loadedMLSAccounts.contains(accountDID)
+    )
+    let precedingPersistenceTask = persistenceTasks[accountDID]
+
+    let task = Task { @MainActor [weak self] in
+      defer {
+        if let self, self.inFlightHydrations[request.accountDID]?.id == request.hydrationID {
+          self.inFlightHydrations.removeValue(forKey: request.accountDID)
+        }
+      }
+      if let precedingPersistenceTask {
+        await precedingPersistenceTask.value
+      }
+      guard let self,
+        !Task.isCancelled,
+        self.accountGenerations[request.accountDID, default: 0] == request.generation
+      else {
+        return
+      }
+      let payload = await self.persistence.loadAccount(
+        accountDID: request.accountDID,
+        loadBluesky: request.loadBluesky,
+        loadMLS: request.loadMLS
+      )
+      self.finishHydration(request: request, payload: payload)
+    }
+
+    inFlightHydrations[accountDID] = (id: request.hydrationID, task: task)
+    return task
+  }
+
+  private func finishHydration(request: HydrationRequest, payload: HydratedAccountPayload) {
+    if inFlightHydrations[request.accountDID]?.id == request.hydrationID {
+      inFlightHydrations.removeValue(forKey: request.accountDID)
+    }
+    guard accountGenerations[request.accountDID, default: 0] == request.generation else { return }
+
+    if request.loadBluesky {
+      mergeHydratedBluesky(accountDID: request.accountDID, conversations: payload.bluesky)
+    }
+    if request.loadMLS {
+      mergeHydratedMLS(
+        accountDID: request.accountDID,
+        conversations: payload.mls,
+        keyUnavailable: payload.mlsKeyUnavailable
+      )
+    }
+  }
+
+  private func mergeHydratedBluesky(
+    accountDID: String,
+    conversations: [String: [PersistedBlueskyPendingSend]]
+  ) {
+    let dirty = dirtyBlueskyConversations.removeValue(forKey: accountDID) ?? []
+    var needsRewrite = deferredBlueskyWriteAccounts.remove(accountDID) != nil
+    for (conversationID, sends) in conversations {
+      let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
+      let removedIDs = pendingRemovedBlueskyIDs.removeValue(forKey: key) ?? []
+      let filtered = removedIDs.isEmpty ? sends : sends.filter { !removedIDs.contains($0.id) }
+      if filtered.count != sends.count {
+        needsRewrite = true
+      }
+      let target = entry(for: key)
+      if dirty.contains(conversationID) {
+        let merged = mergeBlueskySends(inMemory: target.blueskySends, hydrated: filtered)
+        if merged != target.blueskySends {
+          target.blueskySends = merged
+          needsRewrite = true
+        }
+      } else {
+        target.blueskySends = filtered
+      }
+    }
+    pendingRemovedBlueskyIDs = pendingRemovedBlueskyIDs.filter { $0.key.accountDID != accountDID }
+    loadedBlueskyAccounts.insert(accountDID)
+    if needsRewrite {
+      enqueueWrite(accountDID: accountDID, bluesky: true, mls: false)
+    }
+  }
+
+  private func mergeHydratedMLS(
+    accountDID: String,
+    conversations: [String: [PersistedMLSPendingSend]],
+    keyUnavailable: Bool
+  ) {
+    if keyUnavailable {
+      mlsKeyUnavailableAccounts.insert(accountDID)
+      return
+    }
+    let dirty = dirtyMLSConversations.removeValue(forKey: accountDID) ?? []
+    var needsRewrite = deferredMLSWriteAccounts.remove(accountDID) != nil
+    for (conversationID, sends) in conversations {
+      let key = ChatPendingSendKey(accountDID: accountDID, conversationID: conversationID)
+      let removedIDs = pendingRemovedMLSIDs.removeValue(forKey: key) ?? []
+      let filtered = removedIDs.isEmpty ? sends : sends.filter { !removedIDs.contains($0.id) }
+      if filtered.count != sends.count {
+        needsRewrite = true
+      }
+      let target = entry(for: key)
+      if dirty.contains(conversationID) {
+        let merged = mergeMLSSends(inMemory: target.mlsSends, hydrated: filtered)
+        if merged != target.mlsSends {
+          target.mlsSends = merged
+          needsRewrite = true
+        }
+      } else {
+        target.mlsSends = filtered
+      }
+    }
+    pendingRemovedMLSIDs = pendingRemovedMLSIDs.filter { $0.key.accountDID != accountDID }
+    mlsKeyUnavailableAccounts.remove(accountDID)
+    loadedMLSAccounts.insert(accountDID)
+    if needsRewrite {
+      enqueueWrite(accountDID: accountDID, bluesky: false, mls: true)
+    }
+  }
+
+  private func mergeBlueskySends(
+    inMemory: [PersistedBlueskyPendingSend],
+    hydrated: [PersistedBlueskyPendingSend]
+  ) -> [PersistedBlueskyPendingSend] {
+    guard !hydrated.isEmpty else { return inMemory }
+    let existingIDs = Set(inMemory.map(\.id))
+    let nonColliding = hydrated.filter { !existingIDs.contains($0.id) }
+    guard !nonColliding.isEmpty else { return inMemory }
+    return (nonColliding + inMemory).sorted { $0.sentAt < $1.sentAt }
+  }
+
+  private func mergeMLSSends(
+    inMemory: [PersistedMLSPendingSend],
+    hydrated: [PersistedMLSPendingSend]
+  ) -> [PersistedMLSPendingSend] {
+    guard !hydrated.isEmpty else { return inMemory }
+    let existingIDs = Set(inMemory.map(\.id))
+    let existingClientMessageIDs = Set(inMemory.map(\.clientMessageID))
+    let nonColliding = hydrated.filter {
+      !existingIDs.contains($0.id) && !existingClientMessageIDs.contains($0.clientMessageID)
+    }
+    guard !nonColliding.isEmpty else { return inMemory }
+    return (nonColliding + inMemory).sorted { $0.createdAt < $1.createdAt }
+  }
+
+  private func enqueueWrite(accountDID: String, bluesky: Bool, mls: Bool) {
+    var work = pendingPersistenceWork[accountDID] ?? PendingPersistenceWork()
+    if bluesky { work.needsBlueskyWrite = true }
+    if mls { work.needsMLSWrite = true }
+    pendingPersistenceWork[accountDID] = work
+    startPersistenceDrainIfNeeded(accountDID: accountDID)
+  }
+
+  private func startPersistenceDrainIfNeeded(accountDID: String) {
+    guard persistenceTasks[accountDID] == nil else { return }
+    persistenceTasks[accountDID] = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.drainPersistence(accountDID: accountDID)
+    }
+  }
+
+  private func drainPersistence(accountDID: String) async {
+    while var work = pendingPersistenceWork[accountDID] {
+      if work.needsDelete {
+        work.needsDelete = false
+        updateOrClearPendingWork(work, for: accountDID)
+        await persistence.deleteAccount(accountDID: accountDID)
+        continue
+      }
+      if work.needsBlueskyWrite {
+        work.needsBlueskyWrite = false
+        updateOrClearPendingWork(work, for: accountDID)
+        let snapshot = snapshotBlueskyConversations(for: accountDID)
+        await persistence.persistBlueskyAccount(accountDID: accountDID, conversations: snapshot)
+        continue
+      }
+      if work.needsMLSWrite {
+        work.needsMLSWrite = false
+        updateOrClearPendingWork(work, for: accountDID)
+        let snapshot = snapshotMLSConversations(for: accountDID)
+        await persistence.persistMLSAccount(accountDID: accountDID, conversations: snapshot)
+        continue
+      }
+      pendingPersistenceWork.removeValue(forKey: accountDID)
+      break
+    }
+    persistenceTasks.removeValue(forKey: accountDID)
+  }
+
+  private func updateOrClearPendingWork(_ work: PendingPersistenceWork, for accountDID: String) {
+    if work.needsDelete || work.needsBlueskyWrite || work.needsMLSWrite {
+      pendingPersistenceWork[accountDID] = work
+    } else {
+      pendingPersistenceWork.removeValue(forKey: accountDID)
+    }
+  }
+
+  private func snapshotBlueskyConversations(for accountDID: String) -> [String: [PersistedBlueskyPendingSend]] {
+    var conversations: [String: [PersistedBlueskyPendingSend]] = [:]
+    for (key, entry) in entries where key.accountDID == accountDID && !entry.blueskySends.isEmpty {
+      conversations[key.conversationID] = entry.blueskySends
+    }
+    return conversations
+  }
+
+  private func snapshotMLSConversations(for accountDID: String) -> [String: [PersistedMLSPendingSend]] {
+    var conversations: [String: [PersistedMLSPendingSend]] = [:]
+    for (key, entry) in entries where key.accountDID == accountDID && !entry.mlsSends.isEmpty {
+      conversations[key.conversationID] = entry.mlsSends
+    }
+    return conversations
   }
 }

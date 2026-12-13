@@ -34,7 +34,7 @@ struct CircleDetailView: View {
 
   var body: some View {
     Group {
-      if let model {
+      if let model, model.accountDID == appState.userDID && !model.isInvalidated {
         switch model.accessState {
         case .active:
           feedContent(model: model)
@@ -55,7 +55,9 @@ struct CircleDetailView: View {
     .navigationTitle(circle.name)
     .modifier(CircleDetailInlineTitleModifier())
     .toolbar {
-      if model?.accessState == .active {
+      if let model, model.accountDID == appState.userDID && !model.isInvalidated,
+        model.accessState == .active
+      {
         ToolbarItem(placement: .primaryAction) {
           Button {
             sceneContext.presentPostComposer(destination: .circle(circle))
@@ -122,47 +124,35 @@ struct CircleDetailView: View {
         )
       }
     }
-    .task {
-      if model == nil {
-        let currentDID = appState.userDID
-        let newModel = CircleFeedModel(
-          service: appState.circleService,
-          space: circle.uri,
-          accountDID: currentDID,
-          activeDIDProvider: { AppStateManager.shared.lifecycle.userDID },
-          openerProvider: { [weak appState] in appState?.circlePostOpener() },
-          ownerHandleResolver: appState.circleOwnerHandleResolver
-        )
-        self.model = newModel
-        do {
-          try await newModel.load()
-        } catch {
-          let typed = error as? CircleError
-          if newModel.accessState == .needsAuthorization || newModel.accessState == .expired {
-            if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
-              !currentDID.isEmpty,
-              !authCoordinator.needsAuthorization(for: currentDID)
-            {
-              self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
-            } else {
-              self.errorMessage = nil
-            }
-          } else {
-            Logger(subsystem: "blue.catbird", category: "CircleDetail")
-              .error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
-            self.errorMessage =
-              typed?.userFacingMessage(
-                action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
-              )
-              ?? UserFacingError.message(
-                for: error,
-                action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
-              )
-          }
-        }
+    .task(id: appState.userDID) {
+      let currentDID = appState.userDID
+      guard !currentDID.isEmpty else {
+        model = nil
+        ownerHandle = nil
+        errorMessage = nil
+        return
       }
+
+      if model?.accountDID != currentDID || model?.isInvalidated == true {
+        model = nil
+        ownerHandle = nil
+        errorMessage = nil
+      }
+
+      guard model == nil else { return }
+
+      let newModel = CircleFeedModel(
+        service: appState.circleService,
+        space: circle.uri,
+        accountDID: currentDID,
+        activeDIDProvider: { AppStateManager.shared.lifecycle.userDID },
+        openerProvider: { [weak appState] in appState?.circlePostOpener() },
+        ownerHandleResolver: appState.circleOwnerHandleResolver
+      )
+      self.model = newModel
+      await loadCircleFeed(model: newModel)
     }
-    .task(id: circle.owner.didString()) {
+    .task(id: "\(appState.userDID):\(circle.owner.didString())") {
       await resolveOwnerHandle()
     }
   }
@@ -218,8 +208,39 @@ struct CircleDetailView: View {
       }
     }
     .refreshable {
-      errorMessage = nil
-      try? await model.load()
+      await loadCircleFeed(model: model)
+    }
+  }
+
+  @MainActor
+  private func loadCircleFeed(model: CircleFeedModel) async {
+    errorMessage = nil
+    do {
+      try await model.load()
+    } catch {
+      guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
+      let typed = error as? CircleError
+      if model.accessState == .needsAuthorization || model.accessState == .expired {
+        if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
+          !model.accountDID.isEmpty,
+          !authCoordinator.needsAuthorization(for: model.accountDID)
+        {
+          self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
+        } else {
+          self.errorMessage = nil
+        }
+      } else {
+        Logger(subsystem: "blue.catbird", category: "CircleDetail")
+          .error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
+        self.errorMessage =
+          typed?.userFacingMessage(
+            action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+          )
+          ?? UserFacingError.message(
+            for: error,
+            action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+          )
+      }
     }
   }
 
@@ -416,8 +437,7 @@ struct CircleDetailView: View {
       actionTitle: Text("Retry"),
       action: {
         Task {
-          errorMessage = nil
-          try? await model.load()
+          await loadCircleFeed(model: model)
         }
       }
     )

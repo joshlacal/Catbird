@@ -137,8 +137,8 @@ final class SceneComposerEditingSession {
   /// editor names.
   @ObservationIgnored private var createdDraftImageFiles: Set<String> = []
 
-  static let legacyRecoveryKey = "composerMinimizedDraft"
-  static let persistenceKeyPrefix = "composerEditingSession.v1."
+  nonisolated static let legacyRecoveryKey = "composerMinimizedDraft"
+  nonisolated static let persistenceKeyPrefix = "composerEditingSession.v1."
 
   private struct LiveDraftProvider {
     let editorID: UUID
@@ -153,7 +153,7 @@ final class SceneComposerEditingSession {
 
   /// The recovery envelopes of every scene and account, and the legacy minimized draft, as
   /// stored. Draft photo cleanup searches them for file names; a value that is not data throws.
-  static func storedRecoveryData(in defaults: UserDefaults) throws -> [Data] {
+  nonisolated static func storedRecoveryData(in defaults: UserDefaults) throws -> [Data] {
     var stored: [Data] = []
     for (key, value) in defaults.dictionaryRepresentation()
     where key.hasPrefix(persistenceKeyPrefix) || key == legacyRecoveryKey {
@@ -253,6 +253,7 @@ final class SceneComposerEditingSession {
       liveDraftProvider = nil
     }
     activeEditorID = editorID
+    LiveDraftMediaReferences.recordMutation()
     return true
   }
 
@@ -300,6 +301,7 @@ final class SceneComposerEditingSession {
     if currentDraft != draft {
       currentDraft = draft
       revision &+= 1
+      LiveDraftMediaReferences.recordMutation()
     }
     schedulePersistence()
     return true
@@ -522,6 +524,7 @@ final class SceneComposerEditingSession {
   func recordCreatedDraftImageFile(_ urlString: String, claim: ComposerDraftClaim) -> Bool {
     guard owns(claim) else { return false }
     createdDraftImageFiles.insert(urlString)
+    LiveDraftMediaReferences.recordMutation()
     return true
   }
 
@@ -579,6 +582,7 @@ final class SceneComposerEditingSession {
     isMinimized = minimized
     lastIssue = nil
     createdDraftImageFiles = []
+    LiveDraftMediaReferences.recordMutation()
   }
 
   private func owns(_ claim: ComposerDraftClaim) -> Bool {
@@ -669,6 +673,7 @@ final class SceneComposerEditingSession {
   private func persistCurrentRecovery() throws {
     guard let snapshot = snapshot() else { return }
     defaults.set(try encodedEnvelope(snapshot), forKey: persistenceKey)
+    LiveDraftMediaReferences.recordMutation()
   }
 
   private func persistRecoveryReportingFailure() -> Bool {

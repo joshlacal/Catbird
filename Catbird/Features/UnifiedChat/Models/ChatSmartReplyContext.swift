@@ -123,7 +123,7 @@ enum ChatSmartReplyContextBuilder {
 
 /// Whether the keyboard may read encrypted chats to suggest replies. Off until
 /// the person turns it on: the keyboard's Apple Intelligence sees the decrypted
-/// text, which leaves Catbird's end-to-end encryption. Kept per device.
+/// text, which leaves Catbird's end-to-end encryption. Kept per account on this device.
 enum ChatSmartReplyPreference {
   static let encryptedChatsKey = "chat.smartReply.encryptedChats"
   static let encryptedChatsDefault = false
@@ -131,12 +131,42 @@ enum ChatSmartReplyPreference {
   /// Smart Reply exists on iPhone and iPad from iOS 18.4.
   static var isAvailable: Bool {
     #if os(iOS)
-    if #available(iOS 18.4, *) { return true }
+      if #available(iOS 18.4, *) { return true }
     #endif
     return false
   }
 
-  static func allowsEncryptedChats(in defaults: UserDefaults = .standard) -> Bool {
-    defaults.object(forKey: encryptedChatsKey) as? Bool ?? encryptedChatsDefault
+  static func scopedEncryptedChatsKey(for accountDID: String) -> String? {
+    guard !accountDID.isEmpty else { return nil }
+    return AppSettingsModel.scopedKey(encryptedChatsKey, accountDID: accountDID)
+  }
+
+  static func allowsEncryptedChats(
+    for accountDID: String,
+    in defaults: UserDefaults = .standard
+  ) -> Bool {
+    guard let key = scopedEncryptedChatsKey(for: accountDID) else {
+      return encryptedChatsDefault
+    }
+    return defaults.object(forKey: key) as? Bool ?? encryptedChatsDefault
+  }
+
+  static func setAllowsEncryptedChats(
+    _ allowed: Bool,
+    for accountDID: String,
+    in defaults: UserDefaults = .standard
+  ) {
+    guard let key = scopedEncryptedChatsKey(for: accountDID) else { return }
+    defaults.set(allowed, forKey: key)
+  }
+
+  static func clear(for accountDID: String, in defaults: UserDefaults = .standard) {
+    guard let key = scopedEncryptedChatsKey(for: accountDID) else { return }
+    defaults.removeObject(forKey: key)
+  }
+
+  /// Removes the legacy unscoped global key without migrating it to any account.
+  static func removeLegacyGlobalPreference(in defaults: UserDefaults = .standard) {
+    defaults.removeObject(forKey: encryptedChatsKey)
   }
 }

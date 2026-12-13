@@ -300,4 +300,74 @@ struct PostListPinnedHeaderTests {
     ) == rule.expected)
   }
 }
+
+extension PostListPinnedHeaderTests {
+  @Test("Updating pinnedHeaderView content updates the visible supplementary view in place without snapshot rebuild")
+  func pinnedHeaderUpdatesInPlaceWithoutSnapshotRebuild() async throws {
+    let probe = PostListTestSupport.SlotProbeBox()
+    let controller = PostListCollectionController()
+    controller.headerView = AnyView(Color.clear.frame(height: 120))
+    controller.pinnedHeaderView = AnyView(PostListTestSupport.SlotProbeView(title: "Posts", height: 44, box: probe))
+    controller.rowViewBuilder = { _ in AnyView(Color.clear.frame(height: 100)) }
+    defer { controller.cancelTasks() }
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    let entries = try PostListTestSupport.bookmarkEntries(count: 5)
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    try await PostListTestSupport.waitUntil(window: window) { probe.latestTitle == "Posts" }
+
+    let collection = try #require(controller.collectionView)
+    let supplementary = try #require(collection.supplementaryView(
+      forElementKind: UICollectionView.elementKindSectionHeader,
+      at: IndexPath(item: 0, section: 1)
+    ) as? PostListPinnedHeaderView)
+    let contentViewBefore = supplementary.contentView
+    let revisionBefore = controller.snapshotRevision
+
+    controller.pinnedHeaderView = AnyView(PostListTestSupport.SlotProbeView(title: "Replies", height: 44, box: probe))
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    #expect(controller.snapshotRevision == revisionBefore)
+
+    try await PostListTestSupport.waitUntil(window: window) { probe.latestTitle == "Replies" }
+    #expect(supplementary.contentView === contentViewBefore)
+    #expect(probe.appearCount == 1)
+  }
+
+  @Test("Adding and removing pinnedHeaderView toggles the content section via structural snapshot")
+  func pinnedHeaderStructuralInsertionAndRemoval() throws {
+    let controller = PostListCollectionController()
+    controller.headerView = AnyView(Color.clear.frame(height: 120))
+    controller.rowViewBuilder = { _ in AnyView(Color.clear.frame(height: 100)) }
+    controller.loadViewIfNeeded()
+    controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    defer { controller.cancelTasks() }
+
+    let entries = try PostListTestSupport.bookmarkEntries(count: 3)
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    let collection = try #require(controller.collectionView)
+    #expect(collection.numberOfSections == 1)
+
+    let revBeforeInsert = controller.snapshotRevision
+    controller.pinnedHeaderView = AnyView(Color.clear.frame(height: 44))
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > revBeforeInsert)
+    #expect(collection.numberOfSections == 2)
+
+    let revBeforeRemove = controller.snapshotRevision
+    controller.pinnedHeaderView = nil
+    controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+    controller.view.layoutIfNeeded()
+    #expect(controller.snapshotRevision > revBeforeRemove)
+    #expect(collection.numberOfSections == 1)
+  }
+}
 #endif

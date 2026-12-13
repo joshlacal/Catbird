@@ -138,14 +138,17 @@ struct FollowGroupFollowerRow: View {
         }
       } catch {
         localIsFollowing = previous
-        appState.toastManager.show(
-          ToastItem(
-            message: UserFacingError.message(
-              for: error,
-              action: target ? "follow this account" : "unfollow this account"
-            ) ?? String(localized: "Couldn’t update follow state. Try again.", comment: "Error toast when follow toggle fails"),
-            icon: "exclamationmark.triangle.fill"
-          )
+        appState.toastManager.showError(
+          error,
+          action: target
+            ? String(
+              localized: "follow this account",
+              comment: "Action phrase when following an account fails."
+            )
+            : String(
+              localized: "unfollow this account",
+              comment: "Action phrase when unfollowing an account fails."
+            )
         )
       }
     }

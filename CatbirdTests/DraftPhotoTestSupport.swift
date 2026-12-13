@@ -41,14 +41,17 @@ struct DraftPhotoSandbox {
 
   var persistence: DraftPersistence { DraftPersistence(modelContext: container.mainContext) }
 
-  func janitor() -> DraftImageFileJanitor {
+  func janitor(
+    fileManager: @escaping @Sendable () -> FileManager = { .default }
+  ) -> DraftImageFileJanitor {
     DraftImageFileJanitor.standard(
       persistence: persistence,
       recoveryDefaults: recoveryDefaults,
       handoffDefaults: handoffDefaults,
       outboxQueueURL: outboxQueue,
       legacyDraftsDirectory: legacyDrafts,
-      directory: directory
+      directory: directory,
+      fileManager: fileManager
     )
   }
 
