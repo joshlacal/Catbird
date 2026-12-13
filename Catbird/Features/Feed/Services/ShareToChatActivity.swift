@@ -98,7 +98,9 @@
     }
 
     override var activityTitle: String? {
-      return String(localized: "Share to Secure Chat", comment: "Share sheet activity title to share a post to an end-to-end encrypted MLS chat")
+      return String(
+        localized: "Share to Secure Chat",
+        comment: "Share sheet activity title to share a post to an end-to-end encrypted MLS chat")
     }
 
     override var activityImage: UIImage? {
@@ -177,12 +179,12 @@
         activityItems: [ShareablePost(post: post)],
         applicationActivities: [
           ShareToMLSChatActivity(post: post, appState: appState, sceneContext: sceneContext),
-          ShareToChatActivity(post: post, appState: appState, sceneContext: sceneContext),
+          ShareToChatActivity(post: post, appState: appState, sceneContext: sceneContext)
         ]
       )
     }
 
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
   }
 
   enum ShareRecipientError: LocalizedError {
@@ -191,11 +193,17 @@
     var errorDescription: String? {
       switch self {
       case .unavailable:
-        String(localized: "This person can’t receive a Bluesky message from this account.", comment: "Error when the selected recipient cannot receive Bluesky chat messages")
+        String(
+          localized: "This person can’t receive a Bluesky message from this account.",
+          comment: "Error when the selected recipient cannot receive Bluesky chat messages")
       case .lookupFailed:
-        String(localized: "Couldn’t load this chat. Please try again.", comment: "Error when resolving or creating a Bluesky chat conversation fails")
+        String(
+          localized: "Couldn’t load this chat. Please try again.",
+          comment: "Error when resolving or creating a Bluesky chat conversation fails")
       case .accountChanged:
-        String(localized: "Your account changed. Open sharing again from the account you want to use.", comment: "Error when the active account switches while sharing a post to chat")
+        String(
+          localized: "Your account changed. Open sharing again from the account you want to use.",
+          comment: "Error when the active account switches while sharing a post to chat")
       }
     }
 
@@ -205,7 +213,9 @@
         case .accountSuspended, .blockedActor, .blockedSubject, .messagesDisabled, .notFollowedBySender:
           return ShareRecipientError.unavailable.localizedDescription
         case .recipientNotFound:
-          return String(localized: "This account could not be found. Try another recipient.", comment: "Error when the chat recipient account does not exist")
+          return String(
+            localized: "This account could not be found. Try another recipient.",
+            comment: "Error when the chat recipient account does not exist")
         }
       }
       if let error = error as? ShareRecipientError { return error.localizedDescription }
@@ -275,8 +285,11 @@
         searchResults = results.filter { $0.did.didString() != self.accountDID }
       } catch {
         guard isCurrent, !Task.isCancelled, generation == searchGeneration,
-              !(error is CancellationError) else { return }
-        errorMessage = String(localized: "Couldn’t search for people. Please try again.", comment: "Error when searching for chat recipients fails")
+          !(error is CancellationError)
+        else { return }
+        errorMessage = String(
+          localized: "Couldn’t search for people. Please try again.",
+          comment: "Error when searching for chat recipients fails")
       }
     }
 
@@ -293,7 +306,8 @@
         return convoId
       } catch {
         guard isCurrent, !Task.isCancelled, generation == selectionGeneration,
-              !(error is CancellationError) else { return nil }
+          !(error is CancellationError)
+        else { return nil }
         errorMessage = ShareRecipientError.message(for: error)
         return nil
       }
@@ -301,7 +315,8 @@
 
     static func canMessage(_ profile: AppBskyActorDefs.ProfileViewBasic) -> Bool {
       guard profile.viewer?.blockedBy != true, profile.viewer?.blocking == nil,
-            profile.viewer?.blockingByList == nil else { return false }
+        profile.viewer?.blockingByList == nil
+      else { return false }
       switch profile.associated?.chat?.allowIncoming {
       case "all": return true
       case "following", nil: return profile.viewer?.followedBy != nil
@@ -355,7 +370,8 @@
           }
           try Task.checkCancellation()
           guard isOriginValid(),
-                case .performed(let response) = availability else { throw ShareRecipientError.accountChanged }
+            case .performed(let response) = availability
+          else { throw ShareRecipientError.accountChanged }
           guard (200...299).contains(response.responseCode), let data = response.data else {
             throw ShareRecipientError.lookupFailed
           }
@@ -370,7 +386,8 @@
           }
           try Task.checkCancellation()
           guard isOriginValid(),
-                case .performed(let created) = creation else { throw ShareRecipientError.accountChanged }
+            case .performed(let created) = creation
+          else { throw ShareRecipientError.accountChanged }
           guard (200...299).contains(created.responseCode), let convo = created.data?.convo else {
             throw ShareRecipientError.lookupFailed
           }
@@ -393,10 +410,12 @@
     @State private var searchText = ""
     @State private var model: ShareRecipientSelectionModel
     @State private var selectionTask: Task<Void, Never>?
-    @State private var mlsConversations: [MLSConversationModel] = []
-    @State private var mlsParticipants: [String: [MLSParticipantViewModel]] = [:]
+    @State private var mlsLoader = MLSShareConversationLoader()
     let onSelectConversation: ((String) -> Void)?
     let conversations: [ChatBskyConvoDefs.ConvoView]?
+
+    private var mlsConversations: [MLSConversationModel] { mlsLoader.conversations }
+    private var mlsParticipants: [String: [MLSParticipantViewModel]] { mlsLoader.participants }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -441,9 +460,12 @@
           }
           let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: currentUserDID) }
           let active = others.isEmpty ? participants : others
-          let names = active.prefix(2).map { $0.displayName?.isEmpty == false ? ($0.displayName ?? $0.handle) : "@\($0.handle)" }
+          let names = active.prefix(2).map {
+            $0.displayName?.isEmpty == false ? ($0.displayName ?? $0.handle) : "@\($0.handle)"
+          }
           guard !names.isEmpty else {
-            return String(localized: "Encrypted Chat", comment: "Fallback title for an unnamed encrypted chat in Share to Chat")
+            return String(
+              localized: "Encrypted Chat", comment: "Fallback title for an unnamed encrypted chat in Share to Chat")
           }
           if active.count > 2 {
             return "\(names.joined(separator: ", ")) +\(active.count - 2)"
@@ -502,11 +524,16 @@
           VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
               if let profile = appState.currentUserProfile {
-                Text("Sharing as @\(profile.handle.description)", comment: "Header showing which account is sharing a post to chat — variable is the user's handle.")
-                  .font(.subheadline.weight(.semibold))
+                Text(
+                  "Sharing as @\(profile.handle.description)",
+                  comment: "Header showing which account is sharing a post to chat — variable is the user's handle."
+                )
+                .font(.subheadline.weight(.semibold))
               } else {
-                Text("Sharing from your account", comment: "Header showing the current account is sharing a post to chat")
-                  .font(.subheadline.weight(.semibold))
+                Text(
+                  "Sharing from your account", comment: "Header showing the current account is sharing a post to chat"
+                )
+                .font(.subheadline.weight(.semibold))
               }
               Text("Choose a chat, then review the post and press Send.")
                 .font(.footnote)
@@ -546,6 +573,7 @@
             Button("Cancel", systemImage: "xmark") {
               model.cancel()
               selectionTask?.cancel()
+              mlsLoader.cancel()
               onDismiss()
             }
           }
@@ -573,12 +601,14 @@
         if isInvalidated {
           model.cancel()
           selectionTask?.cancel()
+          mlsLoader.cancel()
           onDismiss()
         }
       }
       .onDisappear {
         model.cancel()
         selectionTask?.cancel()
+        mlsLoader.cancel()
       }
     }
 
@@ -616,7 +646,8 @@
       ScrollView {
         LazyVStack(spacing: 0) {
           if searchText.isEmpty && !recentTargets.isEmpty {
-            sectionHeader(LocalizedStringResource("RECENT", comment: "Uppercase section header for recent chat conversations"))
+            sectionHeader(
+              LocalizedStringResource("RECENT", comment: "Uppercase section header for recent chat conversations"))
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(spacing: Space.lg) {
                 ForEach(recentTargets) { target in
@@ -635,7 +666,9 @@
                 title: profile.displayName ?? profile.handle.description,
                 subtitle: ShareRecipientSelectionModel.canMessage(profile)
                   ? "@\(profile.handle)"
-                  : String(localized: "Not available for messages", comment: "Subtitle when a search result cannot receive Bluesky chat messages"),
+                  : String(
+                    localized: "Not available for messages",
+                    comment: "Subtitle when a search result cannot receive Bluesky chat messages"),
                 avatarURL: profile.avatar?.uriString(),
                 isSelected: false,
                 showDivider: profile.did != model.searchResults.last?.did,
@@ -649,7 +682,9 @@
           // Existing conversations (Bluesky + Encrypted)
           if searchText.isEmpty || (!searchText.isEmpty && !filteredTargets.isEmpty) {
             if !searchText.isEmpty && !model.searchResults.isEmpty {
-              sectionHeader(LocalizedStringResource("CONVERSATIONS", comment: "Uppercase section header for existing chat conversations"))
+              sectionHeader(
+                LocalizedStringResource(
+                  "CONVERSATIONS", comment: "Uppercase section header for existing chat conversations"))
             }
 
             ForEach(filteredTargets) { target in
@@ -724,13 +759,13 @@
       let participants: [MLSParticipantViewModel]? =
         conversation.isGroupConversation
         ? conversation.displayMembersExcludingCurrentUser(currentUserDID: userDID).map { member in
-            MLSParticipantViewModel(
-              id: member.did.didString(),
-              handle: member.handle.description,
-              displayName: member.displayName,
-              avatarURL: member.finalAvatarURL()
-            )
-          }
+          MLSParticipantViewModel(
+            id: member.did.didString(),
+            handle: member.handle.description,
+            displayName: member.displayName,
+            avatarURL: member.finalAvatarURL()
+          )
+        }
         : nil
 
       ModernRecipientRow(
@@ -869,58 +904,18 @@
       }
       .buttonStyle(.plain)
       .accessibilityLabel(
-        Text("\(title), encrypted chat", comment: "Accessibility label for encrypted conversation chip in Share to Chat")
+        Text(
+          "\(title), encrypted chat", comment: "Accessibility label for encrypted conversation chip in Share to Chat")
       )
     }
 
     @MainActor
     private func loadEncryptedConversationsIfNeeded() async {
-      guard conversations == nil,
-            isValidOrigin,
-            appState.isMLSRuntimeAllowed,
-            let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      guard conversations == nil, isValidOrigin, appState.isMLSRuntimeAllowed else {
         return
       }
-      let userDID = appState.userDID
-      do {
-        let rows = try await coordinator.listConversations(limit: 100)
-        guard !Task.isCancelled, isValidOrigin, appState.userDID == userDID else { return }
-        let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-        let deletedForMe = MLSDeletedForMe(accountDID: userDID, defaults: defaults)
-        let loaded = rows
-          .map { MLSConversationModel(row: $0, currentUserDID: userDID) }
-          .filter {
-            MLSConversationIdentityBoundary.isCanonicalStableID($0.conversationID)
-              && !deletedForMe.isHidden($0.conversationID, latestMessageAt: $0.lastMessageAt)
-          }
-
-        var membersByConvo: [String: [String]] = [:]
-        var allDIDs = Set<String>()
-        for convo in loaded {
-          if let members = try? await coordinator.listMembers(conversationId: convo.conversationID) {
-            membersByConvo[convo.conversationID] = members
-            for did in members { allDIDs.insert(did) }
-          }
-        }
-        guard !Task.isCancelled, isValidOrigin, appState.userDID == userDID else { return }
-        let profiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
-        var resolvedParticipants: [String: [MLSParticipantViewModel]] = [:]
-        for (convoID, dids) in membersByConvo {
-          resolvedParticipants[convoID] = dids.map { did in
-            let canonical = MLSProfileEnricher.canonicalDID(did)
-            let profile = profiles[canonical] ?? profiles[did]
-            return MLSParticipantViewModel(
-              id: did,
-              handle: profile?.handle ?? did.split(separator: ":").last.map(String.init) ?? did,
-              displayName: profile?.displayName,
-              avatarURL: profile?.avatarURL
-            )
-          }
-        }
-        mlsConversations = loaded
-        mlsParticipants = resolvedParticipants
-      } catch {
-        // Non-fatal: Bluesky conversations remain available.
+      await mlsLoader.load(appState: appState) {
+        isValidOrigin
       }
     }
 
@@ -933,7 +928,8 @@
         VStack(spacing: 6) {
           if conversation.isGroupConversation {
             MLSGroupAvatarView(
-              participants: conversation
+              participants:
+                conversation
                 .displayMembersExcludingCurrentUser(currentUserDID: userDID)
                 .map { member in
                   MLSParticipantViewModel(
@@ -972,7 +968,8 @@
 
     private func shareToConversation(_ conversation: ChatBskyConvoDefs.ConvoView) {
       guard isValidOrigin, !model.isSelecting, !conversation.isLockedForSending,
-            conversation.members.contains(where: { $0.did.didString() == model.accountDID }) else { return }
+        conversation.members.contains(where: { $0.did.didString() == model.accountDID })
+      else { return }
       finishSelection(convoId: conversation.id, isMLS: false)
     }
 
@@ -1000,14 +997,15 @@
         navigation.tabSelection?(AppNavigationManager.chatTabIndex)
         // A tab-selection callback can synchronously invalidate its context.
         guard isValidOrigin else { return }
-        PendingChatShareStore.shared.stage(PendingChatShare(
-          originSceneID: sceneContext.sceneID,
-          accountDID: model.accountDID,
-          convoId: convoId,
-          postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
-          previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
-          mlsPostEmbed: isMLS ? PendingChatShare.makeMLSPostEmbed(from: post) : nil
-        ))
+        PendingChatShareStore.shared.stage(
+          PendingChatShare(
+            originSceneID: sceneContext.sceneID,
+            accountDID: model.accountDID,
+            convoId: convoId,
+            postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
+            previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
+            mlsPostEmbed: isMLS ? PendingChatShare.makeMLSPostEmbed(from: post) : nil
+          ))
         if isMLS {
           ExistingConversationFinder.revealIfHidden(convoId, accountDID: model.accountDID)
           navigation.navigate(to: .mlsConversation(convoId), in: AppNavigationManager.chatTabIndex)
@@ -1181,12 +1179,12 @@
         #endif
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
-              Button {
-                  dismiss()
-              } label: {
-                  Image(systemName: "checkmark")
-              }
-              .accessibilityLabel(Text("Done", comment: "Button to close the post preview sheet"))
+            Button {
+              dismiss()
+            } label: {
+              Image(systemName: "checkmark")
+            }
+            .accessibilityLabel(Text("Done", comment: "Button to close the post preview sheet"))
           }
         }
       }
@@ -1205,10 +1203,12 @@
     @State private var messageText = ""
     @State private var selectedConversation: MLSConversationModel? = nil
     @State private var isSending = false
-    @State private var isLoading = true
-    @State private var conversations: [MLSConversationModel] = []
-    @State private var conversationParticipants: [String: [MLSParticipantViewModel]] = [:]
+    @State private var mlsLoader = MLSShareConversationLoader(initiallyLoading: true)
     @State private var showingPostPreview = false
+
+    private var isLoading: Bool { mlsLoader.isLoading }
+    private var conversations: [MLSConversationModel] { mlsLoader.conversations }
+    private var conversationParticipants: [String: [MLSParticipantViewModel]] { mlsLoader.participants }
     @FocusState private var isMessageFieldFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -1259,6 +1259,7 @@
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Cancel", systemImage: "xmark") {
+              mlsLoader.cancel()
               onDismiss()
             }
             .disabled(isSending)
@@ -1282,7 +1283,13 @@
         await loadMLSConversations()
       }
       .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
-        if isInvalidated { onDismiss() }
+        if isInvalidated {
+          mlsLoader.cancel()
+          onDismiss()
+        }
+      }
+      .onDisappear {
+        mlsLoader.cancel()
       }
     }
 
@@ -1341,9 +1348,12 @@
               .font(.system(size: 10))
               .foregroundColor(.green)
           }
-          Text("\(participants.count) members", comment: "Member count in a secure chat conversation — variable is the number of members.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          Text(
+            "\(participants.count) members",
+            comment: "Member count in a secure chat conversation — variable is the number of members."
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
         }
 
         Spacer()
@@ -1358,7 +1368,8 @@
             .foregroundStyle(.secondary)
             .imageScale(.medium)
         }
-        .accessibilityLabel(Text("Deselect conversation", comment: "Button to clear the selected conversation when sharing a post"))
+        .accessibilityLabel(
+          Text("Deselect conversation", comment: "Button to clear the selected conversation when sharing a post"))
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
@@ -1385,8 +1396,8 @@
             } icon: {
               Image(systemName: "eye")
             }
-              .font(.caption.weight(.medium))
-              .foregroundStyle(.accent)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.accent)
           }
 
           Text(verbatim: "\(messageText.count.formatted(.number))/\(1000.formatted(.number.grouping(.never)))")
@@ -1469,7 +1480,10 @@
         if searchText.isEmpty {
           Text("Start a secure conversation first to share posts")
         } else {
-          Text("No secure conversations found for “\(searchText)”", comment: "Empty state message when searching secure chats yields no matches — variable is the search query.")
+          Text(
+            "No secure conversations found for “\(searchText)”",
+            comment: "Empty state message when searching secure chats yields no matches — variable is the search query."
+          )
         }
       }
       .padding(.vertical, 60)
@@ -1495,7 +1509,8 @@
               return true
             }
             if let displayName = participant.displayName,
-               displayName.localizedCaseInsensitiveContains(searchText) {
+              displayName.localizedCaseInsensitiveContains(searchText)
+            {
               return true
             }
           }
@@ -1527,7 +1542,8 @@
         let overflow = participants.count - 3
         return String(
           localized: "\(names.joined(separator: ", ")) +\(overflow)",
-          comment: "Truncated chat participant list with overflow count — first variable is formatted participant names, second is remaining member count."
+          comment:
+            "Truncated chat participant list with overflow count — first variable is formatted participant names, second is remaining member count."
         )
       }
 
@@ -1535,126 +1551,9 @@
     }
 
     private func loadMLSConversations() async {
-      isLoading = true
-      defer { isLoading = false }
-
-      let userDID = appState.userDID
-
-      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else {
-        conversations = []
-        return
+      await mlsLoader.load(appState: appState) {
+        isValidOrigin
       }
-
-      do {
-        let rows = try await mlsCoordinator.listConversations(limit: 100)
-        let loadedConversations = rows.map { MLSConversationModel(row: $0, currentUserDID: userDID) }
-        let identityRecords = loadedConversations.map {
-          MLSConversationIdentityBoundary.Record(
-            conversationID: $0.conversationID,
-            groupID: $0.groupID.hexEncodedString()
-          )
-        }
-        guard let canonicalRecords = try? MLSConversationIdentityBoundary.canonicalize(identityRecords) else {
-          logger.warning("Refusing live MLS conversations with ambiguous identity rows")
-          conversations = []
-          return
-        }
-        let canonicalIDs = Set(canonicalRecords.map(\.conversationID))
-
-        for conversation in loadedConversations {
-          if !canonicalIDs.contains(conversation.conversationID) {
-            let reason = !MLSConversationIdentityBoundary.isCanonicalStableID(conversation.conversationID)
-              ? "non-canonical conversation ID"
-              : "unresolved or ambiguous identity mapping"
-            logger.warning("Excluding non-canonical MLS conversation row from share list: conversationID=\(conversation.conversationID, privacy: .public), groupID=\(conversation.groupID.hexEncodedString(), privacy: .public), reason=\(reason, privacy: .public)")
-          }
-        }
-
-        var canonicalMembersByConvoID: [String: [MLSMemberModel]] = [:]
-        var seenConvoIDs = Set<String>()
-        conversations = loadedConversations.filter {
-          canonicalIDs.contains($0.conversationID) && seenConvoIDs.insert($0.conversationID).inserted
-        }
-        for conversation in conversations {
-          let convoID = conversation.conversationID
-          let msgRows = (try? await mlsCoordinator.listMessages(conversationId: convoID, limit: 20)) ?? []
-          var seenDIDs = Set<String>()
-          canonicalMembersByConvoID[convoID] = msgRows.compactMap { row in
-            guard seenDIDs.insert(row.senderDid).inserted else { return nil }
-            return MLSMemberModel(
-              memberID: "\(convoID):\(row.senderDid)",
-              conversationID: convoID,
-              currentUserDID: userDID,
-              did: row.senderDid
-            )
-          }
-        }
-        logger.info("Loaded \(self.conversations.count) MLS conversations for sharing")
-
-        await loadConversationParticipants(membersByConvoID: canonicalMembersByConvoID, userDID: userDID)
-      } catch {
-        logger.error("Failed to load MLS conversations: \(error)")
-        conversations = []
-      }
-    }
-
-    private func loadConversationParticipants(membersByConvoID: [String: [MLSMemberModel]], userDID: String) async {
-      var allDIDs = Set<String>()
-
-      for (_, members) in membersByConvoID {
-        for member in members {
-          allDIDs.insert(member.did)
-        }
-      }
-
-      var profilesByDID: [String: MLSProfileEnricher.ProfileData] = [:]
-      if let client = appState.atProtoClient {
-        profilesByDID = await fetchProfilesForDIDs(Array(allDIDs), client: client)
-      }
-
-      for (convoID, members) in membersByConvoID {
-        let participants = members.map { member -> MLSParticipantViewModel in
-          let profile = profilesByDID[member.did]
-          return MLSParticipantViewModel(
-            id: member.did,
-            handle: profile?.handle ?? member.handle ?? member.did.split(separator: ":").last.map(String.init) ?? member.did,
-            displayName: profile?.displayName ?? member.displayName,
-            avatarURL: profile?.avatarURL
-          )
-        }
-        conversationParticipants[convoID] = participants
-      }
-    }
-
-    private func fetchProfilesForDIDs(_ dids: [String], client: ATProtoClient) async -> [String: MLSProfileEnricher.ProfileData] {
-      var profilesByDID: [String: MLSProfileEnricher.ProfileData] = [:]
-
-      let batchSize = 25
-      let batches = stride(from: 0, to: dids.count, by: batchSize).map {
-        Array(dids[$0..<min($0 + batchSize, dids.count)])
-      }
-
-      for batch in batches {
-        do {
-          let actors = try batch.map { try ATIdentifier(string: $0) }
-          let params = AppBskyActorGetProfiles.Parameters(actors: actors)
-          let (code, response) = try await client.app.bsky.actor.getProfiles(input: params)
-
-          guard code >= 200 && code < 300, let profiles = response?.profiles else {
-            continue
-          }
-
-          for profile in profiles {
-            let profileData = MLSProfileEnricher.ProfileData(from: profile)
-            profilesByDID[profileData.did] = profileData
-          }
-
-        } catch {
-          logger.error("Failed to fetch profile batch: \(error)")
-        }
-      }
-
-      return profilesByDID
     }
 
     private func sendMessage() {
@@ -1669,7 +1568,11 @@
             throw NSError(
               domain: "MLSChat",
               code: -1,
-              userInfo: [NSLocalizedDescriptionKey: String(localized: "MLS service not available", comment: "Error description when the end-to-end encrypted chat service is unavailable")]
+              userInfo: [
+                NSLocalizedDescriptionKey: String(
+                  localized: "MLS service not available",
+                  comment: "Error description when the end-to-end encrypted chat service is unavailable")
+              ]
             )
           }
 
@@ -1677,7 +1580,7 @@
           let baseText = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
           let wireText: String
           if let encoded = try? MLSMessagePayload.text(baseText, embed: .post(postEmbed)).encodeToJSON(),
-             let jsonString = String(data: encoded, encoding: .utf8)
+            let jsonString = String(data: encoded, encoding: .utf8)
           {
             wireText = jsonString
           } else {
@@ -1747,7 +1650,8 @@
         case .appBskyEmbedGalleryView(let galleryView):
           let mappedImages = galleryView.items.compactMap { item -> MLSPostImage? in
             guard case .appBskyEmbedGalleryViewImage(let image) = item,
-                  let fullsize = image.fullsize.url, let thumb = image.thumbnail.url else {
+              let fullsize = image.fullsize.url, let thumb = image.thumbnail.url
+            else {
               return nil
             }
             return MLSPostImage(
@@ -1816,7 +1720,8 @@
         let overflow = participants.count - 2
         return String(
           localized: "\(names.joined(separator: ", ")) +\(overflow)",
-          comment: "Truncated chat participant list with overflow count — first variable is formatted participant names, second is remaining member count."
+          comment:
+            "Truncated chat participant list with overflow count — first variable is formatted participant names, second is remaining member count."
         )
       }
 
@@ -1847,10 +1752,13 @@
                 .foregroundColor(.green)
             }
 
-            Text("\(participants.count) members", comment: "Member count in a secure chat conversation — variable is the number of members.")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
+            Text(
+              "\(participants.count) members",
+              comment: "Member count in a secure chat conversation — variable is the number of members."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
           }
 
           Spacer()

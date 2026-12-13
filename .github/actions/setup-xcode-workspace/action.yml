@@ -181,6 +181,35 @@ runs:
         restore-keys: |
           derived-data-v1-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
 
+    - name: Install trusted Swift macros
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      run: |
+        set -euo pipefail
+        SWIFTPM_SECURITY_DIR="$HOME/Library/org.swift.swiftpm/security"
+        trusted_macros="$(python3 scripts/verify_ios_ci_dependencies.py macro-trust)"
+        mkdir -p "$SWIFTPM_SECURITY_DIR"
+        # Keep any entries already on the machine and add Catbird's.
+        TRUSTED_MACROS="$trusted_macros" python3 - "$SWIFTPM_SECURITY_DIR/macros.json" <<'PY'
+        import json, os, sys
+        from pathlib import Path
+
+        path = Path(sys.argv[1])
+        entries = json.loads(path.read_text()) if path.is_file() else []
+        if not isinstance(entries, list):
+            raise SystemExit(f"{path} is not a JSON list")
+        for entry in json.loads(os.environ["TRUSTED_MACROS"]):
+            if entry not in entries:
+                entries.append(entry)
+        path.write_text(json.dumps(entries, indent=2) + "\n")
+        PY
+        echo "Trusted macros installed in $SWIFTPM_SECURITY_DIR/macros.json:"
+        printf '%s\n' "$trusted_macros" | python3 -c '
+        import json, sys
+        for entry in json.load(sys.stdin):
+            print("  %(packageIdentity)s %(targetName)s @ %(fingerprint)s" % entry)
+        '
+
     - name: Resolve and verify Swift packages
       shell: bash
       working-directory: ${{ inputs.working_directory }}

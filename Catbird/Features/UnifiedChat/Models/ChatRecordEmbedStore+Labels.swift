@@ -11,7 +11,7 @@ extension ChatRecordEmbedStore {
   /// policy does not trust yet would bring labels the policy ignores.
   nonisolated static func coveringLabelers(policyLabelerDIDs: [String], applied: [String]?) -> [String]? {
     guard let applied else { return nil }
-    let required = PreferencesManager.acceptLabelers(subscribedDIDs: policyLabelerDIDs).map(\.did)
+    let required = PreferencesManager.acceptLabelers(subscribedDIDs: policyLabelerDIDs).map { $0.did.didString() }
     guard Set(required) == Set(applied) else { return nil }
     return applied.sorted()
   }

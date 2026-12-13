@@ -93,6 +93,12 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     case footer
   }
 
+  private struct SlotPresence: Equatable {
+    var hasHeader = false
+    var hasPinnedHeader = false
+    var hasEmpty = false
+  }
+
   private(set) var collectionView: UICollectionView!
   private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
   private(set) var entries: [PostListEntry] = []
@@ -100,17 +106,32 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private var entryIndicesByID: [String: Int] = [:]
   private var previousEntriesByID: [String: PostListEntry] = [:]
   private var previousFooterState: PostListFooterState = .hidden
+  private var appliedSlotPresence = SlotPresence()
+  private var hasAppliedInitialSnapshot = false
   private var needsRowReconfiguration = false
-  private var snapshotRevision = 0
+  private(set) var snapshotRevision = 0
   /// A snapshot held back while the list is pulled past its top; see `applySnapshot`.
   private var deferredSnapshot: (animated: Bool, pending: Bool) = (false, false)
 
-  var headerView: AnyView?
+  private let headerSlot = PostListSlotState()
+  private let pinnedHeaderSlot = PostListSlotState()
+  private let emptySlot = PostListSlotState()
+
+  var headerView: AnyView? {
+    get { headerSlot.content }
+    set { headerSlot.updateContent(newValue) }
+  }
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
-  var pinnedHeaderView: AnyView?
+  var pinnedHeaderView: AnyView? {
+    get { pinnedHeaderSlot.content }
+    set { pinnedHeaderSlot.updateContent(newValue) }
+  }
   var rowViewBuilder: ((PostListEntry) -> AnyView)?
-  var emptyView: AnyView?
+  var emptyView: AnyView? {
+    get { emptySlot.content }
+    set { emptySlot.updateContent(newValue) }
+  }
   var hostingEnvironment = EnvironmentValues() {
     didSet {
       if oldValue.colorScheme != hostingEnvironment.colorScheme
@@ -123,12 +144,15 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
         || oldValue.displayScale != hostingEnvironment.displayScale {
         needsRowReconfiguration = true
       }
+      syncSlotEnvironments()
     }
   }
   var appState: AppState? {
     didSet {
       if oldValue !== appState {
         needsRowReconfiguration = true
+        syncSlotAppState()
+        syncSlotEnvironments()
         bindThemeObserver()
       }
     }
@@ -196,6 +220,8 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     setupCollectionView()
     setupDataSource()
     bindThemeObserver()
+    syncSlotAppState()
+    syncSlotEnvironments()
     applySnapshot()
   }
 
@@ -258,9 +284,31 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   }
 
   private func handleLiveAppearanceChange() {
+    syncSlotEnvironments()
     guard isViewLoaded, dataSource != nil else { return }
     needsRowReconfiguration = true
     applySnapshot()
+  }
+
+  private var currentSlotPresence: SlotPresence {
+    SlotPresence(
+      hasHeader: headerSlot.hasContent,
+      hasPinnedHeader: pinnedHeaderSlot.hasContent,
+      hasEmpty: emptySlot.hasContent
+    )
+  }
+
+  private func syncSlotEnvironments() {
+    let resolved = resolvedHostingEnvironment()
+    headerSlot.environment = resolved
+    pinnedHeaderSlot.environment = resolved
+    emptySlot.environment = resolved
+  }
+
+  private func syncSlotAppState() {
+    headerSlot.appState = appState
+    pinnedHeaderSlot.appState = appState
+    emptySlot.appState = appState
   }
 
   private func cancelPrefetching() {
@@ -304,6 +352,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   ) {
     self.hasMore = hasMore
     self.isLoadingMore = isLoadingMore
+    let slotPresence = currentSlotPresence
+    if hasAppliedInitialSnapshot,
+       footerState == self.footerState,
+       slotPresence == appliedSlotPresence,
+       !needsRowReconfiguration,
+       pendingScrollOffset == nil,
+       !deferredSnapshot.pending,
+       deduplicatedEntriesMatchCurrent(newEntries) {
+      return
+    }
     self.footerState = footerState
     entries.removeAll(keepingCapacity: true)
     entriesByID.removeAll(keepingCapacity: true)
@@ -319,6 +377,30 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       prefetchTasks.removeValue(forKey: id)?.cancel()
     }
     if isViewLoaded { applySnapshot(animated: animated) }
+  }
+
+  private func deduplicatedEntriesMatchCurrent(_ newEntries: [PostListEntry]) -> Bool {
+    if newEntries.count < entries.count { return false }
+    if newEntries.count == entries.count {
+      for index in entries.indices where newEntries[index].id != entries[index].id || newEntries[index] != entries[index] {
+        return false
+      }
+      return true
+    }
+    var seen = Set<String>(minimumCapacity: entries.count)
+    var currentIndex = 0
+    for entry in newEntries {
+      let id = entry.id
+      guard seen.insert(id).inserted else { continue }
+      guard currentIndex < entries.count,
+            entries[currentIndex].id == id,
+            entries[currentIndex] == entry
+      else {
+        return false
+      }
+      currentIndex += 1
+    }
+    return currentIndex == entries.count
   }
 
   func scrollToTop(animated: Bool = true) {
@@ -350,6 +432,14 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     applyRefreshStyle()
+    collectionView.registerForTraitChanges([
+      UITraitUserInterfaceStyle.self,
+      UITraitAccessibilityContrast.self,
+      UITraitPreferredContentSizeCategory.self,
+      UITraitLegibilityWeight.self
+    ]) { [weak self] (_: UICollectionView, _: UITraitCollection) in
+      self?.handleLiveAppearanceChange()
+    }
   }
 
   private func applyRefreshStyle() {
@@ -372,14 +462,6 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
     collectionView.refreshControl = refresh
     #endif
-    collectionView.registerForTraitChanges([
-      UITraitUserInterfaceStyle.self,
-      UITraitAccessibilityContrast.self,
-      UITraitPreferredContentSizeCategory.self,
-      UITraitLegibilityWeight.self,
-    ]) { [weak self] (_: UICollectionView, _: UITraitCollection) in
-      self?.handleLiveAppearanceChange()
-    }
   }
 
   func scrollViewWillEndDragging(
@@ -484,44 +566,8 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     ) { [weak self] view, _, _ in
       self?.configurePinnedHeader(view)
     }
-    let registration = UICollectionView.CellRegistration<PostListRowCell, Item> {
-      [weak self] cell, _, item in
-      guard let self else { return }
-      cell.backgroundConfiguration = .clear()
-      cell.selectedBackgroundView = nil
-      cell.directionalLayoutMargins = .zero
-      let content: AnyView
-      switch item {
-      case .header:
-        content = self.headerView ?? AnyView(EmptyView())
-      case .row(let id):
-        guard let entry = self.entriesByID[id], let rowViewBuilder = self.rowViewBuilder else {
-          cell.contentConfiguration = nil
-          return
-        }
-        content = rowViewBuilder(entry)
-      case .empty:
-        content = self.emptyView ?? AnyView(EmptyView())
-      case .footer:
-        content = AnyView(PostListPaginationFooterView(state: self.footerState) { [weak self] in
-          self?.triggerLoadMoreTask()
-        })
-      }
-      let invalidateHeight: () -> Void = { [weak self, weak cell] in
-        guard let self else { return }
-        CollectionViewCellResizeAnchor.performTopAnchoredResize(
-          in: self.collectionView,
-          for: cell
-        )
-        self.updatePinnedHeaderState()
-      }
-      let root = self.hosted(content, invalidateHeight: invalidateHeight)
-      let accountID = self.appState?.userDID
-      cell.contentConfiguration = UIHostingConfiguration {
-        // Per-item identity: a reused cell must not carry the previous row's SwiftUI state.
-        root.id(accountID).id(item)
-      }
-      .margins(.all, 0)
+    let registration = UICollectionView.CellRegistration<PostListRowCell, Item> { [weak self] cell, _, item in
+      self?.configureCell(cell, for: item)
     }
     dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) {
       collectionView, indexPath, item in
@@ -538,13 +584,62 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     }
   }
 
+  private func configureCell(_ cell: PostListRowCell, for item: Item) {
+    cell.backgroundConfiguration = .clear()
+    cell.selectedBackgroundView = nil
+    cell.directionalLayoutMargins = .zero
+    let invalidateHeight: () -> Void = { [weak self, weak cell] in
+      guard let self else { return }
+      CollectionViewCellResizeAnchor.performTopAnchoredResize(
+        in: self.collectionView,
+        for: cell
+      )
+      self.updatePinnedHeaderState()
+    }
+    let content: AnyView
+    switch item {
+    case .header:
+      let slot = headerSlot
+      cell.contentConfiguration = UIHostingConfiguration {
+        PostListSlotHostView(slot: slot, invalidateHeight: invalidateHeight)
+          .id(item)
+      }
+      .margins(.all, 0)
+      return
+    case .row(let id):
+      guard let entry = entriesByID[id], let rowViewBuilder else {
+        cell.contentConfiguration = nil
+        return
+      }
+      content = rowViewBuilder(entry)
+    case .empty:
+      let slot = emptySlot
+      cell.contentConfiguration = UIHostingConfiguration {
+        PostListSlotHostView(slot: slot, invalidateHeight: invalidateHeight)
+          .id(item)
+      }
+      .margins(.all, 0)
+      return
+    case .footer:
+      content = AnyView(PostListPaginationFooterView(state: footerState) { [weak self] in
+        self?.triggerLoadMoreTask()
+      })
+    }
+    let root = hosted(content, invalidateHeight: invalidateHeight)
+    let accountID = appState?.userDID
+    cell.contentConfiguration = UIHostingConfiguration {
+      // Per-item identity: a reused cell must not carry the previous row's SwiftUI state.
+      root.id(accountID).id(item)
+    }
+    .margins(.all, 0)
+  }
+
   private func applySnapshot(animated: Bool = false) {
     guard let dataSource else { return }
     // Applying a snapshot lays the list out again, and UIKit then clamps an offset past the
-    // top back into bounds at once: a pull, or its bounce back, snaps shut. The header is
-    // reconfigured on every apply, and a refresh started by the pull changes state while the
-    // banner is still springing back, so wait until the list is back inside its bounds.
-    // A requested scroll moves the list anyway, so it goes ahead.
+    // top back into bounds at once: a pull, or its bounce back, snaps shut. A refresh started
+    // by the pull changes state while the banner is still springing back, so wait until the
+    // list is back inside its bounds. A requested scroll moves the list anyway, so it goes ahead.
     if pendingScrollOffset == nil, isPulledPastTop {
       deferredSnapshot = (deferredSnapshot.animated || animated, true)
       return
@@ -563,9 +658,6 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
         changed.append(item)
       }
     }
-    for item in [Item.header, .empty] where previous.indexOfItem(item) != nil && snapshot.indexOfItem(item) != nil {
-      changed.append(item)
-    }
     if (needsRowReconfiguration || previousFooterState != footerState),
        previous.indexOfItem(.footer) != nil, snapshot.indexOfItem(.footer) != nil {
       changed.append(.footer)
@@ -573,6 +665,8 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     snapshot.reconfigureItems(changed)
     previousEntriesByID = entriesByID
     previousFooterState = footerState
+    appliedSlotPresence = currentSlotPresence
+    hasAppliedInitialSnapshot = true
     needsRowReconfiguration = false
     snapshotRevision &+= 1
     let revision = snapshotRevision
@@ -739,12 +833,10 @@ extension PostListCollectionController {
     return snapshot
   }
 
-  /// Points the layout at the snapshot's pinned section, sets the matching edge style, and
-  /// refreshes the visible header, which the snapshot's reconfigured items don't include.
+  /// Points the layout at the snapshot's pinned section and sets the matching edge style.
   private func preparePinnedHeader(for snapshot: NSDiffableDataSourceSnapshot<Section, Item>) {
     pinnedLayout?.pinnedSection = snapshot.indexOfSection(.content)
     applyPinnedHeaderEdgeStyle()
-    reconfigureVisiblePinnedHeaders()
   }
 
   /// The plain, separator-free list every section uses. Only the section under a pinned
@@ -801,10 +893,9 @@ extension PostListCollectionController {
   private func configurePinnedHeader(_ view: PostListPinnedHeaderView) {
     view.backgroundConfiguration = .clear()
     view.directionalLayoutMargins = .zero
-    let root = hosted(pinnedHeaderView ?? AnyView(EmptyView()))
-    let accountID = appState?.userDID
+    let slot = pinnedHeaderSlot
     view.contentConfiguration = UIHostingConfiguration {
-      root.id(accountID)
+      PostListSlotHostView(slot: slot)
     }
     .margins(.all, 0)
     if let collectionView {
@@ -814,16 +905,6 @@ extension PostListCollectionController {
         scrollView: collectionView,
         themeManager: appState?.themeManager
       )
-    }
-  }
-
-  /// Others are configured when dequeued.
-  private func reconfigureVisiblePinnedHeaders() {
-    guard pinnedHeaderView != nil, let collectionView else { return }
-    for case let view as PostListPinnedHeaderView in collectionView.visibleSupplementaryViews(
-      ofKind: UICollectionView.elementKindSectionHeader
-    ) {
-      configurePinnedHeader(view)
     }
   }
 

@@ -10,6 +10,8 @@ import PhotosUI
 
 /// A view representing a single media item in the composer
 struct MediaItemView: View {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     let item: PostComposerViewModel.MediaItem
     let onRemove: () -> Void
     let onEditAlt: () -> Void
@@ -79,32 +81,20 @@ struct MediaItemView: View {
             if !isVideo, item.image != nil, !item.isLoading, let onEditImage = onEditImage {
                 VStack {
                     HStack {
-                        if #available(iOS 26.0, macOS 26.0, *) {
-                            Button(action: onEditImage) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .appFont(size: 14)
-                                    .foregroundStyle(.white)
-                                    .padding(8)
-                            }
-                            .buttonStyle(.plain)
-                            .catbirdGlass(.regular, interactive: true)
-                            .catbirdForcedDarkTheme()
-                            .accessibilityLabel("Edit Image")
-                        } else {
-                            Button(action: onEditImage) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .appFont(size: 14)
-                                    .foregroundStyle(.white)
-                                    .padding(8)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Edit Image")
+                        Button(action: onEditImage) {
+                            Image(systemName: "slider.horizontal.3")
+                                .appFont(size: 14)
+                                .foregroundStyle(catbirdTheme.text(.primary))
+                                .padding(Space.sm)
                         }
+                        .buttonStyle(.plain)
+                        .catbirdGlass(.regular, in: Circle(), interactive: true)
+                        .accessibilityLabel("Edit Image")
                         Spacer()
                     }
                     Spacer()
                 }
-                .padding(4)
+                .padding(Space.xs)
             }
 
             // Top-right: Remove button
@@ -164,30 +154,25 @@ struct MediaItemView: View {
 
 /// The remove control drawn over composer media, matching the glass edit button on iOS 26.
 struct ComposerAttachmentRemoveLabel: View {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     var body: some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            Image(systemName: "xmark")
-                .appFont(size: 11, weight: .bold)
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
-                .catbirdGlass(.regular, in: Circle(), interactive: true)
-                .catbirdForcedDarkTheme()
-        } else {
-            Image(systemName: "xmark.circle.fill")
-                .appFont(size: 20)
-                .foregroundStyle(.white, Color(platformColor: PlatformColor.platformSystemGray3))
-                .background(Circle().fill(Color.black.opacity(0.3)))
-        }
+        Image(systemName: "xmark")
+            .appFont(size: 11, weight: .bold)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .frame(width: 26, height: 26)
+            .contentShape(Circle())
+            .catbirdGlass(.regular, in: Circle(), interactive: true)
     }
 }
 
 private struct MediaAltBadgeBackground: ViewModifier {
+    @Environment(\.catbirdTheme) private var catbirdTheme
+
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(.white)
-            .catbirdGlass(.regular, in: Capsule(), interactive: true)
-            .catbirdForcedDarkTheme()
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
     }
 }
 
