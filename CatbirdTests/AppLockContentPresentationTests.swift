@@ -24,8 +24,13 @@ final class AppLockContentPresentationTests {
     suiteNames.append(suite)
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
-    defaults.set(enabled, forKey: AppLockCoordinator.preferenceKey)
-    return AppLockCoordinator(defaults: defaults, authenticator: authenticator, now: { clock.current })
+    let store = AppLockPreferenceStore(
+      keychain: FakeAppLockKeychain(),
+      accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: defaults
+    )
+    store.setEnabled(enabled)
+    return AppLockCoordinator(preferenceStore: store, authenticator: authenticator, now: { clock.current })
   }
 
   private func relock(_ lock: AppLockCoordinator, clock: AppLockTestClock) {
@@ -68,6 +73,25 @@ final class AppLockContentPresentationTests {
       lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .withheld,
       "A sheet or popover would draw above the lock screen, so the window drops its content"
     )
+  }
+
+  @Test("Resign-active activates privacy shield for modal-presented scenes before relock withholding")
+  func resignActiveCoversModalSceneBeforeRelock() async {
+    let clock = AppLockTestClock()
+    let lock = makeCoordinator(
+      enabled: true,
+      authenticator: FakeAppLockAuthenticator(outcomes: [.success]),
+      clock: clock
+    )
+    #expect(await lock.unlock())
+
+    lock.appWillResignActive()
+    #expect(lock.shouldShowPrivacyShield(for: .launching))
+    #expect(lock.shouldConcealContent(for: .launching))
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .visible)
+
+    relock(lock, clock: clock)
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .withheld)
   }
 
   @Test("Lock off: content visible and counts as already shown")

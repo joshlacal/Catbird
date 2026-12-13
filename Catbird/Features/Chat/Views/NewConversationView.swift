@@ -606,6 +606,7 @@ struct NewConversationView: View {
       }
       .padding(32)
       .catbirdGlass(.clear, in: Radius.md.shape)
+      .catbirdForcedDarkTheme()
       .shadow(radius: 20)
     }
   }

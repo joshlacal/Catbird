@@ -308,7 +308,9 @@ struct RefinedSearchView: View {
         }
         .sheet(isPresented: $isShowingAddFeedSheet) {
             AddFeedSheet()
-                .catbirdSheetChrome(detents: [.large], dragIndicator: .visible, prefersLiquidGlass: true)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .catbirdPresentationBackground()
         }
     }
     

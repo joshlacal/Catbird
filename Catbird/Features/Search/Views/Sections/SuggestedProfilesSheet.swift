@@ -59,7 +59,9 @@ struct SuggestedProfilesSheet: View {
                 }
             }
         }
-        .catbirdSheetChrome(detents: [.medium, .large], dragIndicator: .visible, prefersLiquidGlass: true)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .catbirdPresentationBackground()
     }
     
     private var loadingView: some View {

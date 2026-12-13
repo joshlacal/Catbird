@@ -375,10 +375,6 @@ struct ModernTextEditor: View {
         .padding(.vertical, 8)
         .catbirdGlass(.regular, in: Radius.lg.shape)
         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-        .overlay(
-            Radius.lg.shape
-                .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
-        )
         .transition(.opacity.combined(with: .scale(scale: 0.95)))
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: selectionHasNonEmptyRange())
     }

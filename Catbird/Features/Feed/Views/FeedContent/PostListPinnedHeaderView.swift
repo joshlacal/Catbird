@@ -23,18 +23,83 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
   private var barHeight: CGFloat = 0
   private var backdrop: UIVisualEffectView?
   private var hairline: UIView?
+    private weak var themeManager: ThemeManager?
+    private weak var observedScrollView: UIScrollView?
+    private var backdropObserver: CatbirdUIKitBackdropObserver?
 
   /// - Parameters:
   ///   - barHeight: how far below the top of the scroll view the header pins.
-  func update(isPinned: Bool, barHeight: CGFloat, scrollView: UIScrollView) {
+    func update(
+      isPinned: Bool,
+      barHeight: CGFloat,
+      scrollView: UIScrollView,
+      themeManager: ThemeManager? = nil
+    ) {
+      self.themeManager = themeManager
+      self.observedScrollView = scrollView
+      ensureBackdropObserver()
+
+      let useOpaque = CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
+        themeManager: themeManager,
+        traitCollection: traitCollection
+      )
+
     #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, *), !useOpaque {
       updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
+          if let backdrop {
+            backdrop.alpha = 0
+          }
+          self.isPinned = isPinned
+          self.barHeight = barHeight
       return
     }
+        if #available(iOS 26.0, *) {
+          updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
+        }
     #endif
     updateBackdrop(isPinned: isPinned, barHeight: barHeight)
   }
+
+    private func ensureBackdropObserver() {
+      guard backdropObserver == nil else { return }
+      backdropObserver = CatbirdUIKitBackdropObserver { [weak self] in
+        self?.refreshBackdropAppearance()
+      }
+    }
+
+    private func refreshBackdropAppearance() {
+      if let scrollView = observedScrollView {
+        update(
+          isPinned: isPinned,
+          barHeight: barHeight,
+          scrollView: scrollView,
+          themeManager: themeManager
+        )
+      }
+      guard let backdrop else { return }
+      CatbirdUIKitBackdrop.applyBackdrop(
+        to: backdrop,
+        style: .systemChromeMaterial,
+        themeManager: themeManager,
+        surface: .elevated
+      )
+      hairline?.backgroundColor = resolvedHairlineColor()
+    }
+
+    private func resolvedHairlineColor() -> UIColor {
+      if CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
+        themeManager: themeManager,
+        traitCollection: traitCollection
+      ) {
+        return CatbirdUIKitBackdrop.borderColor(
+          themeManager: themeManager,
+          traitCollection: traitCollection,
+          role: .prominent
+        )
+      }
+      return .separator
+    }
 
   #if compiler(>=6.2)
   @available(iOS 26.0, *)
@@ -56,22 +121,38 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
       self.barHeight = barHeight
       setNeedsLayout()
     }
-    guard isPinned != self.isPinned || backdrop == nil else { return }
+      let needsCreation = backdrop == nil
+      let pinStateChanged = isPinned != self.isPinned
     self.isPinned = isPinned
     let backdrop = self.backdrop ?? makeBackdrop()
-    UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-      backdrop.alpha = isPinned ? 1 : 0
+      CatbirdUIKitBackdrop.applyBackdrop(
+        to: backdrop,
+        style: .systemChromeMaterial,
+        themeManager: themeManager,
+        surface: .elevated
+      )
+      hairline?.backgroundColor = resolvedHairlineColor()
+      let targetAlpha: CGFloat = isPinned ? 1 : 0
+      guard pinStateChanged || needsCreation || backdrop.alpha != targetAlpha else { return }
+      if UIAccessibility.isReduceMotionEnabled {
+        backdrop.alpha = targetAlpha
+      } else {
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+          backdrop.alpha = targetAlpha
+        }
     }
   }
 
   private func makeBackdrop() -> UIVisualEffectView {
-    // The material navigation bars use, which turns opaque with Reduce Transparency.
-    // design-lint:ignore:next legacy_material -- reason: Pre-iOS 26 UIKit pinned-header backdrop fallback; iOS 26 uses UIScrollEdgeElementContainerInteraction above (DECISIONS.md)
-    let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    let backdrop = CatbirdUIKitBackdrop.makeView(
+      style: .systemChromeMaterial,
+      themeManager: themeManager,
+      surface: .elevated
+    )
     backdrop.isUserInteractionEnabled = false
     backdrop.alpha = 0
     let hairline = UIView()
-    hairline.backgroundColor = .separator
+      hairline.backgroundColor = resolvedHairlineColor()
     backdrop.contentView.addSubview(hairline)
     insertSubview(backdrop, at: 0)
     self.backdrop = backdrop

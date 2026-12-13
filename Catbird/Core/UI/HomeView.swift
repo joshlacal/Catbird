@@ -12,6 +12,7 @@ struct HomeView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.mainComposeOverlayActions) private var composeOverlayActions
 
   // Navigation and state bindings
   @Binding var selectedFeed: FetchType
@@ -121,7 +122,7 @@ struct HomeView: View {
         catchUpState = nil
       }
     }
-    .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway) { _, enabled in
+      .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID)) { _, enabled in
       if !enabled {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
         if catchUpState != nil {
@@ -132,7 +133,7 @@ struct HomeView: View {
       }
     }
     .onChange(of: CopilotAvailability.isAvailable) { _, _ in
-      if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway {
+        if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID) {
         refreshCatchUpStateFromCache()
       }
     }
@@ -150,9 +151,13 @@ struct HomeView: View {
         .platformIgnoresSafeArea()
         .safeAreaInset(edge: .top, spacing: 0) {
           if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
-            ComposerOutboxBanner()
-              .padding(.horizontal, Space.screenMargin)
-              .padding(.vertical, Space.sm)
+            ComposerOutboxBanner(
+              onReviewQueue: composeOverlayActions.map { actions in
+                { actions.showDrafts() }
+              }
+            )
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.vertical, Space.sm)
           }
         }
         // Let the navigation content own bar clearance from the first layout.
@@ -185,6 +190,23 @@ struct HomeView: View {
   @ViewBuilder
   private func feedContentView(navigationPath: Binding<NavigationPath>) -> some View {
     VStack(spacing: 0) {
+      if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
+        OnboardingCommitRetryBanner(
+          pendingState: pendingRetry,
+          isRetrying: appState.onboardingManager.isRetryingPendingCommit,
+          onRetry: {
+            appState.onboardingManager.retryPendingCommit(
+              for: appState.userDID,
+              atProtoClient: appState.atProtoClient,
+              graphManager: appState.graphManager,
+              feedLibraryActions: appState.feedLibraryActions
+            )
+          },
+          onDismiss: {
+            appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
+          }
+        )
+      }
       if appState.onboardingManager.showResumableLensPill {
         ResumableLensPill(
           onOpen: { showingResumableLensTuner = true },
@@ -218,7 +240,7 @@ struct HomeView: View {
 
   private func handlePostsUpdated(_ posts: [CachedFeedViewPost]) {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
@@ -254,7 +276,7 @@ struct HomeView: View {
 
   private func refreshCatchUpStateFromCache() {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
@@ -427,8 +449,11 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
       }
 
       ToolbarItem(placement: .primaryAction) {
+        HomeQuickFilterToolbarButton(action: onOpenQuickFilter)
+      }
+
+      ToolbarItem(placement: .primaryAction) {
         SettingsAvatarToolbarButton(
-          onOpenQuickFilters: onOpenQuickFilter,
           action: onOpenSettings
         )
       }

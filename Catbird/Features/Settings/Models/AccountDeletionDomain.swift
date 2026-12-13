@@ -222,9 +222,23 @@ enum AccountDeletionConfirmationCode {
   }
 }
 
+/// Classification of an account's Encrypted Chat enrollment status before destructive deletion.
+enum AccountDeletionChatPreflightState: Equatable, Sendable {
+  /// Verified no local MLS artifacts/enrollment and zero remote registered chat devices.
+  case notEnrolled
+  /// Account is enrolled in Encrypted Chat and this device is authorized for remote erasure.
+  case approvedOnThisDevice
+  /// Account has local MLS state or remote registered chat devices, but this device is not
+  /// approved to perform remote encrypted chat erasure.
+  case requiresDeviceApproval
+  /// Remote chat device enrollment could not be verified (offline, server error, or missing session).
+  /// Fail-closed: never treated as `notEnrolled`.
+  case verificationUnavailable
+}
+
 /// Outcome of `HostedAccountDeletionSequence.run`.
 enum HostedAccountDeletionOutcome: Equatable, Sendable {
-  /// PDS account deletion, remote encrypted backup erasure, and local cleanup all completed.
+  /// PDS account deletion, remote encrypted backup erasure (if applicable), and local cleanup all completed.
   case completed
   /// PDS account deletion and local cleanup completed, while remote encrypted backup erasure
   /// was persisted in the Keychain for automatic retry on next launch.
@@ -234,16 +248,18 @@ enum HostedAccountDeletionOutcome: Equatable, Sendable {
 /// Safe destructive ordering for hosted account deletion.
 ///
 /// 1. Validates credentials (`authenticateHostedAccount`).
-/// 2. Obtains a short-lived, single-use Labyrinth erasure capability while the OAuth session is live
-///    (`prepareRemoteErasure`) without destroying any remote encrypted backups.
+/// 2. When `requiresRemoteErasure` is true, obtains a short-lived, single-use Labyrinth erasure
+///    capability while the OAuth session is live (`prepareRemoteErasure`) without destroying any
+///    remote encrypted backups. Verified `notEnrolled` accounts pass `requiresRemoteErasure: false`
+///    (or return `nil`) to skip remote Labyrinth erasure cleanly.
 /// 3. Performs best-effort Circle cleanup (`eraseCircles`).
 /// 4. Executes `com.atproto.server.deleteAccount` (`deleteHostedAccount`). If the PDS rejects the
-///    confirmation code (`InvalidToken`, `ExpiredToken`) or fails transiently, revokes/discards the
+///    confirmation code (`InvalidToken`, `ExpiredToken`) or fails transiently, revokes/discards any
 ///    unused capability and leaves all remote encrypted backups and local state intact.
-/// 5. Immediately after PDS HTTP 2xx, persists the erasure capability in the Keychain
-///    (`persistPendingErasure`), redeems it (`eraseRemoteEncryptedData`), and purges the receipt
-///    (`clearPendingErasure`) once every delivery service confirms erasure. If redemption fails
-///    transiently, the receipt stays in the Keychain for retry on next launch.
+/// 5. Immediately after PDS HTTP 2xx, if a capability was obtained, persists the erasure capability
+///    in the Keychain (`persistPendingErasure`), redeems it (`eraseRemoteEncryptedData`), and purges
+///    the receipt (`clearPendingErasure`) once every delivery service confirms erasure. If redemption
+///    fails transiently, the receipt stays in the Keychain for retry on next launch.
 /// 6. Erases remaining local Catbird data (`eraseRemainingLocalData`).
 @MainActor
 enum HostedAccountDeletionSequence {
@@ -251,8 +267,9 @@ enum HostedAccountDeletionSequence {
   static func run<Session, Capability>(
     password: String,
     confirmationToken: String,
+    requiresRemoteErasure: Bool = true,
     authenticateHostedAccount: () async throws -> Session,
-    prepareRemoteErasure: () async throws -> Capability,
+    prepareRemoteErasure: () async throws -> Capability?,
     revokeRemoteErasure: (Capability) async -> Void = { _ in },
     eraseCircles: () async -> Void = {},
     deleteHostedAccount: (Session, String) async throws -> Void,
@@ -267,7 +284,12 @@ enum HostedAccountDeletionSequence {
     }
 
     let session = try await authenticateHostedAccount()
-    let capability = try await prepareRemoteErasure()
+    let capability: Capability? =
+      if requiresRemoteErasure {
+        try await prepareRemoteErasure()
+      } else {
+        nil
+      }
 
     // Best effort: the PDS deletion below removes the same data.
     await eraseCircles()
@@ -275,20 +297,23 @@ enum HostedAccountDeletionSequence {
     do {
       try await deleteHostedAccount(session, normalizedToken)
     } catch {
-      await revokeRemoteErasure(capability)
+      if let capability {
+        await revokeRemoteErasure(capability)
+      }
       throw error
     }
 
-    try? persistPendingErasure(capability)
+    var remoteErasureConfirmed = true
+    if let capability {
+      try? persistPendingErasure(capability)
 
-    let remoteErasureConfirmed: Bool
-    do {
-      try await eraseRemoteEncryptedData(capability)
-      clearPendingErasure(capability)
-      remoteErasureConfirmed = true
-    } catch {
-      // PDS deletion already succeeded; retain the Keychain receipt for retry on next launch.
-      remoteErasureConfirmed = false
+      do {
+        try await eraseRemoteEncryptedData(capability)
+        clearPendingErasure(capability)
+      } catch {
+        // PDS deletion already succeeded; retain the Keychain receipt for retry on next launch.
+        remoteErasureConfirmed = false
+      }
     }
 
     try await eraseRemainingLocalData()

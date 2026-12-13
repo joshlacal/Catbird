@@ -41,9 +41,13 @@ struct MLSOrdinaryConversationDetailView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
-  /// Off unless the person turned on reply suggestions for encrypted chats.
-  @AppStorage(ChatSmartReplyPreference.encryptedChatsKey)
-  private var smartReplyInEncryptedChats = ChatSmartReplyPreference.encryptedChatsDefault
+    @State private var smartReplyPreferenceRevision = 0
+
+    /// Off unless the active account turned on reply suggestions for encrypted chats.
+    private var smartReplyInEncryptedChats: Bool {
+      _ = smartReplyPreferenceRevision
+      return ChatSmartReplyPreference.allowsEncryptedChats(for: appState.userDID)
+    }
 
   let conversationId: String
 
@@ -177,6 +181,7 @@ struct MLSOrdinaryConversationDetailView: View {
           composerConfig: makeComposerConfig(for: dataSource),
           onEditMessage: { message in
             guard message.canEdit else { return }
+            dataSource.replyTarget = nil
             editSession.begin(message)
           },
           onReportMessage: { message in
@@ -190,6 +195,11 @@ struct MLSOrdinaryConversationDetailView: View {
               displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
               messageId: message.id
             )
+          },
+          onReply: { message in
+            guard !message.isSystemMessage, message.canReply else { return }
+            editSession.cancel()
+            dataSource.replyTarget = message
           },
           onDeleteMessage: { message in
             guard message.canDeleteForMe else { return }
@@ -366,6 +376,9 @@ struct MLSOrdinaryConversationDetailView: View {
         await sender.processImage(from: newItem, convoId: conversationId, coordinator: appState.mlsCoordinator)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      smartReplyPreferenceRevision &+= 1
+    }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
         conversationId: conversationId,
@@ -523,6 +536,9 @@ struct MLSOrdinaryConversationDetailView: View {
         showingGroupInfo = true
       }
     }
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        smartReplyPreferenceRevision &+= 1
+      }
     .onAppear {
       controller.handleOnAppear(isChatTabActive: isChatTabActive)
       consumePendingShareIfNeeded()
@@ -796,6 +812,15 @@ struct MLSOrdinaryConversationDetailView: View {
       onEmbedRemoved: {
         dataSource.attachedEmbed = nil
         embedPreviewUIImage = nil
+      },
+      reply: dataSource.replyTarget.map {
+        ChatComposerReply(
+          senderName: $0.senderDisplayName,
+          text: dataSource.replyPreviewText(for: $0)
+        )
+      },
+      onCancelReply: {
+        dataSource.replyTarget = nil
       },
       draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,

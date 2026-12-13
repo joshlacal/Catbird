@@ -1783,11 +1783,12 @@ private struct IPadSidebarFeedTabView: View {
         .modifier(HomeFeedTitleMenuModifier(fetchType: entry.fetchType, model: feedContext))
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
-            SettingsAvatarToolbarButton(
-              onOpenQuickFilters: {
-                showingQuickFilter = true
-              }
-            ) {
+            HomeQuickFilterToolbarButton {
+              showingQuickFilter = true
+            }
+          }
+          ToolbarItem(placement: .primaryAction) {
+            SettingsAvatarToolbarButton {
               sceneContext.presentSettings(.home)
             }
           }

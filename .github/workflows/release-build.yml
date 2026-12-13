@@ -4,24 +4,9 @@ name: Release Build
 # compilation, product validation, and dwarf-with-dsym generation preserved
 # from Catbird.xcodeproj/project.pbxproj.
 
+# Runs on main pushes and on-demand dispatch rather than every small PR to avoid
+# queuing duplicate whole-module Release archives on xcode-27 runners.
 on:
-  pull_request:
-    paths:
-      - "Catbird/**"
-      - "CatbirdFeedWidget/**"
-      - "CatbirdNotificationWidget/**"
-      - "NotificationServiceExtension/**"
-      - "SharedDraftImporter/**"
-      - "Catbird.xcodeproj/**"
-      - "Packages/**"
-      - "Package.resolved"
-      - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-      - "Telemetry.xcconfig"
-      - ".github/actions/setup-xcode-workspace/**"
-      - ".github/workflows/release-build.yml"
-      - ".github/ci/ios-dependencies.json"
-      - "ci_scripts/macros.json"
-      - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main]
     paths:

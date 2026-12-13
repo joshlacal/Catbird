@@ -157,6 +157,7 @@ final class AppStateManager {
       let newDID = lifecycle.userDID
       Self.activeUserDIDBox.withLock { $0 = newDID }
       publishPushPresence()
+      syncAppLockRoutingState()
     }
   }
 
@@ -316,10 +317,42 @@ final class AppStateManager {
   /// E2E PDS URL (optional, for custom domains)
   private var e2ePdsURL: String?
 
+  /// Keeps `SceneRouteCoordinator` paused while App Lock withholds content and
+  /// replays any deferred notification taps once unlock succeeds and an account is active.
+  private func syncAppLockRoutingState() {
+    let withholding = appLock.shouldWithholdContent(for: lifecycle)
+    SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
+    if case .unauthenticated = lifecycle {
+      DeferredNotificationTapQueue.shared.clear()
+      return
+    }
+    guard !withholding, case .authenticated(let appState) = lifecycle else { return }
+    let deferredTaps = DeferredNotificationTapQueue.shared.drain()
+    for userInfo in deferredTaps {
+      #if os(iOS)
+        if let type = userInfo["type"] as? String,
+           type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
+          Task { @MainActor in
+            if let coordinator = await appState.getOrOpenMLSCoordinator() {
+              try? await coordinator.resumeFromBackground()
+              _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+            }
+          }
+          continue
+        }
+      #endif
+      appState.notificationManager.handleNotificationTap(userInfo: userInfo) {}
+    }
+  }
+
   // MARK: - Initialization
 
   private init() {
     logger.info("AppStateManager initialized")
+    syncAppLockRoutingState()
+    _ = appLock.addLockStateObserver { [weak self] _ in
+      self?.syncAppLockRoutingState()
+    }
 
     // Test-harness launch arguments are compiled out of release builds.
     #if DEBUG
@@ -988,7 +1021,7 @@ final class AppStateManager {
       accessOrder.removeAll { $0 == currentUserDID }
       await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
-      ChatPendingSendStore.shared.removeAll(accountDID: currentUserDID)
+      await ChatPendingSendStore.shared.removeAllAndWait(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
@@ -1248,7 +1281,7 @@ final class AppStateManager {
     try await previousState.retireAfterAccountSwitch()
     authenticatedStates.removeValue(forKey: previousDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: previousDID)
-    ChatPendingSendStore.shared.removeAll(accountDID: previousDID)
+    await ChatPendingSendStore.shared.removeAllAndWait(accountDID: previousDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: previousDID)
     accessOrder.removeAll { $0 == previousDID }
   }
@@ -1632,21 +1665,30 @@ final class AppStateManager {
     )
   }
 
-  /// Remove a specific account completely and destroy all persisted MLS data
-  func removeAccount(_ userDID: String) async throws {
-    logger.info("🗑️ Removing account state and completely destroying MLS data: \(userDID)")
+  /// Remove a specific account from local state.
+  ///
+  /// Keeps encrypted chats, MLS keys, Circle keys, and on-device Ask Catbird history by default
+  /// so signing back in resumes them. Pass `erasingChats: true` to retire the MLS device and wipe
+  /// all local data for this account.
+  func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws {
+    logger.info("🗑️ Removing account state: \(userDID) (erasingChats: \(erasingChats))")
 
     if let appState = authenticatedStates[userDID] {
-      await appState.eraseMLSFromThisDevice()
+      if erasingChats {
+        await appState.eraseMLSFromThisDevice()
+      } else {
+        await appState.closeMLSForSignOut()
+      }
       appState.cleanup()
-    } else {
+    } else if erasingChats {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
+    let purgeScope: AccountLocalDataPurgeScope = erasingChats ? .allLocalData : .rebuildableCachesOnly
+    await AccountLocalDataPurger.purge(accountDID: userDID, scope: purgeScope)
     SensitiveTempFileStore.purgeAll()
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
-    ChatPendingSendStore.shared.removeAll(accountDID: userDID)
+    await ChatPendingSendStore.shared.removeAllAndWait(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
     TrendingTopicsDiskCache.remove(accountDID: userDID)
