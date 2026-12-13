@@ -115,4 +115,99 @@ struct CopilotAvailabilityTests {
     #expect(probes == 2)
     store.setApplicationActive(false)
   }
+
+  @Test func requiresNewerOSMessageMatchesCurrentPlatform() {
+    let message = CopilotAvailability.unavailableMessage(for: .requiresNewerOS)
+    #if os(macOS)
+      #expect(message == "Ask Catbird requires macOS 26 or later.")
+    #else
+      #expect(message == "Ask Catbird requires iOS 26 or later.")
+    #endif
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func refreshAsyncUpdatesStatusOffMainActor() async {
+    let store = CopilotAvailabilityStore(
+      featureEnabled: { true },
+      readModelStatus: { .modelNotReady }
+    )
+    #expect(store.status == .modelNotReady)
+
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      withObservationTracking {
+        _ = store.status
+      } onChange: {
+        continuation.resume()
+      }
+      store.refreshAsync { .available }
+    }
+    #expect(store.status == .available)
+  }
+
+  @Test func settingsAvailabilityPresentationGatesControlsAndOpenSettings() {
+    let cloudUnavailable = CopilotCloudStatus.unavailable(
+      "Private Cloud Compute requires iOS 27 or macOS 27 or later. You can continue using On Device."
+    )
+
+    let available = AskCatbirdSettingsAvailabilityPresentation(status: .available)
+    #expect(available.isAvailable)
+    #expect(!available.showsAvailabilityBanner)
+    #expect(!available.showsOpenSettingsAction)
+    #expect(!available.controlsDisabled)
+    #expect(available.bannerTitle == nil)
+    #expect(available.bannerMessage == nil)
+    #expect(available.modelFooter(cloudStatus: cloudUnavailable) == cloudUnavailable.unavailableReason)
+
+    let notEnabled = AskCatbirdSettingsAvailabilityPresentation(status: .appleIntelligenceNotEnabled)
+    #expect(!notEnabled.isAvailable)
+    #expect(notEnabled.showsAvailabilityBanner)
+    #expect(notEnabled.showsOpenSettingsAction)
+    #expect(notEnabled.controlsDisabled)
+    #expect(notEnabled.bannerTitle == "Apple Intelligence Is Off")
+    #expect(notEnabled.bannerMessage == CopilotAvailability.unavailableMessage(for: .appleIntelligenceNotEnabled))
+    #expect(!notEnabled.modelFooter(cloudStatus: cloudUnavailable).contains("continue using On Device"))
+    #expect(!notEnabled.quietAssistsFooter.contains("continue using On Device"))
+
+    let otherUnavailableStatuses: [CopilotAvailability.Status] = [
+      .modelNotReady,
+      .requiresNewerOS,
+      .deviceNotEligible,
+      .disabled
+    ]
+    for status in otherUnavailableStatuses {
+      let presentation = AskCatbirdSettingsAvailabilityPresentation(status: status)
+      #expect(!presentation.isAvailable)
+      #expect(presentation.showsAvailabilityBanner)
+      #expect(!presentation.showsOpenSettingsAction)
+      #expect(presentation.controlsDisabled)
+      #expect(presentation.bannerTitle != nil)
+      #expect(presentation.bannerMessage == CopilotAvailability.unavailableMessage(for: status))
+      #expect(!presentation.modelFooter(cloudStatus: cloudUnavailable).contains("continue using On Device"))
+    }
+  }
+
+  @Test func settingsCatalogRetainsAskCatbirdEntryControlsAndUpdatedScope() {
+    let homeScreens = SettingsCatalog.homeGroups.flatMap(\.1)
+    #expect(homeScreens.contains(.askCatbird))
+
+    let screenEntry = SettingsCatalog.entries.first {
+      $0.target == SettingsTarget(screen: .askCatbird, control: nil)
+    }
+    #expect(screenEntry?.scope == "Model & history for current account; Quiet Assists on this device")
+
+    let expectedControls = [
+      "askCatbird.modelRoute",
+      "askCatbird.threadSummarizePill",
+      "askCatbird.composerWritingTools",
+      "askCatbird.catchUpPrompt",
+      "askCatbird.history",
+      "askCatbird.clearHistory"
+    ]
+    for controlID in expectedControls {
+      let matches = SettingsCatalog.entries.contains {
+        $0.target == SettingsTarget(screen: .askCatbird, control: SettingsControlID(rawValue: controlID))
+      }
+      #expect(matches)
+    }
+  }
 }

@@ -31,7 +31,6 @@
 		21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D00030000000E /* CatbirdShared */; };
 		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
 		218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A4300B678A00215DE7 /* BluemojiKit */; };
-		218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 218B7A8B2D70B1AE0053987F /* LazyPager */; };
 		219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 219DA5B82EED838E00F717FA /* EmojiKit */; };
 		219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58022EBC27F500C8D6F2 /* Security.framework */; };
 		219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58042EBC27FF00C8D6F2 /* Foundation.framework */; };
@@ -376,7 +375,6 @@
 				218866B0300B7000000000A1 /* PetrelOzone in Frameworks */,
 				219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */,
 				2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */,
-				218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */,
 				219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */,
 				217ECDA92EB4268100BD113B /* Mantis in Frameworks */,
 				218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */,
@@ -537,7 +535,6 @@
 				212E94682D6183D600D3E1DD /* Nuke */,
 				212E946A2D6183D600D3E1DD /* NukeExtensions */,
 				212E946C2D6183D600D3E1DD /* NukeUI */,
-				218B7A8B2D70B1AE0053987F /* LazyPager */,
 				21E108292D70BE6F0030A71C /* OrderedCollections */,
 				215ADE7E2E847268003F0DA4 /* Sentry */,
 				217ECDA82EB4268100BD113B /* Mantis */,
@@ -734,7 +731,6 @@
 			packageReferences = (
 				212E94672D6183D600D3E1DD /* XCRemoteSwiftPackageReference "Nuke" */,
 				2194B3C42D70AA13004268BE /* XCRemoteSwiftPackageReference "swift-collections" */,
-				218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */,
 				215ADE7D2E847268003F0DA4 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 				217ECDA72EB4268100BD113B /* XCRemoteSwiftPackageReference "Mantis" */,
 				21FFA2392EBB8450009825BD /* XCRemoteSwiftPackageReference "SQLCipher.swift" */,
@@ -1857,14 +1853,6 @@
 				kind = branch;
 			};
 		};
-		218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/gh123man/LazyPager";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.7;
-			};
-		};
 		2194B3C42D70AA13004268BE /* XCRemoteSwiftPackageReference "swift-collections" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/apple/swift-collections.git";
@@ -1886,7 +1874,7 @@
 			repositoryURL = "https://github.com/sqlcipher/SQLCipher.swift.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 4.11.0;
+				minimumVersion = 4.20.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1979,11 +1967,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */;
 			productName = BluemojiKit;
-		};
-		218B7A8B2D70B1AE0053987F /* LazyPager */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 218B7A8A2D70B1AE0053987F /* XCRemoteSwiftPackageReference "LazyPager" */;
-			productName = LazyPager;
 		};
 		219DA5B82EED838E00F717FA /* EmojiKit */ = {
 			isa = XCSwiftPackageProductDependency;
