@@ -44,22 +44,22 @@ struct AskCatbirdSettingsView: View {
 
   private var threadSummaryBinding: Binding<Bool> {
     Binding(
-      get: { settings.showThreadSummarizePill },
-      set: { settings.showThreadSummarizePill = $0 }
+      get: { settings.showThreadSummarizePill(for: appState.userDID) },
+      set: { settings.setShowThreadSummarizePill($0, for: appState.userDID) }
     )
   }
 
   private var composerWritingToolsBinding: Binding<Bool> {
     Binding(
-      get: { settings.showComposerWritingTools },
-      set: { settings.showComposerWritingTools = $0 }
+      get: { settings.showComposerWritingTools(for: appState.userDID) },
+      set: { settings.setShowComposerWritingTools($0, for: appState.userDID) }
     )
   }
 
   private var catchUpBinding: Binding<Bool> {
     Binding(
-      get: { settings.offerCatchUpAfterTimeAway },
-      set: { settings.offerCatchUpAfterTimeAway = $0 }
+      get: { settings.offerCatchUpAfterTimeAway(for: appState.userDID) },
+      set: { settings.setOfferCatchUpAfterTimeAway($0, for: appState.userDID) }
     )
   }
 
@@ -73,14 +73,6 @@ struct AskCatbirdSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
-      SettingsScopeSection(
-        scope: String(
-          localized: "Model & history for current account; Quiet Assists on this device",
-          comment:
-            "Scope value indicating Ask Catbird model and history apply to the current account while Quiet Assists apply to this device."
-        )
-      )
-
       if availability.showsAvailabilityBanner {
         AskCatbirdAvailabilityBannerSection(
           presentation: availability,
@@ -100,6 +92,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("Current account on this device")
         Picker("Default Model", selection: routeBinding) {
           Label("Private Cloud Compute", systemImage: "lock.icloud")
             .tag(CopilotModelRoute.privateCloudCompute)
@@ -116,6 +109,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("This device")
         Toggle("Long-Thread Summary Pill", isOn: threadSummaryBinding)
           .disabled(availability.controlsDisabled)
           .settingsControl(.init(rawValue: "askCatbird.threadSummarizePill"))
@@ -134,6 +128,7 @@ struct AskCatbirdSettingsView: View {
       }
 
       Section {
+        scopeRow("Current account on this device")
         Button {
           historySheetAccountDID = appState.userDID
           pendingConversationID = nil
@@ -231,6 +226,18 @@ struct AskCatbirdSettingsView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("This deletes every saved Ask Catbird conversation for this account.")
+    }
+  }
+
+  private func scopeRow(_ scope: LocalizedStringKey) -> some View {
+    LabeledContent {
+      Text(scope)
+    } label: {
+      Text(
+        "Applies to",
+        comment:
+          "Settings row label indicating whether a setting applies to the current account or this device."
+      )
     }
   }
 

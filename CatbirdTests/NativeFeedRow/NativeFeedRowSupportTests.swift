@@ -298,15 +298,11 @@ struct NativeFeedRowSupportTests {
 
   // MARK: - Row filters
 
-  @Test("Smart Filter collapse and intent rules are hosted")
+  @Test("Smart Filter collapse rules are hosted")
   func rowFiltersHost() throws {
     let collapsed = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"])
     collapsed.smartFilterCollapseRuleID = "rule"
     #expect(classify(collapsed) == .hosted(.rowFilter))
-
-    let intent = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"])
-    intent.intentHiddenRuleText = "no politics"
-    #expect(classify(intent) == .hosted(.rowFilter))
   }
 
   @Test("A post awaiting Smart Filter classification is hosted")

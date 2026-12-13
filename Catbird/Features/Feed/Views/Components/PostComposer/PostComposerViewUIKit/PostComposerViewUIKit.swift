@@ -762,7 +762,7 @@ struct PostComposerViewUIKit: View {
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
     ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
-      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools,
+      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,
       accountDID: appState.userDID,
       isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
