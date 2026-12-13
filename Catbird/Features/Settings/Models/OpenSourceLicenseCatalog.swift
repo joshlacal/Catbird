@@ -18,24 +18,23 @@ enum OpenSourceLicenseCatalog {
     OpenSourceLicense(name: "AdaptiveGlyphKit", author: "Josh LaCalamito", version: "0.1.0", url: URL(string: "https://github.com/joshlacal/AdaptiveGlyphKit")!, license: "MIT", text: text0),
     OpenSourceLicense(name: "EmojiKit", author: "Daniel Saidi", version: "2.5.0", url: URL(string: "https://github.com/danielsaidi/EmojiKit")!, license: "MIT", text: text1),
     OpenSourceLicense(name: "GRDB", author: "Gwendal Roué", version: "7.11.1", url: URL(string: "https://github.com/groue/GRDB.swift")!, license: "MIT", text: text2),
-    OpenSourceLicense(name: "LazyPager", author: "Brian Floersch", version: "1.2.1", url: URL(string: "https://github.com/gh123man/LazyPager")!, license: "MIT", text: text3),
-    OpenSourceLicense(name: "Mantis", author: "Yingtao Guo", version: "1.9.0", url: URL(string: "https://github.com/guoyingtao/Mantis")!, license: "MIT", text: text4),
-    OpenSourceLicense(name: "Nuke", author: "Alexander Grebenyuk", version: "12.9.0", url: URL(string: "https://github.com/kean/Nuke")!, license: "MIT", text: text5),
-    OpenSourceLicense(name: "Petrel", author: "Josh LaCalamito", version: nil, url: URL(string: "https://github.com/joshlacal/Petrel")!, license: "MIT", text: text6),
-    OpenSourceLicense(name: "Pkl Swift", author: "Apple Inc.", version: "0.10.0", url: URL(string: "https://github.com/apple/pkl-swift")!, license: "Apache 2.0", text: text7),
-    OpenSourceLicense(name: "SemanticVersion", author: "Swift Package Index", version: "0.5.3", url: URL(string: "https://github.com/SwiftPackageIndex/SemanticVersion")!, license: "Apache 2.0", text: text8),
-    OpenSourceLicense(name: "Sentry", author: "Sentry", version: "8.58.4", url: URL(string: "https://github.com/getsentry/sentry-cocoa")!, license: "MIT", text: text9),
-    OpenSourceLicense(name: "SQLCipher.swift", author: "Zetetic", version: "4.18.0", url: URL(string: "https://github.com/sqlcipher/SQLCipher.swift")!, license: "BSD", text: text10),
-    OpenSourceLicense(name: "Swift ASN.1", author: "Apple Inc.", version: "1.7.4", url: URL(string: "https://github.com/apple/swift-asn1")!, license: "Apache 2.0", text: text11),
-    OpenSourceLicense(name: "Swift Async DNS Resolver", author: "Apple Inc.", version: "0.8.1", url: URL(string: "https://github.com/apple/swift-async-dns-resolver")!, license: "Apache 2.0", text: text12),
-    OpenSourceLicense(name: "Swift Collections", author: "Apple Inc.", version: "1.7.7", url: URL(string: "https://github.com/apple/swift-collections")!, license: "Apache 2.0", text: text13),
-    OpenSourceLicense(name: "Swift Crypto", author: "Apple Inc.", version: "5.1.1", url: URL(string: "https://github.com/apple/swift-crypto")!, license: "Apache 2.0", text: text14),
-    OpenSourceLicense(name: "Swift Logging API", author: "Apple Inc.", version: "1.17.0", url: URL(string: "https://github.com/apple/swift-log")!, license: "Apache 2.0", text: text15),
-    OpenSourceLicense(name: "Swift Serialization (SIMD fork)", author: "Apple Inc. and the Swift project authors", version: "0.3.0", url: URL(string: "https://github.com/joshlacal/swift-serialization-simd")!, license: "Apache 2.0", text: text13),
-    OpenSourceLicense(name: "Swift System", author: "Apple Inc.", version: "1.8.1", url: URL(string: "https://github.com/apple/swift-system")!, license: "Apache 2.0", text: text13),
-    OpenSourceLicense(name: "swift-secp256k1", author: "Timechain Software Initiative, Inc.", version: "0.25.1", url: URL(string: "https://github.com/21-DOT-DEV/swift-secp256k1")!, license: "MIT", text: text16),
-    OpenSourceLicense(name: "SwiftCBOR", author: "Val Packett", version: "0.6.0", url: URL(string: "https://github.com/valpackett/SwiftCBOR")!, license: "Unlicense", text: text17),
-    OpenSourceLicense(name: "Zstandard", author: "Meta Platforms, Inc.", version: "1.5.7", url: URL(string: "https://github.com/facebook/zstd")!, license: "BSD", text: text18),
+    OpenSourceLicense(name: "Mantis", author: "Yingtao Guo", version: "1.9.0", url: URL(string: "https://github.com/guoyingtao/Mantis")!, license: "MIT", text: text3),
+    OpenSourceLicense(name: "Nuke", author: "Alexander Grebenyuk", version: "12.9.0", url: URL(string: "https://github.com/kean/Nuke")!, license: "MIT", text: text4),
+    OpenSourceLicense(name: "Petrel", author: "Josh LaCalamito", version: nil, url: URL(string: "https://github.com/joshlacal/Petrel")!, license: "MIT", text: text5),
+    OpenSourceLicense(name: "Pkl Swift", author: "Apple Inc.", version: "0.10.0", url: URL(string: "https://github.com/apple/pkl-swift")!, license: "Apache 2.0", text: text6),
+    OpenSourceLicense(name: "SemanticVersion", author: "Swift Package Index", version: "0.5.3", url: URL(string: "https://github.com/SwiftPackageIndex/SemanticVersion")!, license: "Apache 2.0", text: text7),
+    OpenSourceLicense(name: "Sentry", author: "Sentry", version: "8.58.4", url: URL(string: "https://github.com/getsentry/sentry-cocoa")!, license: "MIT", text: text8),
+    OpenSourceLicense(name: "SQLCipher.swift", author: "Zetetic", version: "4.18.0", url: URL(string: "https://github.com/sqlcipher/SQLCipher.swift")!, license: "BSD", text: text9),
+    OpenSourceLicense(name: "Swift ASN.1", author: "Apple Inc.", version: "1.7.4", url: URL(string: "https://github.com/apple/swift-asn1")!, license: "Apache 2.0", text: text10),
+    OpenSourceLicense(name: "Swift Async DNS Resolver", author: "Apple Inc.", version: "0.8.1", url: URL(string: "https://github.com/apple/swift-async-dns-resolver")!, license: "Apache 2.0", text: text11),
+    OpenSourceLicense(name: "Swift Collections", author: "Apple Inc.", version: "1.7.7", url: URL(string: "https://github.com/apple/swift-collections")!, license: "Apache 2.0", text: text12),
+    OpenSourceLicense(name: "Swift Crypto", author: "Apple Inc.", version: "5.1.1", url: URL(string: "https://github.com/apple/swift-crypto")!, license: "Apache 2.0", text: text13),
+    OpenSourceLicense(name: "Swift Logging API", author: "Apple Inc.", version: "1.17.0", url: URL(string: "https://github.com/apple/swift-log")!, license: "Apache 2.0", text: text14),
+    OpenSourceLicense(name: "Swift Serialization (SIMD fork)", author: "Apple Inc. and the Swift project authors", version: "0.3.0", url: URL(string: "https://github.com/joshlacal/swift-serialization-simd")!, license: "Apache 2.0", text: text12),
+    OpenSourceLicense(name: "Swift System", author: "Apple Inc.", version: "1.8.1", url: URL(string: "https://github.com/apple/swift-system")!, license: "Apache 2.0", text: text12),
+    OpenSourceLicense(name: "swift-secp256k1", author: "Timechain Software Initiative, Inc.", version: "0.25.1", url: URL(string: "https://github.com/21-DOT-DEV/swift-secp256k1")!, license: "MIT", text: text15),
+    OpenSourceLicense(name: "SwiftCBOR", author: "Val Packett", version: "0.6.0", url: URL(string: "https://github.com/valpackett/SwiftCBOR")!, license: "Unlicense", text: text16),
+    OpenSourceLicense(name: "Zstandard", author: "Meta Platforms, Inc.", version: "1.5.7", url: URL(string: "https://github.com/facebook/zstd")!, license: "BSD", text: text17),
   ]
 
   private static let text0 = #"""
@@ -99,30 +98,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   private static let text3 = #"""
 MIT License
 
-Copyright (c) 2022 Brian Floersch
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-"""#
-
-  private static let text4 = #"""
-MIT License
-
 Copyright (c) 2018 Yingtao Guo
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -144,7 +119,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """#
 
-  private static let text5 = #"""
+  private static let text4 = #"""
 The MIT License (MIT)
 
 Copyright (c) 2015-2026 Alexander Grebenyuk
@@ -168,7 +143,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """#
 
-  private static let text6 = #"""
+  private static let text5 = #"""
 MIT License
 
 Copyright (c) 2023-2026 Josh LaCalamito
@@ -192,7 +167,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """#
 
-  private static let text7 = #"""
+  private static let text6 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -653,7 +628,7 @@ scripts from SwiftNIO.
     * https://github.com/apple/swift-nio
 """#
 
-  private static let text8 = #"""
+  private static let text7 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -830,7 +805,7 @@ Apache License
       of your accepting any such warranty or additional liability.
 """#
 
-  private static let text9 = #"""
+  private static let text8 = #"""
 The MIT License (MIT)
 
 Copyright (c) 2015 Sentry
@@ -854,7 +829,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """#
 
-  private static let text10 = ##"""
+  private static let text9 = ##"""
 ## Community Edition Open Source License
 
 Copyright (c) 2025, ZETETIC LLC
@@ -1318,7 +1293,7 @@ Contact the SQLite developers through the
 can send private email to the lead developer at drh at sqlite dot org.
 """##
 
-  private static let text11 = #"""
+  private static let text10 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -1565,7 +1540,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
     * https://github.com/apple/swift-openapi-generator
 """#
 
-  private static let text12 = #"""
+  private static let text11 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -1812,7 +1787,7 @@ This product contains derivations of various scripts and templates from SwiftNIO
     * https://github.com/apple/swift-nio
 """#
 
-  private static let text13 = #"""
+  private static let text12 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -2026,7 +2001,7 @@ Apache License
     otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.
 """#
 
-  private static let text14 = #"""
+  private static let text13 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -2273,7 +2248,7 @@ This product contains a derivation of various files from SwiftNIO.
     * https://github.com/apple/swift-nio
 """#
 
-  private static let text15 = #"""
+  private static let text14 = #"""
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -2512,7 +2487,7 @@ scripts from SwiftNIO.
     * https://github.com/apple/swift-nio
 """#
 
-  private static let text16 = #"""
+  private static let text15 = #"""
 MIT License
 
 Copyright (c) 2026 Timechain Software Initiative, Inc.
@@ -2758,7 +2733,7 @@ Apache License
    limitations under the License.
 """#
 
-  private static let text17 = #"""
+  private static let text16 = #"""
 This is free and unencumbered software released into the public domain.
 
 Anyone is free to copy, modify, publish, use, compile, sell, or
@@ -2785,7 +2760,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 """#
 
-  private static let text18 = #"""
+  private static let text17 = #"""
 BSD License
 
 For Zstandard software
