@@ -71,6 +71,8 @@ enum FeedsStartPageLayoutMetrics {
 enum FeedsDrawerPreferences {
   static let showCirclesEntryKey = "feedsStartPage.showCirclesEntry"
   static let defaultShowCirclesEntry = true
+  static let showDefaultFeedHeroKey = "feedsStartPage.showDefaultFeedHero"
+  static let defaultShowDefaultFeedHero = true
 }
 
 enum FeedsDrawerCirclesLayout: Equatable, Sendable {
@@ -161,6 +163,9 @@ struct FeedsStartPage: View {
   @AppStorage("feedsStartPage.layoutMode") private var layoutModeRaw: String = FeedsLayoutMode.grid.rawValue
   @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
   private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
+
+  @AppStorage(FeedsDrawerPreferences.showDefaultFeedHeroKey)
+  private var showDefaultFeedHero: Bool = FeedsDrawerPreferences.defaultShowDefaultFeedHero
   private var layoutMode: FeedsLayoutMode {
     FeedsLayoutMode(rawValue: layoutModeRaw) ?? .grid
   }
@@ -522,6 +527,12 @@ struct FeedsStartPage: View {
           if inSideDrawer && isDefaultFeedDropTarget {
             Radius.xl.shape
               .strokeBorder(catbirdTheme.accentChrome, lineWidth: 2)
+          } else if inSideDrawer && selected {
+            Radius.xl.shape
+              .strokeBorder(
+                catbirdTheme.accentChrome,
+                lineWidth: catbirdTheme.isHighContrast ? 2 : 1.5
+              )
           }
         }
         .contentShape(Radius.xl.shape)
@@ -732,7 +743,7 @@ struct FeedsStartPage: View {
   /// default feed itself is what's left first, fail to exclude it — both
   /// wrong. Filtering by identity keeps this correct regardless of search.
   private func displayFeeds(_ feeds: [String], category: String) -> [String] {
-    guard category == "pinned" else { return feeds }
+    guard showDefaultFeedHero, category == "pinned" else { return feeds }
     return feeds.filter { $0 != defaultFeed }
   }
 
@@ -1698,7 +1709,31 @@ struct FeedsStartPage: View {
               }
 
               // Big default feed hero paired with optional compact Circles companion tile
-              defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              if showDefaultFeedHero {
+                  defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              } else {
+                  let circlesMode = FeedsDrawerCirclesPolicy.displayMode(
+                      isCirclesAvailable: appState.circlesOffered,
+                      showCirclesEntry: showCirclesEntry,
+                      isEditingFeeds: isEditingFeeds,
+                      isAccessibilityDynamicType: true,
+                      drawerWidth: contentWidth > 0 ? contentWidth : drawerWidth
+                  )
+                  if case .entry = circlesMode {
+                      FeedsCirclesEntryButton(
+                          layout: .stackedCapsule,
+                          isEditingFeeds: isEditingFeeds,
+                          isCirclesEnabled: appState.circlesEnabled,
+                          isEnablingCircles: isEnablingCircles,
+                          onTap: handleCirclesEntryTap,
+                          onHide: hideCirclesEntry
+                      )
+                      .padding(.vertical, Space.xs)
+                  } else if circlesMode == .editModeRestorePill {
+                      FeedsCirclesRestorePill(action: restoreCirclesEntry)
+                          .padding(.vertical, Space.xs)
+                  }
+              }
 
               // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
               let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
@@ -2014,13 +2049,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
 
   @ViewBuilder
   private var heroContainer: some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: Space.sm) {
-        heroLayout
-      }
-    } else {
-      heroLayout
-    }
+    heroLayout
   }
 
   @ViewBuilder
