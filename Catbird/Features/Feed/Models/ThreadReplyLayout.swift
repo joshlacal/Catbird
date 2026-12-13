@@ -112,6 +112,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   enum Kind: Hashable, Sendable {
     /// Ancestors above the first loaded one exist but were not fetched.
     case readMoreUp
+    /// Cyclic or self-referential parent chain collapsed into a single notice.
+    case collapsedCycle(collapsedCount: Int)
     case ancestor
     case anchor
     case reply
@@ -185,7 +187,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   var isPost: Bool {
     switch kind {
     case .ancestor, .anchor, .reply: true
-    case .readMoreUp, .tombstone, .readMore, .showOtherReplies: false
+    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies: false
     }
   }
 
@@ -195,7 +197,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     guard mode == .tree, depth > 0 else { return false }
     switch kind {
     case .reply, .tombstone, .readMore: return true
-    case .readMoreUp, .ancestor, .anchor, .showOtherReplies: return false
+    case .readMoreUp, .collapsedCycle, .ancestor, .anchor, .showOtherReplies: return false
     }
   }
 
@@ -257,7 +259,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
     switch row.kind {
     case .readMore, .readMoreUp, .showOtherReplies:
       mSize = ThreadReplyGeometry.readMoreHeight
-    case .ancestor, .anchor, .reply, .tombstone:
+    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle:
       mSize = usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
     }
     self.markerSize = mSize
@@ -270,7 +272,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
       case .readMore, .readMoreUp:
         mLeading = ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
           + ThreadReplyGeometry.postTextSpacing
-      case .ancestor, .anchor, .reply, .tombstone, .showOtherReplies:
+      case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies:
         mLeading = ThreadReplyGeometry.rowInset
       }
     }
@@ -288,9 +290,10 @@ struct ThreadRowMetrics: Equatable, Sendable {
       : ThreadReplyGeometry.linearLineX
     self.incomingLineX = inLineX
     self.incomingLineBends = abs(inLineX - (mLeading + mSize / 2)) > 0.5
-    if case .tombstone = row.kind {
+    switch row.kind {
+    case .tombstone, .collapsedCycle:
       self.isCardRow = true
-    } else {
+    default:
       self.isCardRow = false
     }
   }
