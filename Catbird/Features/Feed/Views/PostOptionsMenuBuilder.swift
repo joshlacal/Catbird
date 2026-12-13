@@ -119,6 +119,14 @@ enum PostOptionsMenuBuilder {
       ])
     }
 
+    if !postState.isOwnPost {
+      sections.append(TimelineAuthorChoices.menuElements(
+        did: post.author.did.didString(),
+        handle: post.author.handle.description,
+        appState: appState
+      ))
+    }
+
     var moderation: [UIMenuElement] = []
     if !postState.isOwnPost {
       moderation.append(UIMenu(

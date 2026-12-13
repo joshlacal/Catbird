@@ -6018,6 +6018,11 @@ final class AppState {
     )
     settings.mutedWords = preferences?.mutedWords ?? []
     settings.moderationPolicy = moderationPolicy
+    settings.hideDuplicateParents = filters.isFilterEnabled(name: "Hide Duplicate Posts")
+    if feedType?.appliesTimelineAuthorChoices == true {
+      settings.timelineHiddenAuthors = filters.timelineHiddenAuthorDIDs
+      settings.hiddenRepostAuthors = filters.mutedRepostAuthorDIDs
+    }
     return settings
   }
 

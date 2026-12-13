@@ -23,25 +23,25 @@ public enum OnboardingFlowState: Equatable, Sendable {
 }
 
 public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
-  case cool = 80         // maxRageBaitPermille = 80 ("Cool · Makers & Craft")
-  case warm = 250        // maxRageBaitPermille = 250 ("Warm · Healthy Debate" - Default)
-  case unfiltered = 1000 // maxRageBaitPermille = 1000 ("Raw")
+  case cool = 80         // maxRageBaitPermille = 80: also folds replies and quotes that turn into arguments
+  case warm = 250        // maxRageBaitPermille = 250 (default)
+  case unfiltered = 1000 // maxRageBaitPermille = 1000: no tone filtering
 
   public var id: Int { rawValue }
 
   public var shortLabel: String {
     switch self {
-    case .cool: "Cool (Craft)"
-    case .warm: "Warm"
-    case .unfiltered: "Raw"
+    case .cool: String(localized: "Fewer", comment: "Onboarding option: show fewer arguments in the timeline.")
+    case .warm: String(localized: "Some", comment: "Onboarding option: show some arguments in the timeline (default).")
+    case .unfiltered: String(localized: "All", comment: "Onboarding option: show every post regardless of tone.")
     }
   }
 
   public var subtitle: String {
     switch self {
-    case .cool: "Makers, craft, and zero dunk piles"
-    case .warm: "Healthy debate with hostility tamed"
-    case .unfiltered: "Full chronological temperature"
+    case .cool: String(localized: "Fold replies and quotes that turn into arguments", comment: "Onboarding explanation for showing fewer arguments.")
+    case .warm: String(localized: "Keep disagreement, skip posts made to provoke", comment: "Onboarding explanation for the default tone setting.")
+    case .unfiltered: String(localized: "Show everything as it’s posted", comment: "Onboarding explanation for no tone filtering.")
     }
   }
 }

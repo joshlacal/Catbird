@@ -51,7 +51,7 @@ enum FeedRuleEngine {
 
         // A rule whose targetActorDID equals the viewer's own accountDID applies Home-wide
         // across all other accounts in Home (never hiding the viewer's own posts).
-        if rule.targetActorDID == rule.accountDID {
+        if rule.isHomeWide {
             let authoredMatch = rule.actorRoles.contains(.contentAuthor)
                 && candidate.authorDID != rule.accountDID
             let repostMatch = rule.actorRoles.contains(.repostActor)

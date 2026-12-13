@@ -2,8 +2,8 @@ import SwiftUI
 
 #if DEBUG
 extension EnvironmentValues {
-  @Entry var feedPreferenceLoadObserver: FeedPreferenceEditor.DebugLoadObserver? = nil
-  @Entry var feedPreferenceEditorFactory: (@MainActor (AppState) -> FeedPreferenceEditor)? = nil
+  @Entry var feedPreferenceLoadObserver: FeedPreferenceEditor.DebugLoadObserver?
+  @Entry var feedPreferenceEditorFactory: (@MainActor (AppState) -> FeedPreferenceEditor)?
 }
 #endif
 
@@ -13,7 +13,7 @@ struct FeedFilterSettingsView: View {
   @Environment(\.feedPreferenceLoadObserver) private var loadObserver
   @Environment(\.feedPreferenceEditorFactory) private var editorFactory
   #endif
-  var initialFocus: SettingsControlID? = nil
+  var initialFocus: SettingsControlID?
   @State private var editor: FeedPreferenceEditor?
   @State private var reconciledFilter: String?
 
@@ -91,6 +91,27 @@ struct FeedFilterSettingsView: View {
         localToggle("Hide Repeated Parent Posts", id: "Hide Duplicate Posts", control: "feed.duplicates")
       } header: { FeedSettingsSourceHeader(title: "Post Types & Links", source: .thisDevice) } footer: {
         Text("Post types, blocked quotes, reply-gated posts, and link filters apply to Catbird feeds on this device. Your own posts are never hidden. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
+      }
+      Section {
+        NavigationLink {
+          TimelineAccountsView()
+        } label: {
+          let count = appState.feedFilterSettings.timelineHiddenAuthorDIDs.count
+            + appState.feedFilterSettings.timelineSlowedAuthors.count
+          SettingsNavigationRow(
+            title: "Hidden & Slowed Accounts",
+            summary: count == 0
+              ? String(localized: "No one hidden or slowed down", comment: "Summary when no accounts are hidden from or slowed down in timelines")
+              : String(
+                localized: "\(count) accounts hidden or slowed down",
+                comment: "Summary count of accounts hidden from or slowed down in timelines — variable is the number of accounts"
+              ),
+            systemImage: TimelineAuthorChoices.slowSymbol,
+            family: .feeds
+          )
+        }.settingsControl(.init(rawValue: "feed.timelineAccounts"))
+      } header: { FeedSettingsSourceHeader(title: "Hidden & Slowed Accounts", source: .thisDevice) } footer: {
+        Text("See less of someone without muting them. These choices apply to Following, feeds and lists, and only you can see them.")
       }
       Section {
         NavigationLink {
@@ -224,8 +245,7 @@ struct FeedFilterSettingsView: View {
   private func visibilityRow(localID: String, synced: Bool, control: String) -> some View {
     let sources = FeedFilterSources(local: appState.feedFilterSettings.isFilterEnabled(name: localID), synced: synced)
     return Toggle(isOn: Binding(get: { sources.isHidden }, set: { hidden in
-      if !hidden && sources.local { reconciledFilter = localID }
-      else { changeVisibility(localID, hidden: hidden) }
+      if !hidden && sources.local { reconciledFilter = localID } else { changeVisibility(localID, hidden: hidden) }
     })) {
       VStack(alignment: .leading, spacing: 4) {
         Text(FeedFilter.localizedName(for: localID))

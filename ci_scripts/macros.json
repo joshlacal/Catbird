@@ -1,0 +1,7 @@
+[
+  {
+    "fingerprint": "d56b7964f8e30043886419aa1058eb522d94a6ff",
+    "packageIdentity": "swift-serialization-simd",
+    "targetName": "SIMDSerializationMacros"
+  }
+]

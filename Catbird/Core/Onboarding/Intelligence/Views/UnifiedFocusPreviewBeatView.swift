@@ -85,7 +85,7 @@ struct UnifiedFocusPreviewBeatView: View {
 
       Text(
         viewModel.cohortBranch.isWarmStart
-          ? "We mapped the communities you already follow on this \(deviceNoun). Boost favorites, quiet noisy pockets, or tame reposts."
+          ? "We mapped the communities you already follow on this \(deviceNoun). See more of what you love, less of what you don’t, and fewer reposts."
           : "Compare a few real posts and set your daily pace—watch your preview timeline refocus live below."
       )
       .appFont(AppTextRole.subheadline)
@@ -416,9 +416,9 @@ struct UnifiedFocusPreviewBeatView: View {
         paceSegmentButton(title: "Lively", value: .value_lively)
       }
 
-      // 2. Discourse Temperature 3-notch selector
+      // 2. How many arguments to show
       HStack {
-        Text("Discourse Temperature")
+        Text("Arguments")
           .appFont(AppTextRole.caption.weight(.bold))
         Spacer()
         Text(viewModel.selectedTemperature.subtitle)
@@ -441,7 +441,7 @@ struct UnifiedFocusPreviewBeatView: View {
         }
       }
 
-      // 3. Smart Repost Tamer toggle
+      // 3. Fewer reposts from accounts that repost a lot
       Toggle(
         isOn: Binding(
           get: { viewModel.originalsOnlyForHeavyReposters },
@@ -453,7 +453,7 @@ struct UnifiedFocusPreviewBeatView: View {
         VStack(alignment: .leading, spacing: Space.hairline) {
           Text(repostTamerHeadline)
             .appFont(AppTextRole.caption.weight(.bold))
-          Text("Originals-only for prolific reposters")
+          Text("Show their own posts, not their reposts")
             .appFont(AppTextRole.caption2)
             .foregroundStyle(theme.text(.secondary))
         }
@@ -477,9 +477,12 @@ struct UnifiedFocusPreviewBeatView: View {
   private var repostTamerHeadline: String {
     let count = viewModel.heavyReposterDIDs.count
     if viewModel.cohortBranch.isWarmStart && count > 0 {
-      return "Tame \(count) Heavy Reposters"
+      return String(
+        localized: "Fewer Reposts from \(count) Accounts",
+        comment: "Onboarding toggle title — variable is the number of accounts that repost a lot."
+      )
     }
-    return "Tame Heavy Reposters"
+    return String(localized: "Fewer Reposts", comment: "Onboarding toggle title for hiding reposts from accounts that repost a lot.")
   }
 
   private func paceSegmentButton(
@@ -777,7 +780,7 @@ struct LensPrivacyReceiptPopover: View {
         .appFont(AppTextRole.caption.weight(.bold))
         .foregroundStyle(theme.text(.primary))
       bullet("Public community maps across 104 scenes—account identifiers & compact math only, never scraped bios.")
-      bullet("Public spam and rage-bait weather signals on public posts.")
+      bullet("Public signals about spam and posts written to provoke.")
       bullet("Decoy-padded lookups (`k ≥ 10` decoys) whenever your \(deviceNoun) fetches account vectors.")
       bullet("Zero silent actions: Catbird never follows, unfollows, or mutes anyone without your tap.")
     }

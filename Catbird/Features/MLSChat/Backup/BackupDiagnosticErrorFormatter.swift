@@ -179,6 +179,12 @@ enum BackupDiagnosticErrorFormatter {
         comment: "Plain-language backup error when the current device is not registered with the chat server"
       )
     }
+    if lower.contains("mls device signer is not enrolled") {
+      return String(
+        localized: "This device isn’t enrolled for encrypted chats yet. Open Encrypted Chats or sign in again, then retry.",
+        comment: "Plain-language backup error when the local MLS device signer has not been enrolled yet"
+      )
+    }
     if lower.contains("devicerevoked") || lower.contains("devicetombstoned") {
       return String(
         localized: "This device was removed from encrypted chat. Open Chat Checkup to set it up again.",

@@ -343,7 +343,7 @@ private struct SmartFilterRuleRow: View {
     HStack(alignment: .top, spacing: Space.md) {
       Button(action: onEdit) {
         VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: rule.rawText)
+          Text(verbatim: rule.displayText)
             .appFont(AppTextRole.body.weight(.medium))
             .foregroundStyle(rule.isEnabled ? theme.text(.primary) : theme.text(.secondary))
             .multilineTextAlignment(.leading)
@@ -386,7 +386,7 @@ private struct SmartFilterRuleRow: View {
         Text("Enable Smart Filter")
       }
       .labelsHidden()
-      .accessibilityLabel(Text("Enable filter \(rule.rawText)", comment: "Accessibility label for Smart Filter toggle; variable is rule text"))
+      .accessibilityLabel(Text("Enable filter \(rule.displayText)", comment: "Accessibility label for Smart Filter toggle; variable is rule text"))
     }
     .padding(.vertical, Space.xs)
   }

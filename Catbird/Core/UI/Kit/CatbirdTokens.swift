@@ -545,6 +545,44 @@ extension View {
   }
 }
 
+// MARK: - Glow
+
+/// Accent light around an active surface (a selected tile or chip). It reads as
+/// "lit" on blurred and glass backgrounds where a fill would wash out, and it stays
+/// visible on OLED True Black, where drop shadows are suppressed.
+enum Glow: CaseIterable, Sendable {
+  case active
+
+  fileprivate var metrics: (opacity: Double, radius: CGFloat, y: CGFloat) {
+    switch self {
+    case .active: return (0.45, 14, 3)
+    }
+  }
+}
+
+private struct CatbirdGlowModifier: ViewModifier {
+  @Environment(\.catbirdTheme) private var theme
+  let glow: Glow
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    let m = glow.metrics
+    content.shadow(
+      color: isActive ? theme.accentChrome.opacity(m.opacity) : .clear,
+      radius: m.radius,
+      x: 0,
+      y: m.y
+    )
+  }
+}
+
+extension View {
+  /// Apply a theme-accent glow; pass `isActive: false` to keep the view identity while unlit.
+  func catbirdGlow(_ glow: Glow = .active, isActive: Bool = true) -> some View {
+    modifier(CatbirdGlowModifier(glow: glow, isActive: isActive))
+  }
+}
+
 // MARK: - Brand gradient
 
 /// 135° gradient derived from the active accent palette (`docs/brand/02-color.md`),

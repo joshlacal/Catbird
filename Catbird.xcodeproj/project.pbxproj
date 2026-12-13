@@ -835,7 +835,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n  echo \"Generating dSYMs for frameworks without them...\"\n\n  # Find all frameworks in the built products directory\n  find \"$BUILT_PRODUCTS_DIR\" -name \"*.framework\" | while IFS= read -r framework; do\n    framework_name=$(basename \"$framework\" .framework)\n    dsym_path=\"$BUILT_PRODUCTS_DIR/$framework_name.framework.dSYM\"\n\n    # Check if dSYM already exists\n    if [ ! -d \"$dsym_path\" ]; then\n      echo \"Generating dSYM for $framework_name\"\n      dsymutil \"$framework/$framework_name\" -o \"$dsym_path\"\n    fi\n  done\n\n  # Specifically handle GiphyUISDK if it exists\n  giphy_framework=\"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework\"\n  if [ -d \"$giphy_framework\" ]; then\n    echo \"Ensuring GiphyUISDK dSYM exists\"\n    dsymutil \"$giphy_framework/GiphyUISDK\" -o \"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM\"\n  fi\nfi\n";
+			shellScript = "set -euo pipefail\n\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n  echo \"Generating dSYMs for dynamic frameworks without them...\"\n\n  # Find all frameworks in the built products directory\n  find \"$BUILT_PRODUCTS_DIR\" -name \"*.framework\" | while IFS= read -r framework; do\n    framework_name=$(basename \"$framework\" .framework)\n    framework_bin=\"$framework/$framework_name\"\n    dsym_path=\"$BUILT_PRODUCTS_DIR/$framework_name.framework.dSYM\"\n\n    # Static framework archives (e.g. Sentry.framework) are linked into the app binary\n    # and have no standalone debug map for dsymutil.\n    if [ ! -f \"$framework_bin\" ] || ! file \"$framework_bin\" | grep -q \"dynamically linked shared library\"; then\n      continue\n    fi\n\n    # Check if dSYM already exists\n    if [ ! -d \"$dsym_path\" ]; then\n      echo \"Generating dSYM for $framework_name\"\n      dsymutil \"$framework_bin\" -o \"$dsym_path\"\n    fi\n  done\n\n  # Specifically handle GiphyUISDK if it exists\n  giphy_framework=\"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework\"\n  if [ -d \"$giphy_framework\" ]; then\n    echo \"Ensuring GiphyUISDK dSYM exists\"\n    dsymutil \"$giphy_framework/GiphyUISDK\" -o \"$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM\"\n  fi\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -936,7 +936,7 @@
 				CODE_SIGN_ENTITLEMENTS = CatbirdNotificationWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -976,7 +976,7 @@
 				CODE_SIGN_ENTITLEMENTS = CatbirdNotificationWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1015,7 +1015,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationServiceExtension/NotificationServiceExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1071,7 +1071,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationServiceExtension/NotificationServiceExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1141,7 +1141,7 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Catbird/Catbird-Debug.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_ASSET_PATHS = "\"Catbird/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
@@ -1241,7 +1241,7 @@
 				CODE_SIGN_ENTITLEMENTS = Catbird/Catbird.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_ASSET_PATHS = "\"Catbird/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
@@ -1467,7 +1467,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
@@ -1492,7 +1492,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
@@ -1516,7 +1516,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arm64;
@@ -1535,7 +1535,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arm64;
@@ -1556,7 +1556,7 @@
 				CODE_SIGN_ENTITLEMENTS = SharedDraftImporter/SharedDraftImporter.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1590,7 +1590,7 @@
 				CODE_SIGN_ENTITLEMENTS = SharedDraftImporter/SharedDraftImporter.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1626,7 +1626,7 @@
 				CODE_SIGN_ENTITLEMENTS = CatbirdFeedWidget/CatbirdFeedWidget.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1671,7 +1671,7 @@
 				CODE_SIGN_ENTITLEMENTS = CatbirdFeedWidget/CatbirdFeedWidget.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 225;
+				CURRENT_PROJECT_VERSION = 415;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
 				ENABLE_HARDENED_RUNTIME = YES;
