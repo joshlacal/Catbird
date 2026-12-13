@@ -4120,6 +4120,144 @@ final class AppState {
     )
   }
 
+  /// Injectable storage and transport overrides for `loadSecondaryAccountDeviceApprovalState`.
+  struct SecondaryApprovalLookupContext {
+    let storageRoot: URL?
+    let keystore: any PlatformKeyStore
+    let sharedDefaults: UserDefaults?
+    let transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
+
+    init(
+      storageRoot: URL? = nil,
+      keystore: any PlatformKeyStore = KeychainPlatformKeyStore(),
+      sharedDefaults: UserDefaults? = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier),
+      transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil
+    ) {
+      self.storageRoot = storageRoot
+      self.keystore = keystore
+      self.sharedDefaults = sharedDefaults
+      self.transportOverride = transportOverride
+    }
+  }
+
+  /// Loads `DeviceApprovalState` for an unloaded secondary account using a bounded (<= 3s),
+  /// read-only lookup. Reads the device ID exclusively via `existingMLSDeviceID(for:)` (never
+  /// minting a new device ID) and never retires or wipes the device.
+  @MainActor
+  static func loadSecondaryAccountDeviceApprovalState(
+    for did: String,
+    now: Date = Date(),
+    timeoutSeconds: TimeInterval = 3.0,
+    context: SecondaryApprovalLookupContext = SecondaryApprovalLookupContext()
+  ) async -> DeviceApprovalState? {
+    let clampedTimeout = min(max(0.05, timeoutSeconds), 3.0)
+    guard AccountDeletionCoordinator.hasLocalMLSArtifacts(forDID: did, storageRoot: context.storageRoot),
+      let deviceId = existingMLSDeviceID(for: did, in: context.sharedDefaults, keystore: context.keystore),
+      deviceId != unpersistedLockedDeviceID,
+      let resolvedRoot = try? (context.storageRoot ?? MLSAppGroupStorage.defaultStorageRoot())
+    else {
+      return nil
+    }
+
+    let gatewayOrigin = CatbirdGatewayConfiguration.current.origin
+    let mlsServiceDID = CatbirdGatewayConfiguration.current.mlsServiceDID(for: did)
+    let environment: MLSEnvironment = mlsServiceDID.map { .custom(serviceDID: $0) } ?? .production
+    guard let transport = await makeSecondaryApprovalTransport(
+      did: did,
+      deviceId: deviceId,
+      gatewayOrigin: gatewayOrigin,
+      environment: environment,
+      transportOverride: context.transportOverride
+    ) else {
+      return nil
+    }
+
+    let config = CatbirdMlsClientConfig(
+      storageRoot: resolvedRoot.path,
+      accountDid: did,
+      deviceId: deviceId,
+      homeDsDid: environment.bareServiceDID,
+      homeDsEndpoint: environment.endpointURL.absoluteString,
+      pdsEndpoint: gatewayOrigin.absoluteString
+    )
+    guard let registeredDevices = await fetchSecondaryRegisteredDevices(
+      config: config,
+      keystore: context.keystore,
+      transport: transport,
+      timeoutSeconds: clampedTimeout
+    ) else {
+      return nil
+    }
+
+    let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
+    guard !rows.isEmpty else { return nil }
+    return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+  }
+
+  private static func fetchSecondaryRegisteredDevices(
+    config: CatbirdMlsClientConfig,
+    keystore: any PlatformKeyStore,
+    transport: PetrelPlatformTransport,
+    timeoutSeconds: TimeInterval
+  ) async -> [RegisteredDeviceInfo]? {
+    guard let outcome = await runBoundedAsync(
+      timeoutSeconds: timeoutSeconds,
+      operation: {
+        let coordinator = try await MLSClientCoordinator.open(
+          config: config,
+          keystore: keystore,
+          transport: transport
+        )
+        let devices: [RegisteredDeviceInfo]
+        do {
+          devices = try await coordinator.listDevices()
+        } catch {
+          await coordinator.close()
+          throw error
+        }
+        await coordinator.close()
+        return devices
+      }
+    ),
+      case .success(let registeredDevices) = outcome
+    else {
+      return nil
+    }
+    return registeredDevices
+  }
+
+  @MainActor
+  private static func makeSecondaryApprovalTransport(
+    did: String,
+    deviceId: String,
+    gatewayOrigin: URL,
+    environment: MLSEnvironment,
+    transportOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
+  ) async -> PetrelPlatformTransport? {
+    if let transportOverride {
+      return PetrelPlatformTransport(
+        atProtoClient: nil,
+        homeDsEndpoint: environment.endpointURL,
+        homeDsDid: environment.bareServiceDID,
+        ownPdsEndpoint: gatewayOrigin,
+        actorDeviceId: deviceId,
+        allowLoopbackForTesting: true,
+        httpOverride: transportOverride
+      )
+    }
+    let tokens = await AccountDeletionCoordinator.resolveAuthTokensForRevocation(forDID: did, explicitToken: nil)
+    guard let bearerToken = tokens.first else {
+      return nil
+    }
+    return makeSecondaryAccountGatewayTransport(
+      bearerToken: bearerToken,
+      gatewayOrigin: gatewayOrigin,
+      homeDsEndpoint: environment.endpointURL,
+      homeDsDid: environment.bareServiceDID,
+      deviceId: deviceId
+    )
+  }
+
   /// Detaches this account's chat runtime from the app: cancels coordinator start-up, takes the
   /// open coordinator out of `mlsCoordinator` and clears every in-memory chat value. Persistent
   /// state is untouched; the caller decides whether to close or erase it.
@@ -5595,19 +5733,25 @@ final class AppState {
 
   /// Remove an account (delegates to AppStateManager's authentication manager)
   @MainActor
-  func removeAccount(did: String) async throws {
-    logger.info("Removing account: \(did)")
+  func removeAccount(did: String, erasingChats: Bool = false) async throws {
+    logger.info("Removing account: \(did) (erasingChats: \(erasingChats))")
 
     if did == userDID {
-      await eraseMLSFromThisDevice()
+      if erasingChats {
+        await eraseMLSFromThisDevice()
+      } else {
+        await closeMLSForSignOut()
+      }
     }
 
-    // Secondary accounts are retired + wiped inside AppStateManager.removeAccount(_:)
-    // BEFORE AuthManager deletes their stored session token.
-    try await AppStateManager.shared.authentication.removeAccount(did: did)
+    // Secondary accounts are retired + wiped inside AppStateManager.removeAccount(_:erasingChats:)
+    // when erasingChats is true, BEFORE AuthManager deletes their stored session token.
+    try await AppStateManager.shared.authentication.removeAccount(did: did, erasingChats: erasingChats)
 
     if did != userDID {
-      Self.wipeLocalMLSArtifacts(for: did)
+      if erasingChats {
+        Self.wipeLocalMLSArtifacts(for: did)
+      }
       await MLSImageCache.shared.purge(for: did)
     }
 

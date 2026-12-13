@@ -50,6 +50,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   // MARK: - Results (G01)
   public var postResults: [AppBskyFeedDefs.PostView] = []
+  /// Resolved parent authors for reply posts in `postResults`, keyed by parent author DID.
+  public var replyParentAuthors: [String: AppBskyActorDefs.ProfileViewBasic] = [:]
   public var profileResults: [AppBskyActorDefs.ProfileView] = []
   public var feedResults: [AppBskyFeedDefs.GeneratorView] = []
   public var starterPackResults: [AppBskyGraphDefs.StarterPackViewBasic] = []
@@ -922,9 +924,14 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       }
 
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
+      replyParentAuthors = [:]
+      seedKnownReplyParentAuthors(from: results)
       postResults = results
       postCursor = nextCursor
       detectedQueryLanguages = postsResponse.detectedQueryLanguages ?? []
+      Task { [weak self] in
+        await self?.resolveReplyParentAuthors(for: results, client: client, request: request)
+      }
     } catch {
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
       logger.error("Error searching posts V2: \(error.localizedDescription)")
@@ -966,8 +973,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
       let existing = Set(postResults.map { $0.uri.uriString() })
       let deduplicated = newOnes.filter { !existing.contains($0.uri.uriString()) }
+      seedKnownReplyParentAuthors(from: deduplicated)
       postResults.append(contentsOf: deduplicated)
       postCursor = postsResponse.cursor
+      Task { [weak self] in
+        await self?.resolveReplyParentAuthors(for: deduplicated, client: client, request: request)
+      }
     } catch {
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
       logger.error("Error loading more posts: \(error.localizedDescription)")
@@ -1369,10 +1380,101 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   private func clearSearchResults() {
     postResults = []
+    replyParentAuthors = [:]
     profileResults = []
     feedResults = []
     starterPackResults = []
     detectedQueryLanguages = []
+  }
+
+  /// Extracts the parent author's DID from a post's reply record, if it is a reply.
+  nonisolated static func replyParentDID(for post: AppBskyFeedDefs.PostView) -> String? {
+    guard
+      let feedPost = post.record.decoded(AppBskyFeedPost.self),
+      let authority = feedPost.reply?.parent.uri.authority,
+      !authority.isEmpty
+    else { return nil }
+    return authority
+  }
+
+  /// Returns the resolved parent author profile for a reply post, if available.
+  public func replyParentAuthor(for post: AppBskyFeedDefs.PostView) -> AppBskyActorDefs.ProfileViewBasic? {
+    guard let parentDID = Self.replyParentDID(for: post) else { return nil }
+    return replyParentAuthors[parentDID]
+  }
+
+  /// Seeds `replyParentAuthors` with any authors already present in the fetched posts
+  /// (for example, self-replies or replies to another author in the same result page).
+  private func seedKnownReplyParentAuthors(from posts: [AppBskyFeedDefs.PostView]) {
+    var knownByDID: [String: AppBskyActorDefs.ProfileViewBasic] = [:]
+    for post in posts {
+      knownByDID[post.author.did.didString()] = post.author
+    }
+    for post in posts {
+      guard
+        let parentDID = Self.replyParentDID(for: post),
+        replyParentAuthors[parentDID] == nil,
+        let author = knownByDID[parentDID]
+      else { continue }
+      replyParentAuthors[parentDID] = author
+    }
+  }
+
+  /// Batch-fetches parent author profiles for reply posts in search results so `PostView`
+  /// can render "In reply to @handle".
+  private func resolveReplyParentAuthors(
+    for posts: [AppBskyFeedDefs.PostView],
+    client: ATProtoClient,
+    request: SearchRequestSnapshot
+  ) async {
+    let userDID = appState.userDID
+    var missingDIDs: [String] = []
+    var seen: Set<String> = []
+
+    for post in posts {
+      guard
+        let parentDID = Self.replyParentDID(for: post),
+        parentDID != userDID,
+        replyParentAuthors[parentDID] == nil,
+        seen.insert(parentDID).inserted
+      else { continue }
+      missingDIDs.append(parentDID)
+    }
+
+    guard !missingDIDs.isEmpty else { return }
+
+    let identifiers = missingDIDs.compactMap { try? ATIdentifier(string: $0) }
+    guard !identifiers.isEmpty else { return }
+
+    for start in stride(from: 0, to: identifiers.count, by: 25) {
+      guard requestGeneration.accepts(request), !Task.isCancelled else { return }
+      let chunk = Array(identifiers[start..<min(start + 25, identifiers.count)])
+      guard
+        let (code, output) = try? await client.app.bsky.actor.getProfiles(
+          input: AppBskyActorGetProfiles.Parameters(actors: chunk)
+        ),
+        (200..<300).contains(code),
+        let profiles = output?.profiles
+      else { continue }
+
+      guard requestGeneration.accepts(request), !Task.isCancelled else { return }
+      for profile in profiles {
+        replyParentAuthors[profile.did.didString()] = AppBskyActorDefs.ProfileViewBasic(
+          did: profile.did,
+          handle: profile.handle,
+          displayName: profile.displayName,
+          pronouns: profile.pronouns,
+          avatar: profile.avatar,
+          associated: profile.associated,
+          viewer: profile.viewer,
+          labels: profile.labels,
+          createdAt: profile.createdAt,
+          verification: profile.verification,
+          status: profile.status,
+          debug: profile.debug
+        )
+      }
+    }
   }
 
   private static let maxFilteredEmptyPages = 3

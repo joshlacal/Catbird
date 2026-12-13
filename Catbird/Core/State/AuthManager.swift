@@ -3001,16 +3001,17 @@ final class AuthenticationManager: AuthProgressDelegate {
     )
   }
 
-  /// Remove an account completely (including stored handle and on-disk/keychain MLS data)
+  /// Remove an account from the switcher. Keeps encrypted chats, Circle keys, and local history
+  /// on this device by default; pass `erasingChats: true` to retire the MLS device and wipe all
+  /// local data.
   @MainActor
-  func removeAccount(did: String) async throws {
+  func removeAccount(did: String, erasingChats: Bool = false) async throws {
     logger.info(.accountRemovalStarted)
 
     // Removing the signed-in account signs it out first, so no screen keeps using its suspended
-    // services and the shared client never silently continues as another stored account. Its
-    // chats are erased during that sign-out, while its session can still retire this device.
+    // services and the shared client never silently continues as another stored account.
     if case .authenticated(let currentDID) = state, currentDID == did {
-      await AppStateManager.shared.logout(isManual: true, erasingChats: true)
+      await AppStateManager.shared.logout(isManual: true, erasingChats: erasingChats)
       await ensureClientInitializedForAccountOperations()
     }
 
@@ -3020,8 +3021,8 @@ final class AuthenticationManager: AuthProgressDelegate {
       userInfo: ["accountDID": did]
     )
 
-    // Clean up cached AppState and completely destroy all persistent MLS files, databases, and Keychain materials
-    try await AppStateManager.shared.removeAccount(did)
+    // Clean up cached AppState and either preserve or wipe persistent MLS and local data.
+    try await AppStateManager.shared.removeAccount(did, erasingChats: erasingChats)
 
     removeStoredHandle(for: did)
     if inFlightPermission?.did == did {

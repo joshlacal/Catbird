@@ -44,22 +44,22 @@ struct AskCatbirdSettingsView: View {
 
   private var threadSummaryBinding: Binding<Bool> {
     Binding(
-      get: { settings.showThreadSummarizePill },
-      set: { settings.showThreadSummarizePill = $0 }
+      get: { settings.showThreadSummarizePill(for: appState.userDID) },
+      set: { settings.setShowThreadSummarizePill($0, for: appState.userDID) }
     )
   }
 
   private var composerWritingToolsBinding: Binding<Bool> {
     Binding(
-      get: { settings.showComposerWritingTools },
-      set: { settings.showComposerWritingTools = $0 }
+      get: { settings.showComposerWritingTools(for: appState.userDID) },
+      set: { settings.setShowComposerWritingTools($0, for: appState.userDID) }
     )
   }
 
   private var catchUpBinding: Binding<Bool> {
     Binding(
-      get: { settings.offerCatchUpAfterTimeAway },
-      set: { settings.offerCatchUpAfterTimeAway = $0 }
+      get: { settings.offerCatchUpAfterTimeAway(for: appState.userDID) },
+      set: { settings.setOfferCatchUpAfterTimeAway($0, for: appState.userDID) }
     )
   }
 

@@ -809,6 +809,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func loadMessages() async {
+    await hydratePendingSendsIfNeeded()
     if let existingTask = inFlightLoadTask {
       await existingTask.value
       return
@@ -827,6 +828,23 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     }
     await task.value
+  }
+
+  private func hydratePendingSendsIfNeeded() async {
+    guard let pendingSendStore else { return }
+    await pendingSendStore.ensureHydrated(accountDID: currentUserDID)
+    let restored = pendingSendStore.mlsPendingSends(for: pendingSendKey).map { $0.toPendingMLSSend() }
+    guard !restored.isEmpty else { return }
+    let existingIDs = Set(pendingSends.map(\.id))
+    let existingClientIDs = Set(pendingSends.map(\.clientMessageID))
+    let newItems = restored.filter { item in
+      !existingIDs.contains(item.id)
+        && !existingClientIDs.contains(item.clientMessageID)
+        && confirmedIndexByID[item.clientMessageID] == nil
+    }
+    guard !newItems.isEmpty else { return }
+    pendingSends.insert(contentsOf: newItems, at: 0)
+    rebuildVisibleMessages()
   }
 
   private func performLoadMessages() async {

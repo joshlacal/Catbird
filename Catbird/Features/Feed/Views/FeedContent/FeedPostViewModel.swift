@@ -28,8 +28,6 @@ struct FeedPostContentSignature: Hashable {
     let repostIndexedAt: Date?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
-    let intentHiddenRuleText: String?
-    let isIntentDemoted: Bool
     private let precomputedHash: Int
 
     init(_ post: CachedFeedViewPost) {
@@ -45,8 +43,6 @@ struct FeedPostContentSignature: Hashable {
         let repostIndexedAt = post.repostIndexedAt
         let smartFilterCollapseRuleID = post.smartFilterCollapseRuleID
         let isSmartFilterPending = post.isSmartFilterPending
-        let intentHiddenRuleText = post.intentHiddenRuleText
-        let isIntentDemoted = post.isIntentDemoted
 
         self.serializedPost = serializedPost
         self.serializedSliceItems = serializedSliceItems
@@ -60,8 +56,6 @@ struct FeedPostContentSignature: Hashable {
         self.repostIndexedAt = repostIndexedAt
         self.smartFilterCollapseRuleID = smartFilterCollapseRuleID
         self.isSmartFilterPending = isSmartFilterPending
-        self.intentHiddenRuleText = intentHiddenRuleText
-        self.isIntentDemoted = isIntentDemoted
 
         var hasher = Hasher()
         hasher.combine(serializedPost)
@@ -76,8 +70,6 @@ struct FeedPostContentSignature: Hashable {
         hasher.combine(repostIndexedAt)
         hasher.combine(smartFilterCollapseRuleID)
         hasher.combine(isSmartFilterPending)
-        hasher.combine(intentHiddenRuleText)
-        hasher.combine(isIntentDemoted)
         self.precomputedHash = hasher.finalize()
     }
 
@@ -93,13 +85,11 @@ struct FeedPostContentSignature: Hashable {
             && lhs.isTemporary == rhs.isTemporary
             && lhs.isRepost == rhs.isRepost
             && lhs.isSmartFilterPending == rhs.isSmartFilterPending
-            && lhs.isIntentDemoted == rhs.isIntentDemoted
             && lhs.threadPostCount == rhs.threadPostCount
             && lhs.threadHiddenCount == rhs.threadHiddenCount
             && lhs.repostIndexedAt == rhs.repostIndexedAt
             && lhs.threadDisplayMode == rhs.threadDisplayMode
             && lhs.smartFilterCollapseRuleID == rhs.smartFilterCollapseRuleID
-            && lhs.intentHiddenRuleText == rhs.intentHiddenRuleText
             && lhs.serializedSliceItems == rhs.serializedSliceItems
             && lhs.serializedPost == rhs.serializedPost
     }
@@ -112,13 +102,11 @@ struct FeedPostContentSignature: Hashable {
             && isTemporary == post.isTemporary
             && isRepost == post.isRepost
             && isSmartFilterPending == post.isSmartFilterPending
-            && isIntentDemoted == post.isIntentDemoted
             && threadPostCount == post.threadPostCount
             && threadHiddenCount == post.threadHiddenCount
             && repostIndexedAt == post.repostIndexedAt
             && threadDisplayMode == post.threadDisplayMode
             && smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
-            && intentHiddenRuleText == post.intentHiddenRuleText
             && serializedSliceItems == post.serializedSliceItems
             && serializedPost == post.serializedPost
     }
