@@ -3,8 +3,7 @@
 //  Catbird
 //
 //  The post composer's paperclip button for the attachment menu drawn over the keyboard
-//  (`KeyboardMenu`). Shown in place of the system menu when
-//  `ExperimentalSettings.composerKeyboardMenuEnabled` is on.
+//  (`KeyboardMenu`). The Mac keeps the quick media buttons and the system menu.
 //
 
 #if os(iOS)

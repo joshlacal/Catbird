@@ -160,7 +160,11 @@ final class FeedManager {
             cursor: cursor
         )
 
-        let (responseCode, response) = try await client.app.bsky.feed.getFeed(input: params)
+        let (responseCode, response) = try await BlueskyTopicsHeader.performFeed(
+            feedURI: params.feed.uriString(), client: client
+        ) {
+            try await client.app.bsky.feed.getFeed(input: params)
+        }
 
         guard responseCode == 200, let response = response else {
             throw FeedError.requestFailed(statusCode: responseCode)

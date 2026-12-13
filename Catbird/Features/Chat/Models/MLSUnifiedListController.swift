@@ -115,6 +115,25 @@ final class MLSUnifiedListController {
 
   /// Coalesces concurrent MLS conversation list loads so rapid invalidation bursts
   /// run at most one in-flight load plus one trailing pass.
+  /// The Perch: the Labyrinth backup nudge stays dormant until the account has some encrypted
+  /// activity, then shows once until backup is configured or the nudge is dismissed. Main's list
+  /// is served by the Rust orchestrator, so activity is measured as encrypted conversations that
+  /// have at least one message, not a raw message count.
+  private func refreshLabyrinthBackupBannerState(
+    userDID: String,
+    activeConversationCount: Int,
+    coordinator: UnifiedChatCoordinator
+  ) {
+    LabyrinthBackupJITCoordinator.recordEncryptedMessageCount(activeConversationCount, for: userDID)
+    coordinator.localEncryptedMessageCount = max(
+      activeConversationCount,
+      LabyrinthBackupJITCoordinator.localEncryptedMessageCount(for: userDID)
+    )
+    coordinator.isLabyrinthBackupConfiguredOrDismissed =
+      LabyrinthBackupJITCoordinator.isConfigured(for: userDID)
+      || LabyrinthBackupJITCoordinator.isBannerDismissed(for: userDID)
+  }
+
   func loadConversations(
     appState: AppState,
     coordinator: UnifiedChatCoordinator,
@@ -277,6 +296,11 @@ final class MLSUnifiedListController {
       newState.lastLoadFailed = false
       newState.loadErrorMessage = nil
       coordinator.mlsState = newState
+      refreshLabyrinthBackupBannerState(
+        userDID: expectedUserDID,
+        activeConversationCount: hydrated.lastMessages.count,
+        coordinator: coordinator
+      )
 
       onCanonicalIDsLoaded?(canonicalIDs)
 

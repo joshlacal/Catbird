@@ -121,6 +121,15 @@ actor ContentFilterService {
       }
     }
 
+    // "Hide from timeline": like a mute, but only in Following, feeds and lists.
+    if !settings.timelineHiddenAuthors.isEmpty && !isOwnPost {
+      let hidden = settings.timelineHiddenAuthors
+      if hidden.contains(authorDID) { return false }
+      if let repostByDID, hidden.contains(repostByDID) { return false }
+      if let parentPost = replyParentPost, hidden.contains(parentPost.author.did.didString()) { return false }
+      if let rootPost = replyRootPost, hidden.contains(rootPost.author.did.didString()) { return false }
+    }
+
     if settings.hideBlockedEmbeds && !isOwnPost {
       if Self.containsBlockedEmbed(post.post, blockedUsers: settings.blockedUsers) { return false }
       if let parentPost = replyParentPost,
@@ -137,13 +146,12 @@ actor ContentFilterService {
       return false
     }
 
-    // Check repost filtering early before heavier text/record inspection
-    if post.reason != nil {
-      if let reposterDID = repostByDID {
-        if hasBlocked && settings.blockedUsers.contains(reposterDID) { return false }
-        if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
-      }
+    // Check repost filtering early before heavier text/record inspection (reasonPin is not a repost)
+    if let reposterDID = repostByDID {
+      if hasBlocked && settings.blockedUsers.contains(reposterDID) { return false }
+      if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
       if settings.hideReposts { return false }
+      if settings.hiddenRepostAuthors.contains(reposterDID) { return false }
     }
 
     // Unwrap post record once for reply, quote, language, and link checks

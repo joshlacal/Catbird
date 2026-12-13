@@ -31,9 +31,9 @@ enum BackupPasswordsStore {
   /// Apple Passwords accepts shared web credentials from iOS apps only.
   static var isAvailable: Bool {
     #if os(iOS)
-    true
+      true
     #else
-    false
+      false
     #endif
   }
 
@@ -45,28 +45,28 @@ enum BackupPasswordsStore {
   @MainActor
   static func save(recoveryCode: String, handle: String, accountDid: String) async throws -> SaveResult {
     #if os(iOS)
-    let account = accountLabel(handle: handle, accountDid: accountDid)
-    let password = RecoveryCodeFormatting.format10x4(recoveryCode)
-    return try await withCheckedThrowingContinuation { continuation in
-      SecAddSharedWebCredential(
-        LabyrinthPasskeyPolicy.relyingParty as CFString,
-        account as CFString,
-        password as CFString
-      ) { error in
-        guard let error else {
-          continuation.resume(returning: .saved)
-          return
+      let account = accountLabel(handle: handle, accountDid: accountDid)
+      let password = RecoveryCodeFormatting.format10x4(recoveryCode)
+      return try await withCheckedThrowingContinuation { continuation in
+        SecAddSharedWebCredential(
+          LabyrinthPasskeyPolicy.relyingParty as CFString,
+          account as CFString,
+          password as CFString
+        ) { error in
+          guard let error else {
+            continuation.resume(returning: .saved)
+            return
+          }
+          if CFErrorGetCode(error) == CFIndex(errSecUserCanceled) {
+            continuation.resume(returning: .declined)
+            return
+          }
+          let detail = CFErrorCopyDescription(error) as String
+          continuation.resume(throwing: SaveError(detail: detail))
         }
-        if CFErrorGetCode(error) == CFIndex(errSecUserCanceled) {
-          continuation.resume(returning: .declined)
-          return
-        }
-        let detail = CFErrorCopyDescription(error) as String
-        continuation.resume(throwing: SaveError(detail: detail))
       }
-    }
     #else
-    return .declined
+      return .declined
     #endif
   }
 }
@@ -80,6 +80,7 @@ struct SaveRecoveryCodeToPasswordsButton: View {
   let handle: String
   let accountDid: String
   var size: CatbirdButtonSize = .md
+  var onSaved: (() -> Void)?
   let onError: (String) -> Void
 
   @State private var isSaving = false
@@ -115,6 +116,9 @@ struct SaveRecoveryCodeToPasswordsButton: View {
           accountDid: accountDid
         )
         saved = result == .saved
+        if saved {
+          onSaved?()
+        }
       } catch {
         Self.logger.error("Failed to save recovery code to Passwords: \(error.localizedDescription, privacy: .public)")
         if let message = UserFacingError.message(

@@ -42,9 +42,23 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
   let bottomEdge: CGFloat
   /// The opening button's frame, in the same coordinate space.
   let anchor: CGRect
+  /// Spacing the panel keeps around the opening button.
+  var margin: CGFloat = 0
 
   /// Tallest the panel may grow before its content scrolls.
   var maxHeight: CGFloat { max(0, bottomEdge - topLimit) }
+
+  /// Where the bottom edge of a panel of `height` sits.
+  ///
+  /// A panel tall enough to reach above the button sits on `bottomEdge`, over the keys. A
+  /// shorter one is raised so it still surrounds the button it grows out of, its top one
+  /// margin above the button, rather than sinking down over the keyboard away from it.
+  /// It never rises so far that it stops covering the button.
+  func panelBottom(forHeight height: CGFloat) -> CGFloat {
+    let surroundsButton = anchor.minY - margin + height
+    let coversButton = min(anchor.maxY + margin, bottomEdge)
+    return min(max(surroundsButton, coversButton), bottomEdge)
+  }
 
   /// The centre of the opening button as a fraction of the panel's frame (`leading`,
   /// `topLimit`, `width`, `maxHeight`): the point the panel grows out of and shrinks into.
@@ -122,7 +136,8 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
       width: width,
       topLimit: topLimit,
       bottomEdge: max(topLimit, bottomEdge),
-      anchor: anchor
+      anchor: anchor,
+      margin: margin
     )
   }
 }

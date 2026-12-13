@@ -2508,7 +2508,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     // Handle non-MLS notifications (standard Bluesky notifications)
-    if let uriString = userInfo["uri"] as? String,
+    let foregroundRecipient = foregroundRecipientDID(from: userInfo)
+    let isSpamCloaked = Self.isSuppressedForSpamCloak(
+      userInfo: userInfo,
+      recipientDID: foregroundRecipient
+    )
+    if !isSpamCloaked,
+      let uriString = userInfo["uri"] as? String,
       let typeString = userInfo["type"] as? String {
       Task {
         await prefetchNotificationContent(uri: uriString, type: typeString)
@@ -2519,13 +2525,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // the user is already reading it; the thread updates live via polling.
     let options = Self.foregroundPresentationOptions(
       userInfo: userInfo,
-      recipientDID: foregroundRecipientDID(from: userInfo),
+      recipientDID: foregroundRecipient,
       presence: presence,
       sessionEndedAccountDIDs: SignedOutPushSuppression.sessionEndedAccountDIDs(in: notificationDefaults),
       openConversationID: appState?.chatManager.activeConversationId
     )
     if options.isEmpty {
-      notificationLogger.info("Suppressing foreground chat banner for open conversation")
+      notificationLogger.info(
+        "\(isSpamCloaked ? "Suppressing foreground banner for spam/cloaked social push" : "Suppressing foreground chat banner for open conversation")"
+      )
     }
     completionHandler(options)
   }
@@ -3308,8 +3316,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     )
   }
 
-  /// Foreground presentation for a standard push: nothing for an account that is not signed in
-  /// or for the chat conversation already on screen, otherwise a banner with sound.
+  /// Whether a push should be suppressed because it carries a Catbird/Bluesky spam label
+  /// or local zero-latency structural reply-cloak signal (V1 self-URI or V2 own-repo cold mention).
+  nonisolated static func isSuppressedForSpamCloak(
+    userInfo: [AnyHashable: Any],
+    recipientDID: String?
+  ) -> Bool {
+    NotificationSpamShield.evaluatePushUserInfo(
+      userInfo,
+      recipientDID: recipientDID
+    ).isSuppressed
+  }
+
+  /// Foreground presentation for a standard push: nothing for an account that is not signed in,
+  /// a spam/cloaked social push, or the chat conversation already on screen, otherwise a banner with sound.
   nonisolated static func foregroundPresentationOptions(
     userInfo: [AnyHashable: Any],
     recipientDID: String?,
@@ -3323,6 +3343,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       presence: presence,
       sessionEndedAccountDIDs: sessionEndedAccountDIDs
     ) {
+      return []
+    }
+
+    if isSuppressedForSpamCloak(userInfo: userInfo, recipientDID: recipientDID) {
       return []
     }
 

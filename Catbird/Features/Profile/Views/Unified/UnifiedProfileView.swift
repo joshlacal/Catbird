@@ -1066,6 +1066,8 @@ struct UnifiedProfileView: View {
           }
         }
 
+        TimelineAuthorChoiceMenuItems(did: targetDID, handle: profile.handle.description)
+
         Divider()
 
         Button {

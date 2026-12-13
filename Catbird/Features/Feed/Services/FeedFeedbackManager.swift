@@ -116,10 +116,17 @@ final class FeedFeedbackManager {
           body: try JSONEncoder().encode(input),
           queryItems: nil
         )
+        var headers = ["atproto-proxy": "\(destination.target.generatorDID)#bsky_fg"]
+        // Bluesky's AppView strips the topics header from getFeed for non-Bluesky generators, so
+        // Catbird's own generator receives the account's interests with this proxied call instead.
+        if destination.target.generatorDID == BlueskyTopicsHeader.catbirdFeedGeneratorDID,
+           let topics = BlueskyTopicsHeader.headerValue(accountDID: try? await client.getDid()) {
+          headers[BlueskyTopicsHeader.name] = topics
+        }
         let (_, response) = try await network.performRequest(
           request,
           skipTokenRefresh: false,
-          additionalHeaders: ["atproto-proxy": "\(destination.target.generatorDID)#bsky_fg"]
+          additionalHeaders: headers
         )
         guard (200...299).contains(response.statusCode) else {
           throw DeliveryError.unconfirmed(response.statusCode)

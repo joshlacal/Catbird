@@ -292,8 +292,11 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     )
   }
 
+  /// Off for a message with an embed: in a hosted transcript cell the bubble's
+  /// tap wins over a shared post's own button, so tapping the post would only
+  /// toggle the time and never open it. The embed handles its own taps.
   private var bubbleChromeTapEnabled: Bool {
-    !message.isTombstone && (timeReveal != nil || doubleTapReaction != nil)
+    !message.isTombstone && message.embed == nil && (timeReveal != nil || doubleTapReaction != nil)
   }
 
   /// Swipe-to-reply and the VoiceOver Reply action, for messages a reply may name.

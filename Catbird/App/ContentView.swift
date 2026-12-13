@@ -1298,33 +1298,22 @@ struct MainComposeOverlayView: View {
 
   private var fabAskCatbirdAction: (() -> Void)? {
     guard canShowFABAskCatbird else { return nil }
+    let offered = fabCurrentFeedCopilotContext
     return {
-      sceneContext.presentCopilot(context: .general)
+      sceneContext.presentCopilot(context: .general, offeredContext: offered)
     }
   }
 
-  private var fabAskCatbirdFeedAction: (name: String, action: () -> Void)? {
-    guard canShowFABAskCatbird,
-          let selectedFeed,
-          let currentFeedName
-    else { return nil }
+  /// The custom feed or list on screen, which Ask Catbird offers to attach.
+  private var fabCurrentFeedCopilotContext: CopilotContext? {
+    guard let selectedFeed, let currentFeedName else { return nil }
     let trimmedName = currentFeedName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty else { return nil }
     switch selectedFeed {
     case .feed(let uri):
-      return (
-        name: trimmedName,
-        action: {
-          sceneContext.presentCopilot(context: .feed(uri: uri.uriString(), name: trimmedName))
-        }
-      )
+      return .feed(uri: uri.uriString(), name: trimmedName)
     case .list(let uri):
-      return (
-        name: trimmedName,
-        action: {
-          sceneContext.presentCopilot(context: .list(uri: uri.uriString(), name: trimmedName, description: nil))
-        }
-      )
+      return .list(uri: uri.uriString(), name: trimmedName, description: nil)
     default:
       return nil
     }
@@ -1345,7 +1334,6 @@ struct MainComposeOverlayView: View {
       revertDraftAction: { actions.revertDraft() },
       clearDraftAction: { actions.clearDraft() },
       askCatbirdAction: fabAskCatbirdAction,
-      askCatbirdFeedAction: fabAskCatbirdFeedAction,
       matchedSourceID: matchedSourceID
     )
   }

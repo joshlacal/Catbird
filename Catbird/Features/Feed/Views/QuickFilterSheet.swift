@@ -60,7 +60,11 @@ struct QuickFilterSheet: View {
       return true
     }
     let synced = syncedFeedViewPref ?? syncedFeedViewPreference(for: appState)
-    if let synced, (synced.hideReplies ?? false) || (synced.hideReposts ?? false) || (synced.hideQuotePosts ?? false) {
+    if let synced,
+       (synced.hideReplies ?? false)
+       || (synced.hideReposts ?? false)
+       || (synced.hideQuotePosts ?? false)
+       || ((synced.hideRepliesByLikeCount ?? 0) > 0) {
       return true
     }
     return false
@@ -454,10 +458,38 @@ struct QuickFilterSheet: View {
 
   private var hasAnyQuickFilterEnabled: Bool {
     Self.hasActiveQuickFilters(in: appState.feedFilterSettings)
+      || syncedState(for: "Hide Reposts")
+      || syncedState(for: "Hide Replies")
+      || syncedState(for: "Hide Quote Posts")
   }
 
   private func clearAllQuickFilters() {
     Self.clearQuickFilters(in: appState.feedFilterSettings)
+    let clearReposts = syncedState(for: "Hide Reposts") ? false : nil
+    let clearReplies = syncedState(for: "Hide Replies") ? false : nil
+    let clearQuotes = syncedState(for: "Hide Quote Posts") ? false : nil
+    guard clearReposts != nil || clearReplies != nil || clearQuotes != nil else { return }
+    let expectedDID = appState.userDID
+    Task { @MainActor in
+      do {
+        try await appState.preferencesManager.setFeedViewPreferences(
+          hideReplies: clearReplies,
+          hideReposts: clearReposts,
+          hideQuotePosts: clearQuotes,
+          expectedAccountDID: expectedDID
+        )
+        if let prefs = try? await appState.preferencesManager.getPreferences() {
+          syncedFeedViewPref = prefs.feedViewPref
+        } else {
+          syncedFeedViewPref = Self.syncedFeedViewPreference(for: appState)
+        }
+        NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
+      } catch {
+        if let message = UserFacingError.message(for: error, action: "reset filters") {
+          appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+        }
+      }
+    }
   }
 }
 

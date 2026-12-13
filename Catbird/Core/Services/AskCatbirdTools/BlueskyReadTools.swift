@@ -262,7 +262,10 @@ struct SimilarAccountsTool: Tool {
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let resolvedActor = context.entityRegistry?.uri(forRef: arguments.actor) ?? arguments.actor
     let actor = try AskCatbirdIdentifiers.actor(resolvedActor)
-    let (code, output) = try await context.client.app.bsky.graph.getSuggestedFollowsByActor(input: .init(actor: actor))
+    let client = context.client
+    let (code, output) = try await BlueskyTopicsHeader.perform(client: client) {
+      try await client.app.bsky.graph.getSuggestedFollowsByActor(input: .init(actor: actor))
+    }
     guard (200...299).contains(code), let suggestions = output?.suggestions, !suggestions.isEmpty else {
       throw BlueskyAgentError.emptyResult("similar accounts")
     }
@@ -424,7 +427,10 @@ struct FeedPostsTool: Tool {
     let resolvedFeed = context.entityRegistry?.uri(forRef: arguments.feed) ?? arguments.feed
     let uri = try AskCatbirdIdentifiers.feed(resolvedFeed)
     let limit = context.itemLimit(arguments.limit)
-    let (code, output) = try await context.client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: limit))
+    let client = context.client
+    let (code, output) = try await BlueskyTopicsHeader.performFeed(feedURI: uri.uriString(), client: client) {
+      try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: limit))
+    }
     guard (200...299).contains(code), let feed = output?.feed, !feed.isEmpty else {
       throw BlueskyAgentError.emptyResult("feed posts")
     }
@@ -502,7 +508,10 @@ struct TrendingTopicsTool: Tool {
 
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let limit = context.itemLimit(arguments.limit, compact: 8, extended: 10)
-    let (code, output) = try await context.client.app.bsky.unspecced.getTrends(input: .init(limit: limit))
+    let client = context.client
+    let (code, output) = try await BlueskyTopicsHeader.perform(client: client) {
+      try await client.app.bsky.unspecced.getTrends(input: .init(limit: limit))
+    }
     guard (200...299).contains(code), let trends = output?.trends, !trends.isEmpty else {
       throw BlueskyAgentError.emptyResult("trending topics")
     }

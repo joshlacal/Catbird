@@ -507,6 +507,75 @@ struct MediaAndImagePerformanceTests {
     #expect(gifModel.isPlaying == false)
   }
 
+  @Test("Autoplay picks the visible video nearest the middle of the screen, not the newest post")
+  func autoplayFollowsViewportCenter() async throws {
+    let coordinator = VideoCoordinator(observeLifecycle: false)
+    let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+    let container = try ModelContainer(for: AppSettingsModel.self, configurations: configuration)
+    let settings = AppSettings()
+    settings.initialize(with: container.mainContext, accountDID: "did:plc:viewportfixture")
+    settings.autoplayVideos = true
+    coordinator.appSettings = settings
+
+    let url = URL(fileURLWithPath: "/bench-video-viewport/clip.mp4")
+    let cid = CIDString(CID.fromDAGCBOR(Data("viewport-cid".utf8)))
+    func makeModel(_ name: String) -> VideoModel {
+      VideoModel(
+        id: "viewport-\(name)-\(UUID().uuidString)",
+        url: url,
+        type: .hlsStream(playlistURL: url, cid: cid, aspectRatio: nil),
+        aspectRatio: 16.0 / 9.0
+      )
+    }
+    let middleModel = makeModel("middle")
+    let bottomModel = makeModel("bottom")
+    let middlePlayer = BenchFixturePlayer()
+    let bottomPlayer = BenchFixturePlayer()
+    middlePlayer.replaceCurrentItem(with: BenchFixturePlayerItem())
+    bottomPlayer.replaceCurrentItem(with: BenchFixturePlayerItem())
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+    let middleView = UIView(frame: CGRect(x: 0, y: 300, width: 400, height: 200))
+    let bottomView = UIView(frame: CGRect(x: 0, y: 620, width: 400, height: 200))
+    window.addSubview(middleView)
+    window.addSubview(bottomView)
+    window.isHidden = false
+
+    defer {
+      coordinator.forceUnregister(middleModel.id)
+      coordinator.forceUnregister(bottomModel.id)
+      window.isHidden = true
+    }
+
+    coordinator.register(middleModel, player: middlePlayer)
+    coordinator.register(bottomModel, player: bottomPlayer)
+    // The bottom post is newer, which used to win; the middle one is where the user is looking.
+    coordinator.updateVisibility(
+      true, for: middleModel.id, postDate: Date(timeIntervalSince1970: 100), anchor: middleView)
+    coordinator.updateVisibility(
+      true, for: bottomModel.id, postDate: Date(timeIntervalSince1970: 200), anchor: bottomView)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(middleModel.isPlaying)
+    #expect(!bottomModel.isPlaying)
+
+    // Scrolling the bottom row into the middle hands playback over.
+    middleView.frame.origin.y = -60
+    bottomView.frame.origin.y = 320
+    coordinator.viewportDidScroll()
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(bottomModel.isPlaying)
+    #expect(!middleModel.isPlaying)
+
+    // A small nudge toward the other row does not flip playback back.
+    let distanceGap = VideoCoordinator.viewportCenterHysteresis / 2
+    middleView.frame.origin.y = 300 - distanceGap
+    bottomView.frame.origin.y = 300 + distanceGap * 2
+    try await Task.sleep(for: .milliseconds(200))
+    coordinator.viewportDidScroll()
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(bottomModel.isPlaying)
+  }
+
   // MARK: - Test Fixtures
 
   private struct BenchNoAgePrompt: AgeRegulatoryChecking {

@@ -43,7 +43,9 @@ struct TrendingFeedContent: Equatable {
         let viewerDID = appState.userDID
         do {
             let trends = try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) {
-                let (_, output) = try await client.app.bsky.unspecced.getTrends(input: .init(limit: 10))
+                let (_, output) = try await BlueskyTopicsHeader.perform(client: client) {
+                    try await client.app.bsky.unspecced.getTrends(input: .init(limit: 10))
+                }
                 guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
                     throw CancellationError()
                 }
@@ -76,7 +78,9 @@ struct TrendingFeedContent: Equatable {
                     limit: 10,
                     cursor: nil
                 )
-                let (_, response) = try await client.app.bsky.feed.getFeed(input: input)
+                let (_, response) = try await BlueskyTopicsHeader.performFeed(feedURI: input.feed.uriString(), client: client) {
+                    try await client.app.bsky.feed.getFeed(input: input)
+                }
                 guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
                     throw CancellationError()
                 }

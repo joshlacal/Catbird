@@ -289,6 +289,19 @@ struct ChatTabView: View {
     if !searchText.isEmpty {
       searchResultsContent
     } else {
+      if coordinator.shouldShowLabyrinthBackupBanner {
+        Section {
+          LabyrinthBackupInlineBanner(
+            userDID: appState.userDID,
+            onConfiguredOrDismissed: {
+              coordinator.isLabyrinthBackupConfiguredOrDismissed = true
+            }
+          )
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.lg, bottom: Space.sm, trailing: Space.lg))
+          .listRowBackground(Color.clear)
+        }
+      }
       if mlsChatEnabledForCurrentAccount,
          let eligibility = appState.spacesEligibility,
          !eligibility.eligible,
@@ -633,18 +646,22 @@ struct ChatTabView: View {
   @ViewBuilder
   private var unifiedDetailContent: some View {
     NavigationStack(path: chatNavigationPath) {
-      if let convoId = selectedConvoId {
-        conversationDetailContent(for: convoId)
-      } else {
-        EmptyConversationView()
+      Group {
+        if let convoId = selectedConvoId {
+          conversationDetailContent(for: convoId)
+        } else {
+          EmptyConversationView()
+        }
       }
-    }
-    .navigationDestination(for: NavigationDestination.self) { destination in
-      NavigationHandler.viewForDestination(
-        destination,
-        path: chatNavigationPath,
-        appState: appState
-      )
+      // Registered inside the stack: outside it, SwiftUI finds no destination for a pushed
+      // post, profile or hashtag and the tap does nothing.
+      .navigationDestination(for: NavigationDestination.self) { destination in
+        NavigationHandler.viewForDestination(
+          destination,
+          path: chatNavigationPath,
+          appState: appState
+        )
+      }
     }
     // A destination pushed over the conversation takes the screen until it is popped. Observed
     // on the detail stack rather than added to the body's chain (see the note at its alert).
