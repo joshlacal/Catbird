@@ -138,6 +138,32 @@ struct GalleryEmbedView: View {
 #endif
   }
 
+  struct AccessibilityPresentation: Equatable, Sendable {
+    let stateValue: String?
+    let hint: String
+  }
+
+  /// Resolves VoiceOver value and hint for a gallery image based on content-warning blur state.
+  static func accessibilityPresentation(
+    shouldBlur: Bool,
+    isBlurred: Bool
+  ) -> AccessibilityPresentation {
+    let stateValue: String? = shouldBlur
+      ? (isBlurred ? CatbirdAccessibilityCopy.hiddenImageState : CatbirdAccessibilityCopy.visibleImageState)
+      : nil
+    let hint = isBlurred
+      ? CatbirdAccessibilityCopy.revealHiddenImageHint
+      : CatbirdAccessibilityCopy.openImageFullscreenHint
+    return AccessibilityPresentation(stateValue: stateValue, hint: hint)
+  }
+
+  private func openFullscreen(image: AppBskyEmbedImages.ViewImage, at index: Int) {
+    currentIndex = index
+    lastViewedIndex = index
+    selectedImage = image
+    activeTransitionID = image.id
+  }
+
   @ViewBuilder
   private func carouselItem(
     image: AppBskyEmbedImages.ViewImage, index: Int, allImages: [AppBskyEmbedImages.ViewImage], height: CGFloat
@@ -149,6 +175,7 @@ struct GalleryEmbedView: View {
     }()
     let aspectRatio = min(max(rawAspectRatio, Self.minItemAspectRatio), Self.maxItemAspectRatio)
     let width = height * aspectRatio
+    let accessibility = Self.accessibilityPresentation(shouldBlur: shouldBlur, isBlurred: isBlurred)
 
     ZStack(alignment: .topTrailing) {
       embedCornerRadius.shape
@@ -227,21 +254,43 @@ struct GalleryEmbedView: View {
         )
         : image.alt
     )
-    .accessibilityAddTraits(.isImage)
+    .accessibilityAddTraits([.isImage, .isButton])
+    .accessibilityValue(accessibility.stateValue ?? "")
+    .accessibilityHint(accessibility.hint)
+    .accessibilityAction {
+      if isBlurred {
+        isBlurred = false
+      } else {
+        openFullscreen(image: image, at: index)
+      }
+    }
+    .accessibilityAction(
+      named: Text(
+        isBlurred
+          ? CatbirdAccessibilityCopy.revealImageAction
+          : CatbirdAccessibilityCopy.openFullscreenAction
+      )
+    ) {
+      if isBlurred {
+        isBlurred = false
+      } else {
+        openFullscreen(image: image, at: index)
+      }
+    }
+    .modifier(
+      GalleryHideImageActionModifier(
+        isEnabled: shouldBlur && !isBlurred,
+        action: { isBlurred = true }
+      )
+    )
     .imagePreviewContextMenu(image, isEnabled: !isBlurred && visibilityContext == .public) {
-      currentIndex = index
-      lastViewedIndex = index
-      selectedImage = image
-      activeTransitionID = image.id
+      openFullscreen(image: image, at: index)
     }
     .onTapGesture {
-      if shouldBlur {
-        isBlurred.toggle()
+      if isBlurred {
+        isBlurred = false
       } else {
-        currentIndex = index
-        lastViewedIndex = index
-        selectedImage = image
-        activeTransitionID = image.id
+        openFullscreen(image: image, at: index)
       }
     }
     .onAppear {
@@ -378,5 +427,19 @@ private struct GalleryViewerHost: View {
       .zoom(sourceID: images[safe: index]?.id ?? "", in: namespace)
     )
 #endif
+  }
+}
+
+private struct GalleryHideImageActionModifier: ViewModifier {
+  let isEnabled: Bool
+  let action: () -> Void
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.accessibilityAction(named: Text(CatbirdAccessibilityCopy.hideImageAction), action)
+    } else {
+      content
+    }
   }
 }

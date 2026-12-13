@@ -218,14 +218,17 @@ extension FeedPost {
     let itemID: String
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
+    @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
     var body: some View {
       if let parentURI = parentPostURI, let parentView = makeParentPostView() {
         parentView
           .environment(\.feedPostID, itemID)
           .id("\(itemID)-parent-\(parentURI.uriString())")
-          .contentShape(Rectangle())
-          .onTapGesture {
+          .catbirdAccessibleContainerAction(
+            CatbirdAccessibilityCopy.openPost,
+            isEnabled: !isReadOnlyPreview
+          ) {
             path.append(NavigationDestination.post(parentURI))
           }
       }
@@ -283,15 +286,18 @@ extension FeedPost {
     let itemID: String
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
+    @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
     var body: some View {
       makePostView()
         .environment(\.feedPostID, itemID)
         .id("\(itemID)-main-\(postBox.value.post.uri.uriString())")
-        .contentShape(Rectangle())
         // Make sure all interactions pass through properly
         .allowsHitTesting(true)
-        .onTapGesture {
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openPost,
+          isEnabled: !isReadOnlyPreview
+        ) {
           path.append(NavigationDestination.post(postBox.value.post.uri))
         }
     }

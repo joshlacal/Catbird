@@ -821,13 +821,24 @@ struct ChatRichTextView: View {
 /// A horizontal bar of quick reaction emojis that appears on long press
 struct UnifiedQuickReactionBar: View {
   static let defaultQuickReactions = ["❤️", "👍", "😂", "😲", "😢", "🔥"]
+  static let buttonSpacing: CGFloat = Space.xs
+  static let horizontalPadding: CGFloat = Space.sm
+  static let verticalPadding: CGFloat = Space.xs
+
+  /// Total pill width required for `reactionCount` emoji buttons plus the trailing "More" button.
+  static func requiredWidth(reactionCount: Int) -> CGFloat {
+    let totalButtons = max(reactionCount, 0) + 1
+    let buttonsWidth = CGFloat(totalButtons) * ControlHeight.minHitTarget
+    let gapsWidth = CGFloat(max(totalButtons - 1, 0)) * buttonSpacing
+    return buttonsWidth + gapsWidth + (horizontalPadding * 2)
+  }
 
   let quickReactions: [String]
   let onReactionSelected: (String) -> Void
   let onMoreTapped: () -> Void
 
   var body: some View {
-    let content = HStack(spacing: 8) {
+    let content = HStack(spacing: Self.buttonSpacing) {
       ForEach(quickReactions, id: \.self) { emoji in
         Button {
           onReactionSelected(emoji)
@@ -847,9 +858,11 @@ struct UnifiedQuickReactionBar: View {
           .foregroundStyle(.secondary)
       }
       .buttonStyle(ReactionButtonStyle())
+      .accessibilityLabel(CatbirdAccessibilityCopy.moreReactions)
+      .accessibilityIdentifier("chat.quickReaction.more")
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
+    .padding(.horizontal, Self.horizontalPadding)
+    .padding(.vertical, Self.verticalPadding)
 
     if #available(iOS 26.0, macOS 26.0, *) {
       content
@@ -870,7 +883,7 @@ struct UnifiedQuickReactionBar: View {
 private struct ReactionButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .frame(width: 36, height: 36)
+      .catbirdMinHitTarget()
       .scaleEffect(configuration.isPressed ? 1.3 : 1.0)
       .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
   }

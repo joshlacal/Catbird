@@ -449,7 +449,8 @@ enum CatbirdDesignInspector {
     context: CatbirdDesignAuditContext,
     renderedImage: CGImage? = nil,
     accessibilityElements: [CatbirdInspectorAccessibilityElement] = [],
-    excludedSubtrees: [UIView] = []
+    excludedSubtrees: [UIView] = [],
+    auditInteractiveLabels: Bool = false
   ) -> CatbirdDesignAuditReport {
     let scale = resolvedScale(for: rootView)
     let bounds = rootView.bounds
@@ -482,6 +483,15 @@ enum CatbirdDesignInspector {
       seenFrames: &hitTargetSeenFrames,
       violations: &violations
     )
+
+    if auditInteractiveLabels {
+      checkInteractiveAccessibilityLabels(
+        accessibilityElements: accessibilityElements,
+        viewport: bounds,
+        context: context,
+        violations: &violations
+      )
+    }
 
     // 2. Non-appFont bypass check (active under monospaced font trap)
     if context.expectsMonospacedFonts {
@@ -742,6 +752,35 @@ enum CatbirdDesignInspector {
         viewClass: "UIAccessibilityElement",
         identifier: element.identifier,
         label: element.label
+      )
+    }
+  }
+
+  private static func checkInteractiveAccessibilityLabels(
+    accessibilityElements: [CatbirdInspectorAccessibilityElement],
+    viewport: CGRect,
+    context: CatbirdDesignAuditContext,
+    violations: inout [CatbirdDesignAuditReport.Violation]
+  ) {
+    for element in accessibilityElements where element.isInteractive {
+      guard isFrameInViewport(element.frame, viewport: viewport) else { continue }
+      guard !isIgnoredIdentifier(element.identifier, context: context) else { continue }
+      let trimmed = element.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard trimmed.isEmpty else { continue }
+
+      let displayID = element.identifier ?? "InteractiveControl"
+      violations.append(
+        CatbirdDesignAuditReport.Violation(
+          id: "a11yLabel-\(violations.count)",
+          category: .a11yAudit,
+          severity: .error,
+          message: "Interactive control '\(displayID)' is missing an accessibility label",
+          viewClass: "UIAccessibilityElement",
+          identifier: element.identifier,
+          frame: CatbirdDesignAuditReport.Rect(element.frame),
+          expected: "Non-empty accessibilityLabel",
+          actual: "empty"
+        )
       )
     }
   }
