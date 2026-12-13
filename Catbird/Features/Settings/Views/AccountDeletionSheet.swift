@@ -15,14 +15,14 @@ struct IdentifiableURL: Identifiable {
 }
 
 struct AccountDeletionSheet: View {
-  @Environment(AppState.self) private var appState
+  @Environment(AppState.self) var appState
   @Environment(AppStateManager.self) private var appStateManager
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.modelContext) private var modelContext
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @State private var flow: AccountDeletionFlow
+  @State var flow: AccountDeletionFlow
   @State private var inAppBrowserURL: IdentifiableURL?
   @State private var confirmingDataErasure = false
   @State private var confirmingLocalOnlyErasure = false
@@ -53,9 +53,9 @@ struct AccountDeletionSheet: View {
   @State private var permanentDeletionError: String?
 
   // Encrypted Chat enrollment preflight
-  @State private var chatPreflightState: AccountDeletionChatPreflightState?
-  @State private var isCheckingChatPreflight = false
-  @State private var preflightTask: Task<Void, Never>?
+  @State var chatPreflightState: AccountDeletionChatPreflightState?
+  @State var isCheckingChatPreflight = false
+  @State var preflightTask: Task<Void, Never>?
 
   init(target: AccountDeletionTarget) {
     _flow = State(initialValue: AccountDeletionFlow(target: target))
@@ -165,7 +165,10 @@ struct AccountDeletionSheet: View {
               Button(showManualCodeEntry ? "Hide Code Entry" : "I Already Have a Confirmation Code") {
                 showManualCodeEntry.toggle()
               }
-              .disabled(!isCurrentAccount || !canProceedWithChatPreflight || isDeletingHostedAccount || isDeactivatingAccount)
+              .disabled(
+                !isCurrentAccount || !canProceedWithChatPreflight
+                  || isDeletingHostedAccount || isDeactivatingAccount
+              )
               .accessibilityIdentifier("AccountDeletion.ToggleCodeEntry")
             }
 
@@ -430,7 +433,7 @@ struct AccountDeletionSheet: View {
     AppStateManager.shared.settingsAccountContextRevision
   }
 
-  private var isCurrentAccount: Bool {
+  var isCurrentAccount: Bool {
     appState.userDID == flow.target.did
       && SettingsAccountBoundary.isCurrent(flow.target.did, revision: flow.target.accountRevision)
   }
@@ -458,122 +461,6 @@ struct AccountDeletionSheet: View {
       return "Open your hosting provider’s website and look for account settings to manage your handle, email, or sign-in options."
     }
     return "Manage your handle, email, and sign-in options on your hosting provider’s website."
-  }
-
-  private var isVerifiedNotEnrolledInChat: Bool {
-    chatPreflightState == .notEnrolled
-  }
-
-  private var canProceedWithChatPreflight: Bool {
-    guard !isCheckingChatPreflight else { return false }
-    switch chatPreflightState {
-    case .notEnrolled, .approvedOnThisDevice:
-      return true
-    case .requiresDeviceApproval, .verificationUnavailable, .none:
-      return false
-    }
-  }
-
-  private var deactivateNoticeMessage: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "Deactivating hides your profile and posts without losing your handle or social graph. You can reactivate anytime by signing back in."
-    }
-    return "Deactivating hides your profile and posts without losing your handle, social graph, or encrypted chat backups. You can reactivate anytime by signing back in."
-  }
-
-  private var deactivateConfirmationMessage: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "Your profile, posts, and feeds will be temporarily hidden. Your handle and social graph stay intact, and you can reactivate anytime by signing back in."
-    }
-    return "Your profile, posts, and feeds will be temporarily hidden. Your handle, social graph, and encrypted chat backups stay intact, and you can reactivate anytime by signing back in."
-  }
-
-  private var permanentDeletionFooterText: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "Your password is verified directly with your hosting provider in memory and is never saved. Deleting permanently removes your profile, posts, and local Catbird data."
-    }
-    return "Your password is verified directly with your hosting provider in memory and is never saved. Deleting your hosted account permanently removes your profile, posts, social graph, and all Catbird encrypted chat data."
-  }
-
-  private var permanentDeletionConfirmationMessage: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "This permanently deletes your Bluesky account, removes Circles you own and your Circle posts, and erases local Catbird data once your hosting provider confirms deletion. This cannot be undone."
-    }
-    return "This permanently deletes your Bluesky account, removes Circles you own and your Circle posts, and erases all encrypted chat backups and local Catbird data once your hosting provider confirms deletion. This cannot be undone."
-  }
-
-  private var eraseCatbirdDataFooterText: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "Erase everything Catbird holds for this account on Catbird’s servers and on this device: your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted."
-    }
-    return "Erase everything Catbird holds for this account on Catbird’s servers and on this device: encrypted chat data, your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted."
-  }
-
-  private var eraseCatbirdDataConfirmationMessage: LocalizedStringKey {
-    if isVerifiedNotEnrolledInChat {
-      return "This ends your sign-in with Catbird’s servers, stops push notifications, removes all drafts, local settings and Circle keys on this device, and signs you out."
-    }
-    return "This erases your encrypted chat data stored with Catbird, ends your sign-in with Catbird’s servers, stops push notifications, removes all drafts, local settings and Circle keys on this device, and signs you out."
-  }
-
-  @ViewBuilder
-  private func chatPreflightBanner(for purpose: AccountDeletionTarget.Purpose) -> some View {
-    if isCheckingChatPreflight && chatPreflightState == nil {
-      HStack(spacing: Space.sm) {
-        ProgressView()
-        Text("Checking Encrypted Chat status…")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-      }
-      .accessibilityIdentifier("AccountDeletion.ChatPreflightChecking")
-    } else {
-      switch chatPreflightState {
-      case .notEnrolled:
-        HStack(alignment: .top, spacing: Space.sm) {
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(CatbirdTone.success.color(in: catbirdTheme))
-            .accessibilityHidden(true)
-          Text(
-            purpose == .eraseCatbirdData
-              ? "Encrypted Chat not active on this account. Ready to erase directly."
-              : "Encrypted Chat not active on this account. Ready to delete directly."
-          )
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-        }
-        .accessibilityIdentifier("AccountDeletion.ChatPreflightNotEnrolled")
-      case .requiresDeviceApproval:
-        let message: LocalizedStringKey =
-          purpose == .eraseCatbirdData
-          ? "This account has Encrypted Chat enabled on another device. Approve this device in Encrypted Chat or erase from an approved device before continuing."
-          : "This account has Encrypted Chat enabled on another device. Approve this device in Encrypted Chat or delete your account from an approved device before continuing."
-        CatbirdNotice(
-          tone: .warning,
-          title: "Encrypted Chat Approval Required",
-          message: message,
-          actionTitle: "Check Again",
-          action: { retryChatPreflight() }
-        )
-        .disabled(!isCurrentAccount || isCheckingChatPreflight)
-        .accessibilityIdentifier("AccountDeletion.ChatPreflightRequiresApproval")
-      case .verificationUnavailable:
-        let message: LocalizedStringKey =
-          purpose == .eraseCatbirdData
-          ? "Catbird couldn’t check whether this account has Encrypted Chat devices right now. Check your connection and retry, or erase local device data only."
-          : "Catbird couldn’t check whether this account has Encrypted Chat devices right now. Check your connection and retry before deleting your account."
-        CatbirdNotice(
-          tone: .warning,
-          title: "Couldn’t Verify Encrypted Chat Status",
-          message: message,
-          actionTitle: "Retry",
-          action: { retryChatPreflight() }
-        )
-        .disabled(!isCurrentAccount || isCheckingChatPreflight)
-        .accessibilityIdentifier("AccountDeletion.ChatPreflightUnavailable")
-      case .approvedOnThisDevice, .none:
-        EmptyView()
-      }
-    }
   }
 
   private var canRequestDeletionCode: Bool {
@@ -643,37 +530,6 @@ struct AccountDeletionSheet: View {
       guard !Task.isCancelled else { return }
       flow.resolveDestination(nil, currentDID: appState.userDID, currentRevision: accountRevision)
     }
-  }
-
-  private func retryChatPreflight() {
-    guard isCurrentAccount, !isCheckingChatPreflight else { return }
-    preflightTask?.cancel()
-    preflightTask = Task { @MainActor in
-      await resolveChatEnrollmentPreflight()
-    }
-  }
-
-  private func resolveChatEnrollmentPreflight() async {
-    let target = flow.target
-    guard isCurrentAccount else {
-      chatPreflightState = nil
-      return
-    }
-    let originatingAppState = appState
-    isCheckingChatPreflight = true
-    defer { isCheckingChatPreflight = false }
-
-    let result = await AccountDeletionCoordinator.resolveChatEnrollmentPreflight(
-      forDID: target.did,
-      appStateOverride: originatingAppState,
-      clientOverride: originatingAppState.atProtoClient
-    )
-    guard !Task.isCancelled,
-      SettingsAccountBoundary.isCurrent(target.did, revision: target.accountRevision)
-    else {
-      return
-    }
-    chatPreflightState = result
   }
 
   private func openAccountPage() {

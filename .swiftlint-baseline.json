@@ -54672,7 +54672,7 @@
       "location": {
         "character": 10,
         "file": "Catbird/Features/Settings/Models/AccountDeletionDomain.swift",
-        "line": 251
+        "line": 267
       },
       "ruleDescription": "Number of function parameters should be low."
     }
@@ -54683,7 +54683,7 @@
       "ruleName": "Trailing Newline",
       "severity": "warning",
       "location": {
-        "line": 298,
+        "line": 324,
         "file": "Catbird/Features/Settings/Models/AccountDeletionDomain.swift"
       },
       "reason": "Files should have a single trailing newline",
@@ -54800,7 +54800,7 @@
     "text": "  static func performHostedAccountDeletion(",
     "violation": {
       "severity": "error",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 106 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "location": {
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "line": 357,
@@ -54812,25 +54812,10 @@
     }
   },
   {
-    "text": "  private static func resolveCoordinatorForErasure(",
-    "violation": {
-      "severity": "warning",
-      "reason": "Function should have 5 parameters or less: it currently has 6",
-      "ruleName": "Function Parameter Count",
-      "ruleDescription": "Number of function parameters should be low.",
-      "ruleIdentifier": "function_parameter_count",
-      "location": {
-        "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
-        "line": 765,
-        "character": 18
-      }
-    }
-  },
-  {
     "text": "      if FileManager.default.fileExists(atPath: dbURL.path + suffix) {",
     "violation": {
       "location": {
-        "line": 857,
+        "line": 820,
         "character": 7,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
@@ -54848,7 +54833,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleName": "Trailing Comma",
       "location": {
-        "line": 949,
+        "line": 912,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "character": 50
       },
@@ -54860,14 +54845,14 @@
     "text": "}",
     "violation": {
       "location": {
-        "line": 1013,
+        "line": 976,
         "character": 1,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
       "ruleName": "File Length",
-      "severity": "error",
+      "severity": "warning",
       "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 1000 lines or less: currently contains 1013",
+      "reason": "File should contain 400 lines or less: currently contains 976",
       "ruleIdentifier": "file_length"
     }
   },
@@ -55298,7 +55283,7 @@
       "location": {
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
         "character": 11,
-        "line": 568
+        "line": 597
       },
       "ruleName": "Function Body Length",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -55315,7 +55300,7 @@
       "reason": "Optional should be implicitly initialized without nil",
       "ruleName": "Implicit Optional Initialization",
       "location": {
-        "line": 792,
+        "line": 827,
         "character": 7,
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift"
       }
@@ -55324,12 +55309,12 @@
   {
     "text": "#endif",
     "violation": {
-      "reason": "File should contain 400 lines or less: currently contains 821",
+      "reason": "File should contain 400 lines or less: currently contains 856",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines.",
       "location": {
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
-        "line": 821,
+        "line": 856,
         "character": 1
       },
       "ruleIdentifier": "file_length",
@@ -55529,7 +55514,7 @@
       "ruleIdentifier": "statement_position",
       "ruleName": "Statement Position"
     },
-    "text": "        if isLoadingProviders { Section { ProgressView(\"Loading servers\u2026\") } }"
+    "text": "        if isLoadingProviders { Section { ProgressView(\"Loading servers…\") } }"
   },
   {
     "violation": {
@@ -56023,7 +56008,7 @@
       "ruleDescription": "Else and catch should be on the same line, one space after the previous declaration",
       "ruleName": "Statement Position"
     },
-    "text": "        } else if isLoading { ProgressView(\"Loading Bluesky preferences\u2026\") }"
+    "text": "        } else if isLoading { ProgressView(\"Loading Bluesky preferences…\") }"
   },
   {
     "violation": {
@@ -58166,7 +58151,7 @@
       },
       "reason": "Collection literals should not have trailing commas"
     },
-    "text": "        UnifiedReaction(messageID: \"1\", emoji: \"\u2764\ufe0f\", senderDID: \"user2\", isFromCurrentUser: false, reactedAt: nil),"
+    "text": "        UnifiedReaction(messageID: \"1\", emoji: \"❤️\", senderDID: \"user2\", isFromCurrentUser: false, reactedAt: nil),"
   },
   {
     "violation": {
@@ -58181,7 +58166,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleIdentifier": "trailing_comma"
     },
-    "text": "        UnifiedReaction(messageID: \"2\", emoji: \"\ud83d\ude02\", senderDID: \"user1\", isFromCurrentUser: false, reactedAt: nil),"
+    "text": "        UnifiedReaction(messageID: \"2\", emoji: \"😂\", senderDID: \"user1\", isFromCurrentUser: false, reactedAt: nil),"
   },
   {
     "violation": {
@@ -61403,7 +61388,7 @@
         "character": 36
       }
     },
-    "text": "                \"Hello \u0645\u0631\u062d\u0628\u0627 World\", // Mixed LTR/RTL"
+    "text": "                \"Hello مرحبا World\", // Mixed LTR/RTL"
   },
   {
     "violation": {
@@ -71991,7 +71976,7 @@
       "ruleIdentifier": "trailing_comma",
       "severity": "warning"
     },
-    "text": "      (\"f\u00fcnfzig rabatt\", [\"content\"], \"exclude-following\"),"
+    "text": "      (\"fünfzig rabatt\", [\"content\"], \"exclude-following\"),"
   },
   {
     "violation": {
@@ -74268,7 +74253,7 @@
         "line": 336
       }
     },
-    "text": "      \"Unicode emoji \ud83d\ude80\ud83d\udd12 and CJK sentence\u3002See https://catbird.blue\","
+    "text": "      \"Unicode emoji 🚀🔒 and CJK sentence。See https://catbird.blue\","
   },
   {
     "violation": {
@@ -77703,7 +77688,7 @@
       "ruleIdentifier": "trailing_comma",
       "ruleName": "Trailing Comma"
     },
-    "text": "      MutedWord(id: \"3\", value: \"\u0e01\", targets: [\"content\"], actorTarget: nil, expiresAt: nil),"
+    "text": "      MutedWord(id: \"3\", value: \"ก\", targets: [\"content\"], actorTarget: nil, expiresAt: nil),"
   },
   {
     "violation": {
@@ -77718,7 +77703,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "reason": "Collection literals should not have trailing commas"
     },
-    "text": "      (\"\u0e44\u0e1b\u0e01\u0e34\u0e19\u0e02\u0e49\u0e32\u0e27\", \"Thai consonant with combining vowel\"),"
+    "text": "      (\"ไปกินข้าว\", \"Thai consonant with combining vowel\"),"
   },
   {
     "text": "    let fp = ModerationDecisionCache.PostFingerprint(post: post)",
@@ -80763,7 +80748,7 @@
       "ruleName": "Trailing Comma",
       "severity": "warning"
     },
-    "text": "    \"short\", String(repeating: \"wrapping words across several lines \", count: 12), \"emoji \ud83e\udd8b\ud83c\udff3\ufe0f\u200d\ud83c\udf08\ud83d\udc69\ud83c\udffd\u200d\ud83d\udcbb mixed\","
+    "text": "    \"short\", String(repeating: \"wrapping words across several lines \", count: 12), \"emoji 🦋🏳️‍🌈👩🏽‍💻 mixed\","
   },
   {
     "violation": {
@@ -89354,7 +89339,7 @@
         "line": 138
       }
     },
-    "text": "    \"Aurora Watch\", \"A Much Longer Trending Topic Title That Wraps Onto More Lines\", \"\u00dcn\u00efc\u00f6d\u00e9 \ud83e\udd8b Topic\","
+    "text": "    \"Aurora Watch\", \"A Much Longer Trending Topic Title That Wraps Onto More Lines\", \"Ünïcödé 🦋 Topic\","
   },
   {
     "violation": {
@@ -89866,7 +89851,7 @@
     }
   },
   {
-    "text": "        let r1 = UnifiedReaction(messageID: \"m1\", emoji: \"\ud83d\udc4d\", senderDID: \"a\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r1 = UnifiedReaction(messageID: \"m1\", emoji: \"👍\", senderDID: \"a\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "location": {
         "character": 13,
@@ -89881,7 +89866,7 @@
     }
   },
   {
-    "text": "        let r2 = UnifiedReaction(messageID: \"m1\", emoji: \"\ud83d\udc4d\", senderDID: \"b\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r2 = UnifiedReaction(messageID: \"m1\", emoji: \"👍\", senderDID: \"b\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
       "location": {
@@ -89896,7 +89881,7 @@
     }
   },
   {
-    "text": "        let r3 = UnifiedReaction(messageID: \"m1\", emoji: \"\u2764\ufe0f\", senderDID: \"c\", isFromCurrentUser: false, reactedAt: nil)",
+    "text": "        let r3 = UnifiedReaction(messageID: \"m1\", emoji: \"❤️\", senderDID: \"c\", isFromCurrentUser: false, reactedAt: nil)",
     "violation": {
       "reason": "Variable name 'r3' should be between 3 and 40 characters long",
       "ruleIdentifier": "identifier_name",

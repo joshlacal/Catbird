@@ -610,48 +610,4 @@ struct HostedAccountDeletionSequenceTests {
       #expect(!authenticated)
     }
   }
-
-  @Test("Verified unenrolled accounts skip prepareRemoteErasure and eraseRemoteEncryptedData while still running circles, PDS deletion, and local cleanup")
-  func unenrolledAccountSkipsRemoteErasureSteps() async throws {
-    var events: [String] = []
-
-    let outcome = try await HostedAccountDeletionSequence.run(
-      password: "password",
-      confirmationToken: "AB123-CD456",
-      requiresRemoteErasure: false,
-      authenticateHostedAccount: {
-        events.append("authenticate")
-        return "jwt"
-      },
-      prepareRemoteErasure: { () async throws -> String? in
-        events.append("prepare-remote")
-        return "should-not-mint"
-      },
-      revokeRemoteErasure: { cap in
-        events.append("revoke-\(cap)")
-      },
-      eraseCircles: {
-        events.append("erase-circles")
-      },
-      deleteHostedAccount: { session, token in
-        #expect(session == "jwt")
-        events.append("delete-\(token)")
-      },
-      persistPendingErasure: { cap in
-        events.append("persist-\(cap)")
-      },
-      eraseRemoteEncryptedData: { cap in
-        events.append("erase-remote-\(cap)")
-      },
-      clearPendingErasure: { cap in
-        events.append("clear-\(cap)")
-      },
-      eraseRemainingLocalData: {
-        events.append("erase-local")
-      }
-    )
-
-    #expect(outcome == .completed)
-    #expect(events == ["authenticate", "erase-circles", "delete-AB123-CD456", "erase-local"])
-  }
 }
