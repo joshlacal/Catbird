@@ -53307,7 +53307,7 @@
       "location": {
         "character": 10,
         "file": "Catbird/Features/Settings/Models/AccountDeletionDomain.swift",
-        "line": 251
+        "line": 267
       },
       "ruleDescription": "Number of function parameters should be low."
     }
@@ -53318,7 +53318,7 @@
       "ruleName": "Trailing Newline",
       "severity": "warning",
       "location": {
-        "line": 298,
+        "line": 324,
         "file": "Catbird/Features/Settings/Models/AccountDeletionDomain.swift"
       },
       "reason": "Files should have a single trailing newline",
@@ -53435,7 +53435,7 @@
     "text": "  static func performHostedAccountDeletion(",
     "violation": {
       "severity": "error",
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 106 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 104 lines",
       "location": {
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "line": 357,
@@ -53447,25 +53447,10 @@
     }
   },
   {
-    "text": "  private static func resolveCoordinatorForErasure(",
-    "violation": {
-      "severity": "warning",
-      "reason": "Function should have 5 parameters or less: it currently has 6",
-      "ruleName": "Function Parameter Count",
-      "ruleDescription": "Number of function parameters should be low.",
-      "ruleIdentifier": "function_parameter_count",
-      "location": {
-        "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
-        "line": 765,
-        "character": 18
-      }
-    }
-  },
-  {
     "text": "      if FileManager.default.fileExists(atPath: dbURL.path + suffix) {",
     "violation": {
       "location": {
-        "line": 857,
+        "line": 820,
         "character": 7,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
@@ -53483,7 +53468,7 @@
       "ruleDescription": "Trailing commas in arrays and dictionaries should be avoided/enforced.",
       "ruleName": "Trailing Comma",
       "location": {
-        "line": 949,
+        "line": 912,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift",
         "character": 50
       },
@@ -53495,14 +53480,14 @@
     "text": "}",
     "violation": {
       "location": {
-        "line": 1013,
+        "line": 976,
         "character": 1,
         "file": "Catbird/Features/Settings/Models/AccountDeletionFlow.swift"
       },
       "ruleName": "File Length",
-      "severity": "error",
+      "severity": "warning",
       "ruleDescription": "Files should not span too many lines.",
-      "reason": "File should contain 1000 lines or less: currently contains 1013",
+      "reason": "File should contain 400 lines or less: currently contains 976",
       "ruleIdentifier": "file_length"
     }
   },
@@ -53903,7 +53888,7 @@
       "location": {
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
         "character": 11,
-        "line": 568
+        "line": 597
       },
       "ruleName": "Function Body Length",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -53920,7 +53905,7 @@
       "reason": "Optional should be implicitly initialized without nil",
       "ruleName": "Implicit Optional Initialization",
       "location": {
-        "line": 792,
+        "line": 827,
         "character": 7,
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift"
       }
@@ -53929,12 +53914,12 @@
   {
     "text": "#endif",
     "violation": {
-      "reason": "File should contain 400 lines or less: currently contains 821",
+      "reason": "File should contain 400 lines or less: currently contains 856",
       "ruleName": "File Length",
       "ruleDescription": "Files should not span too many lines.",
       "location": {
         "file": "Catbird/Features/Settings/Views/AccountDeletionSheet.swift",
-        "line": 821,
+        "line": 856,
         "character": 1
       },
       "ruleIdentifier": "file_length",
