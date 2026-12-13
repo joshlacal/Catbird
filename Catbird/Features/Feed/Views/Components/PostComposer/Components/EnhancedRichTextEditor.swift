@@ -5,10 +5,10 @@
 //  Created by Josh LaCalamito on 12/18/23.
 //
 
-import SwiftUI
 import Petrel
-import os
+import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 // MARK: - Link Creation Protocol
 
@@ -1252,6 +1252,9 @@ struct MacOSTextEditorBridge: NSViewRepresentable {
 
     textView.delegate = context.coordinator
     textView.isRichText = false
+    textView.importsGraphics = false
+    textView.unregisterDraggedTypes()
+    textView.registerForDraggedTypes([.string])
     textView.allowsUndo = true
     textView.isAutomaticSpellingCorrectionEnabled = true
     textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -1290,6 +1293,11 @@ struct MacOSTextEditorBridge: NSViewRepresentable {
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
     guard let textView = scrollView.documentView as? NSTextView else { return }
+
+    if textView.registeredDraggedTypes != [.string] {
+      textView.unregisterDraggedTypes()
+      textView.registerForDraggedTypes([.string])
+    }
 
     // Sync attributedText only when it differs to avoid cursor jumps
     if textView.attributedString() != attributedText {
