@@ -157,11 +157,25 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     guard !isLoading else { return }
     error = nil
 
+    await hydratePendingSendsIfNeeded()
+
     // The transcript owns load-error presentation; polling and Retry share this state.
     await chatManager.loadMessages(convoId: convoID, refresh: true)
     updateMessagesFromManager()
     // The first load has painted the history; polls after this deliver live messages.
     arrivalFeedback.markInitialLoadComplete()
+  }
+
+  private func hydratePendingSendsIfNeeded() async {
+    guard let pendingSendStore else { return }
+    await pendingSendStore.ensureHydrated(accountDID: currentUserDID)
+    let restored = pendingSendStore.blueskyPendingSends(for: pendingSendKey).map { $0.toPendingBlueskySend() }
+    guard !restored.isEmpty else { return }
+    let existingIDs = Set(pendingSends.map(\.id))
+    let newItems = restored.filter { !existingIDs.contains($0.id) }
+    guard !newItems.isEmpty else { return }
+    pendingSends.insert(contentsOf: newItems, at: 0)
+    updateMessagesFromManager()
   }
 
   // MARK: - Read State

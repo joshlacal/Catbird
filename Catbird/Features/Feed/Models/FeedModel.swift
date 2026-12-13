@@ -364,18 +364,6 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
     settingsObservers.append(visibilityToken)
-    
-    // Subscribe to intent rule changes
-    let rulesToken = NotificationCenter.default.addObserver(
-      forName: .intentRulesDidChange,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in
-        await self?.handleSocialGraphChange()
-      }
-    }
-    settingsObservers.append(rulesToken)
 
     // Smart Filter rule edits re-run Home's full refilter (restoring eligible held posts and pacing).
     smartFilterObservers.append(smartFilterNotificationCenter.addObserver(
@@ -408,20 +396,6 @@ final class FeedModel: StateInvalidationSubscriber {
         self?.handleSmartFilterFeaturesDidChange(completedCIDs: completedCIDs)
       }
     })
-
-    #if INTENT_CONTROLS_ENABLED
-    // Subscribe to intent control feature flag changes
-    let flagToken = NotificationCenter.default.addObserver(
-      forName: .intentControlsFeatureFlagDidChange,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in
-        await self?.handleSocialGraphChange()
-      }
-    }
-    settingsObservers.append(flagToken)
-    #endif
   }
   
   deinit {
@@ -1235,16 +1209,6 @@ final class FeedModel: StateInvalidationSubscriber {
     // Smart Filters (Home only) are applied inside prepareCachedPosts.
     let newCachedPosts = try await prepareCachedPosts(slices, publication: publication)
 
-    #if INTENT_CONTROLS_ENABLED
-    if feedType == .timeline {
-      let result = await IntentControlCoordinator.shared.applyIntentControls(
-        to: newCachedPosts,
-        accountDID: appState.userDID
-      )
-      try checkPublication(publication)
-      return result
-    }
-    #endif
     return newCachedPosts
   }
 
@@ -1694,33 +1658,18 @@ final class FeedModel: StateInvalidationSubscriber {
       let tunedSlices = await feedTuner.tune(validFeedViewPosts, filterSettings: filterSettings)
       guard let reprocessedPosts = try? await prepareCachedPosts(tunedSlices, publication: publication) else { return }
 
-      #if INTENT_CONTROLS_ENABLED
-      let finalReprocessed: [CachedFeedViewPost]
-      if lastFeedType == .timeline {
-        finalReprocessed = await IntentControlCoordinator.shared.applyIntentControls(
-          to: reprocessedPosts,
-          accountDID: appState.userDID
-        )
-      } else {
-        finalReprocessed = reprocessedPosts
-      }
-      #else
-      let finalReprocessed = reprocessedPosts
-      #endif
       guard (try? checkPublication(publication)) != nil else { return }
       // Pagination and optimistic insertions keep the generation. Retry from
       // the latest posts if either changed the content while filtering awaited.
       guard revision == contentRevision else { continue }
 
       let currentIds = posts.map { $0.id }
-      let newIds = finalReprocessed.map { $0.id }
-      let currentHidden = posts.map { $0.intentHiddenRuleText }
-      let newHidden = finalReprocessed.map { $0.intentHiddenRuleText }
+      let newIds = reprocessedPosts.map { $0.id }
       let currentSmart = posts.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
-      let newSmart = finalReprocessed.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
-      if currentIds != newIds || currentHidden != newHidden || currentSmart != newSmart {
-        posts = finalReprocessed
-        logger.debug("Feed content updated after social graph/intent change: \(currentIds.count) -> \(newIds.count) posts")
+      let newSmart = reprocessedPosts.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
+      if currentIds != newIds || currentSmart != newSmart {
+        posts = reprocessedPosts
+        logger.debug("Feed content updated after social graph change: \(currentIds.count) -> \(newIds.count) posts")
       }
       let shownIDs = Set(newIds)
       smartFilterHeldPosts.removeAll { shownIDs.contains($0.id) }

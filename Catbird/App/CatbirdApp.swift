@@ -990,6 +990,8 @@ struct CatbirdApp: App {
     SensitiveTempFileStore.purgeAllInBackground()
     // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
     ChatAvatarPrivacyMigration.runInBackground()
+    // One-time removal of the legacy unscoped Smart Reply global key without migrating consent.
+    LegacySmartReplyPreferenceMigration.runIfNeeded()
     // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
     // backup exclusion + file protection on the image cache root.
     MLSImageCache.migrateLegacyCacheInBackground()

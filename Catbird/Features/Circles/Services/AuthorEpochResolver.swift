@@ -14,6 +14,7 @@ enum AuthorEpochResolverError: Error, Equatable {
   case recordUnavailable
   case malformedRecord
   case unknownEpochHead
+  case unsafePDSURL
 }
 
 /// Reads `blue.catbird.labyrinth.mailboxKeys` from the author's PUBLIC repo:
@@ -74,35 +75,6 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
     self.fetch = fetch
     self.fetchTimeout = fetchTimeout
     self.now = now
-  }
-
-  /// Production: `com.atproto.repo.getRecord` against the author's own PDS
-  /// (resolved from their DID document), unauthenticated, as for other
-  /// public-repo reads. Authoritative for the author's records and independent
-  /// of whether the viewer's PDS proxies foreign repos. Issued raw so the
-  /// record `value` can be sliced out byte-for-byte.
-  static func live(client: ATProtoClient) -> RepoAuthorEpochResolver {
-    let pool = PublicPDSClientPool()
-    return RepoAuthorEpochResolver { did, rkey in
-      let pdsURL = try await client.resolveDIDToPDSURL(did: did)
-      let pds = await pool.client(for: pdsURL)
-      let network = await pds.networkService
-      let request = try await network.createURLRequest(
-        endpoint: "com.atproto.repo.getRecord",
-        method: "GET",
-        headers: ["Accept": "application/json"],
-        body: nil,
-        queryItems: [
-          URLQueryItem(name: "repo", value: did),
-          URLQueryItem(name: "collection", value: collection),
-          URLQueryItem(name: "rkey", value: rkey)
-        ]
-      )
-      let (data, response) = try await network.performRequestReturningHTTPErrorResponses(
-        request, skipTokenRefresh: false
-      )
-      return try recordValueJSON(statusCode: response.statusCode, body: data)
-    }
   }
 
   /// The live path's response handling: the exact `value` bytes of a
@@ -283,15 +255,101 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   }
 }
 
-/// One unauthenticated client per PDS host for public-repo reads.
-private actor PublicPDSClientPool {
-  private var clients: [URL: ATProtoClient] = [:]
+extension RepoAuthorEpochResolver {
+  /// Policy for unauthenticated public-repo reads against untrusted author PDS hosts.
+  static let fetchPolicy = HardenedFetchPolicy(
+    allowedSchemes: ["https"],
+    maximumRedirects: 0,
+    maximumBytes: 1_048_576,
+    oversizeBehavior: .fail,
+    totalTimeout: 8,
+    headers: ["Accept": "application/json"]
+  )
 
-  func client(for url: URL) async -> ATProtoClient {
-    if let existing = clients[url] { return existing }
-    let client = await ATProtoClient(baseURL: url)
-    clients[url] = client
-    return client
+  /// Builds the unauthenticated `com.atproto.repo.getRecord` URL for an author's PDS,
+  /// preserving any PDS base path and clearing fragments.
+  static func getRecordURL(
+    pdsURL: URL,
+    did: String,
+    collection: String = collection,
+    rkey: String
+  ) -> URL? {
+    guard var components = URLComponents(url: pdsURL, resolvingAgainstBaseURL: false) else {
+      return nil
+    }
+    var basePath = components.path
+    while basePath.hasSuffix("/") { basePath.removeLast() }
+    components.path = basePath + "/xrpc/com.atproto.repo.getRecord"
+    components.queryItems = [
+      URLQueryItem(name: "repo", value: did),
+      URLQueryItem(name: "collection", value: collection),
+      URLQueryItem(name: "rkey", value: rkey)
+    ]
+    components.fragment = nil
+    return components.url
+  }
+
+  /// Fetches a single record's raw `value` JSON through `HardenedURLFetcher`.
+  static func fetchRecord(
+    pdsURL: URL,
+    did: String,
+    rkey: String,
+    fetcher: HardenedURLFetcher = .shared
+  ) async throws -> String? {
+    guard let url = getRecordURL(pdsURL: pdsURL, did: did, collection: collection, rkey: rkey) else {
+      throw AuthorEpochResolverError.unsafePDSURL
+    }
+    do {
+      let result = try await fetcher.fetch(url, policy: fetchPolicy)
+      return try recordValueJSON(statusCode: result.response.statusCode, body: result.data)
+    } catch let error as HardenedFetchError {
+      switch error {
+      case .httpStatus(400), .httpStatus(404):
+        return nil
+      case .httpStatus:
+        throw URLError(.badServerResponse)
+      case .rejected(.unresolvableHost):
+        throw URLError(.cannotFindHost)
+      case .rejected:
+        throw AuthorEpochResolverError.unsafePDSURL
+      case .tooLarge, .tooManyRedirects, .unsupportedContent:
+        throw AuthorEpochResolverError.malformedRecord
+      case .timedOut:
+        throw URLError(.timedOut)
+      case .network:
+        throw URLError(.cannotConnectToHost)
+      }
+    }
+  }
+
+  /// Production: `com.atproto.repo.getRecord` against the author's own PDS
+  /// (resolved from their DID document), unauthenticated, as for other
+  /// public-repo reads. Authoritative for the author's records and independent
+  /// of whether the viewer's PDS proxies foreign repos. Issued raw through
+  /// `HardenedURLFetcher` (public HTTPS only, zero redirects, 1 MiB cap) so
+  /// the record `value` can be sliced out byte-for-byte.
+  static func live(
+    client: ATProtoClient,
+    fetcher: HardenedURLFetcher = .shared
+  ) -> RepoAuthorEpochResolver {
+    live(
+      resolvePDS: { did in try await client.resolveDIDToPDSURL(did: did) },
+      fetcher: fetcher
+    )
+  }
+
+  static func live(
+    resolvePDS: @escaping @Sendable (_ did: String) async throws -> URL,
+    fetcher: HardenedURLFetcher = .shared,
+    now: @escaping @Sendable () -> Date = { Date() }
+  ) -> RepoAuthorEpochResolver {
+    RepoAuthorEpochResolver(
+      fetch: { did, rkey in
+        let pdsURL = try await resolvePDS(did)
+        return try await fetchRecord(pdsURL: pdsURL, did: did, rkey: rkey, fetcher: fetcher)
+      },
+      now: now
+    )
   }
 }
 

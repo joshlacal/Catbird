@@ -7,14 +7,14 @@
 //  PostComposerViewModel and infrastructure.
 //
 
-import SwiftUI
-import PhotosUI
-import os
-import Petrel
 import AVFoundation
+import Petrel
+import PhotosUI
+import SwiftUI
 import UniformTypeIdentifiers
+import os
 #if os(iOS)
-import UIKit
+  import UIKit
 #endif
 
 private let pcUIKitLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerUIKit")
@@ -60,6 +60,7 @@ struct PostComposerViewUIKit: View {
   @State var photoPickerItems: [PhotosPickerItem] = []
   @State var videoPickerItems: [PhotosPickerItem] = []
   @State var pendingPasteCount = 0
+  @State var isImageDropTargeted = false
   @State var showingEmojiPicker = false
   @State var showingAudioRecorder = false
   @State var showingAudioVisualizerPreview = false
@@ -594,8 +595,22 @@ struct PostComposerViewUIKit: View {
         }
       }
       .background(Color.systemBackground)
+      .overlay {
+        if isImageDropTargeted {
+          ComposerImageDropOverlay(
+            canAddMoreMedia: vm.canAddMoreMedia,
+            remainingSlots: max(0, vm.maxImagesAllowed - vm.mediaItems.count),
+            maxImagesAllowed: vm.maxImagesAllowed,
+            disabledReason: vm.photosDisabledReason
+          )
+        }
+      }
+      .catbirdAnimation(Motion.enter, value: isImageDropTargeted)
       .safeAreaInset(edge: .bottom) {
         composerAccessoryStack(vm: vm)
+      }
+      .onDrop(of: [UTType.image, UTType.fileURL], isTargeted: $isImageDropTargeted) { providers in
+        handleDroppedImageProviders(providers, to: vm)
       }
     )
   }
@@ -747,7 +762,7 @@ struct PostComposerViewUIKit: View {
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
     ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
-      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools,
+      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,
       accountDID: appState.userDID,
       isAccountSwitchSuspended: appState.isAccountSwitchSuspended,

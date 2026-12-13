@@ -28,8 +28,6 @@ struct FeedPostContentSignature: Hashable {
     let repostIndexedAt: Date?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
-    let intentHiddenRuleText: String?
-    let isIntentDemoted: Bool
     private let precomputedHash: Int
 
     init(_ post: CachedFeedViewPost) {
@@ -45,8 +43,6 @@ struct FeedPostContentSignature: Hashable {
         let repostIndexedAt = post.repostIndexedAt
         let smartFilterCollapseRuleID = post.smartFilterCollapseRuleID
         let isSmartFilterPending = post.isSmartFilterPending
-        let intentHiddenRuleText = post.intentHiddenRuleText
-        let isIntentDemoted = post.isIntentDemoted
 
         self.serializedPost = serializedPost
         self.serializedSliceItems = serializedSliceItems
@@ -60,8 +56,6 @@ struct FeedPostContentSignature: Hashable {
         self.repostIndexedAt = repostIndexedAt
         self.smartFilterCollapseRuleID = smartFilterCollapseRuleID
         self.isSmartFilterPending = isSmartFilterPending
-        self.intentHiddenRuleText = intentHiddenRuleText
-        self.isIntentDemoted = isIntentDemoted
 
         var hasher = Hasher()
         hasher.combine(serializedPost)
@@ -76,8 +70,6 @@ struct FeedPostContentSignature: Hashable {
         hasher.combine(repostIndexedAt)
         hasher.combine(smartFilterCollapseRuleID)
         hasher.combine(isSmartFilterPending)
-        hasher.combine(intentHiddenRuleText)
-        hasher.combine(isIntentDemoted)
         self.precomputedHash = hasher.finalize()
     }
 
@@ -93,13 +85,11 @@ struct FeedPostContentSignature: Hashable {
             && lhs.isTemporary == rhs.isTemporary
             && lhs.isRepost == rhs.isRepost
             && lhs.isSmartFilterPending == rhs.isSmartFilterPending
-            && lhs.isIntentDemoted == rhs.isIntentDemoted
             && lhs.threadPostCount == rhs.threadPostCount
             && lhs.threadHiddenCount == rhs.threadHiddenCount
             && lhs.repostIndexedAt == rhs.repostIndexedAt
             && lhs.threadDisplayMode == rhs.threadDisplayMode
             && lhs.smartFilterCollapseRuleID == rhs.smartFilterCollapseRuleID
-            && lhs.intentHiddenRuleText == rhs.intentHiddenRuleText
             && lhs.serializedSliceItems == rhs.serializedSliceItems
             && lhs.serializedPost == rhs.serializedPost
     }
@@ -112,13 +102,11 @@ struct FeedPostContentSignature: Hashable {
             && isTemporary == post.isTemporary
             && isRepost == post.isRepost
             && isSmartFilterPending == post.isSmartFilterPending
-            && isIntentDemoted == post.isIntentDemoted
             && threadPostCount == post.threadPostCount
             && threadHiddenCount == post.threadHiddenCount
             && repostIndexedAt == post.repostIndexedAt
             && threadDisplayMode == post.threadDisplayMode
             && smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
-            && intentHiddenRuleText == post.intentHiddenRuleText
             && serializedSliceItems == post.serializedSliceItems
             && serializedPost == post.serializedPost
     }
@@ -523,6 +511,18 @@ final class FeedPostViewModel {
             isBookmarked = currentlyBookmarked
             await appState.postShadowManager.setBookmarked(postUri: postUri.uriString(), isBookmarked: currentlyBookmarked)
             logger.error("Bookmark operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: newBookmarkState
+                    ? String(
+                        localized: "bookmark this post",
+                        comment: "Action phrase when bookmarking a post fails."
+                    )
+                    : String(
+                        localized: "remove this bookmark",
+                        comment: "Action phrase when removing a post bookmark fails."
+                    )
+            )
         }
         
         logger.debug("Bookmark toggled for post: \(self.post.id)")
@@ -531,7 +531,7 @@ final class FeedPostViewModel {
     /// Mutes the post author
     @MainActor
     func muteAuthor() async {
-        guard appState != nil,
+        guard let appState,
               !isMuteInProgress else { return }
 
         isMuteInProgress = true
@@ -548,13 +548,20 @@ final class FeedPostViewModel {
             logger.debug("Successfully muted author: \(fvp.post.author.handle)")
         } catch {
             logger.error("Mute operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: String(
+                    localized: "mute this account",
+                    comment: "Action phrase when muting an author fails."
+                )
+            )
         }
     }
 
     /// Blocks the post author
     @MainActor
     func blockAuthor() async {
-        guard appState != nil,
+        guard let appState,
               !isBlockInProgress else { return }
 
         isBlockInProgress = true
@@ -571,6 +578,13 @@ final class FeedPostViewModel {
             logger.debug("Successfully blocked author: \(fvp.post.author.handle)")
         } catch {
             logger.error("Block operation failed: \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: String(
+                    localized: "block this account",
+                    comment: "Action phrase when blocking an author fails."
+                )
+            )
         }
     }
 
