@@ -711,7 +711,7 @@
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedPostRow.swift" : {
       "raw_color" : 2,
-      "raw_spacing" : 4
+      "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/FeedContent/PostListCollectionController.swift" : {
       "raw_spacing" : 3
@@ -1523,7 +1523,7 @@
     "raw_corner_radius" : 175,
     "raw_error_copy" : 64,
     "raw_font" : 329,
-    "raw_spacing" : 1327,
+    "raw_spacing" : 1325,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 39,
     "swiftlint.no_hardcoded_blue" : 9,
@@ -1535,5 +1535,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3408
+  "totalViolations" : 3406
 }
