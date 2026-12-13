@@ -1,6 +1,7 @@
 {
   "files" : {
     "Catbird/App/CatbirdApp.swift" : {
+      "deprecated_foreground_color" : 10,
       "off_grid_spacing" : 1,
       "raw_animation" : 1,
       "raw_color" : 15,
@@ -72,6 +73,7 @@
       "raw_color" : 2
     },
     "Catbird/Core/Navigation/ExternalURLIntentPresenter.swift" : {
+      "deprecated_foreground_color" : 12,
       "off_grid_spacing" : 2,
       "raw_color" : 6,
       "raw_font" : 22,
@@ -139,6 +141,7 @@
       "swiftlint.no_raw_text_style_font" : 2
     },
     "Catbird/Core/UI/ExpandableAltTextCaption.swift" : {
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 1,
       "raw_animation" : 2,
       "raw_corner_radius" : 1,
@@ -163,6 +166,7 @@
       "raw_color" : 2
     },
     "Catbird/Core/UI/NetworkStatusIndicator.swift" : {
+      "deprecated_foreground_color" : 5,
       "raw_color" : 4,
       "raw_spacing" : 5
     },
@@ -177,6 +181,7 @@
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Core/UI/ThemedViewModifiers.swift" : {
+      "deprecated_foreground_color" : 1,
       "legacy_material" : 4,
       "raw_spacing" : 1,
       "swiftlint.no_legacy_material" : 4
@@ -185,6 +190,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Core/UI/VerificationBadgeView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_color" : 2,
       "raw_font" : 4,
       "raw_spacing" : 5,
@@ -223,6 +229,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Auth/Views/LoginView.swift" : {
+      "deprecated_foreground_color" : 2,
       "legacy_material" : 1,
       "off_grid_spacing" : 2,
       "raw_color" : 16,
@@ -265,6 +272,7 @@
       "raw_spacing" : 5
     },
     "Catbird/Features/Chat/Views/ChatModerationView.swift" : {
+      "deprecated_foreground_color" : 10,
       "raw_color" : 4,
       "raw_corner_radius" : 1,
       "raw_font" : 1,
@@ -272,6 +280,7 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Chat/Views/ChatProfileRowView.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_spacing" : 6
     },
     "Catbird/Features/Chat/Views/ChatReportFormView.swift" : {
@@ -284,6 +293,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Chat/Views/ChatTabView.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_spacing" : 2
     },
     "Catbird/Features/Chat/Views/ChatToolbarMenus.swift" : {
@@ -295,6 +305,7 @@
       "swiftlint.no_legacy_material" : 1
     },
     "Catbird/Features/Chat/Views/ContactSearchList.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_animation" : 3,
       "raw_color" : 1,
       "raw_spacing" : 2
@@ -305,6 +316,7 @@
       "raw_spacing" : 3
     },
     "Catbird/Features/Chat/Views/ConversationManagementView.swift" : {
+      "deprecated_foreground_color" : 6,
       "off_grid_spacing" : 3,
       "raw_animation" : 1,
       "raw_color" : 3,
@@ -324,6 +336,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Chat/Views/GroupConfigView.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_color" : 2,
       "raw_font" : 2,
       "raw_spacing" : 6,
@@ -337,6 +350,7 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Chat/Views/NewConversationView.swift" : {
+      "deprecated_foreground_color" : 3,
       "legacy_material" : 1,
       "raw_color" : 7,
       "raw_error_copy" : 3,
@@ -371,6 +385,7 @@
       "raw_spacing" : 5
     },
     "Catbird/Features/Circles/Views/CircleNotificationsSection.swift" : {
+      "deprecated_foreground_color" : 11,
       "off_grid_spacing" : 1,
       "raw_color" : 5,
       "raw_font" : 1,
@@ -389,6 +404,7 @@
       "raw_font" : 2
     },
     "Catbird/Features/Feed/Services/ShareToChatActivity.swift" : {
+      "deprecated_foreground_color" : 2,
       "legacy_material" : 5,
       "off_grid_spacing" : 5,
       "raw_color" : 7,
@@ -401,6 +417,7 @@
       "swiftlint.no_raw_text_style_font" : 15
     },
     "Catbird/Features/Feed/Views/AdvancedTextEffects.swift" : {
+      "deprecated_foreground_color" : 7,
       "raw_color" : 3,
       "raw_font" : 1,
       "raw_spacing" : 3
@@ -427,10 +444,12 @@
       "raw_spacing" : 3
     },
     "Catbird/Features/Feed/Views/Components/ExternalEmbedView.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_color" : 11,
       "raw_spacing" : 7
     },
     "Catbird/Features/Feed/Views/Components/ExternalMediaWebView.swift" : {
+      "deprecated_foreground_color" : 7,
       "raw_animation" : 2,
       "raw_color" : 12,
       "raw_font" : 6,
@@ -438,6 +457,7 @@
       "swiftlint.no_raw_text_style_font" : 6
     },
     "Catbird/Features/Feed/Views/Components/FeedContinuityIndicators.swift" : {
+      "deprecated_foreground_color" : 10,
       "raw_animation" : 2,
       "raw_color" : 15,
       "raw_corner_radius" : 2,
@@ -457,6 +477,7 @@
       "raw_spacing" : 21
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/AudioVisualizerPreview.swift" : {
+      "deprecated_foreground_color" : 14,
       "raw_animation" : 1,
       "raw_color" : 19,
       "raw_corner_radius" : 6,
@@ -475,6 +496,7 @@
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Audio/PostComposerAudioRecordingView.swift" : {
+      "deprecated_foreground_color" : 12,
       "off_grid_spacing" : 3,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
@@ -506,6 +528,7 @@
       "swiftlint.no_hardcoded_blue" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift" : {
+      "deprecated_foreground_color" : 2,
       "legacy_material" : 1,
       "off_grid_spacing" : 1,
       "raw_animation" : 4,
@@ -516,6 +539,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/OutlineTagsView.swift" : {
+      "deprecated_foreground_color" : 16,
       "off_grid_spacing" : 1,
       "raw_color" : 4,
       "raw_corner_radius" : 3,
@@ -523,14 +547,17 @@
       "swiftlint.no_cornerradius_modifier" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ReplyingToView.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_font" : 1,
       "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ThreadPostEditorView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_color" : 1,
       "raw_spacing" : 5
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/UserMentionSuggestionView.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_color" : 4,
       "raw_corner_radius" : 5,
       "raw_font" : 1,
@@ -539,6 +566,7 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift" : {
+      "deprecated_foreground_color" : 5,
       "legacy_material" : 1,
       "raw_animation" : 1,
       "raw_color" : 10,
@@ -550,6 +578,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/GifPickerView.swift" : {
+      "deprecated_foreground_color" : 8,
       "raw_corner_radius" : 5,
       "raw_font" : 1,
       "raw_spacing" : 10,
@@ -558,6 +587,7 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/GifVideoView.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
       "raw_color" : 3,
       "raw_corner_radius" : 5,
@@ -591,6 +621,7 @@
       "swiftlint.no_raw_text_style_font" : 5
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/VideoPickerView.swift" : {
+      "deprecated_foreground_color" : 3,
       "off_grid_spacing" : 1,
       "raw_color" : 8,
       "raw_corner_radius" : 3,
@@ -611,11 +642,13 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+MentionOverlay.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_font" : 1,
       "raw_spacing" : 5,
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Metadata.swift" : {
+      "deprecated_foreground_color" : 3,
       "off_grid_spacing" : 2,
       "raw_color" : 5,
       "raw_corner_radius" : 3,
@@ -658,6 +691,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/SimpleGifView.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
       "raw_color" : 3,
       "raw_corner_radius" : 4,
@@ -666,6 +700,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkAnimationEnhancer.swift" : {
+      "deprecated_foreground_color" : 4,
       "legacy_material" : 2,
       "raw_color" : 10,
       "raw_corner_radius" : 7,
@@ -679,6 +714,7 @@
       "raw_font" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/RichTextFacetUtils.swift" : {
+      "deprecated_foreground_color" : 14,
       "off_grid_spacing" : 1,
       "raw_animation" : 1,
       "raw_color" : 14,
@@ -698,6 +734,7 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Components/RecordEmbedView.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_color" : 2,
       "raw_spacing" : 10
     },
@@ -727,6 +764,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/FeedDiscoveryHeaderView.swift" : {
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 1,
       "raw_color" : 4,
       "raw_corner_radius" : 2,
@@ -792,6 +830,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Feed/Views/Moderation/ModerationGateViews.swift" : {
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 3,
       "raw_color" : 3,
       "raw_spacing" : 6
@@ -809,6 +848,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Post.swift" : {
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 5,
       "raw_color" : 3,
       "raw_corner_radius" : 1,
@@ -816,27 +856,33 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Post/EnhancedFeedPost.swift" : {
+      "deprecated_foreground_color" : 4,
       "off_grid_spacing" : 1,
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Post/FeedPost.swift" : {
+      "deprecated_foreground_color" : 4,
       "off_grid_spacing" : 1,
       "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/PostHeaderView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_color" : 1,
       "raw_font" : 1,
       "raw_spacing" : 1,
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/PostView.swift" : {
+      "deprecated_foreground_color" : 3,
       "off_grid_spacing" : 1,
       "raw_color" : 4
     },
     "Catbird/Features/Feed/Views/ReplyHeaderView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_color" : 3
     },
     "Catbird/Features/Feed/Views/RepostHeaderView.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 1,
       "raw_font" : 1,
       "swiftlint.no_raw_text_style_font" : 1
@@ -850,12 +896,14 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Thread/LikesView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift" : {
       "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/Thread/PostQuoteRowView.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_color" : 1,
       "raw_spacing" : 3
     },
@@ -864,7 +912,11 @@
       "raw_color" : 1,
       "raw_spacing" : 1
     },
+    "Catbird/Features/Feed/Views/Thread/QuotesView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
     "Catbird/Features/Feed/Views/Thread/RepostsView.swift" : {
+      "deprecated_foreground_color" : 1,
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Thread/SelectableTextView.swift" : {
@@ -887,6 +939,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Thread/ThreadViewMainPostView.swift" : {
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 14,
       "raw_color" : 2,
       "raw_font" : 1,
@@ -918,6 +971,7 @@
       "swiftlint.no_raw_text_style_font" : 14
     },
     "Catbird/Features/Feed/Views/ViewImageGridView.swift" : {
+      "deprecated_foreground_color" : 5,
       "raw_animation" : 2,
       "raw_color" : 22,
       "raw_font" : 4,
@@ -955,6 +1009,7 @@
       "raw_error_copy" : 6
     },
     "Catbird/Features/Live/Views/LiveStatusEditorSheet.swift" : {
+      "deprecated_foreground_color" : 4,
       "off_grid_spacing" : 1,
       "raw_color" : 3,
       "raw_error_copy" : 2,
@@ -962,6 +1017,7 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/MLSChat/Models/MLSCleanSlateModels.swift" : {
+      "deprecated_foreground_color" : 11,
       "raw_animation" : 1,
       "raw_color" : 9,
       "raw_font" : 5,
@@ -977,6 +1033,7 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/MLSChat/Views/Components/MLSGroupAvatarView.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_color" : 8,
       "raw_font" : 3,
       "raw_spacing" : 1,
@@ -992,6 +1049,7 @@
       "raw_spacing" : 4
     },
     "Catbird/Features/MLSChat/Views/Components/MLSPostPickerView.swift" : {
+      "deprecated_foreground_color" : 9,
       "raw_color" : 1,
       "raw_font" : 3,
       "swiftlint.no_raw_system_font_size" : 3
@@ -1006,6 +1064,7 @@
       "raw_color" : 6
     },
     "Catbird/Features/MLSChat/Views/MLSReactionDetailsSheet.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_color" : 7,
       "raw_spacing" : 4
     },
@@ -1032,6 +1091,7 @@
       "swiftlint.no_raw_text_style_font" : 2
     },
     "Catbird/Features/Media/Views/iOS18EnhancedVideoPlayer.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_animation" : 2,
       "raw_color" : 14,
       "raw_font" : 4,
@@ -1065,6 +1125,9 @@
     "Catbird/Features/Moderation/Views/LabelAppealSubmission.swift" : {
       "raw_error_copy" : 1
     },
+    "Catbird/Features/Moderation/Views/LabelerPickerView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
     "Catbird/Features/Moderation/Views/LabelsOnMeView.swift" : {
       "off_grid_spacing" : 1,
       "raw_animation" : 1,
@@ -1082,6 +1145,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Notifications/Views/NotificationsView.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 7,
       "raw_color" : 3,
       "raw_corner_radius" : 2,
@@ -1092,6 +1156,7 @@
       "raw_error_copy" : 2
     },
     "Catbird/Features/Profile/Views/Components/ContextualSuggestedFollowsSheet.swift" : {
+      "deprecated_foreground_color" : 6,
       "raw_font" : 1,
       "raw_spacing" : 7,
       "swiftlint.no_raw_system_font_size" : 1
@@ -1108,6 +1173,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Profile/Views/Components/NewskieBadge.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_color" : 3,
       "raw_corner_radius" : 1,
       "raw_font" : 1,
@@ -1127,6 +1193,12 @@
       "raw_color" : 2,
       "raw_spacing" : 3
     },
+    "Catbird/Features/Profile/Views/FollowersView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
+    "Catbird/Features/Profile/Views/FollowingView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
     "Catbird/Features/Profile/Views/FollowsBadgeView.swift" : {
       "off_grid_spacing" : 1,
       "raw_color" : 1,
@@ -1134,13 +1206,18 @@
       "raw_spacing" : 1,
       "swiftlint.no_raw_corner_radius" : 1
     },
+    "Catbird/Features/Profile/Views/KnownFollowersView.swift" : {
+      "deprecated_foreground_color" : 1
+    },
     "Catbird/Features/Profile/Views/ProfileSectionView.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_spacing" : 4
     },
     "Catbird/Features/Profile/Views/Unified/ProfileBannerHeader.swift" : {
       "raw_color" : 7
     },
     "Catbird/Features/Profile/Views/Unified/ProfileHeader.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 5,
       "raw_color" : 9,
       "raw_spacing" : 14
@@ -1209,14 +1286,17 @@
       "raw_spacing" : 24
     },
     "Catbird/Features/Search/Views/Components/DetectedQueryLanguagesAdmonition.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 1,
       "raw_spacing" : 2
     },
     "Catbird/Features/Search/Views/Components/EnhancedFeedRowView.swift" : {
+      "deprecated_foreground_color" : 5,
       "raw_color" : 5,
       "raw_spacing" : 6
     },
     "Catbird/Features/Search/Views/Components/EnhancedResultsSection.swift" : {
+      "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 1,
       "raw_color" : 2,
       "raw_corner_radius" : 1,
@@ -1234,10 +1314,12 @@
       "raw_color" : 2
     },
     "Catbird/Features/Search/Views/Components/ProfileRowView.swift" : {
+      "deprecated_foreground_color" : 4,
       "off_grid_spacing" : 1,
       "raw_spacing" : 4
     },
     "Catbird/Features/Search/Views/Components/SaveSearchSheet.swift" : {
+      "deprecated_foreground_color" : 5,
       "raw_spacing" : 2
     },
     "Catbird/Features/Search/Views/Components/SearchFilterBar.swift" : {
@@ -1256,9 +1338,11 @@
       "raw_spacing" : 4
     },
     "Catbird/Features/Search/Views/Components/StarterPackCardView.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_spacing" : 9
     },
     "Catbird/Features/Search/Views/Components/StarterPackRowView.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_spacing" : 6
     },
     "Catbird/Features/Search/Views/Components/TrendingTopicArtwork.swift" : {
@@ -1280,6 +1364,7 @@
       "raw_spacing" : 5
     },
     "Catbird/Features/Search/Views/MainViews/DiscoveryView.swift" : {
+      "deprecated_foreground_color" : 12,
       "off_grid_spacing" : 1,
       "raw_color" : 1,
       "raw_corner_radius" : 3,
@@ -1289,6 +1374,7 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Search/Views/MainViews/ResultsView.swift" : {
+      "deprecated_foreground_color" : 5,
       "raw_spacing" : 12
     },
     "Catbird/Features/Search/Views/MainViews/TypeaheadView.swift" : {
@@ -1302,12 +1388,14 @@
       "swiftlint.no_legacy_material" : 1
     },
     "Catbird/Features/Search/Views/RowViews/SearchResultsSection.swift" : {
+      "deprecated_foreground_color" : 9,
       "off_grid_spacing" : 1,
       "raw_animation" : 1,
       "raw_color" : 4,
       "raw_spacing" : 19
     },
     "Catbird/Features/Search/Views/Sections/ExploreInterestsCard.swift" : {
+      "deprecated_foreground_color" : 3,
       "off_grid_spacing" : 2,
       "raw_spacing" : 3
     },
@@ -1320,6 +1408,7 @@
       "raw_spacing" : 7
     },
     "Catbird/Features/Search/Views/Sections/SavedSearchesSection.swift" : {
+      "deprecated_foreground_color" : 11,
       "off_grid_spacing" : 3,
       "raw_animation" : 2,
       "raw_color" : 4,
@@ -1329,11 +1418,13 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Search/Views/Sections/SuggestedProfilesSection.swift" : {
+      "deprecated_foreground_color" : 3,
       "raw_corner_radius" : 2,
       "raw_spacing" : 7,
       "swiftlint.no_cornerradius_modifier" : 2
     },
     "Catbird/Features/Search/Views/Sections/SuggestedProfilesSheet.swift" : {
+      "deprecated_foreground_color" : 6,
       "legacy_material" : 1,
       "off_grid_spacing" : 4,
       "raw_color" : 1,
@@ -1355,6 +1446,7 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Search/Views/StarterPackView.swift" : {
+      "deprecated_foreground_color" : 20,
       "off_grid_spacing" : 2,
       "raw_color" : 7,
       "raw_corner_radius" : 3,
@@ -1435,6 +1527,7 @@
       "raw_spacing" : 10
     },
     "Catbird/Features/StarterPack/Views/StarterPackFeedsStep.swift" : {
+      "deprecated_foreground_color" : 10,
       "off_grid_spacing" : 1,
       "raw_color" : 5,
       "raw_corner_radius" : 2,
@@ -1442,16 +1535,19 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/StarterPack/Views/StarterPackProfilesStep.swift" : {
+      "deprecated_foreground_color" : 7,
       "off_grid_spacing" : 1,
       "raw_color" : 1,
       "raw_spacing" : 8
     },
     "Catbird/Features/StarterPack/Views/StarterPackQRCodeCard.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_color" : 7,
       "raw_font" : 1,
       "raw_spacing" : 11
     },
     "Catbird/Features/StarterPack/Views/StarterPackShareView.swift" : {
+      "deprecated_foreground_color" : 4,
       "raw_animation" : 2,
       "raw_font" : 3,
       "raw_spacing" : 8
@@ -1462,6 +1558,7 @@
       "raw_spacing" : 4
     },
     "Catbird/Features/Streamplace/Views/StreamplaceVideoListView.swift" : {
+      "deprecated_foreground_color" : 2,
       "raw_spacing" : 5
     },
     "Catbird/Features/UnifiedChat/Views/Components/UnifiedEmbedView.swift" : {
@@ -1516,6 +1613,7 @@
     }
   },
   "ruleTotals" : {
+    "deprecated_foreground_color" : 405,
     "legacy_material" : 28,
     "off_grid_spacing" : 193,
     "raw_animation" : 77,
@@ -1535,5 +1633,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3408
+  "totalViolations" : 3813
 }
