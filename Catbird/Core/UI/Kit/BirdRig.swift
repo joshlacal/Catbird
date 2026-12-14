@@ -2,9 +2,8 @@
 //  BirdRig.swift
 //  Catbird
 //
-//  Binds the `v5` pure-pivoted-Xform rig inside `Catbird.usdz` (`21` prims,
-//  `8` materials) to `BirdPose` channels on the main actor. Snapshots every
-//  joint's rest orientation at `install()` so rotations stay axis-exact under
+//  Binds the full-body songbird and its facial pivots to BirdPose.
+//  Snapshots each facial joint’s rest orientation to keep rotations axis-exact under
 //  `Root`'s `-90°` Z-up→Y-up transform, dirty-gates RealityKit writes, and
 //  degrades gracefully if any optional joint is absent.
 //
@@ -25,7 +24,7 @@ struct BirdRigEyeState: Equatable, Sendable {
   let squintArcDeg: Float
 }
 
-/// Snapshot of which `v5` rig prims and materials were found on the loaded model
+/// Snapshot of which rig prims and materials were found on the loaded model
 /// (displayed in `BirdSpinnerPlayground`'s debug Rig Inspector).
 struct BirdRigDiagnostics: Equatable, Sendable {
   let boundJointNames: [String]
@@ -75,6 +74,7 @@ final class BirdRig {
   let beakLower: Joint?
   let eyeGazeL: Joint?
   let eyeGazeR: Joint?
+  let body: BirdBodyRig?
   let diagnostics: BirdRigDiagnostics
 
   init(bird: Entity) {
@@ -82,6 +82,7 @@ final class BirdRig {
       bird.findEntity(named: name).map { Joint(name: name, entity: $0) }
     }
 
+    body = BirdBodyRig(bird: bird)
     lidUpperL = bind("LidUpperL")
     lidUpperR = bind("LidUpperR")
     lidLowerL = bind("LidLowerL")
@@ -104,8 +105,9 @@ final class BirdRig {
       ("BeakUpper", beakUpper), ("BeakLower", beakLower),
       ("EyeLGaze", eyeGazeL), ("EyeRGaze", eyeGazeR),
     ]
-    let bound = allPairs.compactMap { $0.1 != nil ? $0.0 : nil }
-    let missing = allPairs.compactMap { $0.1 == nil ? $0.0 : nil }
+    let bodyNames = ["Breast", "HeadTurn", "Spine/Neck", "WingL", "WingR", "Tail", "FootL", "FootR"]
+    let bound = (body == nil ? [] : bodyNames) + allPairs.compactMap { $0.1 != nil ? $0.0 : nil }
+    let missing = (body == nil ? bodyNames : []) + allPairs.compactMap { $0.1 == nil ? $0.0 : nil }
 
     var materials = Set<String>()
     func collectMaterials(in entity: Entity) {
@@ -124,32 +126,31 @@ final class BirdRig {
     )
   }
 
-  /// Pure `v5` eye-rig staging calculation:
+  /// Eye movements in the face’s local coordinates.
   /// - `blink`: `LidUpper` `0° → +82°`, `LidLower` `0° → -64°`, `SquintArc` disabled at `0°`
   /// - `sleepy` / `sleepyLoaf`: `LidUpper` `0° → +46°` / `+53°`, `LidLower` `0°`
-  /// - `happySquint` (`s ∈ 0...1`, unified branchless staging):
-  ///   - Phase 1 (`s ∈ 0...0.55`): `LidUpper` closes `0° → +126°` (tucking its
-  ///     dark blink lip below the lower cheek); any active `LidLower` retracts
-  ///     smoothly to `0°` over `s ∈ 0...0.35`.
-  ///   - Phase 2 (`s ∈ 0.55...1.0`): `SquintArc` enables at `s >= 0.52` (when
-  ///     `LidUpper` is already `+124.9°`, so the closed eye is solid matte grey)
-  ///     and sweeps `0° → -86°` into centered `◠ ◠`. Reverses symmetrically on exit.
+  /// - `happySquint` (`s ∈ 0...1`):
+  ///   - Close to the blink rim, then tuck it below the cheek.
+  ///   - As soon as the eye is covered, reveal the smile near its final
+  ///     angle so the face has no blank frame while the arc moves into place.
   nonisolated static func resolvedEyeState(for pose: BirdPose) -> BirdRigEyeState {
     let s = min(max(pose.happySquint, 0), 1)
     let droopDeg = min(max(pose.lidDroopDeg, 0), 53)
     let blinkL = min(max(pose.blinkL, 0), 1)
     let blinkR = min(max(pose.blinkR, 0), 1)
 
-    let squintCloseDeg = BirdMotionCore.smoothstep(0.0, 0.55, s) * 126
-    let lowerSuppress = 1 - BirdMotionCore.smoothstep(0.0, 0.35, s)
+    let squintCloseDeg =
+      BirdMotionCore.smoothstep(0, 0.45, s) * 82 + BirdMotionCore.smoothstep(0.45, 0.49, s) * 44
+    let lowerClose = BirdMotionCore.smoothstep(0.10, 0.45, s)
+    let lowerVisible = 1 - BirdMotionCore.smoothstep(0.45, 0.49, s)
 
     let lidUpperL = max(droopDeg, max(blinkL * 82, squintCloseDeg))
     let lidUpperR = max(droopDeg, max(blinkR * 82, squintCloseDeg))
-    let lidLowerL = lowerSuppress * blinkL * -64
-    let lidLowerR = lowerSuppress * blinkR * -64
+    let lidLowerL = lowerVisible * max(blinkL, lowerClose) * -64
+    let lidLowerR = lowerVisible * max(blinkR, lowerClose) * -64
 
-    let arcEnabled = s >= 0.52
-    let arcDeg = arcEnabled ? BirdMotionCore.smoothstep(0.55, 1.0, s) * -86 : 0
+    let arcEnabled = squintCloseDeg >= 120
+    let arcDeg = arcEnabled ? -76 - 10 * BirdMotionCore.smoothstep(0.49, 1, s) : 0
 
     return BirdRigEyeState(
       lidUpperLDeg: lidUpperL,
@@ -161,8 +162,9 @@ final class BirdRig {
     )
   }
 
-  /// Applies all facial/beak/gaze channels of `pose` to the RealityKit rig.
+  /// Applies the matching body, face and gaze for this frame.
   func apply(_ pose: BirdPose) {
+    body?.apply(pose)
     let eyes = Self.resolvedEyeState(for: pose)
     lidUpperL?.setLocalRotation(xDeg: eyes.lidUpperLDeg)
     lidUpperR?.setLocalRotation(xDeg: eyes.lidUpperRDeg)

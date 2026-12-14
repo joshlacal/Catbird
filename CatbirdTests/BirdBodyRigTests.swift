@@ -1,0 +1,112 @@
+import RealityKit
+import Testing
+import simd
+
+@testable import Catbird
+
+@Suite("Full-body Catbird")
+struct BirdBodyRigTests {
+  @Test("A flutter has two lift-offs and the wings fold at rest")
+  func flutter() {
+    var core = BirdMotionCore(role: .companion, seed: 5)
+    core.wake()
+    core.triggerPoke(escalatedToFlutter: true, chirpSound: .peep3)
+    var liftOffs = 0
+    var airborne = false
+    var peak: Float = 0
+    for _ in 0..<120 {
+      let frame = core.step(delta: 1.0 / 120).pose.body
+      if frame.rise > 0 && !airborne { liftOffs += 1 }
+      airborne = frame.rise > 0
+      peak = max(peak, frame.wingLift)
+      #expect((0...1).contains(frame.wingLift))
+    }
+    #expect(peak > 0.85)
+    #expect(liftOffs == 2)
+    #expect(core.lastPose.body.rise == 0)
+    #expect(core.lastPose.body.wingLift == 0)
+  }
+
+  @Test("Tail taps, pause and Reduce Motion have independent lifetimes")
+  func tailTap() {
+    var core = BirdMotionCore(role: .companion, seed: 29)
+    core.wake()
+    core.flickTail()
+    var peaks = 0
+    var above = false
+    for _ in 0..<60 {
+      let frame = core.step(delta: 1.0 / 60).pose.body
+      if frame.tailPitch > 0.25 && !above { peaks += 1 }
+      above = frame.tailPitch > 0.25
+      #expect(frame.rise == 0)
+    }
+    #expect(peaks == 2)
+    core.triggerPoke(escalatedToFlutter: false, chirpSound: nil)
+    for _ in 0..<10 { _ = core.step(delta: 1.0 / 60) }
+    let paused = core.lastPose
+    #expect(paused.body.rise > 0)
+    core.isPaused = true
+    #expect(core.step(delta: 1).pose == paused)
+    core.isPaused = false
+    core.reduceMotion = true
+    #expect(core.lastPose == .rest)
+    core.flickTail()
+    #expect(core.step(delta: 1.0 / 60).pose == .rest)
+    core.reduceMotion = false
+    #expect(core.step(delta: 1.0 / 60).pose.body.wingLift == 0)
+  }
+
+  @Test("The blink rim hands off to a visible smile when petting or fluttering")
+  func squint() {
+    for frame in 0...120 {
+      var pose = BirdPose.rest
+      pose.happySquint = Float(frame) / 120
+      let eyes = BirdRig.resolvedEyeState(for: pose)
+      if eyes.lidUpperLDeg >= 120 {
+        #expect(eyes.squintArcEnabled)
+        #expect(eyes.squintArcDeg <= -76)
+      } else {
+        #expect(!eyes.squintArcEnabled)
+      }
+    }
+  }
+
+  @Test("The shipped skin, expression pivots and feathers animate per clone")
+  @MainActor
+  func asset() async throws {
+    let bird = try await BirdSpinnerAssets.makeBird()
+    let sibling = try await BirdSpinnerAssets.makeBird()
+    let rig = BirdRig(bird: bird)
+    #expect(rig.diagnostics.missingJointNames.isEmpty)
+    let skin = try #require(bird.findEntity(named: "Skin") as? ModelEntity)
+    let neck = try #require(skin.jointNames.firstIndex(of: "Spine/Neck"))
+    let face = try #require(bird.findEntity(named: "HeadTurn"))
+    let foot = try #require(bird.findEntity(named: "FootR"))
+    let wing = try #require(bird.findEntity(named: "WingR"))
+    let otherWing = try #require(sibling.findEntity(named: "WingR"))
+    let tail = try #require(bird.findEntity(named: "Tail"))
+    let neutralWing = wing.orientation
+    let neutralFoot = foot.orientation
+    let neutralTail = tail.orientation
+    var pose = BirdPose.rest
+    pose.yaw = -0.25
+    pose.pitch = 0.25
+    pose.body.tailPitch = 0.25
+    rig.apply(pose)
+    #expect(face.orientation.angle > 0.2)
+    #expect(simd_length(face.orientation.vector - skin.jointTransforms[neck].rotation.vector) < 0.0001)
+    #expect(foot.orientation.vector == neutralFoot.vector)
+    #expect(tail.orientation.vector != neutralTail.vector)
+    pose.body.wingLift = 0.82
+    pose.body.rise = 0.10
+    rig.apply(pose)
+    #expect(wing.orientation.angle > 0.4)
+    #expect(foot.orientation.angle > 0.1)
+    #expect(otherWing.orientation.vector == neutralWing.vector)
+    rig.apply(.rest)
+    #expect(wing.orientation.vector == neutralWing.vector)
+    #expect(foot.orientation.vector == neutralFoot.vector)
+    #expect(tail.orientation.vector == neutralTail.vector)
+    #expect(abs(skin.jointTransforms[neck].rotation.angle) < 0.0001)
+  }
+}

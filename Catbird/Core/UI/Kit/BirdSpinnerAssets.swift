@@ -134,15 +134,14 @@ enum BirdSpinnerAssets {
     let root = Entity()
     root.name = "BirdSpinnerRoot"
     root.addChild(model)
-    // Size by the whole bird, but pivot on the centre of the head (the
-    // gumdrop), so turning reads as the bird looking around rather than the
-    // protruding beak dragging the whole model around a shifted axis.
+    // Frame the entire silhouette. The neck and breast have their own pivots
+    // inside the model, so glancing around never moves the contact point.
     let bounds = model.visualBounds(relativeTo: root)
     guard bounds.extents.y > 1e-4 else {
       throw CocoaError(.fileReadCorruptFile)
     }
     let scale = 1 / bounds.extents.y
-    let pivot = model.findEntity(named: "Head")?.visualBounds(relativeTo: root).center ?? bounds.center
+    let pivot = bounds.center
     model.scale *= SIMD3(repeating: scale)
     model.position = -pivot * scale
     return root
@@ -181,14 +180,15 @@ enum BirdSpinnerAssets {
           switch materialName {
           case "CatbirdBeak":
             targetSpecular = 0.4
-          case "CatbirdHead", "CatbirdLid", "CatbirdLidRim", "CatbirdMouth", "CatbirdTongue":
+          case "Pearl", "Charcoal", "Mantle", "Primaries", "Rectrices", "Graphite", "Cinnamon",
+            "CatbirdLid", "CatbirdLidRim", "CatbirdMouth", "CatbirdTongue":
             targetSpecular = 0
           default:
             targetSpecular = nil
           }
         } else {
           switch entity.name {
-          case "Head": targetSpecular = 0
+          case "Skin", "Feathers", "Toes": targetSpecular = 0
           case beakName: targetSpecular = 0.4
           default: targetSpecular = nil
           }

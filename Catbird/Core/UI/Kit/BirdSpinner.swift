@@ -3,7 +3,8 @@
 //  Catbird
 //
 //  A tactile living 3D Catbird mascot rendered by RealityKit (virtual camera,
-//  transparent background). Pivots about the centre of its head and layers
+//  transparent background). Articulates the continuous neck, wings,
+//  tail and feet. Layers
 //  organic songbird micro-life (blinks, snappy avian saccades, curious
 //  double-takes, Z-roll head-cocks, breathing, glint lead, and BirdVoice-synced
 //  beak chirps) with quiet contextual moods, earned one-shot emotes, drag-to-look,
@@ -64,7 +65,11 @@ struct BirdSpinner: View {
   fileprivate var debugBridge: BirdSpinnerDebugBridge?
   #endif
 
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   @Environment(\.scenePhase) private var scenePhase
   @State private var stageID = UUID()
   @State private var appearanceSequence: UInt64 = 0
@@ -142,8 +147,12 @@ struct BirdSpinner: View {
       }
       .contentShape(Rectangle())
       .gesture(dragGesture, isEnabled: !reduceMotion)
-      .onTapGesture {
-        if !reduceMotion { motion.poke() }
+      .onTapGesture(coordinateSpace: .local) { point in
+        guard !reduceMotion else { return }
+        motion.poke()
+        if point.x < size * 0.32, point.y < size * 0.6 {
+          motion.flickTail()
+        }
       }
       .modifier(BirdSpinnerHoverModifier(
         isEnabled: !reduceMotion,
@@ -705,13 +714,10 @@ final class BirdSpinnerMotion {
   }
   #endif
 
-  /// Camera sits on +Z looking at the origin; the bird is 1 unit tall.
-  private static let cameraDistance: Float = 2.8
-  /// Field of view across the view's own frame, in degrees: 1.5 units at the bird.
-  private static let frameFieldOfView: Float = 30
-  /// How much wider the rendered stage is than the view's frame. Verified across
-  /// worst-case yaw ±55°, pitch ±38°, roll ±20°, double-hop, puff-squish, wake
-  /// ruffle, and open beak: max half-stage projection = 0.894 (10.6% margin).
+  /// Long lens for the three-quarter silhouette. The model is one unit tall.
+  private static let cameraDistance: Float = 11
+  private static let frameFieldOfView: Float = 8.1
+  /// The extra stage gives the wing tips and raised tail room to move.
   static let stageScale: CGFloat = 1.4
   /// The stage's field of view: wider than the frame's by `stageScale`, so
   /// the bird is drawn exactly as large as it would be in the frame alone.
@@ -955,6 +961,9 @@ final class BirdSpinnerMotion {
 
     // Always write exact `BirdPose.rest` unconditionally before adding to the
     // scene so the first rendered frame matches `LaunchIcon` even if paused.
+    loadedBird.orientation =
+      simd_quatf(angle: BirdPose.forwardTilt, axis: [1, 0, 0])
+      * simd_quatf(angle: 52 * .pi / 180, axis: [0, 1, 0])
     applyPose(.rest, to: loadedBird)
     hasAppliedRestPose = true
     return rigRoot
@@ -1067,6 +1076,10 @@ final class BirdSpinnerMotion {
     core.triggerPoke(escalatedToFlutter: escalated, chirpSound: chirpSound)
   }
 
+  func flickTail() {
+    core.flickTail()
+  }
+
   /// Plays an earned one-shot `BirdEmote` triggered from SwiftUI.
   func play(_ emote: BirdEmote) {
     guard !core.reduceMotion else { return }
@@ -1163,15 +1176,10 @@ final class BirdSpinnerMotion {
   }
 
   private func applyPose(_ pose: BirdPose, to bird: Entity) {
-    // Pitch and roll in the head's own frame after world-Y yaw so nods and
-    // curious head-cocks stay natural at any look angle.
-    bird.transform = Transform(
-      scale: pose.scale,
-      rotation: simd_quatf(angle: pose.yaw, axis: [0, 1, 0])
-        * simd_quatf(angle: BirdPose.forwardTilt + pose.pitch, axis: [1, 0, 0])
-        * simd_quatf(angle: pose.roll, axis: [0, 0, 1]),
-      translation: [0, pose.offsetY, 0]
-    )
+    // Only a hop moves the entire model.
+    if bird.position.y != pose.body.rise {
+      bird.position.y = pose.body.rise
+    }
     rig?.apply(pose)
   }
 }
