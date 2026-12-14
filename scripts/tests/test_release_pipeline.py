@@ -431,8 +431,8 @@ class WorkflowValidationTests(unittest.TestCase):
     data = self._check_workflow_shell_steps(RELEASE_BUILD_WORKFLOW)
     on_block = data.get("on", data.get(True, data.get("true")))
     self.assertNotIn("pull_request", on_block)
-    self.assertIn("workflow_dispatch", on_block)
     self.assertIn("push", on_block)
+    self.assertIn("workflow_dispatch", on_block)
     self.assertIn("main", on_block["push"]["branches"])
 
     job = data["jobs"]["release-build"]

@@ -1,3 +1,4 @@
+import CatbirdShared
 import Combine
 import Foundation
 import NukeUI
@@ -801,6 +802,11 @@ struct ProfileHeader: View {
                 }
             }
 
+      if showsAutomatedFunnelBioCallout {
+        ProfileAutomatedFunnelCallout()
+          .padding(.top, Space.xs)
+      }
+
             // Bio
             if let attributedBio = bioAttributedString(for: profile) {
                 TappableTextView(attributedString: attributedBio)
@@ -905,6 +911,22 @@ struct ProfileHeader: View {
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(.secondary)
     }
+
+  private var effectiveIsFollowing: Bool {
+    _ = localIsFollowing
+    _ = viewModel.followWrites.revision
+    return viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
+  }
+
+  private var showsAutomatedFunnelBioCallout: Bool {
+    AutomatedFunnelLabelPolicy.shouldShowProfileBioCallout(
+      profile: profile,
+      policy: moderationPolicy,
+      viewerDID: appState.userDID,
+      isCurrentUser: viewModel.isCurrentUser,
+      isFollowedByViewer: effectiveIsFollowing
+    )
+  }
 
     private var isActiveProfileViewer: Bool {
         viewModel.currentUserDID == appState.userDID

@@ -89,10 +89,8 @@ struct NavigationDestinationSynthesizedTests {
       .postReposts(value),
       .postQuotes(value),
     ]
-    #if os(iOS)
     cases.append(.conversation(value))
     cases.append(.mlsConversation(value))
-    #endif
 
     #expect(Set(cases).count == cases.count)
     #expect(NavigationDestination.profile(value) == .profile(String(value)))

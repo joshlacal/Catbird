@@ -300,9 +300,8 @@ struct KeychainPendingLabyrinthErasureStore: PendingLabyrinthErasureStoring, Sen
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     guard status == errSecSuccess, let items = result as? [Data] else {
-      if status == errSecSuccess, let single = result as? Data,
-        let decoded = try? JSONDecoder().decode(LabyrinthErasureCapability.self, from: single)
-      {
+      guard status == errSecSuccess, let single = result as? Data else { return [] }
+      if let decoded = try? JSONDecoder().decode(LabyrinthErasureCapability.self, from: single) {
         return [decoded]
       }
       return []

@@ -92,24 +92,24 @@ actor SystemPostSemanticClassifier: PostSemanticClassifying {
     private var cachedModel: SystemLanguageModel?
 
     init(
-        modelFactory: @escaping @Sendable () -> SystemLanguageModel = {
-            SystemLanguageModel(useCase: .contentTagging)
-        }
+      modelFactory: @escaping @Sendable () -> SystemLanguageModel = {
+        SystemLanguageModel(useCase: .contentTagging)
+      }
     ) {
-        self.modelFactory = modelFactory
+      self.modelFactory = modelFactory
     }
 
     private func resolvedModel() -> SystemLanguageModel {
-        if let cachedModel {
-            return cachedModel
-        }
-        let model = modelFactory()
-        cachedModel = model
-        return model
+      if let cachedModel {
+        return cachedModel
+      }
+      let model = modelFactory()
+      cachedModel = model
+      return model
     }
 
     func features(for post: FeedFilterCandidate) async throws -> PostSemanticFeatures {
-        let model = resolvedModel()
+      let model = resolvedModel()
         guard case .available = model.availability else {
             throw PostSemanticClassifierError.unavailable
         }

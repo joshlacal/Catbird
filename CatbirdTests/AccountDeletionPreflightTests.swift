@@ -37,9 +37,7 @@ private final class PreflightPDSMockURLProtocol: URLProtocol {
   override func stopLoading() {}
 }
 
-private final class PreflightInMemoryPendingErasureStore:
-  PendingLabyrinthErasureStoring, @unchecked Sendable
-{
+private final class PreflightInMemoryPendingErasureStore: PendingLabyrinthErasureStoring {
   private let lock = OSAllocatedUnfairLock(initialState: [String: LabyrinthErasureCapability]())
   func save(_ capability: LabyrinthErasureCapability) throws {
     lock.withLock { $0[capability.accountDid] = capability }
@@ -47,6 +45,8 @@ private final class PreflightInMemoryPendingErasureStore:
   func loadAll() -> [LabyrinthErasureCapability] { lock.withLock { Array($0.values) } }
   func remove(forAccountDid accountDid: String) { lock.withLock { $0.removeValue(forKey: accountDid) } }
 }
+
+extension PreflightInMemoryPendingErasureStore: @unchecked Sendable {}
 
 private struct HostedDeletionHarness {
   let did: String

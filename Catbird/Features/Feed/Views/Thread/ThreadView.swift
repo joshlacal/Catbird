@@ -271,6 +271,7 @@ private struct SwiftUIThreadView: View {
     @State private var hasOtherReplies = false
     @State private var hasLoadedHiddenReplies = false
     @State private var isLoadingHiddenReplies = false
+    @State private var isAutomatedFunnelRepliesExpanded = false
 
     private static let mainPostID = "main-post-id"
 
@@ -395,42 +396,52 @@ private struct SwiftUIThreadView: View {
 
     @ViewBuilder
     private func rowView(_ row: ThreadRow) -> some View {
-        switch row.kind {
-        case .anchor:
-            anchorView(row)
-        case .readMoreUp:
-            ThreadRowView(
-                row: row,
-                threadItem: nil,
-                parentAuthor: nil,
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext,
-                isActionLoading: isLoadingMoreParents,
-                onAction: { loadMoreParents() }
-            )
-            .onAppear { loadMoreParents() }
-        case .showOtherReplies:
-            ThreadRowView(
-                row: row,
-                threadItem: nil,
-                parentAuthor: nil,
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext,
-                isActionLoading: isLoadingHiddenReplies,
-                onAction: { loadHiddenReplies() }
-            )
-        case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
-            ThreadRowView(
-                row: row,
-                threadItem: threadItemsByID[row.id],
-                parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext
-            )
-        }
+      switch row.kind {
+      case .anchor:
+        anchorView(row)
+      case .readMoreUp:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          isActionLoading: isLoadingMoreParents,
+          onAction: { loadMoreParents() }
+        )
+        .onAppear { loadMoreParents() }
+      case .showOtherReplies:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          isActionLoading: isLoadingHiddenReplies,
+          onAction: { loadHiddenReplies() }
+        )
+      case .automatedFunnelDisclosure:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          onAction: { toggleAutomatedFunnelReplies() }
+        )
+      case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
+        ThreadRowView(
+          row: row,
+          threadItem: threadItemsByID[row.id],
+          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext
+        )
+      }
     }
 
     @ViewBuilder
@@ -624,6 +635,13 @@ private struct SwiftUIThreadView: View {
         }
     }
 
+    private func toggleAutomatedFunnelReplies() {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        isAutomatedFunnelRepliesExpanded.toggle()
+        rebuildRows()
+      }
+    }
+
     private func rebuildRows() {
         let serverItems = threadManager?.threadData?.thread ?? []
         let hiddenItems = (threadManager?.hiddenReplies ?? []).map {
@@ -634,13 +652,20 @@ private struct SwiftUIThreadView: View {
             itemsByID[item.uri.uriString()] = item
         }
         threadItemsByID = itemsByID
-        rows = ThreadRowBuilder.build(
-            items: serverItems.map(ThreadRowBuilder.Item.init),
-            otherItems: hiddenItems.map(ThreadRowBuilder.Item.init),
-            mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
-            maxIndentLevels: ThreadReplyGeometry.regularMaxIndentLevels,
-            showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies
-        )
+      let moderationPolicy = appState.moderationPolicy
+      let viewerDID = appState.userDID
+      rows = ThreadRowBuilder.build(
+        items: serverItems.map {
+          ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+        },
+        otherItems: hiddenItems.map {
+          ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+        },
+        mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
+        maxIndentLevels: ThreadReplyGeometry.regularMaxIndentLevels,
+        showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
+      )
     }
 }
 

@@ -51,9 +51,9 @@ public enum NavigationDestination: Hashable, Sendable {
     case videoFeedStartingAt(NavigationPostIdentity)
     case videoFeedZoom(NavigationPostIdentity?, source: VideoFeedZoomSource)
     case settings(SettingsRoute)
-    #if os(iOS)
     case conversation(String) // convoId
     case mlsConversation(String) // MLS secure conversation ID
+  #if os(iOS)
     case chatTab
     #endif
 

@@ -3,6 +3,8 @@
 //  Catbird
 //
 
+import CatbirdShared
+import Foundation
 import Petrel
 
 // MARK: - Builder
@@ -25,12 +27,21 @@ enum ThreadRowBuilder {
     let uri: ATProtocolURI
     let depth: Int
     let content: Content
+    /// Whether this reply carries an active, non-exempt `automated-funnel` label
+    /// and should sink below normal human replies.
+    let isAutomatedFunnel: Bool
 
-    init(uri: ATProtocolURI, depth: Int, content: Content) {
+    init(
+      uri: ATProtocolURI,
+      depth: Int,
+      content: Content,
+      isAutomatedFunnel: Bool = false
+    ) {
       self.id = uri.uriString()
       self.uri = uri
       self.depth = depth
       self.content = content
+      self.isAutomatedFunnel = isAutomatedFunnel
     }
 
     var isPost: Bool {
@@ -67,6 +78,7 @@ enum ThreadRowBuilder {
   static let readMoreUpID = "thread-row|read-more-up"
   static let collapsedCycleID = "thread-row|collapsed-cycle"
   static let showOtherRepliesID = "thread-row|show-other-replies"
+  static let automatedFunnelDisclosureID = "thread-row|automated-funnel-disclosure"
 
   static func readMoreID(after id: String) -> String {
     "thread-row|read-more|\(id)"
@@ -92,12 +104,15 @@ enum ThreadRowBuilder {
   ///   - otherItems: Replies loaded on request after the main replies.
   ///   - showsOtherRepliesPrompt: Append a `.showOtherReplies` row when
   ///     `otherItems` is empty.
+  ///   - isAutomatedFunnelRepliesExpanded: When `true`, reveals sunk `automated-funnel`
+  ///     reply branches inline below the disclosure row.
   static func build(
     items: [Item],
     otherItems: [Item] = [],
     mode: ThreadLayoutMode,
     maxIndentLevels: Int,
-    showsOtherRepliesPrompt: Bool = false
+    showsOtherRepliesPrompt: Bool = false,
+    isAutomatedFunnelRepliesExpanded: Bool = false
   ) -> [ThreadRow] {
     var indexedAncestors: [(offset: Int, item: Item)] = []
     var anchor: Item?
@@ -148,13 +163,48 @@ enum ThreadRowBuilder {
     rows.reserveCapacity(rows.count + replies.count + uniqueOther.count + 4)
 
     let emitter = BranchEmitter(mode: mode, maxIndentLevels: max(1, maxIndentLevels))
-    if !replies.isEmpty {
-      emitter.appendRows(for: Forest(items: replies, anchorID: anchor?.id), into: &rows)
+    let mainForest = replies.isEmpty ? nil : Forest(items: replies, anchorID: anchor?.id)
+    let otherForest = uniqueOther.isEmpty ? nil : Forest(items: uniqueOther, anchorID: anchor?.id)
+
+    if let mainForest, !mainForest.visibleRoots.isEmpty {
+      emitter.appendRows(forRoots: mainForest.visibleRoots, in: mainForest, into: &rows)
     }
 
-    if !uniqueOther.isEmpty {
-      emitter.appendRows(for: Forest(items: uniqueOther, anchorID: anchor?.id), into: &rows)
-    } else if showsOtherRepliesPrompt {
+    if let otherForest, !otherForest.visibleRoots.isEmpty {
+      emitter.appendRows(forRoots: otherForest.visibleRoots, in: otherForest, into: &rows)
+    }
+
+    let sunkFunnelCount = (mainForest?.funnelRoots.count ?? 0) + (otherForest?.funnelRoots.count ?? 0)
+    if sunkFunnelCount > 0 {
+      rows.append(
+        ThreadRow(
+          id: automatedFunnelDisclosureID,
+          kind: .automatedFunnelDisclosure(
+            count: sunkFunnelCount,
+            isExpanded: isAutomatedFunnelRepliesExpanded
+          ),
+          depth: 1,
+          parentID: anchor?.id,
+          indentLevel: 0,
+          continuingRails: [],
+          lineIn: false,
+          lineOut: false,
+          isLastSibling: !isAutomatedFunnelRepliesExpanded,
+          startsBranch: true,
+          mode: mode
+        ))
+
+      if isAutomatedFunnelRepliesExpanded {
+        if let mainForest, !mainForest.funnelRoots.isEmpty {
+          emitter.appendRows(forRoots: mainForest.funnelRoots, in: mainForest, into: &rows)
+        }
+        if let otherForest, !otherForest.funnelRoots.isEmpty {
+          emitter.appendRows(forRoots: otherForest.funnelRoots, in: otherForest, into: &rows)
+        }
+      }
+    }
+
+    if uniqueOther.isEmpty && showsOtherRepliesPrompt {
       rows.append(
         ThreadRow(
           id: showOtherRepliesID,
@@ -197,7 +247,12 @@ enum ThreadRowBuilder {
         insertionIndex += 1
       }
       result.insert(
-        Item(uri: reply.uri, depth: parentDepth + 1, content: reply.content),
+        Item(
+          uri: reply.uri,
+          depth: parentDepth + 1,
+          content: reply.content,
+          isAutomatedFunnel: reply.isAutomatedFunnel
+        ),
         at: insertionIndex
       )
       seenIDs.insert(reply.id)
@@ -360,6 +415,11 @@ enum ThreadRowBuilder {
     }
 
     private(set) var nodes: [Node] = []
+    /// Normal top-level reply roots (OP self-thread pinned first, then non-funnel replies).
+    private(set) var visibleRoots: [Int] = []
+    /// Sunk top-level reply roots carrying an active `automated-funnel` label.
+    private(set) var funnelRoots: [Int] = []
+    /// All top-level roots in DFS order (`visibleRoots + funnelRoots`).
     private(set) var roots: [Int] = []
     /// Pre-order DFS node indices (`dfsOrder[tin[u]..<tout[u]]` is `u` followed by its descendants).
     private(set) var dfsOrder: [Int] = []
@@ -376,7 +436,8 @@ enum ThreadRowBuilder {
       stack.reserveCapacity(16)
 
       var pinnedRoots: [Int] = []
-      var otherRoots: [Int] = []
+      var normalRoots: [Int] = []
+      var sunkRoots: [Int] = []
 
       for item in items {
         var parent: Int?
@@ -404,10 +465,12 @@ enum ThreadRowBuilder {
         indexByID[item.id] = index
         if let parent {
           nodes[parent].children.append(index)
+        } else if item.isAutomatedFunnel {
+          sunkRoots.append(index)
         } else if item.isOpThread {
           pinnedRoots.append(index)
         } else {
-          otherRoots.append(index)
+          normalRoots.append(index)
         }
         if stack.count > depth - 1 {
           stack.removeSubrange((depth - 1)...)
@@ -415,10 +478,36 @@ enum ThreadRowBuilder {
         stack.append(index)
       }
 
-      // OP self-thread branches are pinned above everyone else's replies.
-      roots.reserveCapacity(pinnedRoots.count + otherRoots.count)
-      roots.append(contentsOf: pinnedRoots)
-      roots.append(contentsOf: otherRoots)
+      // Sink automated-funnel sibling replies below normal replies under every parent
+      // while preserving original relative order within each partition.
+      for nodeIndex in nodes.indices where nodes[nodeIndex].children.count > 1 {
+        let children = nodes[nodeIndex].children
+        if children.contains(where: { nodes[$0].item.isAutomatedFunnel }) {
+          var normalChildren: [Int] = []
+          var funnelChildren: [Int] = []
+          normalChildren.reserveCapacity(children.count)
+          for child in children {
+            if nodes[child].item.isAutomatedFunnel {
+              funnelChildren.append(child)
+            } else {
+              normalChildren.append(child)
+            }
+          }
+          normalChildren.append(contentsOf: funnelChildren)
+          nodes[nodeIndex].children = normalChildren
+        }
+      }
+
+      // OP self-thread branches are pinned above everyone else's replies; automated-funnel
+      // top-level replies are sunk into a separate collapsible group at the bottom.
+      visibleRoots.reserveCapacity(pinnedRoots.count + normalRoots.count)
+      visibleRoots.append(contentsOf: pinnedRoots)
+      visibleRoots.append(contentsOf: normalRoots)
+      funnelRoots = sunkRoots
+
+      roots.reserveCapacity(visibleRoots.count + funnelRoots.count)
+      roots.append(contentsOf: visibleRoots)
+      roots.append(contentsOf: funnelRoots)
 
       dfsOrder.reserveCapacity(count)
       tin = Array(repeating: 0, count: count)
@@ -468,7 +557,10 @@ enum ThreadRowBuilder {
       if let parent = nodes[index].parent {
         return nodes[parent].children.last == index
       }
-      return roots.last == index
+      if nodes[index].item.isAutomatedFunnel {
+        return funnelRoots.last == index
+      }
+      return visibleRoots.last == index
     }
   }
 
@@ -476,12 +568,12 @@ enum ThreadRowBuilder {
     let mode: ThreadLayoutMode
     let maxIndentLevels: Int
 
-    func appendRows(for forest: Forest, into rows: inout [ThreadRow]) {
+    func appendRows(forRoots selectedRoots: [Int], in forest: Forest, into rows: inout [ThreadRow]) {
       var railsBuffer: [Bool] = []
       if mode == .tree {
         railsBuffer.reserveCapacity(min(maxIndentLevels, forest.nodes.count))
       }
-      for root in forest.roots {
+      for root in selectedRoots {
         switch mode {
         case .linear:
           appendLinearBranch(root, forest: forest, into: &rows)
@@ -681,7 +773,17 @@ extension ThreadRowBuilder {
 
 extension ThreadRowBuilder.Item {
   init(_ threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem) {
+    self.init(threadItem, moderationPolicy: nil)
+  }
+
+  init(
+    _ threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem,
+    moderationPolicy: ModerationPolicy?,
+    viewerDID: String? = nil,
+    now: Date = Date()
+  ) {
     let content: Content
+    let isAutomatedFunnel: Bool
     switch threadItem.value {
     case .appBskyUnspeccedDefsThreadItemPost(let itemPost):
       var recordParentID: String?
@@ -701,16 +803,33 @@ extension ThreadRowBuilder.Item {
         moreReplies: itemPost.moreReplies,
         moreParents: itemPost.moreParents
       )
+      isAutomatedFunnel =
+        threadItem.depth > 0
+        && AutomatedFunnelLabelPolicy.shouldSinkThreadReply(
+          post: itemPost.post,
+          policy: moderationPolicy,
+          viewerDID: viewerDID,
+          now: now
+        )
     case .appBskyUnspeccedDefsThreadItemBlocked:
       content = .tombstone(.blocked)
+      isAutomatedFunnel = false
     case .appBskyUnspeccedDefsThreadItemNotFound:
       content = .tombstone(.notFound)
+      isAutomatedFunnel = false
     case .appBskyUnspeccedDefsThreadItemNoUnauthenticated:
       content = .tombstone(.noUnauthenticated)
+      isAutomatedFunnel = false
     case .unexpected:
       content = .tombstone(.unexpected)
+      isAutomatedFunnel = false
     }
-    self.init(uri: threadItem.uri, depth: threadItem.depth, content: content)
+    self.init(
+      uri: threadItem.uri,
+      depth: threadItem.depth,
+      content: content,
+      isAutomatedFunnel: isAutomatedFunnel
+    )
   }
 }
 
