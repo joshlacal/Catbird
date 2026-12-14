@@ -675,4 +675,81 @@ struct DesignLintTests {
         let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/SampleTests.swift")
         #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
     }
+
+  // MARK: - k) deprecated_foreground_color
+
+  @Test(
+    "Flags .foregroundColor(_:) calls including Text interpolation and ternaries while keeping raw_color active"
+  )
+  func deprecatedForegroundColorFlagsModifierCalls() {
+    let src = """
+      import SwiftUI
+      struct S: View {
+        let isHighlighted = true
+        var body: some View {
+          VStack {
+            Text("single").foregroundColor(.secondary)
+            Text("multiline")
+              .foregroundColor(.primary)
+            Text("prefix \\(Text("inner").foregroundColor(.secondary))")
+            Text("ternary")
+              .foregroundColor(isHighlighted ? .accentColor : .secondary)
+            Text("raw-and-deprecated")
+              .foregroundColor(.blue)
+          }
+        }
+      }
+      """
+    let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/Sample.swift")
+    let deprecatedViolations = violations.filter {
+      $0.rule == LintRuleID.deprecatedForegroundColor.rawValue
+    }
+    let rawColorViolations = violations.filter { $0.rule == LintRuleID.rawColor.rawValue }
+    #expect(deprecatedViolations.count == 5)
+    #expect(deprecatedViolations.allSatisfy { $0.message.contains(".foregroundStyle(_:)") })
+    // Keep foregroundColor in colorBearingModifiers so raw_color still flags `.blue`
+    #expect(rawColorViolations.count == 1)
+  }
+
+  @Test(
+    "Allows .foregroundStyle(_:), NSAttributedString.Key.foregroundColor, comments, and reasoned suppression"
+  )
+  func deprecatedForegroundColorAllowsSafePatternsAndSuppression() {
+    let src = """
+      import SwiftUI
+      import UIKit
+      struct S: View {
+        let attrs: [NSAttributedString.Key: Any] = [
+          .foregroundColor: UIColor.label,
+          NSAttributedString.Key.foregroundColor: UIColor.secondaryLabel,
+        ]
+        var body: some View {
+          VStack {
+            // .foregroundColor(.secondary)
+            /*
+             Text("commented").foregroundColor(.primary)
+             */
+            Text("ok").foregroundStyle(.secondary)
+            Text("suppressed inline")
+              .foregroundColor(.secondary) // design-lint:ignore deprecated_foreground_color -- reason: legacy edge case (DECISIONS.md)
+            // design-lint:ignore:next deprecated_foreground_color -- reason: ShapeStyle inference issue (#123)
+            Text("suppressed next")
+              .foregroundColor(.primary)
+            Text("suppressed next on modifier")
+              // design-lint:ignore:next deprecated_foreground_color -- reason: ShapeStyle inference issue (#124)
+              .foregroundColor(.primary)
+          }
+        }
+      }
+      """
+    let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/SafeSample.swift")
+    let deprecatedViolations = violations.filter {
+      $0.rule == LintRuleID.deprecatedForegroundColor.rawValue
+    }
+    // Line 18 has `design-lint:ignore:next` above `Text("suppressed next")`, while
+    // `.foregroundColor(.primary)` is on line 19, so that one is NOT suppressed (1 violation),
+    // whereas inline on modifier and `:next` directly above modifier ARE suppressed.
+    #expect(deprecatedViolations.count == 1)
+    #expect(deprecatedViolations[0].line == 19)
+  }
 }

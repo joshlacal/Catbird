@@ -653,6 +653,15 @@ public final class DesignLintVisitor: SyntaxVisitor {
         guard let member = node.calledExpression.as(MemberAccessExprSyntax.self) else { return }
         let name = member.declName.baseName.text
 
+    // Deprecated SwiftUI `.foregroundColor(_:)` modifier
+    if name == "foregroundColor", member.base != nil {
+      record(
+        .deprecatedForegroundColor,
+        at: member.declName,
+        message: "Deprecated .foregroundColor(_:) modifier; use .foregroundStyle(_:) instead."
+      )
+    }
+
         // Color-taking modifiers with shorthand raw colors like `.foregroundStyle(.blue)` / `.fill(.red)`
         if Self.colorBearingModifiers.contains(name) {
             for arg in node.arguments {
