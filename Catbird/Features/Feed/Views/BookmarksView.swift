@@ -350,7 +350,7 @@ struct BookmarksView: View {
 
 #if DEBUG
 #Preview("BookmarksView") {
-  @Previewable @State var path = CatbirdNavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     BookmarksView(path: $path)
   }

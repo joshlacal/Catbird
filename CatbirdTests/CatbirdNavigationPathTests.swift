@@ -1,6 +1,7 @@
 import Petrel
 import SwiftUI
 import Testing
+
 @testable import Catbird
 
 @Suite("CatbirdNavigationPath")
@@ -11,10 +12,11 @@ struct CatbirdNavigationPathTests {
     path.append(NavigationDestination.profile("did:plc:alice"))
     path.append(ProfileNavigationDestination.followers("did:plc:alice"))
     #expect(path.count == 2)
-    #expect(path.routes == [
-      .destination(.profile("did:plc:alice")),
-      .profile(.followers("did:plc:alice")),
-    ])
+    #expect(
+      path.routes == [
+        .destination(.profile("did:plc:alice")),
+        .profile(.followers("did:plc:alice"))
+      ])
   }
 
   @Test func removeLastClampsSafelyWithoutTrapping() {

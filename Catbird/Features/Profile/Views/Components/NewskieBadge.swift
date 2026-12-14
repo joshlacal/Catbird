@@ -101,15 +101,15 @@ public enum NewskieHelper {
 struct NewskieBadge: View {
     let profile: AppBskyActorDefs.ProfileViewDetailed
     let isSelf: Bool
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     
     @State private var showingDialog: Bool = false
     
-    init(
-        profile: AppBskyActorDefs.ProfileViewDetailed,
-        isSelf: Bool,
-        path: Binding<CatbirdNavigationPath>
-    ) {
+  init(
+    profile: AppBskyActorDefs.ProfileViewDetailed,
+    isSelf: Bool,
+    path: Binding<CatbirdNavigationPath>
+  ) {
         self.profile = profile
         self.isSelf = isSelf
         self._path = path
@@ -120,7 +120,7 @@ struct NewskieBadge: View {
         return NewskieHelper.isNewskie(createdAt: createdAtDate)
     }
     
-    var body: some View {
+  var body: some View {
         if isEligible {
             Button {
                 showingDialog = true
@@ -149,12 +149,12 @@ struct NewskieBadge: View {
 struct NewskieDialog: View {
     let profile: AppBskyActorDefs.ProfileViewDetailed
     let isSelf: Bool
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     
-    var body: some View {
+  var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
                 // Sprout Header Icon

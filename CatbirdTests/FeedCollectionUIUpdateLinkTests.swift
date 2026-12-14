@@ -24,7 +24,7 @@ struct FeedCollectionUIUpdateLinkTests {
         let feedModel = FeedModel(feedManager: feedManager, appState: appState)
         let stateManager = await FeedStateManager(appState: appState, feedModel: feedModel, feedType: .timeline)
         
-        @State var navigationPath = CatbirdNavigationPath()
+      @State var navigationPath = CatbirdNavigationPath()
         let controller = FeedCollectionViewController(
             stateManager: stateManager,
             navigationPath: Binding(get: { navigationPath }, set: { navigationPath = $0 })
@@ -375,7 +375,7 @@ struct UIUpdateLinkPerformanceTests {
         let feedModel = FeedModel(feedManager: feedManager, appState: appState)
         let stateManager = await FeedStateManager(appState: appState, feedModel: feedModel, feedType: .timeline)
         
-        @State var navigationPath = CatbirdNavigationPath()
+      @State var navigationPath = CatbirdNavigationPath()
         let controller = FeedCollectionViewController(
             stateManager: stateManager,
             navigationPath: Binding(get: { navigationPath }, set: { navigationPath = $0 })

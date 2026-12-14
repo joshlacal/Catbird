@@ -17,7 +17,7 @@ struct KnownFollowersView: View {
     @State private var hasMore = true
     @State private var error: Error?
     @State private var hasLoadedOnce = false
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     
     var body: some View {
         List {
@@ -158,7 +158,7 @@ struct KnownFollowersView: View {
     NavigationStack {
       KnownFollowersView(
         userDID: appState.userDID,
-        path: .constant(CatbirdNavigationPath())
+          path: .constant(CatbirdNavigationPath())
       )
     }
   }

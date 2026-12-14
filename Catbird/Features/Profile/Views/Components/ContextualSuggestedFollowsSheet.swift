@@ -12,7 +12,7 @@ import OSLog
 struct ContextualSuggestedFollowsSheet: View {
     let actorDID: String
     let actorHandle: String
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -25,12 +25,12 @@ struct ContextualSuggestedFollowsSheet: View {
     
     /// - Parameter initialSuggestions: Suggestions the caller already fetched. When provided,
     ///   the sheet shows them immediately instead of loading its own.
-    init(
-        actorDID: String,
-        actorHandle: String,
-        path: Binding<CatbirdNavigationPath>,
-        initialSuggestions: [AppBskyActorDefs.ProfileView]? = nil
-    ) {
+  init(
+    actorDID: String,
+    actorHandle: String,
+    path: Binding<CatbirdNavigationPath>,
+    initialSuggestions: [AppBskyActorDefs.ProfileView]? = nil
+  ) {
         self.actorDID = actorDID
         self.actorHandle = actorHandle
         self._path = path
@@ -38,7 +38,7 @@ struct ContextualSuggestedFollowsSheet: View {
         self._isLoading = State(initialValue: initialSuggestions == nil)
     }
     
-    var body: some View {
+  var body: some View {
         NavigationStack {
             Group {
                 if isLoading {

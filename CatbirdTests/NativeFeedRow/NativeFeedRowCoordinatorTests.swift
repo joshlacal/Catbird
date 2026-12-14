@@ -30,7 +30,7 @@ struct NativeFeedRowCoordinatorTests {
       appState = AppState(userDID: "did:plc:nativerowcoordinator", client: client, regulatoryChecker: NoAgePrompt())
       sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
       coordinator = NativeFeedRowCoordinator(
-        navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
+          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
     }
 
     /// Begins and applies a snapshot of `posts`, as the controller does for an update it applies.

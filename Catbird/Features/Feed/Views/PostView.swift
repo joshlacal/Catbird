@@ -1589,7 +1589,7 @@ extension PostView {
         grandparentAuthor: nil,
         isParentPost: false,
         isSelectable: true,
-        path: .constant(CatbirdNavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         appState: appState
       )
     }

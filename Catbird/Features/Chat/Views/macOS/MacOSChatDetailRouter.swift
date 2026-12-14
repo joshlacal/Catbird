@@ -15,20 +15,20 @@ struct MacOSChatDetailRouter: View {
   @Binding var selectedTab: Int
   @Binding var pendingInspectorConvoId: String?
 
-  private var chatNavigationPath: Binding<CatbirdNavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: 4)
   }
 
   var body: some View {
     NavigationStack(path: chatNavigationPath) {
       detailContent
-        .modifier(
-          CatbirdRouteDestinationModifier(
+          .modifier(
+            CatbirdRouteDestinationModifier(
             appState: appState,
-            path: chatNavigationPath,
+              path: chatNavigationPath,
             selectedTab: $selectedTab
           )
-        )
+          )
     }
   }
 

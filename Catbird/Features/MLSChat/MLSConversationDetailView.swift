@@ -94,7 +94,7 @@ struct MLSOrdinaryConversationDetailView: View {
 
   /// Shared Chat tab navigation path so tapping a profile or post inside UnifiedChatView
   /// pushes onto the Chat tab stack and fires onDisappear (clearing active-convo state per PR #54).
-  private var chatNavigationPath: Binding<CatbirdNavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
   }
 

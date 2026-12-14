@@ -504,7 +504,7 @@ private struct UnifiedProfileDetailsView: View {
   let hasAttemptedLoadReplies: Bool
   let hasAttemptedLoadMedia: Bool
   @Binding var isEditingProfile: Bool
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   let onTabChange: @MainActor (ProfileTab) -> Void
   let requestUnblock: @MainActor () -> Void
   @Binding var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView]
@@ -601,7 +601,7 @@ private struct ProfileCurrentTabView: View {
   let hasAttemptedLoadPosts: Bool
   let hasAttemptedLoadReplies: Bool
   let hasAttemptedLoadMedia: Bool
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     switch viewModel.selectedProfileTab {
@@ -658,7 +658,7 @@ private struct ProfilePostsTabView: View {
   let viewModel: ProfileViewModel
   let contentMaxWidth: CGFloat
   let hasAttemptedLoad: Bool
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     LazyVStack(spacing: 0) {
@@ -719,7 +719,7 @@ private struct ProfileFeedTabView: View {
   let hasMore: Bool
   let loadAction: @MainActor () async -> Void
   let contentMaxWidth: CGFloat
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     LazyVStack(spacing: 0) {

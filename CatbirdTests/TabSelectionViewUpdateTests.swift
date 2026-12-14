@@ -298,94 +298,94 @@ final class TabSelectionViewUpdateTests: XCTestCase {
   }
 }
 
-extension TabSelectionViewUpdateTests {
-  func testCatbirdSideDrawerControllerPassThroughWhenClosed() async {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let account = AppState(userDID: "did:plc:drawer-pass-\(UUID().uuidString.lowercased())", client: client)
-    let context = SceneNavigationContext(appState: account, sceneID: UUID())
-    defer {
-      context.invalidate()
-      account.cleanup()
+  extension TabSelectionViewUpdateTests {
+    func testCatbirdSideDrawerControllerPassThroughWhenClosed() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let account = AppState(userDID: "did:plc:drawer-pass-\(UUID().uuidString.lowercased())", client: client)
+      let context = SceneNavigationContext(appState: account, sceneID: UUID())
+      defer {
+        context.invalidate()
+        account.cleanup()
+      }
+
+      let drawer = CatbirdSideDrawerController(
+        appState: account,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: context,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      drawer.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      drawer.view.layoutIfNeeded()
+
+      XCTAssertFalse(drawer.isOpen)
+      XCTAssertFalse(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
+
+      drawer.setOpen(true, animated: false)
+      XCTAssertTrue(drawer.isOpen)
+      XCTAssertTrue(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
     }
 
-    let drawer = CatbirdSideDrawerController(
-      appState: account,
-      appStateManager: AppStateManager.isolatedForTesting(),
-      sceneContext: context,
-      shellEnvironment: CatbirdShellEnvironment()
-    )
-    drawer.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    drawer.view.layoutIfNeeded()
+    func testCatbirdSideDrawerControllerGestureGateFollowsHomeRoot() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let account = AppState(userDID: "did:plc:drawer-gate-\(UUID().uuidString.lowercased())", client: client)
+      let context = SceneNavigationContext(appState: account, sceneID: UUID())
+      defer {
+        context.invalidate()
+        account.cleanup()
+      }
 
-    XCTAssertFalse(drawer.isOpen)
-    XCTAssertFalse(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
+      let drawer = CatbirdSideDrawerController(
+        appState: account,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: context,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      drawer.attachPanGesture(to: hostView)
 
-    drawer.setOpen(true, animated: false)
-    XCTAssertTrue(drawer.isOpen)
-    XCTAssertTrue(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
-  }
+      XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, true)
 
-  func testCatbirdSideDrawerControllerGestureGateFollowsHomeRoot() async {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let account = AppState(userDID: "did:plc:drawer-gate-\(UUID().uuidString.lowercased())", client: client)
-    let context = SceneNavigationContext(appState: account, sceneID: UUID())
-    defer {
-      context.invalidate()
-      account.cleanup()
+      drawer.updateGestureGate(isEnabled: true, isHomeSelected: false, isHomeAtRoot: true)
+      XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
+
+      drawer.updateGestureGate(isEnabled: true, isHomeSelected: true, isHomeAtRoot: false)
+      XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
+
+      drawer.updateGestureGate(isEnabled: false, isHomeSelected: true, isHomeAtRoot: true)
+      XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
+
+      drawer.updateGestureGate(isEnabled: true, isHomeSelected: true, isHomeAtRoot: true)
+      XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, true)
     }
 
-    let drawer = CatbirdSideDrawerController(
-      appState: account,
-      appStateManager: AppStateManager.isolatedForTesting(),
-      sceneContext: context,
-      shellEnvironment: CatbirdShellEnvironment()
-    )
-    let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    drawer.attachPanGesture(to: hostView)
+    func testCatbirdSideDrawerControllerCloseResetsInternalNavigationToRoot() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let account = AppState(userDID: "did:plc:drawer-reset-\(UUID().uuidString.lowercased())", client: client)
+      let context = SceneNavigationContext(appState: account, sceneID: UUID())
+      defer {
+        context.invalidate()
+        account.cleanup()
+      }
 
-    XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, true)
+      let drawer = CatbirdSideDrawerController(
+        appState: account,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: context,
+        shellEnvironment: CatbirdShellEnvironment(),
+        makeRouteViewController: { _ in UIViewController() }
+      )
+      drawer.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      drawer.setOpen(true, animated: false)
+      drawer.drawerNavigationController.apply(routes: [.destination(.bookmarks)], animated: false)
 
-    drawer.updateGestureGate(isEnabled: true, isHomeSelected: false, isHomeAtRoot: true)
-    XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
+      XCTAssertEqual(drawer.drawerNavigationController.renderedRoutes, [.destination(.bookmarks)])
+      XCTAssertEqual(drawer.drawerNavigationController.viewControllers.count, 2)
 
-    drawer.updateGestureGate(isEnabled: true, isHomeSelected: true, isHomeAtRoot: false)
-    XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
+      drawer.setOpen(false, animated: false)
 
-    drawer.updateGestureGate(isEnabled: false, isHomeSelected: true, isHomeAtRoot: true)
-    XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, false)
-
-    drawer.updateGestureGate(isEnabled: true, isHomeSelected: true, isHomeAtRoot: true)
-    XCTAssertEqual(drawer.attachedPanRecognizer?.isEnabled, true)
-  }
-
-  func testCatbirdSideDrawerControllerCloseResetsInternalNavigationToRoot() async {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let account = AppState(userDID: "did:plc:drawer-reset-\(UUID().uuidString.lowercased())", client: client)
-    let context = SceneNavigationContext(appState: account, sceneID: UUID())
-    defer {
-      context.invalidate()
-      account.cleanup()
+      XCTAssertFalse(drawer.isOpen)
+      XCTAssertTrue(drawer.drawerNavigationController.renderedRoutes.isEmpty)
+      XCTAssertEqual(drawer.drawerNavigationController.viewControllers.count, 1)
     }
-
-    let drawer = CatbirdSideDrawerController(
-      appState: account,
-      appStateManager: AppStateManager.isolatedForTesting(),
-      sceneContext: context,
-      shellEnvironment: CatbirdShellEnvironment(),
-      makeRouteViewController: { _ in UIViewController() }
-    )
-    drawer.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    drawer.setOpen(true, animated: false)
-    drawer.drawerNavigationController.apply(routes: [.destination(.bookmarks)], animated: false)
-
-    XCTAssertEqual(drawer.drawerNavigationController.renderedRoutes, [.destination(.bookmarks)])
-    XCTAssertEqual(drawer.drawerNavigationController.viewControllers.count, 2)
-
-    drawer.setOpen(false, animated: false)
-
-    XCTAssertFalse(drawer.isOpen)
-    XCTAssertTrue(drawer.drawerNavigationController.renderedRoutes.isEmpty)
-    XCTAssertEqual(drawer.drawerNavigationController.viewControllers.count, 1)
   }
-}
 #endif

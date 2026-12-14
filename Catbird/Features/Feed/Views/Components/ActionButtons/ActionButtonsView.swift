@@ -607,7 +607,7 @@ struct InteractionButton: View {
     ActionButtonsView(
       post: postView,
       postViewModel: PostViewModel(post: postView, appState: appState),
-      path: .constant(CatbirdNavigationPath())
+        path: .constant(CatbirdNavigationPath())
     )
   }
 }

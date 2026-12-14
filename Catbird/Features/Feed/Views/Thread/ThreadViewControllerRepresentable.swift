@@ -8,16 +8,16 @@ struct ThreadViewControllerRepresentable: UIViewControllerRepresentable {
   @Environment(AppState.self) private var appState: AppState
   @Environment(SceneNavigationContext.self) private var sceneContext
   let postURI: ATProtocolURI
-  @Binding var path: CatbirdNavigationPath
+    @Binding var path: CatbirdNavigationPath
   let visibilityContext: PostVisibilityContext
   let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
 
   init(
-    postURI: ATProtocolURI,
-    path: Binding<CatbirdNavigationPath>,
-    visibilityContext: PostVisibilityContext = .public,
-    onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)? = nil
-  ) {
+      postURI: ATProtocolURI,
+      path: Binding<CatbirdNavigationPath>,
+      visibilityContext: PostVisibilityContext = .public,
+      onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)? = nil
+    ) {
     self.postURI = postURI
     self._path = path
     self.visibilityContext = visibilityContext

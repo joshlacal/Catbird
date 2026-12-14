@@ -141,7 +141,7 @@ struct HomeView: View {
   }
 
   @ViewBuilder
-  private func mainNavigationView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+    private func mainNavigationView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
       if hostsNavigationStack {
         AdaptiveDetailNavigationStack(
           path: navigationPath,
@@ -166,7 +166,7 @@ struct HomeView: View {
   }
 
   @ViewBuilder
-  private func feedContentView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+    private func feedContentView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     VStack(spacing: 0) {
         if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
           OnboardingCommitRetryBanner(
@@ -196,7 +196,7 @@ struct HomeView: View {
   }
 
   @ViewBuilder
-  private func nativeFeedView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+    private func nativeFeedView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     FeedView(
       fetch: selectedFeed,
       path: navigationPath,
@@ -781,7 +781,7 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
   let fetchType: FetchType
   let feedTitle: String
   @Bindable var model: HomeFeedContextModel
-  let navigationPath: Binding<CatbirdNavigationPath>
+    let navigationPath: Binding<CatbirdNavigationPath>
 
   func body(content: Content) -> some View {
     content

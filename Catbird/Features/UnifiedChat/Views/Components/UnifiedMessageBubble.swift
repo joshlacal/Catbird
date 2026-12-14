@@ -956,14 +956,14 @@ private extension Color {
   return VStack(spacing: 16) {
     UnifiedMessageBubble(
       message: PreviewMessage(),
-      navigationPath: .constant(CatbirdNavigationPath())
+        navigationPath: .constant(CatbirdNavigationPath())
     )
     UnifiedMessageBubble(
       message: PreviewMessage(
         text: "This is my reply!",
         isFromCurrentUser: true
       ),
-      navigationPath: .constant(CatbirdNavigationPath())
+        navigationPath: .constant(CatbirdNavigationPath())
     )
   }
   .padding()

@@ -388,13 +388,13 @@ struct PostComposerViewUIKit: View {
             )
           }
         }
-        .modifier(
-          CatbirdRouteDestinationModifier(
-            appState: appState,
-            path: $replySourcePath,
-            selectedTab: $replySourceSelectedTab
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
           )
-        )
     }
     #else
     NavigationStack(path: $replySourcePath) {
@@ -437,13 +437,13 @@ struct PostComposerViewUIKit: View {
             )
           }
         }
-        .modifier(
-          CatbirdRouteDestinationModifier(
-            appState: appState,
-            path: $replySourcePath,
-            selectedTab: $replySourceSelectedTab
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
           )
-        )
     }
     #endif
   }

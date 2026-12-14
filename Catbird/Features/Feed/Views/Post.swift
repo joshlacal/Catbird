@@ -24,7 +24,7 @@ struct Post: View, Equatable {
     let post: AppBskyFeedPost
     let isSelectable: Bool
     let useUIKitSelectableText: Bool
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     @State private var showTranslation = false
     @State private var translatedText: String?
     @State private var translationConfig: Any? // Use Any instead of specific type for cross-platform compatibility
@@ -52,24 +52,18 @@ struct Post: View, Equatable {
     private let letterSpacing: CGFloat
 
     // public initalizer
-    init(post: AppBskyFeedPost, isSelectable: Bool, path: Binding<CatbirdNavigationPath>,
-//                textSize: CGFloat = 17,
-//                textStyle: Font.TextStyle = .body,
-//                textDesign: Font.Design = .default,
-//                textWeight: Font.Weight = .regular,
-//                fontWidth: CGFloat = 100,
-//                lineSpacing: CGFloat = 1.5,
-//                letterSpacing: CGFloat = 0
-                
-                textSize: CGFloat? = nil,
-                textStyle: Font.TextStyle = .body,
-                textDesign: Font.Design = .default,
-                textWeight: Font.Weight = .regular,
-                fontWidth: CGFloat? = nil,
-                lineSpacing: CGFloat = 1.2,
-                letterSpacing: CGFloat = 0.2,
-                useUIKitSelectableText: Bool = false
-
+  init(
+    post: AppBskyFeedPost,
+    isSelectable: Bool,
+    path: Binding<CatbirdNavigationPath>,
+    textSize: CGFloat? = nil,
+    textStyle: Font.TextStyle = .body,
+    textDesign: Font.Design = .default,
+    textWeight: Font.Weight = .regular,
+    fontWidth: CGFloat? = nil,
+    lineSpacing: CGFloat = 1.2,
+    letterSpacing: CGFloat = 0.2,
+    useUIKitSelectableText: Bool = false
     ) {
         self.post = post
         self.isSelectable = isSelectable

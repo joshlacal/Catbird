@@ -551,10 +551,17 @@ struct SceneNavigationHost<Content: View>: View {
       .environment(appStateManager)
       .environment(context)
       .environment(\.composerTransitionNamespace, composeTransitionNamespace)
-      .modifier(SceneSwiftUIModalSheetsModifier(
-        enabled: usesSwiftUIModalSheets, appState: appState, appStateManager: appStateManager, context: context,
-        composerDetent: $composerDetent, composeTransitionNamespace: composeTransitionNamespace, composerSheetContent: composerSheetContent
-      ))
+      .modifier(
+        SceneSwiftUIModalSheetsModifier(
+          enabled: usesSwiftUIModalSheets,
+          appState: appState,
+          appStateManager: appStateManager,
+          context: context,
+          composerDetent: $composerDetent,
+          composeTransitionNamespace: composeTransitionNamespace,
+          composerSheetContent: composerSheetContent
+        )
+      )
       .task(id: pendingCopilotTaskID) {
         guard !isContentLocked else { return }
         guard context.pendingCopilotRoute != nil else { return }
@@ -660,23 +667,42 @@ private struct SceneSwiftUIModalSheetsModifier<ComposerContent: View>: ViewModif
             .applyAppStateEnvironment(appState).environment(appStateManager).environment(context)
             .toastContainer(using: appState.toastManager).presentationDragIndicator(.visible)
             .presentationDetents(request.parentPost == nil ? [.large] : [.medium, .large], selection: $composerDetent)
-            .modifier(SceneComposerZoomTransitionModifier(
-              enabled: SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id),
-              sourceID: "compose", namespace: composeTransitionNamespace
-            )).modifier(SceneComposerSheetFrameModifier())
+            .modifier(
+              SceneComposerZoomTransitionModifier(
+                enabled: SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id),
+                sourceID: "compose",
+                namespace: composeTransitionNamespace
+              )
+            )
+            .modifier(SceneComposerSheetFrameModifier())
         }
         .onChange(of: context.postComposerRequest?.id) { oldID, _ in
           composerDetent = .large
           if let oldID { SceneComposerPresentationBridge.shared.clear(requestID: oldID) }
         }
         .sheet(item: $context.settingsRequest) {
-          SettingsView(initialTarget: $0.route.target).applyAppStateEnvironment(appState).environment(appStateManager).environment(context)
+          SettingsView(initialTarget: $0.route.target)
+            .applyAppStateEnvironment(appState)
+            .environment(appStateManager)
+            .environment(context)
         }
         .sheet(isPresented: $context.showingAccountSwitcher) {
-          AccountSwitcherView().applyAppStateEnvironment(appState).environment(appStateManager).environment(context).catbirdSheetChrome(detents: [.medium, .large])
+          AccountSwitcherView()
+            .applyAppStateEnvironment(appState)
+            .environment(appStateManager)
+            .environment(context)
+            .catbirdSheetChrome(detents: [.medium, .large])
         }
-        .modifier(SceneCopilotPresentationModifier(appState: appState, appStateManager: appStateManager, context: context))
-    } else { content }
+        .modifier(
+          SceneCopilotPresentationModifier(
+            appState: appState,
+            appStateManager: appStateManager,
+            context: context
+          )
+        )
+    } else {
+      content
+    }
   }
 }
 

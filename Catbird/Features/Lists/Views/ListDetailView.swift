@@ -1023,7 +1023,7 @@ struct ListDetailView: View {
 
 #if DEBUG
 #Preview("ListDetailView") {
-  @Previewable @State var path = CatbirdNavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ListDetailView(
       listURIString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.graph.list/example",

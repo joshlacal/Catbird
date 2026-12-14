@@ -1156,7 +1156,7 @@ extension String {
       ThreadViewMainPostView(
         post: postView,
         showLine: false,
-        path: .constant(CatbirdNavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         appState: appState
       )
     }

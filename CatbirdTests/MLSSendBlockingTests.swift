@@ -23,7 +23,7 @@ struct MLSSendBlockingTests {
       conversationId: "550e8400-e29b-41d4-a716-446655440000", currentUserDID: userDID, appState: nil)
     let controller = ChatCollectionViewController(
       dataSource: source,
-      navigationPath: .constant(CatbirdNavigationPath()),
+        navigationPath: .constant(CatbirdNavigationPath()),
       appState: appState,
       sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
     )

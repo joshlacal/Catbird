@@ -46,7 +46,7 @@ private let feedPerfLogger = Logger(subsystem: "blue.catbird", category: "FeedPe
 
 struct FeedPerformanceFixture: View {
   @State private var phase: Phase = .preparing
-  @State private var path = CatbirdNavigationPath()
+    @State private var path = CatbirdNavigationPath()
   @State private var playbackSampleCounts: String?
 
   private enum Phase {
@@ -105,7 +105,7 @@ struct FeedPerformanceFixture: View {
 /// The feed alone for benchmarks, or inside the app's navigation stack for interaction checks.
 private struct FeedPerformanceFeedHost: View {
   let world: FeedPerformanceWorld
-  @Binding var path: CatbirdNavigationPath
+    @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     if ProcessInfo.processInfo.arguments.contains("--feed-perf-navigation") {
@@ -114,20 +114,20 @@ private struct FeedPerformanceFeedHost: View {
         feed(tabPath)
           .navigationTitle(Text(verbatim: "Following"))
           .toolbarTitleDisplayMode(.large)
-          .modifier(
-            CatbirdRouteDestinationModifier(
-              appState: world.appState,
-              path: tabPath,
-              selectedTab: .constant(0)
+            .modifier(
+              CatbirdRouteDestinationModifier(
+                appState: world.appState,
+                path: tabPath,
+                selectedTab: .constant(0)
+              )
             )
-          )
       }
     } else {
       feed($path)
     }
   }
 
-  private func feed(_ path: Binding<CatbirdNavigationPath>) -> some View {
+    private func feed(_ path: Binding<CatbirdNavigationPath>) -> some View {
     FeedCollectionViewWrapper(stateManager: world.feedStateManager, navigationPath: path)
       .accessibilityIdentifier("feedperf.feed")
   }

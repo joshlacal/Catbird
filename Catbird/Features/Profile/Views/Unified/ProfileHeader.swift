@@ -16,7 +16,7 @@ struct ProfileHeader: View {
     let viewModel: ProfileViewModel
     let appState: AppState
     @Binding var isEditingProfile: Bool
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     let screenWidth: CGFloat
     let hideAvatar: Bool
     var requestUnblock: (@MainActor () -> Void)? = nil

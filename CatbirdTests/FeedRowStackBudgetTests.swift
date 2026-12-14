@@ -125,7 +125,7 @@ struct FeedRowStackBudgetTests {
     let reply = try measureLayoutPass(fixture) { receipt in
       ForEach(replies) { row in
         VStack(spacing: 0) {
-          EnhancedFeedPost(feedViewPost: row, path: .constant(CatbirdNavigationPath()))
+            EnhancedFeedPost(feedViewPost: row, path: .constant(CatbirdNavigationPath()))
           RealizationProbe(receipt: receipt)
           Divider()
         }
@@ -157,7 +157,7 @@ struct FeedRowStackBudgetTests {
     let boxed = try measureLayoutPass(fixture) { receipt in
       ProfileBoxedPostsList(
         posts: posts, contentMaxWidth: 600, isLoadingMore: false, hasMore: false,
-        loadMore: {}, path: .constant(CatbirdNavigationPath()))
+          loadMore: {}, path: .constant(CatbirdNavigationPath()))
       RealizationProbe(receipt: receipt)
     }
     recordMeasurements([("boxed", boxed)], named: "profile-list-stack-high-water.txt")

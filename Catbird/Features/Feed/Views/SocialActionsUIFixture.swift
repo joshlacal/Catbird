@@ -170,7 +170,7 @@ struct SocialActionsUIFixture: View {
 private struct SocialFixtureProfile: View {
   let appState: AppState
   let sceneContext: SceneNavigationContext
-  @State private var path = CatbirdNavigationPath()
+    @State private var path = CatbirdNavigationPath()
 
   var body: some View {
     UnifiedProfileView(

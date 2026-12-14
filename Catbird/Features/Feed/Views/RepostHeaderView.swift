@@ -119,7 +119,7 @@ private struct RepostHeaderPreviewLoader: View {
       if let reposter {
         RepostHeaderView(
           reposter: reposter,
-          path: .constant(CatbirdNavigationPath())
+            path: .constant(CatbirdNavigationPath())
         )
         .padding()
       } else {

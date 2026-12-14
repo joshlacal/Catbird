@@ -11,7 +11,7 @@ import Petrel
 struct LikesView: View {
     let postUri: String
     var title: String? = nil
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @State private var likes: [AppBskyFeedGetLikes.Like] = []
 
@@ -204,7 +204,7 @@ struct LikesView: View {
 
 #if DEBUG
 #Preview("LikesView") {
-  @Previewable @State var path = CatbirdNavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     LikesView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",

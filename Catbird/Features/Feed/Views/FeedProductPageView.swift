@@ -28,8 +28,7 @@ struct FeedProductPageView: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedProductPageView")
 
   private enum PreviewDisplayStyle: String, CaseIterable, Identifiable {
-    case grid
-    case list
+    case grid, list
     var id: String { rawValue }
   }
 
@@ -38,9 +37,7 @@ struct FeedProductPageView: View {
     return base + (liked ? 1 : 0)
   }
 
-  private var category: FeedDiscoveryCategory? {
-    FeedDiscoveryCategoryClassifier.primaryCategory(for: feed)
-  }
+  private var category: FeedDiscoveryCategory? { FeedDiscoveryCategoryClassifier.primaryCategory(for: feed) }
 
   private var shareURL: URL? {
     guard let rkey = feed.uri.recordKey else { return nil }

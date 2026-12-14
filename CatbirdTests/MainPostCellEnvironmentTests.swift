@@ -48,7 +48,12 @@ struct MainPostCellEnvironmentTests {
       #expect(cell.contentConfiguration == nil)
       let post = try makeImagePost(imageCount: imageCount, text: sentinel)
       cell.traitCollection.performAsCurrent {
-        cell.configure(post: post, appState: appState, sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()), path: .constant(CatbirdNavigationPath()))
+          cell.configure(
+            post: post,
+            appState: appState,
+            sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()),
+            path: .constant(CatbirdNavigationPath())
+          )
       }
       #expect(cell.contentConfiguration != nil)
 

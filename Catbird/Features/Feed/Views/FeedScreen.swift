@@ -663,7 +663,7 @@ extension EnvironmentValues {
 
 #if DEBUG
 #Preview("FeedScreen") {
-  @Previewable @State var path = CatbirdNavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     FeedScreen(
       path: $path,

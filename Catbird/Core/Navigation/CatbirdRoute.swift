@@ -46,10 +46,10 @@ struct CatbirdNavigationPath: Hashable, RandomAccessCollection, MutableCollectio
     routes.append(.profile(destination))
   }
 
-  /// Removes up to `k` trailing routes without trapping when `k` exceeds `count`.
-  mutating func removeLast(_ k: Int) {
-    guard k > 0, !routes.isEmpty else { return }
-    routes.removeLast(Swift.min(k, routes.count))
+  /// Removes up to `count` trailing routes without trapping when `count` exceeds `self.count`.
+  mutating func removeLast(_ count: Int) {
+    guard count > 0, !routes.isEmpty else { return }
+    routes.removeLast(Swift.min(count, routes.count))
   }
 
   /// Bridges a typed `CatbirdNavigationPath` binding to a modal sheet's local

@@ -9,7 +9,7 @@ import Nuke
 /// post never adds a second gate for these causes.
 struct RecordEmbedView: View {
     let record: AppBskyEmbedRecord.ViewRecordUnion
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(\.postID) var postID
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(AppState.self) private var appState
@@ -98,11 +98,11 @@ struct RecordEmbedView: View {
     /// A quoted record carries its own labels, which the policy reads from the
     /// record; callers pass none.
     init(
-        record: AppBskyEmbedRecord.ViewRecordUnion,
-        path: Binding<CatbirdNavigationPath>,
-        useFullPostStyle: Bool = false,
-        enclosingAuthorDID: String? = nil
-    ) {
+    record: AppBskyEmbedRecord.ViewRecordUnion,
+    path: Binding<CatbirdNavigationPath>,
+    useFullPostStyle: Bool = false,
+    enclosingAuthorDID: String? = nil
+  ) {
         self.record = record
         self._path = path
         self.useFullPostStyle = useFullPostStyle

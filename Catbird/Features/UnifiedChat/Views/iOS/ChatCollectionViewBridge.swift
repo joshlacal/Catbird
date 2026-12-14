@@ -70,7 +70,7 @@ struct InlineComposerConfig {
 
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   let dataSource: DataSource
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   var onMessageLongPress: ((DataSource.Message) -> Void)?
   var onRequestEmojiPicker: ((String) -> Void)?
   var onRetryMessage: ((String) -> Void)?
@@ -121,7 +121,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
   #endif
 
   let dataSource: DataSource
-  @Binding var navigationPath: CatbirdNavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   var onMessageLongPress: ((DataSource.Message) -> Void)?
   var onRequestEmojiPicker: ((String) -> Void)?
   var onRetryMessage: ((String) -> Void)?

@@ -12,7 +12,7 @@ struct MacOSMainView: View {
   @Environment(\.openWindow) private var openWindow
 
   @State private var selectedItem: SidebarItem? = .feed(.timeline)
-  @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
+    @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
   @State private var showingResumableLensTuner = false
   @State private var resolvedFeedTitles: [String: String] = [:]
   @State private var newConversationRecipient: NewConversationRecipient?
@@ -365,7 +365,7 @@ struct MacOSMainView: View {
     if let tabIndex = sharedTabIndexForPath(of: item) {
       sceneContext.navigationManager.clearPath(for: tabIndex)
     } else {
-      navigationPaths[item] = CatbirdNavigationPath()
+        navigationPaths[item] = CatbirdNavigationPath()
     }
   }
 

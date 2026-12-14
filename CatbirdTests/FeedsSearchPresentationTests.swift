@@ -405,7 +405,7 @@ struct FeedsSearchPresentationTests {
     model.trendingVideos = [try makeVideo()]
     model.suggestedProfiles = [try makeSuggestedProfile()]
     let discovery = DiscoveryView(
-      viewModel: model, path: .constant(CatbirdNavigationPath()),
+        viewModel: model, path: .constant(CatbirdNavigationPath()),
       showAllTrendingTopics: .constant(false), showAllSavedSearches: .constant(false),
       showSuggestedProfiles: .constant(false), showAddFeedSheet: .constant(false), onQueryLoaded: { _ in }
     )

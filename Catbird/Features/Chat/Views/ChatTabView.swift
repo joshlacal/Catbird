@@ -105,7 +105,7 @@ struct ChatTabView: View {
     }
   }
 
-  private var chatNavigationPath: Binding<CatbirdNavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: 4)
   }
 
@@ -146,7 +146,7 @@ struct ChatTabView: View {
       session.handleAccountContextChanged(
         appState: appState,
         onSelectionCleared: {
-          chatNavigationPath.wrappedValue = CatbirdNavigationPath()
+              chatNavigationPath.wrappedValue = CatbirdNavigationPath()
         }
       )
     }
@@ -243,7 +243,7 @@ struct ChatTabView: View {
           .navigationDestination(item: $session.selectedConvoId) { convoId in
             conversationDetailContent(for: convoId)
           }
-          .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
+            .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
       }
       .onChange(of: chatNavigationPath.wrappedValue.isEmpty) { _, isEmpty in
         handleDetailPathEmptyChange(isEmpty)
@@ -619,7 +619,7 @@ struct ChatTabView: View {
       }
       // Registered inside the stack: outside it, SwiftUI finds no destination for a pushed
       // post, profile or hashtag and the tap does nothing.
-      .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
     }
     // A destination pushed over the conversation takes the screen until it is popped. Observed
     // on the detail stack rather than added to the body's chain (see the note at its alert).
@@ -760,7 +760,7 @@ struct ChatTabView: View {
 
   private func handleConversationChange(oldValue: String?, newValue: String?) {
     if oldValue != newValue && newValue != nil {
-      chatNavigationPath.wrappedValue = CatbirdNavigationPath()
+        chatNavigationPath.wrappedValue = CatbirdNavigationPath()
     }
   }
 
@@ -789,7 +789,7 @@ struct ChatTabView: View {
     session.selectedConvoId = nil
     sceneContext.navigationManager.targetConversationId = nil
     sceneContext.navigationManager.targetMLSConversationId = nil
-    chatNavigationPath.wrappedValue = CatbirdNavigationPath()
+      chatNavigationPath.wrappedValue = CatbirdNavigationPath()
     if shouldUseSplitView {
       columnVisibility = .doubleColumn
       preferredCompactColumn = .sidebar

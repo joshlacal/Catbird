@@ -17,17 +17,17 @@ struct ThreadView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     let postURI: ATProtocolURI
-    @Binding var path: CatbirdNavigationPath
+  @Binding var path: CatbirdNavigationPath
     let visibilityContext: PostVisibilityContext
     @State private var circleUnavailable = false
     @State private var anchorPost: AppBskyFeedDefs.PostView?
     private let logger = Logger(subsystem: "blue.catbird", category: "ThreadView")
     
     init(
-        postURI: ATProtocolURI,
-        path: Binding<CatbirdNavigationPath>,
-        visibilityContext: PostVisibilityContext = .public
-    ) {
+    postURI: ATProtocolURI,
+    path: Binding<CatbirdNavigationPath>,
+    visibilityContext: PostVisibilityContext = .public
+  ) {
         self.postURI = postURI
         self._path = path
         self.visibilityContext = visibilityContext
@@ -698,7 +698,7 @@ extension ThreadView {
 
 #if DEBUG
 #Preview("ThreadView") {
-  @Previewable @State var path = CatbirdNavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ThreadView(
       postURI: #atURI("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c"),

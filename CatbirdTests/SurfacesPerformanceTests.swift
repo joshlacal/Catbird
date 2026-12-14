@@ -418,7 +418,7 @@ struct SurfacesPerformanceTests {
       #expect(warmupVisible[idx - 1].latestNotification.indexedAt.date >= warmupVisible[idx].latestNotification.indexedAt.date)
     }
 
-    let path = Binding.constant(CatbirdNavigationPath())
+      let path = Binding.constant(CatbirdNavigationPath())
     let clock = ContinuousClock()
     var samples: [Double] = []
     let iterations = 25
@@ -492,7 +492,7 @@ struct SurfacesPerformanceTests {
       hasAttemptedLoadReplies: true,
       hasAttemptedLoadMedia: true,
       isEditingProfile: .constant(false),
-      navigationPath: .constant(CatbirdNavigationPath()),
+        navigationPath: .constant(CatbirdNavigationPath()),
       refreshAllContent: {},
       onTabChange: { _ in },
       requestUnblock: {},

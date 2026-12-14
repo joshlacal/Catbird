@@ -206,7 +206,7 @@ struct FeedScrollingPerformanceTests {
 
     for iteration in 0..<9 {
       let coordinator = NativeFeedRowCoordinator(
-        navigationPath: .constant(CatbirdNavigationPath()),
+          navigationPath: .constant(CatbirdNavigationPath()),
         appState: appState,
         sceneContext: sceneContext,
         prepareBatch: { batch in NativeFeedRowPreparation.prepare(batch) }
@@ -298,7 +298,7 @@ struct FeedScrollingPerformanceTests {
     let width: CGFloat = 402
 
     let coordinator = NativeFeedRowCoordinator(
-      navigationPath: .constant(CatbirdNavigationPath()),
+        navigationPath: .constant(CatbirdNavigationPath()),
       appState: appState,
       sceneContext: sceneContext
     )

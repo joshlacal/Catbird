@@ -1247,7 +1247,7 @@ private extension View {
         NavigationStack {
             UnifiedProfileView(
                 appState: appState,
-                path: .constant(CatbirdNavigationPath())
+          path: .constant(CatbirdNavigationPath())
             )
         }
     }

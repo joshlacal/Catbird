@@ -218,7 +218,7 @@ struct NotificationsView: View {
     #else
     NavigationStack(path: navigationPath) {
       notificationRoot(navigationPath: navigationPath)
-        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: navigationPath))
+          .modifier(CatbirdRouteDestinationModifier(appState: appState, path: navigationPath))
     }
     #endif
   }
