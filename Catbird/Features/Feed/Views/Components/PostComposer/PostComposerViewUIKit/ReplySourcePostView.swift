@@ -8,7 +8,7 @@ import SwiftUI
 struct ReplySourcePostView: View {
   let post: AppBskyFeedDefs.PostView
   var avatarSize: CGFloat = AvatarSize.lg
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @State private var revealsBlockedSource = false
   @Environment(\.moderationPolicy) private var moderationPolicy
 

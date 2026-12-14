@@ -221,7 +221,7 @@ struct CatbirdSegmentedControlTests {
     fontManager.dynamicTypeEnabled = false
 
     var selectedTab: ProfileTab = .posts
-    var path = NavigationPath()
+      var path = CatbirdNavigationPath()
     let host = UIHostingController(
       rootView: ProfileTabSelector(
         path: Binding(get: { path }, set: { path = $0 }),

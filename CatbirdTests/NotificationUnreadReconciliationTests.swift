@@ -166,6 +166,45 @@ struct NotificationUnreadReconciliationTests {
     #expect(fixture.manager.unreadCount == 2)
   }
 
+}
+
+extension NotificationUnreadReconciliationTests {
+  @Test("Unread badges exclude only matching bots and active spam, including after changes")
+  func accountFiltersReconcileBadges() async throws {
+    let fixture = try await UnreadReconciliationFixture()
+    defer { fixture.removeDefaultsSuite() }
+    let actor = "did:plc:author1"
+    let bot = try AutomatedFunnelTestFixtures.label(val: "bot", uri: actor, src: actor)
+    let spam = try AutomatedFunnelTestFixtures.label(uri: actor)
+    let follows = try ATProtocolURI(uriString: "at://\(fixture.didA)/app.bsky.graph.follow/author1")
+    var preferences = NotificationPreferences()
+    preferences.filterAutomatedAccounts = .notFollowing
+    fixture.service.snapshots[fixture.didA] = preferences
+    fixture.service.rawUnreadCounts[fixture.didA] = 4
+    fixture.service.pages[fixture.didA] = [
+      nil: .init(
+        cursor: nil,
+        notifications: [
+          try fixture.makeNotification(reason: "reply", token: "bot", labels: [bot], isRead: false),
+          try fixture.makeNotification(
+            reason: "reply", token: "friend", viewer: .init(following: follows), labels: [bot], isRead: false),
+          try fixture.makeNotification(reason: "mention", token: "spam", labels: [spam], isRead: false),
+          try fixture.makeNotification(reason: "like", token: "human", isRead: false)
+        ])
+    ]
+    await fixture.manager.updateClient(fixture.clientA)
+    await fixture.manager.checkUnreadNotifications()
+    #expect(fixture.manager.unreadCount == 3)
+    preferences.filterSuspectedSpam = true
+    try await fixture.manager.updatePreferences(preferences, expectedAccountDID: fixture.didA)
+    try await fixture.waitUntil { fixture.manager.unreadCount == 2 }
+    preferences.filterAutomatedAccounts = .all
+    try await fixture.manager.updatePreferences(preferences, expectedAccountDID: fixture.didA)
+    try await fixture.waitUntil { fixture.manager.unreadCount == 1 }
+    try await fixture.manager.updatePreferences(NotificationPreferences(), expectedAccountDID: fixture.didA)
+    try await fixture.waitUntil { fixture.manager.unreadCount == 4 }
+  }
+
   @Test("Pagination stops at NotificationManager.unreadReconciliationPageLimit for high-volume unread feeds")
   func boundedPaginationStopsAtPageLimit() async throws {
     let fixture = try await UnreadReconciliationFixture()
@@ -336,13 +375,15 @@ private final class UnreadReconciliationFixture {
     reason: String,
     token: String,
     viewer: AppBskyActorDefs.ViewerState? = nil,
+    labels: [ComAtprotoLabelDefs.Label]? = nil,
     isRead: Bool
   ) throws -> AppBskyNotificationListNotifications.Notification {
     let author = AppBskyActorDefs.ProfileView(
       did: try DID(didString: "did:plc:author1"),
       handle: try Handle(handleString: "author1.bsky.social"),
       displayName: "Author \(token)",
-      viewer: viewer
+      viewer: viewer,
+      labels: labels
     )
     return AppBskyNotificationListNotifications.Notification(
       uri: try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.feed.post/\(token)"),
@@ -387,10 +428,13 @@ private final class UnreadReconciliationFakeService {
         guard let snapshot = self.snapshots[did] else { throw UnreadReconciliationError.unknownAccount }
         return snapshot.toServerPreferences()
       },
-      save: { [self] client, input in
+      save: { [self] client, patch in
         let did = try self.accountDID(for: client)
         if self.failingSaveAccounts.contains(did) { throw UnreadReconciliationError.save }
         guard var snapshot = self.snapshots[did] else { throw UnreadReconciliationError.unknownAccount }
+        if let value = patch.filterAutomatedAccounts { snapshot.filterAutomatedAccounts = value }
+        if let value = patch.filterSuspectedSpam { snapshot.filterSuspectedSpam = value }
+        let input = patch.categories
         if let value = input.chat { snapshot.chat = value }
         if let value = input.follow { snapshot.follow = value }
         if let value = input.like { snapshot.like = value }

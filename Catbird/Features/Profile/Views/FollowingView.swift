@@ -12,9 +12,9 @@ struct FollowingView: View {
     let userDID: String
     @Environment(AppState.self) private var appState
     @State private var viewModel: FollowViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
-    init(userDID: String, client: ATProtoClient?, path: Binding<NavigationPath>) {
+  init(userDID: String, client: ATProtoClient?, path: Binding<CatbirdNavigationPath>) {
         self.userDID = userDID
         self._path = path
         _viewModel = State(initialValue: FollowViewModel(client: client, userDID: userDID))
@@ -109,7 +109,7 @@ struct FollowingView: View {
       FollowingView(
         userDID: appState.userDID,
         client: appState.atProtoClient,
-        path: .constant(NavigationPath())
+          path: .constant(CatbirdNavigationPath())
       )
     }
   }

@@ -136,19 +136,19 @@ struct AdaptiveDetailLayout: Equatable {
 ///
 /// UIKit bridges (`FeedCollectionViewControllerIntegrated`,
 /// `NativeFeedRowCoordinator`, hosted collection cells) capture their
-/// `Binding<NavigationPath>` once when created. Routing reads and writes
+  /// `Binding<CatbirdNavigationPath>` once when created. Routing reads and writes
 /// through one reference-backed binding keeps those captured bindings accurate
 /// across live compact ↔ split transitions (folding/unfolding an iPhone Duo or
 /// resizing Split View) without recreating controllers or reconfiguring cells.
 @MainActor
 final class AdaptiveDetailListPathRelay {
   private var splitsDetail = false
-  private var backingPath: Binding<NavigationPath> = .constant(NavigationPath())
+    private var backingPath: Binding<CatbirdNavigationPath> = .constant(CatbirdNavigationPath())
 
-  private(set) lazy var listPath: Binding<NavigationPath> = Binding(
+    private(set) lazy var listPath: Binding<CatbirdNavigationPath> = Binding(
     get: { [weak self] in
-      guard let self else { return NavigationPath() }
-      return self.splitsDetail ? NavigationPath() : self.backingPath.wrappedValue
+        guard let self else { return CatbirdNavigationPath() }
+        return self.splitsDetail ? CatbirdNavigationPath() : self.backingPath.wrappedValue
     },
     set: { [weak self] newValue in
       guard let self else { return }
@@ -164,7 +164,7 @@ final class AdaptiveDetailListPathRelay {
     }
   )
 
-  func update(splitsDetail: Bool, backing: Binding<NavigationPath>) -> Binding<NavigationPath> {
+    func update(splitsDetail: Bool, backing: Binding<CatbirdNavigationPath>) -> Binding<CatbirdNavigationPath> {
     self.splitsDetail = splitsDetail
     self.backingPath = backing
     return listPath
@@ -178,23 +178,24 @@ struct AdaptiveDetailNavigationStack<
   Destination: View,
   DetailDestinations: ViewModifier
 >: View {
-  @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
   /// The tab's root. The binding it receives is the one to navigate with: beside
   /// a detail pane, appending to it replaces what that pane shows.
-  @ViewBuilder var root: (Binding<NavigationPath>) -> Root
-  @ViewBuilder var destination: (NavigationDestination, Binding<NavigationPath>) -> Destination
+    @ViewBuilder var root: (Binding<CatbirdNavigationPath>) -> Root
+    @ViewBuilder var destination: (NavigationDestination, Binding<CatbirdNavigationPath>) -> Destination
   var onDetailVisibilityChange: (Bool) -> Void = { _ in }
-  var detailDestinations: (Binding<NavigationPath>) -> DetailDestinations
+    var detailDestinations: (Binding<CatbirdNavigationPath>) -> DetailDestinations
 
+    @Environment(AppState.self) private var appState: AppState?
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @State private var layout = AdaptiveDetailLayout()
   @State private var listPathRelay = AdaptiveDetailListPathRelay()
 
   init(
-    path: Binding<NavigationPath>,
-    @ViewBuilder root: @escaping (Binding<NavigationPath>) -> Root,
-    @ViewBuilder destination: @escaping (NavigationDestination, Binding<NavigationPath>) -> Destination,
-    detailDestinations: @escaping (Binding<NavigationPath>) -> DetailDestinations
+      path: Binding<CatbirdNavigationPath>,
+      @ViewBuilder root: @escaping (Binding<CatbirdNavigationPath>) -> Root,
+      @ViewBuilder destination: @escaping (NavigationDestination, Binding<CatbirdNavigationPath>) -> Destination,
+      detailDestinations: @escaping (Binding<CatbirdNavigationPath>) -> DetailDestinations
   ) {
     self._path = path
     self.root = root
@@ -210,6 +211,22 @@ struct AdaptiveDetailNavigationStack<
     splitsDetail && !path.isEmpty
   }
 
+    @ViewBuilder
+    private func routeDestinationView(_ route: CatbirdRoute) -> some View {
+      switch route {
+      case .destination(let navDestination):
+        destination(navDestination, $path)
+      case .profile(let profileDestination):
+        if let appState {
+          NavigationHandler.viewForProfileDestination(
+            profileDestination,
+            path: $path,
+            appState: appState
+          )
+        }
+      }
+    }
+
   var body: some View {
     let isRegularHorizontalSizeClass = horizontalSizeClass == .regular
     let listPath = listPathRelay.update(splitsDetail: splitsDetail, backing: $path)
@@ -217,7 +234,7 @@ struct AdaptiveDetailNavigationStack<
       NavigationStack(path: listPath) {
         root(listPath)
           .environment(\.tabRootNavigationPath, listPath)
-          .navigationDestination(for: NavigationDestination.self) { destination($0, $path) }
+            .navigationDestination(for: CatbirdRoute.self) { routeDestinationView($0) }
       }
       .frame(width: showsDetail ? layout.listWidth : nil)
 
@@ -225,7 +242,7 @@ struct AdaptiveDetailNavigationStack<
         AdaptiveDetailSeparator(foldWidth: layout.foldWidth)
         NavigationStack(path: $path) {
           AdaptiveDetailBackdrop()
-            .navigationDestination(for: NavigationDestination.self) { destination($0, $path) }
+              .navigationDestination(for: CatbirdRoute.self) { routeDestinationView($0) }
             .modifier(detailDestinations($path))
         }
         .transition(.move(edge: .trailing))
@@ -248,11 +265,11 @@ struct AdaptiveDetailNavigationStack<
 
 extension AdaptiveDetailNavigationStack where DetailDestinations == EmptyModifier {
   init(
-    path: Binding<NavigationPath>,
-    onDetailVisibilityChange: @escaping (Bool) -> Void = { _ in },
-    @ViewBuilder root: @escaping (Binding<NavigationPath>) -> Root,
-    @ViewBuilder destination: @escaping (NavigationDestination, Binding<NavigationPath>) -> Destination
-  ) {
+      path: Binding<CatbirdNavigationPath>,
+      onDetailVisibilityChange: @escaping (Bool) -> Void = { _ in },
+      @ViewBuilder root: @escaping (Binding<CatbirdNavigationPath>) -> Root,
+      @ViewBuilder destination: @escaping (NavigationDestination, Binding<CatbirdNavigationPath>) -> Destination
+    ) {
     self.init(
       path: path,
       root: root,
@@ -269,7 +286,7 @@ extension EnvironmentValues {
   /// The path a tab root navigates with, for root content that reaches for the
   /// tab path itself rather than being handed a binding. Nil outside an
   /// `AdaptiveDetailNavigationStack` root.
-  @Entry var tabRootNavigationPath: Binding<NavigationPath>?
+    @Entry var tabRootNavigationPath: Binding<CatbirdNavigationPath>?
 }
 
 // MARK: - Pane chrome

@@ -145,19 +145,19 @@ struct PostEmbed: View {
     let embed: AppBskyFeedDefs.PostViewEmbedUnion
     /// The post's `ui(.contentMedia)`.
     let mediaModeration: ModerationUI
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     var visibilityContext: PostVisibilityContext = .public
     var authorDID: DID? = nil
     @Environment(\.postID) private var postID
     @Environment(\.embedCornerRadius) private var embedCornerRadius
 
     init(
-        embed: AppBskyFeedDefs.PostViewEmbedUnion,
-        mediaModeration: ModerationUI = .empty,
-        path: Binding<NavigationPath>,
-        visibilityContext: PostVisibilityContext = .public,
-        authorDID: DID? = nil
-    ) {
+    embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    mediaModeration: ModerationUI = .empty,
+    path: Binding<CatbirdNavigationPath>,
+    visibilityContext: PostVisibilityContext = .public,
+    authorDID: DID? = nil
+  ) {
         self.embed = embed
         self.mediaModeration = mediaModeration
         self._path = path
@@ -322,7 +322,7 @@ private struct PostEmbedPreviewLoader: View {
         PostEmbed(
           embed: data.embed,
           mediaModeration: appState.moderationPolicy.decide(post: data.post).ui(.contentMedia),
-          path: .constant(NavigationPath()),
+            path: .constant(CatbirdNavigationPath()),
           authorDID: data.post.author.did
         )
         .environment(\.postID, data.post.cid.string)

@@ -344,7 +344,7 @@ final class NativeFeedRowCoordinator {
 
   // MARK: - State
 
-  private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
   private var appState: AppState
   private var sceneContext: SceneNavigationContext
   private var feedInteractionTarget: FeedInteractionTarget?
@@ -467,9 +467,11 @@ final class NativeFeedRowCoordinator {
 
   /// `prepareBatch` prepares each batch of rows; the default runs on a background thread.
   init(
-    navigationPath: Binding<NavigationPath>, appState: AppState, sceneContext: SceneNavigationContext,
-    prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
-  ) {
+      navigationPath: Binding<CatbirdNavigationPath>,
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
+    ) {
     self.navigationPath = navigationPath
     self.appState = appState
     self.sceneContext = sceneContext

@@ -11,7 +11,7 @@ import Petrel
 /// Main discovery view shown when search is idle
 struct DiscoveryView: View {
     var viewModel: RefinedSearchViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Binding var showAllTrendingTopics: Bool
     @Binding var showAllSavedSearches: Bool
     @Binding var showSuggestedProfiles: Bool
@@ -169,7 +169,7 @@ private struct DiscoveryTrendingTopicsContainer: View {
 
 private struct DiscoveryTrendingVideosContainer: View {
     let viewModel: RefinedSearchViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
     var body: some View {
         TrendingVideosSection(
@@ -191,7 +191,7 @@ private struct DiscoveryTrendingVideosContainer: View {
 private struct DiscoverySuggestedProfilesContainer: View {
     let viewModel: RefinedSearchViewModel
     let client: ATProtoClient
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
     var body: some View {
         SuggestedProfilesSection(
@@ -690,7 +690,7 @@ private extension AllTrendingTopicsView {
     NavigationStack {
       DiscoveryView(
         viewModel: RefinedSearchViewModel(appState: appState),
-        path: .constant(NavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         showAllTrendingTopics: .constant(false),
         showAllSavedSearches: .constant(false),
         showSuggestedProfiles: .constant(false),

@@ -59,7 +59,7 @@ struct FeedHeaderEnvironmentTests {
       initialScenePhase: .background)
     state.hasReachedEnd = true
     let controller = FeedCollectionViewControllerIntegrated(stateManager: state,
-      viewportState: viewport, sceneContext: sceneContext, navigationPath: .constant(NavigationPath()))
+        viewportState: viewport, sceneContext: sceneContext, navigationPath: .constant(CatbirdNavigationPath()))
     let receipt = RenderReceipt()
     controller.setHeaderView(AnyView(EnvironmentProbe(receipt: receipt)))
 

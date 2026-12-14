@@ -4,7 +4,7 @@ import SwiftUI
 /// A list view displaying an activity batch of posts from subscribed accounts
 struct NotificationsActivityListView: View {
   let postURIs: [ATProtocolURI]
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let initialAuthor: AppBskyActorDefs.ProfileViewBasic?
 
   @Environment(AppState.self) private var appState
@@ -18,7 +18,7 @@ struct NotificationsActivityListView: View {
 
   init(
     postURIs: [ATProtocolURI],
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     author: AppBskyActorDefs.ProfileViewBasic? = nil
   ) {
     self.postURIs = postURIs

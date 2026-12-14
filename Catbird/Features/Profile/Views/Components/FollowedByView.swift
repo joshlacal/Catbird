@@ -12,7 +12,7 @@ struct FollowedByView: View {
   let profileDID: String
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   private let maxAvatarsToShow = 3
 

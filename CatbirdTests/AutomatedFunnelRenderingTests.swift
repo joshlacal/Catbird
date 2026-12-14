@@ -66,7 +66,7 @@ struct AutomatedFunnelRenderingTests {
         viewModel: viewModel,
         appState: appState,
         isEditingProfile: .constant(false),
-        path: .constant(NavigationPath()),
+        path: .constant(CatbirdNavigationPath()),
         screenWidth: 402,
         hideAvatar: false
       )
@@ -128,7 +128,7 @@ struct AutomatedFunnelRenderingTests {
     itemsByID: [String: AppBskyUnspeccedGetPostThreadV2.ThreadItem],
     appState: AppState
   ) -> some View {
-    let path = Binding.constant(NavigationPath())
+    let path = Binding.constant(CatbirdNavigationPath())
     return VStack(spacing: 0) {
       ForEach(rows) { row in
         if row.kind == .anchor, let anchorPost = itemsByID[row.id]?.post {

@@ -11,7 +11,7 @@ import Petrel
 
 struct PostStatsView: View {
     let post: AppBskyFeedDefs.PostView
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
@@ -425,7 +425,7 @@ struct FlowLayoutMetrics {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
   } content: { _, postView in
-    PostStatsView(post: postView, path: .constant(NavigationPath()))
+      PostStatsView(post: postView, path: .constant(CatbirdNavigationPath()))
       .padding()
   }
 }

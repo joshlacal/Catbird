@@ -21,7 +21,7 @@ struct QuotesView: View {
     @State private var cursor: String?
     /// Set once a load succeeds, so returning to the screen doesn't refetch page 1.
     @State private var hasLoaded = false
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
     private let logger = Logger(subsystem: "blue.catbird", category: "QuotesView")
     
@@ -167,7 +167,7 @@ struct QuotesView: View {
 
 #if DEBUG
 #Preview("QuotesView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     QuotesView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",

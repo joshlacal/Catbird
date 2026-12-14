@@ -11,7 +11,7 @@ import OSLog
 
 struct RepostsView: View {
     let postUri: String
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @State private var reposts: [AppBskyActorDefs.ProfileView] = []
     @State private var loading: Bool = true
@@ -172,7 +172,7 @@ struct RepostsView: View {
 
 #if DEBUG
 #Preview("RepostsView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     RepostsView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",

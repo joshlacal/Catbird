@@ -1605,7 +1605,12 @@ private extension CatbirdApp {
       case .authenticated(let appState):
         if let context = scene.context, !context.isInvalidated,
            context.accountDID == appState.userDID {
-          SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
+          SceneNavigationHost(
+            appState: appState,
+            appStateManager: appStateManager,
+            context: context,
+            usesSwiftUIModalSheets: Self.usesSwiftUIModalSheetsForContent
+          ) {
             ContentView()
               .modifier(MLSDirectDraftPresentation())
           }
@@ -1651,6 +1656,14 @@ private extension CatbirdApp {
         })
       )
     }
+  }
+
+  private static var usesSwiftUIModalSheetsForContent: Bool {
+    #if os(iOS)
+      false
+    #else
+      true
+    #endif
   }
 
   func handleSceneAppear(container: ModelContainer) {

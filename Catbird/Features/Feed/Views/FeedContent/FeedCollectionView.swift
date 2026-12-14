@@ -24,7 +24,7 @@ struct FeedCollectionView: View {
     @Bindable var stateManager: FeedStateManager
     
     /// Navigation path for SwiftUI navigation
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     /// Optional callback for scroll offset changes
     let onScrollOffsetChanged: ((CGFloat) -> Void)?
@@ -35,11 +35,11 @@ struct FeedCollectionView: View {
     // MARK: - Initialization
     
     init(
-        stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
-        onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
-        headerView: AnyView? = nil
-    ) {
+    stateManager: FeedStateManager,
+    navigationPath: Binding<CatbirdNavigationPath>,
+    onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
+    headerView: AnyView? = nil
+  ) {
         self.stateManager = stateManager
         self._navigationPath = navigationPath
         self.onScrollOffsetChanged = onScrollOffsetChanged
@@ -76,10 +76,10 @@ struct FeedCollectionView: View {
 extension FeedCollectionView {
     /// Creates a feed collection view with just the essential parameters
     init(
-        stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
-        headerView: AnyView? = nil
-    ) {
+    stateManager: FeedStateManager,
+    navigationPath: Binding<CatbirdNavigationPath>,
+    headerView: AnyView? = nil
+  ) {
         self.init(
             stateManager: stateManager,
             navigationPath: navigationPath,
@@ -110,10 +110,10 @@ extension FeedCollectionView {
 extension FeedCollectionView {
     /// Creates a complete feed view with state management and persistence
     static func create(
-        for feedType: FetchType,
-        appState: AppState,
-        navigationPath: Binding<NavigationPath>
-    ) -> some View {
+    for feedType: FetchType,
+    appState: AppState,
+    navigationPath: Binding<CatbirdNavigationPath>
+  ) -> some View {
         // Use a wrapper view that manages the persistence and state
         FeedCollectionWrapper(
             feedType: feedType,
@@ -127,7 +127,7 @@ extension FeedCollectionView {
 struct SimpleFeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false
@@ -184,7 +184,7 @@ struct SimpleFeedCollectionWrapper: View {
 struct FeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false

@@ -14,7 +14,7 @@ struct MoreView: View {
     @Environment(\.colorScheme) private var colorScheme
     /// The view model of the profile whose sections these rows open; the sections reuse it.
     let viewModel: ProfileViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @State private var isNavigating = false
 
     // Tabs to show in the More menu (hiding known-empty sections on other users' profiles)
@@ -123,7 +123,7 @@ struct MoreView: View {
 
 #if DEBUG
 #Preview("MoreView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     MoreView(
       viewModel: ProfileViewModel(client: nil, userDID: "did:plc:preview", currentUserDID: nil),

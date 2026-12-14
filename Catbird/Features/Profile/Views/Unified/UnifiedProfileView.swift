@@ -30,7 +30,7 @@ struct UnifiedProfileView: View {
     viewModelSlot.builtViewModel?.profile
   }
   private let isProfileTabRoot: Bool
-  @Binding private var navigationPath: NavigationPath
+  @Binding private var navigationPath: CatbirdNavigationPath
   @State private var isShowingReportSheet = false
   private struct PendingGermHandoff {
     let action: GermProfileAction
@@ -78,7 +78,7 @@ struct UnifiedProfileView: View {
   // MARK: - Initialization
   init(
     appState: AppState,
-    path: Binding<NavigationPath>
+    path: Binding<CatbirdNavigationPath>
   ) {
     let viewModelSlot = ProfileViewModelSlot(
       client: appState.atProtoClient,
@@ -92,7 +92,7 @@ struct UnifiedProfileView: View {
     self._viewModelSlot = State(initialValue: viewModelSlot)
   }
 
-  init(did: String, appState: AppState, path: Binding<NavigationPath>) {
+  init(did: String, appState: AppState, path: Binding<CatbirdNavigationPath>) {
     // Labelers open on Labeler Info, chosen before the first load reads the tab.
     let viewModelSlot = ProfileViewModelSlot(
       client: appState.atProtoClient,
@@ -1247,7 +1247,7 @@ private extension View {
         NavigationStack {
             UnifiedProfileView(
                 appState: appState,
-                path: .constant(NavigationPath())
+          path: .constant(CatbirdNavigationPath())
             )
         }
     }

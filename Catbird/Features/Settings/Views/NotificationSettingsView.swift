@@ -34,6 +34,7 @@ struct NotificationSettingsView: View {
         .listRowBackground(Color.clear)
       }
       NotificationPreferencesStatusSection(manager: manager, accountDID: appState.userDID)
+      notificationFiltersSection
       Section {
         ForEach(NotificationPreferenceCategory.activity) { category in
           categoryLink(category)
@@ -105,6 +106,71 @@ struct NotificationSettingsView: View {
       let did = appState.userDID
       await origin.checkNotificationStatus(expectedAccountDID: did)
       await origin.refreshNotificationPreferences(expectedAccountDID: did)
+    }
+  }
+
+  private var notificationFiltersSection: some View {
+    Section {
+      Picker(
+        "Filter Automated Accounts",
+        selection: Binding(
+          get: { manager.preferences.filterAutomatedAccounts },
+          set: { value in
+            saveFilterPreference { $0.filterAutomatedAccounts = value }
+          }
+        )
+      ) {
+        Text(AutomatedAccountFilter.off.localizedTitle).tag(AutomatedAccountFilter.off)
+        Text("\(AutomatedAccountFilter.notFollowing.localizedTitle) — Recommended")
+          .tag(AutomatedAccountFilter.notFollowing)
+        Text(AutomatedAccountFilter.all.localizedTitle).tag(AutomatedAccountFilter.all)
+      }
+      .accessibilityHint("Accounts you follow are kept with the recommended setting.")
+      .settingsControl(.init(rawValue: "notifications.filterAutomatedAccounts"))
+
+      Toggle(
+        "Filter Suspected Spam",
+        isOn: Binding(
+          get: { manager.preferences.filterSuspectedSpam },
+          set: { value in
+            saveFilterPreference { $0.filterSuspectedSpam = value }
+          }
+        )
+      )
+      .accessibilityHint("Hides likely spam from accounts you do not follow.")
+      .settingsControl(.init(rawValue: "notifications.filterSuspectedSpam"))
+    } header: {
+      Text("Activity Filters")
+    } footer: {
+      Text(
+        "Filters apply to push alerts, your Notifications tab, and unread badges. Automated accounts identify themselves as bots. Suspected spam uses Catbird’s labels and excludes accounts you follow. Messages, Circles, and security alerts aren’t filtered."
+      )
+    }
+    .disabled(manager.notificationAccountDID != appState.userDID || !manager.canEditNotificationPreferences)
+  }
+
+  private func saveFilterPreference(
+    _ update: @escaping (inout NotificationPreferences) -> Void
+  ) {
+    let origin = manager
+    let did = appState.userDID
+    guard origin.notificationAccountDID == did, origin.canEditNotificationPreferences else { return }
+    Task { @MainActor in
+      do {
+        _ = try await origin.updatePreferences(update, expectedAccountDID: did)
+        guard appState.userDID == did else { return }
+        saveFailure = nil
+      } catch is CancellationError {
+        return
+      } catch {
+        guard appState.userDID == did else { return }
+        // The status section owns retries for a rejected patch, including the original account.
+        if case .saveFailed = origin.preferencesState { return }
+        saveFailure = NotificationSaveFailure(error: error) {
+          guard appState.userDID == did else { return }
+          saveFilterPreference(update)
+        }
+      }
     }
   }
 

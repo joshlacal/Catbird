@@ -5,6 +5,50 @@ import CatbirdMLSCore
 /// Utility for handling navigation destination resolution throughout the app
 struct NavigationHandler {
 
+  @ViewBuilder
+  static func viewForRoute(
+    _ route: CatbirdRoute,
+    path: Binding<CatbirdNavigationPath>,
+    appState: AppState,
+    selectedTab: Binding<Int> = .constant(0)
+  ) -> some View {
+    switch route {
+    case .destination(let destination):
+      viewForDestination(destination, path: path, appState: appState, selectedTab: selectedTab)
+    case .profile(let profileDestination):
+      viewForProfileDestination(profileDestination, path: path, appState: appState)
+    }
+  }
+
+  @ViewBuilder
+  static func viewForProfileDestination(
+    _ destination: ProfileNavigationDestination,
+    path: Binding<CatbirdNavigationPath>,
+    appState: AppState
+  ) -> some View {
+    switch destination {
+    case .section(let tab, let did, let sectionViewModel):
+      ProfileSectionHostView(
+        did: did, tab: tab, appState: appState, path: path,
+        profileViewModel: sectionViewModel
+      )
+      .id("\(did)_\(tab.rawValue)")
+      .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
+    case .followers(let did):
+      FollowersView(userDID: did, client: appState.atProtoClient, path: path)
+        .id(did)
+        .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
+    case .following(let did):
+      FollowingView(userDID: did, client: appState.atProtoClient, path: path)
+        .id(did)
+        .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
+    case .knownFollowers(let did):
+      KnownFollowersView(userDID: did, path: path)
+        .id(did)
+        .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
+    }
+  }
+
   /// Returns a view for the specified navigation destination
   /// - Parameters:
   ///   - destination: The navigation destination enum value
@@ -13,7 +57,7 @@ struct NavigationHandler {
   /// - Returns: The appropriate view for the destination
   @ViewBuilder
   static func viewForDestination(
-    _ destination: NavigationDestination, path: Binding<NavigationPath>, appState: AppState,
+    _ destination: NavigationDestination, path: Binding<CatbirdNavigationPath>, appState: AppState,
     selectedTab: Binding<Int> = .constant(0)
   ) -> some View {
     let _ = selectedTab
@@ -48,7 +92,7 @@ struct NavigationHandler {
 
   @ViewBuilder
   private static func destinationContent(
-    _ destination: NavigationDestination, path: Binding<NavigationPath>, appState: AppState
+    _ destination: NavigationDestination, path: Binding<CatbirdNavigationPath>, appState: AppState
   ) -> some View {
     switch destination {
     case .profile(let did):
@@ -427,18 +471,37 @@ struct NavigationHandler {
   }
 }
 
+// MARK: - Route Destination Modifier
+
+struct CatbirdRouteDestinationModifier: ViewModifier {
+  let appState: AppState
+  let path: Binding<CatbirdNavigationPath>
+  var selectedTab: Binding<Int> = .constant(0)
+
+  func body(content: Content) -> some View {
+    content.navigationDestination(for: CatbirdRoute.self) { route in
+      NavigationHandler.viewForRoute(
+        route,
+        path: path,
+        appState: appState,
+        selectedTab: selectedTab
+      )
+    }
+  }
+}
+
 // MARK: - Helper Views
 
-public struct StarterPackShortResolverView: View {
+struct StarterPackShortResolverView: View {
   let code: String
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneNavigation
   @State private var resolvedURI: ATProtocolURI?
   @State private var errorMessage: String?
   @State private var isLoading = true
 
-  public init(code: String, path: Binding<NavigationPath>) {
+  init(code: String, path: Binding<CatbirdNavigationPath>) {
     self.code = code
     self._path = path
   }

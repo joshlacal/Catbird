@@ -10,7 +10,7 @@
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
     @Bindable var dataSource: DataSource
-    @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
     var onRequestEmojiPicker: ((String) -> Void)?
     var onReply: ((DataSource.Message) -> Void)?
     var onEditMessage: ((DataSource.Message) -> Void)?

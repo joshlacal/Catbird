@@ -199,7 +199,7 @@ struct PostView: View, Identifiable {
   let isReplyHiddenByThreadgate: Bool
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(\.feedPostID) private var feedPostID
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
   // MARK: - State
@@ -230,7 +230,7 @@ struct PostView: View, Identifiable {
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
     isParentPost: Bool,
     isSelectable: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isToYou: Bool = false,
     hasVisibleThreadContext: Bool = false,
@@ -275,7 +275,7 @@ struct PostView: View, Identifiable {
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
     isParentPost: Bool,
     isSelectable: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isToYou: Bool = false,
     hasVisibleThreadContext: Bool = false,
@@ -603,7 +603,7 @@ private struct PostContentLayout: View {
   @Bindable var postState: PostState
   let contextMenuViewModel: PostContextMenuViewModel
   let viewModel: PostViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.moderationListFilterExemptDID) private var listFilterExemptDID
@@ -1245,7 +1245,7 @@ private struct PostModeratedBody: View {
   let isSelectable: Bool
   let visibilityContext: PostVisibilityContext
   let postID: String
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   var body: some View {
@@ -1312,7 +1312,7 @@ struct PostAvatarAuthor: Equatable {
 private struct PostRecordText: View {
   let record: EquatableBox<AppBskyFeedPost>
   let isSelectable: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     Post(post: record.value, isSelectable: isSelectable, path: $path)
@@ -1344,7 +1344,7 @@ struct AuthorAvatarColumn: View {
   let author: PostAvatarAuthor
   let isParentPost: Bool
   @Binding var isAvatarLoaded: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   var avatarScale: PostAvatarScale = .regular
   /// The author's `avatar` decision blurs: show the neutral placeholder and
   /// never request the image.
@@ -1534,7 +1534,7 @@ extension PostView {
   static func circleRow(
     item: BlueCatbirdCircleDefs.FeedItem,
     opened: CircleOpenedItem? = nil,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isParentPost: Bool = false,
     isSelectable: Bool = true,
@@ -1557,7 +1557,7 @@ extension PostView {
   public static func circleDetail(
     post: AppBskyFeedDefs.PostView,
     circle: CircleSummary,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic? = nil,
     isParentPost: Bool = false,
@@ -1589,7 +1589,7 @@ extension PostView {
         grandparentAuthor: nil,
         isParentPost: false,
         isSelectable: true,
-        path: .constant(NavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         appState: appState
       )
     }

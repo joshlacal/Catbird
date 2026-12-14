@@ -44,7 +44,12 @@ struct MessagesNavigationFixture: View {
   var body: some View {
     Group {
       if let account, let context, let storage {
-        SceneNavigationHost(appState: account, appStateManager: .shared, context: context) {
+          SceneNavigationHost(
+            appState: account,
+            appStateManager: .shared,
+            context: context,
+            usesSwiftUIModalSheets: false
+          ) {
           VStack(spacing: 0) {
             if !hideFixtureControls {
               fixtureControls(account: account, context: context)

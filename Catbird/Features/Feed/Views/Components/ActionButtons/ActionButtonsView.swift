@@ -84,7 +84,7 @@ struct ActionButtonsView: View {
 
   // Customization option
   let isBig: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   // Shared haptic feedback generator
 
@@ -93,7 +93,7 @@ struct ActionButtonsView: View {
 
   // MARK: - Initialization
   init(
-    post: AppBskyFeedDefs.PostView, postViewModel: PostViewModel, path: Binding<NavigationPath>,
+    post: AppBskyFeedDefs.PostView, postViewModel: PostViewModel, path: Binding<CatbirdNavigationPath>,
     isBig: Bool = false
   ) {
     self.init(post: EquatableBox(post), postViewModel: postViewModel, path: path, isBig: isBig)
@@ -102,7 +102,7 @@ struct ActionButtonsView: View {
   /// Takes a post the caller has already boxed, skipping the copy into a new box.
   init(
     post: EquatableBox<AppBskyFeedDefs.PostView>, postViewModel: PostViewModel,
-    path: Binding<NavigationPath>, isBig: Bool = false
+    path: Binding<CatbirdNavigationPath>, isBig: Bool = false
   ) {
     self.postBox = post
     self.postViewModel = postViewModel
@@ -607,7 +607,7 @@ struct InteractionButton: View {
     ActionButtonsView(
       post: postView,
       postViewModel: PostViewModel(post: postView, appState: appState),
-      path: .constant(NavigationPath())
+        path: .constant(CatbirdNavigationPath())
     )
   }
 }

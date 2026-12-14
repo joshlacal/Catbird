@@ -29,7 +29,7 @@ struct ChatTranscriptObservationTests {
     weak var weakController: Controller?
     var controller: Controller? = autoreleasepool {
       let controller = Controller(
-        dataSource: source, navigationPath: .constant(NavigationPath()), appState: appState,
+          dataSource: source, navigationPath: .constant(CatbirdNavigationPath()), appState: appState,
         sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID()))
       controller.loadViewIfNeeded()  // viewDidLoad starts the observation task
       return controller

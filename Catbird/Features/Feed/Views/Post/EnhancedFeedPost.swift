@@ -27,7 +27,7 @@ struct EnhancedFeedPost: View {
 
   // MARK: - Properties
   let id: String
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   private let source: Source
   private let isReadOnly: Bool
 
@@ -36,14 +36,14 @@ struct EnhancedFeedPost: View {
   fileprivate static let baseUnit: CGFloat = 3
 
   // MARK: - Initializers
-  init(cachedPost: CachedFeedViewPost, path: Binding<NavigationPath>, isReadOnly: Bool = false) {
+  init(cachedPost: CachedFeedViewPost, path: Binding<CatbirdNavigationPath>, isReadOnly: Bool = false) {
     self.id = cachedPost.id
     self.source = .cached(cachedPost)
     self._path = path
     self.isReadOnly = isReadOnly
   }
 
-  init(feedViewPost: AppBskyFeedDefs.FeedViewPost, path: Binding<NavigationPath>, isReadOnly: Bool = false) {
+  init(feedViewPost: AppBskyFeedDefs.FeedViewPost, path: Binding<CatbirdNavigationPath>, isReadOnly: Bool = false) {
     self.id = feedViewPost.id
     self.source = .raw(EquatableBox(feedViewPost))
     self._path = path
@@ -53,7 +53,7 @@ struct EnhancedFeedPost: View {
   init(
     boxedPost: EquatableBox<AppBskyFeedDefs.FeedViewPost>,
     id: String? = nil,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     isReadOnly: Bool = false
   ) {
     self.id = id ?? boxedPost.value.id
@@ -133,7 +133,7 @@ private struct FeedEntryContent: View {
   let threadMode: FeedThreadMode
   let sliceItems: [FeedSliceItem]?
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   private static let baseUnit = EnhancedFeedPost.baseUnit
 
@@ -215,7 +215,7 @@ private struct FeedEntryContent: View {
 private struct FeedRepostHeader: View {
   let entry: EquatableBox<AppBskyFeedDefs.FeedViewPost>
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   private static let baseUnit = EnhancedFeedPost.baseUnit
 
@@ -238,7 +238,7 @@ private struct FeedRepostHeader: View {
 private struct FeedStandardThread: View {
   let entry: EquatableBox<AppBskyFeedDefs.FeedViewPost>
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -260,7 +260,7 @@ private struct FeedStandardThread: View {
 private struct FeedParentPostRow: View {
   let entry: EquatableBox<AppBskyFeedDefs.FeedViewPost>
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
 
@@ -316,7 +316,7 @@ private struct FeedParentPostRow: View {
 private struct FeedMainPostRow: View {
   let entry: EquatableBox<AppBskyFeedDefs.FeedViewPost>
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
 
@@ -359,7 +359,7 @@ private struct FeedExpandedThread: View {
   let id: String
   let sliceItems: [FeedSliceItem]?
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
 
@@ -411,7 +411,7 @@ private struct FeedCollapsedThread: View {
   let sliceItems: [FeedSliceItem]?
   let hiddenCount: Int
   let isReadOnly: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
 

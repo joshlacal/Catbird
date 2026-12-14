@@ -30,7 +30,7 @@ final class NativeFeedRowControllerHost {
     state.hasReachedEnd = true
     controller = FeedCollectionViewControllerIntegrated(
       stateManager: state, viewportState: viewport, sceneContext: sceneContext,
-      navigationPath: .constant(NavigationPath()))
+        navigationPath: .constant(CatbirdNavigationPath()))
     let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
     window = UIWindow(windowScene: scene)

@@ -244,6 +244,14 @@ enum SettingsCatalog {
         let notificationRows: [(String, String, [String])] = [
             (String(localized: "Push Alerts on This Device", comment: "Settings search entry."), "push", ["Push Alerts on This Device", "push notifications"]),
             (String(localized: "Open System Notification Settings", comment: "Settings search entry."), "systemPermission", ["Open System Notification Settings", "system permission"]),
+      (
+        String(localized: "Automated Accounts", comment: "Settings search entry."), "filterAutomatedAccounts",
+        ["Automated Accounts", "bots", "recommended notification filter"]
+      ),
+      (
+        String(localized: "Filter Suspected Spam", comment: "Settings search entry."), "filterSuspectedSpam",
+        ["Filter Suspected Spam", "spam notifications", "notification filter"]
+      ),
             (String(localized: "Direct Message Push Alerts", comment: "Settings search entry."), "messages", ["Direct Message Push Alerts", "message notifications", "direct messages", "DM"]),
             (String(localized: "Mentions", comment: "Settings search entry."), "mention", ["Mentions"]),
             (String(localized: "Replies", comment: "Settings search entry."), "reply", ["Replies"]),

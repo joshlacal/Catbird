@@ -388,8 +388,8 @@ struct FeedCollectionViewControllerScrollTests {
         )
         
         // Create controller
-        let navigationPath = Binding<NavigationPath>(
-            get: { NavigationPath() },
+    let navigationPath = Binding<CatbirdNavigationPath>(
+      get: { CatbirdNavigationPath() },
             set: { _ in }
         )
         

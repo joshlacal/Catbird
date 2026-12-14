@@ -261,7 +261,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
     let dataSource: TestChatDataSource
     let appState: AppState
     let sceneContext: SceneNavigationContext
-    @State private var path = NavigationPath()
+      @State private var path = CatbirdNavigationPath()
 
     var body: some View {
       NavigationStack {

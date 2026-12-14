@@ -23,7 +23,7 @@ struct StarterPackView: View {
     @State private var starterPack: AppBskyGraphDefs.StarterPackView?
     @State private var isLoading = true
     @State private var error: Error?
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
     @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
@@ -1065,7 +1065,7 @@ private struct StarterPackInlineTitleModifier: ViewModifier {
 
 #if DEBUG
 #Preview("StarterPackView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     StarterPackView(
       uri: #atURI("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.graph.starterpack/example"),

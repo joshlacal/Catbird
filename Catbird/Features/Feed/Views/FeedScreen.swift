@@ -9,7 +9,7 @@ struct FeedScreen: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   let uri: ATProtocolURI
   let onShowInHome: (() -> Void)?
@@ -23,7 +23,7 @@ struct FeedScreen: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedScreen")
 
   init(
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     uri: ATProtocolURI,
     initialGenerator: AppBskyFeedDefs.GeneratorView? = nil,
     initialTitle: String? = nil,
@@ -663,7 +663,7 @@ extension EnvironmentValues {
 
 #if DEBUG
 #Preview("FeedScreen") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     FeedScreen(
       path: $path,

@@ -539,6 +539,7 @@ struct SceneNavigationHost<Content: View>: View {
   let appState: AppState
   let appStateManager: AppStateManager
   @Bindable var context: SceneNavigationContext
+  var usesSwiftUIModalSheets: Bool = true
   @ViewBuilder var content: () -> Content
   @State private var composerDetent: PresentationDetent = .large
   @Namespace private var composeTransitionNamespace
@@ -550,47 +551,15 @@ struct SceneNavigationHost<Content: View>: View {
       .environment(appStateManager)
       .environment(context)
       .environment(\.composerTransitionNamespace, composeTransitionNamespace)
-      .sheet(item: $context.postComposerRequest) { request in
-        composerSheetContent(for: request)
-          .id(request.id)
-          .applyAppStateEnvironment(appState)
-          .environment(appStateManager)
-          .environment(context)
-          .toastContainer(using: appState.toastManager)
-          .presentationDetents(request.parentPost == nil ? [.large] : [.medium, .large],
-                               selection: $composerDetent)
-          .presentationDragIndicator(.visible)
-          .modifier(SceneComposerZoomTransitionModifier(
-            enabled: SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id),
-            sourceID: "compose",
-            namespace: composeTransitionNamespace
-          ))
-          .modifier(SceneComposerSheetFrameModifier())
-      }
-      .onChange(of: context.postComposerRequest?.id) { oldID, _ in
-        composerDetent = .large
-        if let oldID {
-          SceneComposerPresentationBridge.shared.clear(requestID: oldID)
-        }
-      }
-      .sheet(item: $context.settingsRequest) { request in
-        SettingsView(initialTarget: request.route.target)
-          .applyAppStateEnvironment(appState)
-          .environment(appStateManager)
-          .environment(context)
-      }
-      .sheet(isPresented: $context.showingAccountSwitcher) {
-        AccountSwitcherView()
-          .applyAppStateEnvironment(appState)
-          .environment(appStateManager)
-          .environment(context)
-          .catbirdSheetChrome(detents: [.medium, .large])
-      }
       .modifier(
-        SceneCopilotPresentationModifier(
+        SceneSwiftUIModalSheetsModifier(
+          enabled: usesSwiftUIModalSheets,
           appState: appState,
           appStateManager: appStateManager,
-          context: context
+          context: context,
+          composerDetent: $composerDetent,
+          composeTransitionNamespace: composeTransitionNamespace,
+          composerSheetContent: composerSheetContent
         )
       )
       .task(id: pendingCopilotTaskID) {
@@ -677,6 +646,63 @@ private struct SceneComposerZoomTransitionModifier: ViewModifier {
       sourceID: sourceID,
       namespace: namespace
     )
+  }
+}
+
+private struct SceneSwiftUIModalSheetsModifier<ComposerContent: View>: ViewModifier {
+  let enabled: Bool
+  let appState: AppState
+  let appStateManager: AppStateManager
+  @Bindable var context: SceneNavigationContext
+  @Binding var composerDetent: PresentationDetent
+  let composeTransitionNamespace: Namespace.ID
+  let composerSheetContent: (ScenePostComposerRequest) -> ComposerContent
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if enabled {
+      content
+        .sheet(item: $context.postComposerRequest) { request in
+          composerSheetContent(request)
+            .id(request.id)
+            .applyAppStateEnvironment(appState).environment(appStateManager).environment(context)
+            .toastContainer(using: appState.toastManager).presentationDragIndicator(.visible)
+            .presentationDetents(request.parentPost == nil ? [.large] : [.medium, .large], selection: $composerDetent)
+            .modifier(
+              SceneComposerZoomTransitionModifier(
+                enabled: SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id),
+                sourceID: "compose",
+                namespace: composeTransitionNamespace
+              )
+            )
+            .modifier(SceneComposerSheetFrameModifier())
+        }
+        .onChange(of: context.postComposerRequest?.id) { oldID, _ in
+          composerDetent = .large
+          if let oldID { SceneComposerPresentationBridge.shared.clear(requestID: oldID) }
+        }
+        .sheet(item: $context.settingsRequest) {
+          SettingsView(initialTarget: $0.route.target)
+            .applyAppStateEnvironment(appState)
+            .environment(appStateManager)
+            .environment(context)
+        }
+        .sheet(isPresented: $context.showingAccountSwitcher) {
+          AccountSwitcherView()
+            .applyAppStateEnvironment(appState)
+            .environment(appStateManager)
+            .environment(context)
+            .catbirdSheetChrome(detents: [.medium, .large])
+        }
+        .modifier(
+          SceneCopilotPresentationModifier(
+            appState: appState,
+            appStateManager: appStateManager,
+            context: context
+          )
+        )
+    } else {
+      content
+    }
   }
 }
 

@@ -16,9 +16,9 @@ struct RepostHeaderView: View {
   private let reposterDID: DID
   private let reposterName: String
   private let reposterVerification: AppBskyActorDefs.VerificationState?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
-  init(reposter: AppBskyActorDefs.ProfileViewBasic, path: Binding<NavigationPath>) {
+  init(reposter: AppBskyActorDefs.ProfileViewBasic, path: Binding<CatbirdNavigationPath>) {
     reposterDID = reposter.did
     reposterName = reposter.displayName ?? reposter.handle.description
     reposterVerification = reposter.verification
@@ -119,7 +119,7 @@ private struct RepostHeaderPreviewLoader: View {
       if let reposter {
         RepostHeaderView(
           reposter: reposter,
-          path: .constant(NavigationPath())
+            path: .constant(CatbirdNavigationPath())
         )
         .padding()
       } else {

@@ -91,7 +91,7 @@ struct PostComposerViewUIKit: View {
   @State private var scrollVisibleMinY: CGFloat = 0
   @State private var scrollVisibleMaxY: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
-  @State private var replySourcePath = NavigationPath()
+  @State private var replySourcePath = CatbirdNavigationPath()
   @State private var replySourceSelectedTab = 0
   @State var mentionOverlayCooldownUntil: Date = .distantPast
   @State private var attachmentScrollRevision = 0
@@ -388,10 +388,13 @@ struct PostComposerViewUIKit: View {
             )
           }
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: $replySourcePath,
-                                               appState: appState, selectedTab: $replySourceSelectedTab)
-        }
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
+          )
     }
     #else
     NavigationStack(path: $replySourcePath) {
@@ -434,10 +437,13 @@ struct PostComposerViewUIKit: View {
             )
           }
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: $replySourcePath,
-                                               appState: appState, selectedTab: $replySourceSelectedTab)
-        }
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
+          )
     }
     #endif
   }

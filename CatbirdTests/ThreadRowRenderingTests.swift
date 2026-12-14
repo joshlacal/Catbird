@@ -91,7 +91,7 @@ struct ThreadRowRenderingTests {
       maxIndentLevels: ThreadReplyGeometry.compactMaxIndentLevels
     )
 
-    let path = Binding.constant(NavigationPath())
+    let path = Binding.constant(CatbirdNavigationPath())
     let content = VStack(spacing: 0) {
       ForEach(rows) { row in
         if row.kind == .anchor, let post = itemsByID[row.id]?.post {
@@ -195,7 +195,7 @@ struct ThreadRowRenderingTests {
     )
     #expect(rows.map(\.kind) == [.collapsedCycle(collapsedCount: 2), .anchor])
 
-    let path = Binding.constant(NavigationPath())
+    let path = Binding.constant(CatbirdNavigationPath())
     let content = VStack(spacing: 0) {
       ForEach(rows) { row in
         if row.kind == .anchor, let anchorPost = itemsByID[row.id]?.post {

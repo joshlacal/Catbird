@@ -591,7 +591,7 @@ final class FeedPostViewModel {
     // MARK: - Navigation
 
     /// Navigates to the post detail view
-    func navigateToPost(navigationPath: Binding<NavigationPath>) {
+  func navigateToPost(navigationPath: Binding<CatbirdNavigationPath>) {
         guard let fvp = feedViewPost else {
             logger.error("Missing feedViewPost when navigating to post for: \(self.post.id, privacy: .public)")
             return
@@ -602,7 +602,7 @@ final class FeedPostViewModel {
     }
 
     /// Navigates to the author's profile
-    func navigateToProfile(navigationPath: Binding<NavigationPath>) {
+  func navigateToProfile(navigationPath: Binding<CatbirdNavigationPath>) {
         guard let fvp = feedViewPost else {
             logger.error("Missing feedViewPost when navigating to profile for: \(self.post.id, privacy: .public)")
             return

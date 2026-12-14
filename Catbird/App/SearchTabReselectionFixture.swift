@@ -44,7 +44,12 @@ struct SearchTabReselectionFixture: View {
   var body: some View {
     Group {
       if let account, let context, let storage {
-        SceneNavigationHost(appState: account, appStateManager: .shared, context: context) {
+          SceneNavigationHost(
+            appState: account,
+            appStateManager: .shared,
+            context: context,
+            usesSwiftUIModalSheets: false
+          ) {
           MainContentView(selectedTab: $selectedTab)
             .overlay(alignment: .top) {
               if selectedTab == 1 && !ProcessInfo.processInfo.arguments.contains(Self.hashtagArgument) {

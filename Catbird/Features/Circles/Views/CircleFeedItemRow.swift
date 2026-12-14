@@ -15,7 +15,7 @@ struct CircleFeedItemRow: View {
   let item: BlueCatbirdCircleDefs.FeedItem
   let opened: CircleOpenedItem?
   let ownerHandle: String?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {

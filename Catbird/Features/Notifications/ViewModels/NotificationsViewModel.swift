@@ -237,7 +237,8 @@ private actor FollowRecordCreatedAtCacheActor {
     let policy = moderationPolicy
     let preferenceVisible = NotificationListVisibilityPolicy.visibleGroups(
       unfilteredGroupedNotifications,
-      preferences: notificationManager?.preferences ?? NotificationPreferences()
+      preferences: notificationManager?.preferences ?? NotificationPreferences(),
+      accountDID: notificationManager?.notificationAccountDID ?? policy.accountDID
     )
     let partitioned = NotificationModeration.partitionGroups(preferenceVisible, policy: policy)
     let visible = partitioned.visible
@@ -554,7 +555,7 @@ private actor FollowRecordCreatedAtCacheActor {
         limit: 50,  // Increased from 30 to batch more notifications
         cursor: cursor
       )
-      return try await client.app.bsky.notification.listNotifications(input: params)
+      return try await NotificationPreferencesService.listSocialNotifications(client, input: params)
     }
   }
 

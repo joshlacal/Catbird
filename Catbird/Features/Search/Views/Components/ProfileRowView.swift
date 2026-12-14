@@ -6,7 +6,7 @@ import SwiftUI
 /// Enhanced row view for displaying profile information in search results
 struct ProfileRowView: View {
     let profile: ProfileDisplayable
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     private let didString: String
     private let avatarURL: URL?
     private let labels: [ComAtprotoLabelDefs.Label]?
@@ -28,7 +28,7 @@ struct ProfileRowView: View {
         case blocking
     }
 
-    init(profile: ProfileDisplayable, path: Binding<NavigationPath>) {
+  init(profile: ProfileDisplayable, path: Binding<CatbirdNavigationPath>) {
         self.profile = profile
         self._path = path
         self.didString = profile.did.didString()
@@ -286,7 +286,7 @@ struct ProfileRowView: View {
   } content: { _, profile in
     NavigationStack {
       List {
-        ProfileRowView(profile: profile, path: .constant(NavigationPath()))
+          ProfileRowView(profile: profile, path: .constant(CatbirdNavigationPath()))
       }
     }
   }

@@ -12,7 +12,7 @@ import OSLog
 /// View displaying search suggestions as the user types
 struct TypeaheadView: View {
     var viewModel: RefinedSearchViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Binding var searchText: String
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -120,7 +120,7 @@ struct TypeaheadView: View {
     NavigationStack {
       TypeaheadView(
         viewModel: RefinedSearchViewModel(appState: appState),
-        path: .constant(NavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         searchText: .constant("swift")
       )
     }

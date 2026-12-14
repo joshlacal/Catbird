@@ -284,7 +284,7 @@ import os
     private let viewportOwnerID = UUID()
 
     /// Navigation
-    private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
 
     /// Load more coordination
     var loadMoreTask: Task<Void, Never>?
@@ -504,7 +504,7 @@ import os
       stateManager: FeedStateManager,
       viewportState: FeedViewportState,
       sceneContext: SceneNavigationContext,
-      navigationPath: Binding<NavigationPath>,
+      navigationPath: Binding<CatbirdNavigationPath>,
       onScrollOffsetChanged: ((CGFloat) -> Void)? = nil
     ) {
       self.stateManager = stateManager
@@ -2575,13 +2575,13 @@ import os
   final class FeedCollectionViewControllerIntegrated: NSViewController {
     var stateManager: FeedStateManager
     private var sceneContext: SceneNavigationContext
-    private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
     private let onScrollOffsetChanged: ((CGFloat) -> Void)?
 
     init(
       stateManager: FeedStateManager,
       sceneContext: SceneNavigationContext,
-      navigationPath: Binding<NavigationPath>,
+      navigationPath: Binding<CatbirdNavigationPath>,
       onScrollOffsetChanged: ((CGFloat) -> Void)? = nil
     ) {
       self.stateManager = stateManager
