@@ -676,113 +676,113 @@ struct DesignLintTests {
         #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
     }
 
-    // MARK: - k) unguarded_preview_provider
+  // MARK: - k) unguarded_preview_provider
 
-    @Test("Flags PreviewProvider declarations lacking an enclosing #if DEBUG directive")
-    func unguardedPreviewProviderFlagsUnwrappedDeclarations() {
-        let src = """
-        import SwiftUI
+  @Test("Flags PreviewProvider declarations lacking an enclosing #if DEBUG directive")
+  func unguardedPreviewProviderFlagsUnwrappedDeclarations() {
+    let src = """
+      import SwiftUI
 
-        struct SampleView: View {
-          var body: some View { Text("Hello") }
-        }
+      struct SampleView: View {
+        var body: some View { Text("Hello") }
+      }
 
-        struct SampleView_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
+      struct SampleView_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
 
-        struct Qualified_Previews: SwiftUI.PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
+      struct Qualified_Previews: SwiftUI.PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
 
-        struct ExtensionBackedPreview {}
-        extension ExtensionBackedPreview: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
+      struct ExtensionBackedPreview {}
+      extension ExtensionBackedPreview: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
 
-        #if os(iOS)
-        struct PlatformOnly_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if os(iOS)
+      struct PlatformOnly_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        #if !DEBUG
-        struct ReleaseOnly_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if !DEBUG
+      struct ReleaseOnly_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        #if DEBUG || os(iOS)
-        struct Disjunction_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if DEBUG || os(iOS)
+      struct Disjunction_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        #if DEBUG
-        struct GuardedInIf_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #else
-        struct ElseBranch_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
-        """
-        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Media/Views/Sample.swift")
-        let previewViolations = violations.filter { $0.rule == LintRuleID.unguardedPreviewProvider.rawValue }
-        // Unguarded: SampleView_Previews, Qualified_Previews, ExtensionBackedPreview,
-        // PlatformOnly_Previews, ReleaseOnly_Previews, Disjunction_Previews, ElseBranch_Previews (7)
-        #expect(previewViolations.count == 7)
-        #expect(previewViolations.allSatisfy { $0.message.contains("#if DEBUG") })
-    }
+      #if DEBUG
+      struct GuardedInIf_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #else
+      struct ElseBranch_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
+      """
+    let violations = linter.lint(source: src, relativePath: "Catbird/Features/Media/Views/Sample.swift")
+    let previewViolations = violations.filter { $0.rule == LintRuleID.unguardedPreviewProvider.rawValue }
+    // Unguarded: SampleView_Previews, Qualified_Previews, ExtensionBackedPreview,
+    // PlatformOnly_Previews, ReleaseOnly_Previews, Disjunction_Previews, ElseBranch_Previews (7)
+    #expect(previewViolations.count == 7)
+    #expect(previewViolations.allSatisfy { $0.message.contains("#if DEBUG") })
+  }
 
-    @Test("Allows PreviewProvider declarations enclosed in #if DEBUG and ignores unrelated provider types")
-    func unguardedPreviewProviderAllowsDebugGuardedDeclarations() {
-        let src = """
-        import SwiftUI
+  @Test("Allows PreviewProvider declarations enclosed in #if DEBUG and ignores unrelated provider types")
+  func unguardedPreviewProviderAllowsDebugGuardedDeclarations() {
+    let src = """
+      import SwiftUI
 
-        struct SampleView: View {
-          var body: some View { Text("Hello") }
-        }
+      struct SampleView: View {
+        var body: some View { Text("Hello") }
+      }
 
-        #if DEBUG
-        struct DirectDebug_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
+      #if DEBUG
+      struct DirectDebug_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
 
-        #if os(iOS)
-        struct NestedDebug_Previews: SwiftUI.PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
-        #endif
+      #if os(iOS)
+      struct NestedDebug_Previews: SwiftUI.PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
+      #endif
 
-        #if DEBUG && os(iOS)
-        struct CompoundDebugLeading_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if DEBUG && os(iOS)
+      struct CompoundDebugLeading_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        #if os(macOS) && DEBUG
-        struct CompoundDebugTrailing_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if os(macOS) && DEBUG
+      struct CompoundDebugTrailing_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        #if (DEBUG && os(iOS)) || (DEBUG && os(macOS))
-        struct BothBranchesDebug_Previews: PreviewProvider {
-          static var previews: some View { SampleView() }
-        }
-        #endif
+      #if (DEBUG && os(iOS)) || (DEBUG && os(macOS))
+      struct BothBranchesDebug_Previews: PreviewProvider {
+        static var previews: some View { SampleView() }
+      }
+      #endif
 
-        struct NonPreviewHelper {
-          let handler: (() -> Void)? = nil
-        }
-        """
-        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Media/Views/SafeSample.swift")
-        let previewViolations = violations.filter { $0.rule == LintRuleID.unguardedPreviewProvider.rawValue }
-        #expect(previewViolations.isEmpty)
-    }
+      struct NonPreviewHelper {
+        let handler: (() -> Void)? = nil
+      }
+      """
+    let violations = linter.lint(source: src, relativePath: "Catbird/Features/Media/Views/SafeSample.swift")
+    let previewViolations = violations.filter { $0.rule == LintRuleID.unguardedPreviewProvider.rawValue }
+    #expect(previewViolations.isEmpty)
+  }
 
   // MARK: - l) deprecated_foreground_color
 

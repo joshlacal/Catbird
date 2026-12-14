@@ -54,7 +54,7 @@ public struct FileRuleExemptions: Sendable {
 
         if normalized.contains("Tests/") || normalized.hasSuffix("Tests.swift") {
             exempt.insert(.rawErrorCopy)
-            exempt.insert(.unguardedPreviewProvider)
+      exempt.insert(.unguardedPreviewProvider)
         }
 
         return FileRuleExemptions(exemptRules: exempt)
@@ -278,29 +278,29 @@ public final class DesignLintVisitor: SyntaxVisitor {
 
     public override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
         registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
-        checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
+    checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
         return .visitChildren
     }
 
     public override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
         registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
-        checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
+    checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
         return .visitChildren
     }
 
     public override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
         registerIfUserFacingDomainError(name: node.name.text, inheritanceClause: node.inheritanceClause)
-        checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
+    checkPreviewProviderGuard(name: node.name.text, inheritanceClause: node.inheritanceClause, at: node)
         return .visitChildren
     }
 
     public override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
-        let extendedName = node.extendedType.trimmedDescription
+    let extendedName = node.extendedType.trimmedDescription
         registerIfUserFacingDomainError(
-            name: extendedName,
+      name: extendedName,
             inheritanceClause: node.inheritanceClause
         )
-        checkPreviewProviderGuard(name: extendedName, inheritanceClause: node.inheritanceClause, at: node)
+    checkPreviewProviderGuard(name: extendedName, inheritanceClause: node.inheritanceClause, at: node)
         return .visitChildren
     }
 
@@ -1556,97 +1556,100 @@ public final class DesignLintVisitor: SyntaxVisitor {
         }
     }
 
-    // MARK: - Unguarded PreviewProvider Enforcement
+  // MARK: - Unguarded PreviewProvider Enforcement
 
-    private func checkPreviewProviderGuard(
-        name: String,
-        inheritanceClause: InheritanceClauseSyntax?,
-        at node: some SyntaxProtocol
-    ) {
-        guard let inheritanceClause else { return }
-        let conformsToPreviewProvider = inheritanceClause.inheritedTypes.contains { inherited in
-            let typeText = inherited.type.trimmedDescription
-            return typeText == "PreviewProvider" || typeText == "SwiftUI.PreviewProvider"
-        }
-        guard conformsToPreviewProvider else { return }
-        if !isEnclosedInDebugDirective(Syntax(node)) {
-            record(
-                .unguardedPreviewProvider,
-                at: node,
-                message: "PreviewProvider '\(name)' must be enclosed in `#if DEBUG` so preview-only code does not ship in Release builds."
-            )
-        }
+  private func checkPreviewProviderGuard(
+    name: String,
+    inheritanceClause: InheritanceClauseSyntax?,
+    at node: some SyntaxProtocol
+  ) {
+    guard let inheritanceClause else { return }
+    let conformsToPreviewProvider = inheritanceClause.inheritedTypes.contains { inherited in
+      let typeText = inherited.type.trimmedDescription
+      return typeText == "PreviewProvider" || typeText == "SwiftUI.PreviewProvider"
     }
-
-    private func isEnclosedInDebugDirective(_ syntax: Syntax) -> Bool {
-        var current = syntax.parent
-        while let node = current {
-            if let clause = node.as(IfConfigClauseSyntax.self) {
-                let keyword = clause.poundKeyword.text
-                if (keyword == "#if" || keyword == "#elseif"),
-                   let condition = clause.condition,
-                   conditionRequiresDebug(condition)
-                {
-                    return true
-                }
-            }
-            current = node.parent
-        }
-        return false
+    guard conformsToPreviewProvider else { return }
+    if !isEnclosedInDebugDirective(Syntax(node)) {
+      record(
+        .unguardedPreviewProvider,
+        at: node,
+        message:
+          "PreviewProvider '\(name)' must be enclosed in `#if DEBUG` so preview-only code does not ship in Release builds."
+      )
     }
+  }
 
-    private func conditionRequiresDebug(_ expr: ExprSyntax) -> Bool {
-        if let declRef = expr.as(DeclReferenceExprSyntax.self) {
-            return declRef.baseName.text == "DEBUG"
-        }
-        if let tuple = expr.as(TupleExprSyntax.self),
-           tuple.elements.count == 1,
-           let only = tuple.elements.first
+  private func isEnclosedInDebugDirective(_ syntax: Syntax) -> Bool {
+    var current = syntax.parent
+    while let node = current {
+      if let clause = node.as(IfConfigClauseSyntax.self) {
+        let keyword = clause.poundKeyword.text
+        if keyword == "#if" || keyword == "#elseif",
+          let condition = clause.condition,
+          conditionRequiresDebug(condition)
         {
-            return conditionRequiresDebug(only.expression)
+          return true
         }
-        if let infix = expr.as(InfixOperatorExprSyntax.self) {
-            let op = infix.operator.trimmedDescription
-            if op == "&&" {
-                return conditionRequiresDebug(infix.leftOperand) || conditionRequiresDebug(infix.rightOperand)
-            }
-            if op == "||" {
-                return conditionRequiresDebug(infix.leftOperand) && conditionRequiresDebug(infix.rightOperand)
-            }
-            return false
-        }
-        if let seq = expr.as(SequenceExprSyntax.self) {
-            let elements = Array(seq.elements)
-            guard !elements.isEmpty else { return false }
-            // Split by `||` (lower precedence than `&&`); every OR-branch must require DEBUG.
-            var orBranches: [[ExprSyntax]] = [[]]
-            for elem in elements {
-                if let binOp = elem.as(BinaryOperatorExprSyntax.self), binOp.operator.text == "||" {
-                    orBranches.append([])
-                } else {
-                    orBranches[orBranches.count - 1].append(elem)
-                }
-            }
-            return orBranches.allSatisfy { branch in
-                // Within an AND-chain (no `||`), at least one operand must require DEBUG.
-                var sawUnsupportedOp = false
-                var hasDebug = false
-                for elem in branch {
-                    if let binOp = elem.as(BinaryOperatorExprSyntax.self) {
-                        if binOp.operator.text != "&&" {
-                            sawUnsupportedOp = true
-                        }
-                        continue
-                    }
-                    if conditionRequiresDebug(elem) {
-                        hasDebug = true
-                    }
-                }
-                return !sawUnsupportedOp && hasDebug
-            }
-        }
-        return false
+      }
+      current = node.parent
     }
+    return false
+  }
+
+  private func conditionRequiresDebug(_ expr: ExprSyntax) -> Bool {
+    if let declRef = expr.as(DeclReferenceExprSyntax.self) {
+      return declRef.baseName.text == "DEBUG"
+    }
+    if let tuple = expr.as(TupleExprSyntax.self),
+      tuple.elements.count == 1,
+      let only = tuple.elements.first
+    {
+      return conditionRequiresDebug(only.expression)
+    }
+    if let infix = expr.as(InfixOperatorExprSyntax.self) {
+      let op = infix.operator.trimmedDescription
+      if op == "&&" {
+        return conditionRequiresDebug(infix.leftOperand)
+          || conditionRequiresDebug(infix.rightOperand)
+      }
+      if op == "||" {
+        return conditionRequiresDebug(infix.leftOperand)
+          && conditionRequiresDebug(infix.rightOperand)
+      }
+      return false
+    }
+    if let seq = expr.as(SequenceExprSyntax.self) {
+      let elements = Array(seq.elements)
+      guard !elements.isEmpty else { return false }
+      // Split by `||` (lower precedence than `&&`); every OR-branch must require DEBUG.
+      var orBranches: [[ExprSyntax]] = [[]]
+      for elem in elements {
+        if let binOp = elem.as(BinaryOperatorExprSyntax.self), binOp.operator.text == "||" {
+          orBranches.append([])
+        } else {
+          orBranches[orBranches.count - 1].append(elem)
+        }
+      }
+      return orBranches.allSatisfy { branch in
+        // Within an AND-chain (no `||`), at least one operand must require DEBUG.
+        var sawUnsupportedOp = false
+        var hasDebug = false
+        for elem in branch {
+          if let binOp = elem.as(BinaryOperatorExprSyntax.self) {
+            if binOp.operator.text != "&&" {
+              sawUnsupportedOp = true
+            }
+            continue
+          }
+          if conditionRequiresDebug(elem) {
+            hasDebug = true
+          }
+        }
+        return !sawUnsupportedOp && hasDebug
+      }
+    }
+    return false
+  }
 }
 
 /// Inspects an `.overlay(...)` or `.background(...)` subtree for bespoke
