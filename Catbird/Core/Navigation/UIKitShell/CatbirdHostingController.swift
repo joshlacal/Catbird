@@ -73,6 +73,7 @@ private struct OptionalModelContextModifier: ViewModifier {
 @MainActor
 final class CatbirdHostingController<Content: View>: UIHostingController<CatbirdLeafRootView<Content>> {
   private let shellEnvironment: CatbirdShellEnvironment
+  private let usesTransparentBackground: Bool
   private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
 
   init(
@@ -80,9 +81,11 @@ final class CatbirdHostingController<Content: View>: UIHostingController<Catbird
     appStateManager: AppStateManager,
     sceneContext: SceneNavigationContext,
     shellEnvironment: CatbirdShellEnvironment,
+    usesTransparentBackground: Bool = false,
     rootView: Content
   ) {
     self.shellEnvironment = shellEnvironment
+    self.usesTransparentBackground = usesTransparentBackground
     let wrapped = CatbirdLeafRootView(
       appState: appState,
       appStateManager: appStateManager,
@@ -99,6 +102,7 @@ final class CatbirdHostingController<Content: View>: UIHostingController<Catbird
     appStateManager: AppStateManager,
     sceneContext: SceneNavigationContext,
     shellEnvironment: CatbirdShellEnvironment,
+    usesTransparentBackground: Bool = false,
     @ViewBuilder rootView: () -> Content
   ) {
     self.init(
@@ -106,6 +110,7 @@ final class CatbirdHostingController<Content: View>: UIHostingController<Catbird
       appStateManager: appStateManager,
       sceneContext: sceneContext,
       shellEnvironment: shellEnvironment,
+      usesTransparentBackground: usesTransparentBackground,
       rootView: rootView()
     )
   }
@@ -135,7 +140,12 @@ final class CatbirdHostingController<Content: View>: UIHostingController<Catbird
   }
 
   private func applyThemeBackground(_ theme: CatbirdThemeColors) {
-    self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    if self.usesTransparentBackground {
+      self.view.isOpaque = false
+      self.view.backgroundColor = .clear
+    } else {
+      self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    }
   }
 }
 
@@ -153,6 +163,7 @@ final class AgeProtectedContainerViewController: UIViewController {
   private let appStateManager: AppStateManager
   private let sceneContext: SceneNavigationContext
   private let shellEnvironment: CatbirdShellEnvironment
+  private let usesTransparentBackground: Bool
   private let makeContentController: @MainActor () -> UIViewController
 
   private(set) var activeContentController: UIViewController?
@@ -168,6 +179,7 @@ final class AgeProtectedContainerViewController: UIViewController {
     appStateManager: AppStateManager,
     sceneContext: SceneNavigationContext,
     shellEnvironment: CatbirdShellEnvironment,
+    usesTransparentBackground: Bool = false,
     makeContentController: @escaping @MainActor () -> UIViewController
   ) {
     self.operation = operation
@@ -176,6 +188,7 @@ final class AgeProtectedContainerViewController: UIViewController {
     self.appStateManager = appStateManager
     self.sceneContext = sceneContext
     self.shellEnvironment = shellEnvironment
+    self.usesTransparentBackground = usesTransparentBackground
     self.makeContentController = makeContentController
     super.init(nibName: nil, bundle: nil)
   }
@@ -206,7 +219,7 @@ final class AgeProtectedContainerViewController: UIViewController {
   }
 
   override var hidesBottomBarWhenPushed: Bool {
-    get { self.activeContentController?.hidesBottomBarWhenPushed ?? super.hidesBottomBarWhenPushed }
+    get { (self.activeContentController?.hidesBottomBarWhenPushed ?? false) || super.hidesBottomBarWhenPushed }
     set { super.hidesBottomBarWhenPushed = newValue }
   }
 
@@ -244,12 +257,12 @@ final class AgeProtectedContainerViewController: UIViewController {
       }
     )
 
-    let op = self.operation
+    let observedOperation = self.operation
     self.ageObserver = UIKitStateObserver(
       observing: self.appState.ageAccess,
       tracking: { ageAccess in
         _ = ageAccess.revision
-        _ = ageAccess.allows(op)
+        _ = ageAccess.allows(observedOperation)
       },
       onChange: { [weak self] _ in
         self?.reconcileAccessState()
@@ -288,6 +301,7 @@ final class AgeProtectedContainerViewController: UIViewController {
           appStateManager: self.appStateManager,
           sceneContext: self.sceneContext,
           shellEnvironment: self.shellEnvironment,
+          usesTransparentBackground: self.usesTransparentBackground,
           rootView: PlatformAgeProtectedContent(
             operation: self.operation,
             safetyTarget: self.safetyTarget
@@ -312,7 +326,7 @@ final class AgeProtectedContainerViewController: UIViewController {
       child.view.topAnchor.constraint(equalTo: self.view.topAnchor),
       child.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
       child.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
-      child.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+      child.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
     ])
     child.didMove(toParent: self)
   }
@@ -325,7 +339,12 @@ final class AgeProtectedContainerViewController: UIViewController {
   }
 
   private func applyThemeBackground(_ theme: CatbirdThemeColors) {
-    self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    if self.usesTransparentBackground {
+      self.view.isOpaque = false
+      self.view.backgroundColor = .clear
+    } else {
+      self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    }
   }
 }
 #endif
