@@ -17,6 +17,7 @@ public enum LintRuleID: String, CaseIterable, Codable, Sendable, Comparable {
     case rawErrorCopy = "raw_error_copy"
     case legacyUIScreenMain = "legacy_uiscreen_main"
     case legacyPreviewProvider = "legacy_preview_provider"
+  case deprecatedForegroundColor = "deprecated_foreground_color"
 
     public static func < (lhs: LintRuleID, rhs: LintRuleID) -> Bool {
         lhs.rawValue < rhs.rawValue
