@@ -104,6 +104,8 @@ enum PostListTestSupport {
     var latestTitle: String?
     var lastColorScheme: ColorScheme?
     var lastDynamicTypeSize: DynamicTypeSize?
+      var lastScenePhase: ScenePhase?
+      var bodyEvalCount = 0
     var appearCount = 0
   }
 
@@ -113,6 +115,7 @@ enum PostListTestSupport {
     let box: SlotProbeBox
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+      @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
       let _ = record()
@@ -122,9 +125,11 @@ enum PostListTestSupport {
     }
 
     private func record() -> Bool {
+        box.bodyEvalCount += 1
       box.latestTitle = title
       box.lastColorScheme = colorScheme
       box.lastDynamicTypeSize = dynamicTypeSize
+        box.lastScenePhase = scenePhase
       return true
     }
   }

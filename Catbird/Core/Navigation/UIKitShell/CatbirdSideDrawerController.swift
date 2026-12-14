@@ -34,6 +34,7 @@
     private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     private var closeBarButtonItem: UIBarButtonItem?
     private var shortcutToolbarItems: [UIBarButtonItem] = []
+    private var lastDrawerViewportSize: CGSize = .zero
     private let overlayView = SideDrawerOverlayView()
 
     init(
@@ -274,18 +275,26 @@
       totalWidth.isFinite && totalWidth > 0 ? min(totalWidth * 0.85, 360) : 0
     }
 
+    fileprivate func setFrame(_ view: UIView?, to frame: CGRect) {
+      if let view, view.frame != frame { view.frame = frame }
+    }
+
     fileprivate func layoutDrawer(progress: CGFloat) {
       let bounds = self.view.bounds
       let drawerWidth = self.resolvedDrawerWidth(in: bounds.width)
-      self.bridgeState.drawerViewportSize = CGSize(width: drawerWidth, height: bounds.height)
-      self.backdropContainerView.frame = bounds
-      self.progressiveBlurView.frame = bounds
-      self.scrimView.frame = bounds
+      let viewportSize = CGSize(width: drawerWidth, height: bounds.height)
+      if self.lastDrawerViewportSize != viewportSize {
+        self.lastDrawerViewportSize = viewportSize
+        self.bridgeState.drawerViewportSize = viewportSize
+      }
+      self.setFrame(self.backdropContainerView, to: bounds)
+      self.setFrame(self.progressiveBlurView, to: bounds)
+      self.setFrame(self.scrimView, to: bounds)
       let isRTL = self.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
       let xOffset = isRTL ? (bounds.width - drawerWidth) + drawerWidth * (1 - progress) : -drawerWidth * (1 - progress)
-      self.drawerContainerView.frame = CGRect(x: xOffset, y: 0, width: drawerWidth, height: bounds.height)
-      self.glassBackgroundController?.view.frame = self.drawerContainerView.bounds
-      self.drawerNavigationController.view.frame = self.drawerContainerView.bounds
+      self.setFrame(self.drawerContainerView, to: CGRect(x: xOffset, y: 0, width: drawerWidth, height: bounds.height))
+      self.setFrame(self.glassBackgroundController?.view, to: self.drawerContainerView.bounds)
+      self.setFrame(self.drawerNavigationController.view, to: self.drawerContainerView.bounds)
     }
 
     fileprivate func applyProgressVisuals(progress: CGFloat) {

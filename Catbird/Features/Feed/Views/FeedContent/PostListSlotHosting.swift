@@ -17,14 +17,47 @@ final class PostListSlotState {
   var environment = EnvironmentValues()
   var appState: AppState?
 
+    /// Untracked mirror of `content` so UIKit/representable updates never register
+    /// an `@Observable` read dependency on `PostListSlotState` during
+    /// `UIViewControllerRepresentable.updateUIViewController`.
+    @ObservationIgnored private var _untrackedContent: AnyView?
+
+    var untrackedContent: AnyView? {
+      _untrackedContent
+    }
+
   var hasContent: Bool {
-    content != nil
+      _untrackedContent != nil
   }
 
   func updateContent(_ newContent: AnyView?) {
-    if content == nil, newContent == nil { return }
+      if _untrackedContent == nil, newContent == nil { return }
+      _untrackedContent = newContent
     content = newContent
   }
+
+    static func rowEnvironmentDiffers(_ lhs: EnvironmentValues, _ rhs: EnvironmentValues) -> Bool {
+      lhs.colorScheme != rhs.colorScheme
+        || lhs.catbirdTheme != rhs.catbirdTheme
+        || lhs.colorSchemeContrast != rhs.colorSchemeContrast
+        || lhs.dynamicTypeSize != rhs.dynamicTypeSize
+        || lhs.legibilityWeight != rhs.legibilityWeight
+        || lhs.layoutDirection != rhs.layoutDirection
+        || lhs.horizontalSizeClass != rhs.horizontalSizeClass
+        || lhs.displayScale != rhs.displayScale
+        || lhs.catbirdAccessibilityPolicy != rhs.catbirdAccessibilityPolicy
+        || lhs.moderationListFilterExemptDID != rhs.moderationListFilterExemptDID
+        || lhs.isReadOnlyPostPreview != rhs.isReadOnlyPostPreview
+    }
+
+    static func slotEnvironmentDiffers(_ lhs: EnvironmentValues, _ rhs: EnvironmentValues) -> Bool {
+      lhs.scenePhase != rhs.scenePhase
+        || lhs.verticalSizeClass != rhs.verticalSizeClass
+        || lhs.accessibilityReduceMotion != rhs.accessibilityReduceMotion
+        || lhs.accessibilityReduceTransparency != rhs.accessibilityReduceTransparency
+        || lhs.composerTransitionNamespace != rhs.composerTransitionNamespace
+        || lhs.platformAgePresenter !== rhs.platformAgePresenter
+    }
 }
 
 struct PostListSlotHostView: View {

@@ -345,6 +345,8 @@ import os
     private var headerPresent: Bool = false
     /// Background hosting controller for loading/empty states
     private var backgroundHostingController: UIHostingController<AnyView>?
+    /// Live scene phase bridged from SwiftUI so hosted rows, headers, and empty states (including 3D BirdSpinner) animate while active
+    private var currentScenePhase: ScenePhase = .active
 
     /// Apply a full reload on the next snapshot (set when feed switches)
     private var shouldReloadDataOnce = false
@@ -1081,6 +1083,7 @@ import os
           .environment(\.fontManager, appState.fontManager)
           .environment(\.feedInteractionTarget, interactionTarget)
           .environment(\.containerViewportSize, viewportSize)
+          .environment(\.scenePhase, self.currentScenePhase)
         }
         .margins(.all, 0)
         cell.markConfigured()
@@ -1242,6 +1245,7 @@ import os
           .applyAppStateEnvironment(appState)
           .environment(\.fontManager, appState.fontManager)
           .environment(sceneContext)
+          .environment(\.scenePhase, self.currentScenePhase)
       }
         .margins(.all, 0)
     }
@@ -2527,6 +2531,14 @@ import os
       return .loading
     }
 
+    func updateScenePhase(_ phase: ScenePhase) {
+      guard currentScenePhase != phase else { return }
+      currentScenePhase = phase
+      if backgroundHostingController != nil {
+        updateBackgroundState()
+      }
+    }
+
     private func updateBackgroundState() {
       guard let collectionView = collectionView else { return }
 
@@ -2542,6 +2554,7 @@ import os
           backgroundViewForState(currentState)
             .applyAppStateEnvironment(stateManager.appState)
             .environment(\.fontManager, stateManager.appState.fontManager)
+            .environment(\.scenePhase, currentScenePhase)
         )
 
         // Create or update hosting controller

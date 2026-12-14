@@ -1,4 +1,5 @@
 #if os(iOS)
+  import Observation
   import Petrel
   import SwiftUI
   import Testing
@@ -150,6 +151,151 @@
       #expect(fabHost.frame.height > 0)
       #expect(abs(fabHost.frame.maxX - (parent.view.safeAreaLayoutGuide.layoutFrame.maxX - Space.xl)) <= 1)
       #expect(abs(fabHost.frame.maxY - (parent.view.safeAreaLayoutGuide.layoutFrame.maxY - Space.xl)) <= 1)
+    }
+
+    @Test func hostingControllerDeliversActiveScenePhaseToHostedViews() async throws {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(
+        userDID: "did:plc:scenephase-\(UUID().uuidString.lowercased())",
+        client: client
+      )
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let probe = ScenePhaseProbeBox()
+      let shellEnvironment = CatbirdShellEnvironment()
+      let hosting = CatbirdHostingController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: shellEnvironment,
+        rootView: ScenePhaseProbeView(box: probe)
+      )
+
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = hosting
+      window.isHidden = false
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+
+      try await Self.waitForScenePhase(.active, in: probe, window: window)
+      #expect(probe.lastPhase == .active)
+
+      // Live updates from the outer SwiftUI WindowGroup propagate reactively into hosted leaves.
+      var backgroundValues = EnvironmentValues()
+      backgroundValues.scenePhase = .background
+      shellEnvironment.update(
+        from: backgroundValues, modelContext: nil, composeOverlayActions: shellEnvironment.composeOverlayActions
+      )
+      try await Self.waitForScenePhase(.background, in: probe, window: window)
+      #expect(probe.lastPhase == .background)
+
+      var activeValues = EnvironmentValues()
+      activeValues.scenePhase = .active
+      shellEnvironment.update(
+        from: activeValues, modelContext: nil, composeOverlayActions: shellEnvironment.composeOverlayActions
+      )
+      try await Self.waitForScenePhase(.active, in: probe, window: window)
+      #expect(probe.lastPhase == .active)
+    }
+
+    private static func waitForScenePhase(
+      _ expected: ScenePhase, in probe: ScenePhaseProbeBox, window: UIWindow
+    ) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while probe.lastPhase != expected, ContinuousClock.now < deadline {
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+
+    @Test func shellEnvironmentUpdateDoesNotSelfSubscribeUnderObservationTracking() {
+      let env = CatbirdShellEnvironment()
+      var values = EnvironmentValues()
+      values.colorScheme = .dark
+      values.displayScale = 3.0
+      values.dynamicTypeSize = .accessibility2
+      values.legibilityWeight = .bold
+      values.scenePhase = .background
+
+      let actions = MainComposeOverlayActions()
+      var subscribed = false
+      withObservationTracking {
+        env.update(from: values, modelContext: nil, composeOverlayActions: actions)
+      } onChange: {
+        subscribed = true
+      }
+
+      // A subsequent update must not invalidate the updateUIViewController scope that ran pass 1.
+      var nextValues = values
+      nextValues.colorScheme = .light
+      nextValues.displayScale = 2.0
+      env.update(from: nextValues, modelContext: nil, composeOverlayActions: actions)
+
+      #expect(!subscribed, "CatbirdShellEnvironment.update must not read tracked properties before writing them")
+    }
+
+    @Test func rootShellRepeatedLayoutDoesNotSynchronouslyFireModalBlockedChange() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(
+        userDID: "did:plc:rootshell-layout-\(UUID().uuidString.lowercased())",
+        client: client
+      )
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let shell = CatbirdRootShellViewController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = shell
+      window.isHidden = false
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+
+      window.layoutIfNeeded()
+
+      var synchronousCallbacks = 0
+      shell.onModalBlockedChange = { _ in
+        synchronousCallbacks += 1
+      }
+
+      shell.view.setNeedsLayout()
+      shell.view.layoutIfNeeded()
+      shell.view.setNeedsLayout()
+      shell.view.layoutIfNeeded()
+
+      #expect(synchronousCallbacks == 0)
+    }
+  }
+
+  @MainActor
+  private final class ScenePhaseProbeBox {
+    var lastPhase: ScenePhase?
+  }
+
+  private struct ScenePhaseProbeView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let box: ScenePhaseProbeBox
+
+    var body: some View {
+      Color.clear
+        .frame(width: 44, height: 44)
+        .onAppear { self.box.lastPhase = self.scenePhase }
+        .onChange(of: self.scenePhase) { _, phase in self.box.lastPhase = phase }
     }
   }
 
