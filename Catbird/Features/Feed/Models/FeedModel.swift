@@ -366,8 +366,10 @@ final class FeedModel: StateInvalidationSubscriber {
     settingsObservers.append(visibilityToken)
 
     // Smart Filter rule edits re-run Home's full refilter (restoring eligible held posts and pacing).
-    smartFilterObservers.append(smartFilterNotificationCenter.addObserver(
-      forName: .smartFiltersDidChange, object: nil, queue: .main
+    let rulesObserver = smartFilterNotificationCenter.addObserver(
+      forName: .smartFiltersDidChange,
+      object: nil,
+      queue: .main
     ) { [weak self] notification in
       let originDID = notification.object as? String
       MainActor.assumeIsolated {
@@ -375,11 +377,14 @@ final class FeedModel: StateInvalidationSubscriber {
         guard originDID == nil || originDID == self.appState.userDID else { return }
         self.scheduleSmartFilterRefresh()
       }
-    })
+    }
+    smartFilterObservers.append(rulesObserver)
 
     // Finished on-device classifications incrementally patch only matching loaded Home posts.
-    smartFilterObservers.append(smartFilterNotificationCenter.addObserver(
-      forName: .smartFilterFeaturesDidChange, object: nil, queue: .main
+    let featuresObserver = smartFilterNotificationCenter.addObserver(
+      forName: .smartFilterFeaturesDidChange,
+      object: nil,
+      queue: .main
     ) { [weak self] notification in
       let completedCIDs: Set<String>
       if let batch = notification.object as? Set<String> {
@@ -395,7 +400,8 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated {
         self?.handleSmartFilterFeaturesDidChange(completedCIDs: completedCIDs)
       }
-    })
+    }
+    smartFilterObservers.append(featuresObserver)
   }
   
   deinit {
@@ -405,7 +411,9 @@ final class FeedModel: StateInvalidationSubscriber {
     smartFilterPacingReconcileTask?.cancel()
     // Remove all block-based NotificationCenter observers
     settingsObservers.forEach(NotificationCenter.default.removeObserver)
-    smartFilterObservers.forEach(smartFilterNotificationCenter.removeObserver)
+    for observer in smartFilterObservers {
+      smartFilterNotificationCenter.removeObserver(observer)
+    }
     NotificationCenter.default.removeObserver(self)
   }
   // MARK: - Feed Generator Info
@@ -1550,6 +1558,7 @@ final class FeedModel: StateInvalidationSubscriber {
   }
 
   /// Incrementally evaluates and patches only loaded Home posts whose CID is in `completedCIDs`.
+  ///
   /// Untouched `CachedFeedViewPost` instances and their `serializedPost` CoW buffers are reused verbatim.
   @MainActor
   func applyIncrementalSmartFilterPatch(completedCIDs: Set<String>) async {
@@ -1560,7 +1569,8 @@ final class FeedModel: StateInvalidationSubscriber {
     for post in posts {
       guard let cid = post.postCIDString, completedCIDs.contains(cid) else { continue }
       guard let fvp = (try? post.feedViewPostBox)?.value,
-            let candidate = SmartFilterCoordinator.candidate(from: fvp) else { continue }
+        let candidate = SmartFilterCoordinator.candidate(from: fvp)
+      else { continue }
       candidates.append((id: post.id, candidate: candidate))
     }
     guard !candidates.isEmpty else { return }
@@ -1636,8 +1646,9 @@ final class FeedModel: StateInvalidationSubscriber {
       guard let self else { return }
       self.smartFilterPacingReconcileTask = nil
       guard !Task.isCancelled,
-            self.lastFeedType == .timeline,
-            (try? self.checkPublication(publication)) != nil else { return }
+        self.lastFeedType == .timeline,
+        (try? self.checkPublication(publication)) != nil
+      else { return }
       await self.handleSocialGraphChange()
     }
   }

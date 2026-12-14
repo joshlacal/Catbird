@@ -137,7 +137,6 @@ private final class TabReselectionSlot {
         // Always use the current tab unless explicitly specified
         let targetTab = tabIndex ?? currentTabIndex
         
-        #if os(iOS)
         // Special handling for conversation navigation in chat tab
         if case .conversation(let convoId) = destination, targetTab == 4 {
             // For chat tab, set the target conversation ID instead of using navigation path
@@ -157,11 +156,10 @@ private final class TabReselectionSlot {
             clearPath(for: targetTab)
             return
         }
-        #endif
         
         slots[targetTab]?.path.append(destination)
     }
-    
+
     /// Monotonically increasing reselection count for a single tab.
     func reselectionCount(for tabIndex: Int) -> Int {
         reselectionSlots[tabIndex]?.count ?? 0

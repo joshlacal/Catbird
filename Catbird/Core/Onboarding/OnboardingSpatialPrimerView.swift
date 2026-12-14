@@ -371,21 +371,48 @@ public struct OnboardingSpatialPrimerView: View {
     switch focusSliderDetent {
     case 0:
       return [
-        .init(id: "r1", handle: "@loud.aggregator", snippet: "Reposted 19 hot-take threads in 10m", badge: "Repost ×19", isOriginal: false),
-        .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Original", isOriginal: true),
-        .init(id: "r2", handle: "@viral.dunks", snippet: "Quote-pile argument from cable news", badge: "High Heat", isOriginal: false)
+        .init(
+          id: "r1", handle: "@loud.aggregator", snippet: "Reposted 19 hot-take threads in 10m",
+          badge: "Repost ×19", isOriginal: false
+        ),
+        .init(
+          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
+          badge: "Original", isOriginal: true
+        ),
+        .init(
+          id: "r2", handle: "@viral.dunks", snippet: "Quote-pile argument from cable news",
+          badge: "High Heat", isOriginal: false
+        )
       ]
     case 1:
       return [
-        .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Original", isOriginal: true),
-        .init(id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test", badge: "Original", isOriginal: true),
-        .init(id: "r1", handle: "@loud.aggregator", snippet: "Reposts tamed to Originals-Only", badge: "Tamed", isOriginal: true)
+        .init(
+          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
+          badge: "Original", isOriginal: true
+        ),
+        .init(
+          id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test",
+          badge: "Original", isOriginal: true
+        ),
+        .init(
+          id: "r1", handle: "@loud.aggregator", snippet: "Reposts tamed to Originals-Only",
+          badge: "Tamed", isOriginal: true
+        )
       ]
     default:
       return [
-        .init(id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz", badge: "Maker", isOriginal: true),
-        .init(id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test", badge: "Anchor", isOriginal: true),
-        .init(id: "o3", handle: "@ava.transit", snippet: "Night-train clockface transfer map", badge: "Maker", isOriginal: true)
+        .init(
+          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
+          badge: "Maker", isOriginal: true
+        ),
+        .init(
+          id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test",
+          badge: "Anchor", isOriginal: true
+        ),
+        .init(
+          id: "o3", handle: "@ava.transit", snippet: "Night-train clockface transfer map",
+          badge: "Maker", isOriginal: true
+        )
       ]
     }
   }
@@ -410,10 +437,12 @@ public struct OnboardingSpatialPrimerView: View {
           Label("Zero Setup Homework Today", systemImage: "checkmark.shield.fill")
             .appFont(AppTextRole.caption.weight(.bold))
             .foregroundStyle(shieldGreen)
-          Text("Set up Encrypted Chat Backups anytime in Settings to protect your private history—only if you use private chat.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(catbirdTheme.text(.secondary))
-            .lineLimit(3)
+          Text(
+            "Set up Encrypted Chat Backups anytime in Settings to protect your private history—only if you use private chat."
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .lineLimit(3)
         }
       }
       .padding(Space.lg)
@@ -426,11 +455,13 @@ public struct OnboardingSpatialPrimerView: View {
           .minimumScaleFactor(0.75)
           .lineLimit(2)
 
-        Text("Private rooms lock on your device. When you start using private chat, Encrypted Chat Backups keeps your history safe across devices.")
-          .appFont(AppTextRole.body)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(2)
-          .minimumScaleFactor(0.85)
+        Text(
+          "Private rooms lock on your device. When you start using private chat, Encrypted Chat Backups keeps your history safe across devices."
+        )
+        .appFont(AppTextRole.body)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .lineLimit(2)
+        .minimumScaleFactor(0.85)
       }
 
       Spacer(minLength: 4)

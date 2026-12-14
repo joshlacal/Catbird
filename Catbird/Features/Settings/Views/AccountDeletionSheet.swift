@@ -44,13 +44,13 @@ struct AccountDeletionSheet: View {
   @State private var hasRequestedDeletionCode = false
   @State private var showManualCodeEntry = false
   @State private var deletionPassword = ""
-  @State private var requiresAuthFactorToken = false
+  @State var requiresAuthFactorToken = false
   @State private var deletionAuthFactorToken = ""
-  @State private var deletionConfirmationToken = ""
+  @State var deletionConfirmationToken = ""
   @State private var confirmingPermanentDeletion = false
-  @State private var isDeletingHostedAccount = false
+  @State var isDeletingHostedAccount = false
   @State private var permanentDeletionNotice: String?
-  @State private var permanentDeletionError: String?
+  @State var permanentDeletionError: String?
 
   // Encrypted Chat enrollment preflight
   @State var chatPreflightState: AccountDeletionChatPreflightState?
@@ -184,9 +184,7 @@ struct AccountDeletionSheet: View {
                 .modifier(OneTimeCodeInputModifier())
                 .accessibilityIdentifier("AccountDeletion.ConfirmationToken")
 
-              if !deletionConfirmationToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                  && !AccountDeletionConfirmationCode.isValid(deletionConfirmationToken)
-              {
+              if hasInvalidConfirmationToken {
                 Text("Enter the 10-character confirmation code from your email (for example, XXXXX-XXXXX).")
                   .appFont(AppTextRole.footnote)
                   .foregroundStyle(catbirdTheme.text(.secondary))
@@ -635,19 +633,8 @@ struct AccountDeletionSheet: View {
         dismiss()
       } catch is CancellationError {
         isDeletingHostedAccount = false
-      } catch let err as PDSDirectDeletionError {
-        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
-          .error("Failed to perform permanent account deletion: \(err.localizedDescription, privacy: .public)")
-        if case .authFactorTokenRequired = err {
-          requiresAuthFactorToken = true
-        }
-        permanentDeletionError = UserFacingError.message(for: err)
-        isDeletingHostedAccount = false
       } catch {
-        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
-          .error("Failed to perform permanent account deletion: \(error.localizedDescription, privacy: .public)")
-        permanentDeletionError = Self.describePermanentDeletionError(error)
-        isDeletingHostedAccount = false
+        handlePermanentDeletionFailure(error)
       }
     }
   }

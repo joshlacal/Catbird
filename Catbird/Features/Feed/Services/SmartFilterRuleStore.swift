@@ -43,7 +43,7 @@ actor SmartFilterRuleStore {
     let compiled: CompiledSmartFilterRules
   }
 
-  private let defaults: UserDefaults
+  nonisolated(unsafe) private let defaults: UserDefaults
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
   private let cacheLock = OSAllocatedUnfairLock(initialState: [String: CachedEntry]())

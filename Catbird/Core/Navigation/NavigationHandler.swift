@@ -25,6 +25,11 @@ struct NavigationHandler {
       PlatformAgeProtectedContent(operation: .directMessaging) {
         destinationContent(destination, path: path, appState: appState)
       }
+    #else
+      case .conversation, .mlsConversation:
+        PlatformAgeProtectedContent(operation: .directMessaging) {
+          destinationContent(destination, path: path, appState: appState)
+        }
     #endif
     default:
       PlatformAgeProtectedContent(operation: .generalContent, safetyTarget: safetyTarget(for: destination)) {
@@ -227,6 +232,9 @@ struct NavigationHandler {
     case .chatTab:
       ChatTabView()
         .id("chatTab")
+    #else
+      case .conversation, .mlsConversation:
+        EmptyView()
     #endif
 
     case .createList:
@@ -320,11 +328,11 @@ struct NavigationHandler {
       return String(localized: "Videos", comment: "Navigation destination title for video feed.")
     case .settings(let route):
       return route.target.screen.title
-    #if os(iOS)
     case .conversation:
       return String(localized: "Conversation", comment: "Navigation destination title for a chat conversation.")
     case .mlsConversation:
       return String(localized: "Secure Conversation", comment: "Navigation destination title for an encrypted MLS conversation.")
+    #if os(iOS)
     case .chatTab:
       return String(localized: "Messages", comment: "Navigation destination title for Messages.")
     #endif
@@ -382,14 +390,15 @@ struct NavigationHandler {
       return "play.rectangle"
     case .settings:
       return "gear"
-    #if os(iOS)
     case .conversation:
       return "bubble.left.and.bubble.right"
     case .mlsConversation:
       return "lock.bubble"
+    #if os(iOS)
     case .chatTab:
       return "message"
     #endif
+
     case .createList:
       return "plus.circle"
     case .editList:
