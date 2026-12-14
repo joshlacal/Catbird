@@ -214,11 +214,13 @@ struct RefinedSearchView: View {
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
 
+  private let hostsNavigationStack: Bool
     private let logger = Logger(subsystem: "blue.catbird", category: "RefinedSearchView")
     
     // MARK: - Initialization
     
-    init(appState: AppState) {
+  init(appState: AppState, hostsNavigationStack: Bool = true) {
+    self.hostsNavigationStack = hostsNavigationStack
         self._viewModel = State(initialValue: RefinedSearchViewModel(appState: appState))
     }
     
@@ -394,10 +396,14 @@ struct RefinedSearchView: View {
     @ViewBuilder
     private var navigationStack: some View {
         #if os(iOS)
+      if hostsNavigationStack {
         AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
-            mainContentContainer(navigationPath: listPath)
+          mainContentContainer(navigationPath: listPath)
         } destination: { destination, detailPath in
-            destinationView(for: destination, path: detailPath)
+          destinationView(for: destination, path: detailPath)
+        }
+      } else {
+        mainContentContainer(navigationPath: navigationPath)
         }
         #else
         NavigationStack(path: navigationPath) {

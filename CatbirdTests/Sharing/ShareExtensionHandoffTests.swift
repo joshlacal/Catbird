@@ -200,6 +200,25 @@ struct ShareExtensionHandoffTests {
       #expect(context.composerEditingSession.snapshot()?.draft.postText == "Shared while viewer open")
     }
 
+    private func presentNestedShareSheet(
+      on rootVC: UIViewController
+    ) async throws -> (UIViewController, UIViewController) {
+      // Mirrors MediaPagerViewController (.fullScreen) presenting UIActivityViewController on top.
+      let mediaViewer = UIViewController()
+      mediaViewer.modalPresentationStyle = .fullScreen
+      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        rootVC.present(mediaViewer, animated: false) { cont.resume() }
+      }
+      let shareSheet = UIViewController()
+      shareSheet.modalPresentationStyle = .fullScreen
+      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        mediaViewer.present(shareSheet, animated: false) { cont.resume() }
+      }
+      try #require(rootVC.presentedViewController === mediaViewer)
+      try #require(mediaViewer.presentedViewController === shareSheet)
+      return (mediaViewer, shareSheet)
+    }
+
     @Test func importDismissesNestedMediaAndShareSheetModalsBeforePresentingComposer() async throws {
       let suiteName = "test.share.nested-modals.\(UUID().uuidString)"
       let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -229,21 +248,17 @@ struct ShareExtensionHandoffTests {
       windowState.attach(to: window, presenter: rootVC)
       windowState.updatePhase(.active)
 
-      // Mirrors MediaPagerViewController (.fullScreen) presenting UIActivityViewController on top.
-      let mediaViewer = UIViewController()
-      mediaViewer.modalPresentationStyle = .fullScreen
-      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-        rootVC.present(mediaViewer, animated: false) { cont.resume() }
-      }
-      let shareSheet = UIViewController()
-      shareSheet.modalPresentationStyle = .fullScreen
-      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-        mediaViewer.present(shareSheet, animated: false) { cont.resume() }
-      }
-      try #require(rootVC.presentedViewController === mediaViewer)
-      try #require(mediaViewer.presentedViewController === shareSheet)
+      let (mediaViewer, shareSheet) = try await presentNestedShareSheet(on: rootVC)
 
       let context = try #require(windowState.context)
+      let modals = CatbirdModalCoordinator(
+        hostViewController: rootVC,
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: context,
+        environment: CatbirdShellEnvironment()
+      )
+      defer { rootVC.dismiss(animated: false) }
       IncomingSharedDraftHandler.importIfAvailable(
         defaults: defaults,
         accountDID: accountA,
@@ -252,12 +267,16 @@ struct ShareExtensionHandoffTests {
         sharedDraftsDirectory: sharedDraftsDir
       )
 
-      for _ in 0..<60 where context.postComposerRequest == nil || rootVC.presentedViewController != nil {
+      for _ in 0..<120 where modals.activeComposerController?.isBeingPresented != false {
         try await Task.sleep(for: .milliseconds(25))
       }
 
-      #expect(rootVC.presentedViewController == nil)
-      #expect(context.postComposerRequest != nil)
+      let composer = try #require(modals.activeComposerController)
+      let request = try #require(context.postComposerRequest)
+      #expect(mediaViewer.presentingViewController == nil)
+      #expect(shareSheet.presentingViewController == nil)
+      #expect(rootVC.presentedViewController === composer)
+      #expect(modals.presentedComposerRequestID == request.id)
       #expect(context.composerEditingSession.snapshot()?.draft.postText == "Shared from MediaZoomViewer share sheet")
     }
   #endif

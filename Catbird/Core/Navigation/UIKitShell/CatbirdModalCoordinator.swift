@@ -223,7 +223,9 @@ final class CatbirdModalCoordinator: NSObject, UIAdaptivePresentationControllerD
       self.activeComposerController = nil
       self.presentedComposerRequestID = nil
       if let oldID { SceneComposerPresentationBridge.shared.clear(requestID: oldID) }
-      if active.presentingViewController != nil { active.dismiss(animated: self.shouldAnimate(from: active)) }
+        if active.presentingViewController != nil && !active.isBeingDismissed {
+          active.dismiss(animated: self.shouldAnimate(from: active))
+        }
     }
   }
 

@@ -14,7 +14,8 @@ extension CatbirdModalCoordinator {
     if let picker = self.activeTransientPickerController() {
       self.clearTransientPickerReference(for: picker)
       picker.dismiss(animated: self.shouldAnimate(from: picker)) { [weak self] in
-        self?.presentPostComposer(request)
+          guard let self, self.sceneContext.postComposerRequest?.id == request.id else { return }
+          self.presentPostComposer(request)
       }
       return
     }
@@ -22,7 +23,8 @@ extension CatbirdModalCoordinator {
       self.activeComposerController = nil
       self.presentedComposerRequestID = nil
       existing.dismiss(animated: self.shouldAnimate(from: existing)) { [weak self] in
-        self?.presentPostComposer(request)
+          guard let self, self.sceneContext.postComposerRequest?.id == request.id else { return }
+          self.presentPostComposer(request)
       }
       return
     }

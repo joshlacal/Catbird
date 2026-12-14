@@ -19,6 +19,7 @@ struct HomeView: View {
   @Binding var currentFeedName: String
   @Binding var isDrawerOpen: Bool
   @Binding var isRootView: Bool
+    var hostsNavigationStack: Bool = true
 
   // Local state
   @State private var showsAdjacentDetail = false
@@ -141,49 +142,26 @@ struct HomeView: View {
 
   @ViewBuilder
   private func mainNavigationView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
-    AdaptiveDetailNavigationStack(path: navigationPath, onDetailVisibilityChange: { isVisible in
-      showsAdjacentDetail = isVisible
-      isRootView = navigationPath.wrappedValue.isEmpty || isVisible
-    }) { listPath in
-      feedContentView(navigationPath: listPath)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-        .platformIgnoresSafeArea()
-        .safeAreaInset(edge: .top, spacing: 0) {
-          if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
-            ComposerOutboxBanner(
-              onReviewQueue: composeOverlayActions.map { actions in
-                { actions.showDrafts() }
-              }
-            )
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.vertical, Space.sm)
-          }
-        }
-        // Let the navigation content own bar clearance from the first layout.
-        .overlay(alignment: .bottomTrailing) {
-          HomeComposeOverlayHost(
-            isRootView: $isRootView,
-            selectedFeed: selectedFeed,
-            currentFeedName: currentFeedName
+      if hostsNavigationStack {
+        AdaptiveDetailNavigationStack(
+          path: navigationPath,
+          onDetailVisibilityChange: { isVisible in
+            showsAdjacentDetail = isVisible
+            isRootView = navigationPath.wrappedValue.isEmpty || isVisible
+          },
+          root: { listPath in
+            homeRootContent(navigationPath: listPath)
+          },
+          destination: { destination, detailPath in
+            NavigationHandler.viewForDestination(
+              destination,
+              path: detailPath,
+              appState: appState
           )
         }
-        .navigationTitle(currentFeedName)
-        .modifier(HomeLargeToolbarTitleModifier())
-        .modifier(HomeFeedTitleMenuModifier(fetchType: selectedFeed, model: feedContext))
-        .modifier(HomeNavigationToolbarModifier(
-          showsLeadingDrawerButton: horizontalSizeClass != .regular,
-          isRootView: isRootView,
-          onOpenDrawer: { isDrawerOpen = true },
-          onOpenQuickFilter: { showingQuickFilter = true },
-          onOpenSettings: { sceneContext.presentSettings(.home) }
-        ))
-    } destination: { destination, detailPath in
-      NavigationHandler.viewForDestination(
-        destination,
-        path: detailPath,
-        appState: appState
       )
+      } else {
+        homeRootContent(navigationPath: navigationPath)
     }
   }
 
@@ -399,6 +377,41 @@ struct HomeView: View {
     )
   }
 }
+
+  extension HomeView {
+    @ViewBuilder
+    fileprivate func homeRootContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+      feedContentView(navigationPath: navigationPath)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+        .platformIgnoresSafeArea()
+        .safeAreaInset(edge: .top, spacing: 0) {
+          if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+            ComposerOutboxBanner(onReviewQueue: composeOverlayActions?.showDrafts)
+              .padding(.horizontal, Space.screenMargin)
+              .padding(.vertical, Space.sm)
+          }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          HomeComposeOverlayHost(
+            isRootView: $isRootView,
+            selectedFeed: selectedFeed,
+            currentFeedName: currentFeedName
+          )
+        }
+        .navigationTitle(currentFeedName)
+        .modifier(HomeLargeToolbarTitleModifier())
+        .modifier(HomeFeedTitleMenuModifier(fetchType: selectedFeed, model: feedContext))
+        .modifier(
+          HomeNavigationToolbarModifier(
+            showsLeadingDrawerButton: horizontalSizeClass != .regular,
+            isRootView: isRootView,
+            onOpenDrawer: { isDrawerOpen = true },
+            onOpenQuickFilter: { showingQuickFilter = true },
+            onOpenSettings: { sceneContext.presentSettings(.home) }
+          ))
+    }
+  }
 
 // MARK: - Catch-Up State
 

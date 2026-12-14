@@ -29,9 +29,11 @@ struct NotificationsView: View {
   @State private var catchUpRefreshTick = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private let hostsNavigationStack: Bool
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
 
-  init(appState: AppState) {
+  init(appState: AppState, hostsNavigationStack: Bool = true) {
+    self.hostsNavigationStack = hostsNavigationStack
     _viewModel = State(wrappedValue: NotificationsViewModel(
       client: appState.atProtoClient,
       notificationManager: appState.notificationManager,
@@ -204,10 +206,14 @@ struct NotificationsView: View {
   @ViewBuilder
   private func navigationStack(using navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     #if os(iOS)
-    AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
-      notificationRoot(navigationPath: listPath)
-    } destination: { destination, detailPath in
-      NavigationHandler.viewForDestination(destination, path: detailPath, appState: appState)
+      if hostsNavigationStack {
+        AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
+          notificationRoot(navigationPath: listPath)
+        } destination: { destination, detailPath in
+          NavigationHandler.viewForDestination(destination, path: detailPath, appState: appState)
+        }
+      } else {
+        notificationRoot(navigationPath: navigationPath)
     }
     #else
     NavigationStack(path: navigationPath) {
