@@ -279,24 +279,27 @@ struct NotificationListVisibilityPolicyTests {
 
 }
 
-private extension NotificationListVisibilityPolicyTests {
+extension NotificationListVisibilityPolicyTests {
   func makeNotification(
     reason: String,
     token: String = "event",
+    authorDID: String = "did:plc:author1",
     viewer: AppBskyActorDefs.ViewerState? = nil,
     timestamp: TimeInterval = 1_000,
     isRead: Bool = false,
-    reasonSubject: String? = nil
+    reasonSubject: String? = nil,
+    labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> AppBskyNotificationListNotifications.Notification {
     let author = AppBskyActorDefs.ProfileView(
-      did: try DID(didString: "did:plc:author1"),
-      handle: try Handle(handleString: "author1.bsky.social"),
+      did: try DID(didString: authorDID),
+      handle: try Handle(handleString: "\(token).bsky.social"),
       displayName: "Test Author",
-      viewer: viewer
+      viewer: viewer,
+      labels: labels
     )
     let subject = try reasonSubject.map { try ATProtocolURI(uriString: $0) }
     return AppBskyNotificationListNotifications.Notification(
-      uri: try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.feed.post/\(token)"),
+      uri: try ATProtocolURI(uriString: "at://\(authorDID)/app.bsky.feed.post/\(token)"),
       cid: CIDString(try CID.parse("bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku")),
       author: author,
       reason: reason,

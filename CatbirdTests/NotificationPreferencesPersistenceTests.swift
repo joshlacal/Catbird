@@ -14,7 +14,11 @@ struct NotificationPreferencesPersistenceTests {
 
     await fixture.manager.updateClient(fixture.clientA)
 
-    #expect(fixture.manager.preferencesState == .loadFailed(NotificationPersistenceError.fetch.localizedDescription))
+    guard case .loadFailed(let message) = fixture.manager.preferencesState else {
+      Issue.record("A rejected GET must remain retryable")
+      return
+    }
+    #expect(!message.isEmpty && !message.contains(NotificationPersistenceError.fetch.localizedDescription))
     #expect(!fixture.manager.canEditNotificationPreferences)
     #expect(fixture.service.fetchAccounts == [fixture.didA])
     #expect(fixture.service.saveRequests.isEmpty)
@@ -58,7 +62,8 @@ struct NotificationPreferencesPersistenceTests {
     #expect(fixture.manager.preferences == fixture.originalA)
     #expect(!fixture.manager.canEditNotificationPreferences)
     if case .saveFailed(let message) = fixture.manager.preferencesState {
-      #expect(message.contains("did not confirm"))
+      #expect(!message.isEmpty)
+      #expect(fixture.manager.pendingNotificationChangesDescription != nil)
     } else {
       Issue.record("Missing confirmation must leave a retryable save failure")
     }
@@ -79,6 +84,51 @@ struct NotificationPreferencesPersistenceTests {
     #expect(fixture.service.fetchAccounts == [fixture.didA])
   }
 
+  @Test("Filter-only saves preserve push channels, survive a reload, and allow explicit off")
+  func filterOnlyPreferences() async throws {
+    let fixture = try await NotificationPersistenceFixture()
+    defer { fixture.removeDefaultsSuite() }
+    await fixture.manager.updateClient(fixture.clientA)
+    var requested = fixture.originalA
+    requested.filterAutomatedAccounts = .notFollowing
+    requested.filterSuspectedSpam = true
+    try await fixture.manager.updatePreferences(requested, expectedAccountDID: fixture.didA)
+    let patch = try #require(fixture.service.saveRequests.first?.input)
+    let data = try fixture.encodedInput(patch)
+    let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(Set(fields.keys) == ["filterAutomatedAccounts", "filterSuspectedSpam"])
+    #expect(fields["filterAutomatedAccounts"] as? String == "notFollowing")
+    #expect(fields["filterSuspectedSpam"] as? Bool == true)
+    let saved = try #require(fixture.service.snapshots[fixture.didA])
+    let output = AppBskyNotificationPutPreferencesV2.Output(preferences: saved.toServerPreferences())
+    let response = XRPCResponse(
+      metadata: .init(statusCode: 200, headers: [:]), body: try JSONEncoder().encode(output))
+    let server = try response.decode(AppBskyNotificationPutPreferencesV2.Output.self).preferences
+    #expect(patch.isConfirmed(by: server))
+    #expect(NotificationPreferences(serverPreferences: server) == requested)
+    try await fixture.manager.updatePreferences(fixture.originalA, expectedAccountDID: fixture.didA)
+    let disable = try #require(fixture.service.saveRequests.last?.input)
+    #expect(disable.filterAutomatedAccounts == .off)
+    #expect(disable.filterSuspectedSpam == false)
+    #expect(!disable.isConfirmed(by: server))
+    #expect(fixture.manager.preferences == fixture.originalA)
+  }
+
+  @Test("A service ignoring Nest extensions cannot confirm a filter change")
+  func missingFilterConfirmation() throws {
+    var prefs = NotificationPreferences()
+    prefs.filterAutomatedAccounts = .all
+    let disable = NotificationPreferencePatch(NotificationPreferences(), changedFrom: prefs)
+    let data = try JSONEncoder().encode(prefs.toServerPreferences())
+    var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    legacy.removeValue(forKey: "filterAutomatedAccounts")
+    legacy.removeValue(forKey: "filterSuspectedSpam")
+    let server = try JSONDecoder().decode(
+      AppBskyNotificationDefs.Preferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+    #expect(!disable.isConfirmed(by: server))
+    #expect(!NotificationPreferences(serverPreferences: server).hasInAppVisibilityRestrictions)
+  }
+
   @Test("Editing one category omits every sibling and preserves custom chat and mixed categories")
   func oneCategoryEditSendsPartialInput() async throws {
     let fixture = try await NotificationPersistenceFixture()
@@ -89,7 +139,7 @@ struct NotificationPreferencesPersistenceTests {
 
     try await fixture.manager.updatePreferences({ $0.like = requested.like }, expectedAccountDID: fixture.didA)
 
-    let input = try #require(fixture.service.saveRequests.first?.input)
+    let input = try #require(fixture.service.saveRequests.first?.input.categories)
     #expect(input.like == requested.like)
     #expect(input.chat == nil)
     #expect(input.follow == nil)
@@ -129,7 +179,7 @@ struct NotificationPreferencesPersistenceTests {
     }
 
     #expect(fixture.manager.preferences == fixture.originalA)
-    #expect(fixture.manager.preferencesState == .saveFailed(NotificationPersistenceError.save.localizedDescription))
+    fixture.expectRetryableSaveFailure()
     #expect(!fixture.manager.canEditNotificationPreferences)
     #expect(fixture.manager.chatNotificationsEnabled)
     #expect(fixture.defaults.bool(forKey: fixture.chatKey(fixture.didA)))
@@ -195,11 +245,11 @@ struct NotificationPreferencesPersistenceTests {
 
     #expect(fixture.service.saveRequests.count == 2)
     #expect(fixture.manager.preferences == accepted)
-    #expect(fixture.manager.preferencesState == .saveFailed(NotificationPersistenceError.save.localizedDescription))
+    fixture.expectRetryableSaveFailure()
     #expect(!fixture.manager.chatNotificationsEnabled)
     #expect(!fixture.defaults.bool(forKey: fixture.chatKey(fixture.didA)))
     #expect(fixture.service.snapshots[fixture.didA] == accepted)
-    let laterInput = try #require(fixture.service.saveRequests.last?.input)
+    let laterInput = try #require(fixture.service.saveRequests.last?.input.categories)
     #expect(laterInput.quote == laterQuote)
     #expect(laterInput.like == nil)
     #expect(laterInput.chat == nil)
@@ -250,9 +300,9 @@ struct NotificationPreferencesPersistenceTests {
     #expect(fixture.manager.preferences == firstRequested)
     #expect(fixture.manager.pendingNotificationChangesDescription == nil)
     let failedInput = try #require(fixture.service.saveRequests.first?.input)
-    #expect(failedInput.like == firstRequested.like)
-    #expect(failedInput.quote == nil)
-    #expect(failedInput.chat == nil)
+    #expect(failedInput.categories.like == firstRequested.like)
+    #expect(failedInput.categories.quote == nil)
+    #expect(failedInput.categories.chat == nil)
     let exactAttempt = try fixture.encodedInput(failedInput)
 
     firstResponse.resolve(.failure(NotificationPersistenceError.save))
@@ -262,7 +312,7 @@ struct NotificationPreferencesPersistenceTests {
     case .failure(let error):
       #expect(error as? NotificationPersistenceError == .save)
     }
-    #expect(fixture.manager.preferencesState == .saveFailed(NotificationPersistenceError.save.localizedDescription))
+    fixture.expectRetryableSaveFailure()
     #expect(!fixture.manager.canEditNotificationPreferences)
     #expect(fixture.manager.preferences == initial)
     #expect(fixture.manager.pendingNotificationChangesDescription == failedInput.notificationChangesDescription)
@@ -279,7 +329,7 @@ struct NotificationPreferencesPersistenceTests {
 
     try await fixture.manager.updatePreferences({ $0.quote = quotesOff }, expectedAccountDID: fixture.didA)
     #expect(fixture.service.saveRequests.count == 3)
-    let laterInput = try #require(fixture.service.saveRequests.last?.input)
+    let laterInput = try #require(fixture.service.saveRequests.last?.input.categories)
     #expect(laterInput.quote == quotesOff)
     #expect(laterInput.like == nil)
     #expect(laterInput.chat == nil)
@@ -470,7 +520,16 @@ private final class NotificationPersistenceFixture {
     (self.defaults.persistentDomain(forName: self.suiteName) ?? [:]).mapValues { String(describing: $0) }
   }
 
-  func encodedInput(_ input: AppBskyNotificationPutPreferencesV2.Input) throws -> Data {
+  func expectRetryableSaveFailure() {
+    guard case .saveFailed(let message) = manager.preferencesState else {
+      Issue.record("A rejected PUT must remain retryable")
+      return
+    }
+    #expect(!message.isEmpty && !message.contains(NotificationPersistenceError.save.localizedDescription))
+    #expect(manager.pendingNotificationChangesDescription != nil)
+  }
+
+  func encodedInput(_ input: NotificationPreferencePatch) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     return try encoder.encode(input)
@@ -512,7 +571,7 @@ private final class NotificationFixtureAccount {
 private final class NotificationPreferenceFakeService {
   struct SaveRequest {
     let accountDID: String
-    let input: AppBskyNotificationPutPreferencesV2.Input
+    let input: NotificationPreferencePatch
   }
 
   var accountDIDs: [ObjectIdentifier: String] = [:]
@@ -540,9 +599,9 @@ private final class NotificationPreferenceFakeService {
         guard let snapshot = self.snapshots[did] else { throw NotificationPersistenceError.unknownAccount }
         return snapshot.toServerPreferences()
       },
-      save: { [self] client, input in
+      save: { [self] client, patch in
         let did = try self.accountDID(for: client)
-        self.saveRequests.append(.init(accountDID: did, input: input))
+        self.saveRequests.append(.init(accountDID: did, input: patch))
         if let (heldDID, response) = self.heldSave, heldDID == did {
           self.heldSave = nil
           let saved = try await response.suspend()
@@ -551,6 +610,9 @@ private final class NotificationPreferenceFakeService {
         }
         if self.failingSaveAccounts.contains(did) { throw NotificationPersistenceError.save }
         guard var snapshot = self.snapshots[did] else { throw NotificationPersistenceError.unknownAccount }
+        if let value = patch.filterAutomatedAccounts { snapshot.filterAutomatedAccounts = value }
+        if let value = patch.filterSuspectedSpam { snapshot.filterSuspectedSpam = value }
+        let input = patch.categories
         if let value = input.chat { snapshot.chat = value }
         if let value = input.follow { snapshot.follow = value }
         if let value = input.like { snapshot.like = value }

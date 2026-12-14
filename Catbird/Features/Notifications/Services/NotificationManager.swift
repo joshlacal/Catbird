@@ -344,7 +344,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   private struct FailedPreferencesMutation {
     let requested: NotificationPreferences
-    let input: AppBskyNotificationPutPreferencesV2.Input
+    let input: NotificationPreferencePatch
     let client: ATProtoClient
     let clientGeneration: UInt64
     let accountDID: String
@@ -1221,8 +1221,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   @MainActor
-  private func updatePreferences(_ newPreferences: NotificationPreferences, expectedAccountDID: String?,
-    retryInput: AppBskyNotificationPutPreferencesV2.Input?) async throws -> AppBskyNotificationDefs.Preferences? {
+  private func updatePreferences(
+    _ newPreferences: NotificationPreferences,
+    expectedAccountDID: String?,
+    retryInput: NotificationPreferencePatch?
+  ) async throws -> AppBskyNotificationDefs.Preferences? {
     guard let pollingTicket = pollingBarrier.begin(accountDID: currentAccountDID) else { throw CancellationError() }
     defer { pollingBarrier.finish(pollingTicket) }
 
@@ -1239,7 +1242,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     guard serverPreferencesSnapshot != nil, canEditNotificationPreferences || retryInput != nil else {
       throw NotificationServiceError.serverError("Load your saved notification preferences before making changes.")
     }
-    let input = retryInput ?? newPreferences.toPutPreferencesInput(changedFrom: preferences)
+    let input = retryInput ?? NotificationPreferencePatch(newPreferences, changedFrom: preferences)
     guard !input.isEmptyNotificationUpdate else { return serverPreferencesSnapshot }
     let generation = clientGeneration
     failedPreferencesMutation = nil
@@ -1340,7 +1343,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   @MainActor
   private func performPreferencesMutation(
-    input: AppBskyNotificationPutPreferencesV2.Input,
+    input: NotificationPreferencePatch,
     generation: UInt64,
     client: ATProtoClient,
     clientGeneration: UInt64,
@@ -1359,7 +1362,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       throw CancellationError()
     }
 
-    guard let updatedPreferences else {
+    guard let updatedPreferences, input.isConfirmed(by: updatedPreferences) else {
       throw NotificationServiceError.serverError("The service did not confirm your saved notification preferences. Try saving again.")
     }
     // Keep the accepted baseline even if another edit arrives before the awaiting caller resumes.
@@ -1531,6 +1534,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         pollingBarrier.isCurrent(pollingTicket, accountDID: did),
         isCurrentNotificationClient(client, generation: generation, accountDID: did)
       else { return }
+      guard activePreferences == preferences else {
+        scheduleUnreadCheck(ignoringThrottle: true)
+        return
+      }
       lastUnreadCheckAt = Date()
       if count != unreadCount {
         unreadCount = count
@@ -1609,7 +1616,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           encounteredReadNotification = true
           continue
         }
-        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences) {
+        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences, accountDID: accountDID) {
           visibleUnreadCount += 1
         }
       }
@@ -3760,14 +3767,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 struct NotificationPreferencesService: Sendable {
   var authenticatedDID: @MainActor @Sendable (ATProtoClient) async throws -> String
   var fetch: @MainActor @Sendable (ATProtoClient) async throws -> AppBskyNotificationDefs.Preferences
-  var save: @MainActor @Sendable (ATProtoClient, AppBskyNotificationPutPreferencesV2.Input) async throws -> AppBskyNotificationDefs.Preferences?
+  var save:
+    @MainActor @Sendable (ATProtoClient, NotificationPreferencePatch) async throws -> AppBskyNotificationDefs
+      .Preferences?
   var unreadCount: @MainActor @Sendable (ATProtoClient) async throws -> Int
   var listNotifications: @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output
 
   init(
     authenticatedDID: @escaping @MainActor @Sendable (ATProtoClient) async throws -> String,
     fetch: @escaping @MainActor @Sendable (ATProtoClient) async throws -> AppBskyNotificationDefs.Preferences,
-    save: @escaping @MainActor @Sendable (ATProtoClient, AppBskyNotificationPutPreferencesV2.Input) async throws -> AppBskyNotificationDefs.Preferences?,
+    save:
+      @escaping @MainActor @Sendable (ATProtoClient, NotificationPreferencePatch) async throws ->
+      AppBskyNotificationDefs.Preferences?,
     unreadCount: @escaping @MainActor @Sendable (ATProtoClient) async throws -> Int,
     listNotifications: @escaping @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output = { _, _, _ in
       AppBskyNotificationListNotifications.Output(cursor: nil, notifications: [])
@@ -3790,11 +3801,10 @@ struct NotificationPreferencesService: Sendable {
       return output.preferences
     },
     save: { client, input in
-      let (code, output) = try await client.app.bsky.notification.putPreferencesV2(input: input)
-      guard (200 ... 299).contains(code) else {
-        throw NotificationManager.NotificationServiceError.serverError("Couldn’t save notification preferences (HTTP \(code)).")
-      }
-      return output?.preferences
+      let response = try await client.networkService.xrpcProcedure(
+        AppBskyNotificationPutPreferencesV2.typeIdentifier, body: .json(JSONEncoder().encode(input)))
+      guard !response.body.isEmpty else { return nil }
+      return try response.decode(AppBskyNotificationPutPreferencesV2.Output.self).preferences
     },
     unreadCount: { client in
       let (code, output) = try await client.app.bsky.notification.getUnreadCount(input: .init())
@@ -3804,9 +3814,7 @@ struct NotificationPreferencesService: Sendable {
       return output.count
     },
     listNotifications: { client, cursor, limit in
-      let (code, output) = try await client.app.bsky.notification.listNotifications(
-        input: .init(limit: limit, cursor: cursor)
-      )
+      let (code, output) = try await listSocialNotifications(client, input: .init(limit: limit, cursor: cursor))
       guard code == 200, let output else {
         throw NotificationManager.NotificationServiceError.serverError("Couldn’t load unread notifications (HTTP \(code)).")
       }
@@ -3816,6 +3824,8 @@ struct NotificationPreferencesService: Sendable {
 }
 
 public struct NotificationPreferences: Codable, Equatable, Sendable {
+  public var filterAutomatedAccounts: AutomatedAccountFilter = .off
+  public var filterSuspectedSpam = false
   public var chat: AppBskyNotificationDefs.ChatPreference
   public var follow: AppBskyNotificationDefs.FilterablePreference
   public var like: AppBskyNotificationDefs.FilterablePreference
@@ -3833,6 +3843,7 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
   /// Reports whether any in-app notification category hides items (`list == false`)
   /// or restricts its audience to followed authors (`include == "follows"`).
   public var hasInAppVisibilityRestrictions: Bool {
+    if filterAutomatedAccounts != .off || filterSuspectedSpam { return true }
     let filterable: [AppBskyNotificationDefs.FilterablePreference] = [
       follow,
       like,
@@ -3873,6 +3884,12 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
   }
 
   public init(serverPreferences: AppBskyNotificationDefs.Preferences) {
+    if case .string(let value)? = serverPreferences.extraFields["filterAutomatedAccounts"] {
+      filterAutomatedAccounts = AutomatedAccountFilter(rawValue: value) ?? .off
+    }
+    if case .bool(let value)? = serverPreferences.extraFields["filterSuspectedSpam"] {
+      filterSuspectedSpam = value
+    }
     chat = serverPreferences.chat
     follow = serverPreferences.follow
     like = serverPreferences.like
@@ -3902,7 +3919,11 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
       starterpackJoined: starterpackJoined,
       subscribedPost: subscribedPost,
       unverified: unverified,
-      verified: verified
+      verified: verified,
+      extraFields: [
+        "filterAutomatedAccounts": .string(filterAutomatedAccounts.rawValue),
+        "filterSuspectedSpam": .bool(filterSuspectedSpam)
+      ]
     )
   }
 
