@@ -8,7 +8,7 @@ import UIKit
 /// reading position or scroll commands.
 @MainActor
 final class FeedViewportState {
-  struct ScrollAnchor {
+  struct ScrollAnchor: Codable {
     let postID: String
     let offsetFromTop: CGFloat
     let timestamp: Date
@@ -36,10 +36,23 @@ final class FeedViewportState {
     }
   }
 
+  private let readingPosition: FeedReadingPosition?
+  var keepsPlace: Bool { readingPosition?.isEnabled == true }
+
+  init(readingPosition: FeedReadingPosition? = nil) {
+    self.readingPosition = readingPosition
+  }
+
   private var scrollAnchor: ScrollAnchor?
   private var scrollToTopHandler: (ownerID: UUID, action: @MainActor () -> Void)?
 
   #if os(iOS)
+  var restorationAnchor: FeedViewportAnchor? {
+    guard let anchor = getScrollAnchor()?.viewportAnchor else { return nil }
+    // The former first post may now have newer rows above it.
+    return keepsPlace && anchor.isAtTop ? anchor.pinnedToPost : anchor
+  }
+
   func captureScrollAnchor(from collectionView: UICollectionView,
     postIDAt: (IndexPath) -> String?) {
     guard let anchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt) else {
@@ -49,20 +62,22 @@ final class FeedViewportState {
       return
     }
     let topInset = collectionView.adjustedContentInset.top
-    scrollAnchor = ScrollAnchor(
+    setScrollAnchor(ScrollAnchor(
       postID: anchor.postID,
       offsetFromTop: -anchor.viewportY - topInset,
       timestamp: Date(),
       capturedTopInset: topInset,
-      isAtTop: anchor.isAtTop)
+      isAtTop: anchor.isAtTop))
   }
   #endif
 
   func setScrollAnchor(_ anchor: ScrollAnchor) {
     scrollAnchor = anchor
+    readingPosition?.save(anchor)
   }
 
   func getScrollAnchor() -> ScrollAnchor? {
+    if let saved = readingPosition?.load() { return saved }
     guard let anchor = scrollAnchor, !anchor.isStale else {
       scrollAnchor = nil
       return nil
@@ -71,6 +86,7 @@ final class FeedViewportState {
   }
 
   func clearScrollAnchor() {
+    readingPosition?.save(nil)
     scrollAnchor = nil
   }
 
@@ -100,11 +116,29 @@ final class FeedViewportStore {
   }
 
   private var states: [Key: FeedViewportState] = [:]
+  private let sceneID: UUID?
 
-  func state(accountDID: String, feedIdentifier: String) -> FeedViewportState {
+  init(sceneID: UUID? = nil) {
+    self.sceneID = sceneID
+  }
+
+  func state(accountDID: String, feedType: FetchType) -> FeedViewportState {
+    state(accountDID: accountDID, feedIdentifier: feedType.identifier,
+      supportsReadingPosition: feedType.supportsReadingPosition)
+  }
+
+  func state(accountDID: String, feedIdentifier: String, supportsReadingPosition: Bool = false) -> FeedViewportState {
     let key = Key(accountDID: accountDID, feedIdentifier: feedIdentifier)
     if let existing = states[key] { return existing }
-    let state = FeedViewportState()
+    var position: FeedReadingPosition?
+    #if os(iOS)
+    if let sceneID, supportsReadingPosition {
+      // A single-window phone can resume even after the OS discards its scene.
+      position = FeedReadingPosition(account: accountDID,
+        window: UIDevice.current.userInterfaceIdiom == .phone ? nil : sceneID, feed: feedIdentifier)
+    }
+    #endif
+    let state = FeedViewportState(readingPosition: position)
     states[key] = state
     return state
   }

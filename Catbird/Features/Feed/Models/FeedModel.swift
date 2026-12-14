@@ -11,6 +11,8 @@ enum FeedLoadStrategy {
   case fullRefresh
   /// Background refresh - loads new data but preserves UI state until complete
   case backgroundRefresh
+  /// A pull requests the newer range and leaves the reader's rows in place.
+  case keepPlace
   /// Only load if necessary (e.g., empty feed)
   case loadIfNeeded
 }
@@ -68,6 +70,14 @@ final class FeedModel: StateInvalidationSubscriber {
   /// restore). Paginating from here would fetch page 1 and append the newest
   /// posts below older ones, so the next head load replaces these rows instead.
   @MainActor private(set) var restoredRowsLackCursor = false
+  @ObservationIgnored @MainActor private(set) var retainedHeadID: String?
+  /// Only valid for the exact head that supplied it, never for a different account or a cached page.
+  private struct RefreshBoundary {
+    let feedKey: String
+    let firstID: String
+    let cursor: String
+  }
+  @ObservationIgnored @MainActor private var refreshBoundary: RefreshBoundary?
   /// Posts a background refresh could not yet connect to the retained rows.
   @MainActor private(set) var headGaps: [FeedHeadGap] = []
   @MainActor private var isFillingHeadGap = false
@@ -133,6 +143,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
   @MainActor
   private func beginFeedGeneration() {
+    retainedHeadID = nil
     publicationGeneration &+= 1
     generatorInfoTask?.cancel()
     generatorInfoTask = nil
@@ -605,8 +616,12 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     error = nil
 
+    let keepPlace = strategy == .keepPlace && fetch.supportsReadingPosition
     // Check for pre-warmed data from account switch
-    if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh {
+    if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh,
+      !keepPlace || posts.isEmpty
+    {
+      refreshBoundary = nil
       logger.info("Using pre-warmed feed data for smooth account transition")
       await applyPrewarmedData(
         prewarmData,
@@ -674,10 +689,18 @@ final class FeedModel: StateInvalidationSubscriber {
         await appState.feedFeedbackManager.flushInteractions(forFeedURI: generatorUri.uriString())
         try checkPublication(publication)
       }
-      let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: nil)
+      let since =
+        keepPlace
+          && !restoredRowsLackCursor && refreshBoundary?.feedKey == publication.feedKey
+          && refreshBoundary?.firstID == posts.first?.id ? refreshBoundary?.cursor : nil
+      let page = try await feedManager.fetchPage(fetchType: fetch, cursor: nil, since: since)
+      let (fetchedPosts, newCursor) = (page.posts, page.continuation(since: since))
       try checkPublication(publication)
 
-      await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      // A delta is not a complete first page for a subsequent launch.
+      if since == nil {
+        await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      }
 
       // Process posts using FeedTuner (following React Native pattern)
       logger.debug("🔍 About to call feedTuner.tune() with \(fetchedPosts.count) posts")
@@ -692,24 +715,25 @@ final class FeedModel: StateInvalidationSubscriber {
 
       var didReplacePosts = true
       var publishedFetchedPosts = fetchedPosts
-      if strategy == .backgroundRefresh && !posts.isEmpty {
-        if restoredRowsLackCursor {
-          // Cursorless restored rows cannot paginate, so the fresh head replaces them.
-          self.posts = newPosts
-          self.headGaps = []
-          self.cursor = newCursor
-          self.hasMore = newCursor != nil
-          self.restoredRowsLackCursor = false
-        } else if forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
-          // The reader may be anywhere in the loaded rows; keep them and the tail cursor.
+      if !posts.isEmpty && (keepPlace || (strategy == .backgroundRefresh && !restoredRowsLackCursor)) {
+        if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
+          let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
-            newPosts, cursor: newCursor, fetch: fetch, publication: publication)
+            newPosts, cursor: newCursor, since: since, tracksGaps: tracksGaps, publication: publication)
           publishedFetchedPosts += head.fetchedPosts
           let merge = FeedHeadMerge.merge(
             fresh: head.posts, freshCursor: head.cursor, above: posts,
-            gaps: headGaps, tracksGaps: fetch.isChronological)
-          self.posts = merge.posts
-          self.headGaps = merge.gaps
+            gaps: headGaps, tracksGaps: tracksGaps)
+          // A truncated cache or prewarmed page has no usable tail cursor.
+          // Continue from the overlapping server page and let pagination deduplicate.
+          if cursor == nil && hasMore {
+            cursor = head.cursor
+            hasMore = head.cursor != nil
+            restoredRowsLackCursor = false
+          }
+          retainedHeadID = posts.first?.id
+          posts = merge.posts
+          headGaps = merge.gaps
         } else {
           didReplacePosts = false
         }
@@ -721,6 +745,14 @@ final class FeedModel: StateInvalidationSubscriber {
         self.restoredRowsLackCursor = false
       }
 
+      if didReplacePosts {
+        if fetch.supportsReadingPosition, let start = page.startCursor, let firstID = posts.first?.id {
+          refreshBoundary = RefreshBoundary(feedKey: publication.feedKey, firstID: firstID, cursor: start)
+        } else if since == nil || !fetchedPosts.isEmpty {
+          refreshBoundary = nil
+        }
+      }
+
       logger.debug("🔍 loadFeed completed - loaded \(self.posts.count) posts, cursor: \(newCursor ?? "nil"), hasMore: \(self.hasMore)")
 
       // The filtered page is published above; persistence, shadow hydration and
@@ -729,7 +761,7 @@ final class FeedModel: StateInvalidationSubscriber {
         postsToPersist: didReplacePosts ? self.posts : nil,
         cursor: self.cursor,
         fetchedPosts: publishedFetchedPosts,
-        widgetPosts: newPosts,
+        widgetPosts: since == nil ? newPosts : Array(posts.prefix(50)),
         fetch: fetch,
         publication: publication
       )
@@ -784,6 +816,7 @@ final class FeedModel: StateInvalidationSubscriber {
   func setCachedFeed(_ cachedPosts: [AppBskyFeedDefs.FeedViewPost], cursor: String?) async {
     guard !Task.isCancelled else { return }
     beginFeedGeneration()
+    refreshBoundary = nil
     let publication = publicationIdentity(for: lastFeedType)
     let filterSettings = await getFilterSettings()
     let slices = await feedTuner.tune(cachedPosts, filterSettings: filterSettings)
@@ -885,16 +918,19 @@ final class FeedModel: StateInvalidationSubscriber {
   /// `FeedHeadMerge.maxConnectingPages`; the rest stays a gap.
   @MainActor
   private func connectRefreshedHead(
-    _ fresh: [CachedFeedViewPost], cursor freshCursor: String?, fetch: FetchType,
-    publication: PublicationIdentity
+    _ fresh: [CachedFeedViewPost], cursor freshCursor: String?, since: String?,
+    tracksGaps: Bool, publication: PublicationIdentity
   ) async throws -> (posts: [CachedFeedViewPost], cursor: String?, fetchedPosts: [AppBskyFeedDefs.FeedViewPost]) {
+    let fetch = lastFeedType
     var head = fresh
     var headCursor = freshCursor
     var fetched: [AppBskyFeedDefs.FeedViewPost] = []
-    guard fetch.isChronological else { return (head, headCursor, fetched) }
+    guard tracksGaps else { return (head, headCursor, fetched) }
     for _ in 0..<FeedHeadMerge.maxConnectingPages {
       guard let cursor = headCursor, !FeedHeadMerge.overlaps(head, posts) else { break }
-      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: cursor)
+      let response = try await feedManager.fetchPage(fetchType: fetch, cursor: cursor, since: since)
+      let pagePosts = response.posts
+      let pageCursor = response.continuation(since: since)
       try checkPublication(publication)
       let filterSettings = await getFilterSettings(for: fetch)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)

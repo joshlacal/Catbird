@@ -223,6 +223,11 @@ enum SettingsCatalog {
         add(String(localized: "Tune Your Feed", comment: "Settings search entry."), .intelligenceOnboarding, "intel.tasteCalibration", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Tune Your Feed", "Recalibrate Taste & Feed Pace", "taste duels", "pace", "repost tamer"])
         add(SettingsScreenID.originalsOnlyAccounts.title, .originalsOnlyAccounts, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.feedFiltering.title)", currentAccountScope, ["Hidden Reposts", "Originals-Only Accounts", "repost tamer", "tamed", "originals only", "mute reposts", "muted reposts"])
         add(SettingsScreenID.smartFilters.title, .smartFilters, "feed.smartFilters", SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Smart Filters", "AI filters", "feed filter rules", "natural language filters"])
+        #if os(iOS)
+        add(String(localized: "Keep My Place", comment: "Settings search entry for the reading position in Following and lists."),
+            .feedsDiscovery, "feed.keepPlace", SettingsScreenID.feedsDiscovery.title, thisDeviceScope,
+            ["Following", "lists", "timeline", "scroll position", "remember", "resume", "pull to refresh"])
+        #endif
         add(SettingsScreenID.feedLibrary.title, .feedLibrary, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Feed Library", "saved feeds", "pin", "reorder"])
         add(SettingsScreenID.verification.title, .verification, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Verification Badges"])
         add(String(localized: "Default Model", comment: "Settings search entry."), .askCatbird, "askCatbird.modelRoute", SettingsScreenID.askCatbird.title, String(localized: "Current account on this device", comment: "Settings search scope label."), ["Default Model", "Private Cloud Compute", "On Device", "Ask Catbird", "AI"])
