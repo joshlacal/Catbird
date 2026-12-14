@@ -1188,6 +1188,11 @@ private struct P2RendezvousApproveSheet: View {
         accountDID: accountDID.isEmpty ? nil : accountDID
       )
     }
+    .onDisappear {
+      Task { @MainActor in
+        await approver.cancelAndDeleteChannel()
+      }
+    }
   }
 
   private func loadingView(_ text: String) -> some View {
@@ -1316,7 +1321,10 @@ private struct P2RendezvousApproveSheet: View {
         message: Text(message)
       )
       Button {
-        dismiss()
+        Task { @MainActor in
+          await approver.cancelAndDeleteChannel()
+          dismiss()
+        }
       } label: {
         Text("Close")
       }

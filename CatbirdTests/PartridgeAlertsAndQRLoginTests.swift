@@ -563,5 +563,99 @@ struct PartridgeAlertsAndQRLoginTests {
     let openedC = try initiatorC.finishHandoff(handoffFrameBytes: stage3BodyC)
     #expect(openedC.did == "did:plc:alice")
     #expect(openedC.delegatedAuthCode == nil)
+
+    // After .completed, cancelAndDeleteChannel() (e.g. sheet .onDisappear) must NOT delete Stage 3.
+    await approverC.cancelAndDeleteChannel()
+    let deletedAfterCompleted = await relay.deletedURLs
+    #expect(!deletedAfterCompleted.contains(createdC.url))
+
+    // Case D: Dismissing before approval (swipe-down / error Close) immediately DELETEs the active channel.
+    let initiatorD = try QrRendezvousInitiatorHandle.start(
+      jktNew: dpopKey.jkt,
+      clientId: CatbirdOAuthScopes.clientID,
+      deviceLabel: "Swipe Dismissed iPad"
+    )
+    let createdD = try await relay.createChannel(relayBaseURL: relayBase, offerBytes: try initiatorD.offerBytes())
+    let qrJSOND = try initiatorD.qrPayloadJson(channelUrl: createdD.url.absoluteString)
+    let payloadD = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSOND)
+    let approverD = QRDeviceRendezvousApprover(
+      relay: relay,
+      biometricGate: StubBiometricGate(errorToThrow: nil)
+    )
+    await approverD.beginResponding(
+      rawQRJSON: qrJSOND,
+      payload: payloadD,
+      delegationProvider: nonDelegating,
+      accountDID: "did:plc:alice"
+    )
+    #expect(approverD.phase == .awaitingConfirmation(deviceLabel: "Swipe Dismissed iPad", supportsDelegation: false))
+    await approverD.cancelAndDeleteChannel()
+    let deletedAfterSwipe = await relay.deletedURLs
+    #expect(deletedAfterSwipe.contains(createdD.url))
+  }
+
+  // MARK: - 5. Direct-OAuth Delegated Session Persistence & Gateway Mode Transitions
+
+  @Test("AuthenticationManager tracks direct-OAuth DIDs, matches client mode on account ops/switches, and restores gateway mode for login")
+  @MainActor
+  func authManagerDirectOAuthModePersistenceAndTransitions() async throws {
+    let suiteName = "blue.catbird.tests.direct-oauth.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let delegatedDID = "did:plc:delegatedalice0000000000"
+    let gatewayDID = "did:plc:gatewaybob00000000000000"
+
+    let manager = AuthenticationManager(
+      userDefaults: defaults,
+      configureBiometrics: false
+    )
+
+    // 1. Persisted direct-OAuth DID registry survives cold manager recreation and normalizes case.
+    #expect(manager.storedAuthMode(for: delegatedDID) == .gateway)
+    manager.markDirectOAuthAccount(did: "  DID:PLC:DELEGATEDALICE0000000000  ")
+    #expect(manager.isDirectOAuthAccount(did: delegatedDID))
+    #expect(manager.storedAuthMode(for: delegatedDID) == .directPublicOAuth)
+    #expect(manager.storedAuthMode(for: gatewayDID) == .gateway)
+
+    let coldRestartManager = AuthenticationManager(
+      userDefaults: defaults,
+      configureBiometrics: false
+    )
+    #expect(coldRestartManager.isDirectOAuthAccount(did: delegatedDID))
+    #expect(coldRestartManager.storedAuthMode(for: delegatedDID) == .directPublicOAuth)
+
+    // 2. Account operations match target DID auth mode in both directions (cold start -> direct -> gateway -> direct).
+    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: delegatedDID)
+    let directClient = try #require(coldRestartManager.client)
+    #expect(await AuthenticationManager.isPublicOAuthClient(directClient))
+    #expect(!(await AuthenticationManager.isGatewayClient(directClient)))
+
+    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: gatewayDID)
+    let gatewayClient = try #require(coldRestartManager.client)
+    #expect(await AuthenticationManager.isGatewayClient(gatewayClient))
+    #expect(!(await AuthenticationManager.isPublicOAuthClient(gatewayClient)))
+
+    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: delegatedDID)
+    let switchedBackDirect = try #require(coldRestartManager.client)
+    #expect(await AuthenticationManager.isPublicOAuthClient(switchedBackDirect))
+
+    // 3. Starting standard gateway login / Add Account switches away from .publicOAuth to .gateway.
+    let loginClient = try await coldRestartManager.ensureClientInitializedForLogin()
+    #expect(await AuthenticationManager.isGatewayClient(loginClient))
+    #expect(coldRestartManager.client === loginClient)
+
+    // 4. Logout clears the departing DID from the direct-OAuth registry.
+    var logoutOverrides = AuthenticationDependencyOverrides()
+    logoutOverrides.logoutAccount = { _, _ in }
+    let logoutManager = AuthenticationManager(
+      userDefaults: defaults,
+      dependencyOverrides: logoutOverrides,
+      configureBiometrics: false
+    )
+    logoutManager.setAuthenticatedForTesting(did: delegatedDID, client: switchedBackDirect)
+    await logoutManager.logout(isManual: true)
+    #expect(!logoutManager.isDirectOAuthAccount(did: delegatedDID))
+    #expect(logoutManager.directOAuthAccountDIDs().isEmpty)
   }
 }
