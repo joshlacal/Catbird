@@ -179,6 +179,11 @@ class PeripheryBaselineTests(unittest.TestCase):
         self.assertTrue(wf.exists(), "periphery-dead-code.yml must exist")
         errors = cwg.check_workflow(wf, root=REPO_ROOT)
         self.assertEqual(errors, [])
+        text = wf.read_text(encoding="utf-8")
+        self.assertNotIn("peripheryapp/periphery/periphery", text)
+        self.assertIn("PERIPHERY_VERSION:", text)
+        self.assertIn("PERIPHERY_SHA256:", text)
+        self.assertIn("--quiet", text)
 
 
 if __name__ == "__main__":
