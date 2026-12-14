@@ -27,8 +27,8 @@ final class SceneWindowState {
   @ObservationIgnored private var starterPackResolution: Task<Void, Never>?
   @ObservationIgnored private var lifetimeObservation: SceneWindowLifetimeObservation?
   #if os(iOS)
-    @ObservationIgnored private weak var presentingController: UIViewController?
-    @ObservationIgnored private weak var hostWindow: UIWindow?
+    @ObservationIgnored private(set) weak var presentingController: UIViewController?
+    @ObservationIgnored private(set) weak var hostWindow: UIWindow?
     @ObservationIgnored private(set) var privacyShieldWindow: UIWindow?
     @ObservationIgnored private var privacyShieldHost: UIHostingController<AppLockPrivacyShieldWindowRoot>?
     @ObservationIgnored private var wantsPrivacyShieldWindow = false
@@ -68,9 +68,8 @@ final class SceneWindowState {
     self.context = context
     feedActivity.replace(with: context.activityRegistrationID, phase: phase)
     #if os(iOS)
-    if let presentingController {
-      context.urlHandler.registerTopViewController(presentingController)
-    }
+      // Wire UIKit modal dismissal and top VC registration for this scene context.
+      configurePlatformContext(context)
     #endif
     refreshActivity()
   }
@@ -389,7 +388,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         guard !isContentLocked else { return }
         scene.reopenTransferredComposer(using: appStateManager)
         // A share-extension or Siri draft saved while signed out (or before restore) opens now.
-        IncomingSharedDraftHandler.importIfAvailable()
+        IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
       }
       .onChange(of: appStateManager.pendingComposerReopenRevision, initial: true) { _, _ in
         guard !isContentLocked else { return }
@@ -404,7 +403,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         if phase == .active, !isContentLocked {
           scene.reopenTransferredComposer(using: appStateManager)
           // Drafts handed over by the share extension while Catbird was in the background.
-          IncomingSharedDraftHandler.importIfAvailable()
+          IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
         }
       }
       .onOpenURL { url in
@@ -426,7 +425,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
             onOpenURL(url, scene)
           }
           scene.reopenTransferredComposer(using: appStateManager)
-          IncomingSharedDraftHandler.importIfAvailable()
+          IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
         }
       }
       .onChange(of: shouldShowPrivacyShieldWindow, initial: true) { _, visible in
@@ -534,6 +533,7 @@ struct SceneNavigationHost<Content: View>: View {
       .environment(\.composerTransitionNamespace, composeTransitionNamespace)
       .sheet(item: $context.postComposerRequest) { request in
         composerSheetContent(for: request)
+          .id(request.id)
           .applyAppStateEnvironment(appState)
           .environment(appStateManager)
           .environment(context)

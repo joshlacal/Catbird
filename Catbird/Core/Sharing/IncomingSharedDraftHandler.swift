@@ -114,7 +114,7 @@ enum IncomingSharedDraftHandler {
     return incomingRoot.appendingPathComponent(dirName, isDirectory: true)
   }
 
-  static func importIfAvailable() {
+  static func importIfAvailable(preferredSceneID: UUID? = nil) {
     let appStateManager = AppStateManager.shared
     guard !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle),
           let defaults = AppGroupConstants.sharedDefaults,
@@ -124,7 +124,7 @@ enum IncomingSharedDraftHandler {
       defaults: defaults,
       accountDID: accountDID,
       coordinator: coordinator,
-      preferredSceneID: coordinator.preferredSceneIDForExternalEvent()
+      preferredSceneID: preferredSceneID ?? coordinator.preferredSceneIDForExternalEvent()
     )
   }
 
@@ -212,7 +212,7 @@ enum IncomingSharedDraftHandler {
       do {
         let claim = try context.composerEditingSession.beginNew(draft: imported.draft)
         guard !context.isInvalidated else { return false }
-        context.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
+        context.presentImportedPostComposer(editingClaim: claim)
         if defaults.data(forKey: payloadKey) == staged.data {
           defaults.removeObject(forKey: payloadKey)
         }
