@@ -219,6 +219,10 @@ extension SystemMessageType {
             return String(localized: "Admin promoted", comment: "System message when a member is promoted to admin")
         case .deviceAdded:
             return String(localized: "New device added", comment: "System message when a new device is added")
+        case .unexpectedOwnLeafAdded:
+            return String(localized: "An unrecognized device on your account joined this conversation", comment: "System message when an unrecognized own device joins a conversation")
+        case .peerIdentityKeyChanged:
+            return String(localized: "A participant’s safety key changed", comment: "System message when a participant's identity key changed")
         case .groupReset:
             return String(localized: "Encryption was reset")
         case .infoMessage:

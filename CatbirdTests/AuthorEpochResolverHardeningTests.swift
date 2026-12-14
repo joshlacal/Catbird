@@ -147,12 +147,12 @@ extension CirclePostOpenerTests {
     EpochFetchStubProtocol.reset()
     let head = Data(repeating: 0x5A, count: 32)
     let raw = """
-      {"$type":"blue.catbird.labyrinth.mailboxKeys", "current":{"epochNumber":3,\
+      {"$type":"blue.catbird.partridge.mailboxKeys", "current":{"epochNumber":3,\
       "epochHead":{"$bytes":"\(head.base64EncodedString())"},"futureField":1},"futureTop":"x"}
       """
     let body = Data(
       """
-      {"uri":"at://did:plc:bob/blue.catbird.labyrinth.mailboxKeys/self",\
+      {"uri":"at://did:plc:bob/blue.catbird.partridge.mailboxKeys/self",\
       "cid":"\(CID.fromDAGCBOR(Data("mk".utf8)).string)","value":\(raw)}
       """.utf8)
     let host = "ok-pds.example.com"

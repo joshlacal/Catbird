@@ -240,9 +240,19 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     // A new device enrolled on this account. Always say so, even with chat notifications or
-    // previews off: the owner has an hour to remove it if it isn't theirs.
-    if wake.kind == Self.deviceAddedWakeKind {
-      contentHandler(Self.deviceAddedNotification(base: mutable, wake: wake))
+    // previews off, routed through the shared Rust `catbird-mls` push processor so every
+    // client shares one authoritative device-added alert path.
+    if MLSPushExtensionProcessor.isDeviceAddedWake(wake) {
+      let appGroupRoot = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: Self.appGroupSuite
+      )
+      contentHandler(
+        Self.deviceAddedNotification(
+          base: mutable,
+          wake: wake,
+          storageRoot: appGroupRoot
+        )
+      )
       return
     }
 
@@ -857,18 +867,29 @@ class NotificationService: UNNotificationServiceExtension {
   /// approval. Its `conversationId` carries the new device's id.
   static let deviceAddedWakeKind = "deviceAdded"
 
-  /// "A new device signed in", with what the app needs to open the account's chats, where the
-  /// waiting device can be approved or removed.
+  /// "A new device signed in", produced via the shared Rust `catbird-mls` push processor
+  /// with what the app needs to open the account's chats, where the waiting device can be
+  /// approved or removed.
   static func deviceAddedNotification(
     base: UNMutableNotificationContent,
-    wake: PushWakePayload
+    wake: PushWakePayload,
+    storageRoot: URL? = nil
   ) -> UNNotificationContent {
-    base.title = String(
+    let resolvedRoot = storageRoot ?? FileManager.default.temporaryDirectory
+    let preview = MLSPushExtensionProcessor.process(
+      storageRoot: resolvedRoot,
+      accountDidHash: wake.recipientAccountHash,
+      keystore: MLSPushReadKeyStore(storageRoot: resolvedRoot),
+      transport: nil,
+      wake: wake,
+      postDarwinNotification: false
+    )
+    base.title = Self.nonEmpty(preview.groupTitle) ?? String(
       localized: "New device on your account",
       comment: "Notification title when a new device signs in to the user's encrypted chats."
     )
-    base.body = String(
-      localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird and remove it within the hour.",
+    base.body = Self.nonEmpty(preview.body) ?? String(
+      localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird to remove it.",
       comment: "Notification body when a new device signs in to the user's encrypted chats."
     )
     base.subtitle = ""
@@ -878,7 +899,7 @@ class NotificationService: UNNotificationServiceExtension {
     var info = base.userInfo
     info["type"] = "mls_device_added"
     info["protocol_version"] = "2"
-    info["device_id"] = wake.conversationId
+    info["device_id"] = preview.conversationId.isEmpty ? wake.conversationId : preview.conversationId
     info["recipient_account"] = wake.recipientAccountHash
     base.userInfo = info
     return base

@@ -17,7 +17,7 @@ enum AuthorEpochResolverError: Error, Equatable {
   case unsafePDSURL
 }
 
-/// Reads `blue.catbird.labyrinth.mailboxKeys` from the author's PUBLIC repo:
+/// Reads `blue.catbird.partridge.mailboxKeys` from the author's PUBLIC repo:
 /// `self` (latest `current`), then the immutable copies at rkey
 /// `<epochNumber zero-padded to 12>` downward from `current.epochNumber - 1`
 /// until one's `epochHead` equals the requested head (bytes equal). Nothing is
@@ -40,7 +40,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   /// collection, exactly as served, or nil when there is no such record.
   typealias FetchRecord = @Sendable (_ did: String, _ rkey: String) async throws -> String?
 
-  static let collection = "blue.catbird.labyrinth.mailboxKeys"
+  static let collection = "blue.catbird.partridge.mailboxKeys"
   static let maxSteps = 64
   /// Larger epoch numbers are rejected as hostile (2^40 rotations is far
   /// beyond any real account) and keep all arithmetic away from overflow.

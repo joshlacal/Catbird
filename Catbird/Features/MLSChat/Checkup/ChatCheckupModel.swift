@@ -87,10 +87,14 @@ final class ChatCheckupModel {
       snapshot.connection = .deviceNotSetUp
       return snapshot
     }
+    var signedRegistered: [RegisteredDeviceInfo]?
     var signedRows: [OwnDeviceApprovalRow]?
     var signedError: Error?
     do {
-      signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+      let registered = try await coordinator.listDevices()
+      signedRegistered = registered
+      let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+      signedRows = mapped.isEmpty ? nil : mapped
       if appState.mlsDeviceIdentityMismatch {
         appState.mlsDeviceIdentityMismatch = false
       }
@@ -103,7 +107,10 @@ final class ChatCheckupModel {
       switch outcome {
       case .reenrolled:
         do {
-          signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+          let registered = try await coordinator.listDevices()
+          signedRegistered = registered
+          let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+          signedRows = mapped.isEmpty ? nil : mapped
           signedError = nil
           if appState.mlsDeviceIdentityMismatch {
             appState.mlsDeviceIdentityMismatch = false
@@ -188,13 +195,41 @@ final class ChatCheckupModel {
     }
     if approval == .revoked { return snapshot }
 
-    // Old devices.
+    // Old, unrecognized, PDS-only, and witness-anomaly devices.
     currentItem = .devices
     snapshot.staleDevices = ChatCheckup.staleDevices(
       currentDeviceId: deviceId,
       rows: devices.rows,
       now: Date()
     )
+    if let signedRegistered {
+      let currentKey = deviceId.lowercased()
+      let otherRegistered = signedRegistered.filter {
+        !$0.isCurrentDevice
+          && $0.deviceId.lowercased() != currentKey
+          && $0.deviceName != "federated-group-device"
+          && $0.status != "revoked"
+      }
+      func peer(from reg: RegisteredDeviceInfo) -> DeviceApprovalPeer {
+        let row = DeviceSecurityRow(registered: reg)
+        return DeviceApprovalPeer(
+          deviceId: reg.deviceId,
+          displayName: row.displayName,
+          name: reg.deviceName,
+          addedAt: DeviceRowModel.parseISO8601(reg.createdAt),
+          lastActiveAt: DeviceRowModel.parseISO8601(reg.lastActiveAt)
+        )
+      }
+      snapshot.witnessAnomalyDevices = otherRegistered
+        .filter { $0.status == "witness_only" }
+        .map(peer(from:))
+      snapshot.pdsOnlyDevices = otherRegistered
+        .filter { $0.status == "pds_only" }
+        .map(peer(from:))
+      snapshot.unrecognizedDevices = otherRegistered
+        .filter { $0.unrecognized && $0.status != "witness_only" }
+        .map(peer(from:))
+    }
 
     // Backup. A change that hasn't reached the account's server is sent again.
     currentItem = .backup

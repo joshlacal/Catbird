@@ -30,6 +30,10 @@ final class MLSConversationDetailController {
   var hasLocalConversationRow: Bool = true
   var isSavingDetails: Bool = false
   var didSaveDetails: Bool = false
+  /// Unrecognized own-account device IDs observed joining this conversation (`P0 S4`).
+  var unexpectedOwnLeafDeviceIDs: [String] = []
+  /// Peer DIDs in this conversation whose identity/safety key changed (`P0 S4`).
+  var peerKeyChangeDIDs: [String] = []
   var editSession = MLSMessageEditSession()
   var deleteForMeMessageID: String?
   var reportTarget: MLSConversationModerationTarget?
@@ -158,7 +162,54 @@ final class MLSConversationDetailController {
     }
   }
 
+  func syncSecurityAlerts(from coordinator: MLSClientCoordinator?, currentUserDID: String) {
+    guard let coordinator else { return }
+    let nonSelfDIDs = Set(
+      nonSelfParticipantDIDs(currentUserDID: currentUserDID)
+        .map { MLSProfileEnricher.canonicalDID($0) }
+    )
+    for entry in coordinator.recentSecurityEvents {
+      switch entry.event {
+      case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
+        if !unexpectedOwnLeafDeviceIDs.contains(deviceId) {
+          unexpectedOwnLeafDeviceIDs.append(deviceId)
+        }
+      case .peerIdentityKeyChanged(let peerDid):
+        let canonical = MLSProfileEnricher.canonicalDID(peerDid)
+        if !canonical.isEmpty,
+           nonSelfDIDs.contains(canonical),
+           !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
+        {
+          peerKeyChangeDIDs.append(canonical)
+        }
+      default:
+        break
+      }
+    }
+  }
+
+  func markPeerRepinned(_ peerDID: String) {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    peerKeyChangeDIDs.removeAll { MLSProfileEnricher.canonicalDID($0) == canonical }
+  }
+
+  func peerDisplayName(for peerDID: String) -> String {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    if let profile = dataSource?.enrichedProfilesSnapshot[canonical] {
+      if let displayName = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !displayName.isEmpty
+      {
+        return displayName
+      }
+      if !profile.handle.isEmpty {
+        return profile.handle.hasPrefix("@") ? profile.handle : "@\(profile.handle)"
+      }
+    }
+    return canonical
+  }
+
   func handleCoordinatorChangeEvent(_ event: PlatformChangeEvent?, appState: AppState) {
+    syncSecurityAlerts(from: appState.mlsCoordinator, currentUserDID: appState.userDID)
     guard let event else { return }
     let expectedUserDID = appState.userDID
     switch event {
@@ -177,6 +228,22 @@ final class MLSConversationDetailController {
       Task { @MainActor [weak self] in
         guard let self, appState.userDID == expectedUserDID else { return }
         await self.refreshMetadata(appState: appState)
+      }
+    case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
+      if !unexpectedOwnLeafDeviceIDs.contains(deviceId) {
+        unexpectedOwnLeafDeviceIDs.append(deviceId)
+      }
+    case .peerIdentityKeyChanged(let peerDid):
+      let canonical = MLSProfileEnricher.canonicalDID(peerDid)
+      let nonSelfDIDs = Set(
+        nonSelfParticipantDIDs(currentUserDID: appState.userDID)
+          .map { MLSProfileEnricher.canonicalDID($0) }
+      )
+      if !canonical.isEmpty,
+         nonSelfDIDs.contains(canonical),
+         !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
+      {
+        peerKeyChangeDIDs.append(canonical)
       }
     default:
       break

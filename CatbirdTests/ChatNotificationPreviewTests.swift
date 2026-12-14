@@ -287,12 +287,32 @@ struct ChatNotificationPreviewTests {
     let content = NotificationService.deviceAddedNotification(
       base: UNMutableNotificationContent(), wake: wake)
     #expect(content.title == "New device on your account")
-    #expect(content.body.contains("within the hour"))
+    #expect(content.body.contains("open Catbird to remove it"))
     #expect(content.sound == .default)
     #expect(content.userInfo["type"] as? String == NotificationManager.deviceAddedNotificationType)
     #expect(content.userInfo["device_id"] as? String == newDevice)
     #expect(content.userInfo["recipient_account"] as? String == hash)
     #expect(content.userInfo["convo_id"] == nil)
     #expect(!NotificationManager.isNavigableMLSNotification(fromUserInfo: content.userInfo))
+
+    // Verify alternate Rust PushWakeKind::DeviceAdded wire names share the same authoritative path.
+    for variant in ["device_added", "device-added", "mls_device_added"] {
+      let variantWake = PushWakePayload(
+        kind: variant,
+        conversationId: newDevice,
+        generation: 0,
+        entrySeq: 2,
+        messageId: "",
+        recipientAccountHash: hash,
+        fetchRequired: false,
+        senderDid: nil,
+        inlineCiphertext: nil
+      )
+      #expect(MLSPushExtensionProcessor.isDeviceAddedWake(variantWake))
+      let variantContent = NotificationService.deviceAddedNotification(
+        base: UNMutableNotificationContent(), wake: variantWake)
+      #expect(variantContent.title == "New device on your account")
+      #expect(variantContent.userInfo["device_id"] as? String == newDevice)
+    }
   }
 }

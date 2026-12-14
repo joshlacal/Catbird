@@ -19,6 +19,25 @@ struct DeviceManagementView: View {
 
     var body: some View {
         List {
+            if !viewModel.witnessAnomalyDevices.isEmpty {
+                Section {
+                    CatbirdNotice(
+                        tone: .danger,
+                        title: "Firehose Witness Split-View Warning",
+                        message: "The public firehose witness saw an active device on your account that your account server did not return. Review the flagged device below and remove any device you do not recognize immediately."
+                    )
+                    .accessibilityIdentifier("device-management-witness-anomaly-banner")
+                }
+            } else if !viewModel.unrecognizedOrUnverifiedDevices.isEmpty {
+                Section {
+                    CatbirdNotice(
+                        tone: .danger,
+                        title: "Unrecognized Device Detected",
+                        message: "One or more devices listed on your account are unrecognized or unverified. Remove any device you do not recognize to re-secure your encrypted chats and backup."
+                    )
+                    .accessibilityIdentifier("device-management-unrecognized-devices-banner")
+                }
+            }
             if viewModel.currentDeviceIsPendingApproval && !(viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch) {
                 Section {
                     VStack(alignment: .leading, spacing: Space.sm) {
@@ -230,6 +249,9 @@ struct DeviceManagementView: View {
             if case .labyrinthStatusChanged = appState.mlsCoordinator?.lastChangeEvent {
                 Task { await viewModel.refreshRecoveryMaterial() }
             }
+        }
+        .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+            Task { await viewModel.loadDevices() }
         }
         .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
             await viewModel.resetLocalIdentity(
@@ -514,9 +536,11 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
     case dormant
     case pendingApproval = "pending_approval"
     case revoked
-    /// A device listed only by its record on the account's PDS, with no chat server entry:
-    /// usually left over from an earlier install. It can't receive messages.
+    /// A device listed only by its record on the account's PDS, with no chat server entry.
+    /// Treated as an explicit warning state until reviewed or removed.
     case leftoverRecord = "pds_only"
+    /// A device observed on the public firehose witness that the PDS omitted (split-view anomaly).
+    case witnessOnly = "witness_only"
     /// Listed from the PDS while the chat server couldn't be asked, so its status is unknown.
     case unconfirmed = "ds_unavailable"
 
@@ -529,7 +553,8 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
         case .dormant: String(localized: "Inactive 2+ days", comment: "Device status badge for a device not seen for two or more days.")
         case .pendingApproval: String(localized: "Pending Approval", comment: "Device status badge.")
         case .revoked: String(localized: "Removed", comment: "Device status badge.")
-        case .leftoverRecord: String(localized: "Old Record", comment: "Device status badge for a device that exists only as a leftover account record and can't receive messages.")
+        case .leftoverRecord: String(localized: "Unverified PDS Record", comment: "Warning badge for a device that exists only on the account's PDS without a matching chat server entry.")
+        case .witnessOnly: String(localized: "Witness Anomaly", comment: "Danger badge for a device observed on the firehose witness but hidden by the account's PDS.")
         case .unconfirmed: String(localized: "Not Checked", comment: "Device status badge when the chat server couldn't be reached to check the device.")
         }
     }
@@ -537,15 +562,16 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
     var badgeTone: CatbirdBadgeTone {
         switch self {
         case .active: .success
-        case .dormant, .pendingApproval, .unconfirmed: .warning
-        case .revoked, .leftoverRecord: .neutral
+        case .dormant, .pendingApproval, .unconfirmed, .leftoverRecord: .warning
+        case .witnessOnly: .danger
+        case .revoked: .neutral
         }
     }
 
     /// True when the chat server reported this device, so its last-seen time means something.
     var hasServerActivity: Bool {
         switch self {
-        case .leftoverRecord, .unconfirmed: false
+        case .leftoverRecord, .witnessOnly, .unconfirmed: false
         case .active, .dormant, .pendingApproval, .revoked: true
         }
     }
@@ -554,7 +580,9 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
     var unknownActivityCaption: String? {
         switch self {
         case .leftoverRecord:
-            String(localized: "Not on the chat server. It can’t get messages, and Remove clears it.", comment: "Caption for a leftover device record.")
+            String(localized: "Listed on your account server without a matching chat server entry. Remove it if you don’t recognize it.", comment: "Warning caption for a PDS-only device record.")
+        case .witnessOnly:
+            String(localized: "Observed on the public firehose witness, but hidden by your account server. Remove immediately if unrecognized.", comment: "Danger caption for a firehose witness split-view anomaly.")
         case .unconfirmed:
             String(localized: "Couldn’t reach the chat server to check this device.", comment: "Caption for a device whose status couldn't be checked.")
         case .active, .dormant, .pendingApproval, .revoked:
@@ -580,6 +608,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
     let lastSeenAt: Date
     let keyPackageCount: Int
     let activityState: MLSDeviceActivityState
+    let unrecognized: Bool
 
     var id: String { deviceId }
 
@@ -610,6 +639,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         lastSeenAt: Date = Date(),
         keyPackageCount: Int = 0,
         activityState: MLSDeviceActivityState? = nil,
+        unrecognized: Bool = false,
         currentDeviceId: String? = nil,
         now: Date = Date()
     ) {
@@ -627,6 +657,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         self.deviceUUID = deviceUUID
         self.lastSeenAt = lastSeenAt
         self.keyPackageCount = keyPackageCount
+        self.unrecognized = isCurrent ? false : unrecognized
         if let activityState {
             self.activityState = activityState
         } else if isCurrent {
@@ -723,6 +754,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         let parsedCreated = Self.parseISO8601(registered.createdAt) ?? now
         let parsedDormantAt = Self.parseISO8601(registered.dormantAt)
         let serverListed = registered.status != MLSDeviceActivityState.leftoverRecord.rawValue
+            && registered.status != MLSDeviceActivityState.witnessOnly.rawValue
             && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
         // A row the chat server didn't report has no activity time. Sort it last instead of
         // showing it as "Last seen just now".
@@ -736,6 +768,8 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             resolvedState = .active
         case "pds_only":
             resolvedState = .leftoverRecord
+        case "witness_only":
+            resolvedState = .witnessOnly
         case "ds_unavailable":
             resolvedState = .unconfirmed
         case "revoked":
@@ -763,6 +797,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             lastSeenAt: effectiveLastSeen,
             keyPackageCount: keyPackageCount,
             activityState: resolvedState,
+            unrecognized: registered.unrecognized,
             currentDeviceId: isCurrent ? registered.deviceId : currentDeviceId,
             now: now
         )
@@ -808,6 +843,13 @@ struct DeviceRow: View {
                         }
                         CatbirdBadge(Text(device.activityState.badgeTitle), tone: device.activityState.badgeTone)
                             .accessibilityIdentifier("device-status-badge-\(device.activityState.rawValue)")
+                        if device.unrecognized && !isCurrentDevice && device.activityState != .witnessOnly {
+                            CatbirdBadge(
+                                Text(String(localized: "Unrecognized", comment: "Danger badge for an unrecognized sibling device.")),
+                                tone: .danger
+                            )
+                            .accessibilityIdentifier("device-unrecognized-badge")
+                        }
                     }
 
                     Text(verbatim: device.activityState.unknownActivityCaption ?? formatDate(device.lastSeenAt))
@@ -992,6 +1034,20 @@ final class DeviceManagementViewModel {
     var currentDeviceIsPendingApproval: Bool {
         devices.contains {
             $0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .pendingApproval
+        }
+    }
+
+    var witnessAnomalyDevices: [DeviceRowModel] {
+        devices.filter {
+            !$0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .witnessOnly
+        }
+    }
+
+    var unrecognizedOrUnverifiedDevices: [DeviceRowModel] {
+        devices.filter {
+            !$0.isCurrentDevice(currentDeviceId: currentDeviceId)
+                && $0.activityState != .revoked
+                && ($0.unrecognized || $0.activityState == .leftoverRecord || $0.activityState == .witnessOnly)
         }
     }
     @ObservationIgnored private var latestRecoveryGeneration: UInt64 = 0

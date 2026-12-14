@@ -441,17 +441,17 @@ struct AccountDeletionCoordinatorTests {
       ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: did)),
       actorDeviceId: device,
       httpOverride: { request in
-        if request.url.hasSuffix("/blue.catbird.labyrinth.mintErasureCapability") {
+        if request.url.hasSuffix("/blue.catbird.partridge.mintErasureCapability") {
           return PlatformHttpResponse(
             status: 200,
             headers: [],
             body: Data(#"{"capabilityToken":"cap-peer-proof","expiresAt":4102444800}"#.utf8)
           )
         }
-        if request.url.hasSuffix("/blue.catbird.labyrinth.revokeErasureCapability") {
+        if request.url.hasSuffix("/blue.catbird.partridge.revokeErasureCapability") {
           return PlatformHttpResponse(status: 200, headers: [], body: Data())
         }
-        guard request.url.hasSuffix("/blue.catbird.labyrinth.deleteAccountData") else { return network.handle(request) }
+        guard request.url.hasSuffix("/blue.catbird.partridge.deleteAccountData") else { return network.handle(request) }
         guard request.headers.contains(where: { $0.name.lowercased() == "catbird-require-erasure-completion" && $0.value == "1" })
         else { throw URLError(.badServerResponse) }
         dsErasureCalls.withLock { $0 += 1 }

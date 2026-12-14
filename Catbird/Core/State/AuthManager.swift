@@ -2046,6 +2046,82 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
   }
 
+  /// Redeems a single-use ATProto device-delegation authorization code received over a
+  /// P2 hybrid-PQ QR rendezvous channel, establishing an independent DPoP-bound session
+  /// with Spaces scopes bundled upfront (zero password prompt).
+  @MainActor
+  func completeDeviceDelegationLogin(
+    code: String,
+    issuer: String,
+    tokenEndpoint: String?,
+    dpopKey: DeviceDelegationDPoPKey,
+    expectedDID: String?
+  ) async throws -> String {
+    cancelInFlightPermissionUpgrade()
+    updateState(.authenticating(progress: .exchangingTokens))
+
+    #if targetEnvironment(simulator)
+      let accessGroup: String? = nil
+    #else
+      let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
+        suffix: "blue.catbird.shared")
+    #endif
+
+    let directOAuthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
+    let directClient = try await ATProtoClient(
+      oauthConfig: directOAuthConfig,
+      namespace: "blue.catbird",
+      authMode: .publicOAuth,
+      userAgent: "Catbird/1.0",
+      bskyAppViewDID: customAppViewDID,
+      bskyChatDID: customChatDID,
+      accessGroup: accessGroup
+    )
+    await directClient.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+    await directClient.setAuthProgressDelegate(self)
+    await directClient.setFailureDelegate(self)
+    await directClient.setAuthenticationDelegate(self)
+
+    do {
+      let redeemed = try await directClient.redeemDeviceDelegation(
+        code: code,
+        issuer: issuer,
+        tokenEndpoint: tokenEndpoint,
+        dpopKey: dpopKey,
+        clientId: directOAuthConfig.clientId,
+        expectedDID: expectedDID,
+        bskyAppViewDID: customAppViewDID,
+        bskyChatDID: customChatDID
+      )
+      let did = try validatedUserDID(redeemed.did, source: "redeemDeviceDelegation")
+      replaceClient(directClient)
+      advanceAuthSessionRevision()
+
+      let resolvedHandle: String?
+      if let handle = redeemed.handle, !handle.isEmpty {
+        resolvedHandle = handle
+      } else {
+        resolvedHandle = try? await directClient.getHandle()
+      }
+      self.handle = resolvedHandle
+      if let resolvedHandle {
+        storeHandle(resolvedHandle, for: did)
+      }
+
+      isAuthenticationCancelled = false
+      isHandlingAuthExpiration = false
+      isAuthInvalid = false
+      expiredAccountInfo = nil
+      clearActiveOAuthFlow()
+      updateState(.authenticated(userDID: did))
+      return did
+    } catch {
+      logger.error(.callbackFailed)
+      updateState(.error(message: Self.userFacingMessage(for: error)))
+      throw error
+    }
+  }
+
   /// Reduces whatever a callback handler threw to the error the rest of the app sees.
   ///
   /// On the gateway path a failure Petrel can name keeps that name, so the alert and the

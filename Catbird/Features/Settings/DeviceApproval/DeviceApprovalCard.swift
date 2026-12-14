@@ -15,9 +15,56 @@ struct DeviceApprovalCard: View {
   let model: DeviceApprovalModel
 
   var body: some View {
-    if let copy = model.copy {
-      card(copy)
+    VStack(spacing: Space.sm) {
+      if let alert = model.securityAlert {
+        securityAlertBanner(alert)
+      }
+      if let copy = model.copy {
+        card(copy)
+      }
     }
+  }
+
+  /// Persistent, non-dismissible top-level security banner surfaced whenever any sibling device
+  /// is unrecognized, `pds_only`, `witness_only`, or `pending_approval`.
+  private func securityAlertBanner(_ alert: DeviceSecurityAlert) -> some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(alignment: .top, spacing: Space.sm) {
+        Image(systemName: alert.hasWitnessSplitViewAnomaly ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill")
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(alert.title)
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .fixedSize(horizontal: false, vertical: true)
+
+          Text(alert.message)
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      Button {
+        model.presentedSheet = .devices
+      } label: {
+        Label(
+          String(localized: "Review & Revoke", comment: "Primary action on persistent device security banner"),
+          systemImage: "shield.slash.fill"
+        )
+      }
+      .buttonStyle(.catbird(.destructive, size: .sm))
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .accessibilityIdentifier("device-security-alert-review-revoke")
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.notice(.danger))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("device-security-alert-banner")
   }
 
   private func card(_ copy: DeviceApprovalCopy) -> some View {
@@ -145,6 +192,12 @@ struct DeviceApprovalTracking: ViewModifier {
         Task { @MainActor in
           await model.refresh(appState: appState)
           await model.finishQueuedRestore(appState: appState)
+        }
+      }
+      .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+        guard isActive else { return }
+        Task { @MainActor in
+          await model.refresh(appState: appState)
         }
       }
       .signOutPreflight(coordinator: model.signOutPreflight)

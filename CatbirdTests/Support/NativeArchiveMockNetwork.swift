@@ -28,11 +28,11 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   static let shared = NativeArchiveMockNetwork()
   static let dsDid = "did:web:chat.catbird.blue"
   static let dsEndpoint = "https://chat.catbird.blue"
-  static let batch = "blue.catbird.labyrinth.batch"
-  static let ownerBatch = "blue.catbird.labyrinth.ownerBatch"
+  static let batch = "blue.catbird.partridge.batch"
+  static let ownerBatch = "blue.catbird.partridge.ownerBatch"
   private static let dsHost = "chat.catbird.blue"
   private static let pdsSuffix = ".pds.catbird.blue"
-  private static let mailboxKeysCollection = "blue.catbird.labyrinth.mailboxKeys"
+  private static let mailboxKeysCollection = "blue.catbird.partridge.mailboxKeys"
   private static let credentialLabel = "atproto-space-credential"
 
   static func pdsEndpoint(for did: String) -> String {
@@ -211,9 +211,9 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   func labyrinthDeviceKeyHex(account: String, chatDeviceId: String) -> String? {
     locked {
       guard let chatKey = deviceKeys[account]?[chatDeviceId] else { return nil }
-      let mailbox = "at:space/\(account)/blue.catbird.labyrinth.mailbox/self"
+      let mailbox = "at:space/\(account)/blue.catbird.partridge.mailbox/self"
       for (key, record) in records
-      where key.space == mailbox && key.repo == account && key.collection == "blue.catbird.labyrinth.device" {
+      where key.space == mailbox && key.repo == account && key.collection == "blue.catbird.partridge.device" {
         guard let value = record.value as? JSON,
               let binding = value["chatBinding"] as? JSON,
               bytes(binding["transportPubkey"]) == chatKey,
@@ -509,7 +509,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     else { throw Fault(message: "delegation account/Space/expiry mismatch") }
     // `mls-ds` `space_host`: once the delegation verifies, a non-member of a conversation Space is
     // refused with the authority's signed denial of exactly this request.
-    if statusOverrides[space.raw] == 403, space.spaceType == "blue.catbird.labyrinth.conversation" {
+    if statusOverrides[space.raw] == 403, space.spaceType == "blue.catbird.partridge.conversation" {
       overrideRejections[space.raw, default: 0] += 1
       return try spaceDenial(space, requester: account, kid: kid, now: now)
     }
@@ -628,7 +628,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
           let cnf = (claims["cnf"] as? JSON)?["kid"] as? String
     else { throw Fault(message: "Space credential binding mismatch") }
     try verifyPresentation(authorization: authorization, audience: audience, signatureInput: signatureInput, signature: signature, cnf: cnf)
-    if space.spaceType == "blue.catbird.labyrinth.mailbox", space.authority != account || writer != account || space.skey != "self" {
+    if space.spaceType == "blue.catbird.partridge.mailbox", space.authority != account || writer != account || space.skey != "self" {
       return xrpcError(403, "NotAuthorized")
     }
     if let denied = overridden(space.raw) { return denied }
@@ -799,7 +799,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return Reply(status: 200, headers: ["Content-Type": "application/octet-stream"], body: bytes)
     case "com.atproto.space.getSpace":
       return reply(200, ["uri": space.raw, "policy": [
-        "$type": "blue.catbird.labyrinth.conversationPolicy", "authority": space.authority,
+        "$type": "blue.catbird.partridge.conversationPolicy", "authority": space.authority,
       ]])
     default:
       throw Fault(message: "unsupported Space read")
@@ -1041,7 +1041,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     let b = method == "POST" ? ((try? object(body)) ?? JSON()) : JSON()
     let signed = (b["signedRequest"] as? JSON)?["body"] as? JSON ?? JSON()
     switch nsid {
-    case "blue.catbird.labyrinth.getMailboxKeysRecord":
+    case "blue.catbird.partridge.getMailboxKeysRecord":
       let did = try required(q, "did")
       let rkey = try required(q, "rkey")
       guard let record = mailboxKeys[did]?[rkey] else {
@@ -1064,7 +1064,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         signatureInput: try text(b, "signatureInput"), signature: try text(b, "signature"),
         acceptSignature: (b["acceptSignature"] as? String) ?? (b["wantMac"] as? String), now: nowSeconds()
       )
-    case "blue.catbird.labyrinth.getRecoveryShareCapabilities":
+    case "blue.catbird.partridge.getRecoveryShareCapabilities":
       guard method == "GET", q.isEmpty else {
         return xrpcError(400, "InvalidRequest", "invalid recovery-share capability query")
       }
@@ -1076,11 +1076,11 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       )
       return reply(200, [
         "supported": true,
-        "version": 1,
-        "hpkeSuite": "DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM",
+        "version": 2,
+        "hpkeSuite": "HYBRID_MLKEM768_X25519_HKDF_SHA256_AES_256_GCM",
         "keyId": "native-archive-fixture-kek",
       ])
-    case "blue.catbird.labyrinth.putRecoveryShare":
+    case "blue.catbird.partridge.putRecoveryShare":
       guard method == "POST", Set(b.keys) == ["vdeviceId", "share", "fetchVerifier", "mechanism"],
             let vdeviceId = bytes(b["vdeviceId"]), vdeviceId.count == 16,
             let share = bytes(b["share"]), share.count == 32,
@@ -1118,13 +1118,13 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
         "createdAt": createdAt,
       ])
-    case "blue.catbird.labyrinth.getRecoveryShare":
+    case "blue.catbird.partridge.getRecoveryShare":
       guard method == "POST",
             Set(b.keys).isSubset(of: ["vdeviceId", "fetchToken", "recipientPublicKey", "purpose"]),
             Set(["vdeviceId", "fetchToken", "recipientPublicKey"]).isSubset(of: Set(b.keys)),
             let vdeviceId = bytes(b["vdeviceId"]), vdeviceId.count == 16,
             let fetchToken = bytes(b["fetchToken"]), fetchToken.count == 32,
-            let recipientPublicKey = bytes(b["recipientPublicKey"]), recipientPublicKey.count == 32,
+            let recipientPublicKey = bytes(b["recipientPublicKey"]), recipientPublicKey.count == 1216,
             (b["purpose"] == nil || ["restore", "verify"].contains(b["purpose"] as? String ?? ""))
       else {
         return xrpcError(400, "InvalidRequest", "malformed recovery-share fetch")
@@ -1150,7 +1150,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         "enc": ["$bytes": sealed.enc.base64EncodedString()],
         "sealedShare": ["$bytes": sealed.ciphertext.base64EncodedString()],
       ])
-    case "blue.catbird.labyrinth.deleteRecoveryShare":
+    case "blue.catbird.partridge.deleteRecoveryShare":
       guard method == "POST", Set(b.keys) == ["vdeviceId"],
             let vdeviceId = bytes(b["vdeviceId"]), vdeviceId.count == 16
       else {
@@ -1173,8 +1173,8 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
         "deletedAt": deletedAt,
       ])
-    case "blue.catbird.labyrinth.publishEpochHead":
-      let (write, account, key) = try deviceSignedClaim(request, header: "catbird-labyrinth-write", deviceField: "actorDeviceId", domain: "CATBIRD-LABYRINTH-WRITE\0")
+    case "blue.catbird.partridge.publishEpochHead":
+      let (write, account, key) = try deviceSignedClaim(request, header: "catbird-partridge-write", deviceField: "actorDeviceId", domain: "CATBIRD-PARTRIDGE-WRITE\0")
       guard write["endpointNsid"] as? String == nsid, write["payloadSha256"] as? String == hex(Data(SHA256.hash(data: body))) else {
         return xrpcError(400, "InvalidRequest", "write body does not bind this payload")
       }
@@ -1197,7 +1197,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       chain.append(epoch)
       epochHeads[account] = chain
       return reply(200, JSON())
-    case "blue.catbird.labyrinth.getEpochHead":
+    case "blue.catbird.partridge.getEpochHead":
       try verifyRead(request, nsid: nsid, rawQuery: rawQuery)
       let chain = epochHeads[q["did"] ?? ""] ?? []
       let end: Int?
@@ -1208,13 +1208,18 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       }
       guard let end else { return xrpcError(404, "EpochNotFound", "no such epoch head") }
       return reply(200, ["epoch": chain[end], "chain": Array(chain[...end]), "floorSeq": chain[0]["epochNumber"]!])
-    case "blue.catbird.labyrinth.getChatDeviceKeys":
+    case "blue.catbird.partridge.getChatDeviceKeys":
       try verifyRead(request, nsid: nsid, rawQuery: rawQuery)
-      let keys = (deviceKeys[q["did"] ?? ""] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
-      return reply(200, ["items": keys.map { key -> JSON in
-        ["keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))), "signingPublicKey": ["$bytes": key.base64EncodedString()]]
+      let entries = (deviceKeys[q["did"] ?? ""] ?? [:]).sorted { $0.key < $1.key }
+      return reply(200, ["items": entries.map { deviceId, key -> JSON in
+        [
+          "deviceId": deviceId,
+          "keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))),
+          "signingPublicKey": ["$bytes": key.base64EncodedString()],
+          "status": "active",
+        ]
       }])
-    case "blue.catbird.labyrinth.getMemberDevices":
+    case "blue.catbird.partridge.getMemberDevices":
       // `mls-ds` `member_devices`: `did`'s leaf periods with the chat seqs that added and removed
       // them; only a past or present participant may read the conversation's leaf view.
       let caller = try verifyRead(request, nsid: nsid, rawQuery: rawQuery)
@@ -1305,7 +1310,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       guard let state = conversations[cid] else { return xrpcError(400, "ConversationNotFound", cid) }
       let currentLeaf = (state["leaves"] as? [JSON] ?? []).contains { $0["deviceId"] as? String == device }
       let conversationSpacePrefix =
-        "at:space/\(Self.dsDid)/blue.catbird.labyrinth.conversation/\(cid)-"
+        "at:space/\(Self.dsDid)/blue.catbird.partridge.conversation/\(cid)-"
       if !currentLeaf, statusOverrides.contains(where: {
         $0.value == 403 && $0.key.hasPrefix(conversationSpacePrefix)
       }) {
@@ -1353,9 +1358,9 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   ) throws -> String {
     let (claim, account, _) = try deviceSignedClaim(
       request,
-      header: "catbird-labyrinth-write",
+      header: "catbird-partridge-write",
       deviceField: "actorDeviceId",
-      domain: "CATBIRD-LABYRINTH-WRITE\0"
+      domain: "CATBIRD-PARTRIDGE-WRITE\0"
     )
     guard claim["endpointNsid"] as? String == nsid,
           claim["payloadSha256"] as? String == hex(Data(SHA256.hash(data: body)))
@@ -1389,66 +1394,58 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     vdeviceId: Data,
     recipientPublicKey: Data
   ) throws -> (enc: Data, ciphertext: Data) {
-    guard share.count == 32, vdeviceId.count == 16, recipientPublicKey.count == 32 else {
-      throw Fault(message: "invalid recovery-share HPKE input")
+    guard share.count == 32, vdeviceId.count == 16, recipientPublicKey.count == 1216 else {
+      throw Fault(message: "invalid recovery-share hybrid-PQ input")
     }
-    let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: recipientPublicKey)
-    let ephemeral = Curve25519.KeyAgreement.PrivateKey()
-    let enc = ephemeral.publicKey.rawRepresentation
-    let dh = try ephemeral.sharedSecretFromKeyAgreement(with: recipient).withUnsafeBytes { Data($0) }
-    let kemID = Data("KEM".utf8) + hpkeUInt16(0x0020)
-    let suiteID =
-      Data("HPKE".utf8) + hpkeUInt16(0x0020) + hpkeUInt16(0x0001) + hpkeUInt16(0x0002)
-    let eaePRK = hpkeLabeledExtract(id: kemID, salt: Data(), label: "eae_prk", input: dh)
-    let sharedSecret = try hpkeLabeledExpand(
-      id: kemID,
-      pseudorandomKey: eaePRK,
-      label: "shared_secret",
-      info: enc + recipientPublicKey,
+    guard #available(macOS 26.0, iOS 26.0, *) else {
+      throw Fault(message: "MLKEM768 requires macOS 26 / iOS 26")
+    }
+    let recipPkX = Data(recipientPublicKey.prefix(32))
+    let recipEk = Data(recipientPublicKey.suffix(1184))
+    let recipientX = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: recipPkX)
+    let ephemeralX = Curve25519.KeyAgreement.PrivateKey()
+    let ephPkX = ephemeralX.publicKey.rawRepresentation
+    let ssX = try ephemeralX.sharedSecretFromKeyAgreement(with: recipientX).withUnsafeBytes { Data($0) }
+    guard ssX.contains(where: { $0 != 0 }) else {
+      throw Fault(message: "non-contributory X25519 shared secret")
+    }
+
+    let recipientPQ = try MLKEM768.PublicKey(rawRepresentation: recipEk)
+    let pqEncap = try recipientPQ.encapsulate()
+    let ctPQ = pqEncap.encapsulated
+    let ssPQ = pqEncap.sharedSecret.withUnsafeBytes { Data($0) }
+    let ekSha256 = Data(SHA256.hash(data: recipEk))
+
+    var ikm = Data()
+    ikm.reserveCapacity(64)
+    ikm.append(ssX)
+    ikm.append(ssPQ)
+
+    var info = Data("catbird.partridge.recovery_share.seal.v2:".utf8)
+    info.append(recipPkX)
+    info.append(ekSha256)
+    info.append(ephPkX)
+    info.append(ctPQ)
+
+    let key = HKDF<SHA256>.deriveKey(
+      inputKeyMaterial: SymmetricKey(data: ikm),
+      salt: Data("catbird.partridge.recovery_share.seal.v2".utf8),
+      info: info,
       outputByteCount: 32
-    )
-    let pskIDHash = hpkeLabeledExtract(
-      id: suiteID,
-      salt: Data(),
-      label: "psk_id_hash",
-      input: Data()
-    )
-    let infoHash = hpkeLabeledExtract(
-      id: suiteID,
-      salt: Data(),
-      label: "info_hash",
-      input: Data("catbird.labyrinth.recovery_share.seal.v1".utf8)
-    )
-    let keyScheduleContext = Data([0]) + pskIDHash + infoHash
-    let secret = hpkeLabeledExtract(
-      id: suiteID,
-      salt: sharedSecret,
-      label: "secret",
-      input: Data()
-    )
-    let key = try hpkeLabeledExpand(
-      id: suiteID,
-      pseudorandomKey: secret,
-      label: "key",
-      info: keyScheduleContext,
-      outputByteCount: 32
-    )
-    let baseNonce = try hpkeLabeledExpand(
-      id: suiteID,
-      pseudorandomKey: secret,
-      label: "base_nonce",
-      info: keyScheduleContext,
-      outputByteCount: 12
     )
     var aad = Data(account.utf8)
     aad.append(0)
     aad.append(vdeviceId)
     let box = try AES.GCM.seal(
       share,
-      using: SymmetricKey(data: key),
-      nonce: AES.GCM.Nonce(data: baseNonce),
+      using: key,
+      nonce: try AES.GCM.Nonce(data: Data(repeating: 0, count: 12)),
       authenticating: aad
     )
+    var enc = Data()
+    enc.reserveCapacity(1120)
+    enc.append(ephPkX)
+    enc.append(ctPQ)
     return (enc, box.ciphertext + box.tag)
   }
 
@@ -1953,7 +1950,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     rawQuery: String,
     requiresActorDeviceQuery: Bool = true
   ) throws -> String {
-    let (claim, account, _) = try deviceSignedClaim(request, header: "catbird-labyrinth-read", deviceField: "deviceId", domain: "CATBIRD-LABYRINTH-READ\0")
+    let (claim, account, _) = try deviceSignedClaim(request, header: "catbird-partridge-read", deviceField: "deviceId", domain: "CATBIRD-PARTRIDGE-READ\0")
     let pairs = decodedPairs(rawQuery)
     let actors = pairs.filter { $0.0 == "actorDeviceId" }.map(\.1)
     let actorQueryMatches = requiresActorDeviceQuery

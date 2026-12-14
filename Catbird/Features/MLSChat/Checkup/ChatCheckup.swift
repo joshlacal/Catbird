@@ -249,6 +249,12 @@ struct ChatCheckupSnapshot: Equatable, Sendable {
   var restoreQueued = false
   /// The account's other approved devices that haven't been used in a long time.
   var staleDevices: [DeviceApprovalPeer] = []
+  /// Sibling devices flagged unrecognized by the chat library or key/witness cross-check.
+  var unrecognizedDevices: [DeviceApprovalPeer] = []
+  /// Sibling devices present only on the account's PDS without a matching chat server entry.
+  var pdsOnlyDevices: [DeviceApprovalPeer] = []
+  /// Sibling devices observed on the public firehose witness but hidden by the account's PDS.
+  var witnessAnomalyDevices: [DeviceApprovalPeer] = []
   var backup: BackupHealthState?
   /// What Backup & Recovery says about `backup`.
   var backupMessage: String?
@@ -470,6 +476,31 @@ enum ChatCheckup {
   }
 
   private static func devices(_ snapshot: ChatCheckupSnapshot) -> ChatCheckupResult {
+    if !snapshot.witnessAnomalyDevices.isEmpty {
+      let count = snapshot.witnessAnomalyDevices.count
+      let title = count == 1
+        ? String(localized: "Firehose witness detected a hidden device", comment: "Chat Checkup witness split-view anomaly title")
+        : String(localized: "Firehose witness detected \(count) hidden devices", comment: "Chat Checkup witness split-view anomaly title")
+      return .needsYou(ChatCheckupProblem(
+        title: title,
+        message: String(localized: "The public firehose witness saw an active device that your account server did not list. Open Devices and remove any device you don’t recognize immediately.", comment: "Chat Checkup witness split-view anomaly message"),
+        actions: [.openDevices],
+        blocksLaterChecks: false
+      ))
+    }
+    if !snapshot.unrecognizedDevices.isEmpty || !snapshot.pdsOnlyDevices.isEmpty {
+      let flagged = snapshot.unrecognizedDevices.isEmpty ? snapshot.pdsOnlyDevices : snapshot.unrecognizedDevices
+      let first = flagged[0]
+      let title = flagged.count == 1
+        ? String(localized: "\(first.displayName) is unrecognized", comment: "Chat Checkup unrecognized device title")
+        : String(localized: "\(flagged.count) unrecognized devices on your account", comment: "Chat Checkup unrecognized devices title")
+      return .needsYou(ChatCheckupProblem(
+        title: title,
+        message: String(localized: "Review your devices and remove any you don’t recognize so only your devices can read your encrypted chats.", comment: "Chat Checkup unrecognized device message"),
+        actions: [.openDevices],
+        blocksLaterChecks: false
+      ))
+    }
     guard let first = snapshot.staleDevices.first else {
       return passed(.devices, snapshot, String(localized: "No old devices are left on your account.", comment: "Chat Checkup result"))
     }

@@ -101,8 +101,17 @@ struct RestoreBackupSheet: View {
   // MARK: - Step 1: Choose Method
 
   private var primaryMethod: BackupRecoveryMethodOrder.Method {
-    BackupRecoveryMethodOrder.restorePrimary(
-      accountHasPasskey: viewModel.hasPasskeyConfigured ? true : viewModel.serverHasPasskey,
+    if viewModel.hasIncompatibleExternalPasskeyOnly {
+      return .recoveryCode
+    }
+    let hasCompatiblePasskey: Bool?
+    if viewModel.compatiblePasskeyBundles != nil {
+      hasCompatiblePasskey = viewModel.hasCompatiblePasskeyForThisApp
+    } else {
+      hasCompatiblePasskey = viewModel.hasPasskeyConfigured ? true : viewModel.serverHasPasskey
+    }
+    return BackupRecoveryMethodOrder.restorePrimary(
+      accountHasPasskey: hasCompatiblePasskey,
       accountHasRecoveryCode: viewModel.hasRecoveryCodeConfigured
     )
   }
@@ -211,12 +220,26 @@ struct RestoreBackupSheet: View {
         CatbirdNotice(tone: .danger, message: Text(error))
       }
 
-      switch primaryMethod {
-      case .passkey:
-        passkeyOption(isPrimary: true)
-      case .recoveryCode:
+      if viewModel.hasIncompatibleExternalPasskeyOnly {
+        CatbirdNotice(
+          tone: .info,
+          title: Text(String(localized: "Passkey Created in Another App")),
+          message: Text(
+            String(
+              localized: "Your backup passkey belongs to a different app domain and can’t be unlocked in Catbird. Link from another device with a QR code, or enter your 40-character recovery code instead."
+            )
+          )
+        )
+        .accessibilityIdentifier("partridge-restore-incompatible-passkey-notice")
         recoveryCodeOption
-        passkeyOption(isPrimary: false)
+      } else {
+        switch primaryMethod {
+        case .passkey:
+          passkeyOption(isPrimary: true)
+        case .recoveryCode:
+          recoveryCodeOption
+          passkeyOption(isPrimary: false)
+        }
       }
 
       // Link from Another Device

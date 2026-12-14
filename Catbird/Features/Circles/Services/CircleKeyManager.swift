@@ -4,7 +4,7 @@ import OSLog
 import Petrel
 import PetrelCatbird
 
-/// Multi-device sync bridge for encrypted `blue.catbird.labyrinth.circleOwnerState`
+/// Multi-device sync bridge for encrypted `blue.catbird.partridge.circleOwnerState`
 /// records stored inside the owner's personal Labyrinth mailbox Space.
 protocol CircleOwnerStateSyncing: Sendable {
   func getOwnerState(circleId: String) async throws -> CircleOwnerStateDto?

@@ -178,6 +178,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private static let fallbackDecoder = JSONDecoder()
 
   @ObservationIgnored private var confirmedMessages: [MLSMessageAdapter] = []
+  /// Inline non-blocking security notices injected from `PlatformChangeEvent` (`P0 S4`).
+  @ObservationIgnored private var securitySystemMessages: [MLSMessageAdapter] = []
+  @ObservationIgnored private var appliedSecurityEventIDs: Set<UInt64> = []
+  @ObservationIgnored private var lastObservedSecurityEventRevision: UInt64 = 0
   @ObservationIgnored private var confirmedIndexByID: [String: Int] = [:]
   private(set) var pendingSends: [PendingMLSSend] = []
   @ObservationIgnored private var pendingIDAliases: [String: String] = [:]
@@ -460,22 +464,35 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     confirmedIndexByID = byConfirmedIndex
 
-    if pendingSends.isEmpty && !hasAliasedDiffableID {
+    if pendingSends.isEmpty && securitySystemMessages.isEmpty && !hasAliasedDiffableID {
       messagesIndexByID = byConfirmedIndex
       messages = confirmedMessages
       return
     }
 
+    var baseMessages = confirmedMessages
+    if !securitySystemMessages.isEmpty {
+      var existingIDs = Set(baseMessages.map(\.id))
+      var appended = false
+      for secMsg in securitySystemMessages where existingIDs.insert(secMsg.id).inserted {
+        baseMessages.append(secMsg)
+        appended = true
+      }
+      if appended {
+        baseMessages = MLSMessageAdapter.sortedForDisplay(baseMessages)
+      }
+    }
+
     let visible: [MLSMessageAdapter]
     if pendingSends.isEmpty {
-      visible = confirmedMessages
+      visible = baseMessages
     } else {
       let pending = pendingAdapters(confirmedIndexByID: byConfirmedIndex)
       if pending.isEmpty {
-        visible = confirmedMessages
+        visible = baseMessages
       } else {
-        var combined = confirmedMessages
-        combined.reserveCapacity(confirmedMessages.count + pending.count)
+        var combined = baseMessages
+        combined.reserveCapacity(baseMessages.count + pending.count)
         combined.append(contentsOf: pending)
         visible = combined
       }
@@ -998,7 +1015,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     guard !isObservingCoordinator else { return }
     isObservingCoordinator = true
     lastObservedChangeRevision = coordinator.changeRevision
+    lastObservedSecurityEventRevision = coordinator.securityEventRevision
     lastObservedDarwinWakeupCount = coordinator.darwinWakeupCount
+    syncSecurityEventsFromCoordinator(coordinator)
     observeNextCoordinatorChange(coordinator, observationID: observationID)
     startActiveConversationLiveSyncIfNeeded(coordinator, observationID: observationID)
   }
@@ -1052,17 +1071,25 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     withObservationTracking {
       _ = coordinator.changeRevision
+      _ = coordinator.securityEventRevision
       _ = coordinator.darwinWakeupCount
     } onChange: { [weak self, weak coordinator] in
       Task { @MainActor [weak self, weak coordinator] in
         guard let self, let coordinator, self.observationID == observationID else { return }
         let currentRev = coordinator.changeRevision
+        let currentSecRev = coordinator.securityEventRevision
         let currentDarwin = coordinator.darwinWakeupCount
         let revDelta = currentRev &- self.lastObservedChangeRevision
+        let secDelta = currentSecRev &- self.lastObservedSecurityEventRevision
         let darwinDelta = currentDarwin - self.lastObservedDarwinWakeupCount
         self.lastObservedChangeRevision = currentRev
+        self.lastObservedSecurityEventRevision = currentSecRev
         self.lastObservedDarwinWakeupCount = currentDarwin
         self.observeNextCoordinatorChange(coordinator, observationID: observationID)
+
+        if secDelta > 0 {
+          self.syncSecurityEventsFromCoordinator(coordinator)
+        }
 
         if darwinDelta == 0 && revDelta == 0 {
           return
@@ -1082,7 +1109,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
             guard updatedConvoId == self.conversationId else { return }
             return
           case .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded,
-               .inviteLinksUpdated, .joinRequestsUpdated:
+               .inviteLinksUpdated, .joinRequestsUpdated, .unrecognizedOwnDeviceDetected:
+            return
+          case .unexpectedOwnLeafAdded(let updatedConvoId, _),
+               .peerDeviceAdded(let updatedConvoId, _, _):
+            guard updatedConvoId == self.conversationId else { return }
+            return
+          case .peerIdentityKeyChanged:
             return
           case .conversationsUpdated, .requestsUpdated, .resumed:
             needsConsentCheck = true
@@ -1096,6 +1129,90 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           allowRemoteReadAck: true
         )
       }
+    }
+  }
+
+  /// Translates `PlatformChangeEvent` security notices recorded on `coordinator` into
+  /// non-blocking inline system messages for this conversation (`P0 S4`).
+  func syncSecurityEventsFromCoordinator(_ coordinator: MLSClientCoordinator) {
+    applySecurityEvents(coordinator.recentSecurityEvents)
+  }
+
+  func applySecurityEvents(_ events: [MLSSecurityChangeEvent]) {
+    let participantSet = Set(participantDIDs.map { MLSProfileEnricher.canonicalDID($0) })
+    var didAppend = false
+    for entry in events {
+      guard !appliedSecurityEventIDs.contains(entry.id) else { continue }
+      let systemMessage: MLSSystemMessage?
+      switch entry.event {
+      case .peerDeviceAdded(let cid, let peerDid, let deviceId) where cid == conversationId:
+        systemMessage = MLSSystemMessage(
+          id: "mls-sec-\(entry.id)",
+          conversationId: conversationId,
+          type: .deviceAdded,
+          timestamp: entry.occurredAt,
+          actorDID: nil,
+          targetDID: MLSProfileEnricher.canonicalDID(peerDid),
+          infoText: String(deviceId.prefix(8))
+        )
+      case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
+        systemMessage = MLSSystemMessage(
+          id: "mls-sec-\(entry.id)",
+          conversationId: conversationId,
+          type: .unexpectedOwnLeafAdded,
+          timestamp: entry.occurredAt,
+          actorDID: nil,
+          targetDID: currentUserRootDID,
+          infoText: String(deviceId.prefix(8))
+        )
+      case .peerIdentityKeyChanged(let peerDid):
+        let canonicalPeer = MLSProfileEnricher.canonicalDID(peerDid)
+        guard !canonicalPeer.isEmpty, participantSet.contains(canonicalPeer) else { continue }
+        systemMessage = MLSSystemMessage(
+          id: "mls-sec-\(entry.id)",
+          conversationId: conversationId,
+          type: .peerIdentityKeyChanged,
+          timestamp: entry.occurredAt,
+          actorDID: nil,
+          targetDID: canonicalPeer,
+          infoText: nil
+        )
+      default:
+        continue
+      }
+
+      guard let systemMessage else { continue }
+      appliedSecurityEventIDs.insert(entry.id)
+      let displayText = systemMessage.displayText(
+        profiles: profileCache,
+        currentUserDID: currentUserRootDID
+      )
+      let adapter = MLSMessageAdapter(
+        id: systemMessage.id,
+        convoID: conversationId,
+        text: displayText,
+        senderDID: systemMessage.targetDID ?? currentUserRootDID,
+        currentUserDID: currentUserDID,
+        sentAt: systemMessage.timestamp,
+        isSystemMessage: true,
+        isEdited: false,
+        editedAt: nil,
+        senderProfile: nil,
+        reactions: [],
+        embed: nil,
+        replyToMessageID: nil,
+        replyContext: nil,
+        sendState: .sent,
+        epoch: 0,
+        sequence: 0,
+        diffableID: nil,
+        precomputedIsFromCurrentUser: false
+      )
+      securitySystemMessages.append(adapter)
+      didAppend = true
+    }
+    if didAppend {
+      rebuildVisibleMessages()
     }
   }
 

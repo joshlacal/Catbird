@@ -73,25 +73,31 @@ public enum CatbirdOAuthScopes: Sendable {
   ]
 
   /// Canonical ATProto Spaces personal mailbox scope (`3a`), including
-  /// `collection=blue.catbird.labyrinth.inviteLinkSecret` for cross-device admin
+  /// `collection=blue.catbird.partridge.inviteLinkSecret` for cross-device admin
   /// invite-link secret sync (`Spec §5.3`). Kept in exact byte-for-byte parity
   /// with `MLSAppGroupStorage.requiredSpacesScopes` and `nest`.
-  public static let labyrinthMailboxScope =
-    "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.inviteLinkSecret&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete"
+  public static let partridgeMailboxScope =
+    "space:blue.catbird.partridge.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.circleOwnerState&collection=blue.catbird.partridge.device&collection=blue.catbird.partridge.epoch&collection=blue.catbird.partridge.epochMember&collection=blue.catbird.partridge.inviteLinkSecret&collection=blue.catbird.partridge.otcSession&collection=blue.catbird.partridge.ownerBatch&collection=blue.catbird.partridge.readState&collection=blue.catbird.partridge.virtualDevice&manage=create&manage=delete"
+
+  /// Legacy source-level alias for `partridgeMailboxScope`.
+  public static let labyrinthMailboxScope = partridgeMailboxScope
 
   /// Canonical ATProto Spaces conversation archive scope.
-  public static let labyrinthConversationScope =
-    "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek"
+  public static let partridgeConversationScope =
+    "space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek"
 
-  /// Required Spaces & Labyrinth scopes requested progressively when encrypted chat is opted in.
+  /// Legacy source-level alias for `partridgeConversationScope`.
+  public static let labyrinthConversationScope = partridgeConversationScope
+
+  /// Required Spaces & Partridge scopes requested progressively when encrypted chat is opted in.
   public static let requiredSpacesScopes: [String] = [
     "atproto",
     "blob:*/*",
-    "repo:blue.catbird.labyrinth.mailboxKeys",
+    "repo:blue.catbird.partridge.mailboxKeys",
     "repo:blue.catbird.chat.device?action=create",
     "repo:blue.catbird.chat.deviceRevocation?action=create",
-    labyrinthMailboxScope,
-    labyrinthConversationScope,
+    partridgeMailboxScope,
+    partridgeConversationScope,
   ]
 
   /// Resolves the active sign-in profile from runtime overrides or `defaultSignInProfile`.

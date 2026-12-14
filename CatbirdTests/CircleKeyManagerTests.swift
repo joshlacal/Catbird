@@ -192,7 +192,7 @@ actor ScriptedCircleCrypto: CircleCrypto {
     let headB64 = head.base64EncodedString()
     return """
     {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(keyVersion),\
-    "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+    "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
     "recipients":[{"$bytes":"AAEC"}],"reason":"\(reason)",\
     "createdAt":"\(ATProtocolDate(date: createdAt).iso8601String)"}
     """
@@ -478,7 +478,7 @@ struct CircleKeyManagerTests {
     let record = """
     { "createdAt":"2026-11-07T12:00:00.000Z", "$type":"blue.catbird.circle.key", "circleId":"3l7familycirc",\
      "keyVersion":1, "futureField":{"note":"a \\"quoted\\" } brace"},\
-     "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(head)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(head)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+     "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(head)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(head)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
      "recipients":[{"$bytes":"AAEC"}], "reason":"created" }
     """
     let body = """

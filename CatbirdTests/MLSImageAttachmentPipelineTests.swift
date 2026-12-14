@@ -145,7 +145,7 @@ struct MLSImageAttachmentPipelineTests {
     let encrypted = try BlobCrypto.encrypt(plaintext: plaintext)
     let expectedCID = CID.fromBlob(encrypted.ciphertext)
 
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/convo123-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/convo123-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let viewerDID = "did:plc:6x2t6llidn5hj56zhrtd7qnv"
     let deviceId = "550e8400-e29b-41d4-a716-446655440000"
@@ -278,7 +278,7 @@ struct MLSImageAttachmentPipelineTests {
   func cachedCredentialRefreshesOnceOn401() async throws {
     let payload = Data("encrypted-blob-payload".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/retry-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/retry-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -337,7 +337,7 @@ struct MLSImageAttachmentPipelineTests {
     let original = Data("valid-ciphertext-bytes".utf8)
     let tampered = Data("tampered-ciphertext-bytes".utf8)
     let expectedCID = CID.fromBlob(original)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/cidcheck-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/cidcheck-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: expectedCID.string)
 
@@ -375,7 +375,7 @@ struct MLSImageAttachmentPipelineTests {
   func relayed404PropagatesWithoutRetry() async throws {
     let payload = Data("missing-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/missing-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/missing-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -416,7 +416,7 @@ struct MLSImageAttachmentPipelineTests {
     let payload = Data("mailbox-encrypted-blob".utf8)
     let cid = CID.fromBlob(payload)
     let ownerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
-    let spaceURI = "at:space/\(ownerDID)/blue.catbird.labyrinth.mailbox/self"
+    let spaceURI = "at:space/\(ownerDID)/blue.catbird.partridge.mailbox/self"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: ownerDID, cid: cid.string)
 
     let recorder = Recorder()
@@ -563,7 +563,7 @@ struct MLSImageAttachmentPipelineTests {
   func concurrentColdCacheStampedeCoalescesCredentialAndUsesUniqueReadTokens() async throws {
     let payload = Data("stampede-encrypted-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/stampede-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/stampede-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
     let callerCount = 8
@@ -652,7 +652,7 @@ struct MLSImageAttachmentPipelineTests {
   func concurrent401RetriesCoalesceSingleRefresh() async throws {
     let payload = Data("concurrent-401-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/retry-coalesce-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/retry-coalesce-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
     let concurrentCallers = 4
@@ -760,7 +760,7 @@ struct MLSImageAttachmentPipelineTests {
   func coldCacheOverlapsIndependentPDSCallsConcurrently() async throws {
     let payload = Data("parallel-pds-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/parallel-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/parallel-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -802,7 +802,7 @@ struct MLSImageAttachmentPipelineTests {
   func prewarmedReadAuthIsSingleUseAndRespects38SecondLimit() async throws {
     let payload = Data("prewarm-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/prewarm-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/prewarm-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -887,7 +887,7 @@ struct MLSImageAttachmentPipelineTests {
   func invalidateAllCredentialsCancelsInFlightFencesStaleCacheAndClearsPrewarm() async throws {
     let payload = Data("invalidate-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/invalidate-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/invalidate-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -991,7 +991,7 @@ struct MLSImageAttachmentPipelineTests {
   func cancellingOneCallerDoesNotAbortSharedCredentialExchange() async throws {
     let payload = Data("cancel-isolation-blob".utf8)
     let cid = CID.fromBlob(payload)
-    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/cancel-0"
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/cancel-0"
     let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
     let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
 
@@ -1081,7 +1081,7 @@ struct MLSImageAttachmentPipelineTests {
 
     let cache = MLSImageCache(baseCacheDir: tempDir)
     let userDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
-    let spaceLocator = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/019abc-0|did:plc:6x2t6llidn5hj56zhrtd7qnv|bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+    let spaceLocator = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/019abc-0|did:plc:6x2t6llidn5hj56zhrtd7qnv|bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
     let imageData = try Self.makeTestImageData(width: 32, height: 24, type: .png)
 
     await cache.put(blobId: spaceLocator, userDID: userDID, imageData: imageData)

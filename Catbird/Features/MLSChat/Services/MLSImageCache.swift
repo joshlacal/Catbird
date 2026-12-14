@@ -158,7 +158,7 @@ final class MLSImageCache: Sendable {
   }
 
   /// Maps any blob identifier — including Space blob locators containing `/` and `|`
-  /// (`at:space/did:web:.../blue.catbird.labyrinth.conversation/...|did:plc:...|bafkrei...`) —
+  /// (`at:space/did:web:.../blue.catbird.partridge.conversation/...|did:plc:...|bafkrei...`) —
   /// to a flat, collision-resistant filename safe for the local filesystem.
   fileprivate static func diskFileName(for blobId: String) -> String {
     let digest = SHA256.hash(data: Data(blobId.utf8))

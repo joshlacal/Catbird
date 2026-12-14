@@ -6,6 +6,28 @@ import PetrelCatbird
 
 // MARK: - Loading
 
+extension DeviceSecurityRow {
+  init(registered: RegisteredDeviceInfo) {
+    self.init(
+      deviceId: registered.deviceId,
+      deviceName: registered.deviceName,
+      status: registered.status,
+      isCurrentDevice: registered.isCurrentDevice,
+      unrecognized: registered.unrecognized
+    )
+  }
+
+  init(approvalRow: OwnDeviceApprovalRow) {
+    self.init(
+      deviceId: approvalRow.deviceId,
+      deviceName: approvalRow.deviceName,
+      status: approvalRow.status.rawValue,
+      isCurrentDevice: false,
+      unrecognized: false
+    )
+  }
+}
+
 extension OwnDeviceApprovalRow {
   /// A row from the chat library's signed device list, or nil for a row the chat server
   /// didn't report (`pds_only`, `ds_unavailable`) or a status this screen doesn't know.
@@ -90,6 +112,9 @@ final class DeviceApprovalModel {
   }
 
   private(set) var state: DeviceApprovalState?
+  /// Persistent non-dismissible security alert whenever any sibling is unrecognized,
+  /// `pds_only`, `witness_only`, or `pending_approval`.
+  private(set) var securityAlert: DeviceSecurityAlert?
   var presentedSheet: Sheet?
   let signOutPreflight = SignOutPreflightCoordinator()
   private(set) var restoreQueued = false
@@ -98,13 +123,23 @@ final class DeviceApprovalModel {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "DeviceApproval")
 
-  init(initialState: DeviceApprovalState? = nil) {
+  init(
+    initialState: DeviceApprovalState? = nil,
+    initialSecurityAlert: DeviceSecurityAlert? = nil
+  ) {
     self.state = initialState
+    self.securityAlert = initialSecurityAlert
   }
 
   var copy: DeviceApprovalCopy? {
     guard let state else { return nil }
     return DeviceApprovalCopy.make(for: state, restoreQueued: restoreQueued)
+  }
+
+  /// True when either the persistent device security banner or the device approval card
+  /// should be shown at the top of Messages.
+  var hasVisibleBanner: Bool {
+    securityAlert != nil || copy != nil
   }
 
   /// Restarts the self-approval wait whenever the due date or the queued restore changes.
@@ -118,29 +153,45 @@ final class DeviceApprovalModel {
           let deviceId = AppState.existingMLSDeviceID(for: appState.userDID)
     else {
       state = nil
+      securityAlert = nil
       restoreQueued = false
       return
     }
 
     var loaded: DeviceApprovalState?
+    var loadedAlert: DeviceSecurityAlert?
     var queued = false
     if let coordinator = await appState.getOrOpenMLSCoordinator() {
       do {
-        // Single signed `listDevices()` pass computes approval state AND verifies signer identity,
-        // avoiding the redundant back-to-back `getOwnDevices` request pair.
+        // Single signed `listDevices()` pass computes approval state, witness/ghost-device
+        // security alerts, AND verifies signer identity.
         let registeredDevices = try await coordinator.listDevices()
         if appState.mlsDeviceIdentityMismatch {
           appState.mlsDeviceIdentityMismatch = false
         }
+        loadedAlert = DeviceSecurityAlert.evaluate(
+          currentDeviceId: deviceId,
+          rows: registeredDevices.map(DeviceSecurityRow.init(registered:))
+        )
         let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
         if !rows.isEmpty {
           loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
         } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
           loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+          if loadedAlert == nil {
+            loadedAlert = DeviceSecurityAlert.evaluate(
+              currentDeviceId: deviceId,
+              rows: unsigned.rows.map(DeviceSecurityRow.init(approvalRow:))
+            )
+          }
         }
       } catch {
         if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
           loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+          loadedAlert = DeviceSecurityAlert.evaluate(
+            currentDeviceId: deviceId,
+            rows: unsigned.rows.map(DeviceSecurityRow.init(approvalRow:))
+          )
         }
         // `loaded` is non-nil only when the server's device list holds this device.
         let currentDeviceKnownOnServer = loaded != nil
@@ -159,10 +210,14 @@ final class DeviceApprovalModel {
       }
     } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
       loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+      loadedAlert = DeviceSecurityAlert.evaluate(
+        currentDeviceId: deviceId,
+        rows: unsigned.rows.map(DeviceSecurityRow.init(approvalRow:))
+      )
     }
-    // Set both together, so the view never sees a brief "nothing queued" that would restart
-    // the self-approval task and publish again in a loop.
+    // Set together so the view never sees a transient gap that restarts self-approval tasks.
     state = loaded
+    securityAlert = loadedAlert
     restoreQueued = queued
   }
 

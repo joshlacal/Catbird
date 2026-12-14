@@ -48,6 +48,8 @@
     @State var showingGroupInfo = false
     @State var showingLabyrinthSettings = false
     @State var showingChatCheckup = false
+    @State var showingDeviceManagementSheet = false
+    @State var peerRepinTarget: MLSPeerRepinTarget?
     @State private var showingLeaveConfirmation = false
     @State private var blockTarget: MLSConversationModerationTarget?
     @State private var memberToRemove: MLSParticipantViewModel?
@@ -253,6 +255,34 @@
         }
         .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
           controller.handleCoordinatorChangeEvent(event, appState: appState)
+        }
+        .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+          controller.syncSecurityAlerts(
+            from: appState.mlsCoordinator,
+            currentUserDID: appState.userDID
+          )
+        }
+        .onChange(of: controller.memberDIDs) { _, _ in
+          controller.syncSecurityAlerts(
+            from: appState.mlsCoordinator,
+            currentUserDID: appState.userDID
+          )
+        }
+        .sheet(isPresented: $showingDeviceManagementSheet) {
+          NavigationStack {
+            DeviceManagementView(showsModalDoneButton: true)
+          }
+          .environment(appState)
+          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+        }
+        .sheet(item: $peerRepinTarget) { target in
+          MLSPeerRepinSheet(
+            target: target,
+            coordinator: appState.mlsCoordinator
+          ) { repinnedDID in
+            controller.markPeerRepinned(repinnedDID)
+          }
+          .environment(appState)
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
           if let targetID = note.object as? String, targetID == conversationId {

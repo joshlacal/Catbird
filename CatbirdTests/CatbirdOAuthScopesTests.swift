@@ -83,12 +83,13 @@ struct CatbirdOAuthScopesTests {
     #expect(Set(legacyWithSpaces).isSuperset(of: Set(MLSAppGroupStorage.requiredSpacesScopes)))
   }
 
-  @Test("Spaces mailbox scope includes blue.catbird.labyrinth.inviteLinkSecret with exact CatbirdMLSCore parity (3a)")
+  @Test("Spaces mailbox scope includes blue.catbird.partridge.inviteLinkSecret with exact CatbirdMLSCore parity (3a)")
   func inviteLinkSecretScopeParity() {
-    #expect(CatbirdOAuthScopes.labyrinthMailboxScope.contains("collection=blue.catbird.labyrinth.inviteLinkSecret"))
+    #expect(CatbirdOAuthScopes.partridgeMailboxScope.contains("collection=blue.catbird.partridge.inviteLinkSecret"))
+    #expect(CatbirdOAuthScopes.requiredSpacesScopes.contains("repo:blue.catbird.partridge.mailboxKeys"))
     #expect(CatbirdOAuthScopes.requiredSpacesScopes == MLSAppGroupStorage.requiredSpacesScopes)
     let combined = CatbirdOAuthScopes.signInScopes(for: .granular, includeSpaces: true)
-    #expect(combined.contains(CatbirdOAuthScopes.labyrinthMailboxScope))
+    #expect(combined.contains(CatbirdOAuthScopes.partridgeMailboxScope))
   }
 
   @Test("Default sign-in profile stays legacy for live safety until client metadata updates")
