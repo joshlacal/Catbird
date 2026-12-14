@@ -187,6 +187,11 @@ class BranchPinsAndSandboxingTests(unittest.TestCase):
     self.assertIn("$(SRCROOT)/scripts/xcode/dsym-outputs.xcfilelist", pbxproj)
     self.assertTrue((REPO_ROOT / "scripts/xcode/dsym-inputs.xcfilelist").is_file())
     self.assertTrue((REPO_ROOT / "scripts/xcode/dsym-outputs.xcfilelist").is_file())
+    self.assertNotIn(
+        'find \\"$BUILT_PRODUCTS_DIR\\"',
+        pbxproj,
+        msg="Run Script phase must not crawl BUILT_PRODUCTS_DIR under ENABLE_USER_SCRIPT_SANDBOXING=YES",
+    )
 
   def test_zero_skip_macro_validation_in_github_dir(self):
     for path in (REPO_ROOT / ".github").rglob("*.yml"):
