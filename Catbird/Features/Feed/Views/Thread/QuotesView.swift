@@ -31,9 +31,14 @@ struct QuotesView: View {
                 ProgressView()
                     .padding()
             } else if let initialError, quotes.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Quotes", error: initialError) {
-                    Task { await loadQuotes() }
-                }
+        ErrorStateView(
+          error: initialError,
+          title: String(localized: "Couldn’t Load Quotes", comment: "Error state title when quotes fail to load"),
+          action: String(localized: "load quotes", comment: "Action phrase for error message when quotes fail to load"),
+          retryAction: {
+            Task { await loadQuotes() }
+          }
+        )
             } else if quotes.isEmpty, hasLoaded {
                 Text("No quotes yet")
                     .padding()

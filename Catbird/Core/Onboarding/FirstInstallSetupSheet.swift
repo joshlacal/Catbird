@@ -364,10 +364,20 @@ final class FirstInstallSetupExecutor {
         return .finished
       } catch {
         logger.error("Encrypted chat setup failed during first-install setup: \(error.localizedDescription)")
+        let message =
+          UserFacingError.message(
+            for: error,
+            action: String(
+              localized: "set up encrypted chat",
+              comment: "Action phrase when encrypted chat setup fails during onboarding")
+          )
+          ?? String(
+            localized: "Couldn’t set up encrypted chat. Try again.",
+            comment: "Fallback error when encrypted chat setup fails during onboarding")
         return .needsAttention(
           FirstInstallSetupInlineIssue(
             tone: .danger,
-            message: error.localizedDescription
+            message: message
           )
         )
       }
@@ -401,10 +411,19 @@ final class FirstInstallSetupExecutor {
           logger.info("Spaces authorization cancelled during first-install setup")
         } catch {
           logger.error("Enabling Circles failed during first-install setup: \(error.localizedDescription)")
+          let message =
+            UserFacingError.message(
+              for: error,
+              action: String(
+                localized: "enable Spaces", comment: "Action phrase when enabling Spaces fails during onboarding")
+            )
+            ?? String(
+              localized: "Couldn’t enable Spaces. Try again.",
+              comment: "Fallback error when enabling Spaces fails during onboarding")
           return .needsAttention(
             FirstInstallSetupInlineIssue(
               tone: .danger,
-              message: error.localizedDescription
+              message: message
             )
           )
         }

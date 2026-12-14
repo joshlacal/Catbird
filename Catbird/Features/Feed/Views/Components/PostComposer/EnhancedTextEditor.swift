@@ -395,7 +395,7 @@ struct ModernTextEditor: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Color.systemBackground)
-                    .cornerRadius(8)
+            .catbirdClip(.sm)
                 }
                 .buttonStyle(PlainButtonStyle())
             }
@@ -403,7 +403,7 @@ struct ModernTextEditor: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .background(Color.systemGray6)
-        .cornerRadius(12)
+      .catbirdClip(.md)
         .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
     }
     

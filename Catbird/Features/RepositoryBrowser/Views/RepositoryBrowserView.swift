@@ -1,6 +1,9 @@
-import SwiftUI
+import OSLog
 import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
+
+private let repositoryBrowserLogger = Logger(subsystem: "blue.catbird", category: "RepositoryBrowserView")
 
 // MARK: - Repository Browser
 
@@ -236,11 +239,15 @@ struct RepositoryBrowserView: View {
             }
 
         } catch {
+      repositoryBrowserLogger.error("Repository CAR parsing failed: \(error.localizedDescription)")
             await MainActor.run {
                 viewModel?.isLoading = false
-                viewModel?.errorMessage = String(
-                    localized: "Parsing failed: \(error.localizedDescription)",
-                    comment: "Error when repository CAR parsing fails. Placeholder is the error description."
+        viewModel?.errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "parse repository backup",
+            comment: "Action phrase for error when repository CAR parsing fails."
+          )
                 )
             }
         }

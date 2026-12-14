@@ -635,11 +635,7 @@ struct ChatSettingsView: View {
           // is reported, never stored as an opt-out.
           try await appState.optInToMLSChat()
           if let eligibility = appState.spacesEligibility, !eligibility.eligible {
-            throw NSError(
-              domain: "ChatSettings",
-              code: 1,
-              userInfo: [NSLocalizedDescriptionKey: eligibility.userMessage]
-            )
+            throw ChatSettingsOptInError.ineligible(eligibility.userMessage)
           }
           logger.info("Successfully enabled MLS chat for account: \(userDID.prefix(20))...")
         } else {
@@ -655,9 +651,8 @@ struct ChatSettingsView: View {
         logger.error("Failed to toggle opt-in status: \(error.localizedDescription)")
         await MainActor.run {
           isTogglingOptIn = false
-          errorMessage = (error as NSError).domain == "ChatSettings"
-            ? error.localizedDescription
-            : optIn
+          errorMessage =
+            optIn
             ? (UserFacingError.message(for: error, action: "turn on encrypted chat")
               ?? String(localized: "Couldn’t turn on encrypted chat. Please try again.", comment: "Error when turning encrypted chat on fails"))
             : (UserFacingError.message(for: error, action: "turn off encrypted chat")
@@ -841,6 +836,17 @@ struct ChatDataExportView: View {
           }
         }
       }
+    }
+  }
+}
+
+private enum ChatSettingsOptInError: UserFacingLocalizedError {
+  case ineligible(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .ineligible(let message):
+      return message
     }
   }
 }

@@ -233,6 +233,7 @@
               .opacity(animate ? 1 : 0.4)
               .catbirdAnimation(
                 Motion.enter.repeatForever().delay(Double(index) * 0.15),
+                reducedFallback: nil,
                 value: animate
               )
           }

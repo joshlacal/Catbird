@@ -32,6 +32,7 @@ struct FeedPostRow: View, Identifiable {
     @Environment(AppState.self) private var appState
     @Environment(\.feedInteractionTarget) private var feedInteractionTarget
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
+  @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
     @State private var isSmartFilterRevealed = false
 
     private var effectiveInvalidateHeight: (() -> Void)? {
@@ -87,8 +88,10 @@ struct FeedPostRow: View, Identifiable {
                     path: $navigationPath
                 )
                 .environment(\.invalidateFeedRowHeight, effectiveInvalidateHeight)
-                .contentShape(Rectangle())
-                .onTapGesture {
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openPost,
+          isEnabled: !isReadOnlyPreview
+        ) {
                     if let fvp = try? viewModel.post.feedViewPost {
                         ThreadManager.storePrefillPost(fvp.post, userDID: appState.userDID)
                     }

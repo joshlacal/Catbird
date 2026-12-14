@@ -126,6 +126,10 @@ final class SceneNavigationContext {
   private(set) var isInvalidated = false
 
   @ObservationIgnored private weak var appState: AppState?
+  /// Hook supplied by `SceneWindowState` to dismiss blocking UIKit modals (e.g. `MediaPagerViewController`,
+  /// `UIActivityViewController`, `SFSafariViewController`) before presenting an external composer route.
+  @ObservationIgnored var modalDismissalHandler: ((@escaping @MainActor () -> Void) -> Void)?
+  @ObservationIgnored private var pendingImportedComposerClaim: ComposerDraftClaim?
 
   init(
     appState: AppState,
@@ -176,12 +180,40 @@ final class SceneNavigationContext {
     destination: CircleDestination = .public
   ) {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingImportedComposerClaim = nil
     postComposerRequest = ScenePostComposerRequest(
       initialText: initialText,
       parentPost: parentPost,
       quotedPost: quotedPost,
       destination: destination
     )
+  }
+
+  /// Presents an externally imported draft (Share Extension / App Intent) in the composer,
+  /// clearing competing scene sheets and dismissing any blocking UIKit modal first.
+  func presentImportedPostComposer(editingClaim claim: ComposerDraftClaim) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingImportedComposerClaim = claim
+    settingsRequest = nil
+    showingAccountSwitcher = false
+    copilotRequest = nil
+    postComposerRequest = nil
+
+    let presentNow: @MainActor () -> Void = { [weak self] in
+      guard let self,
+        !self.isInvalidated,
+        self.pendingImportedComposerClaim == claim,
+        self.composerEditingSession.activeClaim == claim
+      else { return }
+      self.pendingImportedComposerClaim = nil
+      self.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
+    }
+
+    if let modalDismissalHandler {
+      modalDismissalHandler(presentNow)
+    } else {
+      presentNow()
+    }
   }
 
   func presentCopilot(
@@ -240,6 +272,8 @@ final class SceneNavigationContext {
     inspectorOfferedContext = nil
     pendingSearchRequest = nil
     tabTappedAgain = nil
+    pendingImportedComposerClaim = nil
+    modalDismissalHandler = nil
     postComposerRequest = nil
     appState = nil
   }

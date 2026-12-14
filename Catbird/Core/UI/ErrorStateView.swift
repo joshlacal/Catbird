@@ -22,35 +22,77 @@ enum ErrorRecoveryActionMode: Equatable {
 
 /// Standardized error state view for consistent error handling across the app.
 struct ErrorStateView: View {
+  enum Style: Equatable {
+    case fullScreen
+    case compact
+  }
+
   @Environment(\.catbirdTheme) private var theme
   @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var isSigningIn = false
-  let error: Error
+  let error: Error?
+  let title: String?
   let context: String
+  let action: String?
+  let messageOverride: String?
+  let style: Style
   let retryAction: (() -> Void)?
   let signInAction: (() -> Void)?
 
   init(
     error: Error,
+    title: String? = nil,
     context: String = "",
+    action: String? = nil,
+    style: Style = .fullScreen,
     retryAction: (() -> Void)? = nil,
     signInAction: (() -> Void)? = nil
   ) {
     self.error = error
+    self.title = title
     self.context = context
+    self.action = action
+    self.messageOverride = nil
+    self.style = style
+    self.retryAction = retryAction
+    self.signInAction = signInAction
+  }
+
+  init(
+    message: String,
+    title: String? = nil,
+    style: Style = .compact,
+    retryAction: (() -> Void)? = nil,
+    signInAction: (() -> Void)? = nil
+  ) {
+    self.error = nil
+    self.title = title
+    self.context = ""
+    self.action = nil
+    self.messageOverride = message
+    self.style = style
     self.retryAction = retryAction
     self.signInAction = signInAction
   }
 
   var body: some View {
+    switch style {
+    case .fullScreen:
+      fullScreenBody
+    case .compact:
+      compactBody
+    }
+  }
+
+  private var fullScreenBody: some View {
     VStack(spacing: Space.lg) {
       Image(systemName: "exclamationmark.triangle.fill")
         .catbirdSymbol(.hero)
         .foregroundStyle(theme.semantic(.warning))
         .accessibilityHidden(true)
 
-      Text("Something went wrong")
+      Text(resolvedTitle)
         .appFont(AppTextRole.title2)
         .foregroundStyle(theme.text(.primary))
         .multilineTextAlignment(.center)
@@ -64,7 +106,7 @@ struct ErrorStateView: View {
             .multilineTextAlignment(.center)
         }
 
-        Text(errorDescription)
+        Text(resolvedDescription)
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
           .multilineTextAlignment(.center)
@@ -79,14 +121,61 @@ struct ErrorStateView: View {
     .accessibilityElement(children: .contain)
   }
 
+  private var compactBody: some View {
+    CatbirdNotice(
+      tone: .warning,
+      title: compactTitle.map { Text($0) },
+      message: Text(resolvedDescription),
+      actionTitle: compactActionTitle.map { Text($0) },
+      action: compactAction
+    )
+    .accessibilityElement(children: .contain)
+  }
+
   // MARK: - Actions
 
-  private var actionMode: ErrorRecoveryActionMode {
-    ErrorRecoveryActionMode.resolve(
-      for: error,
-      canSignIn: signInAction != nil || appStateManager != nil,
-      hasRetry: retryAction != nil
-    )
+  var actionMode: ErrorRecoveryActionMode {
+    if let error {
+      return ErrorRecoveryActionMode.resolve(
+        for: error,
+        canSignIn: signInAction != nil || appStateManager != nil,
+        hasRetry: retryAction != nil
+      )
+    }
+    return retryAction != nil ? .retryOnly : .none
+  }
+
+  private var compactTitle: String? {
+    guard let title, !title.isEmpty else { return nil }
+    return title
+  }
+
+  private var compactActionTitle: String? {
+    switch actionMode {
+    case .signInAndRetry, .signInOnly:
+      return String(
+        localized: "Sign In Again", comment: "Primary recovery button in compact error banner when sign-in is required."
+      )
+    case .retryOnly:
+      return String(localized: "Try Again", comment: "Retry button in compact error banner.")
+    case .none:
+      return nil
+    }
+  }
+
+  private var compactAction: (() -> Void)? {
+    switch actionMode {
+    case .signInAndRetry, .signInOnly:
+      return {
+        Task { @MainActor in
+          performSignIn()
+        }
+      }
+    case .retryOnly:
+      return retryAction
+    case .none:
+      return nil
+    }
   }
 
   @ViewBuilder
@@ -147,9 +236,29 @@ struct ErrorStateView: View {
 
   // MARK: - Computed Properties
 
+  var resolvedTitle: String {
+    if let title, !title.isEmpty {
+      return title
+    }
+    return String(localized: "Something went wrong", comment: "Default full-screen error state title.")
+  }
+
   /// Plain-language explanation of the failure. Raw error text (HTTP codes, decoder
   /// messages) stays in the logs of whoever produced the error.
-  private var errorDescription: String {
+  var resolvedDescription: String {
+    if let messageOverride, !messageOverride.isEmpty {
+      return messageOverride
+    }
+    guard let error else {
+      return String(localized: "Please try again.", comment: "Generic fallback error state explanation.")
+    }
+    if let action, !action.isEmpty {
+      return UserFacingError.message(for: error, action: action)
+        ?? String(
+          localized: "Couldn’t \(action). Try again.",
+          comment: "Fallback error state explanation when error maps to nil."
+        )
+    }
     switch UserFacingError.kind(of: error) {
     case .offline:
       return String(localized: "You’re offline. Check your connection and try again.", comment: "Error state explanation when device has no internet connection.")
@@ -225,70 +334,6 @@ struct NetworkStateIndicator: View {
   }
 }
 
-/// Content unavailable view for empty states.
-struct ContentUnavailableStateView: View {
-  // MARK: - Properties
-  @Environment(\.catbirdTheme) private var theme
-
-  let title: String
-  let description: String
-  let systemImage: String
-  let actionTitle: String?
-  let action: (() -> Void)?
-
-  // MARK: - Initialization
-
-  init(
-    title: String,
-    description: String,
-    systemImage: String,
-    actionTitle: String? = nil,
-    action: (() -> Void)? = nil
-  ) {
-    self.title = title
-    self.description = description
-    self.systemImage = systemImage
-    self.actionTitle = actionTitle
-    self.action = action
-  }
-
-  // MARK: - Body
-
-  var body: some View {
-    VStack(spacing: Space.xl) {
-      Image(systemName: systemImage)
-        .appFont(size: AvatarSize.xl, weight: .medium, relativeTo: .largeTitle)
-        .foregroundStyle(theme.text(.secondary))
-        .accessibilityHidden(true)
-
-      VStack(spacing: Space.sm) {
-        Text(title)
-          .appFont(AppTextRole.title2)
-          .foregroundStyle(theme.text(.primary))
-          .multilineTextAlignment(.center)
-          .accessibilityAddTraits(.isHeader)
-
-        Text(description)
-          .appFont(AppTextRole.body)
-          .foregroundStyle(theme.text(.secondary))
-          .multilineTextAlignment(.center)
-          .lineLimit(nil)
-      }
-
-      if let actionTitle, let action {
-        Button(actionTitle) {
-          action()
-        }
-        .buttonStyle(.catbird(.primary, size: .lg))
-      }
-    }
-    .padding(Space.x3l)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(theme.surface(.canvas))
-    .accessibilityElement(children: .contain)
-  }
-}
-
 /// Loading state view with customizable message.
 struct LoadingStateView: View {
   // MARK: - Properties
@@ -349,83 +394,6 @@ extension ErrorStateView {
   }
 }
 
-extension ContentUnavailableStateView {
-  /// Create an empty feed state view
-  static func emptyFeed(feedName: String = "feed", onRefresh: (() -> Void)? = nil, onExplore: (() -> Void)? = nil) -> ContentUnavailableStateView {
-    // Uncached feeds and lists fall back to "Feed: <record key>" / "List: <record key>",
-    // which must never reach the title.
-    let hasName = !feedName.isEmpty
-      && feedName.lowercased() != "feed"
-      && !feedName.hasPrefix("Feed: ")
-      && !feedName.hasPrefix("List: ")
-    let title = hasName
-      ? String(localized: "No Posts in \(feedName)", comment: "Empty state title for a named feed — variable is feed name.")
-      : String(localized: "No Posts Yet", comment: "Empty state title when a feed has no posts.")
-    if let onExplore {
-      return ContentUnavailableStateView(
-        title: title,
-        description: String(localized: "This feed doesn’t have any posts yet. Try refreshing, or explore other feeds to discover new posts.", comment: "Empty feed state description with explore option."),
-        systemImage: "tray",
-        actionTitle: String(localized: "Explore Feeds", comment: "Button to browse feeds from empty feed state.")
-      ) {
-        onExplore()
-      }
-    } else if let onRefresh {
-      return ContentUnavailableStateView(
-        title: title,
-        description: String(localized: "This feed doesn’t have any posts yet. Pull down to refresh or try again later.", comment: "Empty feed state description with refresh option."),
-        systemImage: "tray",
-        actionTitle: String(localized: "Refresh", comment: "Button to refresh an empty feed.")
-      ) {
-        onRefresh()
-      }
-    } else {
-      return ContentUnavailableStateView(
-        title: title,
-        description: String(localized: "This feed doesn’t have any posts yet. Check back later for new posts.", comment: "Empty feed state description."),
-        systemImage: "tray"
-      )
-    }
-  }
-
-  /// Create an empty following feed state view
-  @ViewBuilder
-  static func emptyFollowingFeed(onDiscover: @escaping () -> Void) -> some View {
-    CatbirdEmptyState(
-      "Start Your Timeline",
-      message: "Follow a few people and their posts will gather here.",
-      mood: .curious
-    ) {
-      Button("Discover People", action: onDiscover)
-        .buttonStyle(.catbird(.primary, size: .md))
-    }
-  }
-
-  /// Create a content filtered state view
-  static func contentFiltered(onAdjustFilters: @escaping () -> Void) -> ContentUnavailableStateView {
-    ContentUnavailableStateView(
-      title: String(localized: "All Content Filtered", comment: "Empty state title when all posts in a feed are hidden by content filters."),
-      description: String(localized: "Your current content filters are hiding all posts in this feed. You can adjust your filter settings to see more content.", comment: "Empty state description when content filters hide all posts."),
-      systemImage: "eye.slash",
-      actionTitle: String(localized: "Adjust Filters", comment: "Button to open content filter settings.")
-    ) {
-      onAdjustFilters()
-    }
-  }
-
-  /// Create a network error state view for feeds
-  static func feedNetworkError(onRetry: @escaping () -> Void) -> ContentUnavailableStateView {
-    ContentUnavailableStateView(
-      title: String(localized: "Can’t Load Feed", comment: "Error state title when a feed fails to load."),
-      description: String(localized: "There was a problem loading this feed. Check your internet connection and try again.", comment: "Error state description when a feed fails to load."),
-      systemImage: "wifi.slash",
-      actionTitle: String(localized: "Try Again", comment: "Retry button when feed fails to load.")
-    ) {
-      onRetry()
-    }
-  }
-}
-
 // MARK: - Error Types
 
 enum NetworkError: LocalizedError {
@@ -479,13 +447,14 @@ enum AuthenticationError: LocalizedError {
   ErrorStateView.networkError { logger.debug("Retry tapped") }
 }
 
-#Preview("Content Unavailable") {
-  ContentUnavailableStateView(
-    title: "No Posts Yet",
-    description: "When you follow people, their posts will appear here.",
-    systemImage: "tray",
-    actionTitle: "Find People to Follow"
-  ) { logger.debug("Action tapped") }
+#Preview("Compact Error State") {
+  ErrorStateView(
+    error: NetworkError.connectionFailed,
+    action: "load feeds",
+    style: .compact,
+    retryAction: { logger.debug("Compact retry tapped") }
+  )
+  .padding(Space.screenMargin)
 }
 
 #Preview("Loading State") {

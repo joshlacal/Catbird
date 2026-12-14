@@ -459,16 +459,84 @@ class WorkflowValidationTests(unittest.TestCase):
         "archive-ios",
         "archive-macos",
         "upload-glitchtip-symbols",
+        "upload-testflight",
         "publish-release",
     ):
       self.assertIn(job_name, jobs)
       self.assertEqual(jobs[job_name]["environment"], "release")
 
+    # release-gate must have checks: read and export is_prerelease + version outputs
+    self.assertEqual(jobs["release-gate"]["permissions"]["checks"], "read")
+    for output_key in ("tag", "commit_sha", "marketing_version", "build_number", "is_prerelease"):
+      self.assertIn(output_key, jobs["release-gate"]["outputs"])
+
+    # archive-ios must NOT upload to TestFlight directly, must encrypt IPA before upload,
+    # and must keep manageAppVersionAndBuildNumber=false
+    archive_ios_runs = "\n".join(s.get("run", "") for s in jobs["archive-ios"]["steps"])
+    self.assertNotIn("xcrun altool --upload-app", archive_ios_runs)
+    self.assertIn("<key>manageAppVersionAndBuildNumber</key>", archive_ios_runs)
+    self.assertIn("<false/>", archive_ios_runs)
+    self.assertIn("verify_release_gate.py verify-plist", archive_ios_runs)
+    self.assertIn("verify_release_gate.py encrypt-artifact", archive_ios_runs)
+    self.assertIn('rm -f "$staged_ipa"', archive_ios_runs)
+    ios_ipa_uploads = [
+        s
+        for s in jobs["archive-ios"]["steps"]
+        if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+        and s.get("with", {}).get("name") == "release-ios-ipa-encrypted"
+    ]
+    self.assertEqual(len(ios_ipa_uploads), 1, msg="archive-ios must upload encrypted IPA artifact")
+
+    # archive-ios and archive-macos must use setup-xcode-workspace with cache_derived_data: "false"
+    for archive_job in ("archive-ios", "archive-macos"):
+      setup_steps = [
+          s
+          for s in jobs[archive_job]["steps"]
+          if s.get("uses") == "./Catbird/.github/actions/setup-xcode-workspace"
+      ]
+      self.assertEqual(len(setup_steps), 1, msg=f"{archive_job} must call setup-xcode-workspace")
+      self.assertEqual(setup_steps[0].get("with", {}).get("cache_derived_data"), "false")
+
+    # archive-macos must verify archived Info.plist version and build
+    archive_macos_runs = "\n".join(s.get("run", "") for s in jobs["archive-macos"]["steps"])
+    self.assertIn("verify_release_gate.py verify-plist", archive_macos_runs)
+
+    # upload-testflight must run after iOS/macOS archives and GlitchTip verification
     self.assertEqual(
-        set(jobs["publish-release"]["needs"]),
+        set(jobs["upload-testflight"]["needs"]),
         {"release-gate", "archive-ios", "archive-macos", "upload-glitchtip-symbols"},
     )
+    testflight_runs = "\n".join(s.get("run", "") for s in jobs["upload-testflight"]["steps"])
+    self.assertIn("verify_release_gate.py decrypt-artifact", testflight_runs)
+    self.assertIn("xcrun altool --upload-app", testflight_runs)
+    testflight_cleanups = [
+        s
+        for s in jobs["upload-testflight"]["steps"]
+        if s.get("if") == "always()" and "private_keys" in s.get("run", "")
+    ]
+    self.assertEqual(len(testflight_cleanups), 1, msg="upload-testflight must clean up in if: always()")
+
+    # release-cd.yml must use upgraded Node-24 action pins
+    workflow_text = RELEASE_CD_WORKFLOW.read_text(encoding="utf-8")
+    self.assertNotIn("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", workflow_text)
+    self.assertNotIn("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", workflow_text)
+    self.assertNotIn("actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093", workflow_text)
+
+    # publish-release must depend on upload-testflight and handle prerelease flags
+    self.assertEqual(
+        set(jobs["publish-release"]["needs"]),
+        {
+            "release-gate",
+            "archive-ios",
+            "archive-macos",
+            "upload-glitchtip-symbols",
+            "upload-testflight",
+        },
+    )
     self.assertEqual(jobs["publish-release"]["permissions"]["contents"], "write")
+    publish_runs = "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"])
+    self.assertIn("--prerelease", publish_runs)
+    self.assertIn("--latest=false", publish_runs)
 
     for archive_job in ("archive-ios", "archive-macos"):
       cleanup_steps = [

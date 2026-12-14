@@ -122,4 +122,49 @@ struct ErrorViewSignInRecoveryTests {
       .toast(message: "Signing in took too long. Try again."),
     ])
   }
+
+  // MARK: - ErrorStateView Presentation & Styles
+
+  @Test("ErrorStateView uses default title and UserFacingError copy with optional action")
+  @MainActor
+  func errorStateViewResolvesTitleAndActionCopy() {
+    let error = URLError(.notConnectedToInternet)
+    let defaultView = ErrorStateView(error: error, retryAction: {})
+    #expect(defaultView.style == .fullScreen)
+    #expect(defaultView.resolvedTitle == String(localized: "Something went wrong"))
+    #expect(
+      defaultView.resolvedDescription
+        == String(localized: "You’re offline. Check your connection and try again.")
+    )
+
+    let customView = ErrorStateView(
+      error: error,
+      title: "Couldn’t load likes",
+      action: "load likes",
+      style: .compact,
+      retryAction: {}
+    )
+    #expect(customView.style == .compact)
+    #expect(customView.resolvedTitle == "Couldn’t load likes")
+    #expect(customView.resolvedDescription == UserFacingError.message(for: error, action: "load likes"))
+  }
+
+  @Test("ErrorStateView message initializer defaults to compact style and preserves message copy")
+  @MainActor
+  func errorStateViewMessageInitializerUsesCompactStyle() {
+    let message = "Couldn’t load feeds. Please try again."
+    let view = ErrorStateView(message: message, retryAction: {})
+    #expect(view.style == .compact)
+    #expect(view.resolvedDescription == message)
+
+    let titledView = ErrorStateView(
+      message: message,
+      title: "Feeds unavailable",
+      style: .fullScreen,
+      retryAction: {}
+    )
+    #expect(titledView.style == .fullScreen)
+    #expect(titledView.resolvedTitle == "Feeds unavailable")
+    #expect(titledView.resolvedDescription == message)
+  }
 }

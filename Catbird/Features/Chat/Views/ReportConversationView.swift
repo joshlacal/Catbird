@@ -183,7 +183,15 @@ struct ReportConversationView: View {
           self.onConversationLeft?()
           self.dismiss()
         } else {
-          self.errorMessage = appState.chatManager.errorState?.localizedDescription
+          self.errorMessage =
+            appState.chatManager.errorState.flatMap {
+              UserFacingError.message(
+                for: $0,
+                action: String(
+                  localized: "leave this conversation",
+                  comment: "Action phrase when leaving a conversation after reporting fails")
+              )
+            }
             ?? String(
               localized: "Couldn’t leave this conversation. Please try again.",
               comment: "Error when leaving a conversation after reporting fails"

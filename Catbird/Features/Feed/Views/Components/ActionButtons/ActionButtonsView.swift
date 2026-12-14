@@ -389,7 +389,11 @@ struct ActionButtonsView: View {
       }
     }
     .foregroundStyle(interactionState.isReposted ? .green : .secondary)
-    .frame(minWidth: repostMenuMinWidth, minHeight: isBig ? 40 : 32, alignment: .leading)
+    .catbirdMinHitTarget(
+      minWidth: repostMenuMinWidth,
+      minHeight: ControlHeight.minHitTarget,
+      alignment: .leading
+    )
     .contentShape(Rectangle())
     .compositingGroup()
     .accessibilityLabel(repostAccessibilityLabel)
@@ -448,7 +452,7 @@ struct ActionButtonsView: View {
     if isBig {
       return 48
     }
-    return interactionState.repostCount > 0 ? 46 : 36
+    return interactionState.repostCount > 0 ? 46 : ControlHeight.minHitTarget
   }
 
   // MARK: - Reply Handling
@@ -524,7 +528,7 @@ struct InteractionButtonLabel: View {
   let color: Color
   let isBig: Bool
 
-  private static let smallWidths: [Bool: CGFloat] = [true: 46, false: 36]
+  private static let smallWidths: [Bool: CGFloat] = [true: 46, false: ControlHeight.minHitTarget]
   private static let bigWidths: [Bool: CGFloat] = [true: 58, false: 48]
 
   private var buttonMinWidth: CGFloat {
@@ -538,9 +542,9 @@ struct InteractionButtonLabel: View {
       Image(systemName: iconName)
         .appFont(Font.TextStyle.callout)
         .fontWeight(isBig ? .medium : .semibold)
-        .contentTransition(isFirstAppear ? .identity : .symbolEffect(.replace))
+        .catbirdSymbolReplace(isEnabled: !isFirstAppear)
         .imageScale(isBig ? .large : .medium)
-        .symbolEffect(.bounce, options: .speed(1.5), value: animateActivation)
+        .catbirdSymbolBounce(options: .speed(1.5), value: animateActivation)
 
       if let count = count, count > 0 {
         Text(count.formatted)
@@ -554,8 +558,11 @@ struct InteractionButtonLabel: View {
       }
     }
     .foregroundStyle(color)
-    .frame(minWidth: buttonMinWidth, minHeight: isBig ? 40 : 32, alignment: .leading)
-    .contentShape(Rectangle())
+    .catbirdMinHitTarget(
+      minWidth: buttonMinWidth,
+      minHeight: ControlHeight.minHitTarget,
+      alignment: .leading
+    )
   }
 }
 
@@ -717,8 +724,11 @@ struct PostShareMenu: View {
         // inside a Menu label the hierarchical style resolves against the
         // menu's accent tint and renders blue. Matches reply/repost/like.
         .foregroundStyle(Color.secondary)
-        .frame(minWidth: isBig ? 48 : 36, minHeight: isBig ? 40 : 32, alignment: .trailing)
-        .contentShape(Rectangle())
+        .catbirdMinHitTarget(
+          minWidth: isBig ? 48 : ControlHeight.minHitTarget,
+          minHeight: ControlHeight.minHitTarget,
+          alignment: .trailing
+        )
     }
     .platformBorderlessIconMenu()
     .tint(Color.secondary)

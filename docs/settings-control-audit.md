@@ -59,7 +59,7 @@ The model still contains `letterSpacing` (Normal by default), which is consumed 
 | --- | --- | --- | --- | --- |
 | Require Alt Text Before Posting / `requireAltText` | Off | Local account | Composer submit validation checks every image/video alt text | Always; existing runtime-wiring tests cover predicate; S, R |
 | Display Larger Alt Text Badges / `largerAltTextBadges` | Off | Local account | Image-grid badge metrics | Always; existing deterministic metrics test; S, R |
-| Reduce Motion / `reduceMotion` | Off | Local account | MotionManager and supported transition helpers | Copy accurately limits claim to supported animations; S, R |
+| Reduce Motion / `reduceMotion` | Off | Local account | Catbird Kit motion, transition, shimmer, and symbol-effect modifiers (`CatbirdTokens` / `CatbirdAccessibilityPolicy`), UIKit `CatbirdUIMotion`, and `MotionManager` | Covers animations, transitions, loading shimmers, pulsing/bouncing/replacing SF Symbols, typing indicators, and reaction springs across iOS and macOS with logical OR over system Reduce Motion; S, T, R |
 | Prefer Cross-fade Transitions / `prefersCrossfade` | Off | Local account | MotionManager transition choice | Disabled unless Reduce Motion is on; S, R |
 | Video Autoplay | None | Navigation only | Content & Media's sole autoplay editor | Replaces duplicate toggle; S, R |
 | Increase Contrast / `increaseContrast` | Off | Local account | Adaptive colors/borders and contrast-aware views | Preview retained; source coverage is selective, not a global override; S, R |

@@ -1454,7 +1454,7 @@ private extension CatbirdApp {
     // The share extension saved a draft to the app group and opened Catbird.
     // The import presents it in the composer once an account is ready, and
     // keeps any draft that was already open as a recoverable saved draft.
-    IncomingSharedDraftHandler.importIfAvailable()
+      IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
   } else if (scheme == "blue.catbird" || scheme == "catbird") && Self.widgetRouteHosts.contains(host) {
     handleWidgetURL(url, components: components, host: host, in: scene)
   } else if (url.scheme == "blue.catbird" || url.scheme == "catbird") && (url.host == "e2e" || url.host == "test") {
@@ -2024,7 +2024,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.blue)
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
 
@@ -2041,7 +2041,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.orange.opacity(0.15))
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
         .disabled(isResetting)
@@ -2086,7 +2086,7 @@ private extension CatbirdApp {
             #else
             .background(Color(.controlBackgroundColor))
             #endif
-            .cornerRadius(16)
+            .catbirdClip(.lg)
           }
           .ignoresSafeArea()
         }

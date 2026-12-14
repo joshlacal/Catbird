@@ -134,14 +134,22 @@ enum GraphError: Error, LocalizedError, HTTPStatusCarrying {
         comment: "Error message when a follow or block record cannot be found for a social graph action."
       )
     case .networkError(let error):
-      return String(
-        localized: "Network error: \(error.localizedDescription)",
-        comment: "Error message when a network failure occurs during a social graph action — %1$@ is the underlying error description."
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "complete this action", comment: "Action phrase for social graph network error.")
+      )
+        ?? String(
+          localized: "Couldn’t complete this action. Check your connection and try again.",
+          comment: "Fallback error message when a network failure occurs during a social graph action."
       )
     case .unknown(let error):
-      return String(
-        localized: "Unknown error: \(error.localizedDescription)",
-        comment: "Error message for an unexpected social graph failure — %1$@ is the underlying error description."
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "complete this action", comment: "Action phrase for unexpected social graph failure.")
+      )
+        ?? String(
+          localized: "Something went wrong. Try again.",
+          comment: "Fallback error message for an unexpected social graph failure."
       )
     }
   }

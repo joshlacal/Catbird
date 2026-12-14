@@ -218,4 +218,21 @@ struct CatbirdSharedTests {
     )
     #expect(decoded == nil)
   }
+
+  @Test("SharedImageAttachmentExtractor rejects non-image and bplist bytes and validates PNG headers")
+  func sharedImageValidationAndExtension() {
+    #expect(!SharedImageAttachmentExtractor.isValidImageData(Data()))
+    #expect(!SharedImageAttachmentExtractor.isValidImageData(Data("bplist00fake".utf8)))
+    #expect(SharedImageAttachmentExtractor.normalizedImageData(from: Data("not an image".utf8)) == nil)
+
+    // Minimal valid 1x1 PNG
+    let pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    let pngData = Data(base64Encoded: pngBase64)!
+    #expect(SharedImageAttachmentExtractor.isValidImageData(pngData))
+    #expect(SharedImageAttachmentExtractor.preferredFileExtension(for: pngData) == "png")
+    let extracted = SharedImageAttachmentExtractor.normalizedImageData(from: pngData)
+    #expect(extracted?.fileExtension == "png")
+    #expect(extracted?.data == pngData)
+  }
 }

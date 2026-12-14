@@ -526,7 +526,7 @@ struct StarterPackView: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
         .background(Color.systemGray6)
-        .cornerRadius(12)
+    .catbirdClip(.md)
         .padding(.horizontal)
     }
     

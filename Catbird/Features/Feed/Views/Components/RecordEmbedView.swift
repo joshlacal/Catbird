@@ -348,9 +348,10 @@ struct RecordEmbedView: View {
                     // Embeds
                     embeddedContent(for: post, media: moderation.media)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !isReadOnlyPreview else { return }
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openQuotedPost,
+          isEnabled: !isReadOnlyPreview
+        ) {
                     path.append(NavigationDestination.post(post.uri))
                 }
                 .padding(quotedPostPadding(for: post))
@@ -363,8 +364,10 @@ struct RecordEmbedView: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else if Self.containsTileEmbed(in: post) {
                 compactQuotedPostContent(post, moderation: moderation)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
+          .catbirdAccessibleContainerAction(
+            CatbirdAccessibilityCopy.openQuotedPost,
+            isEnabled: !isReadOnlyPreview
+          ) {
                         path.append(NavigationDestination.post(post.uri))
                     }
                     // Use fixed sizing to prevent layout jumps
@@ -678,8 +681,10 @@ struct RecordEmbedView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .feedEmbedCardStyle()
-        .onTapGesture {
-            guard !isReadOnlyPreview else { return }
+    .catbirdAccessibleCardButton(
+      hint: CatbirdAccessibilityCopy.openFeedHint,
+      isEnabled: !isReadOnlyPreview
+    ) {
             appState.feedGeneratorInfoCache.store(generator)
             path.append(NavigationDestination.feed(generator.uri))
         }
@@ -708,8 +713,10 @@ struct RecordEmbedView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .feedEmbedCardStyle()
-        .onTapGesture {
-            guard !isReadOnlyPreview else { return }
+    .catbirdAccessibleCardButton(
+      hint: CatbirdAccessibilityCopy.openListHint,
+      isEnabled: !isReadOnlyPreview
+    ) {
             path.append(NavigationDestination.list(list.uri))
         }
         // Use fixed sizing to prevent layout jumps

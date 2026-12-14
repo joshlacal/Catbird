@@ -679,7 +679,7 @@ struct ComprehensiveAccessibilityModifier: ViewModifier {
             #elseif os(macOS)
             .background(Color(.windowBackgroundColor))
             #endif
-            .cornerRadius(10)
+      .catbirdClip(.md)
             .shadow(radius: 1)
             .padding(.horizontal)
             
@@ -737,7 +737,7 @@ struct ComprehensiveAccessibilityModifier: ViewModifier {
             #elseif os(macOS)
             .background(Color(.windowBackgroundColor))
             #endif
-            .cornerRadius(10)
+      .catbirdClip(.md)
             .shadow(radius: 1)
             .padding(.horizontal)
             
@@ -770,7 +770,7 @@ struct ComprehensiveAccessibilityModifier: ViewModifier {
             #elseif os(macOS)
             .background(Color(.windowBackgroundColor))
             #endif
-            .cornerRadius(10)
+      .catbirdClip(.md)
             .shadow(radius: 1)
             .padding(.horizontal)
         }

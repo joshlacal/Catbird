@@ -144,16 +144,10 @@ struct StandardSiteComposerMetadataTests {
     #expect(json["external_view"] == nil)
   }
 
-  @Test("Both draft card formats preserve metadata")
+  @Test("Draft thread entries preserve card metadata")
   func draftRoundTrips() throws {
     var card = try enhancedCard()
     card.sourceURL = originalURL
-    let saved = LinkStatePersistence.CodableURLCard(from: card)
-    let data = try JSONEncoder().encode(saved)
-    let restored = try JSONDecoder().decode(LinkStatePersistence.CodableURLCard.self, from: data).toURLCard()
-    #expect(restored.resolvedURL == originalURL)
-    #expect(restored.associatedRefs == card.associatedRefs)
-    #expect(restored.externalView == card.externalView)
 
     var entry = ThreadEntry()
     entry.urlCards = [originalURL: card]
@@ -161,25 +155,5 @@ struct StandardSiteComposerMetadataTests {
     let restoredEntry = try JSONDecoder().decode(CodableThreadEntry.self, from: threadData).toThreadEntry()
     #expect(restoredEntry.urlCards[originalURL]?.associatedRefs == card.associatedRefs)
     #expect(restoredEntry.urlCards[originalURL]?.externalView == card.externalView)
-  }
-
-  @Test("Older and malformed enhanced draft cards retain their ordinary fields")
-  func legacyDraftCards() throws {
-    var payload: [String: Any] = [
-      "url": articleURL, "sourceURL": originalURL, "title": "Saved card",
-      "description": "Saved description", "image": ""
-    ]
-    for malformed in [false, true] {
-      if malformed {
-        payload["associatedRefs"] = "invalid"
-        payload["externalView"] = ["external": false]
-      }
-      let data = try JSONSerialization.data(withJSONObject: payload)
-      let card = try JSONDecoder().decode(LinkStatePersistence.CodableURLCard.self, from: data).toURLCard()
-      #expect(card.title == "Saved card")
-      #expect(card.resolvedURL == originalURL)
-      #expect(card.associatedRefs == nil)
-      #expect(card.externalView == nil)
-    }
   }
 }

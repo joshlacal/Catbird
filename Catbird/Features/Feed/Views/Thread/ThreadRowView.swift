@@ -259,6 +259,7 @@ private struct ThreadReplyPostRow: View {
   @Binding var path: NavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
+  @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   var body: some View {
     let rootURI = threadRootURI(for: itemPost.value.post)
@@ -278,8 +279,10 @@ private struct ThreadReplyPostRow: View {
       opThreadPostIndex: itemPost.value.opThreadPostIndex,
       opThreadPostCount: itemPost.value.opThreadPostCount
     )
-    .contentShape(Rectangle())
-    .onTapGesture {
+    .catbirdAccessibleContainerAction(
+      CatbirdAccessibilityCopy.openPost,
+      isEnabled: !isReadOnlyPreview
+    ) {
       switch visibilityContext {
       case .public:
         path.append(NavigationDestination.post(itemPost.value.post.uri))

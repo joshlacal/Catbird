@@ -331,7 +331,15 @@ final class PreferencesManager {
       }
     } catch {
       logger.error("Failed to clear preferences: \(error.localizedDescription)")
-      state = .error("Failed to clear preferences: \(error.localizedDescription)")
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "clear your preferences", comment: "Action phrase when clearing preferences fails")
+        )
+        ?? String(
+          localized: "Couldn’t clear your preferences. Try again.",
+          comment: "Fallback error when clearing preferences fails")
+      state = .error(message)
     }
   }
 
@@ -619,7 +627,15 @@ final class PreferencesManager {
     } catch {
       logger.error("Failed to fetch and process preferences: \(error.localizedDescription)")
       if accountDID == operation.accountDID, preferenceSessionGeneration == operation.generation {
-        state = .error(error.localizedDescription)
+        let message =
+          UserFacingError.message(
+            for: error,
+            action: String(localized: "load your preferences", comment: "Action phrase when loading preferences fails")
+          )
+          ?? String(
+            localized: "Couldn’t load your preferences. Try again.",
+            comment: "Fallback error when loading preferences fails")
+        state = .error(message)
       }
       throw error
     }

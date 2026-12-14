@@ -76,7 +76,7 @@ struct SuggestedProfilesSheet: View {
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity)
         .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-        .cornerRadius(12)
+    .catbirdClip(.md)
         .mainContentFrame()
         .padding(.horizontal, 16)
     }
@@ -195,10 +195,10 @@ struct SuggestedProfilesSheet: View {
             Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+      Radius.md.shape
                 .stroke(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme).opacity(0.3), lineWidth: 0.5)
         )
-        .cornerRadius(14)
+    .catbirdClip(.md)
     }
     
     private func formatJoinDate(_ date: ATProtocolDate) -> String {

@@ -279,9 +279,10 @@ private struct FeedParentPostRow: View {
           appState: appState
         )
         .environment(\.feedPostID, entry.value.id)
-        .contentShape(Rectangle())
-        .onTapGesture {
-          guard !isReadOnly else { return }
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openPost,
+          isEnabled: !isReadOnly
+        ) {
           ThreadManager.storePrefillPost(postView, userDID: appState.userDID)
           path.append(NavigationDestination.post(postView.uri))
         }
@@ -329,10 +330,11 @@ private struct FeedMainPostRow: View {
       appState: appState
     )
     .environment(\.feedPostID, entry.value.id)
-    .contentShape(Rectangle())
     .allowsHitTesting(true)
-    .onTapGesture {
-      guard !isReadOnly else { return }
+    .catbirdAccessibleContainerAction(
+      CatbirdAccessibilityCopy.openPost,
+      isEnabled: !isReadOnly
+    ) {
       ThreadManager.storePrefillPost(entry.value.post, userDID: appState.userDID)
       path.append(NavigationDestination.post(entry.value.post.uri))
     }
@@ -378,9 +380,10 @@ private struct FeedExpandedThread: View {
             hasVisibleThreadContext: true
           )
           .environment(\.feedPostID, id)
-          .contentShape(Rectangle())
-          .onTapGesture {
-            guard !isReadOnly else { return }
+          .catbirdAccessibleContainerAction(
+            CatbirdAccessibilityCopy.openPost,
+            isEnabled: !isReadOnly
+          ) {
             // Index into the array rather than capturing the item, which holds the post inline.
             ThreadManager.storePrefillPost(sliceItems[index].post, userDID: appState.userDID)
             path.append(NavigationDestination.post(postURI))
@@ -427,9 +430,10 @@ private struct FeedCollapsedThread: View {
           hasVisibleThreadContext: true
         )
         .environment(\.feedPostID, id)
-        .contentShape(Rectangle())
-        .onTapGesture {
-          guard !isReadOnly else { return }
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openPost,
+          isEnabled: !isReadOnly
+        ) {
           ThreadManager.storePrefillPost(sliceItems[0].post, userDID: appState.userDID)
           path.append(NavigationDestination.post(rootURI))
         }
@@ -457,9 +461,10 @@ private struct FeedCollapsedThread: View {
             hasVisibleThreadContext: true
           )
           .environment(\.feedPostID, id)
-          .contentShape(Rectangle())
-          .onTapGesture {
-            guard !isReadOnly else { return }
+          .catbirdAccessibleContainerAction(
+            CatbirdAccessibilityCopy.openPost,
+            isEnabled: !isReadOnly
+          ) {
             ThreadManager.storePrefillPost(lastTwoItems[index].post, userDID: appState.userDID)
             path.append(NavigationDestination.post(postURI))
           }

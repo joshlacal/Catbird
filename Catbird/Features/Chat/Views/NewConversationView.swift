@@ -580,7 +580,7 @@ struct NewConversationView: View {
           Image(systemName: isBlueskyGroup ? "person.3.fill" : "lock.shield.fill")
             .font(.system(size: 36))
             .foregroundColor(isBlueskyGroup ? .accentColor : .green)
-            .symbolEffect(.pulse)
+            .catbirdSymbolPulse()
         }
 
         VStack(spacing: Space.sm) {
@@ -643,7 +643,14 @@ struct NewConversationView: View {
     } else {
       logger.error("Failed to create Bluesky group conversation")
       // Show the specific reason here; the sheet hides the Messages tab's alert
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage =
+        appState.chatManager.errorState.flatMap {
+          UserFacingError.message(
+            for: $0,
+            action: String(
+              localized: "create the group chat", comment: "Action phrase when creating a Bluesky group chat fails")
+          )
+        }
         ?? String(
           localized: "Couldn’t create the group chat. Please try again.",
           comment: "Fallback error when creating a Bluesky group chat fails"
@@ -750,9 +757,21 @@ struct NewConversationView: View {
         do {
           try await appState.optOutOfMLSChat()
         } catch {
-          logger.error("Encrypted chat opt-out from the new conversation screen failed")
-          errorTitle = String(localized: "Couldn’t Disable Encrypted Chat", comment: "Alert title when opting out of encrypted chat fails")
-          errorMessage = error.localizedDescription
+          logger.error(
+            "Encrypted chat opt-out from the new conversation screen failed: \(error.localizedDescription, privacy: .public)"
+          )
+          errorTitle = String(
+            localized: "Couldn’t Disable Encrypted Chat", comment: "Alert title when opting out of encrypted chat fails"
+          )
+          errorMessage =
+            UserFacingError.message(
+              for: error,
+              action: String(
+                localized: "turn off encrypted chat", comment: "Action phrase when opting out of encrypted chat fails")
+            )
+            ?? String(
+              localized: "Couldn’t turn off encrypted chat. Try again.",
+              comment: "Fallback error when opting out of encrypted chat fails")
           showingError = true
         }
       }
@@ -792,8 +811,16 @@ struct NewConversationView: View {
       openBlueskyConversation(convoId)
     } else {
       // Show the specific reason here; the sheet hides the Messages tab's alert
-      errorTitle = String(localized: "Couldn’t Start Conversation", comment: "Alert title when starting a conversation fails")
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorTitle = String(
+        localized: "Couldn’t Start Conversation", comment: "Alert title when starting a conversation fails")
+      errorMessage =
+        appState.chatManager.errorState.flatMap {
+          UserFacingError.message(
+            for: $0,
+            action: String(
+              localized: "start this conversation", comment: "Action phrase when starting a Bluesky conversation fails")
+          )
+        }
         ?? String(
           localized: "Couldn’t start this conversation. Please try again.",
           comment: "Fallback error when starting a Bluesky conversation fails"

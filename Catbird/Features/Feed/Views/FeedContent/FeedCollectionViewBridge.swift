@@ -162,19 +162,15 @@ struct FeedCollectionViewWrapper: View {
     var body: some View {
         VStack(spacing: 0) {
             if stateManager.contentState == .error {
-                ContentUnavailableStateView(
-                    title: String(localized: "Couldn’t Load Feed", comment: "Empty state title when loading a feed fails"),
-                    description: stateManager.feedLoadError.flatMap {
-                        UserFacingError.message(
-                            for: $0,
-                            action: String(localized: "load this feed", comment: "Action phrase for error message when loading a feed fails")
-                        )
-                    } ?? String(localized: "Couldn’t load this feed. Try again.", comment: "Fallback error message when loading a feed fails"),
-                    systemImage: "wifi.exclamationmark",
-                    actionTitle: String(localized: "Try Again", comment: "Button to retry loading a failed feed")
-                ) {
-                    Task { await stateManager.retry() }
-                }
+          ErrorStateView(
+            error: stateManager.feedLoadError ?? NetworkError.connectionFailed,
+            title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
+            action: String(
+              localized: "load this feed", comment: "Action phrase for error message when loading a feed fails"),
+            retryAction: {
+              Task { await stateManager.retry() }
+            }
+          )
             } else if stateManager.contentState == .loading {
                 // Includes the interval before the initial task starts.
                 LoadingStateView(
@@ -192,16 +188,39 @@ struct FeedCollectionViewWrapper: View {
             } else if stateManager.contentState == .empty {
                 // A successful request established an empty feed.
                 if stateManager.currentFeedType == .timeline {
-                    ContentUnavailableStateView.emptyFollowingFeed {
-                        // Switch to the Search section to discover people
-                        sceneContext.navigationManager.tabSelection?(1)
+            CatbirdEmptyState(
+              "Start Your Timeline",
+              message: "Follow a few people and their posts will gather here.",
+              mood: .curious
+            ) {
+              Button("Discover People") {
+                // Switch to the Search section to discover people
+                sceneContext.navigationManager.tabSelection?(1)
+              }
+              .buttonStyle(.catbird(.primary, size: .md))
                     }
                 } else {
-                    ContentUnavailableStateView.emptyFeed(
-                        feedName: stateManager.currentFeedType.displayName
+            let feedName = stateManager.currentFeedType.displayName
+            let hasName =
+              !feedName.isEmpty
+              && feedName.lowercased() != "feed"
+              && !feedName.hasPrefix("Feed: ")
+              && !feedName.hasPrefix("List: ")
+            let emptyTitle: LocalizedStringResource =
+              hasName
+              ? LocalizedStringResource(
+                "No Posts in \(feedName)", comment: "Empty state title for a named feed — variable is feed name.")
+              : LocalizedStringResource("No Posts Yet", comment: "Empty state title when a feed has no posts.")
+            CatbirdEmptyState(
+              emptyTitle,
+              message: "This feed doesn’t have any posts yet. Pull down to refresh or try again later.",
+              mood: .neutral
                     ) {
-                        // Refresh action for non-timeline feeds
-                        Task { await performManualRefresh() }
+              Button("Refresh") {
+                // Refresh action for non-timeline feeds
+                Task { await performManualRefresh() }
+              }
+              .buttonStyle(.catbird(.primary, size: .md))
                     }
                 }
             } else {

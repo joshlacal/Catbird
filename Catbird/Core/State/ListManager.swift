@@ -699,7 +699,14 @@ final class ListManager {
       return listsData.lists
       
     } catch {
-      await MainActor.run { state = .error(error.localizedDescription) }
+      let userMessage =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "load your lists", comment: "Action phrase when loading user lists fails")
+        )
+        ?? String(
+          localized: "Couldn’t load your lists. Try again.", comment: "Fallback error when loading user lists fails")
+      await MainActor.run { state = .error(userMessage) }
       logger.error("Failed to load user lists: \(error.localizedDescription)")
       throw ListError.wrapping(error)
     }

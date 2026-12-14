@@ -46,7 +46,7 @@ struct ExpandableAltTextCaption: View {
     .padding(10)
     .frame(maxWidth: .infinity, alignment: alignment)
     .background(Material.ultraThin)
-    .cornerRadius(10)
+    .catbirdClip(.md)
     .padding(.horizontal)
     .accessibilityElement(children: isExpanded ? .contain : .combine)
     .accessibilityLabel(accessibilityLabel)

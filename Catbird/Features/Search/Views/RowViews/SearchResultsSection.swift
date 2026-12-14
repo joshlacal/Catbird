@@ -68,12 +68,16 @@ struct NoResultsView: View {
                     .frame(width: 96, height: 96)
                     .scaleEffect(isAnimating ? 1.1 : 1.0)
                     .opacity(isAnimating ? 0.5 : 0.8)
-                    .animation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true), value: isAnimating)
+          .catbirdAnimation(
+            .easeInOut(duration: 1.5).repeatForever(autoreverses: true),
+            reducedFallback: nil,
+            value: isAnimating
+          )
                 
                 Image(systemName: icon)
                     .appFont(size: 48)
                     .foregroundColor(.accentColor)
-                    .symbolEffect(.pulse, options: isAnimationRepeating ? .repeating : .nonRepeating)
+          .catbirdSymbolPulse(options: isAnimationRepeating ? .repeating : .nonRepeating)
             }
             .padding(.bottom, 8)
             
@@ -173,7 +177,7 @@ struct SearchErrorView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .appFont(size: 48)
                     .foregroundColor(.red)
-                    .symbolEffect(.bounce, value: errorMessage)
+          .catbirdSymbolBounce(value: errorMessage)
             }
             
             VStack(spacing: 8) {

@@ -15,6 +15,7 @@ final class StreamplaceService {
   private(set) var isLoading = false
   private(set) var hasMore = true
   private(set) var errorMessage: String?
+  private(set) var loadError: Error?
   private var cursor: String?
 
   // Thumbnail cache — lives in the service, not the view
@@ -65,6 +66,7 @@ final class StreamplaceService {
     guard !isLoading else { return }
     isLoading = true
     errorMessage = nil
+    loadError = nil
     defer { isLoading = false }
 
     do {
@@ -106,6 +108,7 @@ final class StreamplaceService {
       }
     } catch {
       if !Task.isCancelled && !error.isCancellation {
+        loadError = error
         errorMessage = UserFacingError.message(for: error, action: "load videos")
           ?? String(
             localized: "Couldn’t load videos. Try again.",
@@ -153,6 +156,7 @@ final class StreamplaceService {
     hasMore = true
     isLoading = false
     errorMessage = nil
+    loadError = nil
     pdsClient = nil
     for task in thumbnailTasks.values { task.cancel() }
     thumbnailTasks.removeAll()

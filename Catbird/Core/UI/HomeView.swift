@@ -600,10 +600,18 @@ final class HomeFeedContextModel {
         icon: isPinned ? "pin.slash" : "pin.fill"
       ))
     } catch {
-      appState.toastManager.show(ToastItem(
-        message: error.localizedDescription,
-        icon: "exclamationmark.triangle.fill"
-      ))
+        logger.error("Toggle pin failed for uri=\(uri.uriString()): \(error.localizedDescription, privacy: .public)")
+        let action =
+          isPinned
+          ? String(localized: "unpin this feed", comment: "Action phrase when unpinning a feed fails")
+          : String(localized: "pin this feed", comment: "Action phrase when pinning a feed fails")
+        if let message = UserFacingError.message(for: error, action: action) {
+          appState.toastManager.show(
+            ToastItem(
+              message: message,
+              icon: "exclamationmark.triangle.fill"
+            ))
+        }
     }
   }
 
@@ -624,10 +632,19 @@ final class HomeFeedContextModel {
         icon: "star.fill"
       ))
     } catch {
-      appState.toastManager.show(ToastItem(
-        message: error.localizedDescription,
-        icon: "exclamationmark.triangle.fill"
-      ))
+        logger.error(
+          "Set default feed failed for uri=\(uri.uriString()): \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "set this as your default feed", comment: "Action phrase when setting a default feed fails")
+        ) {
+          appState.toastManager.show(
+            ToastItem(
+              message: message,
+              icon: "exclamationmark.triangle.fill"
+            ))
+        }
     }
   }
 

@@ -64,7 +64,7 @@ final class TileResolutionController {
         guard let self, self.resolveGeneration == generation, !Task.isCancelled else { return }
         self.resolveTask = nil
         self.logger.error("Unexpected tile resolve failure: \(error.localizedDescription, privacy: .public)")
-        transition(.error(error.localizedDescription), .enter)
+        transition(.error(TileWebViewCoordinator.tileLoadFailureMessage(for: error)), .enter)
         onErrorPhaseEntered()
       }
     }
@@ -102,10 +102,21 @@ final class TileResolutionController {
     case .moderationWarning(let reason):
       transition(.moderationWarning(reason), .enter)
     case .recordNotFound:
-      transition(.unavailable(error.localizedDescription), .enter)
+      transition(
+        .unavailable(
+          String(
+            localized: "Tile unavailable",
+            comment: "Error when the web tile record cannot be found on the author's server")), .enter)
     default:
       logger.error("Tile resolution failed: \(error.localizedDescription, privacy: .public)")
-      transition(.error(error.localizedDescription), .enter)
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "load this tile", comment: "Action phrase when resolving a web tile fails")
+        )
+        ?? String(
+          localized: "Couldn’t load this tile. Try again.", comment: "Fallback error when resolving a web tile fails")
+      transition(.error(message), .enter)
     }
     onErrorPhaseEntered()
   }
@@ -478,5 +489,18 @@ private extension TileEmbedView {
 
   func openExternalBrowser(_ url: URL) {
     Task { @MainActor in _ = await TileExternalLinkOpener.openInSystemBrowser(url) }
+  }
+}
+
+extension TileWebViewCoordinator {
+  static func tileLoadFailureMessage(for error: Error) -> String {
+    UserFacingError.message(
+      for: error,
+      action: String(localized: "load this tile", comment: "Action phrase when a web tile fails to load")
+    )
+      ?? String(
+        localized: "Couldn’t load this tile. Try again.",
+        comment: "Fallback error when a web tile fails to load"
+      )
   }
 }

@@ -1,6 +1,9 @@
-import SwiftUI
-import SwiftData
 import Charts
+import OSLog
+import SwiftData
+import SwiftUI
+
+private let connectionsLogger = Logger(subsystem: "blue.catbird", category: "RepositoryConnections")
 
 // MARK: - Connections Analytics
 
@@ -256,9 +259,13 @@ final class ConnectionsViewModel {
             )
             connections = try modelContext.fetch(descriptor)
         } catch {
-            errorMessage = String(
-                localized: "Failed to load connections: \(error.localizedDescription)",
-                comment: "Error shown when loading repository connections fails."
+      connectionsLogger.error("Failed to load repository connections: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "load connections",
+          comment: "Action phrase for error shown when loading repository connections fails."
+        )
             )
         }
         

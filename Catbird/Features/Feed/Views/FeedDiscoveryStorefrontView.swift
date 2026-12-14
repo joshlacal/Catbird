@@ -49,9 +49,13 @@ struct FeedDiscoveryStorefrontView: View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 24) {
         if let error = appState.feedLibraryActions.refreshError {
-          FeedDiscoveryRetryView(message: error) {
-            Task { await appState.feedLibraryActions.refresh() }
-          }
+          ErrorStateView(
+            message: error,
+            style: .compact,
+            retryAction: {
+              Task { await appState.feedLibraryActions.refresh() }
+            }
+          )
           .padding(.horizontal, 16)
         }
 
@@ -114,11 +118,11 @@ struct FeedDiscoveryStorefrontView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 64)
     } else if let error = storefront.initialError, storefront.popularFeeds.isEmpty {
-      FeedDiscoveryRetryView(message: error) { storefront.refresh() }
+      ErrorStateView(message: error, style: .compact, retryAction: { storefront.refresh() })
         .padding(.horizontal, 16)
     } else {
       if let error = storefront.refreshError {
-        FeedDiscoveryRetryView(message: error) { storefront.refresh() }
+        ErrorStateView(message: error, style: .compact, retryAction: { storefront.refresh() })
           .padding(.horizontal, 16)
       }
 
@@ -315,7 +319,7 @@ extension FeedDiscoveryStorefrontView {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 64)
         } else if let error = searchModel.initialError, searchModel.items.isEmpty {
-          FeedDiscoveryRetryView(message: error) { searchModel.retry() }
+          ErrorStateView(message: error, style: .compact, retryAction: { searchModel.retry() })
             .padding(16)
         } else if searchModel.items.isEmpty {
           ContentUnavailableView {
@@ -335,7 +339,7 @@ extension FeedDiscoveryStorefrontView {
               .padding(.vertical, 8)
           }
           if let error = searchModel.refreshError {
-            FeedDiscoveryRetryView(message: error) { searchModel.retry() }
+            ErrorStateView(message: error, style: .compact, retryAction: { searchModel.retry() })
               .padding(16)
           }
           ForEach(Array(searchModel.items.enumerated()), id: \.element.id) { index, feed in
@@ -358,7 +362,7 @@ extension FeedDiscoveryStorefrontView {
   @ViewBuilder
   private var searchPagingFooter: some View {
     if let error = searchModel.pagingError {
-      FeedDiscoveryRetryView(message: error) { searchModel.loadMore() }
+      ErrorStateView(message: error, style: .compact, retryAction: { searchModel.loadMore() })
     } else if searchModel.isLoadingMore {
       ProgressView("Loading more feeds…").frame(maxWidth: .infinity)
     } else if searchModel.cursor != nil {

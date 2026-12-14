@@ -51,7 +51,7 @@ struct GifVideoView: View {
                 }
             }
             .aspectRatio(aspectRatio, contentMode: .fit)
-            .cornerRadius(8)
+      .catbirdClip(.sm)
             .overlay(
                 // GIF indicator overlay
                 VStack {
@@ -64,7 +64,7 @@ struct GifVideoView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.7))
-                            .cornerRadius(4)
+              .catbirdClip(.xs)
                             .padding(6)
                     }
                 }
@@ -99,7 +99,7 @@ struct GifVideoView: View {
             }
         }
         .aspectRatio(aspectRatio, contentMode: .fit)
-        .cornerRadius(8)
+    .catbirdClip(.sm)
     }
     
     /// A still frame under the player until its first frame: a small one for tiles, the

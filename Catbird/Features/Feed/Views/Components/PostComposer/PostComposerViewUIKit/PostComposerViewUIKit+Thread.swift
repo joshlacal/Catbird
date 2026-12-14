@@ -382,7 +382,7 @@ extension PostComposerViewUIKit {
           .resizable()
           .scaledToFit()
           .frame(height: 120)
-          .cornerRadius(10)
+          .catbirdClip(.md)
           .padding(.horizontal)
           .padding(.vertical, 8)
           .allowsHitTesting(false)
@@ -395,7 +395,7 @@ extension PostComposerViewUIKit {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 80, height: 80)
                 .clipped()
-                .cornerRadius(8)
+                .catbirdClip(.sm)
             }
           }
         }

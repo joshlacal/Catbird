@@ -128,7 +128,7 @@ struct MediaGalleryView: View {
             .frame(width: itemSize, height: itemSize)
             .foregroundStyle(Color.accentColor)
             .background(Color.accentColor.opacity(0.1))
-            .cornerRadius(12)
+      .catbirdClip(.md)
         }
         .accessibilityLabel("Paste media from clipboard")
     }
@@ -146,7 +146,7 @@ struct MediaGalleryView: View {
             .frame(width: itemSize, height: itemSize)
             .foregroundStyle(Color.accentColor)
             .background(Color(platformColor: PlatformColor.platformSystemGray6))
-            .cornerRadius(12)
+      .catbirdClip(.md)
         }
         .accessibilityLabel("Add more images")
     }

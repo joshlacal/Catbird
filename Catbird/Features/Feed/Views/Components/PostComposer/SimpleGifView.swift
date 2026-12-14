@@ -21,7 +21,7 @@ struct SimpleGifView: View {
                     }
                 }
                 .aspectRatio(aspectRatio, contentMode: .fit)
-                .cornerRadius(8)
+        .catbirdClip(.sm)
                 
                 // GIF indicator overlay
                 VStack {
@@ -34,7 +34,7 @@ struct SimpleGifView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.7))
-                            .cornerRadius(4)
+              .catbirdClip(.xs)
                             .padding(6)
                     }
                 }

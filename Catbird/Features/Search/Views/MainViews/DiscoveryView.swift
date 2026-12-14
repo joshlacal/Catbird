@@ -502,7 +502,7 @@ private struct InlineTopicSummaryLine: View {
             }
             .padding(20)
             .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-            .cornerRadius(16)
+      .catbirdClip(.lg)
             .shadow(color: Color.dynamicShadow(appState.themeManager, currentScheme: colorScheme), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
@@ -537,7 +537,7 @@ private struct InlineTopicSummaryLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 120)
             .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-            .cornerRadius(12)
+      .catbirdClip(.md)
             .shadow(color: Color.dynamicShadow(appState.themeManager, currentScheme: colorScheme), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
@@ -579,7 +579,7 @@ private struct InlineTopicSummaryLine: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-            .cornerRadius(8)
+      .catbirdClip(.sm)
         }
     }
     

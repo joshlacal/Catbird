@@ -38,9 +38,14 @@ struct LikesView: View {
                 ProgressView()
                     .padding()
             } else if let initialError = initialError, likes.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Likes", error: initialError) {
-                    Task { await loadLikes() }
-                }
+        ErrorStateView(
+          error: initialError,
+          title: String(localized: "Couldn’t Load Likes", comment: "Error state title when likes fail to load"),
+          action: String(localized: "load likes", comment: "Action phrase for error message when likes fail to load"),
+          retryAction: {
+            Task { await loadLikes() }
+          }
+        )
             } else if likes.isEmpty, hasLoaded {
                 Text("No likes yet")
                     .padding()

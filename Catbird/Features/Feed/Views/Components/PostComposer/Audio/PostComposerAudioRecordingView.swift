@@ -671,12 +671,10 @@ enum AudioPlaybackError: LocalizedError {
 // MARK: - Preview
 
 #if DEBUG
-struct PostComposerAudioRecordingView_Previews: PreviewProvider {
-  static var previews: some View {
+  #Preview("PostComposerAudioRecordingView") {
     PostComposerAudioRecordingView(
       onAudioRecorded: { _ in },
-      onCancel: { }
+      onCancel: {}
     )
-  }
 }
 #endif

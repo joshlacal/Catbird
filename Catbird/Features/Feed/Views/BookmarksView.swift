@@ -28,15 +28,25 @@ struct BookmarksView: View {
     Group {
       if !viewModel.bookmarks.isEmpty {
         bookmarksListView
-      } else if let loadError = viewModel.loadError, !viewModel.isLoading {
-        ContentUnavailableStateView(
+      } else if let loadError = viewModel.lastLoadError, !viewModel.isLoading {
+        ErrorStateView(
+          error: loadError,
           title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
-          description: loadError,
-          systemImage: "bookmark.slash",
-          actionTitle: String(localized: "Try Again", comment: "Retry button title")
-        ) {
-          Task { await viewModel.loadInitialBookmarks(appState: appState) }
-        }
+          action: String(
+            localized: "load your bookmarks", comment: "Action phrase for error message when loading bookmarks fails"),
+          retryAction: {
+            Task { await viewModel.loadInitialBookmarks(appState: appState) }
+          }
+        )
+      } else if let loadErrorMessage = viewModel.loadError, !viewModel.isLoading {
+        ErrorStateView(
+          message: loadErrorMessage,
+          title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
+          style: .fullScreen,
+          retryAction: {
+            Task { await viewModel.loadInitialBookmarks(appState: appState) }
+          }
+        )
       } else if viewModel.hasLoaded && !viewModel.isLoading {
         emptyStateView
       } else {

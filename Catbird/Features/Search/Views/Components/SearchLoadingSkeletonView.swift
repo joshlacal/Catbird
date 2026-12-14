@@ -100,7 +100,7 @@ struct SkeletonItemView: View {
             Circle()
                 .fill(Color.secondary.opacity(0.3))
                 .frame(width: avatarSize, height: avatarSize)
-                .shimmer()
+        .catbirdShimmer()
             
             // Content
             VStack(alignment: .leading, spacing: 6) {
@@ -109,14 +109,14 @@ struct SkeletonItemView: View {
                     .fill(Color.secondary.opacity(0.3))
                     .frame(height: titleHeight)
                     .frame(maxWidth: titleWidth)
-                    .shimmer()
+          .catbirdShimmer()
                 
                 // Subtitle
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color.secondary.opacity(0.2))
                     .frame(height: subtitleHeight)
                     .frame(maxWidth: subtitleWidth)
-                    .shimmer()
+          .catbirdShimmer()
                 
                 // Additional content for posts
                 if type == .post {
@@ -124,7 +124,7 @@ struct SkeletonItemView: View {
                         .fill(Color.secondary.opacity(0.15))
                         .frame(height: 12)
                         .frame(maxWidth: .infinity)
-                        .shimmer()
+            .catbirdShimmer()
                 }
             }
             
@@ -168,46 +168,6 @@ enum SearchSkeletonItemType {
     case profile
     case post
     case feed
-}
-
-/// Shimmer effect modifier
-struct ShimmerModifier: ViewModifier {
-    @State private var isAnimating = false
-
-    init() {}
-    
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0),
-                                Color.white.opacity(0.3),
-                                Color.white.opacity(0)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .scaleEffect(x: isAnimating ? 1 : 0.1, anchor: .leading)
-                    .animation(
-                        .easeInOut(duration: 1.5).repeatForever(autoreverses: false),
-                        value: isAnimating
-                    )
-                    .onAppear {
-                        isAnimating = true
-                    }
-            )
-            .clipped()
-    }
-}
-
-extension View {
-    func shimmer() -> some View {
-        modifier(ShimmerModifier())
-    }
 }
 
 // MARK: - Preview

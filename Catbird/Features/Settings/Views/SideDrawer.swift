@@ -511,8 +511,8 @@ final class ProgressiveBlurUIView: UIView {
       didSet {
         if oldValue !== themeManager {
           applyFraction()
-        }
       }
+    }
     }
 
   var fraction: CGFloat = 0 {

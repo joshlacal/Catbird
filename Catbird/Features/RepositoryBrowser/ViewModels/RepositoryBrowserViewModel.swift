@@ -172,9 +172,12 @@ final class RepositoryBrowserViewModel {
             } catch {
                 await MainActor.run {
                     self.logger.error("Failed to load repositories and backups: \(error.localizedDescription)")
-                    self.errorMessage = String(
-                        localized: "Failed to load repository data: \(error.localizedDescription)",
-                        comment: "Error shown when loading parsed repository data fails. Placeholder is the error description."
+          self.errorMessage = UserFacingError.message(
+            for: error,
+            action: String(
+              localized: "load repository data",
+              comment: "Action phrase for error shown when loading parsed repository data fails."
+            )
                     )
                     self.isLoading = false
                 }

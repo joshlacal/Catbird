@@ -89,6 +89,7 @@ final class BookmarksViewModel {
   var isLoadingMore = false
   var hasLoaded = false
   var loadError: String?
+  private(set) var lastLoadError: Error?
   var cursor: String?
   var hasMoreContent = true
 
@@ -142,6 +143,7 @@ final class BookmarksViewModel {
     isLoading = false
     isLoadingMore = false
     loadError = nil
+    lastLoadError = nil
   }
 
   // MARK: - Data Loading
@@ -157,6 +159,7 @@ final class BookmarksViewModel {
       reset(for: requestedDID)
     }
     guard let client = appState.atProtoClient else {
+      lastLoadError = nil
       loadError = String(
         localized: "Couldn’t load your bookmarks. Sign in again and try again.",
         comment: "Error message when bookmarks cannot be loaded due to missing session"
@@ -188,6 +191,7 @@ final class BookmarksViewModel {
     let generation = accountGeneration
     isLoading = true
     loadError = nil
+    lastLoadError = nil
 
     do {
       let (fetchedBookmarks, nextCursor) = try await runTrackedFetch(limit: pageLimit, cursor: nil, fetch: fetch)
@@ -213,6 +217,9 @@ final class BookmarksViewModel {
         return
       }
       if !Task.isCancelled {
+        if UserFacingError.kind(of: error) != .cancelled {
+          lastLoadError = error
+        }
         loadError = UserFacingError.message(for: error, action: "load your bookmarks")
       }
       isLoading = false
@@ -266,6 +273,7 @@ final class BookmarksViewModel {
       hasMoreContent = nextCursor != nil && !fetchedBookmarks.isEmpty
       hasLoaded = true
       loadError = nil
+      lastLoadError = nil
 
       logger.info("Refreshed bookmarks: \(fetchedBookmarks.count) items")
     } catch {
