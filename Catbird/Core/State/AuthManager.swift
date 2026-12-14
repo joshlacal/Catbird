@@ -547,16 +547,6 @@ final class AuthenticationManager: AuthProgressDelegate {
   @ObservationIgnored
   @MainActor private var authSessionRevision: UInt64 = 0
 
-  /// Persisted auth mode for each signed-in account so cold restarts, account switching,
-  /// and gateway login flows always construct an `ATProtoClient` matching the account's
-  /// stored credentials (confidential `.gateway` vs. P2 device-delegation `.publicOAuth`).
-  enum StoredAccountAuthMode: Equatable, Sendable {
-    case gateway
-    case directPublicOAuth
-  }
-
-  static let directOAuthDIDsDefaultsKey = "catbird.auth.directOAuthDIDs"
-
   // Handle storage for multi-account support
   private let handleStorageKey = "catbird_account_handles"
   private let accountOrderKey = "catbird_account_order"
@@ -959,7 +949,6 @@ final class AuthenticationManager: AuthProgressDelegate {
       expiredAccountInfo = makeExpiredAccountInfo(for: did)
       logger.error(.autoLogoutTriggered)
       updateState(.unauthenticated)
-      clearDirectOAuthAccount(did: did)
       replaceClient(nil)
       handle = nil
       updateAvailableAccountsFromStoredHandles(activeDID: nil)
@@ -1216,172 +1205,6 @@ final class AuthenticationManager: AuthProgressDelegate {
     return did
   }
 
-  private static var sharedKeychainAccessGroup: String? {
-    #if targetEnvironment(simulator)
-      return nil
-    #else
-      return KeychainPlatformKeyStore.resolvedAccessGroup(suffix: "blue.catbird.shared")
-    #endif
-  }
-
-  static func isGatewayClient(_ client: ATProtoClient) async -> Bool {
-    if case .gateway = await client.currentAuthMode {
-      return true
-    }
-    return false
-  }
-
-  static func isPublicOAuthClient(_ client: ATProtoClient) async -> Bool {
-    await client.currentAuthMode == .publicOAuth
-  }
-
-  private static func normalizedDirectOAuthDID(_ rawDID: String) -> String {
-    rawDID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
-
-  func directOAuthAccountDIDs() -> Set<String> {
-    let raw = userDefaults.stringArray(forKey: Self.directOAuthDIDsDefaultsKey) ?? []
-    return Set(raw.map(Self.normalizedDirectOAuthDID).filter { !$0.isEmpty })
-  }
-
-  func isDirectOAuthAccount(did: String) -> Bool {
-    let normalized = Self.normalizedDirectOAuthDID(did)
-    guard !normalized.isEmpty else { return false }
-    return directOAuthAccountDIDs().contains(normalized)
-  }
-
-  func markDirectOAuthAccount(did: String) {
-    let normalized = Self.normalizedDirectOAuthDID(did)
-    guard !normalized.isEmpty else { return }
-    var stored = directOAuthAccountDIDs()
-    stored.insert(normalized)
-    userDefaults.set(stored.sorted(), forKey: Self.directOAuthDIDsDefaultsKey)
-  }
-
-  func clearDirectOAuthAccount(did: String) {
-    let normalized = Self.normalizedDirectOAuthDID(did)
-    guard !normalized.isEmpty else { return }
-    var stored = directOAuthAccountDIDs()
-    guard stored.remove(normalized) != nil else { return }
-    if stored.isEmpty {
-      userDefaults.removeObject(forKey: Self.directOAuthDIDsDefaultsKey)
-    } else {
-      userDefaults.set(stored.sorted(), forKey: Self.directOAuthDIDsDefaultsKey)
-    }
-  }
-
-  func storedAuthMode(for did: String?) -> StoredAccountAuthMode {
-    guard let did, isDirectOAuthAccount(did: did) else {
-      return .gateway
-    }
-    return .directPublicOAuth
-  }
-
-  private static func client(_ client: ATProtoClient, matches mode: StoredAccountAuthMode) async -> Bool {
-    switch mode {
-    case .gateway:
-      return await isGatewayClient(client)
-    case .directPublicOAuth:
-      return await isPublicOAuthClient(client)
-    }
-  }
-
-  /// Creates an `ATProtoClient` configured for the requested `StoredAccountAuthMode`
-  /// off the main actor to avoid blocking UI startup.
-  @MainActor
-  func makeClient(for mode: StoredAccountAuthMode) async -> ATProtoClient? {
-    let accessGroup = Self.sharedKeychainAccessGroup
-    let oauthCfg = mode == .directPublicOAuth
-      ? CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
-      : self.oauthConfig
-    let appViewDID = self.customAppViewDID
-    let chatDID = self.customChatDID
-
-    let created = await Task.detached(priority: .userInitiated) { () -> ATProtoClient? in
-      let client: ATProtoClient?
-      switch mode {
-      case .gateway:
-        client = try? await ATProtoClient(
-          oauthConfig: oauthCfg,
-          namespace: "blue.catbird",
-          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-          userAgent: "Catbird/1.0",
-          bskyAppViewDID: appViewDID,
-          bskyChatDID: chatDID,
-          accessGroup: accessGroup
-        )
-      case .directPublicOAuth:
-        client = try? await ATProtoClient(
-          oauthConfig: oauthCfg,
-          namespace: "blue.catbird",
-          authMode: .publicOAuth,
-          userAgent: "Catbird/1.0",
-          bskyAppViewDID: appViewDID,
-          bskyChatDID: chatDID,
-          accessGroup: accessGroup
-        )
-      }
-      await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
-      return client
-    }.value
-
-    if let created {
-      await created.setAuthProgressDelegate(self)
-      await created.setFailureDelegate(self)
-      await created.setAuthenticationDelegate(self)
-    }
-    return created
-  }
-
-  /// Resolves the initial `ATProtoClient` on cold start or recreation: defaults to `.gateway`,
-  /// but adopts `.publicOAuth` whenever the persisted active account is a P2 device-delegation
-  /// account (or when gateway has no valid session while a valid direct-OAuth session exists).
-  @MainActor
-  private func makeInitialClient(preferredDID: String? = nil) async -> ATProtoClient? {
-    if let preferredDID {
-      return await makeClient(for: storedAuthMode(for: preferredDID))
-    }
-
-    let gatewayClient = await makeClient(for: .gateway)
-    let directDIDs = directOAuthAccountDIDs()
-
-    #if DEBUG && canImport(Network) && canImport(Security)
-      if CatbirdGatewayConfiguration.current.isRuntimeFixture {
-        return gatewayClient
-      }
-    #endif
-
-    guard !directDIDs.isEmpty else {
-      return gatewayClient
-    }
-
-    if let gatewayClient {
-      if let activeDID = await gatewayClient.getCurrentAccount()?.did,
-         directDIDs.contains(Self.normalizedDirectOAuthDID(activeDID))
-      {
-        if let directClient = await makeClient(for: .directPublicOAuth) {
-          return directClient
-        }
-        return gatewayClient
-      }
-
-      if await gatewayClient.hasValidSession() {
-        return gatewayClient
-      }
-    }
-
-    if let directClient = await makeClient(for: .directPublicOAuth) {
-      if await directClient.hasValidSession() {
-        if let resolvedDID = try? await directClient.getDid(), !resolvedDID.isEmpty {
-          markDirectOAuthAccount(did: resolvedDID)
-        }
-        return directClient
-      }
-    }
-
-    return gatewayClient
-  }
-
   // MARK: - Public API
 
   /// Initialize the client and check authentication state
@@ -1395,8 +1218,47 @@ final class AuthenticationManager: AuthProgressDelegate {
       logger.info(.clientInitializing)
       updateState(.authenticating(progress: .initializingClient))
       logger.debug(.clientInitializing)
+      #if targetEnvironment(simulator)
+        let accessGroup: String? = nil
+      #else
+        let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
+          suffix: "blue.catbird.shared")
+      #endif
 
-      let newClient = await makeInitialClient()
+      // Create client off main actor to avoid blocking UI (50-80ms operation)
+      let oauthCfg = self.oauthConfig
+      let appViewDID = self.customAppViewDID
+      let chatDID = self.customChatDID
+
+      #if DEBUG
+        let newClient = await Task.detached(priority: .userInitiated) {
+          let created = try? await ATProtoClient(
+            oauthConfig: oauthCfg,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: appViewDID,
+            bskyChatDID: chatDID,
+            accessGroup: accessGroup
+          )
+          await created?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+          return created
+        }.value
+      #else
+        let newClient = await Task.detached(priority: .userInitiated) {
+          let created = try? await ATProtoClient(
+            oauthConfig: oauthCfg,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: appViewDID,
+            bskyChatDID: chatDID,
+            accessGroup: accessGroup
+          )
+          await created?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+          return created
+        }.value
+      #endif
       // Update state on main actor
       replaceClient(newClient)
       // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
@@ -1407,6 +1269,8 @@ final class AuthenticationManager: AuthProgressDelegate {
         return
       } else {
         logger.info(.clientCreated)
+        await client?.setFailureDelegate(self)
+        if let client = client { await client.setAuthenticationDelegate(self) }
       }
 
     } else {
@@ -1717,22 +1581,46 @@ final class AuthenticationManager: AuthProgressDelegate {
     )
   }
 
-  /// Ensures `client` is initialized in gateway mode for a standard OAuth sign-in or
-  /// Add Account attempt (recreating the client if the current client is `.publicOAuth`).
+  /// Ensures `client` is initialized in gateway mode for an OAuth sign-in attempt.
   @MainActor
-  func ensureClientInitializedForLogin() async throws -> ATProtoClient {
-    let needsGatewayClient: Bool
-    if let existing = client {
-      let existingIsGateway = await Self.isGatewayClient(existing)
-      needsGatewayClient = !existingIsGateway && dependencyOverrides.startOAuth == nil
-    } else {
-      needsGatewayClient = true
-    }
-
-    if needsGatewayClient {
+  private func ensureClientInitializedForLogin() async throws -> ATProtoClient {
+    if client == nil {
       logger.info(.clientInitializing)
-      let gatewayClient = await makeClient(for: .gateway)
-      replaceClient(gatewayClient)
+      #if targetEnvironment(simulator)
+        let accessGroup: String? = nil
+      #else
+        let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
+          suffix: "blue.catbird.shared")
+      #endif
+
+      #if DEBUG
+        replaceClient(
+          try? await ATProtoClient(
+            oauthConfig: oauthConfig,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: customAppViewDID,
+            bskyChatDID: customChatDID,
+            accessGroup: accessGroup
+          ))
+      #else
+        replaceClient(
+          try? await ATProtoClient(
+            oauthConfig: oauthConfig,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: customAppViewDID,
+            bskyChatDID: customChatDID,
+            accessGroup: accessGroup
+          ))
+      #endif
+      await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+      // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
+      await client?.setAuthProgressDelegate(self)
+      await client?.setFailureDelegate(self)
+      if let client = client { await client.setAuthenticationDelegate(self) }
     } else {
       logger.info(.clientExists)
     }
@@ -2110,11 +1998,6 @@ final class AuthenticationManager: AuthProgressDelegate {
         if let handle = self.handle {
           self.storeHandle(handle, for: did)
         }
-        if await Self.isGatewayClient(client) {
-          self.clearDirectOAuthAccount(did: did)
-        } else if await Self.isPublicOAuthClient(client) {
-          self.markDirectOAuthAccount(did: did)
-        }
 
         await client.clearTemporaryAccountStorage()
 
@@ -2163,68 +2046,6 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
   }
 
-  /// Redeems a single-use ATProto device-delegation authorization code received over a
-  /// P2 hybrid-PQ QR rendezvous channel, establishing an independent DPoP-bound session
-  /// with Spaces scopes bundled upfront (zero password prompt).
-  @MainActor
-  func completeDeviceDelegationLogin(
-    code: String,
-    issuer: String,
-    tokenEndpoint: String?,
-    dpopKey: DeviceDelegationDPoPKey,
-    expectedDID: String?
-  ) async throws -> String {
-    cancelInFlightPermissionUpgrade()
-    updateState(.authenticating(progress: .exchangingTokens))
-
-    let directOAuthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
-    guard let directClient = await makeClient(for: .directPublicOAuth) else {
-      let error = AuthError.clientNotInitialized
-      updateState(.error(message: Self.userFacingMessage(for: error)))
-      throw error
-    }
-
-    do {
-      let redeemed = try await directClient.redeemDeviceDelegation(
-        code: code,
-        issuer: issuer,
-        tokenEndpoint: tokenEndpoint,
-        dpopKey: dpopKey,
-        clientId: directOAuthConfig.clientId,
-        expectedDID: expectedDID,
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID
-      )
-      let did = try validatedUserDID(redeemed.did, source: "redeemDeviceDelegation")
-      markDirectOAuthAccount(did: did)
-      replaceClient(directClient)
-      advanceAuthSessionRevision()
-
-      let resolvedHandle: String?
-      if let handle = redeemed.handle, !handle.isEmpty {
-        resolvedHandle = handle
-      } else {
-        resolvedHandle = try? await directClient.getHandle()
-      }
-      self.handle = resolvedHandle
-      if let resolvedHandle {
-        storeHandle(resolvedHandle, for: did)
-      }
-
-      isAuthenticationCancelled = false
-      isHandlingAuthExpiration = false
-      isAuthInvalid = false
-      expiredAccountInfo = nil
-      clearActiveOAuthFlow()
-      updateState(.authenticated(userDID: did))
-      return did
-    } catch {
-      logger.error(.callbackFailed)
-      updateState(.error(message: Self.userFacingMessage(for: error)))
-      throw error
-    }
-  }
-
   /// Reduces whatever a callback handler threw to the error the rest of the app sees.
   ///
   /// On the gateway path a failure Petrel can name keeps that name, so the alert and the
@@ -2269,30 +2090,10 @@ final class AuthenticationManager: AuthProgressDelegate {
     cancelInFlightPermissionUpgrade()
     logger.info(.gatewayCallbackProcessingStarted)
 
-    // Ensure a gateway client exists (cold start or returning from a P2 direct-OAuth session)
-    let needsGatewayClientForCallback: Bool
-    if let existing = client {
-      let existingIsGateway = await Self.isGatewayClient(existing)
-      needsGatewayClientForCallback = !existingIsGateway && dependencyOverrides.handleOAuthCallback == nil
-    } else {
-      needsGatewayClientForCallback = true
-    }
-    if needsGatewayClientForCallback {
+    // Ensure client exists (cold start scenario)
+    if client == nil {
       logger.info(.gatewayCallbackClientInitializing)
-      if client == nil {
-        await initialize()
-      }
-      let stillNeedsGateway: Bool
-      if let existing = client {
-        let existingIsGateway = await Self.isGatewayClient(existing)
-        stillNeedsGateway = !existingIsGateway && dependencyOverrides.handleOAuthCallback == nil
-      } else {
-        stillNeedsGateway = true
-      }
-      if stillNeedsGateway {
-        let gatewayClient = await makeClient(for: .gateway)
-        replaceClient(gatewayClient)
-      }
+      await initialize()
 
       guard client != nil else {
         logger.error(.gatewayCallbackClientUnavailable)
@@ -2338,7 +2139,6 @@ final class AuthenticationManager: AuthProgressDelegate {
       if let handle = self.handle {
         storeHandle(handle, for: userDID)
       }
-      clearDirectOAuthAccount(did: userDID)
       // Petrel prefers its just-signed-in account over the current one whenever they differ,
       // so a later switch back to another account would resolve to this one and be refused.
       await activeClient.clearTemporaryAccountStorage()
@@ -2429,9 +2229,6 @@ final class AuthenticationManager: AuthProgressDelegate {
       }
     }
 
-    if let departingDID {
-      clearDirectOAuthAccount(did: departingDID)
-    }
     replaceClient(nil)
     handle = nil
 
@@ -3228,7 +3025,6 @@ final class AuthenticationManager: AuthProgressDelegate {
     try await AppStateManager.shared.removeAccount(did, erasingChats: erasingChats)
 
     removeStoredHandle(for: did)
-    clearDirectOAuthAccount(did: did)
     if inFlightPermission?.did == did {
       cancelInFlightPermissionUpgrade()
     }
@@ -3352,22 +3148,47 @@ final class AuthenticationManager: AuthProgressDelegate {
   }
 
   @MainActor
-  func ensureClientInitializedForAccountOperations(preferredDID: String? = nil) async {
-    if let existing = client {
-      guard let preferredDID else { return }
-      let desiredMode = storedAuthMode(for: preferredDID)
-      if await Self.client(existing, matches: desiredMode) {
-        return
-      }
-      logger.info(.clientRecreatedForAccountOps)
-      let replacement = await makeClient(for: desiredMode)
-      replaceClient(replacement)
-      return
-    }
+  private func ensureClientInitializedForAccountOperations() async {
+    guard client == nil else { return }
 
     logger.info(.clientRecreatedForAccountOps)
-    let created = await makeInitialClient(preferredDID: preferredDID)
-    replaceClient(created)
+
+    #if targetEnvironment(simulator)
+      let accessGroup: String? = nil
+    #else
+      let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
+        suffix: "blue.catbird.shared")
+    #endif
+
+    #if DEBUG
+      replaceClient(
+        try? await ATProtoClient(
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird",
+          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+          userAgent: "Catbird/1.0",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        ))
+    #else
+      replaceClient(
+        try? await ATProtoClient(
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird",
+          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+          userAgent: "Catbird/1.0",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        ))
+    #endif
+    await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+
+    // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
+    await client?.setAuthProgressDelegate(self)
+    await client?.setFailureDelegate(self)
+    if let client = client { await client.setAuthenticationDelegate(self) }
   }
 
   /// Update the available accounts list from locally stored handles when the client is unavailable.
@@ -3447,9 +3268,7 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
 
     logger.debug(.accountSwitchClientInitializing)
-    await ensureClientInitializedForAccountOperations(
-      preferredDID: dependencyOverrides.switchAccount == nil ? targetDID : nil
-    )
+    await ensureClientInitializedForAccountOperations()
 
     guard let client = client else {
       logger.error(.accountSwitchClientUnavailable)
@@ -3569,7 +3388,14 @@ final class AuthenticationManager: AuthProgressDelegate {
     hasActiveOAuthFlow = true
     logger.info(.addAccountStarted)
 
-    let client = try await ensureClientInitializedForLogin()
+    await ensureClientInitializedForAccountOperations()
+
+    guard let client = client else {
+      hasActiveOAuthFlow = false
+      let error = AuthError.clientNotInitialized
+      updateState(.error(message: Self.userFacingMessage(for: error)))
+      throw error
+    }
 
     do {
       try Task.checkCancellation()
@@ -3606,12 +3432,7 @@ final class AuthenticationManager: AuthProgressDelegate {
   /// Start gateway account creation with the same native nonce binding as login.
   @MainActor
   func startSignUp(pdsURL: URL) async throws -> URL {
-    let activeClient: ATProtoClient
-    if let existing = client, (await Self.isGatewayClient(existing)) || dependencyOverrides.startSignUp != nil {
-      activeClient = existing
-    } else if dependencyOverrides.startSignUp == nil {
-      activeClient = try await ensureClientInitializedForLogin()
-    } else {
+    guard let client else {
       throw AuthError.clientNotInitialized
     }
     cancelInFlightPermissionUpgrade()
@@ -3619,9 +3440,9 @@ final class AuthenticationManager: AuthProgressDelegate {
     do {
       let authURL: URL
       if let startSignUp = dependencyOverrides.startSignUp {
-        authURL = try await startSignUp(activeClient, pdsURL)
+        authURL = try await startSignUp(client, pdsURL)
       } else {
-        authURL = try await activeClient.startSignUpFlow(pdsURL: pdsURL)
+        authURL = try await client.startSignUpFlow(pdsURL: pdsURL)
       }
       return authURL
     } catch {

@@ -1,8 +1,8 @@
 import CatbirdMLSCore
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import OSLog
-import Petrel
 #if os(iOS)
 import UIKit
 #endif
@@ -10,7 +10,7 @@ import UIKit
 // MARK: - Biometric / Passcode Approval Gate (`LAContext`)
 
 /// Requires local user presence (Face ID / Touch ID / Optic ID with OS passcode fallback)
-/// before an Existing Device can seal a P2 QR rendezvous handoff or mint a delegated OAuth code.
+/// before an Existing Device can seal a hybrid-PQ QR rendezvous Partridge handoff.
 protocol QRDeviceApprovalBiometricGate: Sendable {
   func evaluateApproval(reason: String) async throws
 }
@@ -162,7 +162,7 @@ enum QRDeviceRendezvousConfig {
   }
 
   /// Concise human-readable label for the New Device displayed on the Existing Device's
-  /// confirmation prompt (`<= 64` printable characters for Petrel `OAuthDeviceDelegation`).
+  /// confirmation prompt (`<= 64` printable characters).
   @MainActor
   static func currentDeviceLabel() -> String {
     let raw: String
@@ -191,6 +191,16 @@ enum QRDeviceRendezvousConfig {
   static func normalizedTwoDigitCheckCode(_ raw: String) -> String? {
     let digits = RecoveryCodeFormatting.asciiDigitsOnly(raw, maxLength: 2)
     return digits.count == 2 ? digits : nil
+  }
+
+  /// Generates a fresh 32-byte CSPRNG binding nonce encoded as unpadded base64url
+  /// (43 ASCII characters) for `QrRendezvousInitiatorHandle.start(jktNew:...)`.
+  static func generateBindingNonceBase64URL() -> String {
+    let bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    return bytes.base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
   }
 
   /// Constant-time UTF-8 equality check for 2-digit rendezvous check codes.
@@ -233,7 +243,7 @@ final class PendingPartridgeHandoffStore {
   }
 }
 
-// MARK: - Injectable Relay & Delegation Protocols (for Deterministic Unit Testing)
+// MARK: - Injectable Relay Protocol (for Deterministic Unit Testing)
 
 protocol QrRendezvousRelayTransport: Sendable {
   func createChannel(relayBaseURL: URL, offerBytes: Data) async throws -> MLSQrRendezvousClient.CreatedChannel
@@ -244,38 +254,24 @@ protocol QrRendezvousRelayTransport: Sendable {
 
 extension MLSQrRendezvousClient: QrRendezvousRelayTransport {}
 
-protocol DeviceDelegationAuthorizationProvider: Sendable {
-  func supportsDeviceDelegation(for did: String?) async -> Bool
-  func requestDeviceDelegation(
-    jkt: String,
-    scope: String?,
-    clientId: String?,
-    deviceLabel: String?,
-    for did: String?
-  ) async throws -> DeviceDelegationResponse
-}
-
-extension ATProtoClient: DeviceDelegationAuthorizationProvider {}
-
 // MARK: - Existing Device Approver (`QrRendezvousResponderHandle`)
 
-/// Drives the Existing Device side of P2 QR-assisted sign-in & linking:
+/// Drives the Existing Device side of hybrid-PQ QR Partridge handoff:
 /// 1. Fetches Stage 1 hybrid-PQ offer from the stateless relay (`GET`) and posts Stage 2
 ///    `kem_accept` (`PUT` with `If-Match`).
-/// 2. Probes `.well-known/oauth-authorization-server` via Petrel (`supportsDeviceDelegation`).
-/// 3. Shows the New Device's name/platform and requires BOTH **2-digit check code verification**
-///    AND **OS biometric/passcode (`LAContext`)** before calling `requestDeviceDelegation` (when
-///    supported) and sealing Stage 3 `handoff_bundle`.
-/// 4. Immediately calls `DELETE <channelURL>` on mismatch or cancellation.
+/// 2. Shows the New Device's name/platform and requires BOTH **2-digit check code verification**
+///    AND **OS biometric/passcode (`LAContext`)** before sealing Stage 3 `handoff_bundle`
+///    (always with `delegatedAuthCode: nil`).
+/// 3. Immediately calls `DELETE <channelURL>` on mismatch or cancellation.
 @MainActor
 @Observable
 final class QRDeviceRendezvousApprover {
   enum Phase: Equatable {
     case idle
     case loadingOffer
-    case awaitingConfirmation(deviceLabel: String, supportsDelegation: Bool)
+    case awaitingConfirmation(deviceLabel: String)
     case approving
-    case completed(usedDelegation: Bool, message: String)
+    case completed(message: String)
     case failed(String)
   }
 
@@ -290,7 +286,6 @@ final class QRDeviceRendezvousApprover {
   @ObservationIgnored private var activeChannelURL: URL?
   @ObservationIgnored private var activeKemETag: String?
   @ObservationIgnored private var activeDeviceLabel: String = "New Catbird Device"
-  @ObservationIgnored private var activeSupportsDelegation: Bool = false
 
   init(
     relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
@@ -302,9 +297,7 @@ final class QRDeviceRendezvousApprover {
 
   func beginResponding(
     rawQRJSON: String,
-    payload: QrRendezvousQrPayload,
-    delegationProvider: (any DeviceDelegationAuthorizationProvider)?,
-    accountDID: String?
+    payload: QrRendezvousQrPayload
   ) async {
     resetState()
     guard let channelURL = URL(string: payload.r),
@@ -338,24 +331,13 @@ final class QRDeviceRendezvousApprover {
         .trimmingCharacters(in: .whitespacesAndNewlines)
       let resolvedLabel = (label?.isEmpty == false) ? label! : String(localized: "New Catbird Device")
 
-      let supportsDelegation: Bool
-      if let delegationProvider {
-        supportsDelegation = await delegationProvider.supportsDeviceDelegation(for: accountDID)
-      } else {
-        supportsDelegation = false
-      }
-
       activeResponder = responder
       activeChannelURL = channelURL
       activeKemETag = kemETag
       activeDeviceLabel = resolvedLabel
-      activeSupportsDelegation = supportsDelegation
-      phase = .awaitingConfirmation(
-        deviceLabel: resolvedLabel,
-        supportsDelegation: supportsDelegation
-      )
+      phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
     } catch {
-      logger.error("Failed to open P2 QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
+      logger.error("Failed to open QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
       phase = .failed(
         UserFacingError.message(for: error, action: String(localized: "connect to your new device"))
           ?? String(localized: "Couldn’t connect to your new device. Try scanning the QR code again.")
@@ -366,7 +348,6 @@ final class QRDeviceRendezvousApprover {
   func confirmAndSeal(
     enteredCheckCode: String,
     accountDID: String,
-    delegationProvider: (any DeviceDelegationAuthorizationProvider)?,
     appHandoff: PartridgeAppHandoff? = nil
   ) async {
     guard let responder = activeResponder,
@@ -383,17 +364,16 @@ final class QRDeviceRendezvousApprover {
 
     phase = .approving
     do {
-      // 1. Require OS biometric / passcode confirmation before releasing any credentials or
-      // minting a delegated authorization code.
+      // 1. Require OS biometric / passcode confirmation before releasing any Partridge handoff secrets.
       try await biometricGate.evaluateApproval(
         reason: String(
-          localized: "Approve “\(activeDeviceLabel)” to sign in to your Catbird account",
+          localized: "Approve “\(activeDeviceLabel)” to link to your Catbird account",
           comment: "Biometric authentication prompt before approving a new device over QR"
         )
       )
 
-      // 2. Verify 2-digit hybrid-PQ transcript check code in constant time BEFORE calling
-      // the PDS delegation endpoint so a mismatch aborts cleanly and tears down the relay channel.
+      // 2. Verify 2-digit hybrid-PQ transcript check code in constant time BEFORE sealing
+      // so a mismatch aborts cleanly and tears down the relay channel.
       let expectedCode = try responder.checkCode()
       guard QRDeviceRendezvousConfig.constantTimeEquals(normalizedCode, expectedCode) else {
         await relay.deleteChannel(url: channelURL)
@@ -402,41 +382,13 @@ final class QRDeviceRendezvousApprover {
         return
       }
 
-      // 3. Probe/mint single-use delegated authorization code when advertised by the PDS
-      // (e.g. Swan); fall back cleanly to `delegatedAuthCode = nil` on non-delegating PDSes.
-      let requestedScope = CatbirdOAuthScopes.scopeString(includeSpaces: true)
-      var delegationResponse: DeviceDelegationResponse?
-      if activeSupportsDelegation, let delegationProvider {
-        let jktNew = try responder.requestedJkt()
-        do {
-          delegationResponse = try await delegationProvider.requestDeviceDelegation(
-            jkt: jktNew,
-            scope: requestedScope,
-            clientId: CatbirdOAuthScopes.clientID,
-            deviceLabel: activeDeviceLabel,
-            for: accountDID
-          )
-        } catch let delegationError as DeviceDelegationError {
-          switch delegationError {
-          case .unsupportedByAuthorizationServer:
-            logger.info("Authorization server does not support device delegation; continuing with standard OAuth fallback handoff")
-            delegationResponse = nil
-          default:
-            throw delegationError
-          }
-        } catch let configError as OAuthConfigurationError where configError == .unsupportedByAuthMode {
-          logger.info("Active auth mode does not support device delegation; continuing with standard OAuth fallback handoff")
-          delegationResponse = nil
-        }
-      }
-
       let bundle = RendezvousHandoffBundle(
         v: 1,
         did: accountDID,
-        issuer: delegationResponse?.issuer,
-        tokenEndpoint: delegationResponse?.tokenEndpoint,
-        delegatedAuthCode: delegationResponse?.code,
-        scope: delegationResponse?.scope ?? requestedScope,
+        issuer: nil,
+        tokenEndpoint: nil,
+        delegatedAuthCode: nil,
+        scope: nil,
         appHandoff: appHandoff
       )
 
@@ -451,29 +403,20 @@ final class QRDeviceRendezvousApprover {
       )
 
       clearActiveHandle()
-      let usedDelegation = delegationResponse != nil
-      let message = usedDelegation
-        ? String(
-          localized: "Approved “\(activeDeviceLabel)”. It is signing in automatically without a password.",
-          comment: "Success message after approving a new device via 1-scan AS device delegation"
-        )
-        : String(
-          localized: "Approved “\(activeDeviceLabel)”. Complete the standard sign-in prompt on your new device to finish.",
-          comment: "Success message after approving a new device on a PDS without AS device delegation"
-        )
-      phase = .completed(usedDelegation: usedDelegation, message: message)
+      let message = String(
+        localized: "Approved “\(activeDeviceLabel)”. Continue signing in on your new device to finish setting up encrypted chat.",
+        comment: "Success message after approving a new device over QR rendezvous"
+      )
+      phase = .completed(message: message)
     } catch let rendezvousError as QRDeviceRendezvousError {
       if rendezvousError == .biometricCancelled {
         // Keep confirmation step active so user can retry biometric approval or explicitly cancel.
-        phase = .awaitingConfirmation(
-          deviceLabel: activeDeviceLabel,
-          supportsDelegation: activeSupportsDelegation
-        )
+        phase = .awaitingConfirmation(deviceLabel: activeDeviceLabel)
       } else {
         phase = .failed(rendezvousError.userMessage)
       }
     } catch {
-      logger.error("Failed to seal P2 QR rendezvous handoff: \(error.localizedDescription, privacy: .public)")
+      logger.error("Failed to seal QR rendezvous handoff: \(error.localizedDescription, privacy: .public)")
       phase = .failed(
         UserFacingError.message(for: error, action: String(localized: "approve this device"))
           ?? String(localized: "Couldn’t approve this device. Check your connection and try again.")
@@ -503,13 +446,13 @@ final class QRDeviceRendezvousApprover {
 
 // MARK: - New Device Initiator (`QrRendezvousInitiatorHandle`)
 
-/// Drives the New Device (pre-login or post-login) side of P2 QR-assisted login:
-/// 1. Generates an ephemeral P-256 `DeviceDelegationDPoPKey` (`jkt_new`).
+/// Drives the New Device side of hybrid-PQ QR Partridge handoff:
+/// 1. Generates a fresh 32-byte random base64url binding nonce (`jkt_new`).
 /// 2. Posts Stage 1 hybrid-PQ offer (`ML-KEM-768 + X25519`) to the stateless relay and emits
 ///    the compact QR payload JSON (`{"v":1,"r":"...","k":"..."}`).
 /// 3. Polls with `If-None-Match` until Stage 2 (`kem_accept`), derives and displays the
 ///    **2-digit check code**, then polls until Stage 3 (`handoff_bundle`), decrypts the
-///    `RendezvousHandoffBundle`, and cleans up the channel with `DELETE`.
+///    `RendezvousHandoffBundle`, stages any `PartridgeAppHandoff`, and cleans up the channel with `DELETE`.
 @MainActor
 @Observable
 final class QRDeviceRendezvousInitiatorController {
@@ -518,9 +461,8 @@ final class QRDeviceRendezvousInitiatorController {
     case creatingChannel
     case showingQR(qrJSON: String, expiresAt: Date)
     case showingCheckCode(checkCode: String, expiresAt: Date)
-    case completingLogin
-    case requiresStandardOAuthFallback(did: String)
-    case completed(did: String)
+    case completingHandoff
+    case readyForStandardSignIn(did: String)
     case expired
     case failed(String)
   }
@@ -529,35 +471,35 @@ final class QRDeviceRendezvousInitiatorController {
 
   private let relay: any QrRendezvousRelayTransport
   private let relayBaseURL: URL
+  private let pollInterval: Duration
   private let logger = Logger(subsystem: "blue.catbird", category: "QRDeviceRendezvousInitiator")
 
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var activeChannelURL: URL?
   @ObservationIgnored private var activeInitiator: QrRendezvousInitiatorHandle?
-  @ObservationIgnored private var activeDPoPKey: DeviceDelegationDPoPKey?
   @ObservationIgnored private var sessionGeneration: UInt64 = 0
 
   init(
     relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
-    relayBaseURL: URL = QRDeviceRendezvousConfig.relayBaseURL()
+    relayBaseURL: URL = QRDeviceRendezvousConfig.relayBaseURL(),
+    pollInterval: Duration = .milliseconds(1500)
   ) {
     self.relay = relay
     self.relayBaseURL = relayBaseURL
+    self.pollInterval = pollInterval
   }
 
-  func start(
-    onDelegatedBundle: @escaping @MainActor (RendezvousHandoffBundle, DeviceDelegationDPoPKey) async throws -> String
-  ) async {
+  func start() async {
     await cancel()
     sessionGeneration &+= 1
     let generation = sessionGeneration
     phase = .creatingChannel
 
     do {
-      let dpopKey = try ATProtoClient.generateDeviceDelegationDPoPKey()
+      let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
       let label = QRDeviceRendezvousConfig.currentDeviceLabel()
       let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: dpopKey.jkt,
+        jktNew: bindingNonce,
         clientId: CatbirdOAuthScopes.clientID,
         deviceLabel: label
       )
@@ -573,7 +515,6 @@ final class QRDeviceRendezvousInitiatorController {
       let qrJSON = try initiator.qrPayloadJson(channelUrl: created.url.absoluteString)
       let expiresAt = Date().addingTimeInterval(TimeInterval(max(30, created.expiresIn)))
 
-      activeDPoPKey = dpopKey
       activeInitiator = initiator
       activeChannelURL = created.url
       phase = .showingQR(qrJSON: qrJSON, expiresAt: expiresAt)
@@ -583,13 +524,11 @@ final class QRDeviceRendezvousInitiatorController {
         channelURL: created.url,
         initialETag: created.etag,
         expiresAt: expiresAt,
-        initiator: initiator,
-        dpopKey: dpopKey,
-        onDelegatedBundle: onDelegatedBundle
+        initiator: initiator
       )
     } catch {
       guard sessionGeneration == generation else { return }
-      logger.error("Failed to create P2 QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
+      logger.error("Failed to create QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
       phase = .failed(
         UserFacingError.message(for: error, action: String(localized: "start QR sign-in"))
           ?? String(localized: "Couldn’t start QR sign-in. Check your connection and try again.")
@@ -602,9 +541,7 @@ final class QRDeviceRendezvousInitiatorController {
     channelURL: URL,
     initialETag: String,
     expiresAt: Date,
-    initiator: QrRendezvousInitiatorHandle,
-    dpopKey: DeviceDelegationDPoPKey,
-    onDelegatedBundle: @escaping @MainActor (RendezvousHandoffBundle, DeviceDelegationDPoPKey) async throws -> String
+    initiator: QrRendezvousInitiatorHandle
   ) {
     pollTask?.cancel()
     pollTask = Task { @MainActor [weak self] in
@@ -646,7 +583,7 @@ final class QRDeviceRendezvousInitiatorController {
               acceptedKemReply = true
               self.phase = .showingCheckCode(checkCode: checkCode, expiresAt: expiresAt)
             } else {
-              self.phase = .completingLogin
+              self.phase = .completingHandoff
               let bundle = try initiator.finishHandoff(handoffFrameBytes: frameBody)
               await self.relay.deleteChannel(url: channelURL)
               self.activeChannelURL = nil
@@ -655,26 +592,18 @@ final class QRDeviceRendezvousInitiatorController {
                 PendingPartridgeHandoffStore.shared.store(appHandoff, forDID: bundle.did)
               }
 
-              if let code = bundle.delegatedAuthCode, !code.isEmpty,
-                 let issuer = bundle.issuer, !issuer.isEmpty
-              {
-                let signedInDID = try await onDelegatedBundle(bundle, dpopKey)
-                guard self.sessionGeneration == generation else { return }
-                self.phase = .completed(did: signedInDID)
-              } else {
-                guard self.sessionGeneration == generation else { return }
-                self.phase = .requiresStandardOAuthFallback(did: bundle.did)
-              }
+              guard self.sessionGeneration == generation else { return }
+              self.phase = .readyForStandardSignIn(did: bundle.did)
               return
             }
           }
         } catch {
           guard self.sessionGeneration == generation else { return }
-          if acceptedKemReply && self.phase == .completingLogin {
-            self.logger.error("Failed completing P2 QR login: \(error.localizedDescription, privacy: .public)")
+          if acceptedKemReply && self.phase == .completingHandoff {
+            self.logger.error("Failed completing QR rendezvous handoff: \(error.localizedDescription, privacy: .public)")
             self.phase = .failed(
               UserFacingError.message(for: error, action: String(localized: "complete sign-in"))
-                ?? String(localized: "Couldn’t finish signing in. Try again or use standard sign-in.")
+                ?? String(localized: "Couldn’t finish pairing. Try again or use standard sign-in.")
             )
             return
           }
@@ -682,7 +611,7 @@ final class QRDeviceRendezvousInitiatorController {
           self.logger.debug("Transient QR rendezvous poll error: \(error.localizedDescription, privacy: .public)")
         }
 
-        try? await Task.sleep(for: .milliseconds(1500))
+        try? await Task.sleep(for: self.pollInterval)
       }
     }
   }
@@ -696,7 +625,6 @@ final class QRDeviceRendezvousInitiatorController {
       await relay.deleteChannel(url: channelURL)
     }
     activeInitiator = nil
-    activeDPoPKey = nil
     phase = .idle
   }
 }

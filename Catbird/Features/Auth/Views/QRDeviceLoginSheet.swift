@@ -1,22 +1,17 @@
 import CatbirdMLSCore
 import CoreGraphics
 import Foundation
-import Petrel
 import SwiftUI
 
-/// Pre-login New Device QR-assisted sign-in sheet (`P2` unified QR rendezvous).
+/// New Device hybrid-PQ QR rendezvous sign-in & Partridge handoff sheet.
 ///
 /// Displays a hybrid-PQ (`ML-KEM-768 + X25519`) QR offer for an Existing Device to scan,
-/// transitions to a 2-digit check code once the Existing Device replies, and completes either:
-/// - **1-scan zero-password login** when the account's PDS advertises
-///   `atproto_device_delegation_endpoint` (e.g. `Swan`), OR
-/// - **Standard OAuth fallback** (pre-filled with the account DID and with Spaces scopes
-///   bundled upfront) on PDSes without AS device delegation.
+/// transitions to a 2-digit check code once the Existing Device replies, stages any
+/// Partridge E2EE handoff bundle, and continues into standard ATProto PAR/PKCE OAuth
+/// pre-filled with the account DID (with Partridge/Spaces scopes bundled upfront).
 @MainActor
 struct QRDeviceLoginSheet: View {
-  let authenticationManager: AuthenticationManager
-  var onFallbackToStandardSignIn: (String) -> Void
-  var onCompleted: () -> Void
+  var onContinueWithStandardSignIn: (String) -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
@@ -37,12 +32,10 @@ struct QRDeviceLoginSheet: View {
             showingQRContent(qrJSON: qrJSON, expiresAt: expiresAt)
           case .showingCheckCode(let checkCode, let expiresAt):
             showingCheckCodeContent(checkCode: checkCode, expiresAt: expiresAt)
-          case .completingLogin:
-            loadingCard(message: String(localized: "Signing in and setting up encrypted chat…"))
-          case .requiresStandardOAuthFallback(let did):
-            standardOAuthFallbackContent(did: did)
-          case .completed:
-            completedContent
+          case .completingHandoff:
+            loadingCard(message: String(localized: "Receiving encrypted chat handoff…"))
+          case .readyForStandardSignIn(let did):
+            readyForStandardSignInContent(did: did)
           case .expired:
             expiredContent
           case .failed(let message):
@@ -83,18 +76,7 @@ struct QRDeviceLoginSheet: View {
 
   private func startRendezvous() async {
     copiedPayload = false
-    await controller.start { bundle, dpopKey in
-      guard let code = bundle.delegatedAuthCode, let issuer = bundle.issuer else {
-        throw QRDeviceRendezvousError.missingSession
-      }
-      return try await authenticationManager.completeDeviceDelegationLogin(
-        code: code,
-        issuer: issuer,
-        tokenEndpoint: bundle.tokenEndpoint,
-        dpopKey: dpopKey,
-        expectedDID: bundle.did
-      )
-    }
+    await controller.start()
   }
 
   private func remainingCountdown(until expiresAt: Date) -> String {
@@ -243,61 +225,28 @@ struct QRDeviceLoginSheet: View {
     }
   }
 
-  private func standardOAuthFallbackContent(did: String) -> some View {
+  private func readyForStandardSignInContent(did: String) -> some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       CatbirdNotice(
-        tone: .info,
-        title: Text(String(localized: "Confirm Sign-In with Your Server")),
+        tone: .success,
+        title: Text(String(localized: "Device Approved")),
         message: Text(
           String(
-            localized: "Your account server doesn’t support passwordless device delegation yet. Continue with standard sign-in for \(did) — your encrypted chat permissions will be requested upfront.",
-            comment: "Message shown when a PDS falls back from AS device delegation to standard OAuth"
+            localized: "Your existing device approved this sign-in for \(did). Continue to sign in with your account server — encrypted chat permissions will be requested upfront.",
+            comment: "Message shown after an existing device approves hybrid-PQ QR handoff before standard OAuth sign-in"
           )
         )
       )
-      .accessibilityIdentifier("qr-login-oauth-fallback-notice")
+      .accessibilityIdentifier("qr-login-oauth-continue-notice")
 
       Button {
-        onFallbackToStandardSignIn(did)
+        onContinueWithStandardSignIn(did)
         dismiss()
       } label: {
-        Label(String(localized: "Continue with Standard Sign-In"), systemImage: "arrow.right.circle.fill")
+        Label(String(localized: "Continue Sign-In"), systemImage: "arrow.right.circle.fill")
       }
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-      .accessibilityIdentifier("qr-login-oauth-fallback-continue")
-    }
-  }
-
-  private var completedContent: some View {
-    VStack(spacing: Space.xl) {
-      VStack(spacing: Space.md) {
-        Image(systemName: "checkmark.circle.fill")
-          .catbirdSymbol(.hero, weight: .semibold, renderingMode: .hierarchical)
-          .foregroundStyle(catbirdTheme.semantic(.success))
-          .accessibilityHidden(true)
-
-        Text("Signed In")
-          .appFont(AppTextRole.title2.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-
-        Text("Your account is signed in and ready.")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .multilineTextAlignment(.center)
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.top, Space.lg)
-
-      Button {
-        onCompleted()
-        dismiss()
-      } label: {
-        Text("Continue")
-      }
-      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-    }
-    .onAppear {
-      onCompleted()
+      .accessibilityIdentifier("qr-login-oauth-continue-button")
     }
   }
 

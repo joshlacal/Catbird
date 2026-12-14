@@ -973,7 +973,6 @@ private struct LinkAuthorizedDeviceStepView: View {
         payload: scan.payload,
         rawJSON: scan.rawJSON,
         accountDID: appState?.userDID ?? viewModel.coordinator?.accountDid ?? "",
-        delegationProvider: appState?.client,
         onCompleted: { message in
           viewModel.statusBanner = message
           onApproved(message)
@@ -1135,7 +1134,6 @@ private struct P2RendezvousApproveSheet: View {
   let payload: QrRendezvousQrPayload
   let rawJSON: String
   let accountDID: String
-  let delegationProvider: (any DeviceDelegationAuthorizationProvider)?
   var onCompleted: (String) -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
@@ -1154,11 +1152,11 @@ private struct P2RendezvousApproveSheet: View {
           switch approver.phase {
           case .idle, .loadingOffer:
             loadingView(String(localized: "Connecting securely to your new device…"))
-          case .awaitingConfirmation(let deviceLabel, let supportsDelegation):
-            confirmationView(deviceLabel: deviceLabel, supportsDelegation: supportsDelegation)
+          case .awaitingConfirmation(let deviceLabel):
+            confirmationView(deviceLabel: deviceLabel)
           case .approving:
             loadingView(String(localized: "Verifying and approving device…"))
-          case .completed(_, let message):
+          case .completed(let message):
             completedView(message: message)
           case .failed(let message):
             failedView(message: message)
@@ -1166,7 +1164,7 @@ private struct P2RendezvousApproveSheet: View {
         }
         .padding(Space.screenMargin)
       }
-      .navigationTitle(String(localized: "Approve Sign-In"))
+      .navigationTitle(String(localized: "Approve Device"))
       .modifier(BackupInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -1183,9 +1181,7 @@ private struct P2RendezvousApproveSheet: View {
     .task {
       await approver.beginResponding(
         rawQRJSON: rawJSON,
-        payload: payload,
-        delegationProvider: delegationProvider,
-        accountDID: accountDID.isEmpty ? nil : accountDID
+        payload: payload
       )
     }
     .onDisappear {
@@ -1208,7 +1204,7 @@ private struct P2RendezvousApproveSheet: View {
     .catbirdCard(.embed, radius: .lg)
   }
 
-  private func confirmationView(deviceLabel: String, supportsDelegation: Bool) -> some View {
+  private func confirmationView(deviceLabel: String) -> some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       VStack(alignment: .leading, spacing: Space.sm) {
         HStack(spacing: Space.sm) {
@@ -1223,13 +1219,9 @@ private struct P2RendezvousApproveSheet: View {
         }
 
         Text(
-          supportsDelegation
-            ? String(
-              localized: "Your server supports passwordless device sign-in. Approving will sign in this device automatically without typing your password."
-            )
-            : String(
-              localized: "After approving, your new device will complete standard sign-in with encrypted chat permissions bundled upfront."
-            )
+          String(
+            localized: "After approving, your new device will finish signing in with encrypted chat permissions bundled upfront."
+          )
         )
         .appFont(AppTextRole.footnote)
         .foregroundStyle(catbirdTheme.text(.secondary))
@@ -1287,10 +1279,9 @@ private struct P2RendezvousApproveSheet: View {
   private func approve(code: String) async {
     await approver.confirmAndSeal(
       enteredCheckCode: code,
-      accountDID: accountDID,
-      delegationProvider: delegationProvider
+      accountDID: accountDID
     )
-    if case .completed(_, let message) = approver.phase {
+    if case .completed(let message) = approver.phase {
       onCompleted(message)
       dismiss()
     }

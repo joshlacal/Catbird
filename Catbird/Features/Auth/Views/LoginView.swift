@@ -434,19 +434,10 @@ struct LoginView: View {
         }
         .sheet(isPresented: $showQRDeviceLogin) {
             QRDeviceLoginSheet(
-                authenticationManager: appStateManager.authentication,
-                onFallbackToStandardSignIn: { did in
+                onContinueWithStandardSignIn: { did in
                     handle = did
                     showLoginProviderPicker = false
                     enterAuthModeAfterAgreement(.login)
-                },
-                onCompleted: {
-                    if case .authenticated(let userDID) = appStateManager.authentication.state {
-                        onAuthenticationSucceeded?(userDID)
-                    }
-                    if isPresentedModally {
-                        dismiss()
-                    }
                 }
             )
         }

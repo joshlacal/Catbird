@@ -302,7 +302,7 @@ struct PartridgeAlertsAndQRLoginTests {
     #expect(vm.hasIncompatibleExternalPasskeyOnly == true)
   }
 
-  // MARK: - 4. P2 QR Rendezvous Parsing, Biometric + Check-Code Gate & AS Delegation Fallback
+  // MARK: - 4. Hybrid-PQ QR Rendezvous Parsing, Biometric + Check-Code Gate & Partridge Handoff
 
   private actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
     private var frames: [URL: (etag: String, body: Data)] = [:]
@@ -361,27 +361,24 @@ struct PartridgeAlertsAndQRLoginTests {
     }
   }
 
-  private struct StubDelegationProvider: DeviceDelegationAuthorizationProvider {
-    let supported: Bool
-    let response: DeviceDelegationResponse?
+  @Test("QRDeviceRendezvousConfig generates unique 32-byte unpadded base64url binding nonces")
+  func qrBindingNonceFormatAndRandomness() throws {
+    let nonceA = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+    let nonceB = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+    #expect(nonceA.count == 43)
+    #expect(!nonceA.contains("="))
+    #expect(!nonceA.contains("+"))
+    #expect(!nonceA.contains("/"))
+    #expect(nonceA != nonceB)
 
-    func supportsDeviceDelegation(for did: String?) async -> Bool { supported }
-
-    func requestDeviceDelegation(
-      jkt: String,
-      scope: String?,
-      clientId: String?,
-      deviceLabel: String?,
-      for did: String?
-    ) async throws -> DeviceDelegationResponse {
-      guard supported, let response else {
-        throw DeviceDelegationError.unsupportedByAuthorizationServer(issuer: "https://bsky.social")
-      }
-      return response
-    }
+    let padded = nonceA
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/") + "="
+    let decoded = try #require(Data(base64Encoded: padded))
+    #expect(decoded.count == 32)
   }
 
-  @Test("ScannedPairingQR parses canonical catbird-pair://v1, legacy session/code params, and P2 rendezvous JSON")
+  @Test("ScannedPairingQR parses canonical catbird-pair://v1, legacy session/code params, and hybrid-PQ rendezvous JSON")
   func scannedPairingQRClassification() throws {
     let hex = "0123456789abcdef0123456789abcdef"
     if case .ownerMailboxOtc(let canonical)? = ScannedPairingQR.parse("catbird-pair://v1?s=\(hex)&c=654321") {
@@ -399,9 +396,9 @@ struct PartridgeAlertsAndQRLoginTests {
       Issue.record("Expected legacy session/code catbird-pair://v1 to parse")
     }
 
-    let dpopKey = try ATProtoClient.generateDeviceDelegationDPoPKey()
+    let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
     let initiator = try QrRendezvousInitiatorHandle.start(
-      jktNew: dpopKey.jkt,
+      jktNew: bindingNonce,
       clientId: CatbirdOAuthScopes.clientID,
       deviceLabel: "MacBook Pro (macOS)"
     )
@@ -410,20 +407,20 @@ struct PartridgeAlertsAndQRLoginTests {
       #expect(payload.v == 1)
       #expect(payload.r == "https://chat.catbird.blue/rendezvous/\(hex)")
     } else {
-      Issue.record("Expected P2 rendezvous JSON to parse")
+      Issue.record("Expected hybrid-PQ rendezvous JSON to parse")
     }
   }
 
-  @Test("QRDeviceRendezvousApprover enforces biometric + 2-digit check code, delegates on Swan, and falls back on non-delegating PDS")
+  @Test("QRDeviceRendezvousApprover enforces biometric + CT 2-digit check code, seals Partridge handoff without AS delegation, and cleans up relay on mismatch/dismiss")
   @MainActor
-  func qrRendezvousApproverBiometricCheckCodeAndFallback() async throws {
+  func qrRendezvousApproverBiometricCheckCodeAndHandoff() async throws {
     let relay = InMemoryRendezvousRelay()
     let relayBase = URL(string: "https://chat.catbird.blue")!
-    let dpopKey = try ATProtoClient.generateDeviceDelegationDPoPKey()
+    let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
 
-    // Case A: Delegating PDS (e.g. Swan) succeeds with biometric + matching 2-digit check code.
+    // Case A: Biometric failure blocks sealing Stage 3.
     let initiatorA = try QrRendezvousInitiatorHandle.start(
-      jktNew: dpopKey.jkt,
+      jktNew: bindingNonce,
       clientId: CatbirdOAuthScopes.clientID,
       deviceLabel: "iPad Pro (iPadOS)"
     )
@@ -431,28 +428,12 @@ struct PartridgeAlertsAndQRLoginTests {
     let qrJSONA = try initiatorA.qrPayloadJson(channelUrl: createdA.url.absoluteString)
     let payloadA = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSONA)
 
-    let swanDelegation = StubDelegationProvider(
-      supported: true,
-      response: DeviceDelegationResponse(
-        code: "swan-code-123",
-        expiresIn: 60,
-        scope: CatbirdOAuthScopes.scopeString(includeSpaces: true),
-        jkt: dpopKey.jkt,
-        issuer: "https://swan.catbird.blue",
-        tokenEndpoint: "https://swan.catbird.blue/oauth/token"
-      )
-    )
     let approverA = QRDeviceRendezvousApprover(
       relay: relay,
-      biometricGate: StubBiometricGate(errorToThrow: nil)
+      biometricGate: StubBiometricGate(errorToThrow: QRDeviceRendezvousError.biometricFailed("denied"))
     )
-    await approverA.beginResponding(
-      rawQRJSON: qrJSONA,
-      payload: payloadA,
-      delegationProvider: swanDelegation,
-      accountDID: "did:plc:alice"
-    )
-    #expect(approverA.phase == .awaitingConfirmation(deviceLabel: "iPad Pro (iPadOS)", supportsDelegation: true))
+    await approverA.beginResponding(rawQRJSON: qrJSONA, payload: payloadA)
+    #expect(approverA.phase == .awaitingConfirmation(deviceLabel: "iPad Pro (iPadOS)"))
 
     guard case .payload(let stage2BodyA, let stage2ETagA, _) = try await relay.fetchChannel(url: createdA.url, ifNoneMatch: createdA.etag) else {
       Issue.record("Expected Stage 2 kem_accept frame")
@@ -462,26 +443,24 @@ struct PartridgeAlertsAndQRLoginTests {
 
     await approverA.confirmAndSeal(
       enteredCheckCode: checkCodeA,
-      accountDID: "did:plc:alice",
-      delegationProvider: swanDelegation
+      accountDID: "did:plc:alice"
     )
-    if case .completed(let usedDelegation, _) = approverA.phase {
-      #expect(usedDelegation == true)
+    if case .failed(let msg) = approverA.phase {
+      #expect(msg.contains("denied"))
     } else {
-      Issue.record("Expected .completed(usedDelegation: true), got \(approverA.phase)")
+      Issue.record("Expected .failed on biometric rejection, got \(approverA.phase)")
     }
-
-    guard case .payload(let stage3BodyA, _, _) = try await relay.fetchChannel(url: createdA.url, ifNoneMatch: stage2ETagA) else {
-      Issue.record("Expected Stage 3 handoff frame")
-      return
+    // Stage 3 must NOT have been written.
+    let pollAfterBioFail = try await relay.fetchChannel(url: createdA.url, ifNoneMatch: stage2ETagA)
+    if case .notModified = pollAfterBioFail {
+      // expected
+    } else {
+      Issue.record("Expected Stage 3 to remain unwritten after biometric failure")
     }
-    let openedA = try initiatorA.finishHandoff(handoffFrameBytes: stage3BodyA)
-    #expect(openedA.delegatedAuthCode == "swan-code-123")
-    #expect(openedA.issuer == "https://swan.catbird.blue")
 
     // Case B: Check code mismatch aborts and DELETEs the relay channel.
     let initiatorB = try QrRendezvousInitiatorHandle.start(
-      jktNew: dpopKey.jkt,
+      jktNew: QRDeviceRendezvousConfig.generateBindingNonceBase64URL(),
       clientId: CatbirdOAuthScopes.clientID,
       deviceLabel: "New Mac (macOS)"
     )
@@ -493,12 +472,7 @@ struct PartridgeAlertsAndQRLoginTests {
       relay: relay,
       biometricGate: StubBiometricGate(errorToThrow: nil)
     )
-    await approverB.beginResponding(
-      rawQRJSON: qrJSONB,
-      payload: payloadB,
-      delegationProvider: StubDelegationProvider(supported: false, response: nil),
-      accountDID: "did:plc:alice"
-    )
+    await approverB.beginResponding(rawQRJSON: qrJSONB, payload: payloadB)
     guard case .payload(let stage2BodyB, _, _) = try await relay.fetchChannel(url: createdB.url, ifNoneMatch: createdB.etag) else {
       Issue.record("Expected Stage 2 frame for mismatch case")
       return
@@ -508,8 +482,7 @@ struct PartridgeAlertsAndQRLoginTests {
 
     await approverB.confirmAndSeal(
       enteredCheckCode: wrongCodeB,
-      accountDID: "did:plc:alice",
-      delegationProvider: StubDelegationProvider(supported: false, response: nil)
+      accountDID: "did:plc:alice"
     )
     if case .failed(let msg) = approverB.phase {
       #expect(msg.contains("check code"))
@@ -519,9 +492,9 @@ struct PartridgeAlertsAndQRLoginTests {
     let deleted = await relay.deletedURLs
     #expect(deleted.contains(createdB.url))
 
-    // Case C: Non-delegating PDS succeeds cleanly with delegatedAuthCode == nil (standard OAuth fallback).
+    // Case C: Biometric OK + matching 2-digit check code seals Stage 3 with delegatedAuthCode == nil + PartridgeAppHandoff.
     let initiatorC = try QrRendezvousInitiatorHandle.start(
-      jktNew: dpopKey.jkt,
+      jktNew: QRDeviceRendezvousConfig.generateBindingNonceBase64URL(),
       clientId: CatbirdOAuthScopes.clientID,
       deviceLabel: "Work Mac (macOS)"
     )
@@ -529,40 +502,42 @@ struct PartridgeAlertsAndQRLoginTests {
     let qrJSONC = try initiatorC.qrPayloadJson(channelUrl: createdC.url.absoluteString)
     let payloadC = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSONC)
 
-    let nonDelegating = StubDelegationProvider(supported: false, response: nil)
+    let sampleHandoff = PartridgeAppHandoff(
+      partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      siblingLeafCertJson: "{\"deviceId\":\"work-mac-1\"}"
+    )
     let approverC = QRDeviceRendezvousApprover(
       relay: relay,
       biometricGate: StubBiometricGate(errorToThrow: nil)
     )
-    await approverC.beginResponding(
-      rawQRJSON: qrJSONC,
-      payload: payloadC,
-      delegationProvider: nonDelegating,
-      accountDID: "did:plc:alice"
-    )
-    #expect(approverC.phase == .awaitingConfirmation(deviceLabel: "Work Mac (macOS)", supportsDelegation: false))
+    await approverC.beginResponding(rawQRJSON: qrJSONC, payload: payloadC)
+    #expect(approverC.phase == .awaitingConfirmation(deviceLabel: "Work Mac (macOS)"))
     guard case .payload(let stage2BodyC, let stage2ETagC, _) = try await relay.fetchChannel(url: createdC.url, ifNoneMatch: createdC.etag) else {
-      Issue.record("Expected Stage 2 frame for fallback case")
+      Issue.record("Expected Stage 2 frame for handoff case")
       return
     }
     let codeC = try initiatorC.acceptKemReply(kemAcceptBytes: stage2BodyC)
     await approverC.confirmAndSeal(
       enteredCheckCode: codeC,
       accountDID: "did:plc:alice",
-      delegationProvider: nonDelegating
+      appHandoff: sampleHandoff
     )
-    if case .completed(let usedDelegation, _) = approverC.phase {
-      #expect(usedDelegation == false)
+    if case .completed = approverC.phase {
+      // expected
     } else {
-      Issue.record("Expected .completed(usedDelegation: false)")
+      Issue.record("Expected .completed, got \(approverC.phase)")
     }
     guard case .payload(let stage3BodyC, _, _) = try await relay.fetchChannel(url: createdC.url, ifNoneMatch: stage2ETagC) else {
-      Issue.record("Expected Stage 3 frame for fallback case")
+      Issue.record("Expected Stage 3 frame for handoff case")
       return
     }
     let openedC = try initiatorC.finishHandoff(handoffFrameBytes: stage3BodyC)
     #expect(openedC.did == "did:plc:alice")
     #expect(openedC.delegatedAuthCode == nil)
+    #expect(openedC.issuer == nil)
+    #expect(openedC.tokenEndpoint == nil)
+    #expect(openedC.appHandoff == sampleHandoff)
 
     // After .completed, cancelAndDeleteChannel() (e.g. sheet .onDisappear) must NOT delete Stage 3.
     await approverC.cancelAndDeleteChannel()
@@ -571,7 +546,7 @@ struct PartridgeAlertsAndQRLoginTests {
 
     // Case D: Dismissing before approval (swipe-down / error Close) immediately DELETEs the active channel.
     let initiatorD = try QrRendezvousInitiatorHandle.start(
-      jktNew: dpopKey.jkt,
+      jktNew: QRDeviceRendezvousConfig.generateBindingNonceBase64URL(),
       clientId: CatbirdOAuthScopes.clientID,
       deviceLabel: "Swipe Dismissed iPad"
     )
@@ -582,80 +557,75 @@ struct PartridgeAlertsAndQRLoginTests {
       relay: relay,
       biometricGate: StubBiometricGate(errorToThrow: nil)
     )
-    await approverD.beginResponding(
-      rawQRJSON: qrJSOND,
-      payload: payloadD,
-      delegationProvider: nonDelegating,
-      accountDID: "did:plc:alice"
-    )
-    #expect(approverD.phase == .awaitingConfirmation(deviceLabel: "Swipe Dismissed iPad", supportsDelegation: false))
+    await approverD.beginResponding(rawQRJSON: qrJSOND, payload: payloadD)
+    #expect(approverD.phase == .awaitingConfirmation(deviceLabel: "Swipe Dismissed iPad"))
     await approverD.cancelAndDeleteChannel()
     let deletedAfterSwipe = await relay.deletedURLs
     #expect(deletedAfterSwipe.contains(createdD.url))
   }
 
-  // MARK: - 5. Direct-OAuth Delegated Session Persistence & Gateway Mode Transitions
-
-  @Test("AuthenticationManager tracks direct-OAuth DIDs, matches client mode on account ops/switches, and restores gateway mode for login")
+  @Test("QRDeviceRendezvousInitiatorController stages Partridge handoff and routes cleanly to standard OAuth")
   @MainActor
-  func authManagerDirectOAuthModePersistenceAndTransitions() async throws {
-    let suiteName = "blue.catbird.tests.direct-oauth.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
+  func qrRendezvousInitiatorStagesPartridgeHandoffAndDeletesChannel() async throws {
+    PendingPartridgeHandoffStore.shared.clearAll()
+    defer { PendingPartridgeHandoffStore.shared.clearAll() }
 
-    let delegatedDID = "did:plc:delegatedalice0000000000"
-    let gatewayDID = "did:plc:gatewaybob00000000000000"
+    let relay = InMemoryRendezvousRelay()
+    let relayBase = URL(string: "https://chat.catbird.blue")!
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: relayBase,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
 
-    let manager = AuthenticationManager(
-      userDefaults: defaults,
-      configureBiometrics: false
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
+    }
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+    let channelURL = try #require(URL(string: payload.r))
+
+    let approver = QRDeviceRendezvousApprover(
+      relay: relay,
+      biometricGate: StubBiometricGate(errorToThrow: nil)
+    )
+    await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+
+    // Wait briefly for initiator poll to observe Stage 2 and surface the 2-digit check code.
+    var observedCheckCode: String?
+    for _ in 0..<40 {
+      if case .showingCheckCode(let code, _) = initiatorController.phase {
+        observedCheckCode = code
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    let checkCode = try #require(observedCheckCode)
+    #expect(checkCode.count == 2)
+
+    let expectedHandoff = PartridgeAppHandoff(
+      partridgeEpochRoot: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      siblingApproveSig: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      siblingLeafCertJson: "{\"deviceId\":\"initiator-dev-9\"}"
+    )
+    await approver.confirmAndSeal(
+      enteredCheckCode: checkCode,
+      accountDID: "did:plc:alice",
+      appHandoff: expectedHandoff
     )
 
-    // 1. Persisted direct-OAuth DID registry survives cold manager recreation and normalizes case.
-    #expect(manager.storedAuthMode(for: delegatedDID) == .gateway)
-    manager.markDirectOAuthAccount(did: "  DID:PLC:DELEGATEDALICE0000000000  ")
-    #expect(manager.isDirectOAuthAccount(did: delegatedDID))
-    #expect(manager.storedAuthMode(for: delegatedDID) == .directPublicOAuth)
-    #expect(manager.storedAuthMode(for: gatewayDID) == .gateway)
+    for _ in 0..<40 {
+      if case .readyForStandardSignIn = initiatorController.phase {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
 
-    let coldRestartManager = AuthenticationManager(
-      userDefaults: defaults,
-      configureBiometrics: false
-    )
-    #expect(coldRestartManager.isDirectOAuthAccount(did: delegatedDID))
-    #expect(coldRestartManager.storedAuthMode(for: delegatedDID) == .directPublicOAuth)
-
-    // 2. Account operations match target DID auth mode in both directions (cold start -> direct -> gateway -> direct).
-    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: delegatedDID)
-    let directClient = try #require(coldRestartManager.client)
-    #expect(await AuthenticationManager.isPublicOAuthClient(directClient))
-    #expect(!(await AuthenticationManager.isGatewayClient(directClient)))
-
-    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: gatewayDID)
-    let gatewayClient = try #require(coldRestartManager.client)
-    #expect(await AuthenticationManager.isGatewayClient(gatewayClient))
-    #expect(!(await AuthenticationManager.isPublicOAuthClient(gatewayClient)))
-
-    await coldRestartManager.ensureClientInitializedForAccountOperations(preferredDID: delegatedDID)
-    let switchedBackDirect = try #require(coldRestartManager.client)
-    #expect(await AuthenticationManager.isPublicOAuthClient(switchedBackDirect))
-
-    // 3. Starting standard gateway login / Add Account switches away from .publicOAuth to .gateway.
-    let loginClient = try await coldRestartManager.ensureClientInitializedForLogin()
-    #expect(await AuthenticationManager.isGatewayClient(loginClient))
-    #expect(coldRestartManager.client === loginClient)
-
-    // 4. Logout clears the departing DID from the direct-OAuth registry.
-    var logoutOverrides = AuthenticationDependencyOverrides()
-    logoutOverrides.logoutAccount = { _, _ in }
-    let logoutManager = AuthenticationManager(
-      userDefaults: defaults,
-      dependencyOverrides: logoutOverrides,
-      configureBiometrics: false
-    )
-    logoutManager.setAuthenticatedForTesting(did: delegatedDID, client: switchedBackDirect)
-    await logoutManager.logout(isManual: true)
-    #expect(!logoutManager.isDirectOAuthAccount(did: delegatedDID))
-    #expect(logoutManager.directOAuthAccountDIDs().isEmpty)
+    #expect(initiatorController.phase == .readyForStandardSignIn(did: "did:plc:alice"))
+    let deleted = await relay.deletedURLs
+    #expect(deleted.contains(channelURL))
+    let staged = PendingPartridgeHandoffStore.shared.take(forDID: "did:plc:alice")
+    #expect(staged == expectedHandoff)
   }
 }
