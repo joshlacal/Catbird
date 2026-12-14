@@ -122,6 +122,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     case readMore(count: Int, target: ATProtocolURI)
     /// Replies the AppView ranks as low quality, available on request.
     case showOtherReplies
+    /// Sunk replies from `automated-funnel` accounts, collapsed behind a tappable disclosure row.
+    case automatedFunnelDisclosure(count: Int, isExpanded: Bool)
   }
 
   let id: String
@@ -187,7 +189,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   var isPost: Bool {
     switch kind {
     case .ancestor, .anchor, .reply: true
-    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies: false
+    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies, .automatedFunnelDisclosure: false
     }
   }
 
@@ -197,7 +199,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     guard mode == .tree, depth > 0 else { return false }
     switch kind {
     case .reply, .tombstone, .readMore: return true
-    case .readMoreUp, .collapsedCycle, .ancestor, .anchor, .showOtherReplies: return false
+    case .readMoreUp, .collapsedCycle, .ancestor, .anchor, .showOtherReplies, .automatedFunnelDisclosure: return false
     }
   }
 
@@ -259,7 +261,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
     switch row.kind {
     case .readMore, .readMoreUp, .showOtherReplies:
       mSize = ThreadReplyGeometry.readMoreHeight
-    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle:
+    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
       mSize = usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
     }
     self.markerSize = mSize
@@ -272,7 +274,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
       case .readMore, .readMoreUp:
         mLeading = ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
           + ThreadReplyGeometry.postTextSpacing
-      case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies:
+      case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies, .automatedFunnelDisclosure:
         mLeading = ThreadReplyGeometry.rowInset
       }
     }
@@ -291,7 +293,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
     self.incomingLineX = inLineX
     self.incomingLineBends = abs(inLineX - (mLeading + mSize / 2)) > 0.5
     switch row.kind {
-    case .tombstone, .collapsedCycle:
+    case .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
       self.isCardRow = true
     default:
       self.isCardRow = false

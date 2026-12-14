@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 
@@ -80,6 +81,7 @@ struct AccountLabelPresentation {
     case "!warn": String(localized: "Moderation Warning")
     case "!no-unauthenticated": String(localized: "Sign-In Required")
     case "bot": String(localized: "Automated Account")
+    case AutomatedFunnelLabelPolicy.labelValue: String(localized: "Automated Promo Funnel")
     default: value
     }
   }
