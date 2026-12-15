@@ -18,7 +18,7 @@ final class ChatComposerHost: NSObject {
   private weak var containerView: UIView?
   private(set) var composer: ChatComposerView?
   private(set) var stateBar: ChatComposerStateBar?
-  private(set) var bottomConstraint: NSLayoutConstraint?
+    private(set) var bottomConstraint: NSLayoutConstraint?
   private var config: InlineComposerConfig?
   private var restoredDraftKey: ChatComposerDraftKey?
   /// The stored draft this host put in the field, until the person edits it.
@@ -185,16 +185,16 @@ final class ChatComposerHost: NSObject {
     containerView.layoutIfNeeded()
   }
 
-  /// Pins the bar's bottom edge directly to `containerView.keyboardLayoutGuide.topAnchor`
-  /// with `usesBottomSafeArea = true` so idle safe area, keyboard open, interactive
-  /// swipe-down dismissal, and rotation all track natively without fallbacks.
+    /// Pins the bar's bottom edge directly to `containerView.keyboardLayoutGuide.topAnchor`
+    /// with `usesBottomSafeArea = true` so idle safe area, keyboard open, interactive
+    /// swipe-down dismissal, and rotation all track natively without fallbacks.
   private func installBottomConstraints(for view: UIView, in containerView: UIView) {
-    containerView.keyboardLayoutGuide.usesBottomSafeArea = true
-    let bottom = view.bottomAnchor.constraint(
-      equalTo: containerView.keyboardLayoutGuide.topAnchor
+      containerView.keyboardLayoutGuide.usesBottomSafeArea = true
+      let bottom = view.bottomAnchor.constraint(
+        equalTo: containerView.keyboardLayoutGuide.topAnchor
     )
-    bottomConstraint = bottom
-    NSLayoutConstraint.activate([bottom])
+      bottomConstraint = bottom
+      NSLayoutConstraint.activate([bottom])
   }
 
   /// Removing the view also retires callbacks held by a previously open menu.
@@ -221,7 +221,7 @@ final class ChatComposerHost: NSObject {
   // MARK: - Keyboard
 
   /// The composer widens as a docked keyboard comes up and narrows as it goes,
-  /// in the keyboard's own motion.
+    /// in the keyboard's own motion.
   @objc private func keyboardWillChangeFrame(_ notification: Notification) {
     guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
     let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double

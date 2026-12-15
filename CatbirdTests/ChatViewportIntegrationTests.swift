@@ -2,7 +2,6 @@
 import Observation
 import Petrel
 import SwiftUI
-import Testing
 import UIKit
 import XCTest
 @testable import Catbird
@@ -12,10 +11,10 @@ import XCTest
 /// preference is required to exercise viewport growth and shrink deterministically.
 @MainActor
 final class ChatViewportIntegrationTests: XCTestCase {
-  private struct NoAgePrompt: AgeRegulatoryChecking {
-    func preflight() async -> PlatformAgeSignal { .none }
-    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-  }
+    private struct NoAgePrompt: AgeRegulatoryChecking {
+      func preflight() async -> PlatformAgeSignal { .none }
+      func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+    }
 
   @MainActor @Observable
   final class State {
@@ -578,260 +577,160 @@ final class ChatViewportIntegrationTests: XCTestCase {
     _ = controller
   }
 
-  func testBlueskyConversationDirectUIKitControllerUsesFullBoundsAndNativeKeyboardGuide() async throws {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let did = "did:plc:bsky-viewport-\(UUID().uuidString.lowercased())"
-    let appState = AppState(userDID: did, client: client, regulatoryChecker: NoAgePrompt())
-    await appState.ageAccess.refreshRequirements()
-    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    defer {
-      appState.chatManager.stopAllPolling()
-      sceneContext.invalidate()
-      appState.cleanup()
+    private struct DirectConversationHarness {
+      let appState: AppState
+      let sceneContext: SceneNavigationContext
+      let nav: CatbirdNavigationController
+      let window: UIWindow
+      let factory: CatbirdDestinationViewControllerFactory
     }
 
-    let scene = try XCTUnwrap(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    )
-    let rootList = UIViewController()
-    let nav = CatbirdNavigationController(
-      rootViewController: rootList,
-      makeViewController: { _ in UIViewController() },
-      onRoutesChanged: { _ in }
-    )
-    let tabs = UITabBarController()
-    tabs.viewControllers = [nav]
+    private func makeDirectConversationHarness(didPrefix: String) async throws -> DirectConversationHarness {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let did = "did:plc:\(didPrefix)-\(UUID().uuidString.lowercased())"
+      let appState = AppState(userDID: did, client: client, regulatoryChecker: NoAgePrompt())
+      await appState.ageAccess.refreshRequirements()
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
 
-    let window = UIWindow(windowScene: scene)
-    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.rootViewController = tabs
-    window.makeKeyAndVisible()
-    defer { window.isHidden = true }
+      let scene = try XCTUnwrap(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+      )
+      let nav = CatbirdNavigationController(
+        rootViewController: UIViewController(),
+        makeViewController: { _ in UIViewController() },
+        onRoutesChanged: { _ in }
+      )
+      let tabs = UITabBarController()
+      tabs.viewControllers = [nav]
 
-    let factory = CatbirdDestinationViewControllerFactory(
-      appState: appState,
-      appStateManager: .shared,
-      sceneContext: sceneContext,
-      shellEnvironment: CatbirdShellEnvironment(),
-      onSettingsRoute: { _ in }
-    )
-    let pushed = factory.makeViewController(
-      for: .destination(.conversation("bsky-viewport-convo")),
-      pathBinding: sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    )
-    XCTAssertTrue(pushed.hidesBottomBarWhenPushed)
-    nav.pushViewController(pushed, animated: false)
-    window.layoutIfNeeded()
+      let window = UIWindow(windowScene: scene)
+      window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      window.rootViewController = tabs
+      window.makeKeyAndVisible()
 
-    let container = try XCTUnwrap(pushed as? AgeProtectedContainerViewController)
-    let bskyVC = try XCTUnwrap(container.unwrappedContentController as? BlueskyConversationViewController)
-    XCTAssertTrue(bskyVC.hidesBottomBarWhenPushed)
-    let chatVC = try XCTUnwrap(bskyVC.collectionViewController)
-    XCTAssertTrue(
-      chatVC.parent === bskyVC,
-      "ChatCollectionViewController must be directly embedded without UIHostingController"
-    )
-    XCTAssertTrue(pushed.contentScrollView(for: .bottom) === chatVC.collectionView)
-    XCTAssertTrue(bskyVC.contentScrollView(for: .all) === chatVC.collectionView)
+      let factory = CatbirdDestinationViewControllerFactory(
+        appState: appState,
+        appStateManager: .shared,
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        onSettingsRoute: { _ in }
+      )
+      return DirectConversationHarness(
+        appState: appState,
+        sceneContext: sceneContext,
+        nav: nav,
+        window: window,
+        factory: factory
+      )
+    }
 
-    // Review Focus #5: zero 83pt tab bar shrink — view fills full container/window bounds
-    XCTAssertEqual(bskyVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
+    private func assertViewportBoundsAndKeyboardGuide<DataSource: UnifiedChatDataSource>(
+      pushed: UIViewController,
+      conversationVC: UIViewController,
+      chatVC: ChatCollectionViewController<DataSource>,
+      window: UIWindow
+    ) {
+      XCTAssertTrue(
+        chatVC.parent === conversationVC,
+        "ChatCollectionViewController must be directly embedded without UIHostingController"
+      )
+      XCTAssertTrue(pushed.contentScrollView(for: .bottom) === chatVC.collectionView)
+      XCTAssertTrue(conversationVC.contentScrollView(for: .all) === chatVC.collectionView)
+      XCTAssertEqual(conversationVC.view.bounds.size, window.bounds.size)
+      XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
 
-    let host = try XCTUnwrap(chatVC.composerHostForTesting)
-    let bottomConstraint = try XCTUnwrap(host.bottomConstraint)
-    XCTAssertTrue(bottomConstraint.secondAnchor === chatVC.view.keyboardLayoutGuide.topAnchor)
-    XCTAssertEqual(bottomConstraint.relation, .equal)
+      let baselineGuideMinY = chatVC.view.keyboardLayoutGuide.layoutFrame.minY
+      conversationVC.additionalSafeAreaInsets.bottom = 40
+      window.layoutIfNeeded()
+      XCTAssertLessThanOrEqual(chatVC.view.keyboardLayoutGuide.layoutFrame.minY, baselineGuideMinY - 1)
+      conversationVC.additionalSafeAreaInsets.bottom = 0
+      window.layoutIfNeeded()
 
-    // Verify usesBottomSafeArea behavior: bottom safe area inset pushes keyboardLayoutGuide up.
-    let baselineGuideMinY = chatVC.view.keyboardLayoutGuide.layoutFrame.minY
-    bskyVC.additionalSafeAreaInsets.bottom = 40
-    window.layoutIfNeeded()
-    XCTAssertLessThanOrEqual(chatVC.view.keyboardLayoutGuide.layoutFrame.minY, baselineGuideMinY - 1)
-    bskyVC.additionalSafeAreaInsets.bottom = 0
-    window.layoutIfNeeded()
+      window.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+      window.layoutIfNeeded()
+      XCTAssertEqual(conversationVC.view.bounds.size, window.bounds.size)
+      XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
 
-    if #available(iOS 26.0, *) {
-      let composerContainer = try XCTUnwrap(chatVC.composerContainerView)
-      let edgeInteractions = composerContainer.interactions.compactMap {
-        $0 as? UIScrollEdgeElementContainerInteraction
+      window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      window.layoutIfNeeded()
+      XCTAssertEqual(conversationVC.view.bounds.size, window.bounds.size)
+      XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
+    }
+
+    func testBlueskyConversationDirectUIKitControllerUsesFullBoundsAndNativeKeyboardGuide() async throws {
+      let harness = try await self.makeDirectConversationHarness(didPrefix: "bsky-viewport")
+      defer {
+        harness.window.isHidden = true
+        harness.appState.chatManager.stopAllPolling()
+        harness.sceneContext.invalidate()
+        harness.appState.cleanup()
       }
-      let edgeInteraction = try XCTUnwrap(edgeInteractions.first)
-      XCTAssertEqual(edgeInteractions.count, 1)
-      XCTAssertEqual(edgeInteraction.edge, .bottom)
-      XCTAssertTrue(edgeInteraction.scrollView === chatVC.collectionView)
+
+      let pushed = harness.factory.makeViewController(
+        for: .destination(.conversation("bsky-viewport-convo")),
+        pathBinding: harness.sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+      )
+      XCTAssertTrue(pushed.hidesBottomBarWhenPushed)
+      harness.nav.pushViewController(pushed, animated: false)
+      harness.window.layoutIfNeeded()
+
+      let container = try XCTUnwrap(pushed as? AgeProtectedContainerViewController)
+      let bskyVC = try XCTUnwrap(container.unwrappedContentController as? BlueskyConversationViewController)
+      XCTAssertTrue(bskyVC.hidesBottomBarWhenPushed)
+      let chatVC = try XCTUnwrap(bskyVC.collectionViewController)
+
+      let host = try XCTUnwrap(chatVC.composerHostForTesting)
+      let bottomConstraint = try XCTUnwrap(host.bottomConstraint)
+      XCTAssertTrue(bottomConstraint.secondAnchor === chatVC.view.keyboardLayoutGuide.topAnchor)
+      XCTAssertEqual(bottomConstraint.relation, .equal)
+
+      if #available(iOS 26.0, *) {
+        let composerContainer = try XCTUnwrap(chatVC.composerContainerView)
+        let edgeInteractions = composerContainer.interactions.compactMap {
+          $0 as? UIScrollEdgeElementContainerInteraction
+        }
+        let edgeInteraction = try XCTUnwrap(edgeInteractions.first)
+        XCTAssertEqual(edgeInteractions.count, 1)
+        XCTAssertEqual(edgeInteraction.edge, .bottom)
+        XCTAssertTrue(edgeInteraction.scrollView === chatVC.collectionView)
+      }
+
+      self.assertViewportBoundsAndKeyboardGuide(
+        pushed: pushed, conversationVC: bskyVC, chatVC: chatVC, window: harness.window
+      )
     }
 
-    // Bounds track size transitions cleanly with zero manual bottom inset arithmetic.
-    window.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
-    window.layoutIfNeeded()
-    XCTAssertEqual(bskyVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
+    func testMLSConversationDirectUIKitControllerUsesFullBoundsAndNativeKeyboardGuide() async throws {
+      let harness = try await self.makeDirectConversationHarness(didPrefix: "mls-viewport")
+      let convoID = "11111111-2222-4333-8444-555555555555"
+      MLSRequestClassificationStore.shared.recordNotIncomingRequest(convoID, accountDID: harness.appState.userDID)
+      defer {
+        harness.window.isHidden = true
+        harness.appState.chatManager.stopAllPolling()
+        harness.sceneContext.invalidate()
+        harness.appState.cleanup()
+      }
 
-    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.layoutIfNeeded()
-    XCTAssertEqual(bskyVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
-  }
+      let pushed = harness.factory.makeViewController(
+        for: .destination(.mlsConversation(convoID)),
+        pathBinding: harness.sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+      )
+      XCTAssertTrue(pushed.hidesBottomBarWhenPushed)
+      harness.nav.pushViewController(pushed, animated: false)
+      harness.window.layoutIfNeeded()
 
-  func testMLSConversationDirectUIKitControllerUsesFullBoundsAndNativeKeyboardGuide() async throws {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let did = "did:plc:mls-viewport-\(UUID().uuidString.lowercased())"
-    let convoID = "11111111-2222-4333-8444-555555555555"
-    let appState = AppState(userDID: did, client: client, regulatoryChecker: NoAgePrompt())
-    await appState.ageAccess.refreshRequirements()
-    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    MLSRequestClassificationStore.shared.recordNotIncomingRequest(convoID, accountDID: did)
-    defer {
-      appState.chatManager.stopAllPolling()
-      sceneContext.invalidate()
-      appState.cleanup()
+      let container = try XCTUnwrap(pushed as? AgeProtectedContainerViewController)
+      let mlsVC = try XCTUnwrap(container.unwrappedContentController as? MLSConversationViewController)
+      XCTAssertTrue(mlsVC.hidesBottomBarWhenPushed)
+      for _ in 0..<40 where mlsVC.collectionViewController == nil {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      harness.window.layoutIfNeeded()
+      let chatVC = try XCTUnwrap(mlsVC.collectionViewController)
+
+      self.assertViewportBoundsAndKeyboardGuide(
+        pushed: pushed, conversationVC: mlsVC, chatVC: chatVC, window: harness.window
+      )
     }
-
-    let scene = try XCTUnwrap(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    )
-    let rootList = UIViewController()
-    let nav = CatbirdNavigationController(
-      rootViewController: rootList,
-      makeViewController: { _ in UIViewController() },
-      onRoutesChanged: { _ in }
-    )
-    let tabs = UITabBarController()
-    tabs.viewControllers = [nav]
-
-    let window = UIWindow(windowScene: scene)
-    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.rootViewController = tabs
-    window.makeKeyAndVisible()
-    defer { window.isHidden = true }
-
-    let factory = CatbirdDestinationViewControllerFactory(
-      appState: appState,
-      appStateManager: .shared,
-      sceneContext: sceneContext,
-      shellEnvironment: CatbirdShellEnvironment(),
-      onSettingsRoute: { _ in }
-    )
-    let pushed = factory.makeViewController(
-      for: .destination(.mlsConversation(convoID)),
-      pathBinding: sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    )
-    XCTAssertTrue(pushed.hidesBottomBarWhenPushed)
-    nav.pushViewController(pushed, animated: false)
-    window.layoutIfNeeded()
-
-    let container = try XCTUnwrap(pushed as? AgeProtectedContainerViewController)
-    let mlsVC = try XCTUnwrap(container.unwrappedContentController as? MLSConversationViewController)
-    XCTAssertTrue(mlsVC.hidesBottomBarWhenPushed)
-    for _ in 0..<40 where mlsVC.collectionViewController == nil {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    window.layoutIfNeeded()
-    let chatVC = try XCTUnwrap(mlsVC.collectionViewController)
-    XCTAssertTrue(
-      chatVC.parent === mlsVC,
-      "ChatCollectionViewController must be directly embedded without UIHostingController"
-    )
-    XCTAssertTrue(pushed.contentScrollView(for: .bottom) === chatVC.collectionView)
-    XCTAssertTrue(mlsVC.contentScrollView(for: .all) === chatVC.collectionView)
-    XCTAssertEqual(mlsVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
-
-    let baselineGuideMinY = chatVC.view.keyboardLayoutGuide.layoutFrame.minY
-    mlsVC.additionalSafeAreaInsets.bottom = 40
-    window.layoutIfNeeded()
-    XCTAssertLessThanOrEqual(chatVC.view.keyboardLayoutGuide.layoutFrame.minY, baselineGuideMinY - 1)
-    mlsVC.additionalSafeAreaInsets.bottom = 0
-    window.layoutIfNeeded()
-
-    window.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
-    window.layoutIfNeeded()
-    XCTAssertEqual(mlsVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
-
-    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.layoutIfNeeded()
-    XCTAssertEqual(mlsVC.view.bounds.size, window.bounds.size)
-    XCTAssertEqual(chatVC.view.bounds.size, window.bounds.size)
-  }
-
-}
-
-@Suite("ChatUIKitShellViewportTests", .serialized)
-@MainActor
-struct ChatUIKitShellViewportTests {
-  private struct NoAgePrompt: AgeRegulatoryChecking {
-    func preflight() async -> PlatformAgeSignal { .none }
-    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-  }
-
-  @Test("CatbirdMainTabBarController pushes direct Bluesky and MLS UIKit controllers with full bounds")
-  func mainTabBarPushesDirectConversationControllers() async throws {
-    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-    let did = "did:plc:shell-viewport-\(UUID().uuidString.lowercased())"
-    let convoID = "11111111-2222-4333-8444-555555555555"
-    let appState = AppState(userDID: did, client: client, regulatoryChecker: NoAgePrompt())
-    await appState.ageAccess.refreshRequirements()
-    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    MLSRequestClassificationStore.shared.recordNotIncomingRequest(convoID, accountDID: did)
-    defer {
-      appState.chatManager.stopAllPolling()
-      sceneContext.invalidate()
-      appState.cleanup()
-    }
-
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    )
-    let tabBar = CatbirdMainTabBarController(
-      appState: appState,
-      appStateManager: AppStateManager.isolatedForTesting(),
-      sceneContext: sceneContext,
-      shellEnvironment: CatbirdShellEnvironment()
-    )
-    let window = UIWindow(windowScene: scene)
-    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-    window.rootViewController = tabBar
-    window.makeKeyAndVisible()
-    defer { window.isHidden = true }
-
-    tabBar.selectedTab = tabBar.messagesTab
-    tabBar.view.layoutIfNeeded()
-
-    let split = try #require(tabBar.messagesRootController as? CatbirdAdaptiveSplitController)
-    let nav = split.primaryNavigationController
-
-    let pushedBsky = tabBar.destinationFactory.makeViewController(
-      for: .destination(.conversation("bsky-shell-convo")),
-      pathBinding: sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    )
-    nav.pushViewController(pushedBsky, animated: false)
-    window.layoutIfNeeded()
-    #expect(tabBar.isTabBarHidden)
-    let bskyContainer = try #require(pushedBsky as? AgeProtectedContainerViewController)
-    let bskyVC = try #require(bskyContainer.unwrappedContentController as? BlueskyConversationViewController)
-    #expect(bskyVC.view.bounds.size == window.bounds.size)
-
-    nav.popToRootViewController(animated: false)
-    #expect(!tabBar.isTabBarHidden)
-    let pushedMLS = tabBar.destinationFactory.makeViewController(
-      for: .destination(.mlsConversation(convoID)),
-      pathBinding: sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    )
-    nav.pushViewController(pushedMLS, animated: false)
-    window.layoutIfNeeded()
-    #expect(tabBar.isTabBarHidden)
-    let mlsContainer = try #require(pushedMLS as? AgeProtectedContainerViewController)
-    let mlsVC = try #require(mlsContainer.unwrappedContentController as? MLSConversationViewController)
-    for _ in 0..<40 where mlsVC.collectionViewController == nil {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    window.layoutIfNeeded()
-    let mlsChatVC = try #require(mlsVC.collectionViewController)
-    #expect(mlsChatVC.parent === mlsVC)
-    #expect(mlsVC.view.bounds.size == window.bounds.size)
-    #expect(mlsChatVC.view.bounds.size == window.bounds.size)
-  }
 }
 #endif

@@ -7,11 +7,27 @@
   /// mount directly without an outer SwiftUI wrapper when age access is allowed.
   @MainActor
   final class CatbirdDestinationViewControllerFactory {
+    struct DestinationDependencies {
+      let appState: AppState
+      let appStateManager: AppStateManager
+      let sceneContext: SceneNavigationContext
+      let shellEnvironment: CatbirdShellEnvironment
+    }
+
     var appState: AppState
     let appStateManager: AppStateManager
     var sceneContext: SceneNavigationContext
     let shellEnvironment: CatbirdShellEnvironment
     private let onSettingsRoute: @MainActor (SettingsRoute) -> Void
+
+    var currentDependencies: DestinationDependencies {
+      DestinationDependencies(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment
+      )
+    }
 
     init(
       appState: AppState,
@@ -74,41 +90,42 @@
         return directController
       }
 
+      return self.makeAgeProtectedRouteController(for: route, pathBinding: pathBinding)
+    }
+
+    private func makeAgeProtectedRouteController(
+      for route: CatbirdRoute,
+      pathBinding: Binding<CatbirdNavigationPath>
+    ) -> UIViewController {
       let restriction = Self.ageRestriction(for: route) ?? (.generalContent, nil)
       let hidesBottomBar = Self.hidesBottomBarWhenPushed(for: route)
-      let capturedAppState = self.appState
-      let capturedManager = self.appStateManager
-      let capturedSceneContext = self.sceneContext
-      let capturedEnv = self.shellEnvironment
+      let dependencies = self.currentDependencies
 
       let container = AgeProtectedContainerViewController(
         operation: restriction.operation,
         safetyTarget: restriction.safetyTarget,
-        appState: capturedAppState,
-        appStateManager: capturedManager,
-        sceneContext: capturedSceneContext,
-        shellEnvironment: capturedEnv,
+        appState: dependencies.appState,
+        appStateManager: dependencies.appStateManager,
+        sceneContext: dependencies.sceneContext,
+        shellEnvironment: dependencies.shellEnvironment,
         makeContentController: {
           if let directController = self.makePostListScreenContentController(
             for: route,
             pathBinding: pathBinding,
-            appState: capturedAppState,
-            appStateManager: capturedManager,
-            sceneContext: capturedSceneContext,
-            shellEnvironment: capturedEnv
+            dependencies: dependencies
           ) {
             directController.hidesBottomBarWhenPushed = hidesBottomBar
             return directController
           }
           let hosted = CatbirdHostingController(
-            appState: capturedAppState,
-            appStateManager: capturedManager,
-            sceneContext: capturedSceneContext,
-            shellEnvironment: capturedEnv,
+            appState: dependencies.appState,
+            appStateManager: dependencies.appStateManager,
+            sceneContext: dependencies.sceneContext,
+            shellEnvironment: dependencies.shellEnvironment,
             rootView: NavigationHandler.viewForRoute(
               route,
               path: pathBinding,
-              appState: capturedAppState
+              appState: dependencies.appState
             )
           )
           hosted.hidesBottomBarWhenPushed = hidesBottomBar

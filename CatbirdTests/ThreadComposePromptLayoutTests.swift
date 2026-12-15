@@ -8,29 +8,6 @@
   @Suite("Thread compose prompt layout", .serialized)
   @MainActor
   struct ThreadComposePromptLayoutTests {
-    private func makeAllowedAppState(didPrefix: String) async -> (AppState, SceneNavigationContext) {
-      let checker = AgeAccessControlledChecker()
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:\(didPrefix)-\(UUID().uuidString.lowercased())",
-        client: client,
-        regulatoryChecker: checker
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-      let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
-      await checker.waitForCalls(1)
-      await checker.resolve(
-        1,
-        with: PlatformAgeSignal(
-          requirement: .ageCheckRequired,
-          ageBand: .adult,
-          significantChangeConsentRequired: false
-        )
-      )
-      await initialRefresh.value
-      return (appState, sceneContext)
-    }
-
     @Test("Quick reply host uses its intrinsic content height")
     func quickReplyHostUsesIntrinsicContentHeight() {
       let hostingController = ThreadViewController.makeComposePromptHostingController(
@@ -73,9 +50,7 @@
       let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
       window.rootViewController = shell
       window.makeKeyAndVisible()
-      defer {
-        window.isHidden = true
-      }
+      defer { window.isHidden = true }
 
       shell.view.frame = window.bounds
       shell.view.layoutIfNeeded()
@@ -89,64 +64,10 @@
       let threadVC = try #require(container.unwrappedContentController as? ThreadViewController)
       threadVC.view.layoutIfNeeded()
 
-      #expect(container.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
-      #expect(threadVC.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
-
-      let hasSafeAreaBottomConstraint = threadVC.view.constraints.contains { constraint in
-        (constraint.firstItem === threadVC.threadComposePromptContainer
-          && constraint.firstAttribute == .bottom
-          && constraint.secondItem === threadVC.view.safeAreaLayoutGuide
-          && constraint.secondAttribute == .bottom)
-          || (constraint.secondItem === threadVC.threadComposePromptContainer
-            && constraint.secondAttribute == .bottom
-            && constraint.firstItem === threadVC.view.safeAreaLayoutGuide
-            && constraint.firstAttribute == .bottom)
-      }
-      #expect(hasSafeAreaBottomConstraint)
-
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          let interaction = threadVC.threadComposePromptContainer.interactions
-            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-            .first
-          #expect(interaction != nil)
-          #expect(interaction?.edge == .bottom)
-          #expect(interaction?.scrollView === threadVC.threadCollectionView)
-        }
-      #endif
-
-      #expect(container.navigationItem.largeTitleDisplayMode == .never)
-      #expect(container.navigationItem.title == "Post")
-      let menu = try #require(container.navigationItem.rightBarButtonItem?.menu)
-      let childTitles = menu.children.flatMap { element -> [String] in
-        if let submenu = element as? UIMenu {
-          return submenu.children.map(\.title)
-        }
-        return [element.title]
-      }
-      #expect(childTitles.contains("Top"))
-      #expect(childTitles.contains("Latest"))
-      #expect(childTitles.contains("Oldest"))
-      #expect(childTitles.contains("Linear"))
-      #expect(childTitles.contains("Threaded"))
-
-      appState.circleCapability = .supported
-      let circle = CircleSummary(
-        uri: try SpaceRef(uriString: "at:space/did:plc:threadmaker/blue.catbird.circle/3circle"),
-        circleId: try TID(tidString: "3l7familycirc"),
-        name: "Close Friends",
-        owner: try DID(didString: "did:plc:threadmaker"),
-        memberCount: 2,
-        muted: false,
-        latestKeyVersion: nil
+      try self.assertThreadShellChromeAndPrompt(container: container, threadVC: threadVC)
+      try self.assertCircleThreadChrome(
+        appState: appState, navController: navController, shell: shell, postURI: postURI
       )
-      navController.apply(routes: [.destination(.circlePost(postURI, circle))], animated: false)
-      shell.view.layoutIfNeeded()
-      let circleContainer = try #require(navController.topViewController as? AgeProtectedContainerViewController)
-      let circleThreadVC = try #require(circleContainer.unwrappedContentController as? ThreadViewController)
-      #expect(circleContainer.navigationItem.title == "Close Friends")
-      #expect(circleContainer.navigationItem.largeTitleDisplayMode == .never)
-      #expect(circleThreadVC.contentScrollView(for: .bottom) === circleThreadVC.threadCollectionView)
     }
 
     @Test("Reply content resists a full-screen vertical proposal and still wraps")
@@ -168,54 +89,11 @@
 
     @Test("Prompt stays on the safeAreaLayoutGuide bottom when bottom safe area grows")
     func promptIgnoresBottomSafeAreaGrowth() async throws {
-      let scene = try #require(
-        UIApplication.shared.connectedScenes
-          .compactMap { $0 as? UIWindowScene }.first)
-      let window = UIWindow(windowScene: scene)
-      window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-      let parent = UIViewController()
-      window.rootViewController = parent
-      window.isHidden = false
+      let (window, parent) = try self.makeWindowedParent()
       defer { window.isHidden = true }
 
-      let container = UIView()
-      container.translatesAutoresizingMaskIntoConstraints = false
-      parent.view.addSubview(container)
-      let bottomConstraint = ThreadViewController.makeComposePromptBottomConstraint(
-        container: container, in: parent.view)
-      let host = ThreadViewController.makeComposePromptHostingController(
-        rootView: AnyView(
-          Text("Write your reply")
-            .padding(.vertical, Space.sm)
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, Space.sm)
-        )
-      )
-      host.view.translatesAutoresizingMaskIntoConstraints = false
-      host.view.backgroundColor = .clear
-      parent.addChild(host)
-      container.addSubview(host.view)
-      NSLayoutConstraint.activate([
-        container.leadingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.leadingAnchor),
-        container.trailingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.trailingAnchor),
-        bottomConstraint,
-        host.view.topAnchor.constraint(equalTo: container.topAnchor),
-        host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-        host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-      ])
-      host.didMove(toParent: parent)
-
-      func settle() async {
-        for _ in 0..<6 {
-          parent.view.setNeedsLayout()
-          parent.view.layoutIfNeeded()
-          try? await Task.sleep(for: .milliseconds(16))
-        }
-      }
-
-      await settle()
+      let host = self.installPinnedComposePrompt(in: parent)
+      await self.settleLayout(in: parent, iterations: 6)
       let restingHeight = host.view.frame.height
       #expect(restingHeight > 0 && restingHeight < 120)
 
@@ -225,7 +103,7 @@
         #expect(
           abs(host.view.frame.height - restingHeight) < 0.5,
           "bottom=\(bottom) first-pass height \(host.view.frame.height) vs \(restingHeight)")
-        await settle()
+        await self.settleLayout(in: parent, iterations: 6)
         let safeBottom = parent.view.safeAreaLayoutGuide.layoutFrame.maxY
         let hostBottom = host.view.convert(host.view.bounds, to: parent.view).maxY
         #expect(
@@ -285,6 +163,154 @@
       clear.isActive = true
       await settle()
       #expect(abs(host.view.frame.height - natural) < 0.5)
+    }
+  }
+
+  extension ThreadComposePromptLayoutTests {
+    private func makeAllowedAppState(didPrefix: String) async -> (AppState, SceneNavigationContext) {
+      let checker = AgeAccessControlledChecker()
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(
+        userDID: "did:plc:\(didPrefix)-\(UUID().uuidString.lowercased())",
+        client: client,
+        regulatoryChecker: checker
+      )
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
+      await checker.waitForCalls(1)
+      await checker.resolve(
+        1,
+        with: PlatformAgeSignal(
+          requirement: .ageCheckRequired,
+          ageBand: .adult,
+          significantChangeConsentRequired: false
+        )
+      )
+      await initialRefresh.value
+      return (appState, sceneContext)
+    }
+
+    private func assertThreadShellChromeAndPrompt(
+      container: AgeProtectedContainerViewController,
+      threadVC: ThreadViewController
+    ) throws {
+      #expect(container.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
+      #expect(threadVC.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
+
+      let hasSafeAreaBottomConstraint = threadVC.view.constraints.contains { constraint in
+        (constraint.firstItem === threadVC.threadComposePromptContainer
+          && constraint.firstAttribute == .bottom
+          && constraint.secondItem === threadVC.view.safeAreaLayoutGuide
+          && constraint.secondAttribute == .bottom)
+          || (constraint.secondItem === threadVC.threadComposePromptContainer
+            && constraint.secondAttribute == .bottom
+            && constraint.firstItem === threadVC.view.safeAreaLayoutGuide
+            && constraint.firstAttribute == .bottom)
+      }
+      #expect(hasSafeAreaBottomConstraint)
+
+      #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          let interaction = threadVC.threadComposePromptContainer.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+            .first
+          #expect(interaction != nil)
+          #expect(interaction?.edge == .bottom)
+          #expect(interaction?.scrollView === threadVC.threadCollectionView)
+        }
+      #endif
+
+      #expect(container.navigationItem.largeTitleDisplayMode == .never)
+      #expect(container.navigationItem.title == "Post")
+      let menu = try #require(container.navigationItem.rightBarButtonItem?.menu)
+      let childTitles = menu.children.flatMap { element -> [String] in
+        if let submenu = element as? UIMenu {
+          return submenu.children.map(\.title)
+        }
+        return [element.title]
+      }
+      #expect(childTitles.contains("Top"))
+      #expect(childTitles.contains("Latest"))
+      #expect(childTitles.contains("Oldest"))
+      #expect(childTitles.contains("Linear"))
+      #expect(childTitles.contains("Threaded"))
+    }
+
+    private func assertCircleThreadChrome(
+      appState: AppState,
+      navController: CatbirdNavigationController,
+      shell: CatbirdRootShellViewController,
+      postURI: ATProtocolURI
+    ) throws {
+      appState.circleCapability = .supported
+      let circle = CircleSummary(
+        uri: try SpaceRef(uriString: "at:space/did:plc:threadmaker/blue.catbird.circle/3circle"),
+        circleId: try TID(tidString: "3l7familycirc"),
+        name: "Close Friends",
+        owner: try DID(didString: "did:plc:threadmaker"),
+        memberCount: 2,
+        muted: false,
+        latestKeyVersion: nil
+      )
+      navController.apply(routes: [.destination(.circlePost(postURI, circle))], animated: false)
+      shell.view.layoutIfNeeded()
+      let circleContainer = try #require(navController.topViewController as? AgeProtectedContainerViewController)
+      let circleThreadVC = try #require(circleContainer.unwrappedContentController as? ThreadViewController)
+      #expect(circleContainer.navigationItem.title == "Close Friends")
+      #expect(circleContainer.navigationItem.largeTitleDisplayMode == .never)
+      #expect(circleThreadVC.contentScrollView(for: .bottom) === circleThreadVC.threadCollectionView)
+    }
+
+    private func makeWindowedParent() throws -> (UIWindow, UIViewController) {
+      let scene = try #require(
+        UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+      let parent = UIViewController()
+      window.rootViewController = parent
+      window.isHidden = false
+      return (window, parent)
+    }
+
+    private func installPinnedComposePrompt(in parent: UIViewController) -> UIHostingController<AnyView> {
+      let container = UIView()
+      container.translatesAutoresizingMaskIntoConstraints = false
+      parent.view.addSubview(container)
+      let bottomConstraint = ThreadViewController.makeComposePromptBottomConstraint(
+        container: container, in: parent.view)
+      let host = ThreadViewController.makeComposePromptHostingController(
+        rootView: AnyView(
+          Text("Write your reply")
+            .padding(.vertical, Space.sm)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.sm)
+        )
+      )
+      host.view.translatesAutoresizingMaskIntoConstraints = false
+      host.view.backgroundColor = .clear
+      parent.addChild(host)
+      container.addSubview(host.view)
+      NSLayoutConstraint.activate([
+        container.leadingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.leadingAnchor),
+        container.trailingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.trailingAnchor),
+        bottomConstraint,
+        host.view.topAnchor.constraint(equalTo: container.topAnchor),
+        host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+        host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+      ])
+      host.didMove(toParent: parent)
+      return host
+    }
+
+    private func settleLayout(in parent: UIViewController, iterations: Int) async {
+      for _ in 0..<iterations {
+        parent.view.setNeedsLayout()
+        parent.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(16))
+      }
     }
   }
 #endif

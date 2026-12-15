@@ -80,7 +80,8 @@
     }
 
     func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
-      navigationItem.title = self.viewModel?.listDetails?.name
+      navigationItem.title =
+        self.viewModel?.listDetails?.name
         ?? String(localized: "List", comment: "Fallback navigation title for list detail screen")
       navigationItem.largeTitleDisplayMode = .inline
       if self.isModerationList || self.viewModel == nil {
@@ -125,12 +126,12 @@
       if let viewModel = self.viewModel {
         self.viewModelObserver = UIKitStateObserver(
           observing: viewModel,
-          tracking: { vm in
+          tracking: { viewModel in
             _ = (
-              vm.listDetails?.cid,
-              vm.listDetails?.purpose,
-              vm.isLoading,
-              vm.errorMessage
+              viewModel.listDetails?.cid,
+              viewModel.listDetails?.purpose,
+              viewModel.isLoading,
+              viewModel.errorMessage
             )
           },
           onChange: { [weak self] _ in
@@ -183,7 +184,7 @@
           feedVC.view.topAnchor.constraint(equalTo: self.view.topAnchor),
           feedVC.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
           feedVC.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
-          feedVC.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+          feedVC.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
         ])
         feedVC.didMove(toParent: self)
         feedVC.view.accessibilityIdentifier = "listDetail.feedCollection"
@@ -230,7 +231,7 @@
         hosted.view.topAnchor.constraint(equalTo: self.view.topAnchor),
         hosted.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
         hosted.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
-        hosted.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+        hosted.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
       ])
       hosted.didMove(toParent: self)
       self.hostedContentController = hosted

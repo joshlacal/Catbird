@@ -3,8 +3,8 @@ import Testing
 import UIKit
 @testable import Catbird
 
-/// The chat composer must pin directly to `keyboardLayoutGuide.topAnchor`
-/// (`usesBottomSafeArea = true`) and its glass must match the thread's
+  /// The chat composer must pin directly to `keyboardLayoutGuide.topAnchor`
+  /// (`usesBottomSafeArea = true`) and its glass must match the thread's
 /// reply prompt: 24pt in from each side, never wider than 400pt.
 @Suite("Chat composer and the keyboard")
 @MainActor
@@ -13,27 +13,27 @@ struct ChatComposerKeyboardTests {
 
   private struct Mounted {
     let window: UIWindow
-    let root: UIViewController
+      let root: UIViewController
     let container: UIView
     let host: ChatComposerHost
     let center: NotificationCenter
     let screen: UIScreen
   }
 
-  /// A composer in a full-screen window with a private notification center
-  /// driving width morphing on keyboard frame changes.
+    /// A composer in a full-screen window with a private notification center
+    /// driving width morphing on keyboard frame changes.
   private func mountComposer() throws -> Mounted {
     let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     window.frame = scene.screen.bounds
     let root = UIViewController()
     window.rootViewController = root
-    window.makeKeyAndVisible()
+      window.makeKeyAndVisible()
     let center = NotificationCenter()
     let host = ChatComposerHost(containerView: root.view, draftStore: ChatComposerDraftStore(), notificationCenter: center)
     host.update(config: InlineComposerConfig(onSend: { _ in }, onAttachTapped: {}), fontManager: FontManager())
     window.layoutIfNeeded()
-    return Mounted(window: window, root: root, container: root.view, host: host, center: center, screen: scene.screen)
+      return Mounted(window: window, root: root, container: root.view, host: host, center: center, screen: scene.screen)
   }
 
   /// A keyboard frame in screen coordinates, as UIKit's notifications carry it.
@@ -61,54 +61,54 @@ struct ChatComposerKeyboardTests {
     try body()
   }
 
-  @Test("The composer pins directly to keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
-  func pinsDirectlyToKeyboardLayoutGuideWithBottomSafeArea() throws {
+    @Test("The composer pins directly to keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
+    func pinsDirectlyToKeyboardLayoutGuideWithBottomSafeArea() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
     let composer = try #require(mounted.host.composer)
-    let bottomConstraint = try #require(mounted.host.bottomConstraint)
+      let bottomConstraint = try #require(mounted.host.bottomConstraint)
 
-    #expect(bottomConstraint.firstAnchor === composer.bottomAnchor)
-    #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
-    #expect(bottomConstraint.relation == .equal)
-    #expect(bottomConstraint.constant == 0)
-    #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+      #expect(bottomConstraint.firstAnchor === composer.bottomAnchor)
+      #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
+      #expect(bottomConstraint.relation == .equal)
+      #expect(bottomConstraint.constant == 0)
+      #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
 
-    // Safe area changes propagate natively through keyboardLayoutGuide (usesBottomSafeArea = true).
-    let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
-    mounted.root.additionalSafeAreaInsets.bottom = 40
-    mounted.window.layoutIfNeeded()
-    #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
-    #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
-    #expect(composer.frame.maxY <= mounted.container.bounds.maxY - 40 + 0.5)
+      // Safe area changes propagate natively through keyboardLayoutGuide (usesBottomSafeArea = true).
+      let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
+      mounted.root.additionalSafeAreaInsets.bottom = 40
+      mounted.window.layoutIfNeeded()
+      #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
+      #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+      #expect(composer.frame.maxY <= mounted.container.bounds.maxY - 40 + 0.5)
   }
 
-  @Test("An unavailable state bar also pins directly to keyboardLayoutGuide.topAnchor")
-  func stateBarPinsDirectlyToKeyboardLayoutGuide() throws {
+    @Test("An unavailable state bar also pins directly to keyboardLayoutGuide.topAnchor")
+    func stateBarPinsDirectlyToKeyboardLayoutGuide() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
-    mounted.host.update(
-      config: InlineComposerConfig(
-        unavailableReason: "Cannot reply to this conversation",
-        onSend: { _ in },
-        onAttachTapped: {}
-      ),
-      fontManager: FontManager()
-    )
-    mounted.window.layoutIfNeeded()
+      mounted.host.update(
+        config: InlineComposerConfig(
+          unavailableReason: "Cannot reply to this conversation",
+          onSend: { _ in },
+          onAttachTapped: {}
+        ),
+        fontManager: FontManager()
+      )
+      mounted.window.layoutIfNeeded()
 
-    let stateBar = try #require(mounted.host.stateBar)
-    let bottomConstraint = try #require(mounted.host.bottomConstraint)
-    #expect(bottomConstraint.firstAnchor === stateBar.bottomAnchor)
-    #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
-    #expect(bottomConstraint.relation == .equal)
-    #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+      let stateBar = try #require(mounted.host.stateBar)
+      let bottomConstraint = try #require(mounted.host.bottomConstraint)
+      #expect(bottomConstraint.firstAnchor === stateBar.bottomAnchor)
+      #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
+      #expect(bottomConstraint.relation == .equal)
+      #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
 
-    let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
-    mounted.root.additionalSafeAreaInsets.bottom = 40
-    mounted.window.layoutIfNeeded()
-    #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
-    #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+      let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
+      mounted.root.additionalSafeAreaInsets.bottom = 40
+      mounted.window.layoutIfNeeded()
+      #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
+      #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
   }
 
   // MARK: - Geometry
