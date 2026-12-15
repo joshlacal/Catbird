@@ -280,6 +280,86 @@
 
       #expect(synchronousCallbacks == 0)
     }
+
+    @Test func ageProtectedContainerForwardsNavigationItemScrollViewAndUnwrappedController() async {
+      let checker = AgeAccessControlledChecker()
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(
+        userDID: "did:plc:seam-forward-\(UUID().uuidString.lowercased())",
+        client: client,
+        regulatoryChecker: checker
+      )
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
+      await checker.waitForCalls(1)
+
+      let child = ShellChildProbeViewController()
+      #expect(child.shellNavigationItem === child.navigationItem)
+
+      let container = AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        contentController: child
+      )
+      container.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add)
+      container.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel)
+      container.navigationItem.titleView = UIView()
+      container.navigationItem.searchController = UISearchController()
+      container.navigationItem.titleMenuProvider = { _ in nil }
+
+      // While withheld, gate clears chrome and scroll view.
+      #expect(container.unwrappedContentController == nil)
+      #expect(container.navigationItem.rightBarButtonItems == nil)
+      #expect(container.navigationItem.leftBarButtonItems == nil)
+      #expect(container.navigationItem.titleView == nil)
+      #expect(container.navigationItem.searchController == nil)
+      #expect(container.navigationItem.titleMenuProvider == nil)
+      #expect(container.contentScrollView(for: .bottom) == nil)
+
+      await checker.resolve(
+        1,
+        with: PlatformAgeSignal(
+          requirement: .ageCheckRequired,
+          ageBand: .adult,
+          significantChangeConsentRequired: false
+        )
+      )
+      await initialRefresh.value
+
+      for _ in 0..<20 where container.activeContentController !== child {
+        await Task.yield()
+      }
+
+      #expect(container.unwrappedContentController === child)
+      #expect(child.shellNavigationItem === container.navigationItem)
+      #expect(container.navigationItem.title == "Shell Child Title")
+      #expect(container.navigationItem.largeTitleDisplayMode == .never)
+      #expect(container.navigationItem.rightBarButtonItems?.count == 1)
+      #expect(container.navigationItem.leftBarButtonItems?.count == 1)
+      #expect(container.navigationItem.titleView === child.probeTitleView)
+      #expect(container.navigationItem.searchController === child.probeSearchController)
+      #expect(container.navigationItem.hidesSearchBarWhenScrolling == false)
+      #expect(container.navigationItem.preferredSearchBarPlacement == .stacked)
+      #expect(container.navigationItem.style == .browser)
+      #expect(container.navigationItem.titleMenuProvider != nil)
+      #expect(container.navigationItem.backAction?.title == "Back Probe")
+      #expect(child.didConfigureShellNavItem)
+      #expect(container.contentScrollView(for: .top) === child.scrollView)
+      #expect(container.contentScrollView(for: .bottom) === child.scrollView)
+
+      let replacementScroll = UIScrollView()
+      child.setShellContentScrollView(replacementScroll, for: .all)
+      #expect(child.contentScrollView(for: .bottom) === replacementScroll)
+      #expect(container.contentScrollView(for: .bottom) === replacementScroll)
+    }
   }
 
   @MainActor
@@ -307,6 +387,36 @@
       super.viewDidLoad()
       self.view.addSubview(self.scrollView)
       self.setContentScrollView(self.scrollView, for: .all)
+    }
+  }
+
+  @MainActor
+  private final class ShellChildProbeViewController: UIViewController, CatbirdShellChildController {
+    let scrollView = UIScrollView()
+    let probeTitleView = UIView()
+    let probeSearchController = UISearchController()
+    var didConfigureShellNavItem = false
+
+    override func viewDidLoad() {
+      super.viewDidLoad()
+      self.view.addSubview(self.scrollView)
+      self.navigationItem.title = "Child Initial Title"
+      self.navigationItem.largeTitleDisplayMode = .never
+      self.navigationItem.titleView = self.probeTitleView
+      self.navigationItem.titleMenuProvider = { _ in UIMenu(children: []) }
+      self.navigationItem.leftBarButtonItems = [UIBarButtonItem(systemItem: .close)]
+      self.navigationItem.rightBarButtonItems = [UIBarButtonItem(systemItem: .done)]
+      self.navigationItem.searchController = self.probeSearchController
+      self.navigationItem.hidesSearchBarWhenScrolling = false
+      self.navigationItem.preferredSearchBarPlacement = .stacked
+      self.navigationItem.backAction = UIAction(title: "Back Probe") { _ in }
+      self.navigationItem.style = .browser
+      self.setShellContentScrollView(self.scrollView, for: .all)
+    }
+
+    func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
+      self.didConfigureShellNavItem = true
+      navigationItem.title = "Shell Child Title"
     }
   }
 #endif

@@ -3,6 +3,42 @@
   import SwiftUI
   import UIKit
 
+  // MARK: - Shell Child Protocol & UIViewController Helpers
+
+  /// Implemented by direct UIKit view controllers hosted inside `AgeProtectedContainerViewController`
+  /// or `CatbirdNavigationController` to customize the outer shell's `UINavigationItem` and expose
+  /// an optional FAB zoom transition source view.
+  @MainActor
+  protocol CatbirdShellChildController: AnyObject {
+    var fabZoomSourceView: UIView? { get }
+    func configureShellNavigationItem(_ navigationItem: UINavigationItem)
+  }
+
+  extension CatbirdShellChildController {
+    var fabZoomSourceView: UIView? { nil }
+  }
+
+  extension UIViewController {
+    /// Returns the `UINavigationItem` owned by an enclosing `AgeProtectedContainerViewController`
+    /// when hosted inside one, or `self.navigationItem` when pushed directly.
+    var shellNavigationItem: UINavigationItem {
+      (self.parent as? AgeProtectedContainerViewController)?.navigationItem ?? self.navigationItem
+    }
+
+    /// Registers `scrollView` on `self` and forwards it to any enclosing
+    /// `AgeProtectedContainerViewController` so `UINavigationController` / `UITabBarController`
+    /// scroll-edge effects track the underlying scroll view.
+    func setShellContentScrollView(
+      _ scrollView: UIScrollView?,
+      for edges: NSDirectionalRectEdge = .all
+    ) {
+      self.setContentScrollView(scrollView, for: edges)
+      if let container = self.parent as? AgeProtectedContainerViewController {
+        container.setContentScrollView(scrollView, for: edges)
+      }
+    }
+  }
+
   // MARK: - Leaf Root Wrapper
 
   /// Injects the live `CatbirdShellEnvironment` and scene/account dependencies into
@@ -175,6 +211,11 @@
     private var ageObserver: UIKitStateObserver<PlatformAgeAccess>?
     private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
 
+    var unwrappedContentController: UIViewController? {
+      self.loadViewIfNeeded()
+      return self.activeContentController
+    }
+
     init(
       operation: AgeRestrictedOperation,
       safetyTarget: String? = nil,
@@ -298,6 +339,12 @@
           self.removeChildController(self.activeContentController)
           self.activeContentController = nil
         }
+        self.navigationItem.rightBarButtonItems = nil
+        self.navigationItem.leftBarButtonItems = nil
+        self.navigationItem.titleMenuProvider = nil
+        self.navigationItem.titleView = nil
+        self.navigationItem.searchController = nil
+        self.setContentScrollView(nil, for: .all)
         if self.ageGateController == nil {
           let gate = CatbirdHostingController(
             appState: self.appState,
@@ -332,6 +379,54 @@
         child.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
       ])
       child.didMove(toParent: self)
+
+      if child === self.activeContentController {
+        self.mirrorNavigationItem(from: child)
+        (child as? CatbirdShellChildController)?.configureShellNavigationItem(self.navigationItem)
+        for edge: NSDirectionalRectEdge in [.top, .bottom] {
+          if let scrollView = child.contentScrollView(for: edge) {
+            self.setContentScrollView(scrollView, for: edge)
+          }
+        }
+      }
+    }
+
+    private func mirrorNavigationItem(from child: UIViewController) {
+      let source = child.navigationItem
+      let target = self.navigationItem
+      if let title = source.title {
+        target.title = title
+      }
+      if source.largeTitleDisplayMode != .automatic {
+        target.largeTitleDisplayMode = source.largeTitleDisplayMode
+      }
+      if let titleView = source.titleView {
+        target.titleView = titleView
+      }
+      if let titleMenuProvider = source.titleMenuProvider {
+        target.titleMenuProvider = titleMenuProvider
+      }
+      if let leftItems = source.leftBarButtonItems, !leftItems.isEmpty {
+        target.leftBarButtonItems = leftItems
+      }
+      if let rightItems = source.rightBarButtonItems, !rightItems.isEmpty {
+        target.rightBarButtonItems = rightItems
+      }
+      if let searchController = source.searchController {
+        target.searchController = searchController
+        target.hidesSearchBarWhenScrolling = source.hidesSearchBarWhenScrolling
+      } else if !source.hidesSearchBarWhenScrolling {
+        target.hidesSearchBarWhenScrolling = false
+      }
+      if source.preferredSearchBarPlacement != .automatic {
+        target.preferredSearchBarPlacement = source.preferredSearchBarPlacement
+      }
+      if let backAction = source.backAction {
+        target.backAction = backAction
+      }
+      if source.style != .navigator {
+        target.style = source.style
+      }
     }
 
     private func removeChildController(_ child: UIViewController?) {
