@@ -1081,10 +1081,10 @@ final class BackupHubViewModel {
   ) async {
     let revision = expectedRefreshRevision ?? statusRefreshRevision
     guard !Task.isCancelled, revision == statusRefreshRevision,
-          let bundles = try? await coordinator.listPasskeyBundles(
-            forRpId: LabyrinthPasskeyPolicy.relyingParty
-          ),
-          !Task.isCancelled, revision == statusRefreshRevision
+      let bundles = try? await coordinator.listPasskeyBundles(
+        forRpId: LabyrinthPasskeyPolicy.relyingParty
+      ),
+      !Task.isCancelled, revision == statusRefreshRevision
     else { return }
     compatiblePasskeyBundles = bundles
   }

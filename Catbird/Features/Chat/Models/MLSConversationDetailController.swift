@@ -177,8 +177,8 @@ final class MLSConversationDetailController {
       case .peerIdentityKeyChanged(let peerDid):
         let canonical = MLSProfileEnricher.canonicalDID(peerDid)
         if !canonical.isEmpty,
-           nonSelfDIDs.contains(canonical),
-           !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
+          nonSelfDIDs.contains(canonical),
+          !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
         {
           peerKeyChangeDIDs.append(canonical)
         }
@@ -197,7 +197,7 @@ final class MLSConversationDetailController {
     let canonical = MLSProfileEnricher.canonicalDID(peerDID)
     if let profile = dataSource?.enrichedProfilesSnapshot[canonical] {
       if let displayName = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
-         !displayName.isEmpty
+        !displayName.isEmpty
       {
         return displayName
       }
@@ -215,38 +215,54 @@ final class MLSConversationDetailController {
     switch event {
     case .inviteLinksUpdated(let cid) where cid == conversationId,
       .joinRequestsUpdated(let cid, _, _) where cid == conversationId:
-      Task { @MainActor [weak self] in
-        guard let self, appState.userDID == expectedUserDID else { return }
-        await self.refreshInviteLinksAndRequests(appState: appState)
+      scheduleRefresh(expectedUserDID: expectedUserDID, appState: appState) { controller in
+        await controller.refreshInviteLinksAndRequests(appState: appState)
       }
     case .conversationsUpdated:
-      Task { @MainActor [weak self] in
-        guard let self, appState.userDID == expectedUserDID else { return }
-        await self.refreshMetadata(appState: appState)
+      scheduleRefresh(expectedUserDID: expectedUserDID, appState: appState) { controller in
+        await controller.refreshMetadata(appState: appState)
       }
     case .messagesUpdated(let cid) where cid == conversationId:
-      Task { @MainActor [weak self] in
-        guard let self, appState.userDID == expectedUserDID else { return }
-        await self.refreshMetadata(appState: appState)
+      scheduleRefresh(expectedUserDID: expectedUserDID, appState: appState) { controller in
+        await controller.refreshMetadata(appState: appState)
       }
     case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
-      if !unexpectedOwnLeafDeviceIDs.contains(deviceId) {
-        unexpectedOwnLeafDeviceIDs.append(deviceId)
-      }
+      recordUnexpectedOwnLeaf(deviceID: deviceId)
     case .peerIdentityKeyChanged(let peerDid):
-      let canonical = MLSProfileEnricher.canonicalDID(peerDid)
-      let nonSelfDIDs = Set(
-        nonSelfParticipantDIDs(currentUserDID: appState.userDID)
-          .map { MLSProfileEnricher.canonicalDID($0) }
-      )
-      if !canonical.isEmpty,
-         nonSelfDIDs.contains(canonical),
-         !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
-      {
-        peerKeyChangeDIDs.append(canonical)
-      }
+      recordPeerIdentityKeyChange(peerDID: peerDid, currentUserDID: appState.userDID)
     default:
       break
+    }
+  }
+
+  private func scheduleRefresh(
+    expectedUserDID: String,
+    appState: AppState,
+    operation: @escaping @MainActor (MLSConversationDetailController) async -> Void
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self, appState.userDID == expectedUserDID else { return }
+      await operation(self)
+    }
+  }
+
+  private func recordUnexpectedOwnLeaf(deviceID: String) {
+    if !unexpectedOwnLeafDeviceIDs.contains(deviceID) {
+      unexpectedOwnLeafDeviceIDs.append(deviceID)
+    }
+  }
+
+  private func recordPeerIdentityKeyChange(peerDID: String, currentUserDID: String) {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    let nonSelfDIDs = Set(
+      nonSelfParticipantDIDs(currentUserDID: currentUserDID)
+        .map { MLSProfileEnricher.canonicalDID($0) }
+    )
+    if !canonical.isEmpty,
+      nonSelfDIDs.contains(canonical),
+      !peerKeyChangeDIDs.contains(where: { MLSProfileEnricher.canonicalDID($0) == canonical })
+    {
+      peerKeyChangeDIDs.append(canonical)
     }
   }
 }

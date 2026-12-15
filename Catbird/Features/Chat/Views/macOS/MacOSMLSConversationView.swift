@@ -69,32 +69,6 @@
       _controller = State(initialValue: MLSConversationDetailController(conversationId: conversationId))
     }
 
-    var chatNavigationPath: Binding<CatbirdNavigationPath> {
-      sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    }
-
-    var isComposerDisabled: Bool {
-      guard let dataSource = controller.dataSource else { return true }
-      return dataSource.isSendBlockedByRecovery
-        || dataSource.isWaitingForGroupMembers
-        || voiceSender.isUploading
-        || (controller.imageSender?.isUploading == true)
-    }
-
-    var isUploadingAttachment: Bool {
-      (controller.imageSender?.isUploading == true) || voiceSender.isUploading
-    }
-
-    var displayTitle: String {
-      controller.displayTitle(
-        currentUserDID: appState.userDID,
-        fallback: String(
-          localized: "Encrypted Chat",
-          comment: "Fallback navigation title for an unnamed encrypted chat"
-        )
-      )
-    }
-
     var body: some View {
       conversationContent
         .background(theme.surface(.canvas))
@@ -308,8 +282,36 @@
           emojiPickerMessageID = nil
         }
     }
+  }
 
-    private func consumePendingInspectorRequest() {
+  extension MacOSMLSOrdinaryConversationView {
+    var chatNavigationPath: Binding<CatbirdNavigationPath> {
+      sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+    }
+
+    var isComposerDisabled: Bool {
+      guard let dataSource = controller.dataSource else { return true }
+      return dataSource.isSendBlockedByRecovery
+        || dataSource.isWaitingForGroupMembers
+        || voiceSender.isUploading
+        || (controller.imageSender?.isUploading == true)
+    }
+
+    var isUploadingAttachment: Bool {
+      (controller.imageSender?.isUploading == true) || voiceSender.isUploading
+    }
+
+    var displayTitle: String {
+      controller.displayTitle(
+        currentUserDID: appState.userDID,
+        fallback: String(
+          localized: "Encrypted Chat",
+          comment: "Fallback navigation title for an unnamed encrypted chat"
+        )
+      )
+    }
+
+    fileprivate func consumePendingInspectorRequest() {
       if pendingInspectorConvoId == conversationId {
         showingGroupInfo = true
         pendingInspectorConvoId = nil

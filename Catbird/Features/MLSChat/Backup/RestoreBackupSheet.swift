@@ -226,7 +226,8 @@ struct RestoreBackupSheet: View {
           title: Text(String(localized: "Passkey Created in Another App")),
           message: Text(
             String(
-              localized: "Your backup passkey belongs to a different app domain and can’t be unlocked in Catbird. Link from another device with a QR code, or enter your 40-character recovery code instead."
+              localized:
+                "Your backup passkey belongs to a different app domain and can’t be unlocked in Catbird. Link from another device with a QR code, or enter your 40-character recovery code instead."
             )
           )
         )

@@ -1206,61 +1206,8 @@ private struct P2RendezvousApproveSheet: View {
 
   private func confirmationView(deviceLabel: String) -> some View {
     VStack(alignment: .leading, spacing: Space.lg) {
-      VStack(alignment: .leading, spacing: Space.sm) {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "laptopcomputer.and.iphone")
-            .catbirdSymbol(.row, weight: .semibold)
-            .foregroundStyle(catbirdTheme.accentText)
-            .accessibilityHidden(true)
-
-          Text(deviceLabel)
-            .appFont(AppTextRole.headline)
-            .foregroundStyle(catbirdTheme.text(.primary))
-        }
-
-        Text(
-          String(
-            localized: "After approving, your new device will finish signing in with encrypted chat permissions bundled upfront."
-          )
-        )
-        .appFont(AppTextRole.footnote)
-        .foregroundStyle(catbirdTheme.text(.secondary))
-        .fixedSize(horizontal: false, vertical: true)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(Space.lg)
-      .catbirdCard(.embed, radius: .lg)
-
-      VStack(alignment: .leading, spacing: Space.sm) {
-        Text("2-Digit Check Code Shown on New Device")
-          .appFont(AppTextRole.footnote.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.secondary))
-
-        BackupCodeTextField(
-          text: Binding(
-            get: { approver.checkCodeInput },
-            set: { approver.checkCodeInput = RecoveryCodeFormatting.asciiDigitsOnly($0, maxLength: 2) }
-          ),
-          prompt: String(localized: "42"),
-          label: String(localized: "2-digit check code"),
-          leadingSystemImage: "number",
-          isNumeric: true,
-          submitLabel: .done,
-          onSubmit: {
-            if let code = normalizedCheckCode {
-              Task { @MainActor in
-                await approve(code: code)
-              }
-            }
-          }
-        )
-        .accessibilityIdentifier("p2-rendezvous-check-code-input")
-
-        Text("You’ll confirm with Face ID, Touch ID, or your device passcode before anything is sent.")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .fixedSize(horizontal: false, vertical: true)
-      }
+      confirmationDeviceCard(deviceLabel: deviceLabel)
+      confirmationCheckCodeSection
 
       Button {
         guard let code = normalizedCheckCode else { return }
@@ -1273,6 +1220,67 @@ private struct P2RendezvousApproveSheet: View {
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
       .disabled(normalizedCheckCode == nil || accountDID.isEmpty)
       .accessibilityIdentifier("p2-rendezvous-approve-button")
+    }
+  }
+
+  private func confirmationDeviceCard(deviceLabel: String) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "laptopcomputer.and.iphone")
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+
+        Text(deviceLabel)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(catbirdTheme.text(.primary))
+      }
+
+      Text(
+        String(
+          localized:
+            "After approving, your new device will finish signing in with encrypted chat permissions bundled upfront."
+        )
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private var confirmationCheckCodeSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text("2-Digit Check Code Shown on New Device")
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.secondary))
+
+      BackupCodeTextField(
+        text: Binding(
+          get: { approver.checkCodeInput },
+          set: { approver.checkCodeInput = RecoveryCodeFormatting.asciiDigitsOnly($0, maxLength: 2) }
+        ),
+        prompt: String(localized: "42"),
+        label: String(localized: "2-digit check code"),
+        leadingSystemImage: "number",
+        isNumeric: true,
+        submitLabel: .done,
+        onSubmit: {
+          if let code = normalizedCheckCode {
+            Task { @MainActor in
+              await approve(code: code)
+            }
+          }
+        }
+      )
+      .accessibilityIdentifier("p2-rendezvous-check-code-input")
+
+      Text("You’ll confirm with Face ID, Touch ID, or your device passcode before anything is sent.")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.tertiary))
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 

@@ -108,75 +108,84 @@ struct QRDeviceLoginSheet: View {
       .foregroundStyle(catbirdTheme.text(.secondary))
       .fixedSize(horizontal: false, vertical: true)
 
-      VStack(spacing: Space.lg) {
-        if let qrImage {
-          Image(decorative: qrImage, scale: 1.0)
-            .interpolation(.none)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: 232, maxHeight: 232)
-            .catbirdClip(.md)
-            .overlay {
-              Radius.md.shape
-                .strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1)
-            }
-            .accessibilityLabel(String(localized: "Device sign-in QR code"))
-            .accessibilityIdentifier("qr-login-code-image")
-        } else {
-          ProgressView()
-            .frame(width: 232, height: 232)
-        }
-
-        HStack(spacing: Space.xs) {
-          ProgressView()
-            .controlSize(.small)
-          Text(
-            String(
-              localized: "Expires in \(remainingCountdown(until: expiresAt)) · Waiting for scan…",
-              comment: "Countdown while waiting for an existing device to scan the login QR code"
-            )
-          )
-          .appFont(AppTextRole.footnote.monospacedDigits())
-          .foregroundStyle(catbirdTheme.text(.secondary))
-        }
-
-        HStack(spacing: Space.sm) {
-          Button {
-            BackupClipboard.copy(qrJSON)
-            copiedPayload = true
-          } label: {
-            Label(
-              copiedPayload ? String(localized: "Copied") : String(localized: "Copy Pairing Payload"),
-              systemImage: copiedPayload ? "checkmark" : "doc.on.doc"
-            )
-          }
-          .buttonStyle(.catbird(.outline, size: .sm))
-          .accessibilityIdentifier("qr-login-copy-payload")
-
-          Button {
-            Task { @MainActor in await startRendezvous() }
-          } label: {
-            Label(String(localized: "New QR"), systemImage: "arrow.clockwise")
-          }
-          .buttonStyle(.catbird(.tonal, size: .sm))
-        }
-      }
-      .frame(maxWidth: .infinity)
-      .padding(Space.lg)
-      .catbirdCard(.embed, radius: .lg)
-      .task(id: qrJSON) {
-        qrImage = PairingQRImageGenerator.makeCGImage(for: qrJSON)
-      }
+      qrCodeCard(qrJSON: qrJSON, expiresAt: expiresAt)
 
       CatbirdNotice(
         tone: .info,
         message: Text(
           String(
-            localized: "No camera on your other device? Copy the pairing payload above, or sign in with your handle and use the 6-digit code in Link Another Device.",
+            localized:
+              "No camera on your other device? Copy the pairing payload above, or sign in with your handle and use the 6-digit code in Link Another Device.",
             comment: "Guidance for no-camera pairing fallback"
           )
         )
       )
+    }
+  }
+
+  private func qrCodeCard(qrJSON: String, expiresAt: Date) -> some View {
+    VStack(spacing: Space.lg) {
+      if let qrImage {
+        Image(decorative: qrImage, scale: 1.0)
+          .interpolation(.none)
+          .resizable()
+          .scaledToFit()
+          .frame(maxWidth: 232, maxHeight: 232)
+          .catbirdClip(.md)
+          .overlay {
+            Radius.md.shape
+              .strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1)
+          }
+          .accessibilityLabel(String(localized: "Device sign-in QR code"))
+          .accessibilityIdentifier("qr-login-code-image")
+      } else {
+        ProgressView()
+          .frame(width: 232, height: 232)
+      }
+
+      HStack(spacing: Space.xs) {
+        ProgressView()
+          .controlSize(.small)
+        Text(
+          String(
+            localized: "Expires in \(remainingCountdown(until: expiresAt)) · Waiting for scan…",
+            comment: "Countdown while waiting for an existing device to scan the login QR code"
+          )
+        )
+        .appFont(AppTextRole.footnote.monospacedDigits())
+        .foregroundStyle(catbirdTheme.text(.secondary))
+      }
+
+      qrActionButtons(qrJSON: qrJSON)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+    .task(id: qrJSON) {
+      qrImage = PairingQRImageGenerator.makeCGImage(for: qrJSON)
+    }
+  }
+
+  private func qrActionButtons(qrJSON: String) -> some View {
+    HStack(spacing: Space.sm) {
+      Button {
+        BackupClipboard.copy(qrJSON)
+        copiedPayload = true
+      } label: {
+        Label(
+          copiedPayload ? String(localized: "Copied") : String(localized: "Copy Pairing Payload"),
+          systemImage: copiedPayload ? "checkmark" : "doc.on.doc"
+        )
+      }
+      .buttonStyle(.catbird(.outline, size: .sm))
+      .accessibilityIdentifier("qr-login-copy-payload")
+
+      Button {
+        Task { @MainActor in await startRendezvous() }
+      } label: {
+        Label(String(localized: "New QR"), systemImage: "arrow.clockwise")
+      }
+      .buttonStyle(.catbird(.tonal, size: .sm))
     }
   }
 
@@ -232,8 +241,10 @@ struct QRDeviceLoginSheet: View {
         title: Text(String(localized: "Device Approved")),
         message: Text(
           String(
-            localized: "Your existing device approved this sign-in for \(did). Continue to sign in with your account server — encrypted chat permissions will be requested upfront.",
-            comment: "Message shown after an existing device approves hybrid-PQ QR handoff before standard OAuth sign-in"
+            localized:
+              "Your existing device approved this sign-in for \(did). Continue to sign in with your account server — encrypted chat permissions will be requested upfront.",
+            comment:
+              "Message shown after an existing device approves hybrid-PQ QR handoff before standard OAuth sign-in"
           )
         )
       )
@@ -249,7 +260,9 @@ struct QRDeviceLoginSheet: View {
       .accessibilityIdentifier("qr-login-oauth-continue-button")
     }
   }
+}
 
+extension QRDeviceLoginSheet {
   private var expiredContent: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       CatbirdNotice(

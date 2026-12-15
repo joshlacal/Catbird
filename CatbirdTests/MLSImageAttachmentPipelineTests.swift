@@ -1081,7 +1081,8 @@ struct MLSImageAttachmentPipelineTests {
 
     let cache = MLSImageCache(baseCacheDir: tempDir)
     let userDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
-    let spaceLocator = "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/019abc-0|did:plc:6x2t6llidn5hj56zhrtd7qnv|bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+    let spaceLocator =
+      "at:space/did:web:chat.catbird.blue/blue.catbird.partridge.conversation/019abc-0|did:plc:6x2t6llidn5hj56zhrtd7qnv|bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
     let imageData = try Self.makeTestImageData(width: 32, height: 24, type: .png)
 
     await cache.put(blobId: spaceLocator, userDID: userDID, imageData: imageData)

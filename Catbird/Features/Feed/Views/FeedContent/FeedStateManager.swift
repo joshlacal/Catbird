@@ -147,7 +147,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private(set) var newPostsCount: Int = 0
     private(set) var newPostsAuthorAvatars: [String] = []
     private(set) var hasNewPosts: Bool = false
-    private(set) var insertedPostsAreVisible = false
+  private(set) var insertedPostsAreVisible = false
     private(set) var isScrolledAwayFromTop: Bool = false
     private var newPostsDetectedTime: Date?
     @ObservationIgnored private var latestNewPostURI: String?
@@ -488,22 +488,26 @@ final class FeedStateManager: StateInvalidationSubscriber {
         return await client.hasValidSession()
     }
     
-    // Cached rows can arrive while the first request is suspended. Decide before
-    // starting the request so its eventual publication also keeps those rows.
-    private var keepsReadingPosition: Bool {
-        #if os(iOS)
-        feedType.supportsReadingPosition && UserDefaults.standard.bool(forKey: FeedReadingPosition.preferenceKey)
-        #else
-        false
-        #endif
-    }
+  // Cached rows can arrive while the first request is suspended. Decide before
+  // starting the request so its eventual publication also keeps those rows.
+  private var keepsReadingPosition: Bool {
+    #if os(iOS)
+      feedType.supportsReadingPosition
+        && UserDefaults.standard.bool(forKey: FeedReadingPosition.preferenceKey)
+    #else
+      false
+    #endif
+  }
 
     /// Requests the first page and waits until it settles, asking once more when the
     /// request ends with no rows, no error and no response (a superseded or dropped load).
     private func loadFirstPage() async -> Bool {
         for _ in 0..<2 {
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true,
-                strategy: keepsReadingPosition ? .keepPlace : .fullRefresh)
+      await feedModel.loadFeed(
+        fetch: feedType,
+        forceRefresh: true,
+        strategy: keepsReadingPosition ? .keepPlace : .fullRefresh
+      )
             await waitForModelLoad()
             guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended else { return false }
             if firstPageHasOutcome { return true }
@@ -550,8 +554,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Restored or previously loaded rows stay on screen while the head refreshes behind them.
         // A manager that has never reached the network always refreshes its restored rows.
         if !posts.isEmpty && !isUserInitiatedAction {
-            // A replacement controller may attach while its scene is already suspended.
-            guard !isAppInBackground else { return }
+      // A replacement controller may attach while its scene is already suspended.
+      guard !isAppInBackground else { return }
             if feedModel.lastRefreshTime != Date.distantPast {
                 let shouldRefresh = await PersistentFeedStateManager.shared.shouldRefreshFeed(
                     feedIdentifier: feedCacheIdentifier,
@@ -569,7 +573,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             await feedModel.loadFeed(
                 fetch: feedType,
                 forceRefresh: false,
-                strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh
+        strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh
             )
             await updatePostsFromModel()
             loadingState = .idle
@@ -684,7 +688,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     /// Refreshes the feed data (user-initiated via pull-to-refresh or button).
     @MainActor
-    func refreshUserInitiated(displayScale: CGFloat, keepPlace: Bool = false) async {
+  func refreshUserInitiated(displayScale: CGFloat, keepPlace: Bool = false) async {
         logger.debug("🔄 User-initiated refresh")
 
         // A pull that lands during another load must not be dropped: wait for that
@@ -712,7 +716,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
             await trackNewPostsAfterRefresh()
         } else {
-            await refresh(keepPlace: keepPlace)
+      await refresh(keepPlace: keepPlace)
         }
 
         // Pull-to-refresh is the explicit "show me something new" gesture, so it
@@ -747,7 +751,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     /// Refreshes the feed data (user-initiated)
     @MainActor
-    func refresh(keepPlace: Bool = false) async {
+  func refresh(keepPlace: Bool = false) async {
         guard !isLoadingInitialData, !isLoading,
               !feedModel.isLoading, !feedModel.isBackgroundRefreshing else { return }
         // Don't start new tasks if app is in background
@@ -802,9 +806,13 @@ final class FeedStateManager: StateInvalidationSubscriber {
             rawFetchedCount = 0
             hasReachedEnd = false
 
-            let merge = keepPlace && feedType.supportsReadingPosition && !posts.isEmpty
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true,
-                strategy: merge ? .keepPlace : .fullRefresh, isUserInitiated: true)
+      let merge = keepPlace && feedType.supportsReadingPosition && !posts.isEmpty
+      await feedModel.loadFeed(
+        fetch: feedType,
+        forceRefresh: true,
+        strategy: merge ? .keepPlace : .fullRefresh,
+        isUserInitiated: true
+      )
 
             guard !Task.isCancelled && !isAppInBackground else { return }
 
@@ -1643,16 +1651,16 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
     }
 
-    /// Unlike a speculative head peek, the full inserted range is already on screen.
-    func showInsertedPosts(count: Int) {
-        guard count > 0 else { return }
-        // Even a single short post above the reader deserves a way to jump up.
-        insertedPostsAreVisible = true
-        isScrolledAwayFromTop = true
-        newPostsCount = count
-        hasNewPosts = true
-        newPostsDetectedTime = Date()
-    }
+  /// Unlike a speculative head peek, the full inserted range is already on screen.
+  func showInsertedPosts(count: Int) {
+    guard count > 0 else { return }
+    // Even a single short post above the reader deserves a way to jump up.
+    insertedPostsAreVisible = true
+    isScrolledAwayFromTop = true
+    newPostsCount = count
+    hasNewPosts = true
+    newPostsDetectedTime = Date()
+  }
 
     /// Updates scroll-position awareness for lightweight head peek polling and auto-dismissal near the top.
     @MainActor
@@ -1662,7 +1670,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             if !isScrolledAwayFromTop {
                 isScrolledAwayFromTop = true
             }
-        } else if clamped <= (insertedPostsAreVisible ? 1 : Self.scrollDismissNewPostsThreshold) {
+    } else if clamped <= (insertedPostsAreVisible ? 1 : Self.scrollDismissNewPostsThreshold) {
             if isScrolledAwayFromTop {
                 isScrolledAwayFromTop = false
             }
@@ -1685,7 +1693,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     func clearNewPostsIndicator() {
         logger.debug("🔍 NEW_POSTS_DEBUG: clearNewPostsIndicator called - was hasNewPosts=\(self.hasNewPosts)")
         hasNewPosts = false
-        insertedPostsAreVisible = false
+    insertedPostsAreVisible = false
         newPostsCount = 0
         newPostsAuthorAvatars.removeAll()
         newPostsDetectedTime = nil
@@ -1720,7 +1728,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             return
         }
 
-        insertedPostsAreVisible = false
+    insertedPostsAreVisible = false
         newPostsCount = diff.newPostsCount
         newPostsAuthorAvatars = diff.authorAvatars
         hasNewPosts = true
@@ -1905,7 +1913,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
               !isCleanedUp,
               isAutoRefreshEligible,
               currentFeedType.isChronological,
-              !insertedPostsAreVisible,
+      !insertedPostsAreVisible,
               !appState.isAccountSwitchSuspended,
               !hasInFlightLoad,
               !posts.isEmpty,
@@ -1937,7 +1945,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
               isAutoRefreshEligible,
               !appState.isAccountSwitchSuspended,
               feedType == requestedFeedType,
-              !insertedPostsAreVisible,
+      !insertedPostsAreVisible,
               isScrolledAwayFromTop else {
             return
         }

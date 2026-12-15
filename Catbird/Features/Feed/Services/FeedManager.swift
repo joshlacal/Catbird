@@ -6,16 +6,16 @@ final class FeedManager {
     // MARK: - Properties
     
     private let client: ATProtoClient?
-    private let fetchOverride: (@Sendable (FetchType, String?, String?) async throws -> Page)?
+  private let fetchOverride: (@Sendable (FetchType, String?, String?) async throws -> Page)?
     var fetchType: FetchType
     
     // MARK: - Initialization
     
-    init(
-        client: ATProtoClient?,
-        fetchType: FetchType = .timeline,
-        fetchOverride: (@Sendable (FetchType, String?, String?) async throws -> Page)? = nil
-    ) {
+  init(
+    client: ATProtoClient?,
+    fetchType: FetchType = .timeline,
+    fetchOverride: (@Sendable (FetchType, String?, String?) async throws -> Page)? = nil
+  ) {
         self.client = client
         self.fetchType = fetchType
         self.fetchOverride = fetchOverride
@@ -27,25 +27,25 @@ final class FeedManager {
         fetchType: FetchType,
         cursor: String?
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
-        let page = try await fetchPage(fetchType: fetchType, cursor: cursor)
-        return (page.posts, page.cursor)
+    let page = try await fetchPage(fetchType: fetchType, cursor: cursor)
+    return (page.posts, page.cursor)
+  }
+
+  struct Page {
+    let posts: [AppBskyFeedDefs.FeedViewPost]
+    let cursor: String?
+    var startCursor: String?
+
+    // A bounded response echoes the boundary on exhaustion. The next rows
+    // already belong to the retained timeline.
+    func continuation(since: String?) -> String? {
+      cursor == since ? nil : cursor
     }
+  }
 
-    struct Page {
-        let posts: [AppBskyFeedDefs.FeedViewPost]
-        let cursor: String?
-        var startCursor: String?
-
-        // A bounded response echoes the boundary on exhaustion. The next rows
-        // already belong to the retained timeline.
-        func continuation(since: String?) -> String? {
-            cursor == since ? nil : cursor
-        }
-    }
-
-    func fetchPage(fetchType: FetchType, cursor: String?, since: String? = nil) async throws -> Page {
+  func fetchPage(fetchType: FetchType, cursor: String?, since: String? = nil) async throws -> Page {
         if let fetchOverride {
-            return try await fetchOverride(fetchType, cursor, since)
+      return try await fetchOverride(fetchType, cursor, since)
         }
 
         guard let client = client else {
@@ -57,16 +57,17 @@ final class FeedManager {
 
         do {
             let result: ([AppBskyFeedDefs.FeedViewPost], String?)
-            var startCursor: String?
+      var startCursor: String?
             switch fetchType {
             case .timeline:
-                let page = try await fetchTimeline(client: client, cursor: cursor, since: since)
-                startCursor = page.startCursor
-                result = (page.posts, page.cursor)
+        let page = try await fetchTimeline(client: client, cursor: cursor, since: since)
+        startCursor = page.startCursor
+        result = (page.posts, page.cursor)
             case .list(let listUri):
-                let page = try await fetchListFeed(client: client, listUri: listUri, cursor: cursor, since: since)
-                startCursor = page.startCursor
-                result = (page.posts, page.cursor)
+        let page = try await fetchListFeed(
+          client: client, listUri: listUri, cursor: cursor, since: since)
+        startCursor = page.startCursor
+        result = (page.posts, page.cursor)
             case .feed(let generatorUri):
                 result = try await fetchCustomFeed(client: client, generatorUri: generatorUri, cursor: cursor)
             case .author(let did):
@@ -75,13 +76,13 @@ final class FeedManager {
                 result = try await fetchAuthorLikes(client: client, did: did, cursor: cursor)
             }
             PerformanceSignposts.endFeedLoad(id: perfSignpostId, postCount: result.0.count, success: true)
-            return Page(posts: result.0, cursor: result.1, startCursor: startCursor)
+      return Page(posts: result.0, cursor: result.1, startCursor: startCursor)
         } catch {
             PerformanceSignposts.endFeedLoad(id: perfSignpostId, postCount: 0, success: false)
-            if since != nil, (error as? ATProtoXRPCError)?.statusCode == 400 {
-                // A server that rejects the boundary can still return an ordinary page.
-                return try await fetchPage(fetchType: fetchType, cursor: cursor)
-            }
+      if since != nil, (error as? ATProtoXRPCError)?.statusCode == 400 {
+        // A server that rejects the boundary can still return an ordinary page.
+        return try await fetchPage(fetchType: fetchType, cursor: cursor)
+      }
             throw error
         }
     }
@@ -99,9 +100,11 @@ final class FeedManager {
         let result: ([AppBskyFeedDefs.FeedViewPost], String?)
         switch fetchType {
         case .timeline:
-            return try await fetchTimeline(client: client, cursor: nil, limit: clampedLimit).posts
+      return try await fetchTimeline(client: client, cursor: nil, limit: clampedLimit).posts
         case .list(let listUri):
-            return try await fetchListFeed(client: client, listUri: listUri, cursor: nil, limit: clampedLimit).posts
+      return try await fetchListFeed(
+        client: client, listUri: listUri, cursor: nil, limit: clampedLimit
+      ).posts
         case .feed(let generatorUri):
             result = try await fetchCustomFeed(client: client, generatorUri: generatorUri, cursor: nil, limit: clampedLimit)
         case .author(let did):
@@ -114,37 +117,37 @@ final class FeedManager {
     
     // MARK: - Specific Feed Fetchers
     
-    private func fetchTimeline(
-        client: ATProtoClient,
-        cursor: String?,
-        limit: Int = 50,
-        since: String? = nil
-    ) async throws -> Page {
+  private func fetchTimeline(
+    client: ATProtoClient,
+    cursor: String?,
+    limit: Int = 50,
+    since: String? = nil
+  ) async throws -> Page {
         let params = AppBskyFeedGetTimeline.Parameters(
-            algorithm: nil, limit: limit, cursor: cursor, since: since
+      algorithm: nil, limit: limit, cursor: cursor, since: since
         )
-        let result = try await client.app.bsky.feed.getTimeline(input: params)
-        guard result.responseCode == 200, let response = result.data else {
-            throw FeedError.requestFailed(statusCode: result.responseCode)
+    let result = try await client.app.bsky.feed.getTimeline(input: params)
+    guard result.responseCode == 200, let response = result.data else {
+      throw FeedError.requestFailed(statusCode: result.responseCode)
         }
-        return Page(posts: response.feed, cursor: response.cursor, startCursor: response.startCursor)
+    return Page(posts: response.feed, cursor: response.cursor, startCursor: response.startCursor)
     }
 
-    private func fetchListFeed(
-        client: ATProtoClient,
-        listUri: ATProtocolURI,
-        cursor: String?,
-        limit: Int = 50,
-        since: String? = nil
-    ) async throws -> Page {
+  private func fetchListFeed(
+    client: ATProtoClient,
+    listUri: ATProtocolURI,
+    cursor: String?,
+    limit: Int = 50,
+    since: String? = nil
+  ) async throws -> Page {
         let params = AppBskyFeedGetListFeed.Parameters(
-            list: listUri, limit: limit, cursor: cursor, since: since
+      list: listUri, limit: limit, cursor: cursor, since: since
         )
-        let result = try await client.app.bsky.feed.getListFeed(input: params)
-        guard result.responseCode == 200, let response = result.data else {
-            throw FeedError.requestFailed(statusCode: result.responseCode)
+    let result = try await client.app.bsky.feed.getListFeed(input: params)
+    guard result.responseCode == 200, let response = result.data else {
+      throw FeedError.requestFailed(statusCode: result.responseCode)
         }
-        return Page(posts: response.feed, cursor: response.cursor, startCursor: response.startCursor)
+    return Page(posts: response.feed, cursor: response.cursor, startCursor: response.startCursor)
     }
 
     public static func fetchCustomFeed(

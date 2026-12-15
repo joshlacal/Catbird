@@ -312,7 +312,7 @@ struct ChatTabView: View {
         }
       }
 
-      if mlsChatEnabledForCurrentAccount, deviceApproval.hasVisibleBanner {
+        if mlsChatEnabledForCurrentAccount, deviceApproval.hasVisibleBanner {
         Section {
           DeviceApprovalCard(model: deviceApproval)
             .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))

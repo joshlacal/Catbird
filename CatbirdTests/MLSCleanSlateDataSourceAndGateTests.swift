@@ -360,7 +360,8 @@ struct MLSCleanSlateDataSourceAndGateTests {
     #expect(parsedHash.cid.string == cid)
 
     // A locator written during the Spaces alpha is read in the current form.
-    let legacyLocator = "at://did:web:chat.catbird.blue/space/blue.catbird.partridge.conversation/convo-0|\(repoDID)|\(cid)"
+    let legacyLocator =
+      "at://did:web:chat.catbird.blue/space/blue.catbird.partridge.conversation/convo-0|\(repoDID)|\(cid)"
     #expect(try MLSSpaceBlobLocator.parse(legacyLocator).space.uriString() == spaceURI)
 
     #expect(throws: MLSSpaceBlobLocatorError.self) {

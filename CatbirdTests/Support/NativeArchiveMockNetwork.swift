@@ -628,7 +628,9 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
           let cnf = (claims["cnf"] as? JSON)?["kid"] as? String
     else { throw Fault(message: "Space credential binding mismatch") }
     try verifyPresentation(authorization: authorization, audience: audience, signatureInput: signatureInput, signature: signature, cnf: cnf)
-    if space.spaceType == "blue.catbird.partridge.mailbox", space.authority != account || writer != account || space.skey != "self" {
+    if space.spaceType == "blue.catbird.partridge.mailbox",
+      space.authority != account || writer != account || space.skey != "self"
+    {
       return xrpcError(403, "NotAuthorized")
     }
     if let denied = overridden(space.raw) { return denied }
@@ -799,7 +801,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return Reply(status: 200, headers: ["Content-Type": "application/octet-stream"], body: bytes)
     case "com.atproto.space.getSpace":
       return reply(200, ["uri": space.raw, "policy": [
-        "$type": "blue.catbird.partridge.conversationPolicy", "authority": space.authority,
+            "$type": "blue.catbird.partridge.conversationPolicy", "authority": space.authority
       ]])
     default:
       throw Fault(message: "unsupported Space read")
@@ -1076,8 +1078,8 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       )
       return reply(200, [
         "supported": true,
-        "version": 2,
-        "hpkeSuite": "HYBRID_MLKEM768_X25519_HKDF_SHA256_AES_256_GCM",
+          "version": 2,
+          "hpkeSuite": "HYBRID_MLKEM768_X25519_HKDF_SHA256_AES_256_GCM",
         "keyId": "native-archive-fixture-kek",
       ])
     case "blue.catbird.partridge.putRecoveryShare":
@@ -1104,7 +1106,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         }
         return reply(200, [
           "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
-          "createdAt": existing.createdAt,
+            "createdAt": existing.createdAt
         ])
       }
       let createdAt = "2026-11-16T00:00:00.000Z"
@@ -1124,7 +1126,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
             Set(["vdeviceId", "fetchToken", "recipientPublicKey"]).isSubset(of: Set(b.keys)),
             let vdeviceId = bytes(b["vdeviceId"]), vdeviceId.count == 16,
             let fetchToken = bytes(b["fetchToken"]), fetchToken.count == 32,
-            let recipientPublicKey = bytes(b["recipientPublicKey"]), recipientPublicKey.count == 1216,
+        let recipientPublicKey = bytes(b["recipientPublicKey"]), recipientPublicKey.count == 1216,
             (b["purpose"] == nil || ["restore", "verify"].contains(b["purpose"] as? String ?? ""))
       else {
         return xrpcError(400, "InvalidRequest", "malformed recovery-share fetch")
@@ -1148,7 +1150,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return reply(200, [
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
         "enc": ["$bytes": sealed.enc.base64EncodedString()],
-        "sealedShare": ["$bytes": sealed.ciphertext.base64EncodedString()],
+          "sealedShare": ["$bytes": sealed.ciphertext.base64EncodedString()]
       ])
     case "blue.catbird.partridge.deleteRecoveryShare":
       guard method == "POST", Set(b.keys) == ["vdeviceId"],
@@ -1174,7 +1176,12 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         "deletedAt": deletedAt,
       ])
     case "blue.catbird.partridge.publishEpochHead":
-      let (write, account, key) = try deviceSignedClaim(request, header: "catbird-partridge-write", deviceField: "actorDeviceId", domain: "CATBIRD-PARTRIDGE-WRITE\0")
+      let (write, account, key) = try deviceSignedClaim(
+        request,
+        header: "catbird-partridge-write",
+        deviceField: "actorDeviceId",
+        domain: "CATBIRD-PARTRIDGE-WRITE\0"
+      )
       guard write["endpointNsid"] as? String == nsid, write["payloadSha256"] as? String == hex(Data(SHA256.hash(data: body))) else {
         return xrpcError(400, "InvalidRequest", "write body does not bind this payload")
       }
@@ -1211,14 +1218,19 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     case "blue.catbird.partridge.getChatDeviceKeys":
       try verifyRead(request, nsid: nsid, rawQuery: rawQuery)
       let entries = (deviceKeys[q["did"] ?? ""] ?? [:]).sorted { $0.key < $1.key }
-      return reply(200, ["items": entries.map { deviceId, key -> JSON in
+      return reply(
+        200,
         [
-          "deviceId": deviceId,
-          "keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))),
-          "signingPublicKey": ["$bytes": key.base64EncodedString()],
-          "status": "active",
+          "items": entries.map { deviceId, key -> JSON in
+            [
+              "deviceId": deviceId,
+              "keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))),
+              "signingPublicKey": ["$bytes": key.base64EncodedString()],
+              "status": "active"
+            ]
+          }
         ]
-      }])
+      )
     case "blue.catbird.partridge.getMemberDevices":
       // `mls-ds` `member_devices`: `did`'s leaf periods with the chat seqs that added and removed
       // them; only a past or present participant may read the conversation's leaf view.
@@ -1328,14 +1340,14 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return reply(200, [
         "state": state, "pendingLeafRecoveryRequests": requests,
         "pendingResetRequests": [Any](), "pendingLeaveRequests": [Any](),
-        "accountDeletions": [Any](),
+          "accountDeletions": [Any]()
       ])
     case "blue.catbird.chat.getLeafRecoveryInbox":
       let device = q["actorDeviceId"] ?? ""
       let items = leafRecoveries.values.flatMap { $0 }.filter { $0["requesterDeviceId"] as? String == device }
       var out: JSON = [
         "items": items, "snapshotEventCursor": "fixture-events",
-        "snapshotExpiresAt": "2099-01-01T00:00:00.000Z", "hasMore": false,
+        "snapshotExpiresAt": "2099-01-01T00:00:00.000Z", "hasMore": false
       ]
       out["inventorySessionId"] = q["inventorySessionId"]
       return reply(200, out)
@@ -1950,7 +1962,12 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     rawQuery: String,
     requiresActorDeviceQuery: Bool = true
   ) throws -> String {
-    let (claim, account, _) = try deviceSignedClaim(request, header: "catbird-partridge-read", deviceField: "deviceId", domain: "CATBIRD-PARTRIDGE-READ\0")
+    let (claim, account, _) = try deviceSignedClaim(
+      request,
+      header: "catbird-partridge-read",
+      deviceField: "deviceId",
+      domain: "CATBIRD-PARTRIDGE-READ\0"
+    )
     let pairs = decodedPairs(rawQuery)
     let actors = pairs.filter { $0.0 == "actorDeviceId" }.map(\.1)
     let actorQueryMatches = requiresActorDeviceQuery

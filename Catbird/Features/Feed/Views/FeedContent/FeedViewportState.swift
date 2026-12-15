@@ -47,11 +47,11 @@ final class FeedViewportState {
   private var scrollToTopHandler: (ownerID: UUID, action: @MainActor () -> Void)?
 
   #if os(iOS)
-  var restorationAnchor: FeedViewportAnchor? {
-    guard let anchor = getScrollAnchor()?.viewportAnchor else { return nil }
-    // The former first post may now have newer rows above it.
-    return keepsPlace && anchor.isAtTop ? anchor.pinnedToPost : anchor
-  }
+    var restorationAnchor: FeedViewportAnchor? {
+      guard let anchor = getScrollAnchor()?.viewportAnchor else { return nil }
+      // The former first post may now have newer rows above it.
+      return keepsPlace && anchor.isAtTop ? anchor.pinnedToPost : anchor
+    }
 
   func captureScrollAnchor(from collectionView: UICollectionView,
     postIDAt: (IndexPath) -> String?) {
@@ -62,12 +62,15 @@ final class FeedViewportState {
       return
     }
     let topInset = collectionView.adjustedContentInset.top
-    setScrollAnchor(ScrollAnchor(
-      postID: anchor.postID,
-      offsetFromTop: -anchor.viewportY - topInset,
-      timestamp: Date(),
-      capturedTopInset: topInset,
-      isAtTop: anchor.isAtTop))
+      setScrollAnchor(
+        ScrollAnchor(
+          postID: anchor.postID,
+          offsetFromTop: -anchor.viewportY - topInset,
+          timestamp: Date(),
+          capturedTopInset: topInset,
+          isAtTop: anchor.isAtTop
+        )
+      )
   }
   #endif
 
@@ -123,7 +126,8 @@ final class FeedViewportStore {
   }
 
   func state(accountDID: String, feedType: FetchType) -> FeedViewportState {
-    state(accountDID: accountDID, feedIdentifier: feedType.identifier,
+    state(
+      accountDID: accountDID, feedIdentifier: feedType.identifier,
       supportsReadingPosition: feedType.supportsReadingPosition)
   }
 
@@ -132,11 +136,12 @@ final class FeedViewportStore {
     if let existing = states[key] { return existing }
     var position: FeedReadingPosition?
     #if os(iOS)
-    if let sceneID, supportsReadingPosition {
-      // A single-window phone can resume even after the OS discards its scene.
-      position = FeedReadingPosition(account: accountDID,
-        window: UIDevice.current.userInterfaceIdiom == .phone ? nil : sceneID, feed: feedIdentifier)
-    }
+      if let sceneID, supportsReadingPosition {
+        // A single-window phone can resume even after the OS discards its scene.
+        position = FeedReadingPosition(
+          account: accountDID,
+          window: UIDevice.current.userInterfaceIdiom == .phone ? nil : sceneID, feed: feedIdentifier)
+      }
     #endif
     let state = FeedViewportState(readingPosition: position)
     states[key] = state

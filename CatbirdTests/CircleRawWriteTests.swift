@@ -40,12 +40,12 @@ private enum RawFixtures {
   /// in Rust's order, and there is an unknown field. Petrel's typed encoder
   /// would add `"$type":"blue.catbird.partridge.defs#epochPublic"` here.
   static let keyRecordJSON = """
-  {"$type":"blue.catbird.circle.key","circleId":"3l7familycirc","keyVersion":1,\
-  "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice",\
-  "senderEpochHead":{"$bytes":"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE"},\
-  "senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"}}},\
-  "recipients":[{"$bytes":"AAEC"}],"reason":"created","createdAt":"2026-11-07T12:00:00.000Z"}
-  """
+    {"$type":"blue.catbird.circle.key","circleId":"3l7familycirc","keyVersion":1,\
+    "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice",\
+    "senderEpochHead":{"$bytes":"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE"},\
+    "senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"}}},\
+    "recipients":[{"$bytes":"AAEC"}],"reason":"created","createdAt":"2026-11-07T12:00:00.000Z"}
+    """
 
   static let postRecordJSON = """
   {"$type":"blue.catbird.circle.post","circleId":"3l7familycirc","keyVersion":1,\

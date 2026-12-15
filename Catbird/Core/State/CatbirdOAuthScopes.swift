@@ -97,7 +97,7 @@ public enum CatbirdOAuthScopes: Sendable {
     "repo:blue.catbird.chat.device?action=create",
     "repo:blue.catbird.chat.deviceRevocation?action=create",
     partridgeMailboxScope,
-    partridgeConversationScope,
+    partridgeConversationScope
   ]
 
   /// Resolves the active sign-in profile from runtime overrides or `defaultSignInProfile`.

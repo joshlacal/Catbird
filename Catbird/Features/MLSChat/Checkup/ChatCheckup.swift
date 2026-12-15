@@ -477,42 +477,83 @@ enum ChatCheckup {
 
   private static func devices(_ snapshot: ChatCheckupSnapshot) -> ChatCheckupResult {
     if !snapshot.witnessAnomalyDevices.isEmpty {
-      let count = snapshot.witnessAnomalyDevices.count
-      let title = count == 1
-        ? String(localized: "Firehose witness detected a hidden device", comment: "Chat Checkup witness split-view anomaly title")
-        : String(localized: "Firehose witness detected \(count) hidden devices", comment: "Chat Checkup witness split-view anomaly title")
-      return .needsYou(ChatCheckupProblem(
-        title: title,
-        message: String(localized: "The public firehose witness saw an active device that your account server did not list. Open Devices and remove any device you don’t recognize immediately.", comment: "Chat Checkup witness split-view anomaly message"),
-        actions: [.openDevices],
-        blocksLaterChecks: false
-      ))
+      return witnessAnomalyDevicesResult(count: snapshot.witnessAnomalyDevices.count)
     }
     if !snapshot.unrecognizedDevices.isEmpty || !snapshot.pdsOnlyDevices.isEmpty {
       let flagged = snapshot.unrecognizedDevices.isEmpty ? snapshot.pdsOnlyDevices : snapshot.unrecognizedDevices
-      let first = flagged[0]
-      let title = flagged.count == 1
-        ? String(localized: "\(first.displayName) is unrecognized", comment: "Chat Checkup unrecognized device title")
-        : String(localized: "\(flagged.count) unrecognized devices on your account", comment: "Chat Checkup unrecognized devices title")
-      return .needsYou(ChatCheckupProblem(
+      return unrecognizedDevicesResult(flagged: flagged)
+    }
+    guard let first = snapshot.staleDevices.first else {
+      return passed(
+        .devices, snapshot,
+        String(localized: "No old devices are left on your account.", comment: "Chat Checkup result"))
+    }
+    let title =
+      snapshot.staleDevices.count == 1
+      ? String(localized: "\(first.displayName) hasn’t been used in over a month", comment: "Chat Checkup problem")
+      : String(
+        localized: "\(snapshot.staleDevices.count) devices haven’t been used in over a month",
+        comment: "Chat Checkup problem")
+    return .needsYou(
+      ChatCheckupProblem(
         title: title,
-        message: String(localized: "Review your devices and remove any you don’t recognize so only your devices can read your encrypted chats.", comment: "Chat Checkup unrecognized device message"),
+        message: String(
+          localized: "Remove any you don’t use anymore, so only your current devices can read your chats.",
+          comment: "Chat Checkup problem"),
         actions: [.openDevices],
         blocksLaterChecks: false
       ))
-    }
-    guard let first = snapshot.staleDevices.first else {
-      return passed(.devices, snapshot, String(localized: "No old devices are left on your account.", comment: "Chat Checkup result"))
-    }
-    let title = snapshot.staleDevices.count == 1
-      ? String(localized: "\(first.displayName) hasn’t been used in over a month", comment: "Chat Checkup problem")
-      : String(localized: "\(snapshot.staleDevices.count) devices haven’t been used in over a month", comment: "Chat Checkup problem")
-    return .needsYou(ChatCheckupProblem(
-      title: title,
-      message: String(localized: "Remove any you don’t use anymore, so only your current devices can read your chats.", comment: "Chat Checkup problem"),
-      actions: [.openDevices],
-      blocksLaterChecks: false
-    ))
+  }
+
+  private static func witnessAnomalyDevicesResult(count: Int) -> ChatCheckupResult {
+    let title =
+      count == 1
+      ? String(
+        localized: "Firehose witness detected a hidden device",
+        comment: "Chat Checkup witness split-view anomaly title"
+      )
+      : String(
+        localized: "Firehose witness detected \(count) hidden devices",
+        comment: "Chat Checkup witness split-view anomaly title"
+      )
+    return .needsYou(
+      ChatCheckupProblem(
+        title: title,
+        message: String(
+          localized:
+            "The public firehose witness saw an active device that your account server did not list. Open Devices and remove any device you don’t recognize immediately.",
+          comment: "Chat Checkup witness split-view anomaly message"
+        ),
+        actions: [.openDevices],
+        blocksLaterChecks: false
+      )
+    )
+  }
+
+  private static func unrecognizedDevicesResult(flagged: [DeviceApprovalPeer]) -> ChatCheckupResult {
+    let first = flagged[0]
+    let title =
+      flagged.count == 1
+      ? String(
+        localized: "\(first.displayName) is unrecognized",
+        comment: "Chat Checkup unrecognized device title"
+      )
+      : String(
+        localized: "\(flagged.count) unrecognized devices on your account",
+        comment: "Chat Checkup unrecognized devices title"
+      )
+    return .needsYou(
+      ChatCheckupProblem(
+        title: title,
+        message: String(
+          localized:
+            "Review your devices and remove any you don’t recognize so only your devices can read your encrypted chats.",
+          comment: "Chat Checkup unrecognized device message"
+        ),
+        actions: [.openDevices],
+        blocksLaterChecks: false
+      )
+    )
   }
 
   private static func backup(_ snapshot: ChatCheckupSnapshot) -> ChatCheckupResult {

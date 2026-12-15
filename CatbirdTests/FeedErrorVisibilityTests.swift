@@ -242,9 +242,9 @@ struct FeedModelErrorVisibilityTests {
     let manager = FeedManager(
       client: nil,
       fetchType: .timeline,
-      fetchOverride: { _, _, _ in
-        let (posts, cursor) = try await fetcher.next()
-        return FeedManager.Page(posts: posts, cursor: cursor)
+        fetchOverride: { _, _, _ in
+          let (posts, cursor) = try await fetcher.next()
+          return FeedManager.Page(posts: posts, cursor: cursor)
       }
     )
     let model = FeedModel(feedManager: manager, appState: appState)

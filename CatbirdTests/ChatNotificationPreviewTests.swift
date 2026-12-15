@@ -12,27 +12,6 @@ import UserNotifications
 struct ChatNotificationPreviewTests {
   private static let accountDID = "did:plc:previewaccount01"
 
-  private func scratchDefaults() -> UserDefaults {
-    let suite = "ChatNotificationPreviewTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defaults.removePersistentDomain(forName: suite)
-    return defaults
-  }
-
-  private func wake(recipientHash: String) -> PushWakePayload {
-    PushWakePayload(
-      kind: "applicationMessage",
-      conversationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-      generation: 0,
-      entrySeq: 7,
-      messageId: "msg-7",
-      recipientAccountHash: recipientHash,
-      fetchRequired: false,
-      senderDid: nil,
-      inlineCiphertext: Data([0x01])
-    )
-  }
-
   @Test("Previews are on until the user turns them off, per account")
   func preferenceDefaultsOnAndIsPerAccount() throws {
     let defaults = scratchDefaults()
@@ -122,30 +101,6 @@ struct ChatNotificationPreviewTests {
     #expect(quieted.body == "Synced message from your other device")
     #expect(quieted.sound == nil)
     #expect(quieted.userInfo["suppressedForOwnSiblingDevice"] as? Bool == true)
-  }
-
-  private func decryptedPreview(
-    conversationId: String,
-    senderDisplayName: String? = nil,
-    groupTitle: String? = nil,
-    fallbackGeneric: Bool = false,
-    isOwnSiblingSender: Bool = false
-  ) -> NotificationPreview {
-    NotificationPreview(
-      messageId: "b0b00000-0000-4000-8000-000000000012",
-      conversationId: conversationId,
-      senderDid: "did:plc:previewsender01#device-1",
-      senderDisplayName: senderDisplayName,
-      groupTitle: groupTitle,
-      body: "Running ten minutes late",
-      epoch: 3,
-      seq: 7,
-      fromCache: false,
-      fallbackGeneric: fallbackGeneric,
-      darwinNotificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification,
-      receiptVerified: false,
-      isOwnSiblingSender: isOwnSiblingSender
-    )
   }
 
   @Test("A preview with no name of its own is titled with the sender's cached profile name")
@@ -314,5 +269,52 @@ struct ChatNotificationPreviewTests {
       #expect(variantContent.title == "New device on your account")
       #expect(variantContent.userInfo["device_id"] as? String == newDevice)
     }
+  }
+}
+
+extension ChatNotificationPreviewTests {
+  fileprivate func scratchDefaults() -> UserDefaults {
+    let suite = "ChatNotificationPreviewTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    return defaults
+  }
+
+  fileprivate func wake(recipientHash: String) -> PushWakePayload {
+    PushWakePayload(
+      kind: "applicationMessage",
+      conversationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      generation: 0,
+      entrySeq: 7,
+      messageId: "msg-7",
+      recipientAccountHash: recipientHash,
+      fetchRequired: false,
+      senderDid: nil,
+      inlineCiphertext: Data([0x01])
+    )
+  }
+
+  fileprivate func decryptedPreview(
+    conversationId: String,
+    senderDisplayName: String? = nil,
+    groupTitle: String? = nil,
+    fallbackGeneric: Bool = false,
+    isOwnSiblingSender: Bool = false
+  ) -> NotificationPreview {
+    NotificationPreview(
+      messageId: "b0b00000-0000-4000-8000-000000000012",
+      conversationId: conversationId,
+      senderDid: "did:plc:previewsender01#device-1",
+      senderDisplayName: senderDisplayName,
+      groupTitle: groupTitle,
+      body: "Running ten minutes late",
+      epoch: 3,
+      seq: 7,
+      fromCache: false,
+      fallbackGeneric: fallbackGeneric,
+      darwinNotificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification,
+      receiptVerified: false,
+      isOwnSiblingSender: isOwnSiblingSender
+    )
   }
 }

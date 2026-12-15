@@ -9,10 +9,10 @@ struct FeedViewportAnchor {
   let viewportY: CGFloat
   let isAtTop: Bool
 
-  /// Discard rubber-band overscroll and the refresh control's temporary inset.
-  var pinnedToPost: Self {
-    Self(postID: postID, viewportY: min(0, viewportY), isAtTop: false)
-  }
+    /// Discard rubber-band overscroll and the refresh control's temporary inset.
+    var pinnedToPost: Self {
+      Self(postID: postID, viewportY: min(0, viewportY), isAtTop: false)
+    }
 
   static func capture(
     in collectionView: UICollectionView,
@@ -62,7 +62,7 @@ struct FeedViewportAnchor {
 @MainActor
 final class FeedViewportRestoration {
   private var anchor: FeedViewportAnchor?
-  var pendingPostID: String? { isPending ? anchor?.postID : nil }
+    var pendingPostID: String? { isPending ? anchor?.postID : nil }
   private(set) var isPending = true
   private(set) var generation = 0
 

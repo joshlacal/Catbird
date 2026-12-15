@@ -39,7 +39,7 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
             stateManager: stateManager,
             viewportState: sceneContext.feedViewportStore.state(
                 accountDID: sceneContext.accountDID,
-                feedType: stateManager.currentFeedType),
+          feedType: stateManager.currentFeedType),
             sceneContext: sceneContext,
             navigationPath: $navigationPath,
             onScrollOffsetChanged: onScrollOffsetChanged
@@ -57,7 +57,7 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
         // geometry is never saved into a different window or feed.
         let viewport = sceneContext.feedViewportStore.state(
             accountDID: sceneContext.accountDID,
-            feedType: stateManager.currentFeedType)
+        feedType: stateManager.currentFeedType)
         controller.updateStateManager(stateManager, viewportState: viewport)
         // Update header only when presence changes
         let present = (headerView != nil)
@@ -372,7 +372,7 @@ struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
         controller.updateSceneContext(sceneContext)
         controller.updateStateManager(stateManager, viewportState: sceneContext.feedViewportStore.state(
             accountDID: sceneContext.accountDID,
-            feedType: stateManager.currentFeedType))
+          feedType: stateManager.currentFeedType))
     }
 }
 #else

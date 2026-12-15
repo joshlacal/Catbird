@@ -76,7 +76,8 @@ struct MLSConversationSecurityBanners: View {
           ),
           message: Text(
             String(
-              localized: "A device on your account that this device doesn’t recognize was added to this conversation. Review and revoke it immediately if it isn’t yours.",
+              localized:
+                "A device on your account that this device doesn’t recognize was added to this conversation. Review and revoke it immediately if it isn’t yours.",
               comment: "Thread banner message when an unrecognized own-account leaf joins the conversation."
             )
           ),
@@ -103,7 +104,8 @@ struct MLSConversationSecurityBanners: View {
           ),
           message: Text(
             String(
-              localized: "You can keep chatting, or review and re-pin \(name)’s new safety key to confirm it’s really them.",
+              localized:
+                "You can keep chatting, or review and re-pin \(name)’s new safety key to confirm it’s really them.",
               comment: "Thread banner body explaining non-blocking peer safety key review and re-pin."
             )
           ),
@@ -219,6 +221,42 @@ struct MLSPeerRepinSheet: View {
 
   @ViewBuilder
   private func proposalDetails(_ proposal: PeerRepinProposalInfo) -> some View {
+    safetyNumbersCard(proposal)
+
+    if let holdText = MLSPeerRepinFormatting.holdRemainingDescription(milliseconds: proposal.holdRemainingMs) {
+      CatbirdNotice(
+        tone: .info,
+        title: Text(String(localized: "Waiting Period Active")),
+        message: Text(
+          String(
+            localized:
+              "Full key-chain resets wait 72 hours before they can be permanently re-pinned (\(holdText)). Check back after the hold finishes."
+          )
+        )
+      )
+      .accessibilityIdentifier("mls-peer-repin-hold-notice")
+    }
+
+    Button {
+      Task { @MainActor in
+        await confirmRepin(proposal)
+      }
+    } label: {
+      Label(
+        String(localized: "Confirm & Re-Pin Safety Key"),
+        systemImage: "checkmark.shield.fill"
+      )
+    }
+    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
+    .disabled(
+      isConfirming
+        || proposal.holdRemainingMs > 0
+        || MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex) == nil
+    )
+    .accessibilityIdentifier("mls-peer-repin-confirm-button")
+  }
+
+  private func safetyNumbersCard(_ proposal: PeerRepinProposalInfo) -> some View {
     VStack(alignment: .leading, spacing: Space.md) {
       if let oldNumber = proposal.oldSafetyNumber, !oldNumber.isEmpty {
         VStack(alignment: .leading, spacing: Space.xs) {
@@ -253,33 +291,6 @@ struct MLSPeerRepinSheet: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Space.lg)
     .catbirdCard(.embed, radius: .lg)
-
-    if let holdText = MLSPeerRepinFormatting.holdRemainingDescription(milliseconds: proposal.holdRemainingMs) {
-      CatbirdNotice(
-        tone: .info,
-        title: Text(String(localized: "Waiting Period Active")),
-        message: Text(
-          String(
-            localized: "Full key-chain resets wait 72 hours before they can be permanently re-pinned (\(holdText)). Check back after the hold finishes."
-          )
-        )
-      )
-      .accessibilityIdentifier("mls-peer-repin-hold-notice")
-    }
-
-    Button {
-      Task { @MainActor in
-        await confirmRepin(proposal)
-      }
-    } label: {
-      Label(
-        String(localized: "Confirm & Re-Pin Safety Key"),
-        systemImage: "checkmark.shield.fill"
-      )
-    }
-    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
-    .disabled(isConfirming || proposal.holdRemainingMs > 0 || MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex) == nil)
-    .accessibilityIdentifier("mls-peer-repin-confirm-button")
   }
 
   private func loadProposal() async {
@@ -295,16 +306,17 @@ struct MLSPeerRepinSheet: View {
     do {
       proposal = try await coordinator.proposePeerRepin(peerDid: target.peerDID)
     } catch {
-      errorMessage = UserFacingError.message(
-        for: error,
-        action: String(localized: "check this safety key")
-      ) ?? String(localized: "Couldn’t load this safety key right now. Try again in a moment.")
+      errorMessage =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "check this safety key")
+        ) ?? String(localized: "Couldn’t load this safety key right now. Try again in a moment.")
     }
   }
 
   private func confirmRepin(_ proposal: PeerRepinProposalInfo) async {
     guard let coordinator,
-          let headBytes = MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex)
+      let headBytes = MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex)
     else {
       return
     }
@@ -317,10 +329,11 @@ struct MLSPeerRepinSheet: View {
       onConfirmed(target.peerDID)
       dismiss()
     } catch {
-      errorMessage = UserFacingError.message(
-        for: error,
-        action: String(localized: "re-pin this safety key")
-      ) ?? String(localized: "Couldn’t confirm this safety key right now. Try again in a moment.")
+      errorMessage =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "re-pin this safety key")
+        ) ?? String(localized: "Couldn’t confirm this safety key right now. Try again in a moment.")
     }
   }
 }

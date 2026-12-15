@@ -30,10 +30,12 @@ struct DeviceApprovalCard: View {
   private func securityAlertBanner(_ alert: DeviceSecurityAlert) -> some View {
     VStack(alignment: .leading, spacing: Space.md) {
       HStack(alignment: .top, spacing: Space.sm) {
-        Image(systemName: alert.hasWitnessSplitViewAnomaly ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill")
-          .catbirdSymbol(.row, weight: .semibold)
-          .foregroundStyle(catbirdTheme.semantic(.danger))
-          .accessibilityHidden(true)
+        Image(
+          systemName: alert.hasWitnessSplitViewAnomaly ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"
+        )
+        .catbirdSymbol(.row, weight: .semibold)
+        .foregroundStyle(catbirdTheme.semantic(.danger))
+        .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: Space.xs) {
           Text(alert.title)

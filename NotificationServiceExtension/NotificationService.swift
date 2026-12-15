@@ -884,14 +884,18 @@ class NotificationService: UNNotificationServiceExtension {
       wake: wake,
       postDarwinNotification: false
     )
-    base.title = Self.nonEmpty(preview.groupTitle) ?? String(
-      localized: "New device on your account",
-      comment: "Notification title when a new device signs in to the user's encrypted chats."
-    )
-    base.body = Self.nonEmpty(preview.body) ?? String(
-      localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird to remove it.",
-      comment: "Notification body when a new device signs in to the user's encrypted chats."
-    )
+    base.title =
+      Self.nonEmpty(preview.groupTitle)
+      ?? String(
+        localized: "New device on your account",
+        comment: "Notification title when a new device signs in to the user's encrypted chats."
+      )
+    base.body =
+      Self.nonEmpty(preview.body)
+      ?? String(
+        localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird to remove it.",
+        comment: "Notification body when a new device signs in to the user's encrypted chats."
+      )
     base.subtitle = ""
     base.threadIdentifier = "mls-device-added"
     base.categoryIdentifier = ""
