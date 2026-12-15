@@ -8,6 +8,36 @@
   // MARK: - Observation, Feed Restoration & Helpers
 
   extension CatbirdMainTabBarController {
+    func syncInitialNavigationRoutes() {
+      let manager = self.sceneContext.navigationManager
+      self.homeSplitController.apply(routes: manager.routes(in: 0), animated: false)
+      self.searchNavigationController.apply(routes: manager.routes(in: 1), animated: false)
+      self.notificationsSplitController.apply(routes: manager.routes(in: 2), animated: false)
+      self.profileSplitController.apply(routes: manager.routes(in: 3), animated: false)
+    }
+
+    func updateTabBarVisibility(animated: Bool) {
+      #if !targetEnvironment(macCatalyst)
+        let shouldHide: Bool = {
+          guard self.traitCollection.horizontalSizeClass == .compact else { return false }
+          let selectedVC = self.selectedTab?.viewController ?? self.selectedViewController
+          if let split = selectedVC as? CatbirdAdaptiveSplitController {
+            return split.shouldHideBottomBar
+          }
+          if let nav = selectedVC as? CatbirdNavigationController {
+            return nav.hidesBottomBarForStack
+          }
+          if let nav = selectedVC as? UINavigationController {
+            return nav.viewControllers.contains(where: \.hidesBottomBarWhenPushed)
+          }
+          return false
+        }()
+        if self.isTabBarHidden != shouldHide {
+          self.setTabBarHidden(shouldHide, animated: animated && self.viewIfLoaded?.window != nil)
+        }
+      #endif
+    }
+
     func startObservingState() {
       self.notificationUnreadObserver = UIKitStateObserver(
         observing: self.appState.notificationManager, tracking: { _ = $0.unreadCount },
@@ -125,6 +155,7 @@
       updatedTabs[messagesIndex] = updatedTab
       self.tabs = updatedTabs
       if wasSelected { self.selectedTab = updatedTab }
+      self.updateTabBarVisibility(animated: false)
     }
 
     func resetAllNavigationStacks(
@@ -296,6 +327,7 @@
       } else if previousSizeClass == .regular || newSizeClass == .compact {
         self.handleRegularToCompactHandoff()
       }
+      self.updateTabBarVisibility(animated: false)
     }
 
     func startSidebarFeedObservationIfNeeded() {
@@ -320,55 +352,6 @@
       self.sceneContext.navigationManager.updateCurrentTab(0)
       if let destination { self.pushCompactHomeDestination(destination) }
       self.onPrimaryTabSelected?(0)
-    }
-
-    func primaryTabIndex(for tab: UITab) -> Int? {
-      switch tab.identifier {
-      case Self.homeTabIdentifier: return 0
-      case self.searchTab.identifier: return 1
-      case Self.notificationsTabIdentifier: return 2
-      case Self.profileTabIdentifier: return 3
-      case Self.messagesTabIdentifier: return 4
-      default: return nil
-      }
-    }
-
-    func tab(forPrimaryIndex index: Int) -> UITab? {
-      switch index {
-      case 0: return self.homeTab
-      case 1: return self.searchTab
-      case 2: return self.notificationsTab
-      case 3: return self.profileTab
-      case 4: return self.messagesTab
-      default: return self.homeTab
-      }
-    }
-
-    func findTab(withIdentifier identifier: String) -> UITab? {
-      for tab in self.tabs {
-        if tab.identifier == identifier { return tab }
-        if let group = tab as? UITabGroup, let child = group.tab(forIdentifier: identifier) {
-          return child
-        }
-      }
-      return nil
-    }
-
-    func popSidebarTabToRootIfNeeded(identifier: String) {
-      switch identifier {
-      case Self.bookmarksTabIdentifier: self.bookmarksRouteSlot.path = CatbirdNavigationPath()
-      case Self.listsTabIdentifier: self.listsRouteSlot.path = CatbirdNavigationPath()
-      case Self.circlesTabIdentifier: self.circlesRouteSlot.path = CatbirdNavigationPath()
-      default: self.feedRouteSlots[identifier]?.path = CatbirdNavigationPath()
-      }
-    }
-
-    static func displayName(for feed: FetchType) -> String {
-      switch feed {
-      case .timeline: return HomeFeedShellState.timelineFeedTitle
-      case .feed(let uri), .list(let uri): return FetchType.lookupCachedGeneratorName(for: uri) ?? feed.displayName
-      default: return feed.displayName
-      }
     }
   }
 #endif

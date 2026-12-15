@@ -28,7 +28,7 @@
     private var isInspectorMounted = false
     private var isInspectorVisible = false
     private var isHomeAtRoot = true
-    private var currentPrimaryTabIndex: Int
+    private(set) var currentPrimaryTabIndex: Int
     private var lastReportedModalBlocked: Bool?
     private var copilotObserver: UIKitStateObserver<SceneNavigationContext>?
     private var traitRegistration: (any UITraitChangeRegistration)?
@@ -83,7 +83,7 @@
         hostViewController: tabBar, appState: appState, appStateManager: appStateManager,
         sceneContext: sceneContext, environment: shellEnvironment,
         usesInspectorForCopilot: { weakSelf?.usesInspectorForCopilot ?? false },
-        activeFABZoomSource: { nil }
+        activeFABZoomSource: { weakSelf?.activeFABZoomSourceView }
       )
       self.modalCoordinator.onExternalComposeIntent = onExternalComposeIntent
 
@@ -162,6 +162,26 @@
         horizontalSizeClass: self.traitCollection.horizontalSizeClass,
         fullShellWidth: self.view.bounds.width
       )
+    }
+
+    var activeFABZoomSourceView: UIView? {
+      guard
+        let selectedViewController = self.mainTabBarController.selectedTab?.viewController
+          ?? self.mainTabBarController.selectedViewController
+      else {
+        return nil
+      }
+      let topController: UIViewController?
+      if let split = selectedViewController as? CatbirdAdaptiveSplitController {
+        topController = split.primaryNavigationController.topViewController
+      } else if let nav = selectedViewController as? UINavigationController {
+        topController = nav.topViewController
+      } else {
+        topController = selectedViewController
+      }
+      let unwrapped =
+        (topController as? AgeProtectedContainerViewController)?.unwrappedContentController ?? topController
+      return (unwrapped as? CatbirdShellChildController)?.fabZoomSourceView
     }
 
     func selectPrimaryTab(index: Int) {
@@ -333,67 +353,6 @@
         self.inspectorColumnController.willMove(toParent: nil)
         self.inspectorColumnController.view.removeFromSuperview()
         self.inspectorColumnController.removeFromParent()
-      }
-    }
-  }
-
-  // MARK: - CatbirdMainShellRepresentable
-
-  /// Single outer SwiftUI -> UIKit boundary for iOS `ContentView`.
-  struct CatbirdMainShellRepresentable: UIViewControllerRepresentable {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.platformAgePresenter) private var platformAgePresenter
-    @Environment(\.composerTransitionNamespace) private var composerTransitionNamespace
-
-    let appState: AppState
-    let appStateManager: AppStateManager
-    let sceneContext: SceneNavigationContext
-    let composeOverlayActions: MainComposeOverlayActions
-    @Binding var selectedTab: Int
-    var onShellReady: (@MainActor (CatbirdRootShellViewController) -> Void)?
-    var onExternalComposeIntent: (@MainActor (String?) -> Void)?
-    var onModalBlockedChange: (@MainActor (Bool) -> Void)?
-
-    func makeUIViewController(context: Context) -> CatbirdRootShellViewController {
-      let shellEnv = CatbirdShellEnvironment()
-      shellEnv.update(
-        from: context.environment, modelContext: self.modelContext, composeOverlayActions: self.composeOverlayActions,
-        scenePhase: self.scenePhase, platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace
-      )
-      let controller = CatbirdRootShellViewController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: shellEnv,
-        initialTabIndex: self.selectedTab, onExternalComposeIntent: self.onExternalComposeIntent
-      )
-      let selectedTabBinding = self.$selectedTab
-      controller.onPrimaryTabSelected = { (newIndex: Int) in
-        guard selectedTabBinding.wrappedValue != newIndex else { return }
-        Task { @MainActor in
-          if selectedTabBinding.wrappedValue != newIndex { selectedTabBinding.wrappedValue = newIndex }
-        }
-      }
-      controller.onModalBlockedChange = self.onModalBlockedChange
-      let readyCallback = self.onShellReady
-      Task { @MainActor in readyCallback?(controller) }
-      return controller
-    }
-
-    func updateUIViewController(_ uiViewController: CatbirdRootShellViewController, context: Context) {
-      uiViewController.shellEnvironment.update(
-        from: context.environment, modelContext: self.modelContext, composeOverlayActions: self.composeOverlayActions,
-        scenePhase: self.scenePhase, platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace
-      )
-      uiViewController.modalCoordinator.onExternalComposeIntent = self.onExternalComposeIntent
-      uiViewController.onModalBlockedChange = self.onModalBlockedChange
-      let accountChanged =
-        uiViewController.appState !== self.appState || uiViewController.sceneContext !== self.sceneContext
-        || uiViewController.mainTabBarController.trackedUserDID != self.appState.userDID
-      if accountChanged { uiViewController.updateAccount(appState: self.appState, sceneContext: self.sceneContext) }
-      if uiViewController.mainTabBarController.currentPrimaryTabIndex != self.selectedTab {
-        uiViewController.selectPrimaryTab(index: self.selectedTab)
       }
     }
   }

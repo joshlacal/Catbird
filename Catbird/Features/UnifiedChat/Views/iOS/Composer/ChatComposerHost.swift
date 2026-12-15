@@ -18,14 +18,7 @@ final class ChatComposerHost: NSObject {
   private weak var containerView: UIView?
   private(set) var composer: ChatComposerView?
   private(set) var stateBar: ChatComposerStateBar?
-  private var bottomConstraint: NSLayoutConstraint?
-  private var restCeilingConstraint: NSLayoutConstraint?
-  private var restAnchorConstraint: NSLayoutConstraint?
-  /// Holds the bar above a docked keyboard when the keyboard layout guide was
-  /// left behind. Its constant is zero, and has no effect, until then.
-  private var keyboardFallbackConstraint: NSLayoutConstraint?
-  private var keyboardFallbackClearance: CGFloat = 0
-  private var restingBottomInset: CGFloat = 0
+    private(set) var bottomConstraint: NSLayoutConstraint?
   private var config: InlineComposerConfig?
   private var restoredDraftKey: ChatComposerDraftKey?
   /// The stored draft this host put in the field, until the person edits it.
@@ -49,9 +42,6 @@ final class ChatComposerHost: NSObject {
     notificationCenter.addObserver(
       self, selector: #selector(keyboardWillChangeFrame(_:)),
       name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-    notificationCenter.addObserver(
-      self, selector: #selector(keyboardDidChangeFrame(_:)),
-      name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     notificationCenter.addObserver(
       self, selector: #selector(keyboardWillHide(_:)),
       name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -195,58 +185,16 @@ final class ChatComposerHost: NSObject {
     containerView.layoutIfNeeded()
   }
 
-  /// Pins the bar's bottom edge: on the keyboard layout guide, above the resting
-  /// clearance, and under the notification fallback's ceiling.
+    /// Pins the bar's bottom edge directly to `containerView.keyboardLayoutGuide.topAnchor`
+    /// with `usesBottomSafeArea = true` so idle safe area, keyboard open, interactive
+    /// swipe-down dismissal, and rotation all track natively without fallbacks.
   private func installBottomConstraints(for view: UIView, in containerView: UIView) {
-    // Track the keyboard directly from the container's bottom so a visible tab
-    // bar's clearance is never double-counted when the keyboard opens, while
-    // `restingBottomInset` holds the composer cleanly above the tab bar when closed.
-    containerView.keyboardLayoutGuide.usesBottomSafeArea = false
-    let keyboardCeiling = view.bottomAnchor.constraint(
-      lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor
+      containerView.keyboardLayoutGuide.usesBottomSafeArea = true
+      let bottom = view.bottomAnchor.constraint(
+        equalTo: containerView.keyboardLayoutGuide.topAnchor
     )
-    let restCeiling = view.bottomAnchor.constraint(
-      lessThanOrEqualTo: containerView.bottomAnchor,
-      constant: -restingBottomInset
-    )
-    let restAnchor = view.bottomAnchor.constraint(
-      equalTo: containerView.bottomAnchor,
-      constant: -restingBottomInset
-    )
-    restAnchor.priority = .defaultHigh
-    let keyboardFallback = view.bottomAnchor.constraint(
-      lessThanOrEqualTo: containerView.bottomAnchor,
-      constant: -keyboardFallbackClearance
-    )
-    bottomConstraint = keyboardCeiling
-    restCeilingConstraint = restCeiling
-    restAnchorConstraint = restAnchor
-    keyboardFallbackConstraint = keyboardFallback
-    NSLayoutConstraint.activate([keyboardCeiling, restCeiling, restAnchor, keyboardFallback])
-  }
-
-  /// Replaces the bar's bottom constraints with fresh ones. When Auto Layout
-  /// has given up on one of them to resolve a conflict (a transition can leave
-  /// the container shorter than the keyboard for a pass), it can keep ignoring
-  /// it for the life of the screen, and neither the keyboard guide nor a new
-  /// fallback constant moves the bar. Constraints added afresh are honoured.
-  private func rebuildBottomConstraints() {
-    guard let containerView, let view = mountedView else { return }
-    NSLayoutConstraint.deactivate(
-      [bottomConstraint, restCeilingConstraint, restAnchorConstraint, keyboardFallbackConstraint].compactMap { $0 }
-    )
-    installBottomConstraints(for: view, in: containerView)
-  }
-
-  /// Updates the bottom resting clearance (visible tab bar or home indicator) used
-  /// when the keyboard is closed, without adding to keyboard overlap when open.
-  func updateRestingBottomInset(_ inset: CGFloat) {
-    guard inset.isFinite else { return }
-    let clamped = max(0, inset)
-    guard abs(clamped - restingBottomInset) > 0.5 else { return }
-    restingBottomInset = clamped
-    restCeilingConstraint?.constant = -clamped
-    restAnchorConstraint?.constant = -clamped
+      bottomConstraint = bottom
+      NSLayoutConstraint.activate([bottom])
   }
 
   /// Removing the view also retires callbacks held by a previously open menu.
@@ -257,9 +205,6 @@ final class ChatComposerHost: NSObject {
     composer.removeFromSuperview()
     self.composer = nil
     bottomConstraint = nil
-    restCeilingConstraint = nil
-    restAnchorConstraint = nil
-    keyboardFallbackConstraint = nil
     restoredDraftKey = nil
     untouchedRestoredDraft = nil
     publishLayout()
@@ -270,86 +215,23 @@ final class ChatComposerHost: NSObject {
     stateBar.removeFromSuperview()
     self.stateBar = nil
     bottomConstraint = nil
-    restCeilingConstraint = nil
-    restAnchorConstraint = nil
-    keyboardFallbackConstraint = nil
     publishLayout()
   }
 
   // MARK: - Keyboard
 
   /// The composer widens as a docked keyboard comes up and narrows as it goes,
-  /// in the keyboard's own motion. While the fallback holds the bar, it follows
-  /// each later keyboard move, so the bar and the keyboard travel together.
+    /// in the keyboard's own motion.
   @objc private func keyboardWillChangeFrame(_ notification: Notification) {
     guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
     let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
     let overlap = keyboardOverlap(screenFrame: frame)
     setComposerExpanded(overlap > 0, duration: duration)
-    guard keyboardFallbackClearance > 0 else { return }
-    setKeyboardFallbackClearance(overlap, duration: duration)
-  }
-
-  /// Once the keyboard has settled, checks where the bar actually is. When the
-  /// keyboard layout guide has not moved, the bar still sits under the
-  /// keyboard, and the fallback lifts it to the keyboard's top edge.
-  @objc private func keyboardDidChangeFrame(_ notification: Notification) {
-    guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-          let containerView, let view = mountedView
-    else { return }
-    let overlap = keyboardOverlap(screenFrame: frame)
-    guard overlap > 0 else {
-      setKeyboardFallbackClearance(0, duration: nil)
-      return
-    }
-    containerView.layoutIfNeeded()
-    // Already holding the bar: hand it back once the guide has caught up, so
-    // the interactive swipe down moves the bar with the keyboard again;
-    // otherwise stay on the keyboard's settled frame.
-    if keyboardFallbackClearance > 0 {
-      let guideTracks = ChatComposerKeyboardGeometry.guideTracksKeyboard(
-        guideTop: containerView.keyboardLayoutGuide.layoutFrame.minY,
-        containerMaxY: containerView.bounds.maxY,
-        keyboardOverlap: overlap
-      )
-      setKeyboardFallbackClearance(guideTracks ? 0 : overlap, duration: nil)
-      return
-    }
-    let clearance = ChatComposerKeyboardGeometry.fallbackClearance(
-      barMaxY: view.frame.maxY,
-      containerMaxY: containerView.bounds.maxY,
-      keyboardOverlap: overlap
-    )
-    guard clearance > 0 else { return }
-    liftBarOntoKeyboard(view, in: containerView, overlap: overlap)
-  }
-
-  /// The keyboard settled over the bar. Rebuilds the bar's bottom constraints
-  /// with the fallback ceiling at the keyboard's top, so the bar comes up even
-  /// when the old constraints are no longer honoured, and logs the geometry.
-  private func liftBarOntoKeyboard(_ view: UIView, in containerView: UIView, overlap: CGFloat) {
-    let guideTop = containerView.keyboardLayoutGuide.layoutFrame.minY
-    let barMaxY = view.frame.maxY
-    let containerMaxY = containerView.bounds.maxY
-    let ceilingActive = bottomConstraint?.isActive ?? false
-    Self.logger.error(
-      "Keyboard covered the composer: bar maxY \(barMaxY, privacy: .public), container maxY \(containerMaxY, privacy: .public), keyboard overlap \(overlap, privacy: .public), guide top \(guideTop, privacy: .public), ceiling active \(ceilingActive, privacy: .public)"
-    )
-    keyboardFallbackClearance = overlap
-    rebuildBottomConstraints()
-    CatbirdUIMotion.animate(timing: keyboardTiming(duration: nil)) { [weak containerView] in
-      containerView?.layoutIfNeeded()
-    }
-    let liftedMaxY = view.frame.maxY
-    if liftedMaxY > containerMaxY - overlap + 1 {
-      Self.logger.error("Composer still under the keyboard after rebuilding: bar maxY \(liftedMaxY, privacy: .public)")
-    }
   }
 
   @objc private func keyboardWillHide(_ notification: Notification) {
     let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
     setComposerExpanded(false, duration: duration)
-    setKeyboardFallbackClearance(0, duration: duration)
   }
 
   /// Morphs the composer between its resting width and its full typing width.
@@ -374,22 +256,6 @@ final class ChatComposerHost: NSObject {
     return CatbirdUIMotion.Timing(duration: duration, dampingRatio: reduceMotion ? nil : 1)
   }
 
-  /// Lets go of the fallback as soon as the keyboard layout guide holds the bar
-  /// at the keyboard's top itself, so the guide alone tracks the interactive
-  /// swipe down. The bar does not move. Called after every container layout.
-  func reconcileKeyboardFallback() {
-    guard keyboardFallbackClearance > 0,
-          let containerView, let constraint = keyboardFallbackConstraint,
-          ChatComposerKeyboardGeometry.guideTracksKeyboard(
-            guideTop: containerView.keyboardLayoutGuide.layoutFrame.minY,
-            containerMaxY: containerView.bounds.maxY,
-            keyboardOverlap: keyboardFallbackClearance
-          )
-    else { return }
-    keyboardFallbackClearance = 0
-    constraint.constant = 0
-  }
-
   /// The keyboard's overlap with the container, from a frame in screen
   /// coordinates (as the keyboard notifications give it).
   private func keyboardOverlap(screenFrame: CGRect) -> CGFloat {
@@ -408,20 +274,6 @@ final class ChatComposerHost: NSObject {
       containerBounds: containerView.bounds,
       screenMaxY: screenMaxY
     )
-  }
-
-  /// Moves the bar to `clearance` above the container's bottom (zero lets the
-  /// keyboard layout guide and resting inset place it), relaying out the
-  /// container so the transcript's bottom inset follows. A keyboard
-  /// `duration` matches the keyboard's own move.
-  private func setKeyboardFallbackClearance(_ clearance: CGFloat, duration: Double?) {
-    guard abs(clearance - keyboardFallbackClearance) > 0.5 else { return }
-    keyboardFallbackClearance = clearance
-    guard let constraint = keyboardFallbackConstraint, let containerView else { return }
-    CatbirdUIMotion.animate(timing: keyboardTiming(duration: duration)) { [weak containerView] in
-      constraint.constant = -clearance
-      containerView?.layoutIfNeeded()
-    }
   }
 
   private func publishLayout() {

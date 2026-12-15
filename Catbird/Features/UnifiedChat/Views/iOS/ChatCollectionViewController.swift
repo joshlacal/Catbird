@@ -183,6 +183,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private weak var reactionDetailsController: UIViewController?
   private weak var imageViewerController: UIViewController?
   private weak var navigationScrollOwner: UIViewController?
+    private weak var composerEdgeInteractionView: UIView?
   #if DEBUG
   private let fixtureRecordStore = ChatPresentationFixtureRecordStore()
   private(set) var fixtureNativeContextMenuRequestCount = 0
@@ -228,6 +229,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .clear
+      view.keyboardLayoutGuide.usesBottomSafeArea = true
     setupCollectionView()
     setupDataSource()
     (collectionView.collectionViewLayout as? ChatAnchoredLayout)?.measuredItemKey = { [weak self] indexPath in
@@ -241,15 +243,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
-    updateComposerBottomClearance()
     applyVerticalInsets()
-  }
-
-  override func viewWillLayoutSubviews() {
-    super.viewWillLayoutSubviews()
-    // Refresh the resting bottom clearance before Auto Layout resolves the
-    // composer's frame so `viewDidLayoutSubviews` sees the settled position.
-    updateComposerBottomClearance()
   }
 
   override func viewDidLayoutSubviews() {
@@ -259,7 +253,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // inset follows in the same frames. Read here rather than in
     // viewWillLayoutSubviews, where the frame would still be the previous one.
     applyVerticalInsets()
-    composerHost?.reconcileKeyboardFallback()
     // A resized window re-wraps the composer's text; re-measure its height.
     guard abs(view.bounds.width - lastComposerLayoutWidth) > 0.5 else { return }
     lastComposerLayoutWidth = view.bounds.width
@@ -283,10 +276,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     isTranscriptOnScreen = true
-    updateComposerBottomClearance()
     applyVerticalInsets()
     transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
-      self?.updateComposerBottomClearance()
       self?.applyVerticalInsets()
     }
     refreshReadState()
@@ -360,11 +351,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   private func connectNavigationScrolling() {
     guard let collectionView else { return }
-    setContentScrollView(collectionView, for: [.top, .bottom])
+      setShellContentScrollView(collectionView, for: .all)
 
-    // SwiftUI embeds this controller beneath the UIHostingController that owns
-    // the navigation item. Register the transcript there so the navigation bar
-    // tracks scroll position and renders the iOS 26 soft edge effect smoothly.
+      // Register the transcript on the enclosing navigation child (when wrapped)
+      // so the navigation bar tracks scroll position and renders iOS 26 edge effects smoothly.
     var owner: UIViewController = self
     while let parent = owner.parent, !(parent is UINavigationController) {
       owner = parent
@@ -374,7 +364,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       disconnectNavigationScrolling()
       navigationScrollOwner = owner
     }
-    owner.setContentScrollView(collectionView, for: [.top, .bottom])
+      owner.setContentScrollView(collectionView, for: .all)
   }
 
   private func disconnectNavigationScrolling() {
@@ -430,7 +420,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
 
     view.addSubview(collectionView)
-    setContentScrollView(collectionView, for: [.top, .bottom])
+      setShellContentScrollView(collectionView, for: .all)
 
     let backgroundTap = ChatTranscriptBackgroundTap { [weak self] point, view in
       self?.transcriptTapped(at: point, in: view)
@@ -1070,42 +1060,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       : -12
   }
 
-  /// The visible tab bar covering the bottom of this view, in the view's coordinates.
-  private func visibleTabBarFrame() -> CGRect? {
-    guard let tabBar = tabBarController?.tabBar,
-          tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
-    return tabBar.convert(tabBar.bounds, to: view)
-  }
-
-  /// Bottom clearance above a visible bottom tab bar (or home indicator on iPad /
-  /// sheets), correcting any double-counted tab-bar safe area and covering cases
-  /// where the detail column didn't inherit the tab bar inset.
+    /// Bottom safe area clearance from the view's native safe area insets.
   private func effectiveBottomSafeAreaInset() -> CGFloat {
-    let minimumInset = view.window?.safeAreaInsets.bottom ?? 0
-    let tabBarFrame = visibleTabBarFrame()
-    let resolvedSafeBottom: CGFloat
-    if let tabBarFrame,
-       !tabBarFrame.isEmpty, !tabBarFrame.isNull,
-       !view.bounds.isEmpty,
-       tabBarFrame.midY > view.bounds.midY,
-       tabBarFrame.minY < view.bounds.maxY,
-       tabBarFrame.intersects(view.bounds),
-       view.safeAreaInsets.bottom <= minimumInset + 0.5 {
-      resolvedSafeBottom = max(view.bounds.maxY - tabBarFrame.minY, minimumInset)
-    } else {
-      resolvedSafeBottom = view.safeAreaInsets.bottom
-    }
-    return TabBarClearance.bottomInset(
-      viewBounds: view.bounds,
-      safeAreaBottom: resolvedSafeBottom,
-      tabBarFrame: tabBarFrame,
-      minimumInset: minimumInset
-    )
-  }
-
-  private func updateComposerBottomClearance() {
-    guard isViewLoaded else { return }
-    composerHost?.updateRestingBottomInset(effectiveBottomSafeAreaInset())
+      view.safeAreaInsets.bottom
   }
 
   /// Space from the composer's top edge to the bottom of the view: the
@@ -1153,6 +1110,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     loadViewIfNeeded()
     let host = composerHost ?? makeComposerHost()
     host.update(config: config, fontManager: appState?.fontManager ?? FontManager())
+      updateComposerScrollEdgeInteraction()
     if smartReply.update(conversation: config?.smartReply, textView: composerView?.textView) {
       // Read the transcript after this update, outside the SwiftUI pass that called it.
       Task { @MainActor [weak self] in self?.refreshSmartReply() }
@@ -1167,13 +1125,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   var composerView: ChatComposerView? { composerHost?.composer }
   /// The mounted state bar, shown when this chat cannot send.
   var composerStateBar: ChatComposerStateBar? { composerHost?.stateBar }
+    /// The mounted composer or state bar container view.
+    var composerContainerView: UIView? { composerHost?.mountedView }
   /// The composer's delegate, for tests that replay late UIKit callbacks.
   var composerHostForTesting: ChatComposerHost? { composerHost }
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)
     host.themeManager = appState?.themeManager
-    host.updateRestingBottomInset(effectiveBottomSafeAreaInset())
     host.onLayoutChange = { [weak self] inset, topAnchor in
       self?.composerLayoutDidChange(inset: inset, topAnchor: topAnchor)
     }
@@ -1181,9 +1140,35 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return host
   }
 
+    private func updateComposerScrollEdgeInteraction() {
+      #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          let target = composerHost?.mountedView
+          if let previous = composerEdgeInteractionView, previous !== target {
+            for interaction in previous.interactions where interaction is UIScrollEdgeElementContainerInteraction {
+              previous.removeInteraction(interaction)
+            }
+            composerEdgeInteractionView = nil
+          }
+          guard let target, let collectionView else { return }
+          let hasInteraction = target.interactions.contains {
+            $0 is UIScrollEdgeElementContainerInteraction
+          }
+          if !hasInteraction {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = collectionView
+            interaction.edge = .bottom
+            target.addInteraction(interaction)
+          }
+          composerEdgeInteractionView = target
+        }
+      #endif
+    }
+
   /// One entry point for bottom-chrome height changes. The composer calls it from
   /// inside its own height animation, so the transcript inset moves with it.
   private func composerLayoutDidChange(inset: CGFloat, topAnchor: NSLayoutYAxisAnchor?) {
+      updateComposerScrollEdgeInteraction()
     if composerTopAnchor !== topAnchor {
       composerTopAnchor = topAnchor
       pillBottomConstraint?.isActive = false

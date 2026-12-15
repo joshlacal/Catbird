@@ -38,6 +38,9 @@
           self?.sceneContext.navigationManager.setRoutes(updated, for: 1)
         }
       )
+      self.searchNavigationController.onHidesBottomBarChanged = { [weak self] _ in
+        self?.updateTabBarVisibility(animated: true)
+      }
       self.bookmarksSplitController = self.makeSidebarSplitController(
         slot: self.bookmarksRouteSlot,
         rootViewController: self.makeLibraryRootController(kind: .bookmarks, slot: self.bookmarksRouteSlot)
@@ -228,110 +231,54 @@
         return tab
       }
     }
-  }
 
-  // MARK: - Split & Root Factories
+    func primaryTabIndex(for tab: UITab) -> Int? {
+      switch tab.identifier {
+      case Self.homeTabIdentifier: return 0
+      case self.searchTab.identifier: return 1
+      case Self.notificationsTabIdentifier: return 2
+      case Self.profileTabIdentifier: return 3
+      case Self.messagesTabIdentifier: return 4
+      default: return nil
+      }
+    }
 
-  extension CatbirdMainTabBarController {
-    func makeTabSplitController(
-      tabIndex: Int, rootViewController: UIViewController
-    ) -> CatbirdAdaptiveSplitController {
-      CatbirdAdaptiveSplitController(
-        policy: .wideAdaptive(), primaryRootViewController: rootViewController,
-        shellEnvironment: self.shellEnvironment,
-        makeViewController: { [weak self] route in
-          guard let self else { return UIViewController() }
-          return self.destinationFactory.makeViewController(
-            for: route, pathBinding: self.sceneContext.navigationManager.pathBinding(for: tabIndex)
-          )
-        },
-        onRoutesChanged: { [weak self] updated in
-          self?.sceneContext.navigationManager.setRoutes(updated, for: tabIndex)
+    func tab(forPrimaryIndex index: Int) -> UITab? {
+      switch index {
+      case 0: return self.homeTab
+      case 1: return self.searchTab
+      case 2: return self.notificationsTab
+      case 3: return self.profileTab
+      case 4: return self.messagesTab
+      default: return self.homeTab
+      }
+    }
+
+    func findTab(withIdentifier identifier: String) -> UITab? {
+      for tab in self.tabs {
+        if tab.identifier == identifier { return tab }
+        if let group = tab as? UITabGroup, let child = group.tab(forIdentifier: identifier) {
+          return child
         }
-      )
+      }
+      return nil
     }
 
-    func makeSidebarSplitController(
-      slot: SidebarRouteSlot, rootViewController: UIViewController
-    ) -> CatbirdAdaptiveSplitController {
-      let split = CatbirdAdaptiveSplitController(
-        policy: .wideAdaptive(), primaryRootViewController: rootViewController,
-        shellEnvironment: self.shellEnvironment,
-        makeViewController: { [weak self] route in
-          guard let self else { return UIViewController() }
-          return self.destinationFactory.makeViewController(for: route, pathBinding: slot.pathBinding)
-        },
-        onRoutesChanged: { [weak slot] updated in slot?.path = CatbirdNavigationPath(updated) }
-      )
-      let observerKey = ObjectIdentifier(slot)
-      self.sidebarSlotObservers[observerKey]?.stopObserving()
-      self.sidebarSlotObservers[observerKey] = UIKitStateObserver(
-        observing: slot, tracking: { _ = $0.path.routes },
-        onChange: { [weak split] observed in split?.apply(routes: observed.path.routes, animated: true) }
-      )
-      return split
+    func popSidebarTabToRootIfNeeded(identifier: String) {
+      switch identifier {
+      case Self.bookmarksTabIdentifier: self.bookmarksRouteSlot.path = CatbirdNavigationPath()
+      case Self.listsTabIdentifier: self.listsRouteSlot.path = CatbirdNavigationPath()
+      case Self.circlesTabIdentifier: self.circlesRouteSlot.path = CatbirdNavigationPath()
+      default: self.feedRouteSlots[identifier]?.path = CatbirdNavigationPath()
+      }
     }
 
-    func makeHomeRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: HomeTabRootView(appState: self.appState, feedState: self.feedSelectionState)
-      )
-    }
-
-    func makeNotificationsRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: NotificationsTabRootView(appState: self.appState)
-      )
-    }
-
-    func makeProfileRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: ProfileTabRootView(
-          appState: self.appState, path: self.sceneContext.navigationManager.pathBinding(for: 3)
-        )
-      )
-    }
-
-    func makeSearchRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: SearchTabRootView(appState: self.appState)
-      )
-    }
-
-    func makeMessagesRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: MessagesTabRootView(appState: self.appState)
-      )
-    }
-
-    func makeLibraryRootController(
-      kind: IPadSidebarLibraryRootView.Kind, slot: SidebarRouteSlot
-    ) -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: IPadSidebarLibraryRootView(kind: kind, slot: slot)
-      )
-    }
-
-    func makeSidebarFeedRootController(
-      entry: IPadSidebarFeedEntry, slot: SidebarRouteSlot
-    ) -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: IPadSidebarFeedRootView(entry: entry, slot: slot)
-      )
+    static func displayName(for feed: FetchType) -> String {
+      switch feed {
+      case .timeline: return HomeFeedShellState.timelineFeedTitle
+      case .feed(let uri), .list(let uri): return FetchType.lookupCachedGeneratorName(for: uri) ?? feed.displayName
+      default: return feed.displayName
+      }
     }
   }
 #endif

@@ -128,7 +128,6 @@ struct DirectChatDraftView: View {
           onSend: { message in Task { await model.send(message) } }
         )
         .frame(maxWidth: .infinity)
-        .restsOnTabBar()
       }
     } else {
       Color.clear

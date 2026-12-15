@@ -160,7 +160,33 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       }
     }
   }
+    var sceneContext: SceneNavigationContext? {
+      didSet {
+        if oldValue !== sceneContext {
+          needsRowReconfiguration = true
+          syncSlotAppState()
+        }
+      }
+    }
+    var appStateManager: AppStateManager? {
+      didSet {
+        if oldValue !== appStateManager {
+          needsRowReconfiguration = true
+          syncSlotAppState()
+        }
+      }
+    }
   private var themeObserver: UIKitStateObserver<ThemeManager>?
+    private var shellEnvObserver: UIKitStateObserver<CatbirdShellEnvironment>?
+    var shellEnvironment: CatbirdShellEnvironment? {
+      didSet {
+        guard oldValue !== shellEnvironment else { return }
+        bindShellEnvironmentObserver()
+        if let shellEnvironment {
+          applyShellEnvironment(shellEnvironment)
+        }
+      }
+    }
   var hasMore = false
   var isLoadingMore = false
   var footerState: PostListFooterState = .hidden
@@ -202,6 +228,11 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       applyContentInsetBehavior()
     }
   }
+    /// Alias matching the direct UIKit configuration contract.
+    var extendingUnderTopBar: Bool {
+      get { extendsUnderTopBar }
+      set { extendsUnderTopBar = newValue }
+    }
   /// Refreshes when a person pulls the first row (a stretchy banner) down past
   /// `FlexibleHeaderGeometry.refreshPullDistance` and lets go, instead of through a
   /// `UIRefreshControl`, whose inset holds the list down and the banner stretched
@@ -212,17 +243,25 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       applyRefreshStyle()
     }
   }
+    /// Alias matching the direct UIKit configuration contract.
+    var refreshingFromHeaderPull: Bool {
+      get { refreshesFromHeaderPull }
+      set { refreshesFromHeaderPull = newValue }
+    }
 
   isolated deinit {
     themeObserver?.stopObserving()
+      shellEnvObserver?.stopObserving()
   }
 
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .clear
     setupCollectionView()
+      setContentScrollView(collectionView, for: .all)
     setupDataSource()
     bindThemeObserver()
+      bindShellEnvironmentObserver()
     syncSlotAppState()
     syncSlotEnvironments()
     applySnapshot()
@@ -275,6 +314,8 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   func stopThemeObserver() {
     themeObserver?.stopObserving()
     themeObserver = nil
+      shellEnvObserver?.stopObserving()
+      shellEnvObserver = nil
   }
 
   private func bindThemeObserver() {
@@ -285,6 +326,57 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       self?.handleLiveAppearanceChange()
     }
   }
+
+    private func bindShellEnvironmentObserver() {
+      shellEnvObserver?.stopObserving()
+      shellEnvObserver = nil
+      guard let shellEnvironment else { return }
+      shellEnvObserver = UIKitStateObserver(
+        observing: shellEnvironment,
+        tracking: { env in
+          _ = (
+            env.catbirdTheme,
+            env.fontManager,
+            env.displayScale,
+            env.colorScheme,
+            env.colorSchemeContrast,
+            env.legibilityWeight,
+            env.dynamicTypeSize,
+            env.accessibilityReduceMotion,
+            env.accessibilityReduceTransparency,
+            env.scenePhase,
+            env.platformAgePresenter,
+            env.composerTransitionNamespace,
+            env.composeOverlayActions,
+            env.modelContext
+          )
+        },
+        onChange: { [weak self] env in
+          self?.applyShellEnvironment(env)
+        }
+      )
+    }
+
+    func applyShellEnvironment(_ env: CatbirdShellEnvironment) {
+      var updated = hostingEnvironment
+      updated.catbirdTheme = env.catbirdTheme
+      updated.fontManager = env.fontManager
+      updated.displayScale = env.displayScale
+      updated.colorScheme = env.colorScheme
+      updated.legibilityWeight = env.legibilityWeight
+      updated.dynamicTypeSize = env.dynamicTypeSize
+      updated.scenePhase = env.scenePhase
+      updated.platformAgePresenter = env.platformAgePresenter
+      updated.composerTransitionNamespace = env.composerTransitionNamespace
+      updated.mainComposeOverlayActions = env.composeOverlayActions
+      if let modelContext = env.modelContext {
+        updated.modelContext = modelContext
+      }
+      hostingEnvironment = updated
+      if isViewLoaded, dataSource != nil, needsRowReconfiguration {
+        applySnapshot()
+      }
+    }
 
   private func handleLiveAppearanceChange() {
     syncSlotEnvironments()
@@ -316,6 +408,14 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     pinnedHeaderSlot.appState = appState
     emptySlot.appState = appState
     footerSlot.appState = appState
+      headerSlot.sceneContext = sceneContext
+      pinnedHeaderSlot.sceneContext = sceneContext
+      emptySlot.sceneContext = sceneContext
+      footerSlot.sceneContext = sceneContext
+      headerSlot.appStateManager = appStateManager
+      pinnedHeaderSlot.appStateManager = appStateManager
+      emptySlot.appStateManager = appStateManager
+      footerSlot.appStateManager = appStateManager
   }
 
   private func cancelPrefetching() {
@@ -349,6 +449,30 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       animatePendingScroll = true
     }
   }
+
+    func apply(
+      entries: [PostListEntry],
+      headerView: AnyView? = nil,
+      pinnedHeaderView: AnyView? = nil,
+      emptyView: AnyView? = nil,
+      footerView: AnyView? = nil,
+      hasMore: Bool = false,
+      isLoadingMore: Bool = false,
+      footerState: PostListFooterState = .hidden,
+      animated: Bool = false
+    ) {
+      self.headerView = headerView
+      self.pinnedHeaderView = pinnedHeaderView
+      self.emptyView = emptyView
+      self.footerView = footerView
+      setEntries(
+        entries,
+        hasMore: hasMore,
+        isLoadingMore: isLoadingMore,
+        footerState: footerState,
+        animated: animated
+      )
+    }
 
   func setEntries(
     _ newEntries: [PostListEntry],
@@ -553,10 +677,19 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     // UIKit hosting roots do not inherit the representable's SwiftUI environment.
     // Copy scene/custom values synchronized with live UIKit traits, then apply live
     // policy/theme/font injection so cells never stay pinned to a stale Light/Dark snapshot.
-    // Keep invalidateFeedRowHeight inside .environment(\.self, effectiveEnvironment) so
-    // the base environment copy does not overwrite the per-cell callback.
+      // Keep invalidateFeedRowHeight, sceneContext, and appStateManager inside
+      // .environment(\.self, effectiveEnvironment) so the base environment copy does
+      // not overwrite the per-cell callback or direct UIKit-hosted environments.
     let effectiveEnvironment = resolvedHostingEnvironment()
-    let sizedContent = content.environment(\.invalidateFeedRowHeight, invalidateHeight)
+      let sizedContent =
+        content
+        .environment(\.invalidateFeedRowHeight, invalidateHeight)
+        .modifier(
+          PostListOptionalShellEnvironmentModifier(
+            sceneContext: sceneContext,
+            appStateManager: appStateManager
+          )
+        )
     if let appState {
       return AnyView(sizedContent
         .trackingModerationPolicy(of: appState)

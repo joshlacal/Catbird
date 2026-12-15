@@ -3,40 +3,37 @@ import Testing
 import UIKit
 @testable import Catbird
 
-/// The chat composer must sit on top of a docked keyboard even when the
-/// keyboard layout guide is left behind, and its glass must match the thread's
+  /// The chat composer must pin directly to `keyboardLayoutGuide.topAnchor`
+  /// (`usesBottomSafeArea = true`) and its glass must match the thread's
 /// reply prompt: 24pt in from each side, never wider than 400pt.
 @Suite("Chat composer and the keyboard")
 @MainActor
 struct ChatComposerKeyboardTests {
-  private let tabBarClearance: CGFloat = 83
   private let keyboardHeight: CGFloat = 336
 
   private struct Mounted {
     let window: UIWindow
+      let root: UIViewController
     let container: UIView
     let host: ChatComposerHost
     let center: NotificationCenter
     let screen: UIScreen
   }
 
-  /// A composer in a full-screen window, resting above a tab bar, with a
-  /// private notification center standing in for the keyboard's notifications.
-  /// No real keyboard is shown, so the keyboard layout guide stays at the
-  /// bottom of the container, which is the failure the host must survive.
+    /// A composer in a full-screen window with a private notification center
+    /// driving width morphing on keyboard frame changes.
   private func mountComposer() throws -> Mounted {
     let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     window.frame = scene.screen.bounds
     let root = UIViewController()
     window.rootViewController = root
-    window.isHidden = false
+      window.makeKeyAndVisible()
     let center = NotificationCenter()
     let host = ChatComposerHost(containerView: root.view, draftStore: ChatComposerDraftStore(), notificationCenter: center)
-    host.updateRestingBottomInset(tabBarClearance)
     host.update(config: InlineComposerConfig(onSend: { _ in }, onAttachTapped: {}), fontManager: FontManager())
     window.layoutIfNeeded()
-    return Mounted(window: window, container: root.view, host: host, center: center, screen: scene.screen)
+      return Mounted(window: window, root: root, container: root.view, host: host, center: center, screen: scene.screen)
   }
 
   /// A keyboard frame in screen coordinates, as UIKit's notifications carry it.
@@ -64,67 +61,54 @@ struct ChatComposerKeyboardTests {
     try body()
   }
 
-  @Test("The composer rests above the tab bar with no keyboard")
-  func restsAboveTabBar() throws {
+    @Test("The composer pins directly to keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
+    func pinsDirectlyToKeyboardLayoutGuideWithBottomSafeArea() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
     let composer = try #require(mounted.host.composer)
-    #expect(abs(composer.frame.maxY - (mounted.container.bounds.maxY - tabBarClearance)) < 0.5)
+      let bottomConstraint = try #require(mounted.host.bottomConstraint)
+
+      #expect(bottomConstraint.firstAnchor === composer.bottomAnchor)
+      #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
+      #expect(bottomConstraint.relation == .equal)
+      #expect(bottomConstraint.constant == 0)
+      #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+
+      // Safe area changes propagate natively through keyboardLayoutGuide (usesBottomSafeArea = true).
+      let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
+      mounted.root.additionalSafeAreaInsets.bottom = 40
+      mounted.window.layoutIfNeeded()
+      #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
+      #expect(abs(composer.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
+      #expect(composer.frame.maxY <= mounted.container.bounds.maxY - 40 + 0.5)
   }
 
-  @Test("A docked keyboard the layout guide missed still lifts the composer onto it")
-  func liftsOntoKeyboardWhenGuideStays() throws {
+    @Test("An unavailable state bar also pins directly to keyboardLayoutGuide.topAnchor")
+    func stateBarPinsDirectlyToKeyboardLayoutGuide() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
-    try withoutAnimations {
-      let composer = try #require(mounted.host.composer)
-      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
-      post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
-      post(UIResponder.keyboardDidChangeFrameNotification, frame: keyboard, in: mounted)
-      #expect(abs(composer.frame.maxY - keyboardTop(keyboard, in: mounted)) < 0.5)
-    }
-  }
+      mounted.host.update(
+        config: InlineComposerConfig(
+          unavailableReason: "Cannot reply to this conversation",
+          onSend: { _ in },
+          onAttachTapped: {}
+        ),
+        fontManager: FontManager()
+      )
+      mounted.window.layoutIfNeeded()
 
-  @Test("Once lifted, the composer follows the keyboard as it grows")
-  func followsKeyboardHeightChanges() throws {
-    let mounted = try mountComposer()
-    defer { mounted.window.isHidden = true }
-    try withoutAnimations {
-      let composer = try #require(mounted.host.composer)
-      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
-      post(UIResponder.keyboardDidChangeFrameNotification, frame: keyboard, in: mounted)
-      let taller = dockedKeyboard(height: keyboardHeight + 44, on: mounted.screen)
-      post(UIResponder.keyboardWillChangeFrameNotification, frame: taller, in: mounted)
-      #expect(abs(composer.frame.maxY - keyboardTop(taller, in: mounted)) < 0.5)
-    }
-  }
+      let stateBar = try #require(mounted.host.stateBar)
+      let bottomConstraint = try #require(mounted.host.bottomConstraint)
+      #expect(bottomConstraint.firstAnchor === stateBar.bottomAnchor)
+      #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
+      #expect(bottomConstraint.relation == .equal)
+      #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
 
-  @Test("Hiding the keyboard returns the composer to its resting place")
-  func returnsToRestWhenKeyboardHides() throws {
-    let mounted = try mountComposer()
-    defer { mounted.window.isHidden = true }
-    try withoutAnimations {
-      let composer = try #require(mounted.host.composer)
-      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
-      post(UIResponder.keyboardDidChangeFrameNotification, frame: keyboard, in: mounted)
-      let offscreen = keyboard.offsetBy(dx: 0, dy: keyboardHeight)
-      post(UIResponder.keyboardWillHideNotification, frame: offscreen, in: mounted)
-      #expect(abs(composer.frame.maxY - (mounted.container.bounds.maxY - tabBarClearance)) < 0.5)
-    }
-  }
-
-  @Test("A floating keyboard leaves the composer where it is")
-  func ignoresUndockedKeyboard() throws {
-    let mounted = try mountComposer()
-    defer { mounted.window.isHidden = true }
-    try withoutAnimations {
-      let composer = try #require(mounted.host.composer)
-      let resting = composer.frame.maxY
-      let bounds = mounted.screen.bounds
-      let floating = CGRect(x: bounds.minX + 40, y: bounds.midY, width: 320, height: 260)
-      post(UIResponder.keyboardDidChangeFrameNotification, frame: floating, in: mounted)
-      #expect(abs(composer.frame.maxY - resting) < 0.5)
-    }
+      let baselineGuideMinY = mounted.container.keyboardLayoutGuide.layoutFrame.minY
+      mounted.root.additionalSafeAreaInsets.bottom = 40
+      mounted.window.layoutIfNeeded()
+      #expect(mounted.container.keyboardLayoutGuide.layoutFrame.minY <= baselineGuideMinY - 1)
+      #expect(abs(stateBar.frame.maxY - mounted.container.keyboardLayoutGuide.layoutFrame.minY) < 0.5)
   }
 
   // MARK: - Geometry

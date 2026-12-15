@@ -16,6 +16,8 @@ final class PostListSlotState {
   var content: AnyView?
   var environment = EnvironmentValues()
   var appState: AppState?
+    var sceneContext: SceneNavigationContext?
+    var appStateManager: AppStateManager?
 
     /// Untracked mirror of `content` so UIKit/representable updates never register
     /// an `@Observable` read dependency on `PostListSlotState` during
@@ -65,10 +67,17 @@ struct PostListSlotHostView: View {
   var invalidateHeight: (() -> Void)?
 
   var body: some View {
-    // Keep invalidateFeedRowHeight inside .environment(\.self, slot.environment) so
-    // the base environment copy does not overwrite the per-cell callback.
+      // Keep invalidateFeedRowHeight, sceneContext, and appStateManager inside
+      // .environment(\.self, slot.environment) so the base environment copy does not
+      // overwrite the per-cell callback or direct UIKit-hosted observable environments.
     let sizedContent = (slot.content ?? AnyView(EmptyView()))
       .environment(\.invalidateFeedRowHeight, invalidateHeight)
+        .modifier(
+          PostListOptionalShellEnvironmentModifier(
+            sceneContext: slot.sceneContext,
+            appStateManager: slot.appStateManager
+          )
+        )
     let accountID = slot.appState?.userDID
     if let appState = slot.appState {
       sizedContent
@@ -84,4 +93,30 @@ struct PostListSlotHostView: View {
     }
   }
 }
+
+  /// Injects `sceneContext` and `appStateManager` only when non-nil so SwiftUI-hosted
+  /// `PostListCollectionRepresentable` callers do not overwrite their inherited environment with `nil`.
+  struct PostListOptionalShellEnvironmentModifier: ViewModifier {
+    let sceneContext: SceneNavigationContext?
+    let appStateManager: AppStateManager?
+
+    func body(content: Content) -> some View {
+      content
+        .modifier(OptionalObservableEnvironmentModifier(value: sceneContext))
+        .modifier(OptionalObservableEnvironmentModifier(value: appStateManager))
+    }
+  }
+
+  private struct OptionalObservableEnvironmentModifier<Value: AnyObject & Observable>: ViewModifier {
+    let value: Value?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+      if let value {
+        content.environment(value)
+      } else {
+        content
+      }
+    }
+  }
 #endif

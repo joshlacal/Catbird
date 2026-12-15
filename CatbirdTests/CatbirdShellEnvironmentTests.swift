@@ -10,12 +10,7 @@
   @MainActor
   struct CatbirdShellEnvironmentTests {
     @Test func hostingControllerPreservesDefaultSafeAreaRegions() async {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:shellenv-\(UUID().uuidString.lowercased())",
-        client: client
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "shellenv")
       defer {
         sceneContext.invalidate()
         appState.cleanup()
@@ -38,31 +33,19 @@
 
     @Test func ageProtectedContainerMountsDirectContentWhenAllowedAndSwapsGateWhenWithheld() async {
       let checker = AgeAccessControlledChecker()
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:agecontainer-\(UUID().uuidString.lowercased())",
-        client: client,
-        regulatoryChecker: checker
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "agecontainer", checker: checker)
       defer {
         sceneContext.invalidate()
         appState.cleanup()
       }
 
-      // Wait for initial preflight to block while checking.
       let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
       await checker.waitForCalls(1)
       #expect(!appState.ageAccess.allows(.generalContent))
 
       let contentVC = ScrollProbeViewController()
-      let container = AgeProtectedContainerViewController(
-        operation: .generalContent,
-        appState: appState,
-        appStateManager: AppStateManager.isolatedForTesting(),
-        sceneContext: sceneContext,
-        shellEnvironment: CatbirdShellEnvironment(),
-        contentController: contentVC
+      let container = Self.makeAgeProtectedContainer(
+        appState: appState, sceneContext: sceneContext, contentController: contentVC
       )
 
       _ = container.view
@@ -71,20 +54,8 @@
       #expect(container.children.first is CatbirdHostingController<PlatformAgeProtectedContent<EmptyView>>)
       #expect(container.contentScrollView(for: .bottom) == nil)
 
-      // Resolve preflight with adult age band so access flips to allowed.
-      await checker.resolve(
-        1,
-        with: PlatformAgeSignal(
-          requirement: .ageCheckRequired,
-          ageBand: .adult,
-          significantChangeConsentRequired: false
-        )
-      )
-      await initialRefresh.value
-
-      for _ in 0..<20 where container.activeContentController !== contentVC {
-        await Task.yield()
-      }
+      await Self.resolveAdultAgeCheck(checker: checker, initialRefresh: initialRefresh)
+      await Self.waitForActiveContent(contentVC, in: container)
 
       #expect(appState.ageAccess.allows(.generalContent))
       #expect(container.activeContentController === contentVC)
@@ -119,12 +90,7 @@
     }
 
     @Test func fabHostViewAnchorsToSafeAreaLayoutGuideAndExposesZoomSource() async {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:fabhost-\(UUID().uuidString.lowercased())",
-        client: client
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "fabhost")
       defer {
         sceneContext.invalidate()
         appState.cleanup()
@@ -154,12 +120,7 @@
     }
 
     @Test func hostingControllerDeliversActiveScenePhaseToHostedViews() async throws {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:scenephase-\(UUID().uuidString.lowercased())",
-        client: client
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "scenephase")
       defer {
         sceneContext.invalidate()
         appState.cleanup()
@@ -186,7 +147,6 @@
       try await Self.waitForScenePhase(.active, in: probe, window: window)
       #expect(probe.lastPhase == .active)
 
-      // Live updates from the outer SwiftUI WindowGroup propagate reactively into hosted leaves.
       var backgroundValues = EnvironmentValues()
       backgroundValues.scenePhase = .background
       shellEnvironment.update(
@@ -202,16 +162,6 @@
       )
       try await Self.waitForScenePhase(.active, in: probe, window: window)
       #expect(probe.lastPhase == .active)
-    }
-
-    private static func waitForScenePhase(
-      _ expected: ScenePhase, in probe: ScenePhaseProbeBox, window: UIWindow
-    ) async throws {
-      let deadline = ContinuousClock.now + .seconds(2)
-      while probe.lastPhase != expected, ContinuousClock.now < deadline {
-        window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(20))
-      }
     }
 
     @Test func shellEnvironmentUpdateDoesNotSelfSubscribeUnderObservationTracking() {
@@ -231,7 +181,6 @@
         subscribed = true
       }
 
-      // A subsequent update must not invalidate the updateUIViewController scope that ran pass 1.
       var nextValues = values
       nextValues.colorScheme = .light
       nextValues.displayScale = 2.0
@@ -241,12 +190,7 @@
     }
 
     @Test func rootShellRepeatedLayoutDoesNotSynchronouslyFireModalBlockedChange() async {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:rootshell-layout-\(UUID().uuidString.lowercased())",
-        client: client
-      )
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "rootshell-layout")
       defer {
         sceneContext.invalidate()
         appState.cleanup()
@@ -280,33 +224,142 @@
 
       #expect(synchronousCallbacks == 0)
     }
-  }
 
-  @MainActor
-  private final class ScenePhaseProbeBox {
-    var lastPhase: ScenePhase?
-  }
+    @Test func ageProtectedContainerForwardsNavigationItemScrollViewAndUnwrappedController() async {
+      let checker = AgeAccessControlledChecker()
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "seam-forward", checker: checker)
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
 
-  private struct ScenePhaseProbeView: View {
-    @Environment(\.scenePhase) private var scenePhase
-    let box: ScenePhaseProbeBox
+      let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
+      await checker.waitForCalls(1)
 
-    var body: some View {
-      Color.clear
-        .frame(width: 44, height: 44)
-        .onAppear { self.box.lastPhase = self.scenePhase }
-        .onChange(of: self.scenePhase) { _, phase in self.box.lastPhase = phase }
+      let child = ShellChildProbeViewController()
+      #expect(child.shellNavigationItem === child.navigationItem)
+
+      let container = Self.makeAgeProtectedContainer(
+        appState: appState, sceneContext: sceneContext, contentController: child
+      )
+      Self.seedWithheldChrome(on: container)
+      Self.assertWithheldGateCleared(container)
+
+      await Self.resolveAdultAgeCheck(checker: checker, initialRefresh: initialRefresh)
+      await Self.waitForActiveContent(child, in: container)
+      Self.assertAllowedChromeForwarded(container: container, child: child)
+
+      let replacementScroll = UIScrollView()
+      child.setShellContentScrollView(replacementScroll, for: .all)
+      #expect(child.contentScrollView(for: .bottom) === replacementScroll)
+      #expect(container.contentScrollView(for: .bottom) === replacementScroll)
     }
   }
 
-  @MainActor
-  private final class ScrollProbeViewController: UIViewController {
-    let scrollView = UIScrollView()
+  extension CatbirdShellEnvironmentTests {
+    private static func makeAccount(
+      prefix: String,
+      checker: AgeAccessControlledChecker? = nil
+    ) async -> (AppState, SceneNavigationContext) {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let did = "did:plc:\(prefix)-\(UUID().uuidString.lowercased())"
+      let appState =
+        if let checker {
+          AppState(userDID: did, client: client, regulatoryChecker: checker)
+        } else {
+          AppState(userDID: did, client: client)
+        }
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      return (appState, sceneContext)
+    }
 
-    override func viewDidLoad() {
-      super.viewDidLoad()
-      self.view.addSubview(self.scrollView)
-      self.setContentScrollView(self.scrollView, for: .all)
+    private static func makeAgeProtectedContainer(
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      contentController: UIViewController
+    ) -> AgeProtectedContainerViewController {
+      AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        contentController: contentController
+      )
+    }
+
+    private static func resolveAdultAgeCheck(
+      checker: AgeAccessControlledChecker,
+      initialRefresh: Task<Void, Never>
+    ) async {
+      await checker.resolve(
+        1,
+        with: PlatformAgeSignal(
+          requirement: .ageCheckRequired,
+          ageBand: .adult,
+          significantChangeConsentRequired: false
+        )
+      )
+      await initialRefresh.value
+    }
+
+    private static func waitForActiveContent(
+      _ expected: UIViewController,
+      in container: AgeProtectedContainerViewController
+    ) async {
+      for _ in 0..<20 where container.activeContentController !== expected {
+        await Task.yield()
+      }
+    }
+
+    private static func waitForScenePhase(
+      _ expected: ScenePhase, in probe: ScenePhaseProbeBox, window: UIWindow
+    ) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while probe.lastPhase != expected, ContinuousClock.now < deadline {
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+
+    private static func seedWithheldChrome(on container: AgeProtectedContainerViewController) {
+      container.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add)
+      container.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel)
+      container.navigationItem.titleView = UIView()
+      container.navigationItem.searchController = UISearchController()
+      container.navigationItem.titleMenuProvider = { _ in nil }
+    }
+
+    private static func assertWithheldGateCleared(_ container: AgeProtectedContainerViewController) {
+      #expect(container.unwrappedContentController == nil)
+      #expect(container.navigationItem.rightBarButtonItems == nil)
+      #expect(container.navigationItem.leftBarButtonItems == nil)
+      #expect(container.navigationItem.titleView == nil)
+      #expect(container.navigationItem.searchController == nil)
+      #expect(container.navigationItem.titleMenuProvider == nil)
+      #expect(container.contentScrollView(for: .bottom) == nil)
+    }
+
+    private static func assertAllowedChromeForwarded(
+      container: AgeProtectedContainerViewController,
+      child: ShellChildProbeViewController
+    ) {
+      #expect(container.unwrappedContentController === child)
+      #expect(child.shellNavigationItem === container.navigationItem)
+      #expect(container.navigationItem.title == "Shell Child Title")
+      #expect(container.navigationItem.largeTitleDisplayMode == .never)
+      #expect(container.navigationItem.rightBarButtonItems?.count == 1)
+      #expect(container.navigationItem.leftBarButtonItems?.count == 1)
+      #expect(container.navigationItem.titleView === child.probeTitleView)
+      #expect(container.navigationItem.searchController === child.probeSearchController)
+      #expect(container.navigationItem.hidesSearchBarWhenScrolling == false)
+      #expect(container.navigationItem.preferredSearchBarPlacement == .stacked)
+      #expect(container.navigationItem.style == .browser)
+      #expect(container.navigationItem.titleMenuProvider != nil)
+      #expect(container.navigationItem.backAction?.title == "Back Probe")
+      #expect(child.didConfigureShellNavItem)
+      #expect(container.contentScrollView(for: .top) === child.scrollView)
+      #expect(container.contentScrollView(for: .bottom) === child.scrollView)
     }
   }
 #endif

@@ -870,7 +870,7 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
   }
 }
 
-private struct HomeFeedInfoSheet: View {
+  struct HomeFeedInfoSheet: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss

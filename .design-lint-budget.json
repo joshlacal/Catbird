@@ -239,10 +239,6 @@
     "Catbird/Features/Chat/Views/ChatSettingsView.swift" : {
       "raw_spacing" : 2
     },
-    "Catbird/Features/Chat/Views/ChatTabView.swift" : {
-      "deprecated_foreground_color" : 3,
-      "raw_spacing" : 2
-    },
     "Catbird/Features/Chat/Views/ChatToolbarMenus.swift" : {
       "raw_color" : 1
     },
@@ -1409,13 +1405,13 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 371,
+    "deprecated_foreground_color" : 368,
     "off_grid_spacing" : 190,
     "raw_animation" : 63,
     "raw_color" : 733,
     "raw_corner_radius" : 116,
     "raw_font" : 316,
-    "raw_spacing" : 1274,
+    "raw_spacing" : 1272,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
@@ -1427,5 +1423,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3404
+  "totalViolations" : 3399
 }

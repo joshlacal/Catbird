@@ -73,11 +73,6 @@ struct ChatTabView: View {
   @State private var mlsConversationPrompt: MLSConversationPrompt?
   @State private var deviceApproval = DeviceApprovalModel()
 
-  /// Per-account MLS chat enabled state
-  private var mlsChatEnabledForCurrentAccount: Bool {
-    appState.isMLSRuntimeAllowed
-  }
-
   private var coordinator: UnifiedChatCoordinator {
     session.coordinator
   }
@@ -118,7 +113,6 @@ struct ChatTabView: View {
   var body: some View {
     chatContainer
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-      .background(MLSIntroSheetHost(isActive: session.isTabVisible))
       .onAppear(perform: handleOnAppear)
       .onDisappear(perform: handleOnDisappear)
       .onChange(of: scenePhase) { oldPhase, newPhase in
@@ -168,38 +162,6 @@ struct ChatTabView: View {
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
       session.handleMLSConversationDeletedNotification(note, appState: appState)
     }
-    // One alert layer, not three: this body sits inside the eagerly-built
-    // MainContentView tab tree, where each extra modifier layer grows the
-    // composed view value. Three stacked alerts here exhausted the 1 MB
-    // device main-thread stack at launch (EXC_BAD_ACCESS on the stack guard).
-    .alert(
-      mlsConversationPrompt?.title ?? "",
-      isPresented: .init(
-        get: { mlsConversationPrompt != nil },
-        set: { if !$0 { mlsConversationPrompt = nil } }
-      ),
-      presenting: mlsConversationPrompt
-    ) { prompt in
-      switch prompt.kind {
-      case .confirmDeleteForMe(let convo, let targetDID):
-        Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
-        Button("Delete for Me", role: .destructive) {
-          mlsConversationPrompt = nil
-          deleteMLSConversationForMe(convo, targetDID: targetDID)
-        }
-      case .confirmLeave(let convo):
-        Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
-        Button("Leave", role: .destructive) {
-          mlsConversationPrompt = nil
-          leaveMLSConversation(convo)
-        }
-      case .status:
-        Button("OK", role: .cancel) { mlsConversationPrompt = nil }
-      }
-    } message: { prompt in
-      Text(prompt.message)
-    }
-    .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
     .sheet(isPresented: $showingNewMessageSheet) {
       NewConversationView()
         .composerZoomTransition(namespace: composerNamespace)
@@ -216,12 +178,9 @@ struct ChatTabView: View {
           matchedSourceID: session.isTabVisible ? "compose" : "compose.inactive.chat"
         )
         .nuxNudge(id: .groupChatsAnnouncement)
-        .padding(.bottom, 20)
-        .padding(.trailing, 20)
-        // Span the tab content so the layer's bottom is the safe-area edge,
-        // then rest that edge on the tab bar itself.
+              .padding(.bottom, Space.xl)
+              .padding(.trailing, Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .restsOnTabBar()
       }
     }
     #endif
@@ -254,9 +213,301 @@ struct ChatTabView: View {
   // MARK: - Unified Sidebar
 
   @ViewBuilder
-  private var conversationList: some View {
+    private var unifiedSidebarContent: some View {
+      ChatConversationListView(
+        session: session,
+        deviceApproval: deviceApproval,
+        mlsConversationPrompt: $mlsConversationPrompt,
+        isSplitActive: shouldUseSplitView,
+        onSelectConversation: { convoId in
+          showConversation(convoId)
+        },
+        onNewMessage: {
+          showingNewMessageSheet = true
+        }
+      )
+      .searchable(text: $session.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+      .onChange(of: session.searchText) { _, newValue in
+        appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
+      }
+      .navigationTitle("Messages")
+      #if os(iOS)
+        .toolbarTitleDisplayMode(.large)
+      #endif
+      .themedNavigationBar(appState.themeManager)
+      #if !targetEnvironment(macCatalyst)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            MessageRequestsButton()
+          }
+          if shouldUseSplitView {
+            ToolbarItem(placement: .primaryAction) {
+              Button {
+                showingNewMessageSheet = true
+              } label: {
+                Label("New Message", systemImage: "square.and.pencil")
+              }
+            }
+          }
+          ToolbarItem(placement: .primaryAction) {
+            ChatToolbarMenu()
+          }
+          ToolbarItem(placement: .primaryAction) {
+            SettingsAvatarToolbarButton {
+              sceneContext.presentSettings(.home)
+            }
+          }
+        }
+      #endif
+    }
+
+    // MARK: - Unified Detail
+
+    @ViewBuilder
+    private func conversationDetailContent(for convoId: String) -> some View {
+      // Keep the detail identity stable while a deep-linked conversation's
+      // sidebar row arrives; list membership must not replace its lifecycle.
+      // Before the row arrives, route by id shape so MLS deep links don't open
+      // the Bluesky detail view.
+      if let recipientDID = MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) {
+        // No chat with this person yet: the chat screen for them, whose first message
+        // creates the conversation and then selects it.
+        DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
+          // The send can finish after they have moved on; only replace this screen, and
+          // wait until anything pushed over it has been popped.
+          guard session.selectedConvoId == convoId else { return }
+          if chatNavigationPath.wrappedValue.isEmpty {
+            showConversation(conversationID)
+          } else {
+            pendingDraftHandoff = (convoId, conversationID)
+          }
+        }
+        .id("\(convoId):\(appState.userDID)")
+      } else if session.isMLSConversation(convoId) {
+        // MLSConversationDetailView already gates pending requests internally via MLSRequestConversationGate.
+        MLSConversationDetailView(conversationId: convoId)
+          .id("\(convoId):\(appState.userDID)")
+      } else {
+        ConversationView(convoId: convoId, isChatTabSelection: true)
+          .id(convoId)
+      }
+    }
+
+    @ViewBuilder
+    private var unifiedDetailContent: some View {
+      NavigationStack(path: chatNavigationPath) {
+        Group {
+          if let convoId = session.selectedConvoId {
+            conversationDetailContent(for: convoId)
+          } else {
+            EmptyConversationView()
+          }
+        }
+        // Registered inside the stack: outside it, SwiftUI finds no destination for a pushed
+        // post, profile or hashtag and the tap does nothing.
+        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
+      }
+      // A destination pushed over the conversation takes the screen until it is popped. Observed
+      // on the detail stack rather than added to the body's chain (see the note at its alert).
+      .onChange(of: chatNavigationPath.wrappedValue.isEmpty) { _, isEmpty in
+        handleDetailPathEmptyChange(isEmpty)
+      }
+    }
+
+    private func handleDetailPathEmptyChange(_ isEmpty: Bool) {
+      publishOpenConversation()
+      if isEmpty, let handoff = pendingDraftHandoff {
+        pendingDraftHandoff = nil
+        if session.selectedConvoId == handoff.selection {
+          showConversation(handoff.conversation)
+        }
+      }
+    }
+
+    /// The floating New Message button only shows over the bare list; split
+    /// layouts use the sidebar toolbar button so it never covers the composer.
+    /// Once mounted after the first Messages visit, keep it resident across tab
+    /// switches so Liquid Glass chrome and tab-bar clearance probes aren't rebuilt.
+    private var shouldShowChatFAB: Bool {
+      guard session.isTabVisible || hasAppearedInSession, !shouldUseSplitView else { return false }
+      return session.selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
+    }
+  }
+
+  // MARK: - Event Handlers
+
+  extension ChatTabView {
+    private func handleOnAppear() {
+      hasAppearedInSession = true
+      session.handleOnAppear(
+        appState: appState,
+        hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty,
+        onMLSInitError: { errorMessage in
+          mlsConversationPrompt = .status(
+            title: String(localized: "Encrypted Chat", comment: "Alert title when encrypted chat setup fails"),
+            message: errorMessage
+          )
+        }
+      )
+      // A root request or conversation link can arrive before this tab mounts.
+      consumeNavigationRequests()
+    }
+
+    private func handleOnDisappear() {
+      session.handleOnDisappear(appState: appState)
+    }
+
+    private func publishOpenConversation() {
+      session.publishOpenConversation(
+        appState: appState,
+        hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty
+      )
+    }
+
+    /// The selected Bluesky conversation while it is on screen: the tab is visible and no
+    /// destination (a profile, a post) is pushed over it. A pushed ConversationView polls as
+    /// its own view appears and disappears.
+    static func shownConversation(
+      selection: String?, isTabVisible: Bool, hasPushedDestination: Bool, isMLS: (String) -> Bool
+    ) -> String? {
+      ChatTabSessionController.shownConversation(
+        selection: selection,
+        isTabVisible: isTabVisible,
+        hasPushedDestination: hasPushedDestination,
+        isMLS: isMLS
+      )
+    }
+
+    private func handleConversationChange(oldValue: String?, newValue: String?) {
+      if oldValue != newValue && newValue != nil {
+        chatNavigationPath.wrappedValue = CatbirdNavigationPath()
+      }
+    }
+
+    private func consumeNavigationRequests() {
+      let navigation = sceneContext.navigationManager
+      if navigation.consumeChatRootRequest() {
+        returnToConversationList()
+      }
+      // Consume even an already-selected ID so a later appearance cannot replay it.
+      if let convoId = navigation.consumeTargetConversation() {
+        showConversation(convoId)
+      }
+      if let convoId = navigation.consumeTargetMLSConversation() {
+        showConversation(convoId)
+      }
+    }
+
+    private func showConversation(_ convoId: String) {
+      session.selectedConvoId = convoId
     if shouldUseSplitView {
-      List(selection: $session.selectedConvoId) {
+        preferredCompactColumn = .detail
+      }
+    }
+
+    private func returnToConversationList() {
+      session.selectedConvoId = nil
+      sceneContext.navigationManager.targetConversationId = nil
+      sceneContext.navigationManager.targetMLSConversationId = nil
+      chatNavigationPath.wrappedValue = CatbirdNavigationPath()
+      if shouldUseSplitView {
+        columnVisibility = .doubleColumn
+        preferredCompactColumn = .sidebar
+      }
+    }
+  }
+
+  // MARK: - Extracted Conversation List (Shared by UIKit ChatListHostViewController & ChatTabView)
+
+  struct ChatConversationListView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
+
+    @Bindable var session: ChatTabSessionController
+    @Bindable var deviceApproval: DeviceApprovalModel
+    @Binding var mlsConversationPrompt: MLSConversationPrompt?
+    let isSplitActive: Bool
+    let onSelectConversation: (String) -> Void
+    let onNewMessage: () -> Void
+
+    private var mlsChatEnabledForCurrentAccount: Bool {
+      appState.isMLSRuntimeAllowed
+    }
+
+    private var coordinator: UnifiedChatCoordinator {
+      session.coordinator
+    }
+
+    var body: some View {
+      conversationList
+        // Keyed on the account, not per row: explicit `.id()` on rows inside a List's
+        // ForEach breaks the collection view diff (UICollectionView "invalid number of
+        // items in section" crash when an update lands mid-transition).
+        .id(appState.userDID)
+        .listStyle(.plain)
+        // A conversation that moves (new message, send) slides to its new place.
+        .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
+        .scrollContentBackground(.hidden)
+        .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: session.isTabVisible))
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+        .background(MLSIntroSheetHost(isActive: session.isTabVisible))
+        .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
+          guard session.isTabVisible else { return }
+          coordinator.syncBlueskyLoadState(newValue)
+        }
+        .refreshable {
+          await session.refreshAllConversations(appState: appState)
+        }
+        .overlay {
+          listOverlay
+        }
+        // One alert layer, not three: this body sits inside the eagerly-built
+        // MainContentView tab tree, where each extra modifier layer grows the
+        // composed view value. Three stacked alerts here exhausted the 1 MB
+        // device main-thread stack at launch (EXC_BAD_ACCESS on the stack guard).
+        .alert(
+          mlsConversationPrompt?.title ?? "",
+          isPresented: .init(
+            get: { mlsConversationPrompt != nil },
+            set: { if !$0 { mlsConversationPrompt = nil } }
+          ),
+          presenting: mlsConversationPrompt
+        ) { prompt in
+          switch prompt.kind {
+          case .confirmDeleteForMe(let convo, let targetDID):
+            Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
+            Button("Delete for Me", role: .destructive) {
+              mlsConversationPrompt = nil
+              deleteMLSConversationForMe(convo, targetDID: targetDID)
+            }
+          case .confirmLeave(let convo):
+            Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
+            Button("Leave", role: .destructive) {
+              mlsConversationPrompt = nil
+              leaveMLSConversation(convo)
+            }
+          case .status:
+            Button("OK", role: .cancel) { mlsConversationPrompt = nil }
+          }
+        } message: { prompt in
+          Text(prompt.message)
+        }
+        .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
+    }
+
+    @ViewBuilder
+    private var conversationList: some View {
+      if isSplitActive {
+        List(
+          selection: Binding(
+            get: { session.selectedConvoId },
+            set: { newValue in
+              if let newValue, newValue != session.selectedConvoId {
+                onSelectConversation(newValue)
+              }
+            }
+          )
+        ) {
         conversationListRows
       }
     } else {
@@ -357,7 +608,7 @@ struct ChatTabView: View {
         }
 
         Spacer()
-          .frame(height: 80)
+            .frame(height: Space.x5l + Space.x3l)
           .listRowSeparator(.hidden)
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
@@ -365,66 +616,6 @@ struct ChatTabView: View {
       .listSectionSeparator(.hidden, edges: .top)
     }
   }
-
-  @ViewBuilder
-  private var unifiedSidebarContent: some View {
-    conversationList
-    // Keyed on the account, not per row: explicit `.id()` on rows inside a List's
-    // ForEach breaks the collection view diff (UICollectionView "invalid number of
-    // items in section" crash when an update lands mid-transition).
-    .id(appState.userDID)
-    .listStyle(.plain)
-    // A conversation that moves (new message, send) slides to its new place.
-    .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
-    .scrollContentBackground(.hidden)
-    .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: session.isTabVisible))
-    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    .searchable(text: $session.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-    .onChange(of: session.searchText) { _, newValue in
-      appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
-    }
-    .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
-      guard session.isTabVisible else { return }
-      coordinator.syncBlueskyLoadState(newValue)
-    }
-    .refreshable {
-      await session.refreshAllConversations(appState: appState)
-    }
-    .overlay {
-      listOverlay
-    }
-    .navigationTitle("Messages")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.large)
-    #endif
-    .themedNavigationBar(appState.themeManager)
-    #if !targetEnvironment(macCatalyst)
-    .toolbar {
-      ToolbarItem(placement: .cancellationAction) {
-        MessageRequestsButton()
-      }
-      if shouldUseSplitView {
-        ToolbarItem(placement: .primaryAction) {
-          Button {
-            showingNewMessageSheet = true
-          } label: {
-            Label("New Message", systemImage: "square.and.pencil")
-          }
-        }
-      }
-      ToolbarItem(placement: .primaryAction) {
-        ChatToolbarMenu()
-      }
-      ToolbarItem(placement: .primaryAction) {
-        SettingsAvatarToolbarButton {
-          sceneContext.presentSettings(.home)
-        }
-      }
-    }
-    #endif
-  }
-
-  // MARK: - Empty, Loading and Error States
 
   @ViewBuilder
   private var listOverlay: some View {
@@ -457,7 +648,7 @@ struct ChatTabView: View {
           message: "Start a chat and it will show up here."
         ) {
           Button("New Message") {
-            showingNewMessageSheet = true
+              onNewMessage()
           }
           .buttonStyle(.catbird(.primary, size: .md))
         }
@@ -467,19 +658,17 @@ struct ChatTabView: View {
     }
   }
 
-  // MARK: - Row Routing
-
   @ViewBuilder
   private func selectableConversationRow<Content: View>(
     id: String,
     @ViewBuilder content: () -> Content
   ) -> some View {
-    if shouldUseSplitView {
+      if isSplitActive {
       content()
         .tag(id)
     } else {
       Button {
-        showConversation(id)
+          onSelectConversation(id)
       } label: {
         content()
           .contentShape(Rectangle())
@@ -530,7 +719,7 @@ struct ChatTabView: View {
             Label("Mute", systemImage: "bell.slash")
           }
         }
-        .tint(convo.isMuted ? Color.accentColor : .orange)
+          .tint(convo.isMuted ? theme.accentChrome : theme.semantic(.warning))
       }
       .contextMenu {
         Button {
@@ -575,71 +764,6 @@ struct ChatTabView: View {
     }
   }
 
-  // MARK: - Unified Detail
-
-  @ViewBuilder
-  private func conversationDetailContent(for convoId: String) -> some View {
-    // Keep the detail identity stable while a deep-linked conversation's
-    // sidebar row arrives; list membership must not replace its lifecycle.
-    // Before the row arrives, route by id shape so MLS deep links don't open
-    // the Bluesky detail view.
-    if let recipientDID = MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) {
-      // No chat with this person yet: the chat screen for them, whose first message
-      // creates the conversation and then selects it.
-      DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
-        // The send can finish after they have moved on; only replace this screen, and
-        // wait until anything pushed over it has been popped.
-        guard session.selectedConvoId == convoId else { return }
-        if chatNavigationPath.wrappedValue.isEmpty {
-          showConversation(conversationID)
-        } else {
-          pendingDraftHandoff = (convoId, conversationID)
-        }
-      }
-      .id("\(convoId):\(appState.userDID)")
-    } else if session.isMLSConversation(convoId) {
-      // MLSConversationDetailView already gates pending requests internally via MLSRequestConversationGate.
-      MLSConversationDetailView(conversationId: convoId)
-        .id("\(convoId):\(appState.userDID)")
-    } else {
-      ConversationView(convoId: convoId, isChatTabSelection: true)
-        .id(convoId)
-    }
-  }
-
-  @ViewBuilder
-  private var unifiedDetailContent: some View {
-    NavigationStack(path: chatNavigationPath) {
-      Group {
-        if let convoId = session.selectedConvoId {
-          conversationDetailContent(for: convoId)
-        } else {
-          EmptyConversationView()
-        }
-      }
-      // Registered inside the stack: outside it, SwiftUI finds no destination for a pushed
-      // post, profile or hashtag and the tap does nothing.
-        .modifier(CatbirdRouteDestinationModifier(appState: appState, path: chatNavigationPath))
-    }
-    // A destination pushed over the conversation takes the screen until it is popped. Observed
-    // on the detail stack rather than added to the body's chain (see the note at its alert).
-    .onChange(of: chatNavigationPath.wrappedValue.isEmpty) { _, isEmpty in
-      handleDetailPathEmptyChange(isEmpty)
-    }
-  }
-
-  private func handleDetailPathEmptyChange(_ isEmpty: Bool) {
-    publishOpenConversation()
-    if isEmpty, let handoff = pendingDraftHandoff {
-      pendingDraftHandoff = nil
-      if session.selectedConvoId == handoff.selection {
-        showConversation(handoff.conversation)
-      }
-    }
-  }
-
-  // MARK: - Search Results
-
   @ViewBuilder
   private var searchResultsContent: some View {
     let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
@@ -667,18 +791,18 @@ struct ChatTabView: View {
       startConversation(with: profileBasic)
     } label: {
       HStack {
-        ChatProfileAvatarView(profile: profileBasic, size: 40)
+          ChatProfileAvatarView(profile: profileBasic, size: AvatarSize.md)
         VStack(alignment: .leading) {
           Text(profileBasic.chatDisplayName)
-            .appHeadline()
-            .foregroundColor(.primary)
+              .appFont(AppTextRole.headline)
+              .foregroundStyle(theme.text(.primary))
           Text(verbatim: "@\(profileBasic.handle.description)")
-            .appSubheadline()
-            .foregroundColor(.secondary)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
           if isDisabled {
             Text("Can’t be messaged")
-              .appCaption()
-              .foregroundColor(.secondary)
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
           }
         }
       }
@@ -690,22 +814,11 @@ struct ChatTabView: View {
     .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 
-  // MARK: - Helper Properties
-
-  /// The floating New Message button only shows over the bare list; split
-  /// layouts use the sidebar toolbar button so it never covers the composer.
-  /// Once mounted after the first Messages visit, keep it resident across tab
-  /// switches so Liquid Glass chrome and tab-bar clearance probes aren't rebuilt.
-  private var shouldShowChatFAB: Bool {
-    guard (session.isTabVisible || hasAppearedInSession), !shouldUseSplitView else { return false }
-    return session.selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
-  }
-
   @ViewBuilder
   private var paginationView: some View {
     ProgressView("Loading more…")
       .frame(maxWidth: .infinity)
-      .padding()
+        .padding(Space.lg)
       .listRowSeparator(.hidden)
       .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
       .onAppear {
@@ -713,87 +826,6 @@ struct ChatTabView: View {
           await appState.chatManager.loadConversations(refresh: false)
         }
       }
-  }
-
-  // MARK: - Event Handlers
-
-  private func handleOnAppear() {
-    hasAppearedInSession = true
-    session.handleOnAppear(
-      appState: appState,
-      hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty,
-      onMLSInitError: { errorMessage in
-        mlsConversationPrompt = .status(
-          title: String(localized: "Encrypted Chat", comment: "Alert title when encrypted chat setup fails"),
-          message: errorMessage
-        )
-      }
-    )
-    // A root request or conversation link can arrive before this tab mounts.
-    consumeNavigationRequests()
-  }
-
-  private func handleOnDisappear() {
-    session.handleOnDisappear(appState: appState)
-  }
-
-  private func publishOpenConversation() {
-    session.publishOpenConversation(
-      appState: appState,
-      hasPushedDestination: !chatNavigationPath.wrappedValue.isEmpty
-    )
-  }
-
-  /// The selected Bluesky conversation while it is on screen: the tab is visible and no
-  /// destination (a profile, a post) is pushed over it. A pushed ConversationView polls as
-  /// its own view appears and disappears.
-  static func shownConversation(
-    selection: String?, isTabVisible: Bool, hasPushedDestination: Bool, isMLS: (String) -> Bool
-  ) -> String? {
-    ChatTabSessionController.shownConversation(
-      selection: selection,
-      isTabVisible: isTabVisible,
-      hasPushedDestination: hasPushedDestination,
-      isMLS: isMLS
-    )
-  }
-
-  private func handleConversationChange(oldValue: String?, newValue: String?) {
-    if oldValue != newValue && newValue != nil {
-        chatNavigationPath.wrappedValue = CatbirdNavigationPath()
-    }
-  }
-
-  private func consumeNavigationRequests() {
-    let navigation = sceneContext.navigationManager
-    if navigation.consumeChatRootRequest() {
-      returnToConversationList()
-    }
-    // Consume even an already-selected ID so a later appearance cannot replay it.
-    if let convoId = navigation.consumeTargetConversation() {
-      showConversation(convoId)
-    }
-    if let convoId = navigation.consumeTargetMLSConversation() {
-      showConversation(convoId)
-    }
-  }
-
-  private func showConversation(_ convoId: String) {
-    session.selectedConvoId = convoId
-    if shouldUseSplitView {
-      preferredCompactColumn = .detail
-    }
-  }
-
-  private func returnToConversationList() {
-    session.selectedConvoId = nil
-    sceneContext.navigationManager.targetConversationId = nil
-    sceneContext.navigationManager.targetMLSConversationId = nil
-      chatNavigationPath.wrappedValue = CatbirdNavigationPath()
-    if shouldUseSplitView {
-      columnVisibility = .doubleColumn
-      preferredCompactColumn = .sidebar
-    }
   }
 
   private func createErrorAlert() -> Alert {
@@ -817,10 +849,10 @@ struct ChatTabView: View {
       let outcome = await session.resolveContactRoute(for: profile, appState: appState)
       switch outcome {
       case .openConversation(let convoID):
-        showConversation(convoID)
+          onSelectConversation(convoID)
       case .startNewConversation(let newRecipient):
         MLSDirectDraftRoute.rememberRecipient(newRecipient, accountDID: viewerDID)
-        showConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
+          onSelectConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
       case .blockedDisabled, .ignoredAccountSwitch:
         break
       }
@@ -828,14 +860,12 @@ struct ChatTabView: View {
   }
 
   private func openMLSConversationInfo(_ convoID: String) {
-    showConversation(convoID)
+      onSelectConversation(convoID)
     NotificationCenter.default.post(
       name: Notification.Name("MLSOpenConversationInfo"),
       object: convoID
     )
   }
-
-  // MARK: - MLS Actions
 
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
     Task {

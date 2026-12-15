@@ -1,0 +1,376 @@
+#if os(iOS)
+  import Foundation
+  import Petrel
+  import SwiftUI
+  import UIKit
+
+  // MARK: - Search Actions, History Refill & Sheets
+
+  extension SearchViewController {
+    // MARK: - History Refill (ctl #13)
+
+    /// Fills the search bar from a history row's arrow button without dropping focus or
+    /// letting UISearchController deactivation clear the field.
+    func fillRecentSearch(_ entry: RecentSearchEntry) {
+      let query = entry.query
+      self.refillTask?.cancel()
+      self.isApplyingHistoryRefill = true
+      let token = self.refillState.begin(
+        query: query,
+        isCurrentlyFocused: self.bridgeState.isSearchFieldFocused
+      )
+
+      self.setSearchBarText(query)
+      self.applySearchTextChange(query)
+      self.setSearchFieldFocused(true)
+      self.searchController.isActive = true
+      self.searchController.searchBar.becomeFirstResponder()
+      self.moveCaretToEndIfFocused()
+
+      self.refillTask = Task { @MainActor [weak self] in
+        defer {
+          self?.isApplyingHistoryRefill = false
+          self?.refillState.complete(token: token)
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !Task.isCancelled, let self else { return }
+        if self.searchController.searchBar.text != query {
+          self.setSearchBarText(query)
+          self.applySearchTextChange(query)
+        }
+        if !self.searchController.searchBar.isFirstResponder {
+          self.searchController.isActive = true
+          self.searchController.searchBar.becomeFirstResponder()
+        }
+        self.moveCaretToEndIfFocused()
+      }
+    }
+
+    func cancelPendingRefill() {
+      self.refillTask?.cancel()
+      self.refillTask = nil
+      self.isApplyingHistoryRefill = false
+      self.refillState.cancel()
+    }
+
+    func setSearchBarText(_ text: String) {
+      self.isUpdatingSearchBarProgrammatically = true
+      self.searchController.searchBar.text = text
+      self.isUpdatingSearchBarProgrammatically = false
+    }
+
+    private func moveCaretToEndIfFocused() {
+      let searchTextField = self.searchController.searchBar.searchTextField
+      guard searchTextField.isFirstResponder else { return }
+      let end = searchTextField.endOfDocument
+      searchTextField.selectedTextRange = searchTextField.textRange(from: end, to: end)
+    }
+
+    // MARK: - Search Execution
+
+    func applySearchTextChange(_ newText: String) {
+      if self.bridgeState.searchText != newText {
+        self.bridgeState.searchText = newText
+      }
+      if let client = self.appState.atProtoClient {
+        self.viewModel.updateSearch(query: newText, client: client)
+      }
+      self.updateToolbarItems(on: self.shellNavigationItem)
+    }
+
+    func handleScopeSelection(_ newScope: ContentType) {
+      self.searchLogger.debug("Search scope changed to \(newScope.title)")
+      if self.isApplyingPendingSearchRequest {
+        self.viewModel.selectedContentType = newScope
+        return
+      }
+      guard let client = self.appState.atProtoClient else {
+        self.viewModel.selectedContentType = newScope
+        return
+      }
+
+      let trimmed = self.trimmedSearchText
+      let currentQuery = self.viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+      if self.viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
+        self.setSearchFieldFocused(false)
+        self.viewModel.setScope(newScope, client: client)
+      } else if !trimmed.isEmpty {
+        self.setSearchFieldFocused(false)
+        self.viewModel.selectedContentType = newScope
+        self.viewModel.searchQuery = trimmed
+        self.viewModel.commitSearch(client: client)
+      } else {
+        self.viewModel.setScope(newScope, client: client)
+      }
+      self.reconcileContent()
+    }
+
+    func commitSearch() {
+      self.cancelPendingRefill()
+      let trimmed = self.trimmedSearchText
+      guard !trimmed.isEmpty else { return }
+      self.setSearchFieldFocused(false)
+      self.searchController.searchBar.resignFirstResponder()
+      self.viewModel.searchQuery = trimmed
+      if let client = self.appState.atProtoClient {
+        self.viewModel.commitSearch(client: client)
+      }
+      self.reconcileContent()
+    }
+
+    func reset() {
+      self.cancelPendingRefill()
+      self.setSearchBarText("")
+      self.bridgeState.searchText = ""
+      self.setSearchFieldFocused(false)
+      self.viewModel.resetSearch()
+      if !self.pathBinding.wrappedValue.isEmpty {
+        self.pathBinding.wrappedValue = CatbirdNavigationPath()
+      }
+      self.reconcileContent()
+    }
+
+    // MARK: - Initialization & Selection Handlers
+
+    func initializeSearchDataIfNeeded() {
+      if !self.viewModel.ensureLocalPreferencesAndStoredSearchesLoaded() {
+        self.viewModel.loadSavedSearches()
+      }
+      self.viewModel.subscribeToEvents(displayScale: self.shellEnvironment.displayScale)
+      if let client = self.appState.atProtoClient {
+        self.viewModel.initialize(client: client, displayScale: self.shellEnvironment.displayScale)
+      }
+    }
+
+    func setSearchFieldFocused(_ focused: Bool) {
+      if self.bridgeState.isSearchFieldFocused != focused {
+        self.bridgeState.isSearchFieldFocused = focused
+      }
+      self.refillState.recordFocusChange(focused)
+      self.reconcileSuggestionsOverlay()
+    }
+
+    func activateSearchField() {
+      self.setSearchFieldFocused(true)
+      self.searchController.isActive = true
+      self.searchController.searchBar.becomeFirstResponder()
+    }
+
+    func applyPendingSearchRequestIfNeeded() {
+      guard self.isTabVisible,
+        let request = self.sceneContext.pendingSearchRequest,
+        request.id != self.lastHandledSearchRequestID
+      else { return }
+      self.lastHandledSearchRequestID = request.id
+      self.applySearchRequest(request)
+    }
+
+    private func applySearchRequest(_ request: AppState.SearchRequest) {
+      self.isApplyingPendingSearchRequest = true
+      let desiredScope: ContentType = {
+        switch request.focus {
+        case .all, .posts: return .top
+        case .profiles: return .people
+        case .feeds: return .feeds
+        }
+      }()
+      if self.viewModel.selectedContentType != desiredScope {
+        self.viewModel.selectedContentType = desiredScope
+      }
+      self.setSearchBarText(request.query)
+      self.bridgeState.searchText = request.query
+      self.viewModel.searchQuery = request.query
+      self.sceneContext.pendingSearchRequest = nil
+      Task { @MainActor [weak self] in
+        self?.activateSearchField()
+        self?.isApplyingPendingSearchRequest = false
+      }
+    }
+
+    func applyRecentSearch(_ entry: RecentSearchEntry) {
+      self.cancelPendingRefill()
+      guard let client = self.appState.atProtoClient else { return }
+      self.setSearchFieldFocused(false)
+      self.searchController.searchBar.resignFirstResponder()
+      self.viewModel.applyRecentSearchEntry(
+        entry,
+        client: client,
+        onQueryLoaded: { [weak self] query in
+          self?.setSearchBarText(query)
+          self?.bridgeState.searchText = query
+        }
+      )
+    }
+
+    func applySavedSearch(_ savedSearch: SavedSearch) {
+      guard let client = self.appState.atProtoClient else { return }
+      self.setSearchFieldFocused(false)
+      self.searchController.searchBar.resignFirstResponder()
+      self.viewModel.loadAndApplySavedSearch(
+        savedSearch,
+        client: client,
+        onQueryLoaded: { [weak self] query in
+          self?.setSearchBarText(query)
+          self?.bridgeState.searchText = query
+        }
+      )
+    }
+
+    func handleProfileSelection(_ profile: AppBskyActorDefs.ProfileViewBasic) {
+      self.setSearchFieldFocused(false)
+      self.searchController.searchBar.resignFirstResponder()
+      self.viewModel.addRecentProfileSearchBasic(profile: profile)
+      self.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
+    }
+
+    func handleRecentProfileSelection(_ profile: RecentProfileSearch) {
+      self.setSearchFieldFocused(false)
+      self.searchController.searchBar.resignFirstResponder()
+      self.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
+    }
+
+    func handleTopicSelection(_ topic: AppBskyUnspeccedDefs.TrendView) {
+      if let uri = self.appState.seedTrendingFeedPlaceholder(for: topic) {
+        self.sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+        return
+      }
+      if let url = URL(string: topic.link, relativeTo: URL(string: "https://bsky.app"))?.absoluteURL {
+        _ = self.sceneContext.urlHandler.handle(url, tabIndex: 1)
+        return
+      }
+      if let client = self.appState.atProtoClient {
+        let term = topic.displayName.isEmpty ? topic.topic : topic.displayName
+        self.setSearchBarText(term)
+        self.bridgeState.searchText = term
+        self.viewModel.searchQuery = term
+        self.viewModel.commitSearch(client: client)
+      }
+    }
+
+    // MARK: - Sheet Presentations
+
+    func presentAskCatbirdFromSearch(
+      prompt: String? = nil,
+      searchQuery overrideQuery: String? = nil,
+      autoSend: Bool = false
+    ) {
+      guard self.canUseAskCatbird else { return }
+      let launch = AskCatbirdSearchHandoff.makeLaunch(
+        query: overrideQuery ?? self.activeSearchQuery,
+        prefillPrompt: prompt,
+        autoSend: autoSend
+      )
+      self.sceneContext.presentCopilot(
+        context: launch.context,
+        initialPrompt: launch.initialPrompt,
+        autoSend: launch.autoSend,
+        onDedicatedAction: { [weak self] proposal in
+          if case .preparePostDraft(let text) = proposal {
+            self?.sceneContext.presentPostComposer(initialText: text)
+          }
+        }
+      )
+    }
+
+    func presentSaveSearchSheet() {
+      self.presentHostedSheet(
+        SaveSearchSheet(
+          query: self.viewModel.searchQuery,
+          filters: self.viewModel.filterState,
+          contentType: self.viewModel.selectedContentType,
+          onSave: { [weak self] name in
+            guard let self else { return }
+            let saved = SavedSearch(
+              name: name,
+              query: self.viewModel.searchQuery,
+              filters: self.viewModel.filterState,
+              contentType: self.viewModel.selectedContentType
+            )
+            self.viewModel.saveSearch(saved)
+          }
+        )
+      )
+    }
+
+    func presentFiltersSheet() {
+      self.presentHostedSheet(
+        SearchFiltersSheet(
+          initialState: self.viewModel.filterState,
+          onApply: { [weak self] state in
+            guard let self, let client = self.appState.atProtoClient else { return }
+            self.viewModel.applyFilterState(state, client: client)
+          }
+        )
+      )
+    }
+
+    func presentAllTrendingTopicsSheet() {
+      self.presentHostedSheet(
+        AllTrendingTopicsView(
+          topics: self.viewModel.trendingTopics,
+          onSelect: { [weak self] topic in
+            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+              self?.handleTopicSelection(topic)
+            }
+          }
+        )
+      )
+    }
+
+    func presentAllSavedSearchesSheet() {
+      self.presentHostedSheet(
+        AllSavedSearchesView(
+          savedSearches: self.viewModel.savedSearches,
+          onSelect: { [weak self] savedSearch in
+            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+              self?.applySavedSearch(savedSearch)
+            }
+          },
+          onDelete: { [weak self] savedSearch in
+            self?.viewModel.deleteSavedSearch(savedSearch.id)
+          }
+        )
+      )
+    }
+
+    func presentSuggestedProfilesSheet() {
+      self.presentHostedSheet(
+        SuggestedProfilesSheet(
+          profiles: self.viewModel.suggestedProfiles,
+          isLoading: self.viewModel.isSuggestedProfilesLoading,
+          onSelect: { [weak self] profile in
+            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+              self?.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
+            }
+          },
+          onRefresh: { [weak self] in
+            guard let self, let client = self.appState.atProtoClient else { return }
+            Task { @MainActor in
+              await self.viewModel.refreshSuggestedProfiles(client: client)
+            }
+          }
+        )
+      )
+    }
+
+    func presentAddFeedSheet() {
+      self.presentHostedSheet(AddFeedSheet())
+    }
+
+    private func presentHostedSheet<Content: View>(_ rootView: Content) {
+      let hosting = CatbirdHostingController(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment,
+        rootView: rootView
+      )
+      if let sheet = hosting.sheetPresentationController {
+        sheet.detents = [.large()]
+        sheet.prefersGrabberVisible = true
+      }
+      self.present(hosting, animated: !CatbirdUIMotion.isReduceMotionEnabled)
+    }
+  }
+#endif

@@ -8,23 +8,6 @@
   @Suite("CatbirdMainTabBarController", .serialized)
   @MainActor
   struct CatbirdMainTabBarControllerTests {
-    private func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
-      let appState = AppState(userDID: did, client: client)
-      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-      return (appState, sceneContext)
-    }
-
-    private func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
-      let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-      window.rootViewController = controller
-      window.makeKeyAndVisible()
-      controller.view.frame = window.bounds
-      controller.view.layoutIfNeeded()
-      return window
-    }
-
     @Test func compactTabBarHasFourTabsWithDirectSearchNavController() async {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "tabcompact")
       defer {
@@ -160,22 +143,6 @@
       #expect(tabBar.feedSelectionState.currentFeedName == "Science")
     }
 
-    private func assertSidebarHandoff(
-      tabBar: CatbirdMainTabBarController,
-      context: SceneNavigationContext,
-      from sidebarTab: UITab,
-      expectedRoute: CatbirdRoute
-    ) {
-      context.navigationManager.clearPath(for: 0)
-      tabBar.traitOverrides.horizontalSizeClass = .regular
-      tabBar.updateTraitsIfNeeded()
-      tabBar.selectedTab = sidebarTab
-      tabBar.traitOverrides.horizontalSizeClass = .compact
-      tabBar.updateTraitsIfNeeded()
-      #expect(tabBar.selectedTab === tabBar.homeTab)
-      #expect(context.navigationManager.routes(in: 0) == [expectedRoute])
-    }
-
     @Test func accountSwitchDropsOldSidebarTabsAndRoutesSettingsToNewAccount() async throws {
       let (accountA, contextA) = await self.makeTestAccount(didSuffix: "sidebarA")
       let (accountB, contextB) = await self.makeTestAccount(didSuffix: "sidebarB")
@@ -273,6 +240,70 @@
       #expect(shell.mainTabBarController.feedSelectionState.selectedFeed == .feed(savedFeedURI))
       #expect(shell.mainTabBarController.notificationsTab.badgeValue == "7")
       #expect(shell.mainTabBarController.messagesTab.badgeValue == "6")
+    }
+
+    @Test func initialNavigationManagerRoutesSyncOnMount() async {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "initialroutes")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      sceneContext.navigationManager.navigate(to: .profile(appState.userDID), in: 0)
+      sceneContext.navigationManager.navigate(to: .hashtag("localtopic"), in: 1)
+
+      let tabBar = CatbirdMainTabBarController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let window = self.makeHostWindow(for: tabBar, size: CGSize(width: 420, height: 912))
+      defer { window.isHidden = true }
+
+      #expect(
+        tabBar.homeSplitController.primaryNavigationController.renderedRoutes == [
+          .destination(.profile(appState.userDID))
+        ])
+      #expect(
+        tabBar.searchNavigationController.renderedRoutes == [
+          .destination(.hashtag("localtopic"))
+        ])
+    }
+  }
+
+  extension CatbirdMainTabBarControllerTests {
+    private func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
+      let appState = AppState(userDID: did, client: client)
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      return (appState, sceneContext)
+    }
+
+    private func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
+      let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+      window.rootViewController = controller
+      window.makeKeyAndVisible()
+      controller.view.frame = window.bounds
+      controller.view.layoutIfNeeded()
+      return window
+    }
+
+    private func assertSidebarHandoff(
+      tabBar: CatbirdMainTabBarController,
+      context: SceneNavigationContext,
+      from sidebarTab: UITab,
+      expectedRoute: CatbirdRoute
+    ) {
+      context.navigationManager.clearPath(for: 0)
+      tabBar.traitOverrides.horizontalSizeClass = .regular
+      tabBar.updateTraitsIfNeeded()
+      tabBar.selectedTab = sidebarTab
+      tabBar.traitOverrides.horizontalSizeClass = .compact
+      tabBar.updateTraitsIfNeeded()
+      #expect(tabBar.selectedTab === tabBar.homeTab)
+      #expect(context.navigationManager.routes(in: 0) == [expectedRoute])
     }
   }
 #endif

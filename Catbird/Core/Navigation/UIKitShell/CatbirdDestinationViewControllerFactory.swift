@@ -7,11 +7,27 @@
   /// mount directly without an outer SwiftUI wrapper when age access is allowed.
   @MainActor
   final class CatbirdDestinationViewControllerFactory {
-    private var appState: AppState
-    private let appStateManager: AppStateManager
-    private var sceneContext: SceneNavigationContext
-    private let shellEnvironment: CatbirdShellEnvironment
+    struct DestinationDependencies {
+      let appState: AppState
+      let appStateManager: AppStateManager
+      let sceneContext: SceneNavigationContext
+      let shellEnvironment: CatbirdShellEnvironment
+    }
+
+    var appState: AppState
+    let appStateManager: AppStateManager
+    var sceneContext: SceneNavigationContext
+    let shellEnvironment: CatbirdShellEnvironment
     private let onSettingsRoute: @MainActor (SettingsRoute) -> Void
+
+    var currentDependencies: DestinationDependencies {
+      DestinationDependencies(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment
+      )
+    }
 
     init(
       appState: AppState,
@@ -58,35 +74,58 @@
       for route: CatbirdRoute,
       pathBinding: Binding<CatbirdNavigationPath>
     ) -> UIViewController {
-      if case .destination(.settings(let settingsRoute)) = route {
+      switch route {
+      case .destination(.settings(let settingsRoute)):
         self.onSettingsRoute(settingsRoute)
         return UIViewController()
+      case .destination(.conversation(let convoId)):
+        return self.makeBlueskyConversationController(convoId: convoId)
+      case .destination(.mlsConversation(let convoId)):
+        return self.makeMLSConversationController(convoId: convoId)
+      default:
+        break
       }
 
+      if let directController = self.makeDirectFeedOrThreadController(for: route, pathBinding: pathBinding) {
+        return directController
+      }
+
+      return self.makeAgeProtectedRouteController(for: route, pathBinding: pathBinding)
+    }
+
+    private func makeAgeProtectedRouteController(
+      for route: CatbirdRoute,
+      pathBinding: Binding<CatbirdNavigationPath>
+    ) -> UIViewController {
       let restriction = Self.ageRestriction(for: route) ?? (.generalContent, nil)
       let hidesBottomBar = Self.hidesBottomBarWhenPushed(for: route)
-      let capturedAppState = self.appState
-      let capturedManager = self.appStateManager
-      let capturedSceneContext = self.sceneContext
-      let capturedEnv = self.shellEnvironment
+      let dependencies = self.currentDependencies
 
       let container = AgeProtectedContainerViewController(
         operation: restriction.operation,
         safetyTarget: restriction.safetyTarget,
-        appState: capturedAppState,
-        appStateManager: capturedManager,
-        sceneContext: capturedSceneContext,
-        shellEnvironment: capturedEnv,
+        appState: dependencies.appState,
+        appStateManager: dependencies.appStateManager,
+        sceneContext: dependencies.sceneContext,
+        shellEnvironment: dependencies.shellEnvironment,
         makeContentController: {
+          if let directController = self.makePostListScreenContentController(
+            for: route,
+            pathBinding: pathBinding,
+            dependencies: dependencies
+          ) {
+            directController.hidesBottomBarWhenPushed = hidesBottomBar
+            return directController
+          }
           let hosted = CatbirdHostingController(
-            appState: capturedAppState,
-            appStateManager: capturedManager,
-            sceneContext: capturedSceneContext,
-            shellEnvironment: capturedEnv,
+            appState: dependencies.appState,
+            appStateManager: dependencies.appStateManager,
+            sceneContext: dependencies.sceneContext,
+            shellEnvironment: dependencies.shellEnvironment,
             rootView: NavigationHandler.viewForRoute(
               route,
               path: pathBinding,
-              appState: capturedAppState
+              appState: dependencies.appState
             )
           )
           hosted.hidesBottomBarWhenPushed = hidesBottomBar

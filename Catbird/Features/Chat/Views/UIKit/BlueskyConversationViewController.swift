@@ -1,0 +1,288 @@
+#if os(iOS)
+  import CatbirdMLSCore
+  import Observation
+  import OSLog
+  import Petrel
+  import SwiftUI
+  import UIKit
+
+  /// Direct UIKit controller for a Bluesky DM conversation.
+  ///
+  /// Embeds `ChatCollectionViewController<BlueskyConversationDataSource>` directly full-bleed
+  /// (zero `UIHostingController` / `ChatCollectionViewBridge` intermediary), sets
+  /// `hidesBottomBarWhenPushed = true`, registers `setShellContentScrollView(collectionView, for: .all)`,
+  /// and owns native `shellNavigationItem` header/menu chrome, pending share/Siri drafts, and modal sheets.
+  @MainActor
+  final class BlueskyConversationViewController: UIViewController, CatbirdShellChildController {
+    let convoId: String
+    let isChatTabSelection: Bool
+
+    let appState: AppState
+    let appStateManager: AppStateManager
+    let sceneContext: SceneNavigationContext
+    let shellEnvironment: CatbirdShellEnvironment
+    let controller: BlueskyConversationDetailController
+    let vcLogger = Logger(subsystem: "blue.catbird", category: "BlueskyConversationVC")
+
+    var collectionViewController: ChatCollectionViewController<BlueskyConversationDataSource>?
+    var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
+    var stateOverlayHostController: CatbirdHostingController<BlueskyTranscriptStateOverlayView>?
+    var footerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
+    private let overhangTapView = UIView()
+
+    let overlayState = BlueskyOverlayUIState()
+    var draftAccountDID: String?
+    var draftSceneID: UUID?
+    var shareAwaitingReplacement: PendingChatShare?
+    private var loadTask: Task<Void, Never>?
+    private var lastLoadedAccountDID: String?
+
+    var controllerObserver: UIKitStateObserver<BlueskyConversationDetailController>?
+    var chatManagerObserver: UIKitStateObserver<ChatManager>?
+    var dataSourceObserver: UIKitStateObserver<BlueskyConversationDataSource>?
+    var draftBoxObserver: UIKitStateObserver<MessageDraft<BlueskyConversationDraft>>?
+    var shareStoreObserver: UIKitStateObserver<PendingChatShareStore>?
+    var sceneInvalidationObserver: UIKitStateObserver<SceneNavigationContext>?
+    var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
+    var draftHandoffToken: NSObjectProtocol?
+
+    init(
+      convoId: String,
+      appState: AppState,
+      appStateManager: AppStateManager,
+      sceneContext: SceneNavigationContext,
+      shellEnvironment: CatbirdShellEnvironment,
+      isChatTabSelection: Bool = false
+    ) {
+      self.convoId = convoId
+      self.appState = appState
+      self.appStateManager = appStateManager
+      self.sceneContext = sceneContext
+      self.shellEnvironment = shellEnvironment
+      self.isChatTabSelection = isChatTabSelection
+      self.controller = BlueskyConversationDetailController(convoId: convoId)
+      super.init(nibName: nil, bundle: nil)
+      self.hidesBottomBarWhenPushed = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+      fatalError("init(coder:) has not been implemented")
+    }
+
+    isolated deinit {
+      self.loadTask?.cancel()
+      self.stopObservers()
+      if let draftHandoffToken = self.draftHandoffToken {
+        NotificationCenter.default.removeObserver(draftHandoffToken)
+      }
+      self.collectionViewController?.dismantle()
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidLoad() {
+      super.viewDidLoad()
+      self.applyThemeBackground(self.shellEnvironment.catbirdTheme)
+      self.ensureUnifiedDataSource()
+      self.setupCollectionViewControllerIfNeeded()
+      self.setupStateOverlayHost()
+      self.setupOverhangTapTarget()
+      self.configureShellNavigationItem(self.shellNavigationItem)
+      self.startObserving()
+      self.refreshAllUIState()
+      self.startInitialLoadIfNeeded()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+      super.viewWillAppear(animated)
+      self.ensureUnifiedDataSource()
+      self.consumePendingShareIfNeeded()
+      self.consumePendingDraftIfNeeded()
+      self.controller.handleOnAppear(
+        appState: self.appState,
+        isChatTabSelection: self.isChatTabSelection
+      )
+      self.refreshAllUIState()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      if let collectionView = self.collectionViewController?.collectionView {
+        self.setShellContentScrollView(collectionView, for: .all)
+      }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+      super.viewWillDisappear(animated)
+      if self.isMovingFromParent || self.isBeingDismissed {
+        self.controller.handleOnDisappear(appState: self.appState)
+      }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+      super.viewDidDisappear(animated)
+      if !self.isMovingFromParent && !self.isBeingDismissed {
+        self.controller.handleOnDisappear(appState: self.appState)
+      }
+    }
+
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      self.updateFooterBottomInset()
+    }
+
+    override func contentScrollView(for edge: NSDirectionalRectEdge) -> UIScrollView? {
+      self.collectionViewController?.collectionView ?? super.contentScrollView(for: edge)
+    }
+
+    // MARK: - CatbirdShellChildController
+
+    func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
+      navigationItem.title = self.conversationTitle
+      navigationItem.largeTitleDisplayMode = .never
+      self.updateHeaderView(on: navigationItem)
+      self.updateTrailingMenu(on: navigationItem)
+    }
+
+    // MARK: - Setup
+
+    private var chatNavigationPathBinding: Binding<CatbirdNavigationPath> {
+      self.sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+    }
+
+    var isCurrentScene: Bool {
+      !self.sceneContext.isInvalidated && self.sceneContext.accountDID == self.appState.userDID
+    }
+
+    func ensureUnifiedDataSource() {
+      guard self.isCurrentScene else { return }
+      if self.controller.dataSource == nil
+        || self.draftAccountDID != self.sceneContext.accountDID
+        || self.draftSceneID != self.sceneContext.sceneID
+      {
+        self.draftAccountDID = self.sceneContext.accountDID
+        self.draftSceneID = self.sceneContext.sceneID
+      }
+      self.controller.ensureDataSource(appState: self.appState)
+    }
+
+    func setupCollectionViewControllerIfNeeded() {
+      guard self.collectionViewController == nil, let dataSource = self.controller.dataSource else {
+        return
+      }
+      let chatVC = ChatCollectionViewController(
+        dataSource: dataSource,
+        navigationPath: self.chatNavigationPathBinding,
+        appState: self.appState,
+        sceneContext: self.sceneContext
+      )
+      chatVC.onMessageLongPress = { _ in
+        PlatformHaptics.soft()
+      }
+      chatVC.onRequestEmojiPicker = { [weak self] messageID in
+        self?.presentEmojiPicker(for: messageID)
+      }
+      chatVC.onRetryMessage = { [weak dataSource] messageID in
+        Task { await dataSource?.retryFailedSend(pendingID: messageID) }
+      }
+      chatVC.onReply = { [weak dataSource] message in
+        guard !message.isSystemMessage, message.canReply else { return }
+        dataSource?.draft.value.replyTarget = message
+      }
+      chatVC.onDeleteMessage = { [weak self] message in
+        self?.presentDeleteAlert(messageID: message.id)
+      }
+      chatVC.onReportMessage = { [weak self] message in
+        self?.presentReportSheet(messageID: message.id)
+      }
+      chatVC.updateTranscriptTopInset(ChatConversationHeaderMetrics.overhang)
+      chatVC.updatePrefetchSceneActivity(isActive: self.shellEnvironment.scenePhase == .active)
+
+      self.collectionViewController = chatVC
+      self.addChild(chatVC)
+      chatVC.view.translatesAutoresizingMaskIntoConstraints = false
+      self.view.addSubview(chatVC.view)
+      NSLayoutConstraint.activate([
+        chatVC.view.topAnchor.constraint(equalTo: self.view.topAnchor),
+        chatVC.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+        chatVC.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+        chatVC.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
+      ])
+      chatVC.didMove(toParent: self)
+      self.setShellContentScrollView(chatVC.collectionView, for: .all)
+      self.observeDataSource(dataSource)
+    }
+
+    private func setupStateOverlayHost() {
+      let overlayView = BlueskyTranscriptStateOverlayView(
+        state: self.overlayState,
+        onRetry: { [weak self] in
+          guard let self else { return }
+          Task { @MainActor in
+            await self.controller.reloadMessages(appState: self.appState)
+          }
+        }
+      )
+      let host = CatbirdHostingController(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment,
+        usesTransparentBackground: true,
+        rootView: overlayView
+      )
+      self.stateOverlayHostController = host
+      self.addChild(host)
+      host.view.translatesAutoresizingMaskIntoConstraints = false
+      host.view.isUserInteractionEnabled = false
+      self.view.addSubview(host.view)
+      NSLayoutConstraint.activate([
+        host.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+        host.view.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
+        host.view.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: Space.lg),
+        host.view.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -Space.lg)
+      ])
+      host.didMove(toParent: self)
+    }
+
+    private func setupOverhangTapTarget() {
+      self.overhangTapView.translatesAutoresizingMaskIntoConstraints = false
+      self.overhangTapView.backgroundColor = .clear
+      self.overhangTapView.isAccessibilityElement = false
+      let tap = UITapGestureRecognizer(target: self, action: #selector(self.handleHeaderTap))
+      self.overhangTapView.addGestureRecognizer(tap)
+      self.view.addSubview(self.overhangTapView)
+      NSLayoutConstraint.activate([
+        self.overhangTapView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+        self.overhangTapView.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+        self.overhangTapView.widthAnchor.constraint(equalToConstant: ChatConversationHeaderMetrics.titleMaxWidth),
+        self.overhangTapView.heightAnchor.constraint(equalToConstant: ChatConversationHeaderMetrics.overhang)
+      ])
+    }
+
+    @objc private func handleHeaderTap() {
+      self.presentConversationInfo()
+    }
+
+    private func startInitialLoadIfNeeded() {
+      let currentDID = self.appState.userDID
+      guard self.lastLoadedAccountDID != currentDID else { return }
+      self.lastLoadedAccountDID = currentDID
+      self.loadTask?.cancel()
+      self.loadTask = Task { @MainActor [weak self] in
+        guard let self else { return }
+        self.ensureUnifiedDataSource()
+        self.consumePendingShareIfNeeded()
+        self.consumePendingDraftIfNeeded()
+        await self.controller.loadInitialMessages(appState: self.appState)
+        guard !Task.isCancelled else { return }
+        self.refreshAllUIState()
+      }
+    }
+
+    func applyThemeBackground(_ theme: CatbirdThemeColors) {
+      self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    }
+  }
+#endif

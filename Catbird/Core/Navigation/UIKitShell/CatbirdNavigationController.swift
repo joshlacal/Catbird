@@ -13,12 +13,18 @@
     UIGestureRecognizerDelegate
   {
     private(set) var renderedRoutes: [CatbirdRoute] = []
+    var onHidesBottomBarChanged: (@MainActor (Bool) -> Void)?
+
+    var hidesBottomBarForStack: Bool {
+      self.viewControllers.contains(where: \.hidesBottomBarWhenPushed)
+    }
 
     private let makeViewController: @MainActor (CatbirdRoute) -> UIViewController
     private let onRoutesChanged: @MainActor ([CatbirdRoute]) -> Void
 
     private var isReconciling = false
     private var reconcileGeneration: UInt64 = 0
+    private var lastReportedHidesBottomBar = false
 
     init(
       rootViewController: UIViewController,
@@ -41,6 +47,34 @@
       self.delegate = self
       self.interactivePopGestureRecognizer?.isEnabled = true
       self.interactivePopGestureRecognizer?.delegate = self
+    }
+
+    override func pushViewController(_ viewController: UIViewController, animated: Bool) {
+      super.pushViewController(viewController, animated: animated)
+      self.notifyHidesBottomBarIfNeeded()
+    }
+
+    override func popViewController(animated: Bool) -> UIViewController? {
+      let popped = super.popViewController(animated: animated)
+      self.notifyHidesBottomBarIfNeeded()
+      return popped
+    }
+
+    override func popToViewController(_ viewController: UIViewController, animated: Bool) -> [UIViewController]? {
+      let popped = super.popToViewController(viewController, animated: animated)
+      self.notifyHidesBottomBarIfNeeded()
+      return popped
+    }
+
+    override func popToRootViewController(animated: Bool) -> [UIViewController]? {
+      let popped = super.popToRootViewController(animated: animated)
+      self.notifyHidesBottomBarIfNeeded()
+      return popped
+    }
+
+    override func setViewControllers(_ viewControllers: [UIViewController], animated: Bool) {
+      super.setViewControllers(viewControllers, animated: animated)
+      self.notifyHidesBottomBarIfNeeded()
     }
 
     /// Reconciles the navigation stack to match `routes` using longest-common-prefix preservation.
@@ -138,6 +172,7 @@
       didShow viewController: UIViewController,
       animated: Bool
     ) {
+      self.notifyHidesBottomBarIfNeeded()
       guard !self.isReconciling else { return }
 
       let actualPushedCount = max(0, self.viewControllers.count - 1)
@@ -148,6 +183,13 @@
       let trimmed = Array(self.renderedRoutes.prefix(actualPushedCount))
       self.renderedRoutes = trimmed
       self.onRoutesChanged(trimmed)
+    }
+
+    private func notifyHidesBottomBarIfNeeded() {
+      let shouldHide = self.hidesBottomBarForStack
+      guard shouldHide != self.lastReportedHidesBottomBar else { return }
+      self.lastReportedHidesBottomBar = shouldHide
+      self.onHidesBottomBarChanged?(shouldHide)
     }
 
     // MARK: - UIGestureRecognizerDelegate

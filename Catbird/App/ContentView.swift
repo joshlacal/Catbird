@@ -965,8 +965,8 @@ extension View {
 
 private struct SoftScrollEdgeEffectModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, macOS 26.0, *) {
+    #if os(macOS) && compiler(>=6.2)
+      if #available(macOS 26.0, *) {
       content.scrollEdgeEffectStyle(.soft, for: .all)
     } else {
       content
@@ -1047,6 +1047,7 @@ struct MainComposeOverlayView: View {
   var selectedFeed: FetchType? = nil
   var currentFeedName: String? = nil
   var matchedSourceID: String = "compose"
+    var embedsInUIKitHost: Bool = false
 
   var body: some View {
     #if !targetEnvironment(macCatalyst)
@@ -1111,7 +1112,8 @@ struct MainComposeOverlayView: View {
       revertDraftAction: { actions.revertDraft() },
       clearDraftAction: { actions.clearDraft() },
       askCatbirdAction: fabAskCatbirdAction,
-      matchedSourceID: matchedSourceID
+        matchedSourceID: matchedSourceID,
+        embedsInUIKitHost: embedsInUIKitHost
     )
   }
 }

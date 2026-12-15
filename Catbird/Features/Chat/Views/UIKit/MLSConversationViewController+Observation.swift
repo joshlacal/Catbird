@@ -1,0 +1,287 @@
+#if os(iOS)
+  import CatbirdMLSCore
+  import UIKit
+
+  // MARK: - Observation & UI State Sync
+
+  extension MLSConversationViewController {
+    func startObserving() {
+      self.startObservingControllerAndAppState()
+      self.startObservingVoiceAndShares()
+      self.startObservingSceneAndEnvironment()
+      self.startObservingNotifications()
+    }
+
+    private func startObservingControllerAndAppState() {
+      self.controllerObserver = UIKitStateObserver(
+        observing: self.controller,
+        tracking: { observed in
+          _ = (
+            observed.dataSource,
+            observed.groupTitle,
+            observed.memberDIDs,
+            observed.isInviteLinkAdmin,
+            observed.pendingCreationStatus,
+            observed.isMutatingPendingCreation,
+            observed.groupInfoError,
+            observed.joinRequests,
+            observed.unexpectedOwnLeafDeviceIDs,
+            observed.peerKeyChangeDIDs,
+            observed.hasLocalConversationRow
+          )
+        },
+        onChange: { [weak self] _ in
+          self?.reconcileContentPresentation()
+        }
+      )
+
+      self.appStateObserver = UIKitStateObserver(
+        observing: self.appState,
+        tracking: { state in
+          _ = (
+            state.spacesEligibility,
+            state.mlsSyncIncompleteConversationIDs,
+            state.mlsCoordinator?.lastChangeEvent,
+            state.mlsCoordinator?.securityEventRevision
+          )
+        },
+        onChange: { [weak self] state in
+          guard let self else { return }
+          self.observeCoordinatorIfNeeded(state.mlsCoordinator)
+          self.controller.handleCoordinatorChangeEvent(
+            state.mlsCoordinator?.lastChangeEvent,
+            appState: state
+          )
+          self.controller.syncSecurityAlerts(
+            from: state.mlsCoordinator,
+            currentUserDID: state.userDID
+          )
+          self.reconcileContentPresentation()
+        }
+      )
+      self.observeCoordinatorIfNeeded(self.appState.mlsCoordinator)
+    }
+
+    private func startObservingVoiceAndShares() {
+      self.voiceObserver = UIKitStateObserver(
+        observing: self.voiceSender,
+        tracking: { sender in
+          _ = (
+            sender.voiceMode,
+            sender.voicePreviewURL,
+            sender.recordingDuration,
+            sender.isUploading,
+            sender.voiceError
+          )
+        },
+        onChange: { [weak self] _ in
+          self?.updateComposer()
+        }
+      )
+
+      self.shareStoreObserver = UIKitStateObserver(
+        observing: PendingChatShareStore.shared,
+        tracking: { store in _ = store.revision },
+        onChange: { [weak self] _ in self?.consumePendingShareIfNeeded() }
+      )
+    }
+
+    private func startObservingSceneAndEnvironment() {
+      self.sceneObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { context in
+          _ = (context.isInvalidated, context.navigationManager.currentTabIndex)
+        },
+        onChange: { [weak self] context in
+          guard let self else { return }
+          if context.isInvalidated {
+            self.shareAwaitingReplacement = nil
+          }
+          self.controller.handleChatTabActiveChange(self.isChatTabActive)
+        }
+      )
+
+      self.shellEnvironmentObserver = UIKitStateObserver(
+        observing: self.shellEnvironment,
+        tracking: { environment in
+          _ = (environment.catbirdTheme, environment.scenePhase)
+        },
+        onChange: { [weak self] environment in
+          guard let self else { return }
+          self.applyThemeBackground(environment.catbirdTheme)
+          let newPhase = environment.scenePhase
+          if newPhase != self.lastScenePhase {
+            self.lastScenePhase = newPhase
+            self.controller.handleScenePhaseChange(
+              newPhase,
+              isChatTabActive: self.isChatTabActive,
+              appState: self.appState
+            )
+            if newPhase == .active {
+              self.consumePendingChatDraft()
+            }
+          }
+        }
+      )
+    }
+
+    private func startObservingNotifications() {
+      self.draftHandoffToken = NotificationCenter.default.addObserver(
+        forName: ChatDraftHandoff.didStoreDraft,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.consumePendingChatDraft() }
+      }
+
+      self.openInfoToken = NotificationCenter.default.addObserver(
+        forName: Notification.Name("MLSOpenConversationInfo"),
+        object: nil,
+        queue: .main
+      ) { [weak self] note in
+        MainActor.assumeIsolated {
+          guard let self, let targetID = note.object as? String, targetID == self.conversationId else {
+            return
+          }
+          self.presentGroupInfoSheet()
+        }
+      }
+
+      self.defaultsToken = NotificationCenter.default.addObserver(
+        forName: UserDefaults.didChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.smartReplyPreferenceRevision &+= 1
+          self?.updateComposer()
+        }
+      }
+    }
+
+    private func observeCoordinatorIfNeeded(_ coordinator: MLSClientCoordinator?) {
+      self.coordinatorObserver?.stopObserving()
+      guard let coordinator else {
+        self.coordinatorObserver = nil
+        return
+      }
+      self.coordinatorObserver = UIKitStateObserver(
+        observing: coordinator,
+        tracking: { observed in
+          _ = (observed.lastChangeEvent, observed.securityEventRevision)
+        },
+        onChange: { [weak self] observed in
+          guard let self else { return }
+          self.controller.handleCoordinatorChangeEvent(observed.lastChangeEvent, appState: self.appState)
+          self.controller.syncSecurityAlerts(
+            from: observed,
+            currentUserDID: self.appState.userDID
+          )
+        }
+      )
+    }
+
+    func observeDataSource(_ dataSource: MLSConversationDataSource) {
+      self.dataSourceObserver?.stopObserving()
+      self.dataSourceObserver = UIKitStateObserver(
+        observing: dataSource,
+        tracking: { source in
+          _ = (
+            source.messages.count,
+            source.isLoading,
+            source.isPendingRequest,
+            source.hasResolvedConsent,
+            source.isRemovedFromGroup,
+            source.isWaitingForGroupMembers,
+            source.conversationRecoveryState,
+            source.leavePresentation,
+            source.attachedEmbed,
+            source.replyTarget?.id,
+            source.composerPlaceholder
+          )
+        },
+        onChange: { [weak self] _ in
+          self?.refreshAllUIState()
+        }
+      )
+    }
+
+    func stopObservers() {
+      self.controllerObserver?.stopObserving()
+      self.dataSourceObserver?.stopObserving()
+      self.appStateObserver?.stopObserving()
+      self.voiceObserver?.stopObserving()
+      self.shareStoreObserver?.stopObserving()
+      self.sceneObserver?.stopObserving()
+      self.shellEnvironmentObserver?.stopObserving()
+      self.coordinatorObserver?.stopObserving()
+    }
+
+    // MARK: - UI State Sync
+
+    func refreshAllUIState() {
+      self.configureShellNavigationItem(self.shellNavigationItem)
+      guard let dataSource = self.controller.dataSource else { return }
+      self.emptyState.isVisible = self.shouldShowEmptyCompanion(for: dataSource)
+      self.bannerState.isUploading = (self.imageSender?.isUploading == true)
+      self.bannerState.syncIncomplete = self.appState.mlsSyncIncompleteConversationIDs.contains(
+        self.conversationId
+      )
+      self.bannerState.revision &+= 1
+      self.updateTopBannerInset()
+
+      if !self.showsComposer {
+        self.voiceSender.cancelOrDiscard()
+        self.editSession.cancel()
+      }
+      self.updateComposer()
+    }
+
+    private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
+      dataSource.messages.isEmpty
+        && !dataSource.isLoading
+        && !dataSource.isPendingRequest
+        && dataSource.hasResolvedConsent
+        && self.controller.hasLocalConversationRow
+        && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(self.conversationId)
+        && self.controller.pendingCreationStatus == nil
+        && !self.appState.mlsSyncIncompleteConversationIDs.contains(self.conversationId)
+        && !SendBlockedNotice.hidesComposer(
+          for: dataSource.conversationRecoveryState,
+          leave: dataSource.leavePresentation
+        )
+        && MLSSoloGroupInviteBannerStore.shared.link(for: self.conversationId) == nil
+    }
+
+    func updateTopBannerInset() {
+      guard let chatVC = self.collectionViewController else { return }
+      guard let bannersHost = self.topBannersHostController,
+        let dataSource = self.controller.dataSource,
+        MLSTopBannersView.hasAnyBanner(
+          conversationId: self.conversationId,
+          controller: self.controller,
+          dataSource: dataSource,
+          state: self.bannerState,
+          syncIncomplete: self.appState.mlsSyncIncompleteConversationIDs.contains(self.conversationId)
+        )
+      else {
+        self.topBannersHostController?.view.isHidden = true
+        chatVC.updateTranscriptTopInset(ChatConversationHeaderMetrics.overhang)
+        return
+      }
+      bannersHost.view.isHidden = false
+      let width = self.view.bounds.width
+      guard width > 0 else {
+        chatVC.updateTranscriptTopInset(ChatConversationHeaderMetrics.overhang)
+        return
+      }
+      bannersHost.view.invalidateIntrinsicContentSize()
+      let measuredHeight = bannersHost.view.systemLayoutSizeFitting(
+        CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+        withHorizontalFittingPriority: .required,
+        verticalFittingPriority: .fittingSizeLevel
+      ).height
+      chatVC.updateTranscriptTopInset(max(ChatConversationHeaderMetrics.overhang, measuredHeight))
+    }
+  }
+#endif
