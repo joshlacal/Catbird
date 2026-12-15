@@ -169,5 +169,118 @@
       try await Task.sleep(for: .milliseconds(100))
       #expect(searchVC.searchController.searchBar.text == "catbird mls")
     }
+
+    @Test func destinationFactoryUnwrapsAllEightSecondaryCollectionScreensIntoDirectUIKitControllers()
+      async throws
+    {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "task15factory")
+      let manager = AppStateManager.isolatedForTesting()
+      let env = CatbirdShellEnvironment()
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      var path = CatbirdNavigationPath()
+      let pathBinding = Binding(get: { path }, set: { path = $0 })
+      let factory = CatbirdDestinationViewControllerFactory(
+        appState: appState,
+        appStateManager: manager,
+        sceneContext: sceneContext,
+        shellEnvironment: env
+      )
+
+      func unwrap<T: UIViewController>(_ route: CatbirdRoute, as type: T.Type) throws -> T {
+        let controller = factory.makeViewController(for: route, pathBinding: pathBinding)
+        let container = try #require(
+          controller as? AgeProtectedContainerViewController,
+          "Expected AgeProtectedContainerViewController for \(route)"
+        )
+        container.loadViewIfNeeded()
+        let unwrapped = try #require(
+          container.unwrappedContentController as? T,
+          "Expected \(T.self) inside container for \(route), got \(Swift.type(of: container.unwrappedContentController))"
+        )
+        unwrapped.loadViewIfNeeded()
+        return unwrapped
+      }
+
+      let bookmarksVC = try unwrap(.destination(.bookmarks), as: BookmarksViewController.self)
+      #expect(bookmarksVC.postListController.parent === bookmarksVC)
+      #expect(bookmarksVC.contentScrollView(for: .bottom) === bookmarksVC.postListController.collectionView)
+
+      let hashtagVC = try unwrap(.destination(.hashtag("catbird")), as: HashtagViewController.self)
+      #expect(hashtagVC.postListController.parent === hashtagVC)
+      #expect(hashtagVC.contentScrollView(for: .bottom) === hashtagVC.postListController.collectionView)
+
+      let topicVC = try unwrap(.destination(.topic("news")), as: TopicFeedViewController.self)
+      #expect(topicVC.postListController.parent === topicVC)
+      #expect(topicVC.contentScrollView(for: .bottom) === topicVC.postListController.collectionView)
+
+      let quotesVC = try unwrap(
+        .destination(.postQuotes("at://did:plc:author1/app.bsky.feed.post/1")),
+        as: QuotesViewController.self
+      )
+      #expect(quotesVC.postListController.parent === quotesVC)
+      #expect(quotesVC.contentScrollView(for: .bottom) === quotesVC.postListController.collectionView)
+
+      let activityVC = try unwrap(
+        .destination(.notificationActivity([])),
+        as: NotificationsActivityListViewController.self
+      )
+      #expect(activityVC.postListController.parent === activityVC)
+      #expect(activityVC.contentScrollView(for: .bottom) === activityVC.postListController.collectionView)
+
+      let likesSectionVC = try unwrap(
+        .profile(.section(.likes, did: "did:plc:author1", viewModel: nil)),
+        as: ProfileSectionViewController.self
+      )
+      #expect(likesSectionVC.postListController?.parent === likesSectionVC)
+      #expect(likesSectionVC.contentScrollView(for: .bottom) === likesSectionVC.postListController?.collectionView)
+
+      let listsSectionVC = try unwrap(
+        .profile(.section(.lists, did: "did:plc:author1", viewModel: nil)),
+        as: ProfileSectionViewController.self
+      )
+      #expect(listsSectionVC.postListController == nil)
+
+      let listURI = try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.graph.list/curated1")
+      let listDetailVC = try unwrap(.destination(.list(listURI)), as: ListDetailViewController.self)
+      #expect(listDetailVC.activeFeedCollectionController?.parent === listDetailVC)
+      #expect(listDetailVC.contentScrollView(for: .bottom) === listDetailVC.activeFeedCollectionController?.collectionView)
+
+      let listFeedVC = try unwrap(.destination(.listFeed(listURI)), as: ListDetailViewController.self)
+      #expect(listFeedVC.activeFeedCollectionController?.parent === listFeedVC)
+
+      let spURI = try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.graph.starterpack/pack1")
+      _ = try unwrap(.destination(.starterPack(spURI)), as: StarterPackViewController.self)
+      _ = try unwrap(.destination(.starterPackShort("abc123")), as: StarterPackViewController.self)
+    }
+
+    @Test func bookmarksSidebarRootWrapsBookmarksViewController() async throws {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "bookmarkssidebar")
+      let manager = AppStateManager.isolatedForTesting()
+      let env = CatbirdShellEnvironment()
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let tabBarController = CatbirdMainTabBarController(
+        appState: appState,
+        appStateManager: manager,
+        sceneContext: sceneContext,
+        shellEnvironment: env
+      )
+      let libraryRoot = tabBarController.makeLibraryRootController(
+        kind: .bookmarks,
+        slot: tabBarController.bookmarksRouteSlot
+      )
+      let container = try #require(libraryRoot as? AgeProtectedContainerViewController)
+      container.loadViewIfNeeded()
+      let bookmarksVC = try #require(container.unwrappedContentController as? BookmarksViewController)
+      bookmarksVC.loadViewIfNeeded()
+      #expect(bookmarksVC.contentScrollView(for: .bottom) === bookmarksVC.postListController.collectionView)
+    }
   }
 #endif

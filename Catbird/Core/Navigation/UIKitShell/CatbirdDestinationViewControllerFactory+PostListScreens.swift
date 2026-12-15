@@ -27,12 +27,97 @@
             shellEnvironment: shellEnvironment,
             pathBinding: pathBinding
           )
+        case .bookmarks:
+          return BookmarksViewController(
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .hashtag(let tag):
+          return HashtagViewController(
+            tag: tag,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .topic(let topic):
+          return TopicFeedViewController(
+            topic: topic,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .postQuotes(let postURI):
+          return QuotesViewController(
+            postURI: postURI,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .notificationActivity(let postURIs):
+          return NotificationsActivityListViewController(
+            postURIs: postURIs,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .list(let uri), .listFeed(let uri):
+          return ListDetailViewController(
+            listURIString: uri.uriString(),
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .starterPack(let uri):
+          return StarterPackViewController(
+            uri: uri,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        case .starterPackShort(let code):
+          return StarterPackViewController(
+            shortCode: code,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
         default:
           return nil
         }
 
-      case .profile:
-        return nil
+      case .profile(let profileDestination):
+        switch profileDestination {
+        case .section(let tab, let did, let viewModel):
+          return ProfileSectionViewController(
+            tab: tab,
+            did: did,
+            profileViewModel: viewModel,
+            appState: appState,
+            appStateManager: appStateManager,
+            sceneContext: sceneContext,
+            shellEnvironment: shellEnvironment,
+            pathBinding: pathBinding
+          )
+        default:
+          return nil
+        }
       }
     }
   }

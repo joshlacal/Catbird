@@ -413,7 +413,32 @@
     func makeLibraryRootController(
       kind: IPadSidebarLibraryRootView.Kind, slot: SidebarRouteSlot
     ) -> UIViewController {
-      CatbirdHostingController(
+      if kind == .bookmarks {
+        let capturedAppState = self.appState
+        let capturedManager = self.appStateManager
+        let capturedSceneContext = self.sceneContext
+        let capturedEnv = self.shellEnvironment
+        let pathBinding = slot.pathBinding
+        let container = AgeProtectedContainerViewController(
+          operation: .generalContent,
+          appState: capturedAppState,
+          appStateManager: capturedManager,
+          sceneContext: capturedSceneContext,
+          shellEnvironment: capturedEnv,
+          makeContentController: {
+            BookmarksViewController(
+              appState: capturedAppState,
+              appStateManager: capturedManager,
+              sceneContext: capturedSceneContext,
+              shellEnvironment: capturedEnv,
+              pathBinding: pathBinding
+            )
+          }
+        )
+        container.loadViewIfNeeded()
+        return container
+      }
+      return CatbirdHostingController(
         appState: self.appState, appStateManager: self.appStateManager,
         sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
         rootView: IPadSidebarLibraryRootView(kind: kind, slot: slot)
