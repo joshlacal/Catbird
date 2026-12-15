@@ -73,6 +73,58 @@
         container.navigationItem.largeTitleDisplayMode = .always
         return container
 
+      case .destination(.post(let uri)):
+        let capturedAppState = self.appState
+        let capturedManager = self.appStateManager
+        let capturedSceneContext = self.sceneContext
+        let capturedEnv = self.shellEnvironment
+        let container = AgeProtectedContainerViewController(
+          operation: .generalContent,
+          safetyTarget: uri.uriString(),
+          appState: capturedAppState,
+          appStateManager: capturedManager,
+          sceneContext: capturedSceneContext,
+          shellEnvironment: capturedEnv,
+          makeContentController: {
+            ThreadViewController(
+              appState: capturedAppState,
+              sceneContext: capturedSceneContext,
+              postURI: uri,
+              path: pathBinding,
+              visibilityContext: .public
+            )
+          }
+        )
+        container.navigationItem.title = NavigationHandler.titleForDestination(.post(uri))
+        container.navigationItem.largeTitleDisplayMode = .never
+        return container
+
+      case .destination(.circlePost(let uri, let circle)) where self.appState.circlesEnabled:
+        let capturedAppState = self.appState
+        let capturedManager = self.appStateManager
+        let capturedSceneContext = self.sceneContext
+        let capturedEnv = self.shellEnvironment
+        let container = AgeProtectedContainerViewController(
+          operation: .generalContent,
+          safetyTarget: nil,
+          appState: capturedAppState,
+          appStateManager: capturedManager,
+          sceneContext: capturedSceneContext,
+          shellEnvironment: capturedEnv,
+          makeContentController: {
+            ThreadViewController(
+              appState: capturedAppState,
+              sceneContext: capturedSceneContext,
+              postURI: uri,
+              path: pathBinding,
+              visibilityContext: .circle(circle)
+            )
+          }
+        )
+        container.navigationItem.title = circle.name
+        container.navigationItem.largeTitleDisplayMode = .never
+        return container
+
       default:
         return nil
       }
