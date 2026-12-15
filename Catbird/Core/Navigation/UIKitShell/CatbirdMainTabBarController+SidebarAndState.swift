@@ -313,21 +313,55 @@
     }
 
     func makeProfileRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: ProfileTabRootView(
-          appState: self.appState, path: self.sceneContext.navigationManager.pathBinding(for: 3)
-        )
+      let capturedAppState = self.appState
+      let capturedManager = self.appStateManager
+      let capturedSceneContext = self.sceneContext
+      let capturedEnv = self.shellEnvironment
+      let pathBinding = self.sceneContext.navigationManager.pathBinding(for: 3)
+      return AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: capturedAppState,
+        appStateManager: capturedManager,
+        sceneContext: capturedSceneContext,
+        shellEnvironment: capturedEnv,
+        makeContentController: {
+          ProfileViewController(
+            did: nil,
+            isProfileTabRoot: true,
+            appState: capturedAppState,
+            appStateManager: capturedManager,
+            sceneContext: capturedSceneContext,
+            shellEnvironment: capturedEnv,
+            pathBinding: pathBinding
+          )
+        }
       )
     }
 
     func makeSearchRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: SearchTabRootView(appState: self.appState)
+      let capturedAppState = self.appState
+      let capturedManager = self.appStateManager
+      let capturedSceneContext = self.sceneContext
+      let capturedEnv = self.shellEnvironment
+      let pathBinding = self.sceneContext.navigationManager.pathBinding(for: 1)
+      let container = AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: capturedAppState,
+        appStateManager: capturedManager,
+        sceneContext: capturedSceneContext,
+        shellEnvironment: capturedEnv,
+        makeContentController: {
+          SearchViewController(
+            appState: capturedAppState,
+            appStateManager: capturedManager,
+            sceneContext: capturedSceneContext,
+            shellEnvironment: capturedEnv,
+            pathBinding: pathBinding
+          )
+        }
       )
+      container.loadViewIfNeeded()
+      return container
     }
 
     func makeMessagesRootController() -> UIViewController {

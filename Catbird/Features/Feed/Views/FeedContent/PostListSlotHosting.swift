@@ -16,6 +16,8 @@ final class PostListSlotState {
   var content: AnyView?
   var environment = EnvironmentValues()
   var appState: AppState?
+  var sceneContext: SceneNavigationContext?
+  var appStateManager: AppStateManager?
 
     /// Untracked mirror of `content` so UIKit/representable updates never register
     /// an `@Observable` read dependency on `PostListSlotState` during
@@ -65,10 +67,13 @@ struct PostListSlotHostView: View {
   var invalidateHeight: (() -> Void)?
 
   var body: some View {
-    // Keep invalidateFeedRowHeight inside .environment(\.self, slot.environment) so
-    // the base environment copy does not overwrite the per-cell callback.
+    // Keep invalidateFeedRowHeight, sceneContext, and appStateManager inside
+    // .environment(\.self, slot.environment) so the base environment copy does not
+    // overwrite the per-cell callback or direct UIKit-hosted observable environments.
     let sizedContent = (slot.content ?? AnyView(EmptyView()))
       .environment(\.invalidateFeedRowHeight, invalidateHeight)
+      .environment(slot.sceneContext)
+      .environment(slot.appStateManager)
     let accountID = slot.appState?.userDID
     if let appState = slot.appState {
       sizedContent

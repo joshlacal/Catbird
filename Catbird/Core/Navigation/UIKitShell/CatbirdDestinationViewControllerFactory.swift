@@ -89,6 +89,17 @@
         sceneContext: capturedSceneContext,
         shellEnvironment: capturedEnv,
         makeContentController: {
+          if let directController = self.makePostListScreenContentController(
+            for: route,
+            pathBinding: pathBinding,
+            appState: capturedAppState,
+            appStateManager: capturedManager,
+            sceneContext: capturedSceneContext,
+            shellEnvironment: capturedEnv
+          ) {
+            directController.hidesBottomBarWhenPushed = hidesBottomBar
+            return directController
+          }
           let hosted = CatbirdHostingController(
             appState: capturedAppState,
             appStateManager: capturedManager,

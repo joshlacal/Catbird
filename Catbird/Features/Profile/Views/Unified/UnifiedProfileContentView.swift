@@ -454,7 +454,7 @@ struct UnifiedProfileContentView: View {
   #endif
 }
 
-private struct ProfileBlockRelationshipView: View {
+struct ProfileBlockRelationshipView: View {
   let viewer: AppBskyActorDefs.ViewerState?
   @Binding var navigationPath: CatbirdNavigationPath
   let requestUnblock: @MainActor () -> Void
