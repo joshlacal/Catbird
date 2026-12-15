@@ -83,7 +83,7 @@
         hostViewController: tabBar, appState: appState, appStateManager: appStateManager,
         sceneContext: sceneContext, environment: shellEnvironment,
         usesInspectorForCopilot: { weakSelf?.usesInspectorForCopilot ?? false },
-        activeFABZoomSource: { nil }
+        activeFABZoomSource: { weakSelf?.activeFABZoomSourceView }
       )
       self.modalCoordinator.onExternalComposeIntent = onExternalComposeIntent
 
@@ -162,6 +162,26 @@
         horizontalSizeClass: self.traitCollection.horizontalSizeClass,
         fullShellWidth: self.view.bounds.width
       )
+    }
+
+    var activeFABZoomSourceView: UIView? {
+      guard
+        let selectedViewController = self.mainTabBarController.selectedTab?.viewController
+          ?? self.mainTabBarController.selectedViewController
+      else {
+        return nil
+      }
+      let topController: UIViewController?
+      if let split = selectedViewController as? CatbirdAdaptiveSplitController {
+        topController = split.primaryNavigationController.topViewController
+      } else if let nav = selectedViewController as? UINavigationController {
+        topController = nav.topViewController
+      } else {
+        topController = selectedViewController
+      }
+      let unwrapped =
+        (topController as? AgeProtectedContainerViewController)?.unwrappedContentController ?? topController
+      return (unwrapped as? CatbirdShellChildController)?.fabZoomSourceView
     }
 
     func selectPrimaryTab(index: Int) {

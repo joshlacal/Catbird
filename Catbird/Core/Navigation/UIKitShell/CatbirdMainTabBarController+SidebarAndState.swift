@@ -273,11 +273,35 @@
     }
 
     func makeHomeRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: HomeTabRootView(appState: self.appState, feedState: self.feedSelectionState)
+      let capturedAppState = self.appState
+      let capturedManager = self.appStateManager
+      let capturedSceneContext = self.sceneContext
+      let capturedEnv = self.shellEnvironment
+      let capturedFeedState = self.feedSelectionState
+      let pathBinding = capturedSceneContext.navigationManager.pathBinding(for: 0)
+      let container = AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: capturedAppState,
+        appStateManager: capturedManager,
+        sceneContext: capturedSceneContext,
+        shellEnvironment: capturedEnv,
+        makeContentController: { [weak self] in
+          HomeFeedViewController(
+            appState: capturedAppState,
+            appStateManager: capturedManager,
+            sceneContext: capturedSceneContext,
+            shellEnvironment: capturedEnv,
+            feedState: capturedFeedState,
+            navigationPath: pathBinding,
+            onOpenDrawer: { [weak self] in
+              self?.onDrawerOpenRequested?(true)
+            }
+          )
+        }
       )
+      container.navigationItem.title = capturedFeedState.currentFeedName
+      container.navigationItem.largeTitleDisplayMode = .always
+      return container
     }
 
     func makeNotificationsRootController() -> UIViewController {
@@ -327,11 +351,34 @@
     func makeSidebarFeedRootController(
       entry: IPadSidebarFeedEntry, slot: SidebarRouteSlot
     ) -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: IPadSidebarFeedRootView(entry: entry, slot: slot)
+      let capturedAppState = self.appState
+      let capturedManager = self.appStateManager
+      let capturedSceneContext = self.sceneContext
+      let capturedEnv = self.shellEnvironment
+      let pathBinding = slot.pathBinding
+      let container = AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: capturedAppState,
+        appStateManager: capturedManager,
+        sceneContext: capturedSceneContext,
+        shellEnvironment: capturedEnv,
+        makeContentController: {
+          FeedScreenViewController(
+            fetchType: entry.fetchType,
+            appState: capturedAppState,
+            appStateManager: capturedManager,
+            sceneContext: capturedSceneContext,
+            shellEnvironment: capturedEnv,
+            pathBinding: pathBinding,
+            initialTitle: entry.title,
+            showsComposeFAB: true,
+            showsSettingsAvatar: true
+          )
+        }
       )
+      container.navigationItem.title = entry.title
+      container.navigationItem.largeTitleDisplayMode = .always
+      return container
     }
   }
 #endif

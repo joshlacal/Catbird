@@ -396,6 +396,7 @@ import os
     #endif
     var nativeRowsForTesting: NativeFeedRowCoordinator { nativeRows }
     var scrollReturnOfferForTesting: ScrollReturnOffer { scrollReturnPill.offer }
+    var hasScheduledScrollReturnSettleCheckForTesting: Bool { scrollReturnPill.hasScheduledSettleCheckForTesting }
     var newPostsPillStateForTesting: NewPostsPillState { newPostsPill.state }
     var isScrollingToTopForTesting: Bool { isScrollingToTop }
     #if DEBUG

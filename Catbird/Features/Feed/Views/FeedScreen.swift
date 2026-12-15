@@ -301,7 +301,7 @@ struct FeedScreen: View {
 
 /// Shared by the screen and its independently hosted collection header.
 @MainActor @Observable
-private final class FeedScreenMetadata {
+final class FeedScreenMetadata {
   private static let trendingDID = "did:plc:qrz3lhbyuxbeilrc6nekdqme"
   private static let trendingHandle = "trending.bsky.app"
 
@@ -514,7 +514,7 @@ private final class FeedScreenMetadata {
   }
 }
 
-private struct FeedScreenMetadataHeader: View {
+struct FeedScreenMetadataHeader: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   let uri: ATProtocolURI

@@ -7,10 +7,10 @@
   /// mount directly without an outer SwiftUI wrapper when age access is allowed.
   @MainActor
   final class CatbirdDestinationViewControllerFactory {
-    private var appState: AppState
-    private let appStateManager: AppStateManager
-    private var sceneContext: SceneNavigationContext
-    private let shellEnvironment: CatbirdShellEnvironment
+    var appState: AppState
+    let appStateManager: AppStateManager
+    var sceneContext: SceneNavigationContext
+    let shellEnvironment: CatbirdShellEnvironment
     private let onSettingsRoute: @MainActor (SettingsRoute) -> Void
 
     init(
@@ -61,6 +61,10 @@
       if case .destination(.settings(let settingsRoute)) = route {
         self.onSettingsRoute(settingsRoute)
         return UIViewController()
+      }
+
+      if let directController = self.makeDirectFeedOrThreadController(for: route, pathBinding: pathBinding) {
+        return directController
       }
 
       let restriction = Self.ageRestriction(for: route) ?? (.generalContent, nil)
