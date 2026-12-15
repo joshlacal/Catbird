@@ -38,8 +38,8 @@ struct GatewayScopeSetUpgradeTests {
   @Test("Encrypted chat asks for six scopes besides the sign-in itself")
   func chatScopeSetIsSixScopes() {
     #expect(Self.chatScopes.count == 6)
-    #expect(Self.chatScopes.contains { $0.hasPrefix("space:blue.catbird.labyrinth.mailbox?") })
-    #expect(Self.chatScopes.contains { $0.hasPrefix("space:blue.catbird.labyrinth.conversation?") })
+    #expect(Self.chatScopes.contains { $0.hasPrefix("space:blue.catbird.partridge.mailbox?") })
+    #expect(Self.chatScopes.contains { $0.hasPrefix("space:blue.catbird.partridge.conversation?") })
   }
 
   @Test("All scopes go to the gateway in one upgrade and the full grant comes back")

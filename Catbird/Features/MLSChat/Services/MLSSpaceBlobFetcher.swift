@@ -33,9 +33,9 @@ struct MLSSpaceBlobRelayTransport: Sendable {
 
 /// Fetches encrypted attachment blobs referenced by `MLSSpaceBlobLocator` strings.
 ///
-/// - Personal mailbox Spaces (`blue.catbird.labyrinth.mailbox`) read from the signed-in
+/// - Personal mailbox Spaces (`blue.catbird.partridge.mailbox`) read from the signed-in
 ///   account's own PDS with a 16 MiB response limit.
-/// - Conversation Spaces (`blue.catbird.labyrinth.conversation`) obtain a Space credential
+/// - Conversation Spaces (`blue.catbird.partridge.conversation`) obtain a Space credential
 ///   via `com.atproto.space.getDelegationToken` + `blue.catbird.chat.relaySpaceCredential`,
 ///   sign an RFC 9421 Proof-of-Possession header bound to the writer's DID, and read the
 ///   ciphertext through `blue.catbird.chat.relaySpaceRead` (`nsid = com.atproto.space.getBlob`).
@@ -54,8 +54,8 @@ actor MLSSpaceBlobFetcher {
   static let relaySpaceCredentialNSID = "blue.catbird.chat.relaySpaceCredential"
   static let relaySpaceReadNSID = "blue.catbird.chat.relaySpaceRead"
   static let spaceGetBlobNSID = "com.atproto.space.getBlob"
-  static let conversationSpaceType = "blue.catbird.labyrinth.conversation"
-  static let personalMailboxSpaceType = "blue.catbird.labyrinth.mailbox"
+  static let conversationSpaceType = "blue.catbird.partridge.conversation"
+  static let personalMailboxSpaceType = "blue.catbird.partridge.mailbox"
 
   static let blobResponseLimits = NetworkResponseLimits(
     maximumWireBytes: maxBlobResponseBytes,

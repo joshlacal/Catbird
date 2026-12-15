@@ -1,5 +1,5 @@
 {
-  "$type": "blue.catbird.labyrinth.mailboxKeys",
+  "$type": "blue.catbird.partridge.mailboxKeys",
   "current": {
     "epochNumber": 0,
     "authPubkey": {

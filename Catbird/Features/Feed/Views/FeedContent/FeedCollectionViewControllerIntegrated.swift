@@ -373,6 +373,8 @@ import os
     private var appliedPostSignatures: [String: FeedPostContentSignature] = [:]
     private var prefetchTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     private var viewportInteractionGeneration = 0
+    private var resumeTask: Task<Void, Never>?
+    private var resumePagesRemaining = FeedHeadMerge.maxConnectingPages
     private var feedGeneration = 0
     private var appliedSnapshotGeneration: Int?
     private let scrollRestoration: FeedViewportRestoration
@@ -514,7 +516,7 @@ import os
       self.viewportState = viewportState
       self.navigationPath = navigationPath
       self.onScrollOffsetChanged = onScrollOffsetChanged
-      self.scrollRestoration = FeedViewportRestoration(anchor: viewportState.getScrollAnchor()?.viewportAnchor)
+      self.scrollRestoration = FeedViewportRestoration(anchor: viewportState.restorationAnchor)
       self.firstFeedContentSignpostState = PerformanceSignposts.beginInterval("FirstFeedContent")
       self.nativeRows = NativeFeedRowCoordinator(
         navigationPath: navigationPath, appState: stateManager.appState, sceneContext: sceneContext)
@@ -1273,13 +1275,16 @@ import os
       let manager = stateManager
       let accountID = manager.appState.userDID
       let postIDsBeforeRefresh = manager.posts.map(\.id)
+      let keepPlace = viewportState.keepsPlace && manager.currentFeedType.supportsReadingPosition
+      let interaction = viewportInteractionGeneration
+      let previousHead = keepPlace ? postIDsInOrder.first : nil
       Task { @MainActor in
         // Only the owning refresh may end the indicator, after its final snapshot.
         // Loading-state publications also call performUpdate while the fetch awaits.
         defer {
           if generation == feedGeneration, manager === stateManager {
             #if !targetEnvironment(macCatalyst)
-              refreshControl.endRefreshing()
+              if refreshControl.isRefreshing { refreshControl.endRefreshing() }
             #endif
             isRefreshing = false
           }
@@ -1290,7 +1295,7 @@ import os
 
         // User-initiated refresh should override background flag
         // This ensures pull-to-refresh works even if background flag is stuck
-        await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
+        await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale, keepPlace: keepPlace)
         guard !Task.isCancelled, generation == feedGeneration, manager === stateManager,
           manager.appState.userDID == accountID, !manager.appState.isAccountSwitchSuspended else { return }
         if case .error = manager.loadingState, !manager.posts.isEmpty {
@@ -1303,6 +1308,11 @@ import os
         }
         await performUpdate()
         guard !Task.isCancelled, generation == feedGeneration, manager === stateManager else { return }
+        if let previousHead, interaction == viewportInteractionGeneration,
+          manager.appState.userDID == accountID, !manager.appState.isAccountSwitchSuspended
+        {
+          finishAnchoredPull(previousHead: previousHead)
+        }
         // The new posts are on screen and the list is about to settle back: the bird says so.
         FeedRefreshFeedback.refreshFinished(
           broughtNewPosts: FeedRefreshOutcome.broughtNewPosts(
@@ -1310,6 +1320,29 @@ import os
           elapsed: ProcessInfo.processInfo.systemUptime - armedAt
         )
       }
+    }
+
+    private func finishAnchoredPull(previousHead: String) {
+      guard viewportState.keepsPlace, !isAppInBackground, !isScrollingToTop,
+        let collectionView, !collectionView.isDragging, !collectionView.isTracking,
+        let count = postIndicesByID[previousHead], count > 0,
+        let path = dataSource.indexPath(
+          for: .post(
+            account: stateManager.appState.userDID,
+            feed: stateManager.currentFeedType.identifier, id: previousHead))
+      else { return }
+
+      // Remove the refresh control's temporary inset before measuring the row.
+      UIView.performWithoutAnimation {
+        #if !targetEnvironment(macCatalyst)
+          refreshControl.endRefreshing()
+        #endif
+        FeedViewportAnchor(postID: previousHead, viewportY: 0, isAtTop: false)
+          .restore(in: collectionView, indexPath: path)
+      }
+      captureCurrentScrollPosition()
+      stateManager.showInsertedPosts(count: count)
+      syncNewPostsPill()
     }
 
     // MARK: - State Management
@@ -1462,7 +1495,12 @@ import os
       let offsetBefore = collectionView.contentOffset.y
       let heightBefore = collectionView.contentSize.height
       let interactionGeneration = viewportInteractionGeneration
-      let readingAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
+      var readingAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
+      if let anchor = readingAnchor, anchor.isAtTop, viewportState.keepsPlace,
+        manager.feedModel.retainedHeadID == anchor.postID, capturedPosts.first?.id != anchor.postID
+      {
+        readingAnchor = anchor.pinnedToPost
+      }
       let shouldPreserveReadingAnchor = !scrollRestoration.isPending && !isScrollingToTop
         && !collectionView.isTracking && !collectionView.isDragging && !collectionView.isDecelerating
       let signpost = PerformanceSignposts.beginFeedSnapshot(
@@ -1663,9 +1701,11 @@ import os
     private func activateNewPostsPill() {
       let generation = feedGeneration
       let manager = stateManager
+      let alreadyInserted = manager.insertedPostsAreVisible
       manager.clearNewPostsIndicator()
       newPostsPill.dismiss()
       scrollToTopAnimated()
+      guard !alreadyInserted else { return }
       Task { @MainActor [weak self] in
         guard let self, self.feedGeneration == generation, self.stateManager === manager else { return }
         await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
@@ -1754,6 +1794,8 @@ import os
       guard let collectionView = collectionView else { return }
       scrollRestoration.cancel()
       
+      // An explicit Home tap wins over any pull still waiting for the network.
+      viewportInteractionGeneration += 1
       // Only refresh when we're truly already at the top.
       let topOffset = -collectionView.adjustedContentInset.top
       let isAtTop = collectionView.contentOffset.y <= topOffset + 1.0
@@ -1799,7 +1841,7 @@ import os
 
     /// Captures this scene's position without mutating the shared feed manager.
     private func captureCurrentScrollPosition() {
-      guard let collectionView = collectionView else { return }
+      guard !scrollRestoration.isPending, let collectionView else { return }
       #if os(iOS)
         viewportState.captureScrollAnchor(from: collectionView, postIDAt: postIDAt)
       #endif
@@ -1818,11 +1860,43 @@ import os
         if case .post(_, _, let id) = item { return (id, item) }
         return nil
       }
+      if viewportState.keepsPlace, let id = scrollRestoration.pendingPostID,
+        appliedSnapshotGeneration == feedGeneration, !postItems.isEmpty,
+        !postItems.contains(where: { $0.0 == id }), collectionView.window != nil
+      {
+        if resumeTask != nil || stateManager.isLoading { return }
+        if resumePagesRemaining > 0, !stateManager.hasReachedEnd, stateManager.paginationError == nil,
+          stateManager.feedModel.hasMore
+        {
+          seekReadingPosition()
+          return
+        }
+      }
       scrollRestoration.restoreIfReady(in: collectionView,
         postCount: postItems.count, isLoading: stateManager.isLoading,
         snapshotGeneration: appliedSnapshotGeneration) { id in
           postItems.first(where: { $0.0 == id }).flatMap { dataSource.indexPath(for: $0.1) }
         }
+    }
+
+    /// A saved row may be beyond the first page. Reuse normal filtered pagination,
+    /// and stop looking when the reader moves, the feed changes, or a cursor stalls.
+    private func seekReadingPosition() {
+      let generation = feedGeneration
+      let manager = stateManager
+      resumePagesRemaining -= 1
+      resumeTask = Task { @MainActor [weak self] in
+        let cursor = manager.feedModel.cursor
+        guard let self, !Task.isCancelled, self.scrollRestoration.isPending else {
+          if self?.feedGeneration == generation { self?.resumeTask = nil }
+          return
+        }
+        await manager.loadMore()
+        guard !Task.isCancelled, self.feedGeneration == generation else { return }
+        if cursor == manager.feedModel.cursor { self.resumePagesRemaining = 0 }
+        self.resumeTask = nil
+        await self.performUpdate()
+      }
     }
 
     private func cancelPendingLoadMoreRequest() {
@@ -1962,6 +2036,7 @@ import os
 
     private func handleAppDidEnterBackground() {
       controllerLogger.debug("📱 App entering background")
+      if viewportState.keepsPlace, viewIfLoaded?.window != nil { captureCurrentScrollPosition() }
       isAppInBackground = true
       cancelScrollToTop()
       setScrollHighFrameRateActive(false)
@@ -1993,6 +2068,9 @@ import os
 
       // Cancel ongoing operations and invalidate completions from the old feed.
       feedGeneration += 1
+      resumeTask?.cancel()
+      resumeTask = nil
+      resumePagesRemaining = FeedHeadMerge.maxConnectingPages
       cancelScrollToTop()
       scrollReturnPill.offer.dismiss()
       newPostsPill.dismiss()
@@ -2023,7 +2101,7 @@ import os
       // Update the state manager
       stateManager = newStateManager
       viewportState = newViewportState
-      scrollRestoration.reset(to: newViewportState.getScrollAnchor()?.viewportAnchor)
+      scrollRestoration.reset(to: newViewportState.restorationAnchor)
       resetTriggerDedupState()
 
       // Restart observations

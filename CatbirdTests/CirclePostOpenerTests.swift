@@ -129,7 +129,7 @@ enum CircleOpenFixtures {
     let headB64 = Data(repeating: 0xA1, count: 32).base64EncodedString()
     let json = """
       {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(version),\
-      "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+      "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
       "recipients":[{"$bytes":"AAEC"}],"reason":"created",\
       "createdAt":"\(ATProtocolDate(date: Date()).iso8601String)"}
       """
@@ -593,7 +593,7 @@ struct CirclePostOpenerTests {
     func epochJSON(_ number: Int) -> String {
       let head = Data(repeating: UInt8(number), count: 32).base64EncodedString()
       return
-        "{\"$type\":\"blue.catbird.labyrinth.mailboxKeys\",\"current\":{\"epochNumber\":\(number),\"epochHead\":{\"$bytes\":\"\(head)\"}}}"
+        "{\"$type\":\"blue.catbird.partridge.mailboxKeys\",\"current\":{\"epochNumber\":\(number),\"epochHead\":{\"$bytes\":\"\(head)\"}}}"
     }
     let fetched = FetchLog()
     let resolver = RepoAuthorEpochResolver { requestDID, rkey in

@@ -8,7 +8,7 @@ import SwiftData
 
 extension AccountDeletionCoordinator {
   private static let remoteChatDeviceCollection = "blue.catbird.chat.device"
-  private static let remoteMailboxKeysCollection = "blue.catbird.labyrinth.mailboxKeys"
+  private static let remoteMailboxKeysCollection = "blue.catbird.partridge.mailboxKeys"
 
   struct HostedDeletionPreflightDecision: Sendable {
     let requiresRemoteErasure: Bool

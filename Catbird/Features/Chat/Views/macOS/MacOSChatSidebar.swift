@@ -117,7 +117,7 @@ struct MacOSChatSidebar: View {
               .listRowBackground(Color.clear)
             }
           }
-          if appState.isMLSRuntimeAllowed, deviceApproval.copy != nil {
+            if appState.isMLSRuntimeAllowed, deviceApproval.hasVisibleBanner {
             Section {
               DeviceApprovalCard(model: deviceApproval)
                 .listRowSeparator(.hidden)

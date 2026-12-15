@@ -94,6 +94,22 @@
 
     var topStatusOverlay: some View {
       VStack(spacing: Space.sm) {
+        if !controller.unexpectedOwnLeafDeviceIDs.isEmpty || !controller.peerKeyChangeDIDs.isEmpty {
+          MLSConversationSecurityBanners(
+            unexpectedOwnLeafDeviceIDs: controller.unexpectedOwnLeafDeviceIDs,
+            peerKeyChangeDIDs: controller.peerKeyChangeDIDs,
+            peerDisplayName: { controller.peerDisplayName(for: $0) },
+            onReviewDevices: { showingDeviceManagementSheet = true },
+            onReviewPeerKey: { peerDID in
+              peerRepinTarget = MLSPeerRepinTarget(
+                peerDID: peerDID,
+                displayName: controller.peerDisplayName(for: peerDID)
+              )
+            }
+          )
+          .padding(.horizontal, Space.md)
+          .padding(.top, Space.sm)
+        }
         if let pendingCreationStatus = controller.pendingCreationStatus {
           MLSPendingGroupCreationBanner(
             status: pendingCreationStatus,

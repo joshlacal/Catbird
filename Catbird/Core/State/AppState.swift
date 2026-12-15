@@ -2466,6 +2466,17 @@ final class AppState {
           sharedDefaults.set(homeDsEndpointString, forKey: "mlsHomeDsEndpoint_\(coordinator.accountDidHash)")
           sharedDefaults.set(pdsEndpoint, forKey: "mlsPdsEndpoint_\(coordinator.accountDidHash)")
         }
+        // Best-effort firehose witness endpoint configuration (`P0 S4`).
+        if let witnessEndpoint = QRDeviceRendezvousConfig.configuredWitnessEndpoint() {
+          try? await coordinator.setWitnessEndpoint(witnessEndpoint)
+        }
+        // Apply any in-memory P2 QR rendezvous sibling leaf admission proof handed off during sign-in.
+        if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
+          let proofJson = handoff.siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !proofJson.isEmpty {
+            try? await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+          }
+        }
         // An open that was cancelled, or that a reset overtook, must not be installed:
         // its database is being erased or already belongs to a newer coordinator.
         if Task.isCancelled || self.isErasingLocalMLSStorage {

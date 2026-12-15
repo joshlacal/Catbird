@@ -192,10 +192,10 @@ struct PairingQRPayload: Equatable, Sendable, CustomStringConvertible, CustomDeb
     var code: String?
     for item in queryItems {
       switch item.name {
-      case "s":
+      case "s", "session":
         guard sessionId == nil, let value = item.value else { return nil }
         sessionId = value
-      case "c":
+      case "c", "code":
         guard code == nil, let value = item.value else { return nil }
         code = value
       default:
@@ -496,6 +496,9 @@ final class BackupHubViewModel {
   var status: LabyrinthBackupStatus?
   var hasLoadedInitialStatus: Bool = false
   var recoveryMethods: [LabyrinthRecoveryMethodInfo] = []
+  /// Passkey virtual devices filtered to this app's WebAuthn RP ID (`passkey.catbird.blue`).
+  /// `nil` before queried (or in offline previews that do not inject RP-filtered bundles).
+  var compatiblePasskeyBundles: [PasskeyBundleView]?
   var pendingOtcSessions: [PendingOtcSessionInfo] = []
   var registeredDevices: [RegisteredDeviceInfo] = []
   var fetchedDeviceMetadataByID: [String: DeviceRowModel] = [:]
@@ -619,6 +622,30 @@ final class BackupHubViewModel {
   var hasPasskeyConfigured: Bool {
     status?.hasPasskeyPrf == true || serverHasPasskey == true
       || activeRecoveryMethods.contains(where: { $0.mechanism == "passkey" })
+  }
+
+  /// Whether the backup has at least one passkey registered for this app's WebAuthn RP ID
+  /// (`passkey.catbird.blue`). Falls back to `hasPasskeyConfigured` when RP filtering has not
+  /// yet loaded (e.g. offline previews or unreachable mailbox Space).
+  var hasCompatiblePasskeyForThisApp: Bool {
+    if let compatiblePasskeyBundles {
+      return !compatiblePasskeyBundles.isEmpty
+    }
+    return hasPasskeyConfigured
+  }
+
+  /// True when the account has a passkey configured on the backup, but zero passkeys match
+  /// Catbird's relying party (`passkey.catbird.blue`) — e.g. created in another ATProto client.
+  var hasIncompatibleExternalPasskeyOnly: Bool {
+    guard let compatiblePasskeyBundles else { return false }
+    return compatiblePasskeyBundles.isEmpty && hasPasskeyConfigured
+  }
+
+  /// Credential IDs eligible for passkey assertion on this app (`passkey.catbird.blue`).
+  var compatiblePasskeyCredentialIDs: [Data]? {
+    guard let compatiblePasskeyBundles else { return nil }
+    let ids = compatiblePasskeyBundles.map(\.credentialId).filter { !$0.isEmpty }
+    return ids.isEmpty ? nil : ids
   }
 
   var hasRecoveryCodeConfigured: Bool {
@@ -999,11 +1026,18 @@ final class BackupHubViewModel {
       )
       hasLoadedInitialStatus = true
 
-      if !isDeviceIdentityMismatch && latest.archiveEstablished {
-        await refreshEstablishedMetadata(
+      if !isDeviceIdentityMismatch {
+        await refreshCompatiblePasskeyBundles(
           coordinator: coordinator,
           expectedRefreshRevision: refreshRevision
         )
+        guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+        if latest.archiveEstablished {
+          await refreshEstablishedMetadata(
+            coordinator: coordinator,
+            expectedRefreshRevision: refreshRevision
+          )
+        }
       }
     case .failure(let error):
       hasLoadedInitialStatus = true
@@ -1041,6 +1075,20 @@ final class BackupHubViewModel {
     }
   }
 
+  func refreshCompatiblePasskeyBundles(
+    coordinator: MLSClientCoordinator,
+    expectedRefreshRevision: UInt64? = nil
+  ) async {
+    let revision = expectedRefreshRevision ?? statusRefreshRevision
+    guard !Task.isCancelled, revision == statusRefreshRevision,
+      let bundles = try? await coordinator.listPasskeyBundles(
+        forRpId: LabyrinthPasskeyPolicy.relyingParty
+      ),
+      !Task.isCancelled, revision == statusRefreshRevision
+    else { return }
+    compatiblePasskeyBundles = bundles
+  }
+
   func refreshRecoveryMethods(expectedRefreshRevision: UInt64? = nil) async {
     guard let coordinator else { return }
     let revision = expectedRefreshRevision ?? statusRefreshRevision
@@ -1051,6 +1099,10 @@ final class BackupHubViewModel {
     recoveryMethods = methods
     serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
       methods.map { ($0.mechanism, $0.revoked) }
+    )
+    await refreshCompatiblePasskeyBundles(
+      coordinator: coordinator,
+      expectedRefreshRevision: revision
     )
   }
 
@@ -1664,6 +1716,7 @@ final class BackupHubViewModel {
         if let methods = try? await coordinator.listRecoveryMethods() {
           recoveryMethods = methods
         }
+        await refreshCompatiblePasskeyBundles(coordinator: coordinator)
         statusBanner = String(localized: "Passkey added to protect your encrypted chat backup.")
         warningBanner = nil
         errorMessage = nil
@@ -1701,7 +1754,10 @@ final class BackupHubViewModel {
     )
 
     do {
-      let restored = try await passkeyService.restoreWithPasskey(accountDid: coordinator.accountDid)
+      let restored = try await passkeyService.restoreWithPasskey(
+        accountDid: coordinator.accountDid,
+        allowedCredentialIDs: compatiblePasskeyCredentialIDs
+      )
       applyRecoveryStatus(restored, accountDid: coordinator.accountDid, appState: appState)
       await refreshApprovalAndOutcome(restored: restored, appState: appState)
       return statusBanner

@@ -573,7 +573,7 @@ struct AccountDeletionCoordinator {
   }
 
   /// Erases all account data held by Catbird:
-  /// 1. Remote: Server-side Labyrinth/MLS erasure (`blue.catbird.labyrinth.deleteAccountData`) while
+  /// 1. Remote: Server-side Partridge/MLS erasure (`blue.catbird.partridge.deleteAccountData`) while
   ///    authenticated (unless explicitly performing a local-only wipe), plus Nest
   ///    gateway session/push revocation via `POST /auth/logout` using tokens resolved *before*
   ///    `removeAccount` wipes credentials.

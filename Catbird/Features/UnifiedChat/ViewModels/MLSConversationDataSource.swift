@@ -178,6 +178,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private static let fallbackDecoder = JSONDecoder()
 
   @ObservationIgnored private var confirmedMessages: [MLSMessageAdapter] = []
+  /// Inline non-blocking security notices injected from `PlatformChangeEvent` (`P0 S4`).
+  @ObservationIgnored private var securitySystemMessages: [MLSMessageAdapter] = []
+  @ObservationIgnored private var appliedSecurityEventIDs: Set<UInt64> = []
+  @ObservationIgnored private var lastObservedSecurityEventRevision: UInt64 = 0
   @ObservationIgnored private var confirmedIndexByID: [String: Int] = [:]
   private(set) var pendingSends: [PendingMLSSend] = []
   @ObservationIgnored private var pendingIDAliases: [String: String] = [:]
@@ -460,26 +464,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     confirmedIndexByID = byConfirmedIndex
 
-    if pendingSends.isEmpty && !hasAliasedDiffableID {
+    if pendingSends.isEmpty && securitySystemMessages.isEmpty && !hasAliasedDiffableID {
       messagesIndexByID = byConfirmedIndex
       messages = confirmedMessages
       return
     }
 
-    let visible: [MLSMessageAdapter]
-    if pendingSends.isEmpty {
-      visible = confirmedMessages
-    } else {
-      let pending = pendingAdapters(confirmedIndexByID: byConfirmedIndex)
-      if pending.isEmpty {
-        visible = confirmedMessages
-      } else {
-        var combined = confirmedMessages
-        combined.reserveCapacity(confirmedMessages.count + pending.count)
-        combined.append(contentsOf: pending)
-        visible = combined
-      }
-    }
+    let baseMessages = mergedConfirmedAndSecurityMessages()
+    let visible = appendPendingAdapters(to: baseMessages, confirmedIndexByID: byConfirmedIndex)
 
     var index: [String: Int] = [:]
     index.reserveCapacity(visible.count + pendingIDAliases.count)
@@ -491,6 +483,31 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     messagesIndexByID = index
     messages = visible
+  }
+
+  private func mergedConfirmedAndSecurityMessages() -> [MLSMessageAdapter] {
+    var baseMessages = confirmedMessages
+    guard !securitySystemMessages.isEmpty else { return baseMessages }
+    var existingIDs = Set(baseMessages.map(\.id))
+    var appended = false
+    for secMsg in securitySystemMessages where existingIDs.insert(secMsg.id).inserted {
+      baseMessages.append(secMsg)
+      appended = true
+    }
+    return appended ? MLSMessageAdapter.sortedForDisplay(baseMessages) : baseMessages
+  }
+
+  private func appendPendingAdapters(
+    to baseMessages: [MLSMessageAdapter],
+    confirmedIndexByID: [String: Int]
+  ) -> [MLSMessageAdapter] {
+    guard !pendingSends.isEmpty else { return baseMessages }
+    let pending = pendingAdapters(confirmedIndexByID: confirmedIndexByID)
+    guard !pending.isEmpty else { return baseMessages }
+    var combined = baseMessages
+    combined.reserveCapacity(baseMessages.count + pending.count)
+    combined.append(contentsOf: pending)
+    return combined
   }
 
   /// Fast O(1) incremental append when a single display adapter is appended and no pending sends exist.
@@ -998,7 +1015,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     guard !isObservingCoordinator else { return }
     isObservingCoordinator = true
     lastObservedChangeRevision = coordinator.changeRevision
+    lastObservedSecurityEventRevision = coordinator.securityEventRevision
     lastObservedDarwinWakeupCount = coordinator.darwinWakeupCount
+    syncSecurityEventsFromCoordinator(coordinator)
     observeNextCoordinatorChange(coordinator, observationID: observationID)
     startActiveConversationLiveSyncIfNeeded(coordinator, observationID: observationID)
   }
@@ -1052,51 +1071,160 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     withObservationTracking {
       _ = coordinator.changeRevision
+      _ = coordinator.securityEventRevision
       _ = coordinator.darwinWakeupCount
     } onChange: { [weak self, weak coordinator] in
       Task { @MainActor [weak self, weak coordinator] in
         guard let self, let coordinator, self.observationID == observationID else { return }
-        let currentRev = coordinator.changeRevision
-        let currentDarwin = coordinator.darwinWakeupCount
-        let revDelta = currentRev &- self.lastObservedChangeRevision
-        let darwinDelta = currentDarwin - self.lastObservedDarwinWakeupCount
-        self.lastObservedChangeRevision = currentRev
-        self.lastObservedDarwinWakeupCount = currentDarwin
-        self.observeNextCoordinatorChange(coordinator, observationID: observationID)
-
-        if darwinDelta == 0 && revDelta == 0 {
-          return
-        }
-
-        var needsConsentCheck = true
-        if darwinDelta == 0 && revDelta == 1, let event = coordinator.lastChangeEvent {
-          switch event {
-          case .messagesUpdated(let updatedConvoId):
-            guard updatedConvoId == self.conversationId else { return }
-            needsConsentCheck = !(
-              self.hasResolvedConsent
-                && !self.isPendingRequest
-                && self.conversationRecoveryState == .healthy
-            )
-          case .groupMetadataUpdated(let updatedConvoId):
-            guard updatedConvoId == self.conversationId else { return }
-            return
-          case .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded,
-               .inviteLinksUpdated, .joinRequestsUpdated:
-            return
-          case .conversationsUpdated, .requestsUpdated, .resumed:
-            needsConsentCheck = true
-          }
-        }
-
-        await self.refreshFromCoordinator(
-          coordinator,
-          observationID: observationID,
-          needsConsentCheck: needsConsentCheck,
-          allowRemoteReadAck: true
-        )
+        await self.handleObservedCoordinatorChange(coordinator, observationID: observationID)
       }
     }
+  }
+
+  private func handleObservedCoordinatorChange(
+    _ coordinator: MLSClientCoordinator,
+    observationID: UUID
+  ) async {
+    let currentRev = coordinator.changeRevision
+    let currentSecRev = coordinator.securityEventRevision
+    let currentDarwin = coordinator.darwinWakeupCount
+    let revDelta = currentRev &- lastObservedChangeRevision
+    let secDelta = currentSecRev &- lastObservedSecurityEventRevision
+    let darwinDelta = currentDarwin - lastObservedDarwinWakeupCount
+    lastObservedChangeRevision = currentRev
+    lastObservedSecurityEventRevision = currentSecRev
+    lastObservedDarwinWakeupCount = currentDarwin
+    observeNextCoordinatorChange(coordinator, observationID: observationID)
+
+    if secDelta > 0 {
+      syncSecurityEventsFromCoordinator(coordinator)
+    }
+    guard darwinDelta != 0 || revDelta != 0 else { return }
+
+    let needsConsentCheck: Bool
+    if darwinDelta == 0 && revDelta == 1, let event = coordinator.lastChangeEvent {
+      guard let consentCheck = consentCheckRequirement(forSingleChangeEvent: event) else {
+        return
+      }
+      needsConsentCheck = consentCheck
+    } else {
+      needsConsentCheck = true
+    }
+
+    await refreshFromCoordinator(
+      coordinator,
+      observationID: observationID,
+      needsConsentCheck: needsConsentCheck,
+      allowRemoteReadAck: true
+    )
+  }
+
+  /// Returns `nil` when `event` does not require reloading this conversation's messages, or a
+  /// `Bool` indicating whether consent state should also be re-checked during the refresh.
+  private func consentCheckRequirement(forSingleChangeEvent event: PlatformChangeEvent) -> Bool? {
+    switch event {
+    case .messagesUpdated(let updatedConvoId):
+      guard updatedConvoId == conversationId else { return nil }
+      return !(hasResolvedConsent && !isPendingRequest && conversationRecoveryState == .healthy)
+    case .groupMetadataUpdated, .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded,
+      .inviteLinksUpdated, .joinRequestsUpdated, .unrecognizedOwnDeviceDetected,
+      .unexpectedOwnLeafAdded, .peerDeviceAdded, .peerIdentityKeyChanged:
+      return nil
+    case .conversationsUpdated, .requestsUpdated, .resumed:
+      return true
+    }
+  }
+
+  /// Translates `PlatformChangeEvent` security notices recorded on `coordinator` into
+  /// non-blocking inline system messages for this conversation (`P0 S4`).
+  func syncSecurityEventsFromCoordinator(_ coordinator: MLSClientCoordinator) {
+    applySecurityEvents(coordinator.recentSecurityEvents)
+  }
+
+  func applySecurityEvents(_ events: [MLSSecurityChangeEvent]) {
+    let participantSet = Set(participantDIDs.map { MLSProfileEnricher.canonicalDID($0) })
+    var didAppend = false
+    for entry in events where !appliedSecurityEventIDs.contains(entry.id) {
+      guard let systemMessage = makeSecuritySystemMessage(for: entry, participantSet: participantSet) else {
+        continue
+      }
+      appliedSecurityEventIDs.insert(entry.id)
+      securitySystemMessages.append(makeSecuritySystemAdapter(for: systemMessage))
+      didAppend = true
+    }
+    if didAppend {
+      rebuildVisibleMessages()
+    }
+  }
+
+  private func makeSecuritySystemMessage(
+    for entry: MLSSecurityChangeEvent,
+    participantSet: Set<String>
+  ) -> MLSSystemMessage? {
+    switch entry.event {
+    case .peerDeviceAdded(let cid, let peerDid, let deviceId) where cid == conversationId:
+      return MLSSystemMessage(
+        id: "mls-sec-\(entry.id)",
+        conversationId: conversationId,
+        type: .deviceAdded,
+        timestamp: entry.occurredAt,
+        actorDID: nil,
+        targetDID: MLSProfileEnricher.canonicalDID(peerDid),
+        infoText: String(deviceId.prefix(8))
+      )
+    case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
+      return MLSSystemMessage(
+        id: "mls-sec-\(entry.id)",
+        conversationId: conversationId,
+        type: .unexpectedOwnLeafAdded,
+        timestamp: entry.occurredAt,
+        actorDID: nil,
+        targetDID: currentUserRootDID,
+        infoText: String(deviceId.prefix(8))
+      )
+    case .peerIdentityKeyChanged(let peerDid):
+      let canonicalPeer = MLSProfileEnricher.canonicalDID(peerDid)
+      guard !canonicalPeer.isEmpty, participantSet.contains(canonicalPeer) else { return nil }
+      return MLSSystemMessage(
+        id: "mls-sec-\(entry.id)",
+        conversationId: conversationId,
+        type: .peerIdentityKeyChanged,
+        timestamp: entry.occurredAt,
+        actorDID: nil,
+        targetDID: canonicalPeer,
+        infoText: nil
+      )
+    default:
+      return nil
+    }
+  }
+
+  private func makeSecuritySystemAdapter(for systemMessage: MLSSystemMessage) -> MLSMessageAdapter {
+    let displayText = systemMessage.displayText(
+      profiles: profileCache,
+      currentUserDID: currentUserRootDID
+    )
+    return MLSMessageAdapter(
+      id: systemMessage.id,
+      convoID: conversationId,
+      text: displayText,
+      senderDID: systemMessage.targetDID ?? currentUserRootDID,
+      currentUserDID: currentUserDID,
+      sentAt: systemMessage.timestamp,
+      isSystemMessage: true,
+      isEdited: false,
+      editedAt: nil,
+      senderProfile: nil,
+      reactions: [],
+      embed: nil,
+      replyToMessageID: nil,
+      replyContext: nil,
+      sendState: .sent,
+      epoch: 0,
+      sequence: 0,
+      diffableID: nil,
+      precomputedIsFromCurrentUser: false
+    )
   }
 
   private func refreshFromCoordinator(

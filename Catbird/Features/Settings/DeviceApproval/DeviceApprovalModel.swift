@@ -6,6 +6,28 @@ import PetrelCatbird
 
 // MARK: - Loading
 
+extension DeviceSecurityRow {
+  init(registered: RegisteredDeviceInfo) {
+    self.init(
+      deviceId: registered.deviceId,
+      deviceName: registered.deviceName,
+      status: registered.status,
+      isCurrentDevice: registered.isCurrentDevice,
+      unrecognized: registered.unrecognized
+    )
+  }
+
+  init(approvalRow: OwnDeviceApprovalRow) {
+    self.init(
+      deviceId: approvalRow.deviceId,
+      deviceName: approvalRow.deviceName,
+      status: approvalRow.status.rawValue,
+      isCurrentDevice: false,
+      unrecognized: false
+    )
+  }
+}
+
 extension OwnDeviceApprovalRow {
   /// A row from the chat library's signed device list, or nil for a row the chat server
   /// didn't report (`pds_only`, `ds_unavailable`) or a status this screen doesn't know.
@@ -90,6 +112,9 @@ final class DeviceApprovalModel {
   }
 
   private(set) var state: DeviceApprovalState?
+  /// Persistent non-dismissible security alert whenever any sibling is unrecognized,
+  /// `pds_only`, `witness_only`, or `pending_approval`.
+  private(set) var securityAlert: DeviceSecurityAlert?
   var presentedSheet: Sheet?
   let signOutPreflight = SignOutPreflightCoordinator()
   private(set) var restoreQueued = false
@@ -98,13 +123,23 @@ final class DeviceApprovalModel {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "DeviceApproval")
 
-  init(initialState: DeviceApprovalState? = nil) {
+  init(
+    initialState: DeviceApprovalState? = nil,
+    initialSecurityAlert: DeviceSecurityAlert? = nil
+  ) {
     self.state = initialState
+    self.securityAlert = initialSecurityAlert
   }
 
   var copy: DeviceApprovalCopy? {
     guard let state else { return nil }
     return DeviceApprovalCopy.make(for: state, restoreQueued: restoreQueued)
+  }
+
+  /// True when either the persistent device security banner or the device approval card
+  /// should be shown at the top of Messages.
+  var hasVisibleBanner: Bool {
+    securityAlert != nil || copy != nil
   }
 
   /// Restarts the self-approval wait whenever the due date or the queued restore changes.
@@ -115,55 +150,94 @@ final class DeviceApprovalModel {
 
   func refresh(appState: AppState, now: Date = Date()) async {
     guard appState.isMLSRuntimeAllowed,
-          let deviceId = AppState.existingMLSDeviceID(for: appState.userDID)
+      let deviceId = AppState.existingMLSDeviceID(for: appState.userDID)
     else {
       state = nil
+      securityAlert = nil
       restoreQueued = false
       return
     }
 
-    var loaded: DeviceApprovalState?
+    let snapshot: (state: DeviceApprovalState?, alert: DeviceSecurityAlert?)
     var queued = false
     if let coordinator = await appState.getOrOpenMLSCoordinator() {
-      do {
-        // Single signed `listDevices()` pass computes approval state AND verifies signer identity,
-        // avoiding the redundant back-to-back `getOwnDevices` request pair.
-        let registeredDevices = try await coordinator.listDevices()
-        if appState.mlsDeviceIdentityMismatch {
-          appState.mlsDeviceIdentityMismatch = false
-        }
-        let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
-        if !rows.isEmpty {
-          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
-        } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
-          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
-        }
-      } catch {
-        if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
-          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
-        }
-        // `loaded` is non-nil only when the server's device list holds this device.
-        let currentDeviceKnownOnServer = loaded != nil
-        // A refused signed read alone is not a mismatch: an expired session, a replayed
-        // request and a device awaiting approval are all refused the same way.
-        if AppState.isDeviceIdentityMismatchError(error)
-          || (AppState.isUnenrolledSignerError(error) && currentDeviceKnownOnServer)
-        {
-          logger.error("Signed device check detected identity mismatch: \(error.localizedDescription, privacy: .public)")
-          appState.mlsDeviceIdentityMismatch = true
-        }
-      }
-      if let loaded, loaded.isPending,
-         let status = try? await coordinator.labyrinthStatus() {
+      snapshot = await loadSignedSnapshot(
+        coordinator: coordinator,
+        appState: appState,
+        deviceId: deviceId,
+        now: now
+      )
+      if let loaded = snapshot.state, loaded.isPending,
+        let status = try? await coordinator.labyrinthStatus()
+      {
         queued = status.pendingDirectoryEpoch != nil
       }
-    } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
-      loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+    } else {
+      snapshot = await loadUnsignedSnapshot(appState: appState, deviceId: deviceId, now: now)
     }
-    // Set both together, so the view never sees a brief "nothing queued" that would restart
-    // the self-approval task and publish again in a loop.
-    state = loaded
+
+    // Set together so the view never sees a transient gap that restarts self-approval tasks.
+    state = snapshot.state
+    securityAlert = snapshot.alert
     restoreQueued = queued
+  }
+
+  private func loadSignedSnapshot(
+    coordinator: MLSClientCoordinator,
+    appState: AppState,
+    deviceId: String,
+    now: Date
+  ) async -> (state: DeviceApprovalState?, alert: DeviceSecurityAlert?) {
+    do {
+      // Single signed `listDevices()` pass computes approval state, witness/ghost-device
+      // security alerts, AND verifies signer identity.
+      let registeredDevices = try await coordinator.listDevices()
+      if appState.mlsDeviceIdentityMismatch {
+        appState.mlsDeviceIdentityMismatch = false
+      }
+      var loadedAlert = DeviceSecurityAlert.evaluate(
+        currentDeviceId: deviceId,
+        rows: registeredDevices.map(DeviceSecurityRow.init(registered:))
+      )
+      let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
+      if !rows.isEmpty {
+        return (DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now), loadedAlert)
+      }
+      let fallback = await loadUnsignedSnapshot(appState: appState, deviceId: deviceId, now: now)
+      if loadedAlert == nil {
+        loadedAlert = fallback.alert
+      }
+      return (fallback.state, loadedAlert)
+    } catch {
+      let fallback = await loadUnsignedSnapshot(appState: appState, deviceId: deviceId, now: now)
+      // `fallback.state` is non-nil only when the server's device list holds this device.
+      let currentDeviceKnownOnServer = fallback.state != nil
+      // A refused signed read alone is not a mismatch: an expired session, a replayed
+      // request and a device awaiting approval are all refused the same way.
+      if AppState.isDeviceIdentityMismatchError(error)
+        || (AppState.isUnenrolledSignerError(error) && currentDeviceKnownOnServer)
+      {
+        logger.error("Signed device check detected identity mismatch: \(error.localizedDescription, privacy: .public)")
+        appState.mlsDeviceIdentityMismatch = true
+      }
+      return fallback
+    }
+  }
+
+  private func loadUnsignedSnapshot(
+    appState: AppState,
+    deviceId: String,
+    now: Date
+  ) async -> (state: DeviceApprovalState?, alert: DeviceSecurityAlert?) {
+    guard let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) else {
+      return (nil, nil)
+    }
+    let loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+    let alert = DeviceSecurityAlert.evaluate(
+      currentDeviceId: deviceId,
+      rows: unsigned.rows.map(DeviceSecurityRow.init(approvalRow:))
+    )
+    return (loaded, alert)
   }
 
   /// When the last automatic publish of the queued restore ran. Automatic tries wait

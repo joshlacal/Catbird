@@ -78,7 +78,7 @@ struct EncryptedChatPermissionFailureTests {
       "Gateway session has expired. Please log in again.",
       "Gateway upgrade is temporarily unavailable. Please try again later.",
       "Network error: offline",
-      "space:blue.catbird.labyrinth.mailbox?action=read",
+      "space:blue.catbird.partridge.mailbox?action=read"
     ]
     for input in inputs {
       let failure = EncryptedChatPermissionFailure(error: GatewayPermissionError.upgradeFailed(input))

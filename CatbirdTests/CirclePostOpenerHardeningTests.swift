@@ -36,13 +36,13 @@ extension CirclePostOpenerTests {
   func liveResolverPassesRawRecordBytes() throws {
     let head = Data(repeating: 0x5A, count: 32).base64EncodedString()
     let raw = """
-      {"$type":"blue.catbird.labyrinth.mailboxKeys", "current":{"epochNumber":3,\
+      {"$type":"blue.catbird.partridge.mailboxKeys", "current":{"epochNumber":3,\
       "epochHead":{"$bytes":"\(head)"},"futureField":1},"attestation":{"sig":{"$bytes":"AAEC"}},\
       "futureTop":"x"}
       """
     let body = Data(
       """
-      {"uri":"at://did:plc:bob/blue.catbird.labyrinth.mailboxKeys/self",\
+      {"uri":"at://did:plc:bob/blue.catbird.partridge.mailboxKeys/self",\
       "cid":"\(CID.fromDAGCBOR(Data("mk".utf8)).string)","value":\(raw)}
       """.utf8)
 

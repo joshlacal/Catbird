@@ -153,3 +153,13 @@ Reversible until: `raw_symbol_effect` and `raw_transition` reach 0 across phased
 Use the approved forward wing and shorter body for the interactive mascot and its launch still. The home screen icon stays unchanged. A weighted neck keeps the crown continuous with the back as the face turns. Keeping the existing eye and beak pivots preserves his expressions and chirp timing. A tail tap adds two tail flicks to the usual response. Three quick taps spread both wings on a double hop. The app and system Reduce Motion settings both select the same quiet pose.
 
 The model, motion controls, launch art and tests travel together in one local change. Reverting it restores the previous mascot. See `tools/bird-art/README.md` for the export and verification steps.
+
+## 2026-12-14 · Keep My Place in Following and lists
+
+On iPhone and iPad, make reading continuity an optional device setting under Feeds. People who enable it can pull to refresh and read upward from the previously visible post. Home and the new posts button still let them jump to the latest post. Leave the switch off by default to preserve the existing refresh gesture.
+
+[Bluesky's timeline and list API change](https://github.com/bluesky-social/atproto/pull/5493) lets the client fetch a newer range using a server cursor. Use that boundary only while its original feed head remains loaded. Retain the ordinary older-page cursor and fall back to overlapping pages when a boundary is unavailable. Do not infer stable ordering from a sample of a custom generator.
+
+Keep the post identity, offset and timestamp on the device, separated by account, feed and iPad window. Limit the history to 32 positions, ignore positions older than a day and clear them when the switch is turned off. The app can search up to four additional pages through normal filtering. If the post is gone or too far back, open at the latest posts. Any new scroll takes precedence.
+
+This choice is provisional until merge. Change the supported feeds in FetchType.supportsReadingPosition and the retention window in FeedReadingPosition. No server migration is involved.

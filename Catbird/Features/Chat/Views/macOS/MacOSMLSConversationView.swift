@@ -48,6 +48,8 @@
     @State var showingGroupInfo = false
     @State var showingLabyrinthSettings = false
     @State var showingChatCheckup = false
+    @State var showingDeviceManagementSheet = false
+    @State var peerRepinTarget: MLSPeerRepinTarget?
     @State private var showingLeaveConfirmation = false
     @State private var blockTarget: MLSConversationModerationTarget?
     @State private var memberToRemove: MLSParticipantViewModel?
@@ -65,32 +67,6 @@
       self.conversationId = conversationId
       self._pendingInspectorConvoId = pendingInspectorConvoId
       _controller = State(initialValue: MLSConversationDetailController(conversationId: conversationId))
-    }
-
-    var chatNavigationPath: Binding<CatbirdNavigationPath> {
-      sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
-    }
-
-    var isComposerDisabled: Bool {
-      guard let dataSource = controller.dataSource else { return true }
-      return dataSource.isSendBlockedByRecovery
-        || dataSource.isWaitingForGroupMembers
-        || voiceSender.isUploading
-        || (controller.imageSender?.isUploading == true)
-    }
-
-    var isUploadingAttachment: Bool {
-      (controller.imageSender?.isUploading == true) || voiceSender.isUploading
-    }
-
-    var displayTitle: String {
-      controller.displayTitle(
-        currentUserDID: appState.userDID,
-        fallback: String(
-          localized: "Encrypted Chat",
-          comment: "Fallback navigation title for an unnamed encrypted chat"
-        )
-      )
     }
 
     var body: some View {
@@ -254,6 +230,34 @@
         .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
           controller.handleCoordinatorChangeEvent(event, appState: appState)
         }
+        .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+          controller.syncSecurityAlerts(
+            from: appState.mlsCoordinator,
+            currentUserDID: appState.userDID
+          )
+        }
+        .onChange(of: controller.memberDIDs) { _, _ in
+          controller.syncSecurityAlerts(
+            from: appState.mlsCoordinator,
+            currentUserDID: appState.userDID
+          )
+        }
+        .sheet(isPresented: $showingDeviceManagementSheet) {
+          NavigationStack {
+            DeviceManagementView(showsModalDoneButton: true)
+          }
+          .environment(appState)
+          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+        }
+        .sheet(item: $peerRepinTarget) { target in
+          MLSPeerRepinSheet(
+            target: target,
+            coordinator: appState.mlsCoordinator
+          ) { repinnedDID in
+            controller.markPeerRepinned(repinnedDID)
+          }
+          .environment(appState)
+        }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
           if let targetID = note.object as? String, targetID == conversationId {
             showingGroupInfo = true
@@ -278,8 +282,36 @@
           emojiPickerMessageID = nil
         }
     }
+  }
 
-    private func consumePendingInspectorRequest() {
+  extension MacOSMLSOrdinaryConversationView {
+    var chatNavigationPath: Binding<CatbirdNavigationPath> {
+      sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+    }
+
+    var isComposerDisabled: Bool {
+      guard let dataSource = controller.dataSource else { return true }
+      return dataSource.isSendBlockedByRecovery
+        || dataSource.isWaitingForGroupMembers
+        || voiceSender.isUploading
+        || (controller.imageSender?.isUploading == true)
+    }
+
+    var isUploadingAttachment: Bool {
+      (controller.imageSender?.isUploading == true) || voiceSender.isUploading
+    }
+
+    var displayTitle: String {
+      controller.displayTitle(
+        currentUserDID: appState.userDID,
+        fallback: String(
+          localized: "Encrypted Chat",
+          comment: "Fallback navigation title for an unnamed encrypted chat"
+        )
+      )
+    }
+
+    fileprivate func consumePendingInspectorRequest() {
       if pendingInspectorConvoId == conversationId {
         showingGroupInfo = true
         pendingInspectorConvoId = nil

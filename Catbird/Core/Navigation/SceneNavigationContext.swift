@@ -100,7 +100,7 @@ final class SceneNavigationContext {
   let navigationManager: AppNavigationManager
   let urlHandler: URLHandler
   let composerEditingSession: SceneComposerEditingSession
-  let feedViewportStore = FeedViewportStore()
+  let feedViewportStore: FeedViewportStore
   let activeTileCoordinator = ActiveTileCoordinator()
 
   var pendingSearchRequest: AppState.SearchRequest?
@@ -143,6 +143,7 @@ final class SceneNavigationContext {
     self.appState = appState
     self.accountDID = appState.userDID
     self.sceneID = sceneID
+    self.feedViewportStore = FeedViewportStore(sceneID: sceneID)
     self.composerEditingSession = composerEditingSession
       ?? SceneComposerEditingSession(appState: appState, sceneID: sceneID)
     self.navigationManager = AppNavigationManager()

@@ -186,7 +186,29 @@ protocol BackupPasskeyArchiveClient: Sendable {
   func prepareLabyrinthArchive() async throws -> LabyrinthBackupStatus?
   func listRecoveryMethods() async throws -> [LabyrinthRecoveryMethodInfo]
   func registerPasskeyPrf(credentialId: Data, prfOutput32: Data) async throws -> LabyrinthBackupStatus
+  func registerPasskeyPrf(
+    credentialId: Data,
+    prfOutput32: Data,
+    rpId: String?
+  ) async throws -> LabyrinthBackupStatus
+  func listPasskeyBundles(forRpId rpId: String) async throws -> [PasskeyBundleView]
   func restoreWithPasskeyPrf(credentialId: Data, prfOutput32: Data) async throws -> LabyrinthBackupStatus
+}
+
+extension BackupPasskeyArchiveClient {
+  func registerPasskeyPrf(
+    credentialId: Data,
+    prfOutput32: Data,
+    rpId: String?
+  ) async throws -> LabyrinthBackupStatus {
+    _ = rpId
+    return try await registerPasskeyPrf(credentialId: credentialId, prfOutput32: prfOutput32)
+  }
+
+  func listPasskeyBundles(forRpId rpId: String) async throws -> [PasskeyBundleView] {
+    _ = rpId
+    return []
+  }
 }
 
 extension MLSClientCoordinator: BackupPasskeyArchiveClient {}
@@ -302,20 +324,35 @@ struct BackupPasskeyCoordinator {
       secret32 = assertedOutput
     }
 
-    // 4. Register on backup server.
+    // 4. Register on backup server with this app's WebAuthn RP ID (`passkey.catbird.blue`).
     let updatedStatus = try await archiveClient.registerPasskeyPrf(
       credentialId: registration.credentialID,
-      prfOutput32: secret32
+      prfOutput32: secret32,
+      rpId: LabyrinthPasskeyPolicy.relyingParty
     )
     return .registered(updatedStatus)
   }
 
-  func restoreWithPasskey(accountDid: String) async throws -> LabyrinthBackupStatus {
+  func restoreWithPasskey(
+    accountDid: String,
+    allowedCredentialIDs: [Data]? = nil
+  ) async throws -> LabyrinthBackupStatus {
+    let resolvedAllowedIDs: [Data]?
+    if let allowedCredentialIDs {
+      resolvedAllowedIDs = allowedCredentialIDs.isEmpty ? nil : allowedCredentialIDs
+    } else if let bundles = try? await archiveClient.listPasskeyBundles(
+      forRpId: LabyrinthPasskeyPolicy.relyingParty
+    ) {
+      let matching = bundles.map(\.credentialId).filter { !$0.isEmpty }
+      resolvedAllowedIDs = matching.isEmpty ? nil : matching
+    } else {
+      resolvedAllowedIDs = nil
+    }
     let salt = LabyrinthPasskeyPolicy.prfSalt(forAccountDid: accountDid)
     let assertion = try await authDriver.assert(
       accountDid: accountDid,
       salt: salt,
-      allowedCredentialIDs: nil
+      allowedCredentialIDs: resolvedAllowedIDs
     )
     guard !assertion.credentialID.isEmpty else {
       throw BackupPasskeyError.invalidCredential

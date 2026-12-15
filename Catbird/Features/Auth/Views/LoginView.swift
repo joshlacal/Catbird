@@ -80,6 +80,7 @@ struct LoginView: View {
     @State private var showDebugInfo = false
     @State private var biometricAuthAvailable = false
     @State private var showSavedAccounts = false
+  @State private var showQRDeviceLogin = false
     @State private var hasEnteredSignedOutAccountSwitcher = false
     @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
@@ -431,6 +432,15 @@ struct LoginView: View {
             AccountSwitcherView()
                 .environment(appStateManager)
         }
+    .sheet(isPresented: $showQRDeviceLogin) {
+      QRDeviceLoginSheet(
+        onContinueWithStandardSignIn: { did in
+          handle = did
+          showLoginProviderPicker = false
+          enterAuthModeAfterAgreement(.login)
+        }
+      )
+    }
     .sheet(item: $supportSheetRequest) { supportReportSheet(for: $0) }
         .sheet(isPresented: isShowingAgreement) {
             CommunityStandardsAgreementView(
@@ -881,6 +891,23 @@ struct LoginView: View {
             }
             .modifier(PrimaryButtonModifier())
             .accessibilityIdentifier("login.createAccount")
+
+      // Sign In with Another Device (P2 QR Rendezvous)
+      Button {
+        guard authMode == .selection, !isLoggingIn else { return }
+        showQRDeviceLogin = true
+      } label: {
+        Label(
+          String(
+            localized: "Sign In with Another Device",
+            comment: "Button on sign-in screen to pair and log in by displaying a QR code for an existing device"
+          ),
+          systemImage: "qrcode"
+        )
+      }
+      .modifier(SecondaryAuthButtonModifier(size: .lg, fullWidth: true))
+      .disabled(isLoggingIn || appStateManager.authentication.state.isAuthenticating)
+      .accessibilityIdentifier("login.signInWithAnotherDevice")
             
             // Only offer Saved Accounts when the switcher has accounts to show.
             if !isAddingNewAccount && !appStateManager.authentication.availableAccounts.isEmpty {

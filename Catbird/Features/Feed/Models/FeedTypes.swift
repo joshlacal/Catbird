@@ -107,6 +107,15 @@ enum FetchType: Hashable, Sendable, CustomStringConvertible {
     }
   }
 
+  /// Bluesky explicitly supports startCursor/since on these two feeds. Custom
+  /// generators can reorder their results, even if one page looks chronological.
+  var supportsReadingPosition: Bool {
+    switch self {
+    case .timeline, .list: true
+    case .feed, .author, .likes: false
+    }
+  }
+
   /// Returns true if this feed type displays content in chronological order
   var isChronological: Bool {
     switch self {

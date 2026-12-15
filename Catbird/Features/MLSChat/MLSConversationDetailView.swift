@@ -84,6 +84,8 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var showingJoinRequestsSheet = false
   @State private var startGroupPrefill: EncryptedGroupPrefill?
   @State private var soloDMShareLink: MLSInviteRoutingLink?
+    @State private var showingDeviceManagementSheet = false
+    @State private var peerRepinTarget: MLSPeerRepinTarget?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSConversationDetail")
 
@@ -388,6 +390,22 @@ struct MLSOrdinaryConversationDetailView: View {
       )
       .environment(appState)
     }
+      .sheet(isPresented: $showingDeviceManagementSheet) {
+        NavigationStack {
+          DeviceManagementView(showsModalDoneButton: true)
+        }
+        .environment(appState)
+        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+      }
+      .sheet(item: $peerRepinTarget) { target in
+        MLSPeerRepinSheet(
+          target: target,
+          coordinator: appState.mlsCoordinator
+        ) { repinnedDID in
+          controller.markPeerRepinned(repinnedDID)
+        }
+        .environment(appState)
+      }
     .sheet(item: $blockTarget) { target in
       BlockChatSenderSheet(
         senderDid: target.did,
@@ -528,6 +546,18 @@ struct MLSOrdinaryConversationDetailView: View {
     .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
       controller.handleCoordinatorChangeEvent(event, appState: appState)
     }
+      .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+        controller.syncSecurityAlerts(
+          from: appState.mlsCoordinator,
+          currentUserDID: appState.userDID
+        )
+      }
+      .onChange(of: controller.memberDIDs) { _, _ in
+        controller.syncSecurityAlerts(
+          from: appState.mlsCoordinator,
+          currentUserDID: appState.userDID
+        )
+      }
     .onReceive(NotificationCenter.default.publisher(for: ChatDraftHandoff.didStoreDraft)) { _ in
       consumePendingChatDraft()
     }
@@ -574,8 +604,12 @@ struct MLSOrdinaryConversationDetailView: View {
     let showsPendingJoinRequests = controller.isInviteLinkAdmin && pendingJoinCount > 0
     let showsUploading = imageSender?.isUploading == true
     let showsSyncIncomplete = appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+      let showsSecurityBanners =
+        !controller.unexpectedOwnLeafDeviceIDs.isEmpty
+        || !controller.peerKeyChangeDIDs.isEmpty
 
     let hasAnyBanner = dataSource.isRemovedFromGroup
+        || showsSecurityBanners
       || blockedNotice != nil
       || hasSoloInvite
       || showsWaitingForMembers
@@ -588,6 +622,20 @@ struct MLSOrdinaryConversationDetailView: View {
 
     if hasAnyBanner {
       VStack(spacing: Space.sm) {
+          if showsSecurityBanners {
+            MLSConversationSecurityBanners(
+              unexpectedOwnLeafDeviceIDs: controller.unexpectedOwnLeafDeviceIDs,
+              peerKeyChangeDIDs: controller.peerKeyChangeDIDs,
+              peerDisplayName: { controller.peerDisplayName(for: $0) },
+              onReviewDevices: { showingDeviceManagementSheet = true },
+              onReviewPeerKey: { peerDID in
+                peerRepinTarget = MLSPeerRepinTarget(
+                  peerDID: peerDID,
+                  displayName: controller.peerDisplayName(for: peerDID)
+                )
+              }
+            )
+          }
         if dataSource.isRemovedFromGroup {
           CatbirdNotice(
             tone: .warning,

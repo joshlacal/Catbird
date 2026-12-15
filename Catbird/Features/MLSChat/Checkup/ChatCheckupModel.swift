@@ -87,10 +87,14 @@ final class ChatCheckupModel {
       snapshot.connection = .deviceNotSetUp
       return snapshot
     }
+    var signedRegistered: [RegisteredDeviceInfo]?
     var signedRows: [OwnDeviceApprovalRow]?
     var signedError: Error?
     do {
-      signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+      let registered = try await coordinator.listDevices()
+      signedRegistered = registered
+      let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+      signedRows = mapped.isEmpty ? nil : mapped
       if appState.mlsDeviceIdentityMismatch {
         appState.mlsDeviceIdentityMismatch = false
       }
@@ -103,7 +107,10 @@ final class ChatCheckupModel {
       switch outcome {
       case .reenrolled:
         do {
-          signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+          let registered = try await coordinator.listDevices()
+          signedRegistered = registered
+          let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+          signedRows = mapped.isEmpty ? nil : mapped
           signedError = nil
           if appState.mlsDeviceIdentityMismatch {
             appState.mlsDeviceIdentityMismatch = false
@@ -188,13 +195,44 @@ final class ChatCheckupModel {
     }
     if approval == .revoked { return snapshot }
 
-    // Old devices.
+    // Old, unrecognized, PDS-only, and witness-anomaly devices.
     currentItem = .devices
     snapshot.staleDevices = ChatCheckup.staleDevices(
       currentDeviceId: deviceId,
       rows: devices.rows,
       now: Date()
     )
+    if let signedRegistered {
+      let currentKey = deviceId.lowercased()
+      let otherRegistered = signedRegistered.filter {
+        !$0.isCurrentDevice
+          && $0.deviceId.lowercased() != currentKey
+          && $0.deviceName != "federated-group-device"
+          && $0.status != "revoked"
+      }
+      func peer(from reg: RegisteredDeviceInfo) -> DeviceApprovalPeer {
+        let row = DeviceSecurityRow(registered: reg)
+        return DeviceApprovalPeer(
+          deviceId: reg.deviceId,
+          displayName: row.displayName,
+          name: reg.deviceName,
+          addedAt: DeviceRowModel.parseISO8601(reg.createdAt),
+          lastActiveAt: DeviceRowModel.parseISO8601(reg.lastActiveAt)
+        )
+      }
+      snapshot.witnessAnomalyDevices =
+        otherRegistered
+        .filter { $0.status == "witness_only" }
+        .map(peer(from:))
+      snapshot.pdsOnlyDevices =
+        otherRegistered
+        .filter { $0.status == "pds_only" }
+        .map(peer(from:))
+      snapshot.unrecognizedDevices =
+        otherRegistered
+        .filter { $0.unrecognized && $0.status != "witness_only" }
+        .map(peer(from:))
+    }
 
     // Backup. A change that hasn't reached the account's server is sent again.
     currentItem = .backup
@@ -307,59 +345,8 @@ final class ChatCheckupModel {
     "\(String(describing: error)) \(error.localizedDescription)".contains("DeviceRevoked")
   }
 
-  // MARK: Actions
-
-  /// Turns encrypted chat on, then checks again.
-  func turnOnChat(appState: AppState) async {
-    await act(appState: appState) {
-      try await appState.optInToMLSChat()
-      return nil
-    }
-  }
-
-  /// Asks the account's server for the permissions encrypted chat needs, then checks again.
-  func allowAccess(
-    appState: AppState,
-    present: @escaping @MainActor (URL) async throws -> URL
-  ) async {
-    await act(appState: appState) {
-      await appState.reauthorizeSpacesForMLS(present: present)?.message
-    }
-  }
-
-  /// Approves one of the account's devices from this one, then checks again.
-  func approve(_ peer: DeviceApprovalPeer, appState: AppState) async {
-    await act(appState: appState) {
-      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-        return DeviceApprovalFailure.notReady.message
-      }
-      do {
-        try await coordinator.approveDevice(targetDeviceId: peer.deviceId)
-        return nil
-      } catch {
-        return DeviceApprovalFailure(error: error, deviceName: peer.displayName).message
-      }
-    }
-  }
-
-  /// Resets this device's chat identity after the person confirmed it, then checks again.
-  func resetThisDevice(appState: AppState, discardingUnsavedRecoveryMaterial: Bool) async {
-    await act(appState: appState) {
-      let didReset = await appState.resetLocalChatIdentity(
-        discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
-      )
-      guard didReset else {
-        return String(
-          localized: "Nothing was erased. A recovery code on this device hasn’t been saved yet. Save it in Backup, then try again.",
-          comment: "Chat Checkup: reset refused because of an unsaved recovery code"
-        )
-      }
-      return nil
-    }
-  }
-
   /// Runs `body`, keeps what it says went wrong, then checks again.
-  private func act(appState: AppState, _ body: () async throws -> String?) async {
+  func act(appState: AppState, _ body: () async throws -> String?) async {
     guard !isActing, phase != .running else { return }
     isActing = true
     actionFailure = nil
