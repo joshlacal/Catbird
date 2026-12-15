@@ -73,11 +73,6 @@ struct ChatTabView: View {
   @State private var mlsConversationPrompt: MLSConversationPrompt?
   @State private var deviceApproval = DeviceApprovalModel()
 
-  /// Per-account MLS chat enabled state
-  private var mlsChatEnabledForCurrentAccount: Bool {
-    appState.isMLSRuntimeAllowed
-  }
-
   private var coordinator: UnifiedChatCoordinator {
     session.coordinator
   }
@@ -118,7 +113,6 @@ struct ChatTabView: View {
   var body: some View {
     chatContainer
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-      .background(MLSIntroSheetHost(isActive: session.isTabVisible))
       .onAppear(perform: handleOnAppear)
       .onDisappear(perform: handleOnDisappear)
       .onChange(of: scenePhase) { oldPhase, newPhase in
@@ -168,38 +162,6 @@ struct ChatTabView: View {
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
       session.handleMLSConversationDeletedNotification(note, appState: appState)
     }
-    // One alert layer, not three: this body sits inside the eagerly-built
-    // MainContentView tab tree, where each extra modifier layer grows the
-    // composed view value. Three stacked alerts here exhausted the 1 MB
-    // device main-thread stack at launch (EXC_BAD_ACCESS on the stack guard).
-    .alert(
-      mlsConversationPrompt?.title ?? "",
-      isPresented: .init(
-        get: { mlsConversationPrompt != nil },
-        set: { if !$0 { mlsConversationPrompt = nil } }
-      ),
-      presenting: mlsConversationPrompt
-    ) { prompt in
-      switch prompt.kind {
-      case .confirmDeleteForMe(let convo, let targetDID):
-        Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
-        Button("Delete for Me", role: .destructive) {
-          mlsConversationPrompt = nil
-          deleteMLSConversationForMe(convo, targetDID: targetDID)
-        }
-      case .confirmLeave(let convo):
-        Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
-        Button("Leave", role: .destructive) {
-          mlsConversationPrompt = nil
-          leaveMLSConversation(convo)
-        }
-      case .status:
-        Button("OK", role: .cancel) { mlsConversationPrompt = nil }
-      }
-    } message: { prompt in
-      Text(prompt.message)
-    }
-    .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
     .sheet(isPresented: $showingNewMessageSheet) {
       NewConversationView()
         .composerZoomTransition(namespace: composerNamespace)
@@ -216,8 +178,8 @@ struct ChatTabView: View {
           matchedSourceID: session.isTabVisible ? "compose" : "compose.inactive.chat"
         )
         .nuxNudge(id: .groupChatsAnnouncement)
-        .padding(.bottom, 20)
-        .padding(.trailing, 20)
+        .padding(.bottom, Space.xl)
+        .padding(.trailing, Space.xl)
         // Span the tab content so the layer's bottom is the safe-area edge,
         // then rest that edge on the tab bar itself.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -254,144 +216,22 @@ struct ChatTabView: View {
   // MARK: - Unified Sidebar
 
   @ViewBuilder
-  private var conversationList: some View {
-    if shouldUseSplitView {
-      List(selection: $session.selectedConvoId) {
-        conversationListRows
-      }
-    } else {
-      List {
-        conversationListRows
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var conversationListRows: some View {
-    if !session.searchText.isEmpty {
-      searchResultsContent
-    } else {
-      if coordinator.shouldShowLabyrinthBackupBanner {
-        Section {
-          LabyrinthBackupInlineBanner(
-            userDID: appState.userDID,
-            onConfiguredOrDismissed: {
-              coordinator.isLabyrinthBackupConfiguredOrDismissed = true
-            }
-          )
-          .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.lg, bottom: Space.sm, trailing: Space.lg))
-          .listRowBackground(Color.clear)
-        }
-      }
-      if mlsChatEnabledForCurrentAccount,
-         let eligibility = appState.spacesEligibility,
-         !eligibility.eligible,
-         !session.isSpacesNoticeDismissed(for: eligibility, userDID: appState.userDID) {
-        Section {
-          MLSSpacesNoticeCard(
-            eligibility: eligibility,
-            onReauthorizeScopes: { present in
-              await appState.reauthorizeSpacesForMLS(present: present)
-            },
-            onTurnOffEncryptedChat: {
-              do {
-                try await appState.optOutOfMLSChat()
-                return nil
-              } catch {
-                return ChatFailureMessage.text(for: error, context: .turnOffEncryptedChat)
-              }
-            },
-            onDismiss: {
-              session.dismissSpacesNotice(for: eligibility, userDID: appState.userDID)
-            }
-          )
-          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
-          .listRowSeparator(.hidden)
-          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        }
-      }
-
-        if mlsChatEnabledForCurrentAccount, deviceApproval.hasVisibleBanner {
-        Section {
-          DeviceApprovalCard(model: deviceApproval)
-            .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
-            .listRowSeparator(.hidden)
-            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        }
-      }
-
-      if case .partialFailure(let message) = coordinator.inboxLoadStatus {
-        Section {
-          CatbirdNotice(
-            tone: .warning,
-            title: Text(
-              "Encrypted Chats Unavailable",
-              comment: "Inline banner title when encrypted chats failed to load while Bluesky DMs remain visible"
-            ),
-            message: Text(verbatim: message),
-            actionTitle: Text(
-              "Retry",
-              comment: "Retry button on inline encrypted chat load failure banner"
-            )
-          ) {
-            Task { await session.refreshAllConversations(appState: appState) }
-          }
-          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
-          .listRowSeparator(.hidden)
-          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        }
-      }
-
-      Section {
-        MessageRequestsInboxRow()
-          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-
-        ForEach(coordinator.conversations) { item in
-          unifiedRow(for: item)
-            .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
-        }
-
-        if session.shouldShowPagination(for: appState.chatManager) {
-          paginationView
-        }
-
-        Spacer()
-          .frame(height: 80)
-          .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-      }
-      .listSectionSeparator(.hidden, edges: .top)
-    }
-  }
-
-  @ViewBuilder
   private var unifiedSidebarContent: some View {
-    conversationList
-    // Keyed on the account, not per row: explicit `.id()` on rows inside a List's
-    // ForEach breaks the collection view diff (UICollectionView "invalid number of
-    // items in section" crash when an update lands mid-transition).
-    .id(appState.userDID)
-    .listStyle(.plain)
-    // A conversation that moves (new message, send) slides to its new place.
-    .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
-    .scrollContentBackground(.hidden)
-    .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: session.isTabVisible))
-    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+    ChatConversationListView(
+      session: session,
+      deviceApproval: deviceApproval,
+      mlsConversationPrompt: $mlsConversationPrompt,
+      isSplitActive: shouldUseSplitView,
+      onSelectConversation: { convoId in
+        showConversation(convoId)
+      },
+      onNewMessage: {
+        showingNewMessageSheet = true
+      }
+    )
     .searchable(text: $session.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
     .onChange(of: session.searchText) { _, newValue in
       appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
-    }
-    .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
-      guard session.isTabVisible else { return }
-      coordinator.syncBlueskyLoadState(newValue)
-    }
-    .refreshable {
-      await session.refreshAllConversations(appState: appState)
-    }
-    .overlay {
-      listOverlay
     }
     .navigationTitle("Messages")
     #if os(iOS)
@@ -422,157 +262,6 @@ struct ChatTabView: View {
       }
     }
     #endif
-  }
-
-  // MARK: - Empty, Loading and Error States
-
-  @ViewBuilder
-  private var listOverlay: some View {
-    let chatManager = appState.chatManager
-    if !session.searchText.isEmpty {
-      if chatManager.filteredProfiles.isEmpty
-        && session.filteredUnifiedConversations(currentUserDID: appState.userDID).isEmpty
-      {
-        ContentUnavailableView.search(text: session.searchText)
-      }
-    } else {
-      switch coordinator.inboxLoadStatus {
-      case .loading:
-        ProgressView()
-      case .fullFailure(let message):
-        ContentUnavailableView {
-          Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
-        } description: {
-          Text(verbatim: message)
-            .appFont(AppTextRole.body)
-        } actions: {
-          Button("Try Again") {
-            Task { await session.refreshAllConversations(appState: appState) }
-          }
-          .buttonStyle(.catbird(.primary, size: .md))
-        }
-      case .empty:
-        CatbirdEmptyState(
-          "It’s Quiet in Here",
-          message: "Start a chat and it will show up here."
-        ) {
-          Button("New Message") {
-            showingNewMessageSheet = true
-          }
-          .buttonStyle(.catbird(.primary, size: .md))
-        }
-      case .partialFailure, .ready:
-        EmptyView()
-      }
-    }
-  }
-
-  // MARK: - Row Routing
-
-  @ViewBuilder
-  private func selectableConversationRow<Content: View>(
-    id: String,
-    @ViewBuilder content: () -> Content
-  ) -> some View {
-    if shouldUseSplitView {
-      content()
-        .tag(id)
-    } else {
-      Button {
-        showConversation(id)
-      } label: {
-        content()
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-    }
-  }
-
-  @ViewBuilder
-  private func unifiedRow(for item: UnifiedConversation) -> some View {
-    switch item {
-    case .bluesky(let convo):
-      selectableConversationRow(id: item.id) {
-        ConversationRow(convo: convo, currentUserDID: appState.userDID)
-      }
-      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-      .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
-      .modifier(ConversationContextMenu(conversation: convo))
-
-    case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
-      selectableConversationRow(id: item.id) {
-        MLSConversationRowView(
-          conversation: convo,
-          participants: participants,
-          recentMemberChange: memberChange,
-          unreadCount: unreadCount,
-          lastMessage: lastMessage
-        )
-      }
-      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-      .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-        Button(role: .destructive) {
-          mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
-        } label: {
-          Label("Delete for Me", systemImage: "trash")
-        }
-        Button(role: .destructive) {
-          mlsConversationPrompt = .leave(convo)
-        } label: {
-          Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
-        }
-        Button {
-          toggleMLSMute(convo)
-        } label: {
-          if convo.isMuted {
-            Label("Unmute", systemImage: "bell")
-          } else {
-            Label("Mute", systemImage: "bell.slash")
-          }
-        }
-        .tint(convo.isMuted ? Color.accentColor : .orange)
-      }
-      .contextMenu {
-        Button {
-          markMLSConversationAsRead(convo)
-        } label: {
-          Label("Mark as Read", systemImage: "envelope.open")
-        }
-        .disabled(unreadCount == 0)
-
-        Button {
-          toggleMLSMute(convo)
-        } label: {
-          if convo.isMuted {
-            Label("Unmute", systemImage: "bell")
-          } else {
-            Label("Mute", systemImage: "bell.slash")
-          }
-        }
-
-        Divider()
-
-        Button {
-          openMLSConversationInfo(convo.conversationID)
-        } label: {
-          Label("Chat Info", systemImage: "info.circle")
-        }
-
-        Divider()
-
-        Button(role: .destructive) {
-          mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
-        } label: {
-          Label("Delete for Me", systemImage: "trash")
-        }
-
-        Button(role: .destructive) {
-          mlsConversationPrompt = .leave(convo)
-        } label: {
-          Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
-        }
-      }
-    }
   }
 
   // MARK: - Unified Detail
@@ -638,60 +327,6 @@ struct ChatTabView: View {
     }
   }
 
-  // MARK: - Search Results
-
-  @ViewBuilder
-  private var searchResultsContent: some View {
-    let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
-    if !appState.chatManager.filteredProfiles.isEmpty {
-      Section("Contacts") {
-        ForEach(appState.chatManager.filteredProfiles, id: \.did) { profileBasic in
-          contactRow(for: profileBasic)
-        }
-      }
-    }
-
-    if !filteredConversations.isEmpty {
-      Section("Conversations") {
-        ForEach(filteredConversations) { item in
-          unifiedRow(for: item)
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func contactRow(for profileBasic: ChatBskyActorDefs.ProfileViewBasic) -> some View {
-    let isDisabled = session.isContactChatDisabled(profileBasic)
-    Button {
-      startConversation(with: profileBasic)
-    } label: {
-      HStack {
-        ChatProfileAvatarView(profile: profileBasic, size: 40)
-        VStack(alignment: .leading) {
-          Text(profileBasic.chatDisplayName)
-            .appHeadline()
-            .foregroundColor(.primary)
-          Text(verbatim: "@\(profileBasic.handle.description)")
-            .appSubheadline()
-            .foregroundColor(.secondary)
-          if isDisabled {
-            Text("Can’t be messaged")
-              .appCaption()
-              .foregroundColor(.secondary)
-          }
-        }
-      }
-      .padding(.vertical, Space.sm)
-    }
-    .buttonStyle(.plain)
-    .disabled(isDisabled)
-    .opacity(isDisabled ? 0.5 : 1)
-    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-  }
-
-  // MARK: - Helper Properties
-
   /// The floating New Message button only shows over the bare list; split
   /// layouts use the sidebar toolbar button so it never covers the composer.
   /// Once mounted after the first Messages visit, keep it resident across tab
@@ -699,20 +334,6 @@ struct ChatTabView: View {
   private var shouldShowChatFAB: Bool {
     guard (session.isTabVisible || hasAppearedInSession), !shouldUseSplitView else { return false }
     return session.selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
-  }
-
-  @ViewBuilder
-  private var paginationView: some View {
-    ProgressView("Loading more…")
-      .frame(maxWidth: .infinity)
-      .padding()
-      .listRowSeparator(.hidden)
-      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-      .onAppear {
-        Task {
-          await appState.chatManager.loadConversations(refresh: false)
-        }
-      }
   }
 
   // MARK: - Event Handlers
@@ -795,6 +416,416 @@ struct ChatTabView: View {
       preferredCompactColumn = .sidebar
     }
   }
+}
+
+// MARK: - Extracted Conversation List (Shared by UIKit ChatListHostViewController & ChatTabView)
+
+struct ChatConversationListView: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+
+  @Bindable var session: ChatTabSessionController
+  @Bindable var deviceApproval: DeviceApprovalModel
+  @Binding var mlsConversationPrompt: MLSConversationPrompt?
+  let isSplitActive: Bool
+  let onSelectConversation: (String) -> Void
+  let onNewMessage: () -> Void
+
+  private var mlsChatEnabledForCurrentAccount: Bool {
+    appState.isMLSRuntimeAllowed
+  }
+
+  private var coordinator: UnifiedChatCoordinator {
+    session.coordinator
+  }
+
+  var body: some View {
+    conversationList
+      // Keyed on the account, not per row: explicit `.id()` on rows inside a List's
+      // ForEach breaks the collection view diff (UICollectionView "invalid number of
+      // items in section" crash when an update lands mid-transition).
+      .id(appState.userDID)
+      .listStyle(.plain)
+      // A conversation that moves (new message, send) slides to its new place.
+      .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
+      .scrollContentBackground(.hidden)
+      .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: session.isTabVisible))
+      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+      .background(MLSIntroSheetHost(isActive: session.isTabVisible))
+      .onChange(of: session.blueskyLoadSnapshot(for: appState)) { _, newValue in
+        guard session.isTabVisible else { return }
+        coordinator.syncBlueskyLoadState(newValue)
+      }
+      .refreshable {
+        await session.refreshAllConversations(appState: appState)
+      }
+      .overlay {
+        listOverlay
+      }
+      // One alert layer, not three: this body sits inside the eagerly-built
+      // MainContentView tab tree, where each extra modifier layer grows the
+      // composed view value. Three stacked alerts here exhausted the 1 MB
+      // device main-thread stack at launch (EXC_BAD_ACCESS on the stack guard).
+      .alert(
+        mlsConversationPrompt?.title ?? "",
+        isPresented: .init(
+          get: { mlsConversationPrompt != nil },
+          set: { if !$0 { mlsConversationPrompt = nil } }
+        ),
+        presenting: mlsConversationPrompt
+      ) { prompt in
+        switch prompt.kind {
+        case .confirmDeleteForMe(let convo, let targetDID):
+          Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
+          Button("Delete for Me", role: .destructive) {
+            mlsConversationPrompt = nil
+            deleteMLSConversationForMe(convo, targetDID: targetDID)
+          }
+        case .confirmLeave(let convo):
+          Button("Cancel", role: .cancel) { mlsConversationPrompt = nil }
+          Button("Leave", role: .destructive) {
+            mlsConversationPrompt = nil
+            leaveMLSConversation(convo)
+          }
+        case .status:
+          Button("OK", role: .cancel) { mlsConversationPrompt = nil }
+        }
+      } message: { prompt in
+        Text(prompt.message)
+      }
+      .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
+  }
+
+  @ViewBuilder
+  private var conversationList: some View {
+    if isSplitActive {
+      List(selection: Binding(
+        get: { session.selectedConvoId },
+        set: { newValue in
+          if let newValue, newValue != session.selectedConvoId {
+            onSelectConversation(newValue)
+          }
+        }
+      )) {
+        conversationListRows
+      }
+    } else {
+      List {
+        conversationListRows
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var conversationListRows: some View {
+    if !session.searchText.isEmpty {
+      searchResultsContent
+    } else {
+      if coordinator.shouldShowLabyrinthBackupBanner {
+        Section {
+          LabyrinthBackupInlineBanner(
+            userDID: appState.userDID,
+            onConfiguredOrDismissed: {
+              coordinator.isLabyrinthBackupConfiguredOrDismissed = true
+            }
+          )
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.lg, bottom: Space.sm, trailing: Space.lg))
+          .listRowBackground(Color.clear)
+        }
+      }
+      if mlsChatEnabledForCurrentAccount,
+         let eligibility = appState.spacesEligibility,
+         !eligibility.eligible,
+         !session.isSpacesNoticeDismissed(for: eligibility, userDID: appState.userDID) {
+        Section {
+          MLSSpacesNoticeCard(
+            eligibility: eligibility,
+            onReauthorizeScopes: { present in
+              await appState.reauthorizeSpacesForMLS(present: present)
+            },
+            onTurnOffEncryptedChat: {
+              do {
+                try await appState.optOutOfMLSChat()
+                return nil
+              } catch {
+                return ChatFailureMessage.text(for: error, context: .turnOffEncryptedChat)
+              }
+            },
+            onDismiss: {
+              session.dismissSpacesNotice(for: eligibility, userDID: appState.userDID)
+            }
+          )
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+          .listRowSeparator(.hidden)
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
+
+      if mlsChatEnabledForCurrentAccount, deviceApproval.hasVisibleBanner {
+        Section {
+          DeviceApprovalCard(model: deviceApproval)
+            .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
+
+      if case .partialFailure(let message) = coordinator.inboxLoadStatus {
+        Section {
+          CatbirdNotice(
+            tone: .warning,
+            title: Text(
+              "Encrypted Chats Unavailable",
+              comment: "Inline banner title when encrypted chats failed to load while Bluesky DMs remain visible"
+            ),
+            message: Text(verbatim: message),
+            actionTitle: Text(
+              "Retry",
+              comment: "Retry button on inline encrypted chat load failure banner"
+            )
+          ) {
+            Task { await session.refreshAllConversations(appState: appState) }
+          }
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+          .listRowSeparator(.hidden)
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
+
+      Section {
+        MessageRequestsInboxRow()
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+
+        ForEach(coordinator.conversations) { item in
+          unifiedRow(for: item)
+            .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
+        }
+
+        if session.shouldShowPagination(for: appState.chatManager) {
+          paginationView
+        }
+
+        Spacer()
+          .frame(height: Space.x5l + Space.x3l)
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+      .listSectionSeparator(.hidden, edges: .top)
+    }
+  }
+
+  @ViewBuilder
+  private var listOverlay: some View {
+    let chatManager = appState.chatManager
+    if !session.searchText.isEmpty {
+      if chatManager.filteredProfiles.isEmpty
+        && session.filteredUnifiedConversations(currentUserDID: appState.userDID).isEmpty
+      {
+        ContentUnavailableView.search(text: session.searchText)
+      }
+    } else {
+      switch coordinator.inboxLoadStatus {
+      case .loading:
+        ProgressView()
+      case .fullFailure(let message):
+        ContentUnavailableView {
+          Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
+        } description: {
+          Text(verbatim: message)
+            .appFont(AppTextRole.body)
+        } actions: {
+          Button("Try Again") {
+            Task { await session.refreshAllConversations(appState: appState) }
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+        }
+      case .empty:
+        CatbirdEmptyState(
+          "It’s Quiet in Here",
+          message: "Start a chat and it will show up here."
+        ) {
+          Button("New Message") {
+            onNewMessage()
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+        }
+      case .partialFailure, .ready:
+        EmptyView()
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func selectableConversationRow<Content: View>(
+    id: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    if isSplitActive {
+      content()
+        .tag(id)
+    } else {
+      Button {
+        onSelectConversation(id)
+      } label: {
+        content()
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    }
+  }
+
+  @ViewBuilder
+  private func unifiedRow(for item: UnifiedConversation) -> some View {
+    switch item {
+    case .bluesky(let convo):
+      selectableConversationRow(id: item.id) {
+        ConversationRow(convo: convo, currentUserDID: appState.userDID)
+      }
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+      .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
+      .modifier(ConversationContextMenu(conversation: convo))
+
+    case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
+      selectableConversationRow(id: item.id) {
+        MLSConversationRowView(
+          conversation: convo,
+          participants: participants,
+          recentMemberChange: memberChange,
+          unreadCount: unreadCount,
+          lastMessage: lastMessage
+        )
+      }
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+      .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        Button(role: .destructive) {
+          mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
+        } label: {
+          Label("Delete for Me", systemImage: "trash")
+        }
+        Button(role: .destructive) {
+          mlsConversationPrompt = .leave(convo)
+        } label: {
+          Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+        Button {
+          toggleMLSMute(convo)
+        } label: {
+          if convo.isMuted {
+            Label("Unmute", systemImage: "bell")
+          } else {
+            Label("Mute", systemImage: "bell.slash")
+          }
+        }
+        .tint(convo.isMuted ? theme.accentChrome : theme.semantic(.warning))
+      }
+      .contextMenu {
+        Button {
+          markMLSConversationAsRead(convo)
+        } label: {
+          Label("Mark as Read", systemImage: "envelope.open")
+        }
+        .disabled(unreadCount == 0)
+
+        Button {
+          toggleMLSMute(convo)
+        } label: {
+          if convo.isMuted {
+            Label("Unmute", systemImage: "bell")
+          } else {
+            Label("Mute", systemImage: "bell.slash")
+          }
+        }
+
+        Divider()
+
+        Button {
+          openMLSConversationInfo(convo.conversationID)
+        } label: {
+          Label("Chat Info", systemImage: "info.circle")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+          mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
+        } label: {
+          Label("Delete for Me", systemImage: "trash")
+        }
+
+        Button(role: .destructive) {
+          mlsConversationPrompt = .leave(convo)
+        } label: {
+          Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var searchResultsContent: some View {
+    let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
+    if !appState.chatManager.filteredProfiles.isEmpty {
+      Section("Contacts") {
+        ForEach(appState.chatManager.filteredProfiles, id: \.did) { profileBasic in
+          contactRow(for: profileBasic)
+        }
+      }
+    }
+
+    if !filteredConversations.isEmpty {
+      Section("Conversations") {
+        ForEach(filteredConversations) { item in
+          unifiedRow(for: item)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func contactRow(for profileBasic: ChatBskyActorDefs.ProfileViewBasic) -> some View {
+    let isDisabled = session.isContactChatDisabled(profileBasic)
+    Button {
+      startConversation(with: profileBasic)
+    } label: {
+      HStack {
+        ChatProfileAvatarView(profile: profileBasic, size: AvatarSize.md)
+        VStack(alignment: .leading) {
+          Text(profileBasic.chatDisplayName)
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.text(.primary))
+          Text(verbatim: "@\(profileBasic.handle.description)")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+          if isDisabled {
+            Text("Can’t be messaged")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        }
+      }
+      .padding(.vertical, Space.sm)
+    }
+    .buttonStyle(.plain)
+    .disabled(isDisabled)
+    .opacity(isDisabled ? 0.5 : 1)
+    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+  }
+
+  @ViewBuilder
+  private var paginationView: some View {
+    ProgressView("Loading more…")
+      .frame(maxWidth: .infinity)
+      .padding(Space.lg)
+      .listRowSeparator(.hidden)
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+      .onAppear {
+        Task {
+          await appState.chatManager.loadConversations(refresh: false)
+        }
+      }
+  }
 
   private func createErrorAlert() -> Alert {
     let messageView: Text = if let lastErrorMessage = session.lastErrorMessage {
@@ -817,10 +848,10 @@ struct ChatTabView: View {
       let outcome = await session.resolveContactRoute(for: profile, appState: appState)
       switch outcome {
       case .openConversation(let convoID):
-        showConversation(convoID)
+        onSelectConversation(convoID)
       case .startNewConversation(let newRecipient):
         MLSDirectDraftRoute.rememberRecipient(newRecipient, accountDID: viewerDID)
-        showConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
+        onSelectConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
       case .blockedDisabled, .ignoredAccountSwitch:
         break
       }
@@ -828,14 +859,12 @@ struct ChatTabView: View {
   }
 
   private func openMLSConversationInfo(_ convoID: String) {
-    showConversation(convoID)
+    onSelectConversation(convoID)
     NotificationCenter.default.post(
       name: Notification.Name("MLSOpenConversationInfo"),
       object: convoID
     )
   }
-
-  // MARK: - MLS Actions
 
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
     Task {

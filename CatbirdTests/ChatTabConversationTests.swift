@@ -1,6 +1,9 @@
 import Foundation
 import Petrel
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Catbird
 
 /// ChatTabView's selection, not ConversationView's appearance, keeps a conversation open.
@@ -599,6 +602,208 @@ struct ChatTabConversationTests {
     }
   }
 }
+
+#if os(iOS)
+@Suite("ChatListHostViewController", .serialized)
+@MainActor
+struct ChatListHostViewControllerTests {
+  private func makeHost(
+    isMLS: @escaping @MainActor (String) -> Bool = { $0.contains("-") && $0.count == 36 }
+  ) async -> (
+    appState: AppState,
+    sceneContext: SceneNavigationContext,
+    split: CatbirdAdaptiveSplitController,
+    listHost: ChatListHostViewController
+  ) {
+    let client = await ATProtoClient(baseURL: URL(string: "https://chat-host-test.invalid")!)
+    let appState = AppState(userDID: "did:plc:chathosttest", client: client)
+    await appState.ageAccess.refreshRequirements()
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let env = CatbirdShellEnvironment()
+
+    let listHost = ChatListHostViewController(
+      appState: appState,
+      appStateManager: .shared,
+      sceneContext: sceneContext,
+      shellEnvironment: env,
+      makeConversationController: { selectionID, _, _ in
+        let vc = UIViewController()
+        vc.title = selectionID
+        vc.hidesBottomBarWhenPushed = true
+        return vc
+      }
+    )
+    let protectedRoot = AgeProtectedContainerViewController(
+      operation: .directMessaging,
+      appState: appState,
+      appStateManager: .shared,
+      sceneContext: sceneContext,
+      shellEnvironment: env,
+      contentController: listHost
+    )
+    let placeholder = EmptyConversationViewController(
+      appState: appState,
+      appStateManager: .shared,
+      sceneContext: sceneContext,
+      shellEnvironment: env
+    )
+    let split = CatbirdAdaptiveSplitController(
+      policy: .regularSplit(),
+      primaryRootViewController: protectedRoot,
+      detailPlaceholderViewController: placeholder,
+      shellEnvironment: env,
+      makeViewController: { route in
+        if let prebuilt = listHost.controllerForCompactRoute(route) {
+          return prebuilt
+        }
+        let vc = UIViewController()
+        if case .destination(.conversation) = route { vc.hidesBottomBarWhenPushed = true }
+        if case .destination(.mlsConversation) = route { vc.hidesBottomBarWhenPushed = true }
+        return vc
+      },
+      onRoutesChanged: { updated in
+        listHost.handleSplitRoutesChanged(updated)
+      }
+    )
+    listHost.splitController = split
+    _ = isMLS
+    return (appState, sceneContext, split, listHost)
+  }
+
+  private func settle(_ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while !condition(), ContinuousClock.now < deadline {
+      await Task.yield()
+    }
+  }
+
+  @Test("Selecting a conversation pushes with hidesBottomBarWhenPushed on compact and sets detail root on regular split")
+  func selectingConversationCompactAndRegularSplit() async {
+    let (appState, _, split, listHost) = await makeHost()
+    defer { appState.chatManager.stopAllPolling() }
+
+    split.traitOverrides.horizontalSizeClass = .compact
+    split.updateTraitsIfNeeded()
+    split.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+    #expect(!split.isSplitActive)
+
+    listHost.selectConversation("convo-1", animated: false)
+    #expect(split.primaryNavigationController.viewControllers.count == 2)
+    let pushed = split.primaryNavigationController.viewControllers[1]
+    #expect(pushed.hidesBottomBarWhenPushed)
+
+    // Transitioning live to regular split transfers the conversation controller to detail root without recreation.
+    split.traitOverrides.horizontalSizeClass = .regular
+    split.updateTraitsIfNeeded()
+    split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+    #expect(split.isSplitActive)
+    #expect(split.detailNavigationController?.viewControllers.count == 1)
+    #expect(split.detailNavigationController?.viewControllers.first === pushed)
+
+    // Selecting another conversation on regular split replaces the detail root.
+    listHost.selectConversation("convo-2", animated: false)
+    #expect(split.detailNavigationController?.viewControllers.count == 1)
+    #expect(split.detailNavigationController?.viewControllers.first !== pushed)
+    #expect(split.detailNavigationController?.viewControllers.first?.title == "convo-2")
+  }
+
+  @Test("requestChatRoot clears selection and resets to EmptyConversationViewController on regular or pops on compact")
+  func requestChatRootClearsSelection() async {
+    let (appState, sceneContext, split, listHost) = await makeHost()
+    defer { appState.chatManager.stopAllPolling() }
+
+    split.traitOverrides.horizontalSizeClass = .regular
+    split.updateTraitsIfNeeded()
+    split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+
+    listHost.selectConversation("convo-1", animated: false)
+    #expect(listHost.session.selectedConvoId == "convo-1")
+    #expect(!(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController))
+
+    sceneContext.navigationManager.requestChatRoot()
+    listHost.consumeNavigationRequests()
+    #expect(listHost.session.selectedConvoId == nil)
+    #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+
+    // Also verify compact pop-to-root.
+    split.traitOverrides.horizontalSizeClass = .compact
+    split.updateTraitsIfNeeded()
+    split.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+
+    listHost.selectConversation("convo-2", animated: false)
+    #expect(split.primaryNavigationController.viewControllers.count == 2)
+    sceneContext.navigationManager.requestChatRoot()
+    listHost.consumeNavigationRequests()
+    #expect(listHost.session.selectedConvoId == nil)
+    #expect(split.primaryNavigationController.viewControllers.count == 1)
+  }
+
+  @Test("MLSConversationLeft and MLSConversationDeleted clear the open conversation")
+  func mlsLeftAndDeletedNotificationsClearOpenConversation() async {
+    let (appState, _, split, listHost) = await makeHost()
+    defer { appState.chatManager.stopAllPolling() }
+
+    split.traitOverrides.horizontalSizeClass = .regular
+    split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+
+    let mlsID1 = "11111111-2222-4333-8444-555555555555"
+    listHost.selectConversation(mlsID1, animated: false)
+    #expect(listHost.session.selectedConvoId == mlsID1)
+
+    NotificationCenter.default.post(name: Notification.Name("MLSConversationLeft"), object: mlsID1)
+    await settle { listHost.session.selectedConvoId == nil }
+    #expect(listHost.session.selectedConvoId == nil)
+    #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+
+    let mlsID2 = "22222222-2222-4333-8444-555555555555"
+    listHost.selectConversation(mlsID2, animated: false)
+    #expect(listHost.session.selectedConvoId == mlsID2)
+
+    NotificationCenter.default.post(
+      name: Notification.Name("MLSConversationDeleted"),
+      object: mlsID2,
+      userInfo: ["userDID": appState.userDID]
+    )
+    await settle { listHost.session.selectedConvoId == nil }
+    #expect(listHost.session.selectedConvoId == nil)
+    #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+  }
+
+  @Test("ChatManager.setChatTabConversation tracks only the visible Bluesky conversation when no nested destination is pushed")
+  func tracksOnlyVisibleBlueskyConversation() async {
+    let (appState, sceneContext, split, listHost) = await makeHost()
+    defer { appState.chatManager.stopAllPolling() }
+
+    split.traitOverrides.horizontalSizeClass = .regular
+    split.updateTraitsIfNeeded()
+    split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+    split.view.layoutIfNeeded()
+    listHost.view.layoutIfNeeded()
+
+    listHost.session.isTabVisible = true
+    listHost.selectConversation("bsky-open", animated: false)
+    #expect(appState.chatManager.chatTabConversationId == "bsky-open")
+
+    sceneContext.navigationManager.navigate(to: .profile("did:plc:peer"), in: AppNavigationManager.chatTabIndex)
+    await settle { appState.chatManager.chatTabConversationId == nil }
+    #expect(appState.chatManager.chatTabConversationId == nil)
+
+    sceneContext.navigationManager.setRoutes([], for: AppNavigationManager.chatTabIndex)
+    await settle { appState.chatManager.chatTabConversationId == "bsky-open" }
+    #expect(appState.chatManager.chatTabConversationId == "bsky-open")
+  }
+}
+#endif
 
 /// Answers every message page with an empty successful response, optionally pausing one.
 @MainActor

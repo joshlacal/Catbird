@@ -331,11 +331,49 @@
     }
 
     func makeMessagesRootController() -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState, appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment,
-        rootView: MessagesTabRootView(appState: self.appState)
+      let chatListHost = ChatListHostViewController(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment
       )
+      let protectedRoot = AgeProtectedContainerViewController(
+        operation: .directMessaging,
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment,
+        contentController: chatListHost
+      )
+      let placeholder = EmptyConversationViewController(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment
+      )
+      let split = CatbirdAdaptiveSplitController(
+        policy: .regularSplit(),
+        primaryRootViewController: protectedRoot,
+        detailPlaceholderViewController: placeholder,
+        shellEnvironment: self.shellEnvironment,
+        makeViewController: { [weak self, weak chatListHost] route in
+          if let prebuilt = chatListHost?.controllerForCompactRoute(route) {
+            return prebuilt
+          }
+          guard let self else { return UIViewController() }
+          return self.destinationFactory.makeViewController(
+            for: route,
+            pathBinding: self.sceneContext.navigationManager.pathBinding(
+              for: AppNavigationManager.chatTabIndex
+            )
+          )
+        },
+        onRoutesChanged: { [weak chatListHost] updated in
+          chatListHost?.handleSplitRoutesChanged(updated)
+        }
+      )
+      chatListHost.splitController = split
+      return split
     }
 
     func makeLibraryRootController(
