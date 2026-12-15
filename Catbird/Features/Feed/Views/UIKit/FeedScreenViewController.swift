@@ -45,6 +45,7 @@
     private var feedLibraryObserver: UIKitStateObserver<FeedLibraryActions>?
     private var shellEnvObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     private var appStateObserver: UIKitStateObserver<AppState>?
+    private var sceneContextObserver: UIKitStateObserver<SceneNavigationContext>?
     private var filterObservers: [NSObjectProtocol] = []
     private var traitRegistration: (any UITraitChangeRegistration)?
 
@@ -53,8 +54,10 @@
     private var initialLoadTask: Task<Void, Never>?
     private var trendingTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var likeTask: Task<Void, Never>?
     private var lastLoadedTrendingRequestID: String?
     private var hasAttemptedInitialLoad = false
+    private var isTornDown = false
 
     var fabZoomSourceView: UIView? {
       guard self.showsComposeFAB,
@@ -110,18 +113,45 @@
     }
 
     isolated deinit {
+      self.tearDown()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+      super.didMove(toParent: parent)
+      if parent == nil {
+        self.tearDown()
+      }
+    }
+
+    private func tearDown() {
+      guard !self.isTornDown else { return }
+      self.isTornDown = true
       self.metadataObserver?.stopObserving()
       self.listContextObserver?.stopObserving()
       self.feedLibraryObserver?.stopObserving()
       self.shellEnvObserver?.stopObserving()
       self.appStateObserver?.stopObserving()
+      self.sceneContextObserver?.stopObserving()
+      self.metadataObserver = nil
+      self.listContextObserver = nil
+      self.feedLibraryObserver = nil
+      self.shellEnvObserver = nil
+      self.appStateObserver = nil
+      self.sceneContextObserver = nil
       for token in self.filterObservers {
         NotificationCenter.default.removeObserver(token)
       }
+      self.filterObservers.removeAll()
       self.loadTask?.cancel()
       self.initialLoadTask?.cancel()
       self.trendingTask?.cancel()
       self.reconnectTask?.cancel()
+      self.likeTask?.cancel()
+      self.loadTask = nil
+      self.initialLoadTask = nil
+      self.trendingTask = nil
+      self.reconnectTask = nil
+      self.likeTask = nil
       if let manager = self.stateManager {
         FeedStateStore.shared.detach(manager)
       }
@@ -439,9 +469,10 @@
           image: UIImage(systemName: self.metadata.isLiked ? "heart.fill" : "heart"),
           attributes: self.metadata.isLiking ? [.disabled] : []
         ) { [weak self] _ in
-          guard let self else { return }
-          Task { @MainActor [weak self] in
-            guard let self else { return }
+          guard let self, !self.isTornDown else { return }
+          self.likeTask?.cancel()
+          self.likeTask = Task { @MainActor [weak self] in
+            guard let self, !self.isTornDown else { return }
             await self.metadata.toggleLike(uri: uri, appState: self.appState, logger: Self.logger)
           }
         }
@@ -846,13 +877,25 @@
           _ = (env.catbirdTheme, env.scenePhase, env.modelContext)
         },
         onChange: { [weak self] env in
-          guard let self else { return }
+          guard let self, !self.isTornDown else { return }
           self.applyThemeBackground()
           self.feedController?.updateScenePhase(env.scenePhase)
           if let modelContext = env.modelContext {
             FeedStateStore.shared.setModelContext(modelContext)
           }
           self.configureShellNavigationItem(self.shellNavigationItem)
+        }
+      )
+
+      self.sceneContextObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { context in
+          _ = context.isInvalidated
+        },
+        onChange: { [weak self] context in
+          if context.isInvalidated {
+            self?.tearDown()
+          }
         }
       )
 
@@ -881,7 +924,7 @@
           queue: .main
         ) { [weak self] _ in
           Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.isTornDown else { return }
             self.syncedFeedViewPref = QuickFilterSheet.syncedFeedViewPreference(for: self.appState)
             self.configureShellNavigationItem(self.shellNavigationItem)
           }

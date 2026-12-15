@@ -53,6 +53,7 @@
     private var shellEnvObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     private var askSettingsObserver: UIKitStateObserver<AskCatbirdSettings>?
     private var copilotAvailabilityObserver: UIKitStateObserver<CopilotAvailabilityToken>?
+    private var sceneContextObserver: UIKitStateObserver<SceneNavigationContext>?
 
     private var activeSheetController: UIViewController?
     private var editorialCalmObserver: NSObjectProtocol?
@@ -62,6 +63,8 @@
     private var metadataTask: Task<Void, Never>?
     private var trendingTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var flushInteractionsTask: Task<Void, Never>?
+    private var isTornDown = false
 
     var fabZoomSourceView: UIView? {
       guard self.feedState.isRootView,
@@ -98,22 +101,44 @@
     }
 
     isolated deinit {
+      self.tearDown()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+      super.didMove(toParent: parent)
+      if parent == nil {
+        self.tearDown()
+      }
+    }
+
+    private func tearDown() {
+      guard !self.isTornDown else { return }
+      self.isTornDown = true
       self.stopAllObservers()
       self.initialLoadTask?.cancel()
       self.metadataTask?.cancel()
       self.trendingTask?.cancel()
       self.reconnectTask?.cancel()
+      self.flushInteractionsTask?.cancel()
+      self.initialLoadTask = nil
+      self.metadataTask = nil
+      self.trendingTask = nil
+      self.reconnectTask = nil
+      self.flushInteractionsTask = nil
       if let manager = self.stateManager {
         FeedStateStore.shared.detach(manager)
       }
       if let editorialCalmObserver = self.editorialCalmObserver {
         NotificationCenter.default.removeObserver(editorialCalmObserver)
+        self.editorialCalmObserver = nil
       }
       if let didBecomeActiveObserver = self.didBecomeActiveObserver {
         NotificationCenter.default.removeObserver(didBecomeActiveObserver)
+        self.didBecomeActiveObserver = nil
       }
       if let willResignActiveObserver = self.willResignActiveObserver {
         NotificationCenter.default.removeObserver(willResignActiveObserver)
+        self.willResignActiveObserver = nil
       }
     }
 
@@ -266,7 +291,8 @@
       self.lastLoadedTrendingRequestID = nil
 
       let capturedAppState = self.appState
-      Task { @MainActor in
+      self.flushInteractionsTask?.cancel()
+      self.flushInteractionsTask = Task { @MainActor in
         await capturedAppState.feedFeedbackManager.flushInteractions()
       }
 
@@ -1008,13 +1034,25 @@
           _ = (env.catbirdTheme, env.scenePhase, env.modelContext)
         },
         onChange: { [weak self] env in
-          guard let self else { return }
+          guard let self, !self.isTornDown else { return }
           self.applyThemeBackground()
           self.feedController?.updateScenePhase(env.scenePhase)
           if let modelContext = env.modelContext {
             FeedStateStore.shared.setModelContext(modelContext)
           }
           self.configureShellNavigationItem(self.shellNavigationItem)
+        }
+      )
+
+      self.sceneContextObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { context in
+          _ = context.isInvalidated
+        },
+        onChange: { [weak self] context in
+          if context.isInvalidated {
+            self?.tearDown()
+          }
         }
       )
 
@@ -1105,6 +1143,7 @@
       self.shellEnvObserver?.stopObserving()
       self.askSettingsObserver?.stopObserving()
       self.copilotAvailabilityObserver?.stopObserving()
+      self.sceneContextObserver?.stopObserving()
       self.feedSelectionObserver = nil
       self.appStateObserver = nil
       self.feedPostsObserver = nil
@@ -1114,6 +1153,7 @@
       self.shellEnvObserver = nil
       self.askSettingsObserver = nil
       self.copilotAvailabilityObserver = nil
+      self.sceneContextObserver = nil
     }
 
     private func applyThemeBackground() {

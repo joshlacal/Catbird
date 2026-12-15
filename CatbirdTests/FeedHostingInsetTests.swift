@@ -34,7 +34,7 @@
         view.addSubview(collection)
         let registration = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { cell, _, _ in
           cell.contentConfiguration = UIHostingConfiguration {
-            Text("A single-line feed row").font(.body).padding(.top, 9)
+            Text("A single-line feed row").appFont(AppTextRole.body).padding(.top, Space.sm)
               .frame(maxWidth: .infinity, alignment: .leading)
               .fixedSize(horizontal: false, vertical: true)
           }.margins(.all, 0)
