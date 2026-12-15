@@ -14,14 +14,17 @@ import UserNotifications
 /// SQLite `BEGIN IMMEDIATE` commit + handle close, and `blue.catbird.mls.nseDidCommit`
 /// Darwin wakeup to `MLSPushExtensionProcessor.process(...)`.
 class NotificationService: UNNotificationServiceExtension {
-  private static let appGroupSuite = MLSAppGroupStorage.appGroupIdentifier
+  static let appGroupSuite = MLSAppGroupStorage.appGroupIdentifier
 
   /// App Group keys the main app publishes for push presence (`SignedOutPushSuppression`).
   static let signedOutKey = SignedOutPushSuppressionKeys.signedOut
   static let pushActiveAccountDIDKey = SignedOutPushSuppressionKeys.pushActiveAccountDID
   static let sessionEndedAccountDIDsKey = SignedOutPushSuppressionKeys.sessionEndedAccountDIDs
 
-  private let appGroupDefaults: UserDefaults?
+  let appGroupDefaults: UserDefaults?
+  let appGroupContainerProvider: @Sendable () -> URL?
+  let memoryHeadroomGate: NSEMemoryHeadroomGate
+  let mlsPushProcessor: MLSPushProcessor
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
 
@@ -49,11 +52,22 @@ class NotificationService: UNNotificationServiceExtension {
 
   override init() {
     appGroupDefaults = UserDefaults(suiteName: Self.appGroupSuite)
+    appGroupContainerProvider = Self.defaultAppGroupContainerURL
+    memoryHeadroomGate = .default
+    mlsPushProcessor = Self.defaultMLSPushProcessor
     super.init()
   }
 
-  init(appGroupDefaults: UserDefaults?) {
+  init(
+    appGroupDefaults: UserDefaults?,
+    appGroupContainerProvider: @escaping @Sendable () -> URL? = NotificationService.defaultAppGroupContainerURL,
+    memoryHeadroomGate: NSEMemoryHeadroomGate = .default,
+    mlsPushProcessor: @escaping MLSPushProcessor = NotificationService.defaultMLSPushProcessor
+  ) {
     self.appGroupDefaults = appGroupDefaults
+    self.appGroupContainerProvider = appGroupContainerProvider
+    self.memoryHeadroomGate = memoryHeadroomGate
+    self.mlsPushProcessor = mlsPushProcessor
     super.init()
   }
 
@@ -243,9 +257,7 @@ class NotificationService: UNNotificationServiceExtension {
     // previews off, routed through the shared Rust `catbird-mls` push processor so every
     // client shares one authoritative device-added alert path.
     if MLSPushExtensionProcessor.isDeviceAddedWake(wake) {
-      let appGroupRoot = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: Self.appGroupSuite
-      )
+      let appGroupRoot = appGroupContainerProvider()
       contentHandler(
         Self.deviceAddedNotification(
           base: mutable,
@@ -256,9 +268,7 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
-    guard let appGroupRoot = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: Self.appGroupSuite
-    ) else {
+    guard let appGroupRoot = appGroupContainerProvider() else {
       Self.applyFallback(to: mutable, wake: wake)
       contentHandler(mutable)
       return
@@ -282,58 +292,13 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
-    let homeDsURL = appGroupDefaults?
-      .string(forKey: "mlsHomeDsEndpoint_\(wake.recipientAccountHash)")
-      .flatMap(URL.init(string:)) ?? URL(string: "https://chat.catbird.blue")
-    let ownPdsURL = appGroupDefaults?
-      .string(forKey: "mlsPdsEndpoint_\(wake.recipientAccountHash)")
-      .flatMap(URL.init(string:))
-    let actorDeviceId = appGroupDefaults?
-      .string(forKey: "mlsDeviceId_\(wake.recipientAccountHash)")
-
-    let preview = MLSPushExtensionProcessor.process(
-      storageRoot: appGroupRoot,
-      accountDidHash: wake.recipientAccountHash,
-      keystore: MLSPushReadKeyStore(storageRoot: appGroupRoot),
-      transport: PetrelPlatformTransport(
-        homeDsEndpoint: homeDsURL,
-        ownPdsEndpoint: ownPdsURL,
-        actorDeviceId: actorDeviceId
-      ),
+    deliverEncryptedWakeNotification(
+      base: mutable,
       wake: wake,
-      postDarwinNotification: true
+      wakeRecipient: wakeRecipient,
+      appGroupRoot: appGroupRoot,
+      contentHandler: contentHandler
     )
-
-    Task {
-      let recipientAccountHash = ChatAvatarFiles.normalizedAccountHash(wake.recipientAccountHash)
-      let cachedSenderName = await Self.cachedSenderName(for: preview, recipientAccountDID: wakeRecipient)
-      let senderAvatar = Self.savedSenderAvatar(
-        for: preview, recipientAccountHash: recipientAccountHash, container: appGroupRoot
-      )
-      if Self.presentsAsIncomingMessage(preview: preview, wake: wake, recipientAccountDID: wakeRecipient) {
-        let interaction = Self.incomingMessageInteraction(
-          intent: Self.incomingMessageIntent(
-            preview: preview,
-            senderName: Self.senderName(preview: preview, cachedSenderName: cachedSenderName),
-            senderAvatar: senderAvatar
-          ),
-          recipientAccountHash: recipientAccountHash
-        )
-        if interaction.groupIdentifier != nil {
-          try? await interaction.donate()
-        }
-      }
-      contentHandler(
-        Self.buildCommunicationNotification(
-          base: mutable,
-          preview: preview,
-          wake: wake,
-          recipientAccountDID: wakeRecipient,
-          cachedSenderName: cachedSenderName,
-          senderAvatar: senderAvatar
-        )
-      )
-    }
   }
 
   override func serviceExtensionTimeWillExpire() {
