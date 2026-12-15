@@ -36,7 +36,7 @@ private struct EmojiKitPickerSheetModifier: ViewModifier {
   }
 }
 
-private struct EmojiKitPickerSheet: View {
+struct EmojiKitPickerSheet: View {
   let title: LocalizedStringKey
   let onEmojiSelected: (String) -> Void
 

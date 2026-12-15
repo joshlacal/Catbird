@@ -58,9 +58,16 @@
       for route: CatbirdRoute,
       pathBinding: Binding<CatbirdNavigationPath>
     ) -> UIViewController {
-      if case .destination(.settings(let settingsRoute)) = route {
+      switch route {
+      case .destination(.settings(let settingsRoute)):
         self.onSettingsRoute(settingsRoute)
         return UIViewController()
+      case .destination(.conversation(let convoId)):
+        return self.makeBlueskyConversationController(convoId: convoId)
+      case .destination(.mlsConversation(let convoId)):
+        return self.makeMLSConversationController(convoId: convoId)
+      default:
+        break
       }
 
       if let directController = self.makeDirectFeedOrThreadController(for: route, pathBinding: pathBinding) {
