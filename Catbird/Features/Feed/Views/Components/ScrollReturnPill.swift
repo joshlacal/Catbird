@@ -372,43 +372,6 @@
   final class ScrollReturnPillHost: NSObject, UIGestureRecognizerDelegate {
     let offer = ScrollReturnOffer()
     private var hostingController: UIHostingController<AnyView>?
-    private var centerYConstraint: NSLayoutConstraint?
-    private var bottomConstraint: NSLayoutConstraint?
-    private var lastResolvedBottomInset: CGFloat = -1
-    private var settleTask: Task<Void, Never>?
-
-    /// Computes the bottom clearance above `parentBounds.maxY` so the pill rests on the exact
-    /// same horizontal plane as the Compose FAB's `.restsOnTabBar()` clearance.
-    static func resolvedBottomInset(
-      parentBounds: CGRect,
-      parentSafeAreaBottom: CGFloat,
-      tabBarFrameInParent: CGRect?,
-      windowSafeAreaBottom: CGFloat
-    ) -> CGFloat {
-      let minInset = max(0, windowSafeAreaBottom)
-      let fallbackSafeBottom = max(max(0, parentSafeAreaBottom), minInset)
-      guard let tabBarFrame = tabBarFrameInParent,
-        !tabBarFrame.isEmpty, !tabBarFrame.isNull,
-        !parentBounds.isEmpty,
-        tabBarFrame.midY > parentBounds.midY,
-        tabBarFrame.minY < parentBounds.maxY,
-        tabBarFrame.intersects(parentBounds)
-      else {
-        return fallbackSafeBottom
-      }
-      let occluded = max(0, parentBounds.maxY - tabBarFrame.minY)
-      // When `.ignoresSafeArea()` strips the feed controller's bottom safe area down to the
-      // home indicator (or 0), lift to the visible tab bar's top edge just like the FAB overlay.
-      if parentSafeAreaBottom <= minInset + 1 {
-        return max(occluded, minInset)
-      }
-      return TabBarClearance.bottomInset(
-        viewBounds: parentBounds,
-        safeAreaBottom: parentSafeAreaBottom,
-        tabBarFrame: tabBarFrame,
-        minimumInset: minInset
-      )
-    }
 
     /// Installs the pill over `parent`, or re-renders it when the account's theme and font
     /// settings (applied by `environment`) have been replaced.
@@ -420,7 +383,6 @@
       let rootView = environment(ScrollReturnPill(offer: offer, onReturn: onReturn))
       if let hostingController {
         hostingController.rootView = rootView
-        updateClearance(in: parent)
         return
       }
       let hosting = UIHostingController(rootView: rootView)
@@ -440,18 +402,15 @@
       parent.addChild(hosting)
       parent.view.addSubview(hosting.view)
 
-      let initialBottomInset = Self.computeBottomInset(in: parent)
-      lastResolvedBottomInset = initialBottomInset
-
       let centerY = hosting.view.centerYAnchor.constraint(
-        equalTo: parent.view.bottomAnchor,
-        constant: -(initialBottomInset + FAB.edgeInset + FAB.circleSize / 2)
+        equalTo: parent.view.safeAreaLayoutGuide.bottomAnchor,
+        constant: -(FAB.edgeInset + FAB.circleSize / 2)
       )
       centerY.priority = .defaultHigh
 
       let bottom = hosting.view.bottomAnchor.constraint(
-        lessThanOrEqualTo: parent.view.bottomAnchor,
-        constant: -(initialBottomInset + FAB.edgeInset)
+        lessThanOrEqualTo: parent.view.safeAreaLayoutGuide.bottomAnchor,
+        constant: -FAB.edgeInset
       )
 
       NSLayoutConstraint.activate([
@@ -469,78 +428,11 @@
       ])
       hosting.didMove(toParent: parent)
       hostingController = hosting
-      centerYConstraint = centerY
-      bottomConstraint = bottom
-    }
-
-    /// Syncs the pill's vertical anchor with the visible tab bar so it stays level with the compose FAB.
-    func updateClearance(in parent: UIViewController) {
-      guard let centerYConstraint, let bottomConstraint else { return }
-      let bottomInset = Self.computeBottomInset(in: parent)
-      guard abs(bottomInset - lastResolvedBottomInset) > 0.5 else { return }
-      lastResolvedBottomInset = bottomInset
-      centerYConstraint.constant = -(bottomInset + FAB.edgeInset + FAB.circleSize / 2)
-      bottomConstraint.constant = -(bottomInset + FAB.edgeInset)
-    }
-
-    private(set) var hasScheduledSettleCheckForTesting = false
-
-    /// Re-checks clearance after the tab bar finishes sliding/settling on appear.
-    /// Direct UIKit shell hosts own safe-area insets synchronously and skip the 450ms settle timer.
-    func scheduleSettleClearanceCheck(in parent: UIViewController) {
-      updateClearance(in: parent)
-      settleTask?.cancel()
-      settleTask = nil
-      hasScheduledSettleCheckForTesting = false
-      if Self.isHostedInDirectUIKitShell(parent) {
-        return
-      }
-      hasScheduledSettleCheckForTesting = true
-      settleTask = Task { @MainActor [weak self, weak parent] in
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled, let self, let parent else { return }
-        self.hasScheduledSettleCheckForTesting = false
-        self.updateClearance(in: parent)
-      }
-    }
-
-    private static func isHostedInDirectUIKitShell(_ controller: UIViewController) -> Bool {
-      var cursor: UIViewController? = controller
-      while let current = cursor {
-        if current is HomeFeedViewController
-          || current is FeedScreenViewController
-          || current is CatbirdMainTabBarController
-          || current is CatbirdRootShellViewController
-        {
-          return true
-        }
-        cursor = current.parent
-      }
-      return false
     }
 
     func bringToFront() {
       guard let view = hostingController?.view else { return }
       view.superview?.bringSubviewToFront(view)
-    }
-
-    private static func computeBottomInset(in parent: UIViewController) -> CGFloat {
-      guard let parentView = parent.view else { return 0 }
-      let tabBarFrameInParent: CGRect? = {
-        guard let tabBar = parent.tabBarController?.tabBar,
-          tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01
-        else {
-          return nil
-        }
-        return tabBar.convert(tabBar.bounds, to: parentView)
-      }()
-      let windowSafeBottom = parentView.window?.safeAreaInsets.bottom ?? parentView.safeAreaInsets.bottom
-      return resolvedBottomInset(
-        parentBounds: parentView.bounds,
-        parentSafeAreaBottom: parentView.safeAreaInsets.bottom,
-        tabBarFrameInParent: tabBarFrameInParent,
-        windowSafeAreaBottom: windowSafeBottom
-      )
     }
 
     // MARK: - UIGestureRecognizerDelegate

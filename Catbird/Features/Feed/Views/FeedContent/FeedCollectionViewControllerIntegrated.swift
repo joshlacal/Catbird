@@ -396,7 +396,6 @@ import os
     #endif
     var nativeRowsForTesting: NativeFeedRowCoordinator { nativeRows }
     var scrollReturnOfferForTesting: ScrollReturnOffer { scrollReturnPill.offer }
-    var hasScheduledScrollReturnSettleCheckForTesting: Bool { scrollReturnPill.hasScheduledSettleCheckForTesting }
     var newPostsPillStateForTesting: NewPostsPillState { newPostsPill.state }
     var isScrollingToTopForTesting: Bool { isScrollingToTop }
     #if DEBUG
@@ -706,7 +705,6 @@ import os
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
       connectNavigationScrolling()
-      scrollReturnPill.scheduleSettleClearanceCheck(in: self)
       restoreScrollPositionIfReady()
       scheduleFirstUsePreparation()
       if let collectionView {
@@ -765,7 +763,6 @@ import os
 
     override func viewSafeAreaInsetsDidChange() {
       super.viewSafeAreaInsetsDidChange()
-      scrollReturnPill.updateClearance(in: self)
       guard let collectionView, dataSource != nil else { return }
       let horizontalInset = max(0, view.safeAreaInsets.left) + max(0, view.safeAreaInsets.right)
       guard abs(horizontalInset - lastHorizontalSafeAreaInset) > 0.5 else { return }
@@ -779,7 +776,6 @@ import os
 
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
-      scrollReturnPill.updateClearance(in: self)
       if let collectionView = collectionView {
         let currentWidth = collectionView.bounds.width
         if lastLayoutWidth > 0 && abs(lastLayoutWidth - currentWidth) > 0.5 {
@@ -1724,7 +1720,6 @@ import os
         let anchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt),
         !anchor.isAtTop,
         let ordinal = postOrdinal(of: anchor.postID) else { return }
-      scrollReturnPill.updateClearance(in: self)
       scrollReturnPill.bringToFront()
       scrollReturnPill.offer.present(returningTo: anchor, postOrdinal: ordinal)
     }

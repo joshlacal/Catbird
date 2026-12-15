@@ -8,6 +8,36 @@
   // MARK: - Observation, Feed Restoration & Helpers
 
   extension CatbirdMainTabBarController {
+    func syncInitialNavigationRoutes() {
+      let manager = self.sceneContext.navigationManager
+      self.homeSplitController.apply(routes: manager.routes(in: 0), animated: false)
+      self.searchNavigationController.apply(routes: manager.routes(in: 1), animated: false)
+      self.notificationsSplitController.apply(routes: manager.routes(in: 2), animated: false)
+      self.profileSplitController.apply(routes: manager.routes(in: 3), animated: false)
+    }
+
+    func updateTabBarVisibility(animated: Bool) {
+      #if !targetEnvironment(macCatalyst)
+      let shouldHide: Bool = {
+        guard self.traitCollection.horizontalSizeClass == .compact else { return false }
+        let selectedVC = self.selectedTab?.viewController ?? self.selectedViewController
+        if let split = selectedVC as? CatbirdAdaptiveSplitController {
+          return split.shouldHideBottomBar
+        }
+        if let nav = selectedVC as? CatbirdNavigationController {
+          return nav.hidesBottomBarForStack
+        }
+        if let nav = selectedVC as? UINavigationController {
+          return nav.viewControllers.contains(where: \.hidesBottomBarWhenPushed)
+        }
+        return false
+      }()
+      if self.isTabBarHidden != shouldHide {
+        self.setTabBarHidden(shouldHide, animated: animated && self.viewIfLoaded?.window != nil)
+      }
+      #endif
+    }
+
     func startObservingState() {
       self.notificationUnreadObserver = UIKitStateObserver(
         observing: self.appState.notificationManager, tracking: { _ = $0.unreadCount },
@@ -125,6 +155,7 @@
       updatedTabs[messagesIndex] = updatedTab
       self.tabs = updatedTabs
       if wasSelected { self.selectedTab = updatedTab }
+      self.updateTabBarVisibility(animated: false)
     }
 
     func resetAllNavigationStacks(
@@ -296,6 +327,7 @@
       } else if previousSizeClass == .regular || newSizeClass == .compact {
         self.handleRegularToCompactHandoff()
       }
+      self.updateTabBarVisibility(animated: false)
     }
 
     func startSidebarFeedObservationIfNeeded() {

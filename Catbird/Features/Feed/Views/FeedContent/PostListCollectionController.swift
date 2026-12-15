@@ -683,8 +683,12 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     let effectiveEnvironment = resolvedHostingEnvironment()
     let sizedContent = content
       .environment(\.invalidateFeedRowHeight, invalidateHeight)
-      .environment(sceneContext)
-      .environment(appStateManager)
+      .modifier(
+        PostListOptionalShellEnvironmentModifier(
+          sceneContext: sceneContext,
+          appStateManager: appStateManager
+        )
+      )
     if let appState {
       return AnyView(sizedContent
         .trackingModerationPolicy(of: appState)

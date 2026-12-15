@@ -180,10 +180,7 @@ struct ChatTabView: View {
         .nuxNudge(id: .groupChatsAnnouncement)
         .padding(.bottom, Space.xl)
         .padding(.trailing, Space.xl)
-        // Span the tab content so the layer's bottom is the safe-area edge,
-        // then rest that edge on the tab bar itself.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .restsOnTabBar()
       }
     }
     #endif

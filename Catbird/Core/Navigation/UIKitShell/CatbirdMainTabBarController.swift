@@ -188,6 +188,8 @@
       self.restoreInitialFeedState()
       self.syncBadgesSynchronously()
       self.selectPrimaryTab(index: initialTabIndex)
+      self.syncInitialNavigationRoutes()
+      self.updateTabBarVisibility(animated: false)
       self.startObservingState()
     }
 
@@ -235,6 +237,7 @@
         self.selectedTab = targetTab
       }
       self.sceneContext.navigationManager.updateCurrentTab(resolvedIndex)
+      self.updateTabBarVisibility(animated: false)
     }
 
     func selectFeedFromDrawer(_ feed: FetchType, name: String) {
@@ -324,6 +327,7 @@
       } else {
         self.sceneContext.navigationManager.updateCurrentTab(0)
       }
+      self.updateTabBarVisibility(animated: true)
     }
   }
 #endif

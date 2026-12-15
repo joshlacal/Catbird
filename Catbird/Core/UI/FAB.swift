@@ -137,7 +137,6 @@ struct FAB: View {
           }
           .padding(buttonInsets)
         }
-        .modifier(FABRestOnTabBarModifier())
       }
     }
     .task {
@@ -426,18 +425,6 @@ private final class FABCameraCapabilityCache {
         }
       }
     }
-    #endif
-  }
-}
-
-private struct FABRestOnTabBarModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    // The button layer spans the tab content down to its bottom safe-area edge,
-    // which can settle a tab bar's height too high; rest it on the bar itself.
-    content.restsOnTabBar()
-    #else
-    content
     #endif
   }
 }

@@ -72,8 +72,12 @@ struct PostListSlotHostView: View {
     // overwrite the per-cell callback or direct UIKit-hosted observable environments.
     let sizedContent = (slot.content ?? AnyView(EmptyView()))
       .environment(\.invalidateFeedRowHeight, invalidateHeight)
-      .environment(slot.sceneContext)
-      .environment(slot.appStateManager)
+      .modifier(
+        PostListOptionalShellEnvironmentModifier(
+          sceneContext: slot.sceneContext,
+          appStateManager: slot.appStateManager
+        )
+      )
     let accountID = slot.appState?.userDID
     if let appState = slot.appState {
       sizedContent
@@ -86,6 +90,32 @@ struct PostListSlotHostView: View {
       sizedContent
         .environment(\.self, slot.environment)
         .id(accountID)
+    }
+  }
+}
+
+/// Injects `sceneContext` and `appStateManager` only when non-nil so SwiftUI-hosted
+/// `PostListCollectionRepresentable` callers do not overwrite their inherited environment with `nil`.
+struct PostListOptionalShellEnvironmentModifier: ViewModifier {
+  let sceneContext: SceneNavigationContext?
+  let appStateManager: AppStateManager?
+
+  func body(content: Content) -> some View {
+    content
+      .modifier(OptionalObservableEnvironmentModifier(value: sceneContext))
+      .modifier(OptionalObservableEnvironmentModifier(value: appStateManager))
+  }
+}
+
+private struct OptionalObservableEnvironmentModifier<Value: AnyObject & Observable>: ViewModifier {
+  let value: Value?
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if let value {
+      content.environment(value)
+    } else {
+      content
     }
   }
 }

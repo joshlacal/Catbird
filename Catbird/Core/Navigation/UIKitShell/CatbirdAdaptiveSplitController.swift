@@ -35,6 +35,11 @@
     var showsDetailPane = false
 
     var onIsRootChanged: ((Bool) -> Void)?
+    var onHidesBottomBarChanged: (@MainActor (Bool) -> Void)?
+
+    var shouldHideBottomBar: Bool {
+      !self.isSplitActive && self.primaryNavigationController.hidesBottomBarForStack
+    }
 
     /// Exposed for layout verification and testing.
     let separatorView = UIView()
@@ -57,6 +62,7 @@
 
     var currentRoutes: [CatbirdRoute] = []
     var lastReportedIsRoot: Bool?
+    var lastReportedHidesBottomBar: Bool?
     var isDetailMounted = false
     var isSeparatorFoldGap = false
     private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
@@ -98,6 +104,9 @@
 
       primaryCallback = { [weak self] updated in
         self?.handlePrimaryRoutesChanged(updated)
+      }
+      self.primaryNavigationController.onHidesBottomBarChanged = { [weak self] _ in
+        self?.reportHidesBottomBarIfNeeded()
       }
     }
 

@@ -40,6 +40,7 @@
       }
 
       self.reportIsRootIfNeeded()
+      self.reportHidesBottomBarIfNeeded()
     }
 
     private func shouldActivateSplit(for usableWidth: CGFloat) -> Bool {
@@ -288,6 +289,13 @@
       guard self.lastReportedIsRoot != isRoot else { return }
       self.lastReportedIsRoot = isRoot
       self.onIsRootChanged?(isRoot)
+    }
+
+    func reportHidesBottomBarIfNeeded() {
+      let shouldHide = self.shouldHideBottomBar
+      guard self.lastReportedHidesBottomBar != shouldHide else { return }
+      self.lastReportedHidesBottomBar = shouldHide
+      self.onHidesBottomBarChanged?(shouldHide)
     }
   }
 

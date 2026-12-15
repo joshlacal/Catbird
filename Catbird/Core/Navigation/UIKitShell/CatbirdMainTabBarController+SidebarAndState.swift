@@ -38,6 +38,9 @@
           self?.sceneContext.navigationManager.setRoutes(updated, for: 1)
         }
       )
+      self.searchNavigationController.onHidesBottomBarChanged = { [weak self] _ in
+        self?.updateTabBarVisibility(animated: true)
+      }
       self.bookmarksSplitController = self.makeSidebarSplitController(
         slot: self.bookmarksRouteSlot,
         rootViewController: self.makeLibraryRootController(kind: .bookmarks, slot: self.bookmarksRouteSlot)
@@ -236,7 +239,7 @@
     func makeTabSplitController(
       tabIndex: Int, rootViewController: UIViewController
     ) -> CatbirdAdaptiveSplitController {
-      CatbirdAdaptiveSplitController(
+      let split = CatbirdAdaptiveSplitController(
         policy: .wideAdaptive(), primaryRootViewController: rootViewController,
         shellEnvironment: self.shellEnvironment,
         makeViewController: { [weak self] route in
@@ -249,6 +252,10 @@
           self?.sceneContext.navigationManager.setRoutes(updated, for: tabIndex)
         }
       )
+      split.onHidesBottomBarChanged = { [weak self] _ in
+        self?.updateTabBarVisibility(animated: true)
+      }
+      return split
     }
 
     func makeSidebarSplitController(
@@ -263,6 +270,9 @@
         },
         onRoutesChanged: { [weak slot] updated in slot?.path = CatbirdNavigationPath(updated) }
       )
+      split.onHidesBottomBarChanged = { [weak self] _ in
+        self?.updateTabBarVisibility(animated: true)
+      }
       let observerKey = ObjectIdentifier(slot)
       self.sidebarSlotObservers[observerKey]?.stopObserving()
       self.sidebarSlotObservers[observerKey] = UIKitStateObserver(
@@ -407,6 +417,9 @@
         }
       )
       chatListHost.splitController = split
+      split.onHidesBottomBarChanged = { [weak self] _ in
+        self?.updateTabBarVisibility(animated: true)
+      }
       return split
     }
 

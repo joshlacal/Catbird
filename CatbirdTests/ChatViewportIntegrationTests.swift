@@ -808,17 +808,20 @@ struct ChatUIKitShellViewportTests {
     )
     nav.pushViewController(pushedBsky, animated: false)
     window.layoutIfNeeded()
+    #expect(tabBar.isTabBarHidden)
     let bskyContainer = try #require(pushedBsky as? AgeProtectedContainerViewController)
     let bskyVC = try #require(bskyContainer.unwrappedContentController as? BlueskyConversationViewController)
     #expect(bskyVC.view.bounds.size == window.bounds.size)
 
     nav.popToRootViewController(animated: false)
+    #expect(!tabBar.isTabBarHidden)
     let pushedMLS = tabBar.destinationFactory.makeViewController(
       for: .destination(.mlsConversation(convoID)),
       pathBinding: sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
     )
     nav.pushViewController(pushedMLS, animated: false)
     window.layoutIfNeeded()
+    #expect(tabBar.isTabBarHidden)
     let mlsContainer = try #require(pushedMLS as? AgeProtectedContainerViewController)
     let mlsVC = try #require(mlsContainer.unwrappedContentController as? MLSConversationViewController)
     for _ in 0..<40 where mlsVC.collectionViewController == nil {

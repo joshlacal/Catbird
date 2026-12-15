@@ -197,7 +197,6 @@
       #expect(abs(fabHost.frame.maxY - (homeVC.view.safeAreaLayoutGuide.layoutFrame.maxY - Space.xl)) <= 1)
       #expect(homeVC.fabZoomSourceView === fabHost.zoomSourceView)
       #expect(shell.activeFABZoomSourceView === fabHost.zoomSourceView)
-      #expect(!feedVC.hasScheduledScrollReturnSettleCheckForTesting)
     }
 
     @Test func destinationFactoryCreatesDirectFeedScreenControllersWithScrollRegistration() async throws {

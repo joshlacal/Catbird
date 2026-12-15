@@ -274,5 +274,34 @@
       #expect(shell.mainTabBarController.notificationsTab.badgeValue == "7")
       #expect(shell.mainTabBarController.messagesTab.badgeValue == "6")
     }
+
+    @Test func initialNavigationManagerRoutesSyncOnMount() async {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "initialroutes")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      sceneContext.navigationManager.navigate(to: .profile(appState.userDID), in: 0)
+      sceneContext.navigationManager.navigate(to: .hashtag("localtopic"), in: 1)
+
+      let tabBar = CatbirdMainTabBarController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let window = self.makeHostWindow(for: tabBar, size: CGSize(width: 420, height: 912))
+      defer { window.isHidden = true }
+
+      #expect(
+        tabBar.homeSplitController.primaryNavigationController.renderedRoutes == [
+          .destination(.profile(appState.userDID))
+        ])
+      #expect(
+        tabBar.searchNavigationController.renderedRoutes == [
+          .destination(.hashtag("localtopic"))
+        ])
+    }
   }
 #endif
