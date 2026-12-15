@@ -17,6 +17,7 @@ import os
 /// SwiftUI wrapper for the integrated feed collection view controller
 struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
@@ -44,11 +45,13 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
             onScrollOffsetChanged: onScrollOffsetChanged
         )
         // Initial header presence will be applied in viewDidLoad
+      controller.updateScenePhase(scenePhase)
         
         return controller
     }
     
     func updateUIViewController(_ controller: FeedCollectionViewControllerIntegrated, context: Context) {
+      controller.updateScenePhase(scenePhase)
         controller.updateSceneContext(sceneContext)
         // Account data and scene viewport must be rebound together so outgoing
         // geometry is never saved into a different window or feed.
@@ -104,8 +107,6 @@ struct FeedControllerConfiguration {
         #endif
     }
 }
-
-
 
 #if os(iOS)
 // MARK: - Drop-in Replacement
@@ -348,24 +349,26 @@ struct FeedCollectionViewWrapper: View {
 /// Legacy fallback - uses the integrated controller for all iOS versions
 struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: CatbirdNavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     func makeUIViewController(context: Context) -> FeedCollectionViewControllerIntegrated {
-        // Use integrated controller as the only implementation
-        FeedCollectionViewControllerIntegrated(
-            stateManager: stateManager,
-            viewportState: sceneContext.feedViewportStore.state(
-                accountDID: sceneContext.accountDID,
-                feedIdentifier: stateManager.currentFeedType.identifier),
-            sceneContext: sceneContext,
-            navigationPath: $navigationPath,
-            onScrollOffsetChanged: onScrollOffsetChanged
-        )
+      let controller = FeedCollectionViewControllerIntegrated(
+        stateManager: stateManager,
+        viewportState: sceneContext.feedViewportStore.state(
+          accountDID: sceneContext.accountDID,
+          feedIdentifier: stateManager.currentFeedType.identifier),
+        sceneContext: sceneContext,
+        navigationPath: $navigationPath,
+        onScrollOffsetChanged: onScrollOffsetChanged)
+      controller.updateScenePhase(scenePhase)
+      return controller
     }
     
     func updateUIViewController(_ controller: FeedCollectionViewControllerIntegrated, context: Context) {
+      controller.updateScenePhase(scenePhase)
         controller.updateSceneContext(sceneContext)
         controller.updateStateManager(stateManager, viewportState: sceneContext.feedViewportStore.state(
             accountDID: sceneContext.accountDID,

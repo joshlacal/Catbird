@@ -118,39 +118,36 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private let pinnedHeaderSlot = PostListSlotState()
   private let emptySlot = PostListSlotState()
   private let footerSlot = PostListSlotState()
+    private var hasSyncedSlotEnvironments = false
 
   var headerView: AnyView? {
-    get { headerSlot.content }
+      get { headerSlot.untrackedContent }
     set { headerSlot.updateContent(newValue) }
   }
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
   var pinnedHeaderView: AnyView? {
-    get { pinnedHeaderSlot.content }
+      get { pinnedHeaderSlot.untrackedContent }
     set { pinnedHeaderSlot.updateContent(newValue) }
   }
   var rowViewBuilder: ((PostListEntry) -> AnyView)?
   var emptyView: AnyView? {
-    get { emptySlot.content }
+      get { emptySlot.untrackedContent }
     set { emptySlot.updateContent(newValue) }
   }
   var footerView: AnyView? {
-    get { footerSlot.content }
+      get { footerSlot.untrackedContent }
     set { footerSlot.updateContent(newValue) }
   }
   var hostingEnvironment = EnvironmentValues() {
     didSet {
-      if oldValue.colorScheme != hostingEnvironment.colorScheme
-        || oldValue.catbirdTheme != hostingEnvironment.catbirdTheme
-        || oldValue.colorSchemeContrast != hostingEnvironment.colorSchemeContrast
-        || oldValue.dynamicTypeSize != hostingEnvironment.dynamicTypeSize
-        || oldValue.legibilityWeight != hostingEnvironment.legibilityWeight
-        || oldValue.layoutDirection != hostingEnvironment.layoutDirection
-        || oldValue.horizontalSizeClass != hostingEnvironment.horizontalSizeClass
-        || oldValue.displayScale != hostingEnvironment.displayScale {
-        needsRowReconfiguration = true
-      }
-      syncSlotEnvironments()
+        let rowEnvironmentChanged = PostListSlotState.rowEnvironmentDiffers(oldValue, hostingEnvironment)
+        if rowEnvironmentChanged { needsRowReconfiguration = true }
+        if !hasSyncedSlotEnvironments || rowEnvironmentChanged
+          || PostListSlotState.slotEnvironmentDiffers(oldValue, hostingEnvironment)
+        {
+          syncSlotEnvironments()
+        }
     }
   }
   var appState: AppState? {
@@ -307,6 +304,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
 
   private func syncSlotEnvironments() {
     let resolved = resolvedHostingEnvironment()
+      hasSyncedSlotEnvironments = true
     headerSlot.environment = resolved
     pinnedHeaderSlot.environment = resolved
     emptySlot.environment = resolved
@@ -1000,6 +998,7 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.scenePhase) private var scenePhase
 
   func makeUIViewController(context: Context) -> PostListCollectionController {
     let controller = PostListCollectionController()
@@ -1014,6 +1013,7 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
     _ = colorSchemeContrast
     environment.dynamicTypeSize = dynamicTypeSize
     environment.legibilityWeight = legibilityWeight
+      environment.scenePhase = scenePhase
     controller.applySwiftUIUpdate {
       controller.updateScrollPosition(
         key: list.scrollPositionKey, scope: list.scrollPositionScope, requestID: list.scrollToTopRequestID

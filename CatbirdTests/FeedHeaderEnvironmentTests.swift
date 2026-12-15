@@ -19,6 +19,7 @@ struct FeedHeaderEnvironmentTests {
     var appState: AppState?
     var sceneContext: SceneNavigationContext?
     var fontManager: FontManager?
+      var scenePhase: ScenePhase?
   }
 
   /// Deliberately has no environment modifiers. The production header cell must
@@ -28,6 +29,7 @@ struct FeedHeaderEnvironmentTests {
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.fontManager) private var fontManager
+      @Environment(\.scenePhase) private var scenePhase
     let receipt: RenderReceipt
 
     var body: some View {
@@ -39,6 +41,7 @@ struct FeedHeaderEnvironmentTests {
           receipt.appState = appState
           receipt.sceneContext = sceneContext
           receipt.fontManager = fontManager
+            receipt.scenePhase = scenePhase
           receipt.count += 1
         }
     }
@@ -92,6 +95,7 @@ struct FeedHeaderEnvironmentTests {
     #expect(receipt.appState === appState)
     #expect(receipt.sceneContext === sceneContext)
     #expect(receipt.fontManager === appState.fontManager)
+      #expect(receipt.scenePhase == .active)
     #expect(controller.collectionView.numberOfItems(inSection: 0) == 3,
       "The production snapshot must contain the header, one local post and the pagination footer")
     let headerCell = try #require(controller.collectionView.cellForItem(at: headerIndex))
