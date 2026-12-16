@@ -199,6 +199,16 @@ def public_native_artifact(expected, core):
     print(f"Verified CatbirdMLSFFI {tag} SHA-256 {artifact['checksum']} with features {', '.join(features)}")
 
 
+def configured_origin(path):
+    """Read the repo's configured origin URL without host-level insteadOf rewrites.
+
+    Xcode Cloud injects a global url.http://github.com/.insteadOf=https://github.com/
+    rule to route fetches through its local proxy, which causes `git remote get-url`
+    to report http:// even when ci_post_clone.sh configured https://.
+    """
+    return command("git", "-C", str(path), "config", "--local", "--get", "remote.origin.url")
+
+
 def checkouts(expected, reports):
     require(os.environ.get("CATBIRD_MLS_LOCAL_INTEGRATION") == "1", "CI must use the pinned sibling SDKs")
     require(os.environ.get("PETREL_LOCAL_INTEGRATION", "1") == "1", "CI must use the pinned Petrel sibling")
@@ -218,7 +228,7 @@ def checkouts(expected, reports):
         require(path.is_dir() and path.resolve() == path, f"Missing or symlinked sibling: {path}")
         revision = command("git", "-C", str(path), "rev-parse", "HEAD")
         require(revision == package["revision"], f"Wrong {name} revision: {revision}")
-        origin = command("git", "-C", str(path), "remote", "get-url", "origin")
+        origin = configured_origin(path)
         require(origin.removesuffix(".git") == f'https://github.com/{package["repository"]}', f"Wrong {name} origin: {origin}")
         require(not command("git", "-C", str(path), "status", "--porcelain"), f"Modified sibling checkout: {name}")
         checked[name] = {**package, "packageManifestSHA256": sha256(path / "Package.swift")}
