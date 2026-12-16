@@ -432,22 +432,22 @@ struct FeedsSearchPresentationTests {
           let topic = try #require(topReceipt.lines.first { $0.text.contains("Moon Garden") })
           #expect(host.actualSafeAreaFrame.contains(topic.rect), "Topic text must remain inside the actual asymmetric safe area")
         }
-        let scrollView = try #require(host.verticalScrollView)
-        var maximumOffset: CGFloat {  // Lazy rows can change the extent between captures.
-          scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-        }
-        #expect(maximumOffset > 0, "The complete discovery screen must retain scroll access to its lower sections")
-        var collected = ""
-        let step = max(100, scrollView.bounds.height * 0.7)
-        var offset: CGFloat = 0
-        for page in 0..<20 {
-          scrollView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-          let receipt = try await host.capture("search-\(name)-scroll-\(page)")
-          collected += "\n" + receipt.transcript
-          if offset >= maximumOffset { break }
-          offset = min(offset + step, maximumOffset)
-        }
-        #expect(scrollView.contentOffset.y + 1 >= maximumOffset, "The last discovery row must be reachable")
+          let scrollView = try #require(host.verticalScrollView)
+          var maximumOffset: CGFloat {  // Lazy rows can change the extent between captures.
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+          }
+          #expect(maximumOffset > 0, "The complete discovery screen must retain scroll access to its lower sections")
+          var collected = ""
+          let step = max(100, scrollView.bounds.height * 0.7)
+          var offset: CGFloat = 0
+          for page in 0..<20 {
+            scrollView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            let receipt = try await host.capture("search-\(name)-scroll-\(page)")
+            collected += "\n" + receipt.transcript
+            if offset >= maximumOffset { break }
+            offset = min(offset + step, maximumOffset)
+          }
+          #expect(scrollView.contentOffset.y + 1 >= maximumOffset, "The last discovery row must be reachable")
         for label in ["Open The Vids", "River Films", "Suggested Accounts", "Find Friends", "Invite Friends", "Scan QR", "Custom Feeds", "All Trending Topics"] {
           #expect(PresentationHost.normalized(collected).contains(PresentationHost.normalized(label)), "Missing reachable discovery feature: \(label); see scroll receipts")
         }
