@@ -14,8 +14,11 @@ on:
       - "**/Package.swift"
       - "Catbird.xcodeproj/project.pbxproj"
       - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
+      - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/**"
       - "scripts/check_branch_pins.py"
       - "scripts/generate_open_source_licenses.py"
+      - "scripts/verify_ios_ci_dependencies.py"
       - ".github/workflows/dependency-guardrails.yml"
   push:
     branches: [main, staging]
@@ -24,8 +27,11 @@ on:
       - "**/Package.swift"
       - "Catbird.xcodeproj/project.pbxproj"
       - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
+      - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/**"
       - "scripts/check_branch_pins.py"
       - "scripts/generate_open_source_licenses.py"
+      - "scripts/verify_ios_ci_dependencies.py"
       - ".github/workflows/dependency-guardrails.yml"
   workflow_dispatch:
 
@@ -51,3 +57,15 @@ jobs:
 
       - name: Check the license catalog against Package.resolved
         run: python3 scripts/generate_open_source_licenses.py --check-metadata
+
+      - name: Validate iOS CI dependency manifest
+        run: python3 scripts/verify_ios_ci_dependencies.py manifest
+
+      - name: Validate SwiftPM macro trust list
+        run: python3 scripts/verify_ios_ci_dependencies.py macro-trust
+
+      - name: Lint Xcode Cloud post-clone script
+        run: |
+          set -euo pipefail
+          bash -n ci_scripts/ci_post_clone.sh
+          shellcheck -s bash ci_scripts/ci_post_clone.sh
