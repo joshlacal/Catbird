@@ -3,8 +3,9 @@ import Observation
 import Petrel
 import SwiftData
 import SwiftUI
+
 #if os(iOS)
-import UIKit
+  import UIKit
 #endif
 
 struct ContentView: View {
@@ -31,15 +32,15 @@ struct ContentView: View {
 
     ZStack {
       MainContentView(selectedTab: $selectedTab)
-      .applyAppStateEnvironment(activeAppState)
-      .environment(sceneContext)
-      .environment(appStateManager)
-      .onAppear {
-        // Finish extended launch measurement when main content appears
-        if #available(iOS 26, macOS 26, *) {
-          MetricKitManager.shared.finishExtendedLaunchMeasurement()
+        .applyAppStateEnvironment(activeAppState)
+        .environment(sceneContext)
+        .environment(appStateManager)
+        .onAppear {
+          // Finish extended launch measurement when main content appears
+          if #available(iOS 26, macOS 26, *) {
+            MetricKitManager.shared.finishExtendedLaunchMeasurement()
+          }
         }
-      }
 
       if activeAppState.isTransitioningAccounts {
         ContentViewLoadingView(message: accountSwitchMessage(for: activeAppState))
@@ -48,21 +49,25 @@ struct ContentView: View {
           .ignoresSafeArea()
       }
     }
-    .modifier(ContentViewModifiers(
-      appStateManager: appStateManager
-    ))
+    .modifier(
+      ContentViewModifiers(
+        appStateManager: appStateManager
+      ))
   }
 }
 
-private extension ContentView {
-  func accountSwitchMessage(for appState: AppState) -> String {
+extension ContentView {
+  fileprivate func accountSwitchMessage(for appState: AppState) -> String {
     if let label = accountSwitchLabel(for: appState) {
-      return String(localized: "Switching to \(label)", comment: "Full-screen loading message while switching accounts — variable is target account display name or @handle.")
+      return String(
+        localized: "Switching to \(label)",
+        comment:
+          "Full-screen loading message while switching accounts — variable is target account display name or @handle.")
     }
     return String(localized: "Switching accounts", comment: "Full-screen loading message while switching accounts.")
   }
 
-  func accountSwitchLabel(for appState: AppState) -> String? {
+  fileprivate func accountSwitchLabel(for appState: AppState) -> String? {
     // First check if we have a loaded profile
     if let profile = appState.currentUserProfile {
       let handle = profile.handle.description
@@ -109,11 +114,11 @@ struct ContentViewLoadingView: View {
           .ignoresSafeArea()
       } else {
         #if os(iOS)
-        Color(uiColor: .systemBackground)
-          .ignoresSafeArea()
+          Color(uiColor: .systemBackground)
+            .ignoresSafeArea()
         #elseif os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-          .ignoresSafeArea()
+          Color(nsColor: .windowBackgroundColor)
+            .ignoresSafeArea()
         #endif
       }
 
@@ -136,37 +141,37 @@ struct ContentViewLoadingView: View {
 
 #if os(iOS)
   struct IPadSidebarFeedEntry: Identifiable, Hashable {
-  let id: String
-  let title: String
-  let systemImage: String
-  let fetchType: FetchType
-}
-
-private final class IPadFeedListObserver: StateInvalidationSubscriber {
-  let continuation: AsyncStream<Void>.Continuation
-
-  init(continuation: AsyncStream<Void>.Continuation) {
-    self.continuation = continuation
+    let id: String
+    let title: String
+    let systemImage: String
+    let fetchType: FetchType
   }
 
-  func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-    if case .feedListChanged = event { return true }
-    return false
+  private final class IPadFeedListObserver: StateInvalidationSubscriber {
+    let continuation: AsyncStream<Void>.Continuation
+
+    init(continuation: AsyncStream<Void>.Continuation) {
+      self.continuation = continuation
+    }
+
+    func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
+      if case .feedListChanged = event { return true }
+      return false
+    }
+
+    func handleStateInvalidation(_ event: StateInvalidationEvent) async {
+      continuation.yield()
+    }
   }
 
-  func handleStateInvalidation(_ event: StateInvalidationEvent) async {
-    continuation.yield()
-  }
-}
-
-@MainActor
-@Observable
+  @MainActor
+  @Observable
   final class IPadSidebarFeedStore {
-  var pinnedEntries: [IPadSidebarFeedEntry] = []
-  var savedEntries: [IPadSidebarFeedEntry] = []
+    var pinnedEntries: [IPadSidebarFeedEntry] = []
+    var savedEntries: [IPadSidebarFeedEntry] = []
 
-  @ObservationIgnored private var viewModel: FeedsStartPageViewModel?
-  @ObservationIgnored private var loadedAccountDID: String?
+    @ObservationIgnored private var viewModel: FeedsStartPageViewModel?
+    @ObservationIgnored private var loadedAccountDID: String?
 
     func resetForAccountSwitch() {
       loadedAccountDID = nil
@@ -175,72 +180,73 @@ private final class IPadFeedListObserver: StateInvalidationSubscriber {
       savedEntries = []
     }
 
-  func loadAndObserve(appState: AppState, modelContext: ModelContext) async {
+    func loadAndObserve(appState: AppState, modelContext: ModelContext) async {
       guard !Task.isCancelled else { return }
-    let did = appState.userDID
-    if loadedAccountDID != did {
+      let did = appState.userDID
+      if loadedAccountDID != did {
         resetForAccountSwitch()
-      loadedAccountDID = did
-      let vm = FeedsStartPageViewModel(appState: appState)
-      viewModel = vm
-      await vm.initializeWithModelContext(modelContext)
-    }
+        loadedAccountDID = did
+        let model = FeedsStartPageViewModel(appState: appState)
+        viewModel = model
+        await model.initializeWithModelContext(modelContext)
+      }
       guard !Task.isCancelled else { return }
-    await reloadFeeds()
-      guard !Task.isCancelled else { return }
-
-    let bus = appState.stateInvalidationBus
-    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let observer = IPadFeedListObserver(continuation: continuation)
-    bus.subscribe(observer)
-    defer {
-      bus.unsubscribe(observer)
-      continuation.finish()
-    }
-    for await _ in stream {
-      guard !Task.isCancelled else { break }
       await reloadFeeds()
+      guard !Task.isCancelled else { return }
+
+      let bus = appState.stateInvalidationBus
+      let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      let observer = IPadFeedListObserver(continuation: continuation)
+      bus.subscribe(observer)
+      defer {
+        bus.unsubscribe(observer)
+        continuation.finish()
+      }
+      for await _ in stream {
+        guard !Task.isCancelled else { break }
+        await reloadFeeds()
+      }
+    }
+
+    private func reloadFeeds() async {
+      guard let model = viewModel else { return }
+      await model.updateCaches()
+      guard !Task.isCancelled, viewModel === model else { return }
+      let pinnedRaw = model.cachedPinnedFeeds.filter { !SystemFeedTypes.isTimelineFeed($0) }
+      let pinnedSet = Set(model.cachedPinnedFeeds)
+      let savedRaw = model.cachedSavedFeeds.filter { !pinnedSet.contains($0) && !SystemFeedTypes.isTimelineFeed($0) }
+
+      pinnedEntries = pinnedRaw.compactMap { makeEntry(for: $0, model: model) }
+      savedEntries = savedRaw.compactMap { makeEntry(for: $0, model: model) }
+    }
+
+    private func makeEntry(for uriString: String, model: FeedsStartPageViewModel) -> IPadSidebarFeedEntry? {
+      guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
+      let isList = uriString.contains("/app.bsky.graph.list/")
+      let fetchType: FetchType = isList ? .list(uri) : .feed(uri)
+      let title: String
+      if let generator = model.feedGenerators[uri], !generator.displayName.isEmpty {
+        title = generator.displayName
+      } else if let list = model.listDetails[uri], !list.name.isEmpty {
+        title = list.name
+      } else if let cached = FetchType.lookupCachedGeneratorName(for: uri), !cached.isEmpty {
+        title = cached
+      } else if let rkey = uri.recordKey, !rkey.isEmpty {
+        title = rkey
+      } else {
+        title =
+          isList
+          ? String(localized: "List", comment: "Fallback display name for an unnamed list feed.")
+          : String(localized: "Feed", comment: "Fallback display name for an unnamed custom feed.")
+      }
+      return IPadSidebarFeedEntry(
+        id: uriString,
+        title: title,
+        systemImage: isList ? "list.bullet" : "number",
+        fetchType: fetchType
+      )
     }
   }
-
-  private func reloadFeeds() async {
-    guard let vm = viewModel else { return }
-    await vm.updateCaches()
-      guard !Task.isCancelled, viewModel === vm else { return }
-    let pinnedRaw = vm.cachedPinnedFeeds.filter { !SystemFeedTypes.isTimelineFeed($0) }
-    let pinnedSet = Set(vm.cachedPinnedFeeds)
-    let savedRaw = vm.cachedSavedFeeds.filter { !pinnedSet.contains($0) && !SystemFeedTypes.isTimelineFeed($0) }
-
-    pinnedEntries = pinnedRaw.compactMap { makeEntry(for: $0, vm: vm) }
-    savedEntries = savedRaw.compactMap { makeEntry(for: $0, vm: vm) }
-  }
-
-  private func makeEntry(for uriString: String, vm: FeedsStartPageViewModel) -> IPadSidebarFeedEntry? {
-    guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
-    let isList = uriString.contains("/app.bsky.graph.list/")
-    let fetchType: FetchType = isList ? .list(uri) : .feed(uri)
-    let title: String
-    if let generator = vm.feedGenerators[uri], !generator.displayName.isEmpty {
-      title = generator.displayName
-    } else if let list = vm.listDetails[uri], !list.name.isEmpty {
-      title = list.name
-    } else if let cached = FetchType.lookupCachedGeneratorName(for: uri), !cached.isEmpty {
-      title = cached
-    } else if let rkey = uri.recordKey, !rkey.isEmpty {
-      title = rkey
-    } else {
-      title = isList
-        ? String(localized: "List", comment: "Fallback display name for an unnamed list feed.")
-        : String(localized: "Feed", comment: "Fallback display name for an unnamed custom feed.")
-    }
-    return IPadSidebarFeedEntry(
-      id: uriString,
-      title: title,
-      systemImage: isList ? "list.bullet" : "number",
-      fetchType: fetchType
-    )
-  }
-}
 #endif
 
 // MARK: - Main Content Container View
@@ -264,7 +270,7 @@ struct MainContentView: View {
   #if os(iOS)
     @State private var rootShellController: CatbirdRootShellViewController?
     @State private var isShellModalBlocked = false
-  @State private var composeOverlayActions = MainComposeOverlayActions()
+    @State private var composeOverlayActions = MainComposeOverlayActions()
   #endif
 
   // Auxiliary sheets
@@ -276,7 +282,7 @@ struct MainContentView: View {
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
   @State private var showingEncryptedGroupInviteFragment: String?
-  @State private var isRestoringFeed = false // Prevent saving during account switch
+  @State private var isRestoringFeed = false  // Prevent saving during account switch
 
   private var navigationManager: AppNavigationManager {
     sceneContext.navigationManager
@@ -287,11 +293,11 @@ struct MainContentView: View {
       return isShellModalBlocked || sceneContext.isAccountSwitcherPresented
     #else
       return showingComposerDrafts
-      || showingNewMessageSheet
-      || showingVerifyEmailCode != nil
-      || showingGroupChatCode != nil
-      || showingEncryptedGroupInviteFragment != nil
-      || sceneContext.isAccountSwitcherPresented
+        || showingNewMessageSheet
+        || showingVerifyEmailCode != nil
+        || showingGroupChatCode != nil
+        || showingEncryptedGroupInviteFragment != nil
+        || sceneContext.isAccountSwitcherPresented
     #endif
   }
 
@@ -364,14 +370,15 @@ struct MainContentView: View {
   private func loadDefaultFeed() async {
     // First check for a pinned feed to use as default
     if let preferences = try? await appState.preferencesManager.getPreferences(),
-       let firstPinnedFeed = preferences.pinnedFeeds.first,
-       let uri = try? ATProtocolURI(uriString: firstPinnedFeed) {
+      let firstPinnedFeed = preferences.pinnedFeeds.first,
+      let uri = try? ATProtocolURI(uriString: firstPinnedFeed)
+    {
       if firstPinnedFeed.contains("/app.bsky.graph.list/") {
         selectedFeed = .list(uri)
         currentFeedName = FetchType.list(uri).displayName
       } else {
         selectedFeed = .feed(uri)
-        currentFeedName = FetchType.feed(uri).displayName // Will be updated by .task(id: selectedFeed)
+        currentFeedName = FetchType.feed(uri).displayName  // Will be updated by .task(id: selectedFeed)
       }
     } else {
       // Fallback to timeline
@@ -387,31 +394,36 @@ struct MainContentView: View {
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
     .modifier(StarterPackJoinStatusBannerModifier())
-    .modifier(CrossPlatformExternalIntentsModifier(
-      showingVerifyEmailCode: $showingVerifyEmailCode,
-      showingGroupChatCode: $showingGroupChatCode,
-      showingEncryptedGroupInviteFragment: $showingEncryptedGroupInviteFragment,
-      onComposeIntent: { prefillText in
-        handleExternalComposeIntent(prefillText)
-      }
-    ))
-    .modifier(CatalystToolbarHostModifier(
-      selectedTab: $selectedTab,
+    .modifier(
+      CrossPlatformExternalIntentsModifier(
+        showingVerifyEmailCode: $showingVerifyEmailCode,
+        showingGroupChatCode: $showingGroupChatCode,
+        showingEncryptedGroupInviteFragment: $showingEncryptedGroupInviteFragment,
+        onComposeIntent: { prefillText in
+          handleExternalComposeIntent(prefillText)
+        }
+      )
+    )
+    .modifier(
+      CatalystToolbarHostModifier(
+        selectedTab: $selectedTab,
         isDrawerOpen: catalystDrawerOpenBinding,
         isRootView: catalystRootViewBinding,
         showingNewMessageSheet: catalystNewMessageBinding,
-      appState: appState,
-      openComposerResumingDraft: openComposerResumingDraft,
-      onRefresh: {
+        appState: appState,
+        openComposerResumingDraft: openComposerResumingDraft,
+        onRefresh: {
           let targetFeed = activeFeedForRefresh
           let manager = FeedStateStore.shared.stateManager(for: targetFeed, appState: appState)
-        await manager.refresh()
-      }
-    ))
+          await manager.refresh()
+        }
+      )
+    )
     .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
     .onChange(of: appState.networkMonitor.restorationGeneration) { _, _ in
       guard appState.networkMonitor.isConnected,
-            ComposerOutbox.shared.hasRetryableItems(for: appState.userDID) else { return }
+        ComposerOutbox.shared.hasRetryableItems(for: appState.userDID)
+      else { return }
       let capturedAppState = appState
       Task { @MainActor in
         await ComposerOutbox.shared.processAll(appState: capturedAppState, forceRetry: true)
@@ -419,8 +431,9 @@ struct MainContentView: View {
     }
     .onChange(of: appState.userDID) { _, newDID in
       guard !newDID.isEmpty,
-            appState.networkMonitor.isConnected,
-            ComposerOutbox.shared.hasRetryableItems(for: newDID) else { return }
+        appState.networkMonitor.isConnected,
+        ComposerOutbox.shared.hasRetryableItems(for: newDID)
+      else { return }
       let capturedAppState = appState
       Task { @MainActor in
         await ComposerOutbox.shared.processAll(appState: capturedAppState)
@@ -448,39 +461,39 @@ struct MainContentView: View {
         }
       )
       .ignoresSafeArea()
-    .scrollDismissesKeyboard(.interactively)
-    .toastContainer(using: appState.toastManager)
-    .onAppear {
-      registerTabSelection()
-      syncComposeOverlayActions()
-    }
-    .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
-      guard let recipient else { return }
-      sceneContext.navigationManager.pendingNewConversationRecipient = nil
-      openNewConversation(with: recipient)
-    }
-      .onChange(of: appState.userDID) { _, _ in
-      syncComposeOverlayActions()
-    }
-    .onChange(of: sceneContext.activityRegistrationID) { _, _ in
+      .scrollDismissesKeyboard(.interactively)
+      .toastContainer(using: appState.toastManager)
+      .onAppear {
         registerTabSelection()
-      syncComposeOverlayActions()
-    }
+        syncComposeOverlayActions()
+      }
+      .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
+        guard let recipient else { return }
+        sceneContext.navigationManager.pendingNewConversationRecipient = nil
+        openNewConversation(with: recipient)
+      }
+      .onChange(of: appState.userDID) { _, _ in
+        syncComposeOverlayActions()
+      }
+      .onChange(of: sceneContext.activityRegistrationID) { _, _ in
+        registerTabSelection()
+        syncComposeOverlayActions()
+      }
 
     #elseif os(macOS)
-    PlatformAgeProtectedContent(operation: .generalContent, identityKey: "macos_main_\(appState.userDID)") {
-      MacOSMainView()
-        .id(appState.userDID)
-        .onAppear {
-          Task {
-            if !hasInitializedFeed {
-              hasInitializedFeed = true
-              await restoreLastFeedForAccount()
+      PlatformAgeProtectedContent(operation: .generalContent, identityKey: "macos_main_\(appState.userDID)") {
+        MacOSMainView()
+          .id(appState.userDID)
+          .onAppear {
+            Task {
+              if !hasInitializedFeed {
+                hasInitializedFeed = true
+                await restoreLastFeedForAccount()
+              }
             }
           }
-        }
-    }
-    .equatable()
+      }
+      .equatable()
     #endif
   }
 }
@@ -502,31 +515,48 @@ extension MainContentView {
 
   static func bindTabSelection(
     context: SceneNavigationContext,
-    selectedTab: Binding<Int>
+    selectedTab: Binding<Int>,
+    onTabSelectionRequested: (@MainActor (Int) -> Void)? = nil
   ) {
     let manager = context.navigationManager
     manager.registerTabSelectionCallback { [weak context, weak manager] newTab in
       guard let context, !context.isInvalidated else { return }
-      guard selectedTab.wrappedValue != newTab else { return }
+      if onTabSelectionRequested == nil, selectedTab.wrappedValue == newTab { return }
       Task { @MainActor [weak context, weak manager] in
         guard let context, !context.isInvalidated, let manager else { return }
         let targetTab = manager.currentTabIndex
         if selectedTab.wrappedValue != targetTab {
           selectedTab.wrappedValue = targetTab
         }
+        onTabSelectionRequested?(targetTab)
       }
     }
   }
 
   private func registerTabSelection() {
-    Self.bindTabSelection(context: sceneContext, selectedTab: $selectedTab)
+    #if os(iOS)
+      let shellBinding = $rootShellController
+      Self.bindTabSelection(
+        context: sceneContext,
+        selectedTab: $selectedTab,
+        onTabSelectionRequested: { targetTab in
+          if let shell = shellBinding.wrappedValue,
+            shell.mainTabBarController.currentPrimaryTabIndex != targetTab
+          {
+            shell.selectPrimaryTab(index: targetTab)
+          }
+        }
+      )
+    #else
+      Self.bindTabSelection(context: sceneContext, selectedTab: $selectedTab)
+    #endif
   }
 
   private var shouldUseFABZoomTransition: Bool {
     #if os(iOS)
       return rootShellController?.mainTabBarController.isComposeZoomEligibleTab ?? true
     #else
-    return false
+      return false
     #endif
   }
 
@@ -584,16 +614,16 @@ extension MainContentView {
 
   private func handleExternalComposeIntent(_ prefillText: String?) {
     #if os(macOS)
-    let trimmed = prefillText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if trimmed.isEmpty {
-      openWindow(id: "compose")
-    } else {
-      sceneContext.presentPostComposer(initialText: prefillText)
-    }
+      let trimmed = prefillText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if trimmed.isEmpty {
+        openWindow(id: "compose")
+      } else {
+        sceneContext.presentPostComposer(initialText: prefillText)
+      }
     #else
-    Task { @MainActor in
-      await openFreshComposerWithPrefilledText(prefillText ?? "")
-    }
+      Task { @MainActor in
+        await openFreshComposerWithPrefilledText(prefillText ?? "")
+      }
     #endif
   }
 
@@ -614,12 +644,12 @@ extension MainContentView {
   }
 
   #if os(iOS)
-  private func presentUnifiedComposer(capturedMedia: CapturedMedia) {
-    guard !sceneContext.isInvalidated else { return }
-    let request = ScenePostComposerRequest()
-    SceneComposerPresentationBridge.shared.registerCapturedMedia(capturedMedia, for: request.id)
-    sceneContext.postComposerRequest = request
-  }
+    private func presentUnifiedComposer(capturedMedia: CapturedMedia) {
+      guard !sceneContext.isInvalidated else { return }
+      let request = ScenePostComposerRequest()
+      SceneComposerPresentationBridge.shared.registerCapturedMedia(capturedMedia, for: request.id)
+      sceneContext.postComposerRequest = request
+    }
   #endif
 
   private func openComposerResumingDraft() {
@@ -628,7 +658,10 @@ extension MainContentView {
     if let claim = session.activeClaim {
       guard session.resume(claim: claim) else {
         showComposerIssue(
-          session.lastIssue ?? String(localized: "Could not reopen your draft", comment: "Toast error when minimized post draft cannot be reopened.")
+          session.lastIssue
+            ?? String(
+              localized: "Could not reopen your draft",
+              comment: "Toast error when minimized post draft cannot be reopened.")
         )
         return
       }
@@ -655,7 +688,7 @@ extension MainContentView {
           return false
         }
       },
-      clearAfterSave: {} // The session detaches only the successfully saved snapshot.
+      clearAfterSave: {}  // The session detaches only the successfully saved snapshot.
     )
   }
 
@@ -674,7 +707,9 @@ extension MainContentView {
     guard result.allowsTransition else {
       appState.toastManager.show(
         ToastItem(
-          message: String(localized: "Could not save your current draft", comment: "Toast error when current post draft cannot be saved before starting a new action."),
+          message: String(
+            localized: "Could not save your current draft",
+            comment: "Toast error when current post draft cannot be saved before starting a new action."),
           icon: "exclamationmark.triangle.fill"
         )
       )
@@ -719,89 +754,99 @@ extension MainContentView {
   }
 
   #if os(iOS)
-  private func beginCameraCapture(_ mode: CameraCaptureMode) async {
-    let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
-    let result = await stashWorkingDraft(destinationAvailable: cameraAvailable)
-    guard result != .destinationUnavailable else {
-      appState.toastManager.show(
-        ToastItem(
-          message: String(localized: "Camera is unavailable on this device", comment: "Toast error when device camera is unavailable."),
-          icon: "camera.fill"
+    private func beginCameraCapture(_ mode: CameraCaptureMode) async {
+      let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
+      let result = await stashWorkingDraft(destinationAvailable: cameraAvailable)
+      guard result != .destinationUnavailable else {
+        appState.toastManager.show(
+          ToastItem(
+            message: String(
+              localized: "Camera is unavailable on this device",
+              comment: "Toast error when device camera is unavailable."),
+            icon: "camera.fill"
+          )
         )
-      )
-      return
-    }
-    guard result.allowsTransition else {
-      appState.toastManager.show(
-        ToastItem(
-          message: String(localized: "Could not save your current draft", comment: "Toast error when current post draft cannot be saved before starting a new action."),
-          icon: "exclamationmark.triangle.fill"
+        return
+      }
+      guard result.allowsTransition else {
+        appState.toastManager.show(
+          ToastItem(
+            message: String(
+              localized: "Could not save your current draft",
+              comment: "Toast error when current post draft cannot be saved before starting a new action."),
+            icon: "exclamationmark.triangle.fill"
+          )
         )
-      )
-      return
-    }
+        return
+      }
       rootShellController?.modalCoordinator.presentCamera(mode: mode) { media in
         presentUnifiedComposer(capturedMedia: media)
       }
-  }
+    }
   #endif
 
   #if os(iOS)
-  private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? {
-    composeOverlayActions
-  }
+    private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? {
+      composeOverlayActions
+    }
 
-  private func syncComposeOverlayActions() {
-    composeOverlayActions.compose = { openComposerResumingDraft() }
-    composeOverlayActions.newPost = {
-      Task { @MainActor in
-        await openFreshComposerStashingDraft()
+    private func syncComposeOverlayActions() {
+      composeOverlayActions.compose = { openComposerResumingDraft() }
+      composeOverlayActions.newPost = {
+        Task { @MainActor in
+          await openFreshComposerStashingDraft()
+        }
+      }
+      composeOverlayActions.showDrafts = { openDraftsBrowser() }
+      composeOverlayActions.takePhoto = {
+        Task { @MainActor in
+          await beginCameraCapture(.photo)
+        }
+      }
+      composeOverlayActions.recordVideo = {
+        Task { @MainActor in
+          await beginCameraCapture(.video)
+        }
+      }
+      composeOverlayActions.revertDraft = {
+        let currentSession = sceneContext.composerEditingSession
+        if let claim = currentSession.activeClaim, !currentSession.revert(claim: claim) {
+          showComposerIssue(
+            currentSession.lastIssue
+              ?? String(
+                localized: "Could not revert your draft changes",
+                comment: "Toast error when reverting minimized draft changes fails.")
+          )
+        }
+      }
+      composeOverlayActions.clearDraft = {
+        let currentSession = sceneContext.composerEditingSession
+        if let claim = currentSession.activeClaim, !currentSession.discard(claim: claim) {
+          showComposerIssue(
+            currentSession.lastIssue
+              ?? String(
+                localized: "Could not discard your draft",
+                comment: "Toast error when current post draft cannot be discarded.")
+          )
+        }
       }
     }
-    composeOverlayActions.showDrafts = { openDraftsBrowser() }
-    composeOverlayActions.takePhoto = {
-      Task { @MainActor in
-        await beginCameraCapture(.photo)
-      }
-    }
-    composeOverlayActions.recordVideo = {
-      Task { @MainActor in
-        await beginCameraCapture(.video)
-      }
-    }
-    composeOverlayActions.revertDraft = {
-      let currentSession = sceneContext.composerEditingSession
-      if let claim = currentSession.activeClaim, !currentSession.revert(claim: claim) {
-        showComposerIssue(
-          currentSession.lastIssue ?? String(localized: "Could not revert your draft changes", comment: "Toast error when reverting minimized draft changes fails.")
-        )
-      }
-    }
-    composeOverlayActions.clearDraft = {
-      let currentSession = sceneContext.composerEditingSession
-      if let claim = currentSession.activeClaim, !currentSession.discard(claim: claim) {
-        showComposerIssue(
-          currentSession.lastIssue ?? String(localized: "Could not discard your draft", comment: "Toast error when current post draft cannot be discarded.")
-        )
-      }
-    }
-  }
   #else
-  private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? { nil }
+    private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? { nil }
   #endif
 
   /// A "Message" entry point with no existing conversation.
   @MainActor
   func openNewConversation(with recipient: NewConversationRecipient) {
     #if os(iOS)
-    let navigation = sceneContext.navigationManager
-    MLSDirectDraftRoute.rememberRecipient(recipient, accountDID: appState.userDID)
-    navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
-    navigation.tabSelection?(AppNavigationManager.chatTabIndex)
-    navigation.targetMLSConversationId = MLSDirectDraftRoute.selectionID(recipientDID: recipient.did)
+      let navigation = sceneContext.navigationManager
+      MLSDirectDraftRoute.rememberRecipient(recipient, accountDID: appState.userDID)
+      navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
+      navigation.tabSelection?(AppNavigationManager.chatTabIndex)
+      navigation.targetMLSConversationId = MLSDirectDraftRoute.selectionID(recipientDID: recipient.did)
     #else
-    newConversationRecipient = recipient
-    showingNewMessageSheet = true
+      newConversationRecipient = recipient
+      showingNewMessageSheet = true
     #endif
   }
 }
@@ -834,34 +879,34 @@ private struct CrossPlatformExternalIntentsModifier: ViewModifier {
     private func macOSIntentsBody(content: Content) -> some View {
       content
         .sheet(isPresented: clearIntentBinding($showingVerifyEmailCode)) {
-        if let code = showingVerifyEmailCode {
-          VerifyEmailIntentView(code: code)
-            .applyAppStateEnvironment(appState)
-            .environment(sceneContext)
-        }
-      }
-        .sheet(isPresented: clearIntentBinding($showingGroupChatCode)) {
-        if let code = showingGroupChatCode {
-          PlatformAgeProtectedContent(operation: .groupMessaging) {
-            GroupChatJoinIntentView(code: code)
+          if let code = showingVerifyEmailCode {
+            VerifyEmailIntentView(code: code)
+              .applyAppStateEnvironment(appState)
+              .environment(sceneContext)
           }
-          .applyAppStateEnvironment(appState)
-          .environment(sceneContext)
         }
-      }
-        .sheet(isPresented: clearIntentBinding($showingEncryptedGroupInviteFragment)) {
-        if let rawFragment = showingEncryptedGroupInviteFragment {
-          MLSEncryptedGroupInviteSheet(rawFragment: rawFragment)
-            .platformAgeProtected(.groupMessaging)
+        .sheet(isPresented: clearIntentBinding($showingGroupChatCode)) {
+          if let code = showingGroupChatCode {
+            PlatformAgeProtectedContent(operation: .groupMessaging) {
+              GroupChatJoinIntentView(code: code)
+            }
             .applyAppStateEnvironment(appState)
             .environment(sceneContext)
+          }
         }
-      }
-      .onChange(of: appState.isAuthenticated, initial: true) { _, isAuth in
+        .sheet(isPresented: clearIntentBinding($showingEncryptedGroupInviteFragment)) {
+          if let rawFragment = showingEncryptedGroupInviteFragment {
+            MLSEncryptedGroupInviteSheet(rawFragment: rawFragment)
+              .platformAgeProtected(.groupMessaging)
+              .applyAppStateEnvironment(appState)
+              .environment(sceneContext)
+          }
+        }
+        .onChange(of: appState.isAuthenticated, initial: true) { _, isAuth in
           if isAuth { sceneContext.urlHandler.externalIntentPresenter.flushPendingIntent(with: appState) }
-      }
-      .onChange(of: sceneContext.urlHandler.externalIntentPresenter.activeIntent, initial: true) { _, newIntent in
-        guard let intent = newIntent else { return }
+        }
+        .onChange(of: sceneContext.urlHandler.externalIntentPresenter.activeIntent, initial: true) { _, newIntent in
+          guard let intent = newIntent else { return }
           handleExternalIntent(intent)
         }
     }
@@ -872,9 +917,9 @@ private struct CrossPlatformExternalIntentsModifier: ViewModifier {
         set: {
           if !$0 {
             value.wrappedValue = nil
-          sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
+            sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
+          }
         }
-      }
       )
     }
 
@@ -910,36 +955,37 @@ private struct CatalystToolbarHostModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     #if targetEnvironment(macCatalyst)
-    content.modifier(CatalystToolbarBridge(
-      selectedTab: $selectedTab,
-      isDrawerOpen: $isDrawerOpen,
-      isRootView: $isRootView,
-      showingPostComposer: Binding(
-        get: { sceneContext.postComposerRequest != nil },
-        set: { isPresented in
-          if isPresented {
-            openComposerResumingDraft()
-          } else {
-            sceneContext.postComposerRequest = nil
-          }
-        }
-      ),
-      showingNewMessageSheet: $showingNewMessageSheet,
-      showingSettings: Binding(
-        get: { sceneContext.settingsRequest != nil },
-        set: { isPresented in
-          if isPresented {
-            sceneContext.presentSettings(.home)
-          } else {
-            sceneContext.settingsRequest = nil
-          }
-        }
-      ),
-      appState: appState,
-      onRefresh: onRefresh
-    ))
+      content.modifier(
+        CatalystToolbarBridge(
+          selectedTab: $selectedTab,
+          isDrawerOpen: $isDrawerOpen,
+          isRootView: $isRootView,
+          showingPostComposer: Binding(
+            get: { sceneContext.postComposerRequest != nil },
+            set: { isPresented in
+              if isPresented {
+                openComposerResumingDraft()
+              } else {
+                sceneContext.postComposerRequest = nil
+              }
+            }
+          ),
+          showingNewMessageSheet: $showingNewMessageSheet,
+          showingSettings: Binding(
+            get: { sceneContext.settingsRequest != nil },
+            set: { isPresented in
+              if isPresented {
+                sceneContext.presentSettings(.home)
+              } else {
+                sceneContext.settingsRequest = nil
+              }
+            }
+          ),
+          appState: appState,
+          onRefresh: onRefresh
+        ))
     #else
-    content
+      content
     #endif
   }
 }
@@ -950,13 +996,13 @@ extension View {
   @ViewBuilder
   func applyComposerNavigationTransition(enabled: Bool, sourceID: String, namespace: Namespace.ID) -> some View {
     #if os(iOS)
-    if enabled {
-      self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
-    } else {
-      self
-    }
+      if enabled {
+        self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+      } else {
+        self
+      }
     #else
-    self
+      self
     #endif
   }
 }
@@ -967,12 +1013,12 @@ private struct SoftScrollEdgeEffectModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS) && compiler(>=6.2)
       if #available(macOS 26.0, *) {
-      content.scrollEdgeEffectStyle(.soft, for: .all)
-    } else {
-      content
-    }
+        content.scrollEdgeEffectStyle(.soft, for: .all)
+      } else {
+        content
+      }
     #else
-    content
+      content
     #endif
   }
 }
@@ -1038,91 +1084,91 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
 }
 
 #if os(iOS)
-/// Renders the floating compose FAB using actions injected via environment so
-/// tab descriptors and tab root views do not carry closure or AnyView properties.
-struct MainComposeOverlayView: View {
-  @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
-  @Environment(\.mainComposeOverlayActions) private var actions
-  var selectedFeed: FetchType? = nil
-  var currentFeedName: String? = nil
-  var matchedSourceID: String = "compose"
+  /// Renders the floating compose FAB using actions injected via environment so
+  /// tab descriptors and tab root views do not carry closure or AnyView properties.
+  struct MainComposeOverlayView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.mainComposeOverlayActions) private var actions
+    var selectedFeed: FetchType?
+    var currentFeedName: String?
+    var matchedSourceID: String = "compose"
     var embedsInUIKitHost: Bool = false
 
-  var body: some View {
-    #if !targetEnvironment(macCatalyst)
-    if let actions {
-      Group {
-        if #available(iOS 26.0, *) {
-          GlassEffectContainer(spacing: Space.xl) {
-            fab(actions: actions)
+    var body: some View {
+      #if !targetEnvironment(macCatalyst)
+        if let actions {
+          Group {
+            if #available(iOS 26.0, *) {
+              GlassEffectContainer(spacing: Space.xl) {
+                fab(actions: actions)
+              }
+            } else {
+              fab(actions: actions)
+            }
           }
-        } else {
-          fab(actions: actions)
+          .ignoresSafeArea(.keyboard, edges: .bottom)
         }
+      #endif
+    }
+
+    private var canShowFABAskCatbird: Bool {
+      FAB.allowsAskCatbird(
+        isAvailable: CopilotAvailability.isAvailable,
+        userDID: appState.userDID,
+        allowsGeneralContent: appState.ageAccess.allows(.generalContent)
+      )
+    }
+
+    private var fabAskCatbirdAction: (() -> Void)? {
+      guard canShowFABAskCatbird else { return nil }
+      let offered = fabCurrentFeedCopilotContext
+      return {
+        sceneContext.presentCopilot(context: .general, offeredContext: offered)
       }
-      .ignoresSafeArea(.keyboard, edges: .bottom)
     }
-    #endif
-  }
 
-  private var canShowFABAskCatbird: Bool {
-    FAB.allowsAskCatbird(
-      isAvailable: CopilotAvailability.isAvailable,
-      userDID: appState.userDID,
-      allowsGeneralContent: appState.ageAccess.allows(.generalContent)
-    )
-  }
-
-  private var fabAskCatbirdAction: (() -> Void)? {
-    guard canShowFABAskCatbird else { return nil }
-    let offered = fabCurrentFeedCopilotContext
-    return {
-      sceneContext.presentCopilot(context: .general, offeredContext: offered)
+    /// The custom feed or list on screen, which Ask Catbird offers to attach.
+    private var fabCurrentFeedCopilotContext: CopilotContext? {
+      guard let selectedFeed, let currentFeedName else { return nil }
+      let trimmedName = currentFeedName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmedName.isEmpty else { return nil }
+      switch selectedFeed {
+      case .feed(let uri):
+        return .feed(uri: uri.uriString(), name: trimmedName)
+      case .list(let uri):
+        return .list(uri: uri.uriString(), name: trimmedName, description: nil)
+      default:
+        return nil
+      }
     }
-  }
 
-  /// The custom feed or list on screen, which Ask Catbird offers to attach.
-  private var fabCurrentFeedCopilotContext: CopilotContext? {
-    guard let selectedFeed, let currentFeedName else { return nil }
-    let trimmedName = currentFeedName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedName.isEmpty else { return nil }
-    switch selectedFeed {
-    case .feed(let uri):
-      return .feed(uri: uri.uriString(), name: trimmedName)
-    case .list(let uri):
-      return .list(uri: uri.uriString(), name: trimmedName, description: nil)
-    default:
-      return nil
-    }
-  }
-
-  private func fab(actions: MainComposeOverlayActions) -> some View {
-    let session = sceneContext.composerEditingSession
-    return FAB(
-      composeAction: { actions.compose() },
-      feedsAction: {},
-      showFeedsButton: false,
-      hasMinimizedComposer: session.hasMinimizedDraft,
-      newPostAction: { actions.newPost() },
-      showDraftsAction: { actions.showDrafts() },
-      takePhotoAction: { actions.takePhoto() },
-      recordVideoAction: { actions.recordVideo() },
-      isEditingSavedDraft: session.savedDraftID != nil,
-      revertDraftAction: { actions.revertDraft() },
-      clearDraftAction: { actions.clearDraft() },
-      askCatbirdAction: fabAskCatbirdAction,
+    private func fab(actions: MainComposeOverlayActions) -> some View {
+      let session = sceneContext.composerEditingSession
+      return FAB(
+        composeAction: { actions.compose() },
+        feedsAction: {},
+        showFeedsButton: false,
+        hasMinimizedComposer: session.hasMinimizedDraft,
+        newPostAction: { actions.newPost() },
+        showDraftsAction: { actions.showDrafts() },
+        takePhotoAction: { actions.takePhoto() },
+        recordVideoAction: { actions.recordVideo() },
+        isEditingSavedDraft: session.savedDraftID != nil,
+        revertDraftAction: { actions.revertDraft() },
+        clearDraftAction: { actions.clearDraft() },
+        askCatbirdAction: fabAskCatbirdAction,
         matchedSourceID: matchedSourceID,
         embedsInUIKitHost: embedsInUIKitHost
-    )
+      )
+    }
   }
-}
 #endif
 
 #if DEBUG
-#Preview("ContentView") {
-  AsyncPreviewContent { _ in
-    MainContentView(selectedTab: .constant(0))
+  #Preview("ContentView") {
+    AsyncPreviewContent { _ in
+      MainContentView(selectedTab: .constant(0))
+    }
   }
-}
 #endif

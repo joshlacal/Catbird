@@ -4,7 +4,7 @@
 
   extension CatbirdModalCoordinator {
     func presentPostComposer(_ request: ScenePostComposerRequest) {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       if self.sceneContext.postComposerRequest?.id != request.id {
         self.sceneContext.postComposerRequest = request
       }
@@ -48,7 +48,7 @@
     }
 
     func presentSettings(_ request: SceneSettingsRequest) {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       if self.sceneContext.settingsRequest?.id != request.id {
         self.sceneContext.settingsRequest = request
       }
@@ -76,7 +76,7 @@
     }
 
     func presentAccountSwitcher() {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       if !self.sceneContext.showingAccountSwitcher {
         self.sceneContext.showingAccountSwitcher = true
       }
@@ -91,7 +91,7 @@
     }
 
     func presentCompactCopilot(_ request: SceneCopilotRequest) {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       if self.sceneContext.copilotRequest?.id != request.id {
         self.sceneContext.copilotRequest = request
       }
@@ -119,7 +119,9 @@
     }
 
     func presentDrafts(onSelect: @escaping @MainActor (DraftPostViewModel) -> Void) {
-      guard !self.sceneContext.isInvalidated, !self.isActive(self.activeDraftsController) else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent,
+        !self.isActive(self.activeDraftsController)
+      else { return }
       let draftsView = DraftsListView(appState: self.appState) { [weak self] draftViewModel in
         guard let self else { return }
         if let draftsVC = self.activeDraftsController, draftsVC.presentingViewController != nil {
@@ -139,7 +141,7 @@
     }
 
     func presentCamera(mode: CameraCaptureMode, onCapture: @escaping @MainActor (CapturedMedia) -> Void) {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       guard self.cameraCapabilities.isCameraSourceAvailable() else {
         self.appState.toastManager.show(
           ToastItem(
@@ -158,7 +160,9 @@
     }
 
     func presentNewConversation(preselectedRecipient: NewConversationRecipient? = nil, zoomSource: UIView? = nil) {
-      guard !self.sceneContext.isInvalidated, !self.isActive(self.activeNewConversationController) else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent,
+        !self.isActive(self.activeNewConversationController)
+      else { return }
       let zoomProvider: (@MainActor () -> UIView?)? = zoomSource.map { view in { [weak view] in view } }
       self.activeNewConversationController = self.presentHostedSheet(
         rootView: PlatformAgeProtectedContent(operation: .directMessaging) {
@@ -173,7 +177,7 @@
     }
 
     func presentExternalIntent(_ intent: ExternalURLIntent) {
-      guard !self.sceneContext.isInvalidated else { return }
+      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
       if case .compose(let text) = intent {
         self.sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
         if let onExternalComposeIntent = self.onExternalComposeIntent {

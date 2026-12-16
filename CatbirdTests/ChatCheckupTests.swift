@@ -2,6 +2,7 @@ import CatbirdMLS
 import CatbirdMLSCore
 import Foundation
 import Testing
+
 @testable import Catbird
 
 // MARK: - Chat Checkup
@@ -136,7 +137,8 @@ struct ChatCheckupTests {
   @Test("A sibling waiting for approval is offered but doesn't stop later checks")
   func siblingWaiting() {
     var snapshot = healthy
-    let peer = DeviceApprovalPeer(deviceId: ipad, displayName: "iPad", name: "iPad", addedAt: hoursAgo(1), lastActiveAt: nil)
+    let peer = DeviceApprovalPeer(
+      deviceId: ipad, displayName: "iPad", name: "iPad", addedAt: hoursAgo(1), lastActiveAt: nil)
     snapshot.approval = .approved(waiting: [peer], otherApprovedCount: 1)
     let report = evaluate(snapshot)
     let problem = report.result(for: .approval)?.problem
@@ -149,11 +151,18 @@ struct ChatCheckupTests {
   @Test("Approved devices unused for over a month are offered for removal")
   func staleDevices() {
     let rows = [
-      OwnDeviceApprovalRow(deviceId: me, deviceName: "iPhone", status: .active, createdAt: daysAgo(90), lastActiveAt: hoursAgo(1)),
-      OwnDeviceApprovalRow(deviceId: mac, deviceName: "Old Mac", status: .dormant, createdAt: daysAgo(200), lastActiveAt: daysAgo(45)),
-      OwnDeviceApprovalRow(deviceId: ipad, deviceName: "iPad", status: .active, createdAt: daysAgo(100), lastActiveAt: daysAgo(3)),
-      OwnDeviceApprovalRow(deviceId: "44444444-4444-4444-8444-444444444444", deviceName: "federated-group-device", status: .active, createdAt: daysAgo(300)),
-      OwnDeviceApprovalRow(deviceId: "55555555-5555-4555-8555-555555555555", deviceName: "Wiped phone", status: .revoked, createdAt: daysAgo(300)),
+      OwnDeviceApprovalRow(
+        deviceId: me, deviceName: "iPhone", status: .active, createdAt: daysAgo(90), lastActiveAt: hoursAgo(1)),
+      OwnDeviceApprovalRow(
+        deviceId: mac, deviceName: "Old Mac", status: .dormant, createdAt: daysAgo(200), lastActiveAt: daysAgo(45)),
+      OwnDeviceApprovalRow(
+        deviceId: ipad, deviceName: "iPad", status: .active, createdAt: daysAgo(100), lastActiveAt: daysAgo(3)),
+      OwnDeviceApprovalRow(
+        deviceId: "44444444-4444-4444-8444-444444444444", deviceName: "federated-group-device", status: .active,
+        createdAt: daysAgo(300)),
+      OwnDeviceApprovalRow(
+        deviceId: "55555555-5555-4555-8555-555555555555", deviceName: "Wiped phone", status: .revoked,
+        createdAt: daysAgo(300))
     ]
     let stale = ChatCheckup.staleDevices(currentDeviceId: me.uppercased(), rows: rows, now: now)
     #expect(stale.map(\.deviceId) == [mac])
@@ -190,9 +199,12 @@ struct ChatCheckupTests {
     snapshot.keyPackages = 0
     #expect(evaluate(snapshot).result(for: .keyPackages)?.problem?.actions == [.checkAgain])
     snapshot.keyPackages = 4
-    #expect(evaluate(snapshot).result(for: .keyPackages) == .ok("4 keys are ready for new chats, and Catbird is making more."))
+    #expect(
+      evaluate(snapshot).result(for: .keyPackages) == .ok("4 keys are ready for new chats, and Catbird is making more.")
+    )
     snapshot.keyPackages = nil
-    if case .couldntCheck = evaluate(snapshot).result(for: .keyPackages) {} else {
+    if case .couldntCheck = evaluate(snapshot).result(for: .keyPackages) {
+    } else {
       Issue.record("An unread key count should be reported as couldn't check")
     }
   }
@@ -246,7 +258,9 @@ struct ChatCheckupTests {
     #expect(report.firstProblem?.problem.blocksLaterChecks == true)
     #expect(isNotChecked(report.result(for: .permissions)))
   }
+}
 
+extension ChatCheckupTests {
   @Test("The signed device list keeps the rows the chat server reported")
   func signedDeviceRows() {
     func registered(_ id: String, status: String) -> RegisteredDeviceInfo {
@@ -269,10 +283,41 @@ struct ChatCheckupTests {
       registered(me, status: "pending_approval"),
       registered(mac, status: "active"),
       registered(ipad, status: "pds_only"),
-      registered("44444444-4444-4444-8444-444444444444", status: "ds_unavailable"),
+      registered("44444444-4444-4444-8444-444444444444", status: "ds_unavailable")
     ].compactMap(OwnDeviceApprovalRow.init(registered:))
     #expect(rows.map(\.deviceId) == [me, mac])
     #expect(rows.first?.status == .pendingApproval)
     #expect(rows.first?.createdAt != nil)
+  }
+
+  @Test("Security anomaly classification does not suppress federated-group-device names")
+  func securityAnomaliesIncludeSpoofedFederatedName() {
+    func reg(_ id: String, status: String, unrecognized: Bool) -> RegisteredDeviceInfo {
+      RegisteredDeviceInfo(
+        deviceId: id,
+        deviceName: "federated-group-device",
+        signaturePublicKey: Data(repeating: 0x22, count: 32),
+        keyId: "key-\(status)",
+        authGeneration: 1,
+        status: status,
+        createdAt: "2026-11-12T10:00:00Z",
+        lastActiveAt: nil,
+        dormantAt: nil,
+        labyrinthDeviceKeyHex: nil,
+        isCurrentDevice: false,
+        unrecognized: unrecognized
+      )
+    }
+    let anomalies = ChatCheckupModel.securityAnomalyDevices(
+      currentDeviceId: me,
+      registered: [
+        reg("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "witness_only", unrecognized: true),
+        reg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", status: "pds_only", unrecognized: false),
+        reg("cccccccc-cccc-4ccc-8ccc-cccccccccccc", status: "active", unrecognized: true)
+      ]
+    )
+    #expect(anomalies.witnessAnomaly.map(\.deviceId) == ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"])
+    #expect(anomalies.pdsOnly.map(\.deviceId) == ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"])
+    #expect(anomalies.unrecognized.map(\.deviceId) == ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"])
   }
 }

@@ -115,6 +115,20 @@
         || self.sceneContext.isAccountSwitcherPresented
     }
 
+    var isAppLockWithholdingContent: Bool {
+      self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle)
+    }
+
+    func teardownForDismantle() {
+      self.stopObserving()
+      self.sceneContext.postComposerRequest = nil
+      self.sceneContext.settingsRequest = nil
+      self.sceneContext.showingAccountSwitcher = false
+      self.sceneContext.copilotRequest = nil
+      self.sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
+      self.dismissAllModals(animated: false)
+    }
+
     func updateAccount(appState: AppState, sceneContext: SceneNavigationContext) {
       self.stopObserving()
       self.dismissAllModals(animated: false)
