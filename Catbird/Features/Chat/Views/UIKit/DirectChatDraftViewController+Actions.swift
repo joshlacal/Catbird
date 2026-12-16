@@ -1,6 +1,7 @@
 #if os(iOS)
   import CatbirdMLSCore
   import Observation
+  import AuthenticationServices
   import OSLog
   import Petrel
   import SwiftUI
@@ -178,13 +179,13 @@
 
     private func presentMLSIntroduction() {
       let intro = MLSIntroSheet(
-        onContinue: { [weak self] in
+        onContinue: { [weak self] session in
           self?.presentedViewController?.dismiss(animated: true)
-          self?.respondToIntroduction(accept: true)
+          self?.respondToIntroduction(session: session)
         },
         onNotNow: { [weak self] in
           self?.presentedViewController?.dismiss(animated: true)
-          self?.respondToIntroduction(accept: false)
+          self?.respondToIntroduction(session: nil)
         }
       )
       let host = CatbirdHostingController(
@@ -202,13 +203,13 @@
       self.present(container, animated: !CatbirdUIMotion.isReduceMotionEnabled)
     }
 
-    private func respondToIntroduction(accept: Bool) {
+    private func respondToIntroduction(session: WebAuthenticationSession?) {
       let accountDID = self.appState.userDID
       Task { @MainActor [weak self] in
         guard let self, self.appState.userDID == accountDID else { return }
         do {
-          if accept {
-            try await self.appState.optInToMLSChat()
+          if let session {
+            try await self.appState.optInToMLSChat(using: session)
           } else {
             try await self.appState.optOutOfMLSChat()
           }
@@ -217,7 +218,7 @@
         }
         guard self.appState.userDID == accountDID, let model = self.viewState.model else { return }
         await model.refreshReadiness()
-        if accept, model.encryptedOption == .available {
+        if session != nil, model.encryptedOption == .available {
           _ = model.select(.encrypted)
         }
       }

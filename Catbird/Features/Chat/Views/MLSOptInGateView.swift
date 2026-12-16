@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import OSLog
 import SwiftUI
@@ -5,6 +6,7 @@ import SwiftUI
 /// Compact opt-in gate displayed inline when Encrypted Chat isn't enabled.
 struct MLSOptInGateView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(\.catbirdTheme) private var theme
   @State private var isOptingIn = false
   @State private var optInError: String?
@@ -100,8 +102,10 @@ struct MLSOptInGateView: View {
     // Turning this on is the user's choice; a failure or an ineligible account leaves the
     // preference on and explains what went wrong inline.
     do {
-      try await appState.optInToMLSChat()
+      try await appState.optInToMLSChat(using: webAuthenticationSession)
       logger.info("Successfully enabled Encrypted Chat via MLSClientCoordinator")
+    } catch is CancellationError {
+      return
     } catch {
       logger.error("Failed to enable Encrypted Chat: \(error.localizedDescription)")
       optInError = ChatFailureMessage.text(for: error, context: .turnOnEncryptedChat)

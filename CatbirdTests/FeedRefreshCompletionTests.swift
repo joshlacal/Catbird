@@ -286,6 +286,51 @@ struct FeedRefreshCompletionTests {
       try fixture.recordRenderedContent(named: "following-reopened", item: 7)
     }
 
+    @Test("Following checks one row, prepends a bounded page, and fills a gap up to its original boundary")
+    func followingAutomaticPrepend() async throws {
+      let initial = try Fixture.makePosts(prefix: "first", count: 10).map { try $0.feedViewPostBox.value }
+      let added = try Fixture.makePosts(prefix: "inserted", count: 16).map { try $0.feedViewPostBox.value }
+      let bridge = try Fixture.makePosts(prefix: "bridge", count: 2).map { try $0.feedViewPostBox.value }
+      let fetch = FeedManager(client: nil) { _, cursor, since in
+        if since == nil {
+          return FeedManager.Page(posts: initial, cursor: "tail", startCursor: "head")
+        }
+        #expect(since == "head")
+        if cursor == nil {
+          return FeedManager.Page(posts: added, cursor: "middle", startCursor: "next")
+        }
+        #expect(cursor == "middle")
+        return FeedManager.Page(posts: bridge, cursor: "head")
+      }
+      let fixture = try await Fixture(fetch: fetch)
+      defer { fixture.close() }
+      let state = fixture.state
+      let model = state.feedModel
+      await model.loadFeed(fetch: .timeline)
+      let old = model.posts.map(\.id)
+      #expect(state.usesFollowingV2)
+      #expect(model.followingBoundary == "head")
+      state.headPeekProvider = { _, limit in
+        #expect(limit == 1)
+        return Array(added.prefix(1))
+      }
+      await state.performHeadPeekIfEligible(now: Date(timeIntervalSinceNow: 300))
+      #expect(state.insertedPostsAreVisible)
+      #expect(state.newPostsCount == 16)
+      #expect(model.followingBoundary == "next")
+      #expect(Array(state.posts.dropFirst(16).map(\.id)) == old)
+      let gap = try #require(model.headGaps.first)
+      #expect(gap.since == "head")
+      await model.fillHeadGap(near: gap.beforePostID)
+      #expect(model.headGaps.isEmpty)
+      #expect(model.cursor == "tail")
+      #expect(Array(model.posts.dropFirst(18).map(\.id)) == old)
+      state.updateScrollPosition(distanceFromTop: 6)
+      #expect(state.hasNewPosts)
+      state.updateScrollPosition(distanceFromTop: 5)
+      #expect(!state.hasNewPosts)
+    }
+
     @Test("Following uses the newest server cursor for deltas and preserves the older-page cursor")
     func boundedRefresh() async throws {
       let initial = try Fixture.makePosts(prefix: "first", count: 10).map { try $0.feedViewPostBox.value }

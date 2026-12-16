@@ -88,3 +88,36 @@ public enum GatewayPermissionError: LocalizedError, Equatable, Sendable {
   }
 }
 
+/// An encrypted Circle keeps its keys in the encrypted-chat mailbox. Ask for both
+/// capabilities together so approving the Circle never replaces chat access.
+enum EncryptedSpacePermissions {
+  static let chat = Set(CatbirdOAuthScopes.requiredSpacesScopes).subtracting(["atproto"])
+  static let encryptedCircle = chat.union([GatewayPermission.circleEncryptedSpaces.rawValue])
+
+  /// A rejected session cannot rely on offline grants. Rate limits and network
+  /// failures tell us nothing about the credential and leave its last answer intact.
+  static func sessionRejected(_ error: Error) -> Bool {
+    switch GatewaySignInFailure(error) {
+    case .httpStatus(401), .sessionUnusable: return true
+    default: return false
+    }
+  }
+
+  static func missing(_ required: Set<String>, in granted: Set<String>, for did: String) -> Set<String> {
+    required.filter { !GatewayScopeGrantMatching.grants(granted, cover: $0, accountDID: did) }
+  }
+
+  /// Include only the direct successors of grants held by this account.
+  static func replacements(in granted: Set<String>, for did: String) -> Set<String> {
+    Set(
+      CatbirdGatewayConfiguration.retiredChatGrants.compactMap { old, successor in
+        GatewayScopeGrantMatching.grants(granted, cover: old, accountDID: did) ? successor : nil
+      })
+  }
+
+  /// The gateway retires the old mailbox and conversation scopes together. Request all
+  /// their replacements in the same chat consent, even if only one was reported missing.
+  static func chatUpgrade(_ requested: Set<String>, granted: Set<String>, for did: String) -> Set<String> {
+    replacements(in: granted, for: did).isEmpty ? requested : requested.union(chat)
+  }
+}

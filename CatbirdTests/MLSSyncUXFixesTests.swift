@@ -33,6 +33,46 @@ struct MLSSyncUXFixesTests {
 
   // MARK: - Bug #1 & #3: Backup Diagnostics Error Formatting & #atproto_kem Status
 
+  @Test("A legacy mailbox warning requires a matching owner and a missing space or epoch")
+  func legacyMailboxWarning() {
+    let legacy = "at:space/did:plc:owner/blue.catbird.labyrinth.mailbox/self"
+    let current = "at:space/did:plc:owner/blue.catbird.partridge.mailbox/self"
+    for resource in ["space", "epoch"] {
+      let raw = "Internal error: API error: labyrinth: not found: \(resource)"
+      let result = BackupDiagnosticErrorFormatter.format(
+        rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
+      )
+      #expect(result.summary.contains("earlier mailbox"))
+      #expect(result.technicalDetail == raw)
+      for (uri, did) in [(legacy, "did:plc:other"), (current, "did:plc:owner")] {
+        #expect(
+          BackupDiagnosticErrorFormatter.format(
+            rawMessage: raw, establishedMailbox: uri, accountDID: did
+          ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+      }
+    }
+    for raw in ["labyrinth: forbidden", "labyrinth: malformed input: state truncated", "timeout"] {
+      #expect(
+        BackupDiagnosticErrorFormatter.format(
+          rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
+        ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+    }
+  }
+
+  @Test("An unreadable backup session warns against starting over and keeps the diagnostic")
+  func unreadableBackupSessionFormatting() {
+    for reason in ["state truncated", "ambiguous v4 state"] {
+      let error = MlsError.Internal(message: "Internal error: API error: labyrinth: malformed input: \(reason)")
+      let formatted = BackupDiagnosticErrorFormatter.format(error: error)
+      #expect(formatted.summary.contains("on this device"))
+      #expect(formatted.summary.contains("erase your existing backup"))
+      #expect(!formatted.summary.contains(reason))
+      #expect(formatted.technicalDetail?.contains(reason) == true)
+      #expect(BackupHubViewModel.startFreshErrorMessage(for: error, approvalState: nil) == formatted.summary)
+      #expect(BackupDiagnosticErrorFormatter.format(rawMessage: String(describing: error)) == formatted)
+    }
+  }
+
   @Test("Missing #atproto_kem maps to friendly unavailable summary for both OperationNotSupported and legacy Internal errors")
   func missingAtprotoKemFormatting() {
     let newRustErr = MlsError.OperationNotSupported(

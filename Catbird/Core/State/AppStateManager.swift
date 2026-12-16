@@ -445,7 +445,7 @@ final class AppStateManager {
         authManager.setClientForTesting(client)
         authManager.fetchGrantedScopesHook = { did in
           guard did == fixtureDID || did == bobDID else { throw AuthError.invalidUserDID }
-          return [GatewayPermission.circleSpaces.rawValue, GatewayPermission.circleEncryptedSpaces.rawValue]
+          return EncryptedSpacePermissions.encryptedCircle.union(["atproto", GatewayPermission.circleSpaces.rawValue])
         }
         authManager.storeHandle("alice.test", for: fixtureDID)
         authManager.storeHandle("bob.test", for: bobDID)
@@ -1653,7 +1653,7 @@ final class AppStateManager {
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: self,
-        userInfo: ["did": oldUserDID]
+        userInfo: ["did": oldUserDID, "accountSwitch": true]
       )
     }
 
@@ -1835,6 +1835,12 @@ final class AppStateManager {
   }
 
   // MARK: - Public Accessors
+
+  /// The auth client can switch before the departing account's views unmount.
+  /// Do not let those views ask for a grant for the incoming account.
+  func allowsPermissionRequest(for did: String) -> Bool {
+    !isTransitioning && !isLoggingOut && lifecycle.userDID == did
+  }
 
   /// Access the authentication manager (for login flows, account management)
   var authentication: AuthenticationManager {

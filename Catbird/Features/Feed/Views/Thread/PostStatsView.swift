@@ -6,14 +6,12 @@
 //
 
 import SwiftUI
-import NukeUI
 import Petrel
 
 struct PostStatsView: View {
     let post: AppBskyFeedDefs.PostView
   @Binding var path: CatbirdNavigationPath
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.locale) private var locale
 
     private static let baseUnit: CGFloat = 3
@@ -26,23 +24,12 @@ struct PostStatsView: View {
         (post.quoteCount != nil && post.quoteCount! > 0)
     }
 
-    private var hasKnownLikers: Bool {
-        if let knownLikers = post.viewer?.knownLikers, !knownLikers.actors.isEmpty {
-            return true
-        }
-        return false
-    }
-    
     var body: some View {
-        if hasAnyStats || hasKnownLikers {
+    let likers = PostKnownLikers(post.viewer?.knownLikers, policy: moderationPolicy)
+    if hasAnyStats || likers != nil {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
                     .padding(.horizontal, Self.baseUnit * 2)
-                // Known likers preview row
-                if let knownLikers = post.viewer?.knownLikers, !knownLikers.actors.isEmpty {
-                    knownLikersView(knownLikers)
-                }
-
                 if hasAnyStats {
                 
                 FlowLayout(
@@ -120,6 +107,10 @@ struct PostStatsView: View {
                     .padding(.vertical, Self.baseUnit * 3)
                     .appFont(AppTextRole.body)
                 }
+        if let likers {
+          PostKnownLikersView(likers: likers, postURI: post.uri.uriString(), path: $path)
+            .padding(.horizontal, Space.sm)
+        }
                 Divider()
                     .padding(.horizontal, Self.baseUnit * 2)
                     .padding(.vertical, Self.baseUnit * 2)
@@ -147,90 +138,8 @@ private extension PostStatsView {
         }
         return attributed
     }
-
-    @ViewBuilder
-    func knownLikersView(_ knownLikers: AppBskyFeedDefs.KnownLikers) -> some View {
-        let maxAvatars = 3
-        let avatarSize: CGFloat = 20
-        let actorsToShow = Array(knownLikers.actors.prefix(maxAvatars))
-
-        HStack(spacing: 8) {
-            // Overlapping avatars
-            HStack(spacing: -6) {
-                ForEach(Array(actorsToShow.enumerated()), id: \.element.did) { index, actor in
-                    LazyImage(url: URL(string: actor.avatar?.uriString() ?? "")) { state in
-                        if let image = state.image {
-                            image.resizable().aspectRatio(contentMode: .fill)
-                        } else {
-                            Circle().fill(Color.secondary.opacity(0.3))
-                        }
-                    }
-                    .frame(width: avatarSize, height: avatarSize)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle().stroke(
-                            Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme),
-                            lineWidth: 1.5
-                        )
-                    )
-                    .zIndex(Double(maxAvatars - index))
-                }
-            }
-
-            // Text: "Liked by [name] and X others"
-            Text(knownLikersText(knownLikers))
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            Spacer()
-        }
-        .padding(.horizontal, Self.baseUnit * 2)
-        .padding(.top, Self.baseUnit * 2)
-        .padding(.bottom, hasAnyStats ? Self.baseUnit : Self.baseUnit * 2)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            path.append(NavigationDestination.postLikes(post.uri.uriString()))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(knownLikersText(knownLikers))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Shows who liked")
-    }
-
-    func knownLikersText(_ knownLikers: AppBskyFeedDefs.KnownLikers) -> String {
-        let actors = knownLikers.actors
-        guard let first = actors.first else { return "" }
-        let firstName = first.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            ? first.displayName!
-            : "@\(first.handle)"
-
-        let remaining = knownLikers.count - 1
-        if remaining <= 0 || actors.count == 1 {
-            return String(
-                localized: "Liked by \(firstName)",
-                locale: locale,
-                comment: "Attribution when one followed user liked a post — variable is their display name or handle."
-            )
-        } else if actors.count == 2 && remaining == 1 {
-            let second = actors[1]
-            let secondName = second.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                ? second.displayName!
-                : "@\(second.handle)"
-            return String(
-                localized: "Liked by \(firstName) and \(secondName)",
-                locale: locale,
-                comment: "Attribution when two followed users liked a post — first and second variables are their display names or handles."
-            )
-        } else {
-            return String(
-                localized: "Liked by \(firstName) and \(remaining) others",
-                locale: locale,
-                comment: "Attribution when multiple users liked a post — first variable is a followed user's name, second is the remaining count."
-            )
-        }
-    }
 }
+
 /// A layout that arranges views in a horizontal flow, wrapping to the next line when needed.
 struct FlowLayout: Layout {
     var horizontalSpacing: CGFloat

@@ -26,6 +26,12 @@ struct ConversationManagementView: View {
   @State private var showingBlockAlert = false
   @State private var showingUpgradeToEncrypted = false
   @State private var showingStartEncryptedGroup = false
+  @State private var completeMembers: [ChatBskyActorDefs.ProfileViewBasic]?
+  @State private var memberLoadFailed = false
+  @State private var memberRetry = 0
+  @State private var savedLink: ChatBskyGroupDefs.JoinLinkView?
+  @State private var newLinkRequiresApproval = false
+  @State private var newLinkRule = ChatBskyGroupDefs.JoinRule.anyone
   @State private var editedName = ""
   /// The sheet's own stack, so member and profile taps push here whether the
   /// sheet was opened from a conversation or from the conversation list.
@@ -55,7 +61,7 @@ struct ConversationManagementView: View {
   }
 
   private var joinLink: ChatBskyGroupDefs.JoinLinkView? {
-    groupMetadata?.joinLink
+    savedLink ?? groupMetadata?.joinLink
   }
 
   private var joinLinkEnabled: Bool {
@@ -75,8 +81,44 @@ struct ConversationManagementView: View {
     return groupMetadata.memberCount >= groupMetadata.memberLimit
   }
 
+  private var visibleMembers: [ChatBskyActorDefs.ProfileViewBasic] {
+    completeMembers ?? convo.members
+  }
+
   private var memberIDs: [String] {
-    convo.members.map { $0.did.didString() }
+    visibleMembers.map { $0.did.didString() }
+  }
+
+  private var needsMemberList: Bool {
+    guard let groupMetadata else { return false }
+    return groupMetadata.memberCount > visibleMembers.count
+  }
+
+  /// The inbox only embeds a sample of group members. Never start an
+  /// encrypted upgrade with a partial set of invitees.
+  private var upgradeConversation: ChatBskyConvoDefs.ConvoView {
+    guard let completeMembers else { return convo }
+    return .init(
+      id: convo.id, rev: convo.rev, members: completeMembers, lastMessage: convo.lastMessage,
+      lastReaction: convo.lastReaction, muted: convo.muted, status: convo.status,
+      unreadCount: convo.unreadCount, kind: convo.kind, extraFields: convo.extraFields
+    )
+  }
+
+  private func loadMembers() async {
+    completeMembers = nil
+    memberLoadFailed = false
+    guard needsMemberList else { return }
+    do {
+      let members = try await appState.chatManager.conversationMembers(convoId: convo.id)
+      try Task.checkCancellation()
+      completeMembers = members
+      memberLoadFailed = needsMemberList
+    } catch is CancellationError {
+    } catch {
+      guard !Task.isCancelled else { return }
+      memberLoadFailed = true
+    }
   }
 
   /// The other person in a 1:1 conversation, when their account still exists.
@@ -127,7 +169,11 @@ struct ConversationManagementView: View {
         }
         leaveSection
       }
-      .animation(.spring(response: 0.35, dampingFraction: 0.8), value: memberIDs)
+      .catbirdAnimation(Motion.enter, value: memberIDs)
+      .task(id: "\(appState.userDID)/\(convo.id)/\(convo.rev)/\(memberRetry)") {
+        await loadMembers()
+      }
+      .onChange(of: groupMetadata?.joinLink) { _, _ in savedLink = nil }
       .navigationTitle("Conversation Info")
     #if os(iOS)
       .toolbarTitleDisplayMode(.inline)
@@ -158,7 +204,7 @@ struct ConversationManagementView: View {
       }
       .sheet(isPresented: $showingUpgradeToEncrypted) {
         UpgradeBlueskyChatSheet(
-          conversation: convo,
+          conversation: upgradeConversation,
           currentUserDID: appState.userDID,
           onOpenEncryptedGroup: { createdID in
             dismiss()
@@ -281,6 +327,7 @@ struct ConversationManagementView: View {
         } label: {
           Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
         }
+        .disabled(needsMemberList)
         .accessibilityIdentifier("chatInfo.upgradeToEncryptedGroup")
       } header: {
         Text("End-to-End Encryption")
@@ -312,7 +359,7 @@ struct ConversationManagementView: View {
 
   private var headerSection: some View {
     Section {
-      VStack(spacing: 20) {
+      VStack(spacing: Space.xl) {
         ConversationHeroView(conversation: convo, currentUserDID: appState.userDID)
         Group {
           if convo.isGroupConversation {
@@ -336,7 +383,7 @@ struct ConversationManagementView: View {
   @ViewBuilder
   private var quickActionsRow: some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: 20) {
+      GlassEffectContainer(spacing: Space.xl) {
         quickActionsContent
       }
     } else {
@@ -345,7 +392,7 @@ struct ConversationManagementView: View {
   }
 
   private var quickActionsContent: some View {
-    HStack(alignment: .top, spacing: 20) {
+    HStack(alignment: .top, spacing: Space.xl) {
       QuickActionButton(
         title: convo.muted ? "Unmute" : "Mute",
         systemImage: convo.muted ? "bell" : "bell.slash",
@@ -394,10 +441,16 @@ struct ConversationManagementView: View {
         } label: {
           Label("Add Members", systemImage: "plus")
         }
-        .disabled(isProcessing || atMemberLimit)
+        .disabled(isProcessing || atMemberLimit || needsMemberList)
       }
 
-      ForEach(convo.members, id: \.did) { member in
+      if memberLoadFailed {
+        Button("Retry Loading All Members") { memberRetry += 1 }
+      } else if needsMemberList {
+        ProgressView("Loading all members…")
+      }
+
+      ForEach(visibleMembers, id: \.did) { member in
         memberRow(member)
         .modifier(
           RemovableMemberModifier(
@@ -461,6 +514,10 @@ struct ConversationManagementView: View {
       }
       .disabled(isProcessing)
 
+      if joinLink == nil || joinLinkEnabled {
+        inviteSettings
+      }
+
       if let inviteURL {
         ShareLink(item: inviteURL) {
           Label("Share Invite Link", systemImage: "square.and.arrow.up")
@@ -493,9 +550,53 @@ struct ConversationManagementView: View {
     } footer: {
       if groupMetadata?.lockStatusModerationOverride == true {
         Text("This group was locked by moderation and can’t be unlocked.")
-      } else if joinLinkEnabled {
-        Text("Anyone with the invite link can join this group.")
+      } else if joinLinkEnabled && joinLink?.requireApproval == true {
+        Text("Review new requests under Join Requests before people can join.")
       }
+    }
+  }
+
+  @ViewBuilder
+  private var inviteSettings: some View {
+    let rule = joinLink?.joinRule ?? newLinkRule
+    let approval = joinLink?.requireApproval ?? newLinkRequiresApproval
+    Picker(
+      "Who Can Use the Link",
+      selection: Binding(
+        get: { rule.rawValue },
+        set: { value in
+          let next = ChatBskyGroupDefs.JoinRule(rawValue: value)
+          if joinLink == nil { newLinkRule = next } else { updateInviteSettings(rule: next) }
+        }
+      )
+    ) {
+      Text("Anyone").tag(ChatBskyGroupDefs.JoinRule.anyone.rawValue)
+      Text("People I Follow").tag(ChatBskyGroupDefs.JoinRule.followedbyowner.rawValue)
+      if rule != .anyone && rule != .followedbyowner {
+        Text("Custom").tag(rule.rawValue)
+      }
+    }
+    .disabled(isProcessing)
+    .accessibilityIdentifier("chatInfo.inviteRule")
+    Toggle(
+      "Require My Approval",
+      isOn: Binding(
+        get: { approval },
+        set: { value in
+          if joinLink == nil { newLinkRequiresApproval = value } else { updateInviteSettings(approval: value) }
+        }
+      )
+    )
+    .disabled(isProcessing)
+    .accessibilityIdentifier("chatInfo.inviteApproval")
+  }
+
+  private func updateInviteSettings(approval: Bool? = nil, rule: ChatBskyGroupDefs.JoinRule? = nil) {
+    let convoId = convo.id
+    performAdminAction {
+      savedLink = try await appState.chatManager.editJoinLink(
+        convoId: convoId, requireApproval: approval, joinRule: rule
+      )
     }
   }
 
@@ -540,8 +641,9 @@ struct ConversationManagementView: View {
   /// Runs a mutation with the shared processing flag, surfacing errors inline
   /// (the global chat error alert can't present over this sheet).
   private func performAdminAction(_ operation: @escaping () async throws -> Void) {
+    guard !isProcessing else { return }
+    isProcessing = true
     Task {
-      isProcessing = true
       defer { isProcessing = false }
       do {
         try await operation()
@@ -596,9 +698,12 @@ struct ConversationManagementView: View {
     let convoId = convo.id
     performAdminAction {
       if enabled {
-        _ = try await appState.chatManager.enableJoinLink(convoId: convoId)
+        savedLink = try await appState.chatManager.enableJoinLink(
+          convoId: convoId, requireApproval: newLinkRequiresApproval, joinRule: newLinkRule
+        )
       } else {
         try await appState.chatManager.disableJoinLink(convoId: convoId)
+        savedLink = nil
       }
     }
   }
@@ -730,11 +835,11 @@ private struct ConversationHeroView: View {
   }
 
   var body: some View {
-    VStack(spacing: 10) {
+    VStack(spacing: Space.sm) {
       avatarView
 
-      VStack(spacing: 4) {
-        HStack(spacing: 6) {
+      VStack(spacing: Space.xs) {
+        HStack(spacing: Space.sm) {
           Text(conversation.displayTitle(currentUserDID: currentUserDID))
             .appFont(AppTextRole.title2)
             .fontWeight(.semibold)
@@ -755,7 +860,7 @@ private struct ConversationHeroView: View {
         }
       }
     }
-    .padding(.top, 8)
+    .padding(.top, Space.sm)
   }
 
   @ViewBuilder
@@ -800,7 +905,7 @@ private struct QuickActionButton: View {
 
   var body: some View {
     Button(action: action) {
-      VStack(spacing: 6) {
+      VStack(spacing: Space.sm) {
         glyphCircle
         Text(title)
           .appFont(AppTextRole.caption)
@@ -815,7 +920,7 @@ private struct QuickActionButton: View {
   @ViewBuilder
   private var glyphCircle: some View {
     let glyph = Image(systemName: systemImage)
-      .font(.system(size: 20, weight: .medium))
+      .catbirdSymbol(.row, weight: .medium)
       .foregroundStyle(isDisabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
       .frame(width: 56, height: 56)
       .contentShape(Circle())
@@ -844,10 +949,10 @@ private struct GroupMemberRow: View {
   }
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       ChatProfileAvatarView(profile: member, size: 40)
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Group {
           if isCurrentUser {
             Text("You", comment: "Label for the current user in the group member list")
@@ -946,9 +1051,9 @@ struct ConversationInvitationView: View {
   }
   
   var body: some View {
-    VStack(spacing: 24) {
+    VStack(spacing: Space.xxl) {
       // Header
-      VStack(spacing: 12) {
+      VStack(spacing: Space.md) {
         Image(systemName: "message.circle")
           .appFont(size: 64)
           .foregroundColor(Color.accentColor)
@@ -984,7 +1089,7 @@ struct ConversationInvitationView: View {
       }
       
       // Members preview
-      VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: Space.md) {
         Text("Participants")
           .appFont(AppTextRole.headline)
         
@@ -992,7 +1097,7 @@ struct ConversationInvitationView: View {
           HStack {
             ChatProfileAvatarView(profile: member, size: 40)
             
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.hairline) {
               Group {
                 if let displayName = member.displayName {
                   Text(verbatim: displayName)
@@ -1022,12 +1127,12 @@ struct ConversationInvitationView: View {
       }
       .padding()
       .background(Color.gray.opacity(0.1))
-      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .catbirdClip(.md)
       
       Spacer()
       
       // Action buttons
-      VStack(spacing: 12) {
+      VStack(spacing: Space.md) {
         Button {
           acceptInvitation()
         } label: {

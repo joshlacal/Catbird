@@ -202,7 +202,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     draft: PostComposerDraft,
     accountDID: String,
     recordKeys: [String] = []
-  ) async -> ComposerOutboxItem {
+  ) async -> ComposerOutboxItem? {
     let resolvedKeys: [String]
     if !recordKeys.isEmpty {
       resolvedKeys = recordKeys
@@ -216,11 +216,24 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       resolvedKeys = generated
     }
 
+    return enqueuePrepared(draft: draft, accountDID: accountDID, recordKeys: resolvedKeys)
+  }
+
+  /// Synchronous so the editor can verify ownership and transfer the original
+  /// submission in one main-actor turn, without a second account-switch window.
+  func enqueuePrepared(
+    draft: PostComposerDraft,
+    accountDID: String,
+    recordKeys: [String]
+  ) -> ComposerOutboxItem? {
+    guard !accountDID.isEmpty, !recordKeys.isEmpty, draft.poll == nil,
+      draft.circleDestination == nil
+    else { return nil }
     let item = ComposerOutboxItem(
       id: UUID(),
       accountDID: accountDID,
       draft: draft,
-      recordKeys: resolvedKeys,
+      recordKeys: recordKeys,
       createdAt: now(),
       attemptCount: 0,
       nextRetryAt: nil,
@@ -228,8 +241,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       lastErrorMessage: nil
     )
     items.append(item)
-    persist()
-    logger.info("Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(resolvedKeys.count)")
+    guard persist() else {
+      items.removeLast()
+      return nil
+    }
+    logger.info(
+      "Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
     return item
   }
 

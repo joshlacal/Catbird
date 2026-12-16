@@ -21,6 +21,7 @@ struct ComposerBarActions {
   let onTags: () -> Void
   let onLabels: () -> Void
   let onAddToThread: () -> Void
+  var onPoll: (() -> Void)?
   var onTightenDraft: (() -> Void)? = nil
   var onSplitIntoThread: (() -> Void)? = nil
   var onSummarizeLink: (() -> Void)? = nil
@@ -302,6 +303,11 @@ struct ComposerAccessoryBar: View {
     .disabled(isAudioDisabled)
 
     Button(action: actions.onLink) { Label("Link", systemImage: "link") }
+
+    if let onPoll = actions.onPoll {
+      Button(action: onPoll) { Label("Poll draft", systemImage: "chart.bar") }
+        .accessibilityIdentifier("composer-poll-menu")
+    }
   }
 
   @ViewBuilder
@@ -434,8 +440,20 @@ struct ComposerAccessoryBar: View {
         detail: audioDisabledReason,
         isDisabled: isAudioDisabled,
         action: actions.onAudio
-      ),
+      )
     ]
+    if let onPoll = actions.onPoll {
+      attachments.append(
+        KeyboardMenuEntry(
+          id: "poll",
+          title: "Poll draft",
+          systemImage: "chart.bar",
+          tint: .twilight,
+          detail: String(localized: "Save on this device"),
+          action: onPoll
+        )
+      )
+    }
     if allowTenor {
       attachments.append(
         KeyboardMenuEntry(

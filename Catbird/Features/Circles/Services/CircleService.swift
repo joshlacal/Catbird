@@ -1237,7 +1237,8 @@ actor CircleService {
   /// (D16: no verifiable Labyrinth mailbox) with its reasons. Nothing is
   /// written. An exclusion can be transient, so callers present it as retryable.
   func eligibility(circle: CircleSummary, dids: [DID]) async throws -> (eligible: [DID], ineligible: [(DID, reason: String)]) {
-    guard !dids.isEmpty else { return ([], []) }
+    // The owner always receives a wrap, including for an initially empty Circle.
+    // Check that the owner can open their mailbox before creating a Space.
     let crypto = try await requireCrypto()
     let outcome = try await crypto.wrapCircleKey(
       circleID: circle.circleId.description,

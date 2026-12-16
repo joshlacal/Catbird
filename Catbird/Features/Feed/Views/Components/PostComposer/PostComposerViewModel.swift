@@ -32,6 +32,7 @@ final class PostComposerViewModel {
   var richAttributedText: NSAttributedString = NSAttributedString()
   var attributedPostText: AttributedString = AttributedString()
   var selectedLanguages: [LanguageCodeContainer] = []
+  var poll: CatbirdPollDraft?
   var suggestedLanguage: LanguageCodeContainer?
   var selectedLabels: Set<ComAtprotoLabelDefs.LabelValue> = []
   var outlineTags: [String] = []
@@ -269,13 +270,26 @@ final class PostComposerViewModel {
   
   // MARK: - Computed Properties
   
+  /// Polls belong to the first post. Later thread entries can still include media.
+  var isEditingPollPost: Bool { poll != nil && currentThreadIndex == 0 }
+
+  var canAttachPoll: Bool {
+    poll == nil && currentThreadIndex == 0 && destination == .public
+      && unresolvedCircleAudience == nil && !isReply && !isPosting && !isSubmissionActive
+      && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
+      && threadEntries.first?.draftQuotedPostURI == nil && selectedEmbedURL == nil
+      && urlsKeptForEmbed.isEmpty
+  }
+
   var canAddMoreMedia: Bool {
+    guard !isEditingPollPost else { return false }
     if case .circle = destination, !appState.circleSupportsImages { return false }
     return videoItem == nil && selectedGif == nil && pendingAudioURL == nil && mediaItems.count < maxImagesAllowed
   }
 
   /// Human-readable reason why photos cannot currently be added, or nil if photos can be added.
   var photosDisabledReason: String? {
+    if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if case .circle = destination, !appState.circleSupportsImages {
       return String(localized: "Unavailable in this Circle", comment: "Disabled reason for photos when the selected Circle does not support images")
     }
@@ -296,6 +310,7 @@ final class PostComposerViewModel {
 
   /// Human-readable reason why video/GIF/audio cannot currently be added, or nil if available.
   func incompatibleSingleMediaReason(for targetName: String) -> String? {
+    if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if destination != .public {
       return String(localized: "Unavailable in Circles", comment: "Disabled reason for video, GIF, or audio when posting to a Circle")
     }
@@ -338,6 +353,7 @@ final class PostComposerViewModel {
   }
   
   var canPost: Bool {
+    guard poll == nil else { return false }
     return !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || 
            !mediaItems.isEmpty || 
            videoItem != nil || 
@@ -378,6 +394,7 @@ final class PostComposerViewModel {
   var allowsThreads: Bool { destination == .public && unresolvedCircleAudience == nil }
 
   var canChangeDestination: Bool {
+    guard poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
     guard activeSubmission == nil else { return false }
     guard !isReplyLockedToCircle else { return false }
     return true
@@ -653,6 +670,7 @@ final class PostComposerViewModel {
   }
 
   var hasMeaningfulDraftContent: Bool {
+    if poll != nil { return true }
     // SwiftUI reads this during layout. Inspect live state without serializing
     // media or writing the active thread entry back into observable state.
     if !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -662,7 +680,7 @@ final class PostComposerViewModel {
       return true
     }
     return threadEntries.enumerated().contains { index, entry in
-      if entry.draftQuotedPostURI != nil { return true }
+      if entry.topic != nil || entry.draftQuotedPostURI != nil { return true }
       guard isThreadMode, index != currentThreadIndex else { return false }
       return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
@@ -792,6 +810,7 @@ final class PostComposerViewModel {
     }
 
     let text: String
+    let poll: CatbirdPollDraft?
     let media: [Media]
     let video: Media?
     let gif: TenorGif?
@@ -819,7 +838,7 @@ final class PostComposerViewModel {
 
   func editingContent() -> EditingContent {
     EditingContent(
-      text: postText, media: mediaItems.map(EditingContent.Media.init),
+      text: postText, poll: poll, media: mediaItems.map(EditingContent.Media.init),
       video: videoItem.map(EditingContent.Media.init), gif: selectedGif,
       languages: selectedLanguages, labels: selectedLabels, tags: outlineTags,
       activeLinkFacets: activeLinkFacets,
@@ -871,7 +890,7 @@ final class PostComposerViewModel {
   }
 
   func ownsMediaLoad(_ context: MediaLoadContext) -> Bool {
-    ownsMediaLoadDraft(context)
+    !isEditingPollPost && ownsMediaLoadDraft(context)
       && context.entryID == (threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil)
   }
 
@@ -1031,7 +1050,8 @@ final class PostComposerViewModel {
       hasDraftInteractionSettings: true,
       pendingAudioURLString: pendingAudioURL?.absoluteString,
       pendingAudioThreadEntryID: pendingAudioThreadEntryID,
-      circleDestination: savedCircleDestination()
+      circleDestination: savedCircleDestination(),
+      poll: poll
     )
   }
 
@@ -1161,6 +1181,7 @@ final class PostComposerViewModel {
     }
     restoredInteractionSnapshot = nil
     
+    poll = nil
     postText = ""
     richAttributedText = NSAttributedString()
     attributedPostText = AttributedString()
@@ -1199,6 +1220,7 @@ final class PostComposerViewModel {
       logger.debug("PostComposerViewModel: Draft restoration complete")
     }
 
+    poll = draft.poll
     postText = draft.postText
     mediaItems = draft.mediaItems.map { $0.toMediaItem() }
     videoItem = draft.videoItem?.toMediaItem()

@@ -29,6 +29,7 @@ final class ListDetailViewModel {
   // Core data
   var listDetails: AppBskyGraphDefs.ListView?
   var members: [AppBskyActorDefs.ProfileView] = []
+  private(set) var optedOutDIDs: Set<DID> = []
   private var memberItemURIs: [String: ATProtocolURI] = [:]
   
   // State
@@ -104,8 +105,10 @@ final class ListDetailViewModel {
       let page = try await appState.listManager.getListMembersPage(listURI.description, cursor: nil, limit: 50)
       members = page.members
       memberItemURIs.removeAll()
+      optedOutDIDs.removeAll()
       for item in page.items {
         memberItemURIs[item.subject.did.didString()] = item.uri
+        if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
       }
       membersCursor = page.cursor
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
@@ -138,6 +141,7 @@ final class ListDetailViewModel {
       members.append(contentsOf: newMembers)
       for item in page.items {
         memberItemURIs[item.subject.did.didString()] = item.uri
+        if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
       }
       membersCursor = page.cursor
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
@@ -788,6 +792,15 @@ struct ListDetailView: View {
 
       if viewModel.isOwnList {
         ownerActions(viewModel: viewModel)
+      } else if let target = ReferenceListOptOutTarget(
+        viewer: appState.userDID, creator: listDetails.creator.did.didString(),
+        list: listDetails.uri, purpose: listDetails.purpose,
+        indexedRecord: listDetails.viewer?.referenceListOptOut
+      ) {
+        ReferenceListOptOutButton(target: target) {
+          await viewModel.refreshData()
+        }
+        .id(target.list.uriString() + target.viewer)
       }
     }
     .padding(.horizontal, Space.screenMargin)
@@ -921,6 +934,10 @@ struct ListDetailView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(1)
 
+        if vm?.optedOutDIDs.contains(member.did) == true {
+          CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+        }
+
         if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
           Text(bio)
             .appFont(AppTextRole.footnote)
@@ -979,7 +996,8 @@ struct ListDetailView: View {
           cursor: cursor,
           limit: 50
         )
-        for member in page.members {
+        for item in page.items where item.subjectOptedOut != true {
+          let member = item.subject
           let did = member.did.didString()
           guard did != appState.userDID, seenDIDs.insert(did).inserted else { continue }
           collected.append(member)

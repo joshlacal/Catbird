@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import OSLog
 import Petrel
@@ -60,6 +61,7 @@ enum MLSBlueskyUpgradePlanner {
 /// explicit confirmation composer targeting `convo.id` (NEVER sends silently).
 struct UpgradeBlueskyChatSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss
@@ -481,7 +483,7 @@ struct UpgradeBlueskyChatSheet: View {
     errorMessage = nil
     defer { isSettingUpMLS = false }
     do {
-      try await appState.optInToMLSChat()
+      try await appState.optInToMLSChat(using: webAuthenticationSession)
     } catch {
       logger.error("Failed to opt in to MLS chat: \(error.localizedDescription, privacy: .public)")
       errorMessage = UserFacingError.message(

@@ -111,4 +111,50 @@ struct MLSGrantedScopeResolverTests {
     #expect(answer == ["atproto", "blob:*/*"])
     #expect(gateway.calls == 0)
   }
+
+  @Test("A pre-consent session read cannot overwrite a newer successful upgrade")
+  func oldReadCannotOverwriteGrant() async {
+    let resolver = MLSGrantedScopeResolver()
+    let now = start
+    let result = await resolver.gatewayScopes(now: now) {
+      resolver.record(["atproto", "blob:*/*"], now: now)
+      return ["atproto"]
+    }
+    #expect(result == ["atproto", "blob:*/*"])
+    let cached = await resolver.gatewayScopes(now: now) {
+      Issue.record("A newer answer is already available")
+      return []
+    }
+    #expect(cached == result)
+  }
+
+  @Test("A suspended account ignores late answers and reads its session on return")
+  func accountSwitchDropsInFlightRead() async {
+    let resolver = MLSGrantedScopeResolver()
+    let result = await resolver.gatewayScopes(now: start) {
+      resolver.invalidate()
+      return ["atproto", "blob:*/*"]
+    }
+    #expect(result == nil)
+    let restored = await resolver.gatewayScopes(now: start) { ["atproto"] }
+    #expect(restored == ["atproto"])
+  }
+
+  @Test("A rejected session loses the old grant but checks again after the short backoff")
+  func rejectedSessionDoesNotReusePriorGrant() async {
+    let resolver = MLSGrantedScopeResolver()
+    resolver.record(["atproto", "blob:*/*"], now: start)
+    let rejection = start.addingTimeInterval(MLSGrantedScopeResolver.freshness + 1)
+    let revoked = await resolver.gatewayScopes(now: rejection) { [] }
+    #expect(revoked == [])
+    let suppressed = await resolver.gatewayScopes(now: rejection.addingTimeInterval(1)) {
+      Issue.record("Observe the retry backoff after rejection")
+      return ["atproto"]
+    }
+    #expect(suppressed == nil)
+    let resumed = await resolver.gatewayScopes(
+      now: rejection.addingTimeInterval(MLSGrantedScopeResolver.retryAfterFailure + 1)
+    ) { ["atproto"] }
+    #expect(resumed == ["atproto"])
+  }
 }

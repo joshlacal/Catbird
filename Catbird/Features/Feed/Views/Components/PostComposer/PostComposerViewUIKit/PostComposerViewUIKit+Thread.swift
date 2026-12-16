@@ -46,6 +46,7 @@ extension PostComposerViewUIKit {
             }
 
             if index == vm.currentThreadIndex {
+              if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
               let hasMedia = hasActiveAttachments(vm: vm)
               VStack(alignment: .leading, spacing: Space.sm) {
                 activeEntryMediaSection(vm: vm)
@@ -58,11 +59,26 @@ extension PostComposerViewUIKit {
                 attachmentContainerFrame = frame
               }
               activeEntryEmbedSection(vm: vm)
+              ComposerTopicControl(editor: vm)
+                .padding(.horizontal, Space.lg)
               submitValidationMessageView(vm: vm)
                 .padding(.horizontal, 16)
               composerOverflowWritingChips(vm: vm)
                 .padding(.horizontal, Space.lg)
             } else {
+              if index == 0, let poll = vm.poll {
+                Button {
+                  vm.updateCurrentThreadEntry()
+                  vm.currentThreadIndex = 0
+                  vm.loadEntryState()
+                  activeEditorFocusID = UUID()
+                } label: {
+                  Label("Poll draft · \(poll.options.count) choices", systemImage: "chart.bar")
+                }
+                .buttonStyle(.catbird(.tonal))
+                .disabled(hasPendingMediaIntent)
+                .accessibilityIdentifier("composer-thread-poll")
+              }
               inactiveEntryMediaSection(entry: entry)
               inactiveEntryEmbedSummary(entry: entry)
             }
@@ -91,6 +107,9 @@ extension PostComposerViewUIKit {
 
   @ViewBuilder
   private func threadEntryControls(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) -> some View {
+    let pinned = vm.poll != nil && index == 0
+    let canMoveUp = index > (vm.poll == nil ? 0 : 1)
+    let canMoveDown = !pinned && index < vm.threadEntries.count - 1
     HStack(spacing: 0) {
       if vm.threadEntries.count > 1 {
         Button {
@@ -100,12 +119,12 @@ extension PostComposerViewUIKit {
         } label: {
           Image(systemName: "chevron.up")
             .catbirdSymbol(.compact)
-            .foregroundStyle(index > 0 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .foregroundStyle(canMoveUp ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
             .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(index == 0 || hasPendingMediaIntent)
+        .disabled(!canMoveUp || hasPendingMediaIntent)
         .accessibilityLabel(Text("Move Post \(index + 1) Up", comment: "Accessibility label to move a numbered thread post earlier"))
 
         Button {
@@ -115,12 +134,12 @@ extension PostComposerViewUIKit {
         } label: {
           Image(systemName: "chevron.down")
             .catbirdSymbol(.compact)
-            .foregroundStyle(index < vm.threadEntries.count - 1 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .foregroundStyle(canMoveDown ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
             .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(index >= vm.threadEntries.count - 1 || hasPendingMediaIntent)
+        .disabled(!canMoveDown || hasPendingMediaIntent)
         .accessibilityLabel(Text("Move Post \(index + 1) Down", comment: "Accessibility label to move a numbered thread post later"))
       }
 
@@ -140,7 +159,7 @@ extension PostComposerViewUIKit {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(Text("Remove Post \(index + 1)", comment: "Accessibility label to remove a numbered post from a thread; variable is 1-based post number"))
-      .disabled(hasPendingMediaIntent)
+      .disabled(pinned || hasPendingMediaIntent)
     }
     .padding(.top, -Space.sm)
     .padding(.trailing, -Space.md)
@@ -258,6 +277,9 @@ extension PostComposerViewUIKit {
       .lineLimit(6)
       .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
 
+      if let topic = entry.topic {
+        CatbirdBadge(Text(verbatim: topic.value), systemImage: "tag", tone: .info)
+      }
       if showsCharPill || isMissingAltText || !entryTags.isEmpty || !entry.selectedLanguages.isEmpty {
         FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
           if remaining < 0 {
@@ -373,7 +395,7 @@ extension PostComposerViewUIKit {
       if let gif = entry.selectedGif {
         GifVideoView(gif: gif, onTap: {})
           .frame(maxHeight: 200)
-          .clipShape(RoundedRectangle(cornerRadius: 12))
+          .catbirdClip(.md)
           .allowsHitTesting(false)
           .padding(.horizontal)
           .padding(.vertical, 8)

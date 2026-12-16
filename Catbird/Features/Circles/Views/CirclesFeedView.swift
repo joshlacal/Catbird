@@ -156,10 +156,9 @@ struct CirclesFeedView: View {
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
       if newModel.accessState == .active {
         await loadCircles()
-        return
       }
-      guard newModel.accessState == .needsAuthorization else { return }
-      await recoverAccess(model: newModel)
+      // Keep browser consent on the Authorize action. Merely restoring a
+      // previously selected tab must not start another authorization.
     }
   }
 

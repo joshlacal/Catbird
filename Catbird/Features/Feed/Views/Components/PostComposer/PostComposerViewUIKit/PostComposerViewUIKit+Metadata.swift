@@ -14,7 +14,8 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   func metadataSection(vm: PostComposerViewModel) -> some View {
-    VStack(spacing: 12) {
+    VStack(spacing: Space.md) {
+      ComposerTopicControl(editor: vm)
       if let quoted = vm.quotedPost {
         quotedPostView(quoted: quoted, vm: vm)
       }
@@ -40,7 +41,7 @@ extension PostComposerViewUIKit {
         }
       }
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.lg)
     .onAppear {
         
         pcMetadataLogger.debug("PostComposerMetadata: Rendering metadata - parent: \(vm.parentPost != nil), quoted: \(vm.quotedPost != nil), embedURL: \(vm.selectedEmbedURL != nil)")
@@ -52,7 +53,7 @@ extension PostComposerViewUIKit {
   func submitValidationMessageView(vm: PostComposerViewModel) -> some View {
     let validation = vm.submitValidationState
     if validation.shouldShowInlineMessage, let message = validation.message {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         Image(systemName: "exclamationmark.circle.fill")
           .appFont(AppTextRole.caption)
           .fontWeight(.semibold)
@@ -95,8 +96,8 @@ extension PostComposerViewUIKit {
 
   @ViewBuilder
   func quotedPostView(quoted: AppBskyFeedDefs.PostView, vm: PostComposerViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
         if let avatarURL = quoted.author.finalAvatarURL() {
           LazyImage(request: ImageLoadingManager.imageRequest(
             for: avatarURL,
@@ -130,7 +131,7 @@ extension PostComposerViewUIKit {
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
-      .padding(.trailing, 36)
+      .padding(.trailing, Space.x3l + Space.xs)
 
       if let post = quoted.record.decoded(AppBskyFeedPost.self) {
         Text(post.text)
@@ -139,7 +140,7 @@ extension PostComposerViewUIKit {
           .foregroundColor(.primary)
       }
     }
-    .padding(12)
+    .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Color(platformColor: .platformSecondarySystemBackground))
     .clipShape(RoundedRectangle(cornerRadius: 18))

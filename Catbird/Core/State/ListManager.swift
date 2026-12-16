@@ -85,6 +85,8 @@ final class ListManager {
   
   // MARK: - Cache Properties
   
+  @MainActor @ObservationIgnored private(set) lazy var referenceListOptOuts = ReferenceListOptOutStore()
+
   // Cache of user's created lists
   @MainActor private(set) var userLists: [AppBskyGraphDefs.ListView] = []
   
@@ -138,6 +140,7 @@ final class ListManager {
   /// Clear all cached data
   @MainActor
   private func clearAllCaches() {
+    referenceListOptOuts = ReferenceListOptOutStore()
     userLists.removeAll()
     listDetails.removeAll()
     userMemberships.removeAll()

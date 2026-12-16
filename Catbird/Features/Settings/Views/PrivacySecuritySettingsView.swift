@@ -347,7 +347,9 @@ struct PrivacySecuritySettingsView: View {
             labels: try Self.updatedLabels(profile.labels, isVisible: isVisible),
             joinedViaStarterPack: profile.joinedViaStarterPack,
             pinnedPost: profile.pinnedPost,
-            createdAt: profile.createdAt
+      links: profile.links,
+      createdAt: profile.createdAt,
+      extraFields: profile.extraFields
         )
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: accountDID),

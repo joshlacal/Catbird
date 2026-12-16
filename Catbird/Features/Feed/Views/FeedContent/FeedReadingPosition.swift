@@ -19,8 +19,32 @@ struct FeedReadingPosition {
   var feed: String = FetchType.timeline.identifier
   var defaults: UserDefaults = .standard
 
+  var usesFollowingV2: Bool {
+    #if os(iOS)
+      !account.isEmpty && feed == FetchType.timeline.identifier
+        && !FeedExperiencePreferences.useClassicFollowing(for: account, in: defaults)
+    #else
+      false
+    #endif
+  }
+
   var isEnabled: Bool {
-    !account.isEmpty && defaults.bool(forKey: Self.preferenceKey)
+    !account.isEmpty && (usesFollowingV2 || defaults.bool(forKey: Self.preferenceKey))
+  }
+
+  /// Disabling the optional Classic/list setting must preserve all accounts' V2 positions.
+  static func clearDisabledPositions(in defaults: UserDefaults = .standard) {
+    let store = FeedReadingPosition(account: "", window: nil, defaults: defaults)
+    let kept = store.entries(now: Date()).filter { entry in
+      FeedReadingPosition(
+        account: entry.account, window: entry.window, feed: entry.feed, defaults: defaults
+      ).usesFollowingV2
+    }
+    guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else {
+      clearAll(in: defaults)
+      return
+    }
+    defaults.set(data, forKey: positionsKey)
   }
 
   static func clearAll(in defaults: UserDefaults = .standard) {

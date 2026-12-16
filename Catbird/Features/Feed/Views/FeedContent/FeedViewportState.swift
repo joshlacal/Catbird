@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 #if os(iOS)
 import UIKit
 #endif
@@ -109,10 +110,30 @@ final class FeedViewportState {
   }
 }
 
+#if os(iOS)
+  /// Observation only. The shell must never create a feed or change the active feed to read a badge.
+  @MainActor @Observable
+  final class FollowingHomeBadge {
+    weak var manager: FeedStateManager?
+
+    func isVisible(for account: AppState) -> Bool {
+      guard let manager, manager.appState === account, !manager.isCleanedUp,
+        manager.currentFeedType == .timeline, manager.insertedPostsAreVisible,
+        manager.hasNewPosts, manager.newPostsCount > 0
+      else { return false }
+      return manager.usesFollowingV2
+    }
+  }
+#endif
+
 /// Owned by a scene context; intentionally has no process-wide shared instance.
 /// Separate key components avoid collisions between account and feed identifiers.
 @MainActor
 final class FeedViewportStore {
+  #if os(iOS)
+    let followingBadge = FollowingHomeBadge()
+  #endif
+
   private struct Key: Hashable {
     let accountDID: String
     let feedIdentifier: String

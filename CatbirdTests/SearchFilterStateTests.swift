@@ -5,6 +5,22 @@ import Testing
 
 @Suite("SearchFilterState")
 struct SearchFilterStateTests {
+  @Test("A declared topic stays distinct from a hashtag through saved searches and pagination")
+  func declaredTopic() throws {
+    let state = SearchFilterState(hashtag: "#Swift", topic: "  Swift UI  ")
+    let saved = try JSONDecoder().decode(SearchFilterState.self, from: JSONEncoder().encode(state))
+    #expect(saved.hasPostOnlyFilters)
+    #expect(saved.activeFilterCount == 2)
+    #expect(saved.summaryItems.count == 2)
+    let page = saved.toSearchPostsV2Parameters(query: "design", cursor: "next")
+    #expect(page.topics == ["Swift UI"])
+    #expect(page.hashtags == ["Swift"])
+    #expect(page.query == "design")
+    #expect(page.cursor == "next")
+    #expect(!SearchFilterState(topic: String(repeating: "a", count: 101)).isValid)
+    #expect(SearchFilterState(topic: " ").toSearchPostsV2Parameters(query: "design").topics == nil)
+  }
+
   @Test("default state is the neutral default")
   func defaultState() {
     let s = SearchFilterState()

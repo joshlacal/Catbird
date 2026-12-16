@@ -78,6 +78,14 @@ final class FeedModel: StateInvalidationSubscriber {
     let cursor: String
   }
   @ObservationIgnored @MainActor private var refreshBoundary: RefreshBoundary?
+  @MainActor var followingBoundary: String? {
+    guard lastFeedType == .timeline, !restoredRowsLackCursor, let refreshBoundary,
+      refreshBoundary.feedKey == cacheKey(for: lastFeedType.identifier),
+      refreshBoundary.firstID == posts.first?.id
+    else { return nil }
+    return refreshBoundary.cursor
+  }
+
   /// Posts a background refresh could not yet connect to the retained rows.
   @MainActor private(set) var headGaps: [FeedHeadGap] = []
   @MainActor private var isFillingHeadGap = false
@@ -362,6 +370,14 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated { self?.handleModerationPolicyChange(originDID: originDID) }
     })
 
+    settingsObservers.append(
+      NotificationCenter.default.addObserver(
+        forName: .confirmedPostEdit, object: nil, queue: .main
+      ) { [weak self] notification in
+        guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
+        MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
+      })
+
     // Subscribe to post visibility changes (hide/unhide) to re-filter immediately (P0)
     let visibilityToken = NotificationCenter.default.addObserver(
       forName: Notification.Name.feedPostVisibilityChanged,
@@ -585,7 +601,8 @@ final class FeedModel: StateInvalidationSubscriber {
     fetch: FetchType,
     forceRefresh: Bool = true,
     strategy: FeedLoadStrategy = .fullRefresh,
-    isUserInitiated: Bool = false
+    isUserInitiated: Bool = false,
+    followingV2: Bool = false
   ) async {
     guard !Task.isCancelled else { return }
     let isBackgroundOperation = (strategy == .backgroundRefresh) && !isUserInitiated
@@ -616,7 +633,10 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     error = nil
 
-    let keepPlace = strategy == .keepPlace && fetch.supportsReadingPosition
+    let anchoredFollowing = followingV2 && fetch == .timeline
+    let keepPlace =
+      (strategy == .keepPlace && fetch.supportsReadingPosition)
+      || (anchoredFollowing && strategy == .backgroundRefresh)
     // Check for pre-warmed data from account switch
     if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh,
       !keepPlace || posts.isEmpty
@@ -693,7 +713,10 @@ final class FeedModel: StateInvalidationSubscriber {
         keepPlace
           && !restoredRowsLackCursor && refreshBoundary?.feedKey == publication.feedKey
           && refreshBoundary?.firstID == posts.first?.id ? refreshBoundary?.cursor : nil
-      let page = try await feedManager.fetchPage(fetchType: fetch, cursor: nil, since: since)
+      let page = try await feedManager.fetchPage(
+        fetchType: fetch, cursor: nil, since: since,
+        limit: anchoredFollowing && since != nil ? FollowingRefreshPolicy.prependLimit : 50
+      )
       let (fetchedPosts, newCursor) = (page.posts, page.continuation(since: since))
       try checkPublication(publication)
 
@@ -719,11 +742,13 @@ final class FeedModel: StateInvalidationSubscriber {
         if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
           let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
-            newPosts, cursor: newCursor, since: since, tracksGaps: tracksGaps, publication: publication)
+            newPosts, cursor: newCursor, since: since,
+            tracksGaps: tracksGaps && !(anchoredFollowing && since != nil && !newPosts.isEmpty),
+            publication: publication)
           publishedFetchedPosts += head.fetchedPosts
           let merge = FeedHeadMerge.merge(
             fresh: head.posts, freshCursor: head.cursor, above: posts,
-            gaps: headGaps, tracksGaps: tracksGaps)
+            gaps: headGaps, tracksGaps: tracksGaps, since: since)
           // A truncated cache or prewarmed page has no usable tail cursor.
           // Continue from the overlapping server page and let pagination deduplicate.
           if cursor == nil && hasMore {
@@ -970,7 +995,10 @@ final class FeedModel: StateInvalidationSubscriber {
     defer { isFillingHeadGap = false }
 
     do {
-      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetchType, cursor: gap.cursor)
+      let response = try await feedManager.fetchPage(
+        fetchType: fetchType, cursor: gap.cursor, since: gap.since)
+      let pagePosts = response.posts
+      let pageCursor = response.continuation(since: gap.since)
       try checkPublication(publication)
       let filterSettings = await getFilterSettings(for: fetchType)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
@@ -1207,15 +1235,49 @@ final class FeedModel: StateInvalidationSubscriber {
     return result
   }
 
+  /// Keep the feed generator context and ordering while replacing the old CID.
+  @MainActor
+  private func applyConfirmedEdit(_ updated: AppBskyFeedDefs.PostView) {
+    guard updated.author.did.didString() == appState.userDID else { return }
+    let uri = updated.uri.uriString()
+    var refreshed = posts
+    var changed = false
+    for (index, cached) in posts.enumerated() where cached.postURIString == uri {
+      guard let old = try? cached.feedViewPost, old.post.cid != updated.cid else { continue }
+      let entry = AppBskyFeedDefs.FeedViewPost(
+        post: updated, reply: old.reply, opThreadPostIndex: old.opThreadPostIndex,
+        opThreadPostCount: old.opThreadPostCount, reason: old.reason,
+        feedContext: old.feedContext, reqId: old.reqId, extraFields: old.extraFields)
+      guard
+        let replacement = CachedFeedViewPost(
+          from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
+        )
+      else { continue }
+      refreshed[index] = replacement
+      changed = true
+    }
+    if changed {
+      posts = applyFilters(withSettings: appState.feedFilterSettings, candidates: refreshed)
+    }
+  }
+
   // Filter the current posts and return filtered posts, applying deduplication if active
   @MainActor
   func applyFilters(withSettings filterSettings: FeedFilterSettings) -> [CachedFeedViewPost] {
+    applyFilters(withSettings: filterSettings, candidates: posts)
+  }
+
+  @MainActor
+  private func applyFilters(withSettings filterSettings: FeedFilterSettings, candidates: [CachedFeedViewPost])
+    -> [CachedFeedViewPost]
+  {
     let settings = appState.makeFilterSettings(
       snapshot: retainedFilterPreferenceSnapshot(),
       localFilters: filterSettings,
       feedType: lastFeedType
     )
-    return filterCachedPosts(posts, settings: settings,
+    return filterCachedPosts(
+      candidates, settings: settings,
       hideDuplicateParents: filterSettings.isFilterEnabled(name: "Hide Duplicate Posts"))
   }
 

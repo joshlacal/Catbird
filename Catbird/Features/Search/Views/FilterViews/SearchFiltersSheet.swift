@@ -180,6 +180,25 @@ public struct SearchFiltersSheet: View {
         }
         .listRowBackground(Color.dynamicGroupedRowBackground(appState.themeManager, currentScheme: colorScheme))
 
+        Section {
+          TextField(
+            "Topic",
+            text: Binding(
+              get: { draft.topic ?? "" },
+              set: { draft.topic = $0.isEmpty ? nil : $0 }
+            )
+          )
+          .autocorrectionDisabled()
+          if !draft.isValidTopic {
+            CatbirdNotice(tone: .warning, message: "Choose a shorter topic. Topics can have up to 100 characters.")
+          }
+        } header: {
+          Text("Topic")
+        } footer: {
+          Text("Only show posts whose author selected this topic.")
+        }
+        .listRowBackground(Color.dynamicGroupedRowBackground(appState.themeManager, currentScheme: colorScheme))
+
         // MARK: - Date Range
         Section("Date Range") {
           Picker("Date range", selection: $draft.dateRange) {

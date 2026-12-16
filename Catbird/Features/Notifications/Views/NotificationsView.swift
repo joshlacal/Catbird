@@ -34,11 +34,36 @@ struct NotificationsView: View {
 
   init(appState: AppState, hostsNavigationStack: Bool = true) {
     self.hostsNavigationStack = hostsNavigationStack
-    _viewModel = State(wrappedValue: NotificationsViewModel(
-      client: appState.atProtoClient,
-      notificationManager: appState.notificationManager,
-      moderationPolicy: appState.moderationPolicy
-    ))
+    _viewModel = State(wrappedValue: Self.makeModel(appState))
+  }
+
+  private static func makeModel(_ state: AppState) -> NotificationsViewModel {
+    NotificationsViewModel(
+      client: state.atProtoClient,
+      notificationManager: state.notificationManager,
+      moderationPolicy: state.moderationPolicy,
+      useClassicNotifications: FeedExperiencePreferences.useClassicNotifications(for: state.userDID),
+      accountDID: state.userDID
+    )
+  }
+
+  private func reloadExperienceIfNeeded() {
+    let account = appState.userDID
+    guard
+      viewModel.accountDID != account
+        || viewModel.useClassicNotifications != FeedExperiencePreferences.useClassicNotifications(for: account)
+    else { return }
+    tabAppearTask?.cancel()
+    circleRefresh.cancel()
+    viewModel = Self.makeModel(appState)
+    selectedFilter = .all
+    inspectingActorsGroup = nil
+    expandedFollowGroupIDs.removeAll()
+    isFoldedSpamExpanded = false
+    savedScrollPositionId = nil
+    scrollPosition = ScrollPosition(idType: String.self)
+    lastLoadMoreTriggerTime = 0
+    if isTabVisible { handleTabAppear() }
   }
 
   var body: some View {
@@ -64,7 +89,14 @@ struct NotificationsView: View {
       }
     }
     .onChange(of: selectedFilter) { _, newFilter in
+        inspectingActorsGroup = nil
+        expandedFollowGroupIDs.removeAll()
+        isFoldedSpamExpanded = false
+        savedScrollPositionId = nil
+        scrollPosition = ScrollPosition(idType: String.self)
+        lastLoadMoreTriggerTime = 0
       Task {
+          guard newFilter == selectedFilter else { return }
         await viewModel.setFilter(newFilter)
       }
     }
@@ -77,11 +109,17 @@ struct NotificationsView: View {
         capturedCatchUpUnreadCount = newCount
       }
     }
+      .onReceive(NotificationCenter.default.publisher(for: .notificationsExperienceDidChange)) { event in
+        guard event.object as? String == appState.userDID else { return }
+        reloadExperienceIfNeeded()
+      }
     .onChange(of: appState.userDID) { _, _ in
+        reloadExperienceIfNeeded()
       capturedCatchUpUnreadCount = appState.notificationManager.unreadCount
       catchUpRefreshTick &+= 1
     }
     .onAppear {
+        reloadExperienceIfNeeded()
       handleTabAppear()
     }
     .task(id: appState.circlesEnabled) {
@@ -226,6 +264,11 @@ struct NotificationsView: View {
   @ViewBuilder
   private func notificationRoot(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
       notificationContent(navigationPath: navigationPath)
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !viewModel.useClassicNotifications {
+          NotificationFeedPicker(selection: $selectedFilter)
+        }
+      }
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle("Notifications")
       #if os(iOS)
@@ -273,8 +316,10 @@ struct NotificationsView: View {
       .nuxNudge(id: .activitySubscriptions)
     }
 
-    ToolbarItem(placement: .principal) {
-      filterPicker
+    if viewModel.useClassicNotifications {
+      ToolbarItem(placement: .principal) {
+        filterPicker
+      }
     }
 
     #if os(iOS)
@@ -351,12 +396,17 @@ struct NotificationsView: View {
   }
 
   private var emptyView: some View {
-    let isMentions = selectedFilter == .mentions
+    let message: LocalizedStringResource =
+      switch selectedFilter {
+      case .all: "Likes, replies, follows, and mentions will show up here."
+      case .mentions: "Replies, mentions, and quotes will show up here."
+      case .followers: "People who follow you will show up here."
+      case .following: "Notifications from people you follow will show up here."
+      case .activity: "Turn on post alerts from a profile to see new posts here."
+      }
     return CatbirdEmptyState(
-      isMentions ? "Nothing Mentioned Yet" : "All Quiet Here",
-      message: isMentions
-        ? "Replies, mentions, and quotes will show up here."
-        : "Likes, replies, follows, and mentions will show up here.",
+      selectedFilter == .mentions ? "Nothing Mentioned Yet" : "All Quiet Here",
+      message: message,
       mood: .neutral
     ) {
       VStack(spacing: Space.sm) {
@@ -404,6 +454,16 @@ struct NotificationsView: View {
     .accessibilityIdentifier("notifications.loadMoreFiltered")
   }
 
+  private func notificationSection(index: Int, groups: [IndexedGroupedNotification]) -> LocalizedStringResource? {
+    let calendar = Calendar.current
+    let today = calendar.isDateInToday(groups[index].group.latestNotification.indexedAt.date)
+    if index == 0 { return today ? "Today" : "Earlier" }
+    if !today && calendar.isDateInToday(groups[index - 1].group.latestNotification.indexedAt.date) {
+      return "Earlier"
+    }
+    return nil
+  }
+
   @ViewBuilder
   private func notificationsList(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     // The view model's list already excludes the groups the policy filters
@@ -412,7 +472,7 @@ struct NotificationsView: View {
 
     ScrollViewReader { _ in
       List {
-        if appState.circlesEnabled && selectedFilter != .mentions {
+        if appState.circlesEnabled && selectedFilter == .all {
           CircleNotificationsSection(appState: appState, navigationPath: navigationPath)
             .catbirdMeasure(.feed)
             .listSectionSeparator(.hidden, edges: .top)
@@ -486,27 +546,46 @@ struct NotificationsView: View {
             let index = item.index
             let group = item.group
             let isFollowExpanded = expandedFollowGroupIDs.contains(group.id)
-            NotificationCard(
-              group: group,
-              onTap: { destination in
-                navigationPath.wrappedValue.append(destination)
-              }, path: navigationPath,
-              isFollowExpanded: isFollowExpanded,
-              onToggleFollowExpanded: { toggleFollowGroup(group.id) },
-              onInspectActors: { inspectingActorsGroup = group }
-            )
-            .equatable()
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowSeparator(.visible)
-            .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
-            .listRowSeparator(isFollowExpanded ? .hidden : .visible, edges: .bottom)
-            .alignmentGuide(.listRowSeparatorLeading) { _ in
-              0
+            if !viewModel.useClassicNotifications, selectedFilter != .followers,
+              let heading = notificationSection(index: index, groups: indexedGroups)
+            {
+              Text(heading)
+                .appFont(AppTextRole.headline)
+                .listRowSeparator(.hidden)
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
-            .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
-            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-            .onAppear {
-              triggerLoadMoreNotificationsIfNeeded(currentIndex: index)
+            if selectedFilter == .followers, group.type == .follow || group.type == .followBack,
+              let follower = group.notifications.first, group.notifications.count == 1
+            {
+              FollowGroupFollowerRow(notification: follower, showsDivider: false, leadingIndent: Space.screenMargin) {
+                navigationPath.wrappedValue.append(NavigationDestination.profile(follower.author.did.didString()))
+              }
+              .listRowInsets(EdgeInsets())
+              .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+              .onAppear { triggerLoadMoreNotificationsIfNeeded(currentIndex: index) }
+            } else {
+              NotificationCard(
+                group: group,
+                onTap: { destination in
+                  navigationPath.wrappedValue.append(destination)
+                }, path: navigationPath,
+                isFollowExpanded: isFollowExpanded,
+                onToggleFollowExpanded: { toggleFollowGroup(group.id) },
+                onInspectActors: { inspectingActorsGroup = group }
+              )
+              .equatable()
+              .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+              .listRowSeparator(.visible)
+              .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
+              .listRowSeparator(isFollowExpanded ? .hidden : .visible, edges: .bottom)
+              .alignmentGuide(.listRowSeparatorLeading) { _ in
+                0
+              }
+              .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+              .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+              .onAppear {
+                triggerLoadMoreNotificationsIfNeeded(currentIndex: index)
+              }
             }
 
             if isFollowExpanded {
@@ -938,9 +1017,10 @@ struct NotificationCard: View, Equatable {
   /// Arabic, German, Spanish) while keeping bold actor styling and inline verification badges.
   private var notificationText: Text {
     let bodyFont = appState.fontManager.fontForTextRole(.body)
-    let count = group.notifications.count
+    let count = group.displayCount
     let firstActor = styledActorText(for: group.notifications.first?.author, bodyFont: bodyFont)
 
+    if let summary = multiplePostSummary { return Text(summary) }
     let sentence: Text
     switch group.type {
     case .activitySubscription:
@@ -1186,8 +1266,22 @@ struct NotificationCard: View, Equatable {
 
   /// VoiceOver-friendly version of the notification sentence using the same localized templates.
   /// `Text(Image:)` does not narrate the badge, so we include the badge's spoken label in each actor name.
+  private var multiplePostSummary: String? {
+    let count = group.relatedPostURIs.count
+    guard count > 1 else { return nil }
+    let actor = spokenActorName(for: group.notifications.first?.author)
+    switch group.type {
+    case .like: return String(localized: "\(actor) liked \(count) of your posts")
+    case .repost: return String(localized: "\(actor) reposted \(count) of your posts")
+    case .likeViaRepost: return String(localized: "\(actor) liked \(count) posts you reposted")
+    case .repostViaRepost: return String(localized: "\(actor) reposted \(count) posts you reposted")
+    default: return nil
+    }
+  }
+
   private var notificationAccessibilityLabel: String {
-    let count = group.notifications.count
+    if let summary = multiplePostSummary { return summary }
+    let count = group.displayCount
     let firstActor = spokenActorName(for: group.notifications.first?.author)
 
     switch group.type {
@@ -1399,6 +1493,10 @@ struct NotificationCard: View, Equatable {
   }
 
   private func handleTap() {
+    if group.relatedPostURIs.count > 1 {
+      onTap(.notificationActivity(Array(group.relatedPostURIs.prefix(25))))
+      return
+    }
     switch group.type {
     case .like, .repost:
       if let post = group.subjectPost {
@@ -1886,3 +1984,22 @@ private struct InlineTitleDisplayModifier: ViewModifier {
   }
 }
 #endif
+
+private struct NotificationFeedPicker: View {
+  @Binding var selection: NotificationsViewModel.NotificationFilter
+
+  var body: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: Space.sm) {
+        ForEach(NotificationsViewModel.NotificationFilter.allCases, id: \.self) { feed in
+          CatbirdChip(title: feed.title, isSelected: feed == selection) {
+            selection = feed
+          }
+          .accessibilityIdentifier("notifications.feed.\(feed.rawValue)")
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.xs)
+    }
+  }
+}

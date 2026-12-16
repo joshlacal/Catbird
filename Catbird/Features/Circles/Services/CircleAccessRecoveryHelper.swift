@@ -50,13 +50,11 @@ final class CircleAccessRecoveryHelper {
           && AppStateManager.shared.lifecycle.userDID == expectedDID
       },
       ensureGatewayPermission: {
-        try await appStateManager.authentication.ensureGatewayPermission(.circleSpaces) { authURL in
-          try await webAuthenticationSession.authenticateCatbird(
-            using: authURL,
-            callbackRoute: .permissionCallback,
-            preferredBrowserSession: .shared
-          )
-        }
+        try await CircleEnablement.ensurePermission(
+          encrypted: model.space?.spaceType == CircleConfiguration.encryptedSpaceType,
+          accountDID: model.accountDID, appState: appState, manager: appStateManager,
+          using: webAuthenticationSession
+        )
       },
       authorizeAppView: { [authCoordinator] did in
         await authCoordinator.authorize(did: did, using: webAuthenticationSession)

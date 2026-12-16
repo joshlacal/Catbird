@@ -992,29 +992,43 @@
       if let onSelectConversation {
         onSelectConversation(convoId)
       } else {
-        let navigation = sceneContext.navigationManager
-        navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
-        navigation.tabSelection?(AppNavigationManager.chatTabIndex)
-        // A tab-selection callback can synchronously invalidate its context.
-        guard isValidOrigin else { return }
-        PendingChatShareStore.shared.stage(
-          PendingChatShare(
-            originSceneID: sceneContext.sceneID,
-            accountDID: model.accountDID,
-            convoId: convoId,
-            postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
-            previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
-            mlsPostEmbed: isMLS ? PendingChatShare.makeMLSPostEmbed(from: post) : nil
-          ))
-        if isMLS {
-          ExistingConversationFinder.revealIfHidden(convoId, accountDID: model.accountDID)
-          navigation.navigate(to: .mlsConversation(convoId), in: AppNavigationManager.chatTabIndex)
-        } else {
-          navigation.navigate(to: .conversation(convoId), in: AppNavigationManager.chatTabIndex)
-        }
+        Self.stage(
+          post: post, destination: (convoId, isMLS), sceneContext: sceneContext,
+          accountDID: model.accountDID, isValidOrigin: { isValidOrigin }
+        )
       }
       model.cancel()
       onDismiss()
+    }
+
+    /// Both the picker and recent-chat shortcuts stage a preview. Sending
+    /// remains an explicit action in the conversation's composer.
+    static func stage(
+      post: AppBskyFeedDefs.PostView, destination: (convoId: String, isMLS: Bool),
+      sceneContext: SceneNavigationContext, accountDID: String, isValidOrigin: @MainActor () -> Bool
+    ) {
+      let (convoId, isMLS) = destination
+      guard isValidOrigin(), sceneContext.accountDID == accountDID, !sceneContext.isInvalidated else { return }
+      let navigation = sceneContext.navigationManager
+      navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
+      navigation.tabSelection?(AppNavigationManager.chatTabIndex)
+      // A tab-selection callback can synchronously invalidate its context.
+      guard isValidOrigin() else { return }
+      PendingChatShareStore.shared.stage(
+        PendingChatShare(
+          originSceneID: sceneContext.sceneID,
+          accountDID: accountDID,
+          convoId: convoId,
+          postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
+          previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
+          mlsPostEmbed: isMLS ? PendingChatShare.makeMLSPostEmbed(from: post) : nil
+        ))
+      if isMLS {
+        ExistingConversationFinder.revealIfHidden(convoId, accountDID: accountDID)
+        navigation.navigate(to: .mlsConversation(convoId), in: AppNavigationManager.chatTabIndex)
+      } else {
+        navigation.navigate(to: .conversation(convoId), in: AppNavigationManager.chatTabIndex)
+      }
     }
   }
 

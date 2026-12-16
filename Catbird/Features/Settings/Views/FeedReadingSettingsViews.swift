@@ -19,7 +19,7 @@ struct FeedSettingsSourceHeader: View {
 }
 
 struct FeedsDiscoverySettingsView: View {
-  @AppStorage(FeedReadingPosition.preferenceKey) private var keepPlace = false
+  @Environment(AppState.self) private var appState
   var initialFocus: SettingsControlID? = nil
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
@@ -30,19 +30,7 @@ struct FeedsDiscoverySettingsView: View {
         }.settingsControl(.init(rawValue: "feed.feedLibrary"))
       } header: { Text("Your Feeds") }
       #if os(iOS)
-        Section {
-          Toggle("Keep My Place", isOn: $keepPlace)
-            .settingsControl(.init(rawValue: "feed.keepPlace"))
-            .onChange(of: keepPlace) { _, enabled in
-              if !enabled { FeedReadingPosition.clearAll() }
-            }
-        } header: {
-          FeedSettingsSourceHeader(title: "Following and Lists", source: .thisDevice)
-        } footer: {
-          Text(
-            "Pick up where you left off. Pull to refresh and new posts appear above you. Scroll up or tap the new posts button to see the latest."
-          )
-        }
+        FollowingStyleSettings(account: appState.userDID).id(appState.userDID)
       #endif
       Section {
         NavigationLink { FeedFilterSettingsView() } label: {

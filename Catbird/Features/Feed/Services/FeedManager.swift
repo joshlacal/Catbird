@@ -43,7 +43,9 @@ final class FeedManager {
     }
   }
 
-  func fetchPage(fetchType: FetchType, cursor: String?, since: String? = nil) async throws -> Page {
+  func fetchPage(
+    fetchType: FetchType, cursor: String?, since: String? = nil, limit: Int = 50
+  ) async throws -> Page {
         if let fetchOverride {
       return try await fetchOverride(fetchType, cursor, since)
         }
@@ -60,7 +62,7 @@ final class FeedManager {
       var startCursor: String?
             switch fetchType {
             case .timeline:
-        let page = try await fetchTimeline(client: client, cursor: cursor, since: since)
+        let page = try await fetchTimeline(client: client, cursor: cursor, limit: limit, since: since)
         startCursor = page.startCursor
         result = (page.posts, page.cursor)
             case .list(let listUri):
@@ -79,7 +81,7 @@ final class FeedManager {
       return Page(posts: result.0, cursor: result.1, startCursor: startCursor)
         } catch {
             PerformanceSignposts.endFeedLoad(id: perfSignpostId, postCount: 0, success: false)
-      if since != nil, (error as? ATProtoXRPCError)?.statusCode == 400 {
+      if since != nil, Self.rejectedBoundary(error) {
         // A server that rejects the boundary can still return an ordinary page.
         return try await fetchPage(fetchType: fetchType, cursor: cursor)
       }
@@ -87,6 +89,11 @@ final class FeedManager {
         }
     }
     
+  private static func rejectedBoundary(_ error: Error) -> Bool {
+    if case FeedError.requestFailed(statusCode: 400) = error { return true }
+    return (error as? ATProtoXRPCError)?.statusCode == 400
+  }
+
     /// Lightweight head peek that fetches up to `limit` newest posts without mutating `FeedModel.posts`.
     func peekFeedHead(
         fetchType: FetchType,

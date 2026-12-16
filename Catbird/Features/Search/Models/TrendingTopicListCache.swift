@@ -66,6 +66,9 @@ final class TrendingTopicListCache {
   /// `AppState` points this at its own suspension state.
   var admitsRequests: @MainActor () -> Bool = { true }
 
+  /// A graph or labeler change also invalidates external copies such as the widget.
+  var onHardInvalidation: (@MainActor () -> Void)?
+
   init(disk: TrendingTopicsDiskCache = TrendingTopicsDiskCache(), now: @escaping () -> Date = Date.init) {
     self.disk = disk
     self.now = now
@@ -190,6 +193,7 @@ final class TrendingTopicListCache {
     invalidate()
     hardInvalidationVersion &+= 1
     disk.removeAll()
+    onHardInvalidation?()
   }
 
   // MARK: Helpers

@@ -51,6 +51,8 @@ struct UnifiedProfileView: View {
   @State private var pendingMuteDuration: TimedMuteDuration = .indefinite
   @State private var signOutPreflight = SignOutPreflightCoordinator()
   @State private var isShowingAddToListSheet = false
+  @State private var isShowingStarterPackMembership = false
+  @State private var pendingVerification: ProfileVerificationAction?
   @State private var isShowingCopilot = false
   @State private var pendingDedicatedProposal: CopilotProposal?
   @State private var isBlocking = false
@@ -726,6 +728,14 @@ struct UnifiedProfileView: View {
         AccountSwitcherView()
           .environment(AppStateManager.shared)
       }
+      .sheet(item: $pendingVerification) { action in
+        ProfileVerificationSheet(action: action)
+      }
+      .sheet(isPresented: $isShowingStarterPackMembership) {
+        if let profile = loadedProfile {
+          StarterPackMembershipSheet(profile: profile)
+        }
+      }
       .sheet(isPresented: $isShowingAddToListSheet) {
         if let profile = profileForAddToList {
           AddToListSheet(
@@ -998,6 +1008,14 @@ struct UnifiedProfileView: View {
 
         Divider()
 
+        if let action = ProfileVerificationAction.available(for: profile, in: appState) {
+          Button(role: action.isRemoval ? .destructive : nil) {
+            pendingVerification = action
+          } label: {
+            Label(action.title, systemImage: action.symbol)
+          }
+        }
+
         // Labeler-specific subscription option (retain Search, Mute, Block below)
         if viewModel.isLabeler {
           Button {
@@ -1049,6 +1067,11 @@ struct UnifiedProfileView: View {
             showAddToListSheet(profile)
           } label: {
             Label("Add to List", systemImage: "list.bullet.rectangle")
+          }
+          Button {
+            isShowingStarterPackMembership = true
+          } label: {
+            Label("Add to Starter Packs", systemImage: "person.3")
           }
         }
 

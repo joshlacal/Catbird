@@ -159,6 +159,7 @@
 				PrivacyInfo.xcprivacy,
 				Shared/WidgetDataReader.swift,
 				Shared/WidgetDesignSystem.swift,
+				TrendingTopicsWidget.swift,
 			);
 			target = 212D4B3E2ED1FE730036E016 /* NotificationServiceExtension */;
 		};
@@ -1128,6 +1129,8 @@
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(inherited)";
+				CATBIRD_META_APP_ID = 1140571782360810;
+				CATBIRD_THREADS_APP_ID = 1460342489113908;
 				INFOPLIST_FILE = "Catbird/App/Info-Debug.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Catbird;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -1228,6 +1231,8 @@
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(inherited)";
+				CATBIRD_META_APP_ID = 1140571782360810;
+				CATBIRD_THREADS_APP_ID = 1460342489113908;
 				INFOPLIST_FILE = Catbird/App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Catbird;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;

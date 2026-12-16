@@ -608,7 +608,9 @@ public struct OnboardingSpatialPrimerView: View {
         labels: existing.labels,
         joinedViaStarterPack: existing.joinedViaStarterPack,
         pinnedPost: existing.pinnedPost,
-        createdAt: existing.createdAt
+        links: existing.links,
+        createdAt: existing.createdAt,
+        extraFields: existing.extraFields
       )
       let putInput = ComAtprotoRepoPutRecord.Input(
         repo: repoID,
