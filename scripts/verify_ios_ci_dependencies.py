@@ -1,6 +1,6 @@
 """Verify the pinned sibling package layout used by iOS CI, without changing it.
 
-The workflow checks out the manifest revisions with actions/checkout. This helper
+Xcode Cloud and GitHub Actions check out the manifest revisions. This helper
 rejects drift before resolution, records the effective public native artifact,
 and verifies the resolved graph against the app's committed Package.resolved.
 """
@@ -21,6 +21,10 @@ RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Pa
 MACRO_TRUST = ROOT / "ci_scripts/macros.json"
 MACRO_TRUST_FIELDS = {"fingerprint", "packageIdentity", "targetName"}
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
+ARTIFACT_URL = re.compile(
+    r"https://github\.com/joshlacal/CatbirdMLSCore/releases/download/"
+    r"(v[0-9]+\.[0-9]+\.[0-9]+)/CatbirdMLSFFI\.xcframework\.zip"
+)
 LOCAL_PACKAGES = {
     "catbirddependencies": Path("Packages/CatbirdDependencies"),
     "catbirdmacros": Path("Packages/CatbirdMacros"),
@@ -53,13 +57,12 @@ def manifest():
     for name, package in value["packages"].items():
         require(package["repository"] == f"joshlacal/{name}", f"Unexpected repository for {name}")
         require(re.fullmatch(r"[0-9a-f]{40}", package["revision"]), f"A full immutable revision is required for {name}")
-    # The app can consume a merged Petrel change before its next tagged release.
-    # Both wrappers must still agree on the exact published Petrel revision.
+    # The app, both wrappers and the public binary must agree on one Petrel revision.
     published = value["packages"]["Petrel"].get("publishedRevision")
-    require(isinstance(published, str) and re.fullmatch(r"[0-9a-f]{40}", published),
-            "Expected a full published Petrel revision for both wrappers")
+    require(published == value["packages"]["Petrel"]["revision"],
+            "Petrel checkout and published revision must match")
     artifact = value["nativeArtifact"]
-    require(artifact["url"].startswith("https://github.com/joshlacal/CatbirdMLSCore/releases/download/"), "Expected a published native artifact")
+    require(ARTIFACT_URL.fullmatch(artifact["url"]), "Expected a versioned CatbirdMLSFFI release URL")
     require(re.fullmatch(r"[0-9a-f]{64}", artifact["checksum"]), "Invalid native artifact checksum")
     return value
 
@@ -109,7 +112,7 @@ def wrapper_manifests(expected):
                     and Path(location).resolve() == ROOT.parent / dependency,
                     f"{owner} must resolve {dependency} to its exact sibling checkout")
             package = expected["packages"][dependency]
-            revision = package["publishedRevision"] if dependency == "Petrel" else package["revision"]
+            revision = package["revision"]
             rev_pattern = r'url:\s*"https://github.com/' + re.escape(package["repository"]) + r'(?:\.git)?",\s*revision:\s*"' + revision + '"'
             if re.search(rev_pattern, source):
                 continue
@@ -133,9 +136,73 @@ def wrapper_manifests(expected):
     return wrappers
 
 
+def public_native_artifact(expected, core):
+    """Validate the active SwiftPM binary against the pinned wrapper and its release records."""
+    artifact = expected["nativeArtifact"]
+    tag = ARTIFACT_URL.fullmatch(artifact["url"]).group(1)
+    targets = {target["name"]: target for target in core["targets"]}
+    ffi = targets["CatbirdMLSFFI"]
+    require(ffi.get("type") == "binary" and not ffi.get("path")
+            and all(ffi.get(key) == value for key, value in artifact.items()),
+            "Core did not select the pinned public native artifact")
+    require(targets["CatbirdMLS"].get("path") == "Sources/CatbirdMLS", "Core selected incompatible Spaces bindings")
+    require("CATBIRD_MLS_VERIFIED_SPACE_FFI" not in json.dumps(core), "Public native CI must not enable Spaces capability")
+
+    root = ROOT.parent / "CatbirdMLSCore"
+    release = json.loads((root / "Scripts/ffi-release-inputs.json").read_text())
+    require(release["release_tag"] == tag and release["archive_sha256"] == artifact["checksum"],
+            "Core release tag or archive checksum differs from the app pin")
+    # sources.CatbirdMLSCore records the earlier compiler input, not the final tagged package.
+    for name in ("Petrel", "PetrelCatbird"):
+        require(release["sources"][name] == expected["packages"][name]["revision"],
+                f"Core release inputs disagree with the app's {name} revision")
+
+    integration = root / "DevelopmentIntegration"
+    receipt = json.loads((integration / "spaces-apple-artifact-manifest.json").read_text())
+    identity = receipt.pop("identity")
+    payload = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    require(identity["algorithm"] == "sha256" and identity["canonical_sha256"] == hashlib.sha256(payload).hexdigest(),
+            "Invalid Apple artifact manifest digest")
+    require(receipt["selected_inputs"]["sha256"] == sha256(integration / "spaces-selected-inputs.json"),
+            "Apple artifact source selection changed")
+    binding = sha256(root / "Sources/CatbirdMLS/CatbirdMLS.swift")
+    require(binding == release["generated_swift_sha256"] == receipt["interface"]["generated_swift"]["sha256"],
+            "Generated Swift bindings differ from the published artifact")
+    build = receipt["build"]
+    require(receipt["scope"] == "apple-native-uniffi" and receipt["qualification"] == "reviewed-source"
+            and build["apple_artifact_scope"] == "apple-all-targets" and build["cargo_profile"] == "release",
+            "Expected a reviewed all-targets Apple release")
+    features = build["explicit_features"]
+    require(isinstance(features, list) and "labyrinth" in features, "Missing encrypted backup support")
+    # The staged writer keeps the shared vault readable by the preceding iPhone release.
+    if tag == "v1.5.49":
+        require(features == ["labyrinth", "state-v4-compat"], "v1.5.49 requires the compatible v4 writer")
+    if "features" in release:
+        require(release["features"] == features, "Core and Apple release features differ")
+    # Rust is compiled into the framework. A matching Swift package alone
+    # cannot establish which SDK was used to build the native client.
+    for sdk in ("Petrel", "PetrelCatbird"):
+        require(release["sources"].get(sdk + "-rust") == release["sources"][sdk],
+                f"Native and Swift {sdk} revisions must match")
+    for name in ("catbird-mls", "catbird-atproto", "labyrinth", "Petrel", "PetrelCatbird",
+                 "Petrel-rust", "PetrelCatbird-rust"):
+        require(receipt["source"]["repositories"][name]["commit"] == release["sources"][name],
+                f"Core and Apple release records disagree on {name}")
+
+    # Core publication requires a lightweight tag pointing directly at the final
+    # wrapper commit. --refs deliberately excludes peeled annotated tags.
+    pin = expected["packages"]["CatbirdMLSCore"]
+    ref = f"refs/tags/{tag}"
+    advertised = command("git", "ls-remote", "--refs", f"https://github.com/{pin['repository']}.git", ref)
+    require(advertised.splitlines() == [f"{pin['revision']}\t{ref}"],
+            f"Release tag {tag} must point directly at the pinned CatbirdMLSCore commit")
+    print(f"Verified CatbirdMLSFFI {tag} SHA-256 {artifact['checksum']} with features {', '.join(features)}")
+
+
 def checkouts(expected, reports):
     require(os.environ.get("CATBIRD_MLS_LOCAL_INTEGRATION") == "1", "CI must use the pinned sibling SDKs")
-    require(not os.environ.get("CATBIRD_MLS_FFI_PATH"), "CI must use the published native artifact")
+    require(os.environ.get("PETREL_LOCAL_INTEGRATION", "1") == "1", "CI must use the pinned Petrel sibling")
+    require("CATBIRD_MLS_FFI_PATH" not in os.environ, "CI must use the published native artifact")
     project = (ROOT / "Catbird.xcodeproj/project.pbxproj").read_text()
     paths = set(re.findall(r"relativePath = \.\./([^;]+);", project))
     require(paths == NAMES, f"Project sibling paths differ from the manifest: {paths}")
@@ -157,11 +224,7 @@ def checkouts(expected, reports):
         checked[name] = {**package, "packageManifestSHA256": sha256(path / "Package.swift")}
 
     core = wrapper_manifests(expected)["CatbirdMLSCore"]
-    targets = {target["name"]: target for target in core["targets"]}
-    ffi = targets["CatbirdMLSFFI"]
-    require(all(ffi.get(key) == value for key, value in expected["nativeArtifact"].items()), "Core did not select the pinned public native artifact")
-    require(targets["CatbirdMLS"].get("path") == "Sources/CatbirdMLS", "Core selected incompatible Spaces bindings")
-    require("CATBIRD_MLS_VERIFIED_SPACE_FFI" not in json.dumps(core), "Public native CI must not enable Spaces capability")
+    public_native_artifact(expected, core)
     write(reports, "dependencies-before-resolution.json", {
         "appRevision": command("git", "-C", str(ROOT), "rev-parse", "HEAD"),
         "dependencyManifestSHA256": sha256(MANIFEST),
