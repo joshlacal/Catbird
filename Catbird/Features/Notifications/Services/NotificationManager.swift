@@ -965,12 +965,25 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  static let filterSuspectedSpamDidChange = Notification.Name("CatbirdFilterSuspectedSpamDidChange")
+
   func applyNotificationPreferencesSnapshot(_ serverPreferences: AppBskyNotificationDefs.Preferences) {
     serverPreferencesSnapshot = serverPreferences
+    let previousFilterSuspectedSpam = preferences.filterSuspectedSpam
     preferences = NotificationPreferences(serverPreferences: serverPreferences)
     failedPreferencesMutation = nil
     preferencesState = .ready
     syncChatNotificationPreferenceFromPreferences()
+    if previousFilterSuspectedSpam != preferences.filterSuspectedSpam || preferences.filterSuspectedSpam {
+      NotificationCenter.default.post(
+        name: Self.filterSuspectedSpamDidChange,
+        object: self,
+        userInfo: [
+          "accountDID": currentAccountDID,
+          "enabled": preferences.filterSuspectedSpam
+        ]
+      )
+    }
     reconcileUnreadCountForPreferenceChange()
   }
 
@@ -3816,9 +3829,20 @@ struct NotificationPreferencesService: Sendable {
     listNotifications: { client, cursor, limit in
       let (code, output) = try await listSocialNotifications(client, input: .init(limit: limit, cursor: cursor))
       guard code == 200, let output else {
-        throw NotificationManager.NotificationServiceError.serverError("Couldn’t load unread notifications (HTTP \(code)).")
+        throw NotificationManager.NotificationServiceError.serverError(
+          "Couldn’t load unread notifications (HTTP \(code))."
+        )
       }
-      return output
+      let authorDIDs = output.notifications.map { $0.author.did.didString() }
+      let spamLabels = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
+      guard !spamLabels.isEmpty else { return output }
+      let hydrated = CatbirdSpamLabelHydrator.hydrateNotifications(output.notifications, labelsByDID: spamLabels)
+      return AppBskyNotificationListNotifications.Output(
+        cursor: output.cursor,
+        notifications: hydrated,
+        priority: output.priority,
+        seenAt: output.seenAt
+      )
     }
   )
 }

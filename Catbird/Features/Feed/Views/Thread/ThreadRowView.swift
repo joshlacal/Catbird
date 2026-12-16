@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import CatbirdShared
 import Petrel
 import SwiftUI
 
@@ -260,25 +261,51 @@ private struct ThreadReplyPostRow: View {
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
+  @Environment(\.moderationPolicy) private var moderationPolicy
+
+  private var activeSpamWarningLabels: [String] {
+    guard isReply else { return [] }
+    return AutomatedFunnelLabelPolicy.activeThreadSpamLabels(
+      post: itemPost.value.post,
+      policy: moderationPolicy,
+      viewerDID: appState.userDID
+    )
+  }
 
   var body: some View {
     let rootURI = threadRootURI(for: itemPost.value.post)
-    return PostView(
-      post: itemPost.value.post,
-      grandparentAuthor: showsReplyTarget ? parentAuthor?.value : nil,
-      isParentPost: false,
-      isSelectable: false,
-      path: $path,
-      appState: appState,
-      hasVisibleThreadContext: true,
-      avatarScale: usesTreeGeometry ? .tree : .regular,
-      visibilityContext: visibilityContext,
-      rootPostURI: rootURI,
-      rootAuthorDID: rootURI?.authority,
-      isReplyHiddenByThreadgate: itemPost.value.hiddenByThreadgate,
-      opThreadPostIndex: itemPost.value.opThreadPostIndex,
-      opThreadPostCount: itemPost.value.opThreadPostCount
-    )
+    let spamLabels = activeSpamWarningLabels
+    return VStack(alignment: .leading, spacing: Space.xs) {
+      if !spamLabels.isEmpty {
+        HStack(spacing: Space.xs) {
+          ForEach(spamLabels.prefix(2), id: \.self) { labelVal in
+            CatbirdBadge(
+              Text(AccountLabelPresentation.builtInName(labelVal)),
+              systemImage: "shield.lefthalf.filled",
+              tone: .warning
+            )
+          }
+        }
+        .padding(.leading, ThreadReplyGeometry.postAvatarLeadingInset)
+        .accessibilityIdentifier("thread.replySpamWarningBadge")
+      }
+      PostView(
+        post: itemPost.value.post,
+        grandparentAuthor: showsReplyTarget ? parentAuthor?.value : nil,
+        isParentPost: false,
+        isSelectable: false,
+        path: $path,
+        appState: appState,
+        hasVisibleThreadContext: true,
+        avatarScale: usesTreeGeometry ? .tree : .regular,
+        visibilityContext: visibilityContext,
+        rootPostURI: rootURI,
+        rootAuthorDID: rootURI?.authority,
+        isReplyHiddenByThreadgate: itemPost.value.hiddenByThreadgate,
+        opThreadPostIndex: itemPost.value.opThreadPostIndex,
+        opThreadPostCount: itemPost.value.opThreadPostCount
+      )
+    }
     .catbirdAccessibleContainerAction(
       CatbirdAccessibilityCopy.openPost,
       isEnabled: !isReadOnlyPreview

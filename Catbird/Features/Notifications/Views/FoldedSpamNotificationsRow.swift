@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Collapsible banner keeping suspected spam and reply-cloaked notifications folded
-/// out of the main inbox while preserving opt-in inspection.
+/// out of the main inbox while preserving opt-in inspection with reason badges.
 struct FoldedSpamNotificationsRow: View {
   let count: Int
+  var reasons: [String] = []
   @Binding var isExpanded: Bool
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,7 +15,7 @@ struct FoldedSpamNotificationsRow: View {
         isExpanded.toggle()
       }
     } label: {
-      HStack(spacing: Space.md) {
+      HStack(alignment: .top, spacing: Space.md) {
         Image(systemName: "shield.lefthalf.filled")
           .catbirdSymbol(.row, weight: .semibold)
           .foregroundStyle(theme.semantic(.warning))
@@ -34,6 +35,19 @@ struct FoldedSpamNotificationsRow: View {
           )
           .appFont(AppTextRole.footnote)
           .foregroundStyle(theme.text(.secondary))
+          .fixedSize(horizontal: false, vertical: true)
+
+          if !reasons.isEmpty {
+            HStack(spacing: Space.xs) {
+              ForEach(reasons.prefix(3), id: \.self) { reason in
+                CatbirdBadge(Text(reason), tone: .warning)
+              }
+              if reasons.count > 3 {
+                CatbirdBadge(Text(verbatim: "+\(reasons.count - 3)"), tone: .neutral)
+              }
+            }
+            .padding(.top, Space.hairline)
+          }
         }
 
         Spacer(minLength: Space.sm)
@@ -52,8 +66,14 @@ struct FoldedSpamNotificationsRow: View {
     .accessibilityIdentifier("notifications.foldedSpamToggle")
     .accessibilityHint(
       isExpanded
-        ? String(localized: "Hides filtered notifications", comment: "Accessibility hint for collapsing filtered spam notifications")
-        : String(localized: "Shows filtered notifications", comment: "Accessibility hint for expanding filtered spam notifications")
+        ? String(
+          localized: "Hides filtered notifications",
+          comment: "Accessibility hint for collapsing filtered spam notifications"
+        )
+        : String(
+          localized: "Shows filtered notifications",
+          comment: "Accessibility hint for expanding filtered spam notifications"
+        )
     )
   }
 }

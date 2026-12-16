@@ -24,12 +24,15 @@ public struct AutomatedFunnelLabelRecord: Equatable, Hashable, Sendable {
   }
 }
 
-/// Trust and user-preference context for evaluating `automated-funnel` labels.
+/// Trust and user-preference context for evaluating Catbird anti-spam labels.
 public struct AutomatedFunnelEvaluationContext: Equatable, Hashable, Sendable {
   public let subscribedLabelerDIDs: Set<String>
   public let ignoredLabelerDIDs: Set<String>
   public let globallyIgnored: Bool
   public let explicitlyEnabledLabelerDIDs: Set<String>
+  public let ignoredLabelsByLabeler: [String: Set<String>]
+  public let globallyIgnoredLabels: Set<String>
+  public let explicitlyEnabledLabelsByLabeler: [String: Set<String>]
 
   public static let `default` = AutomatedFunnelEvaluationContext()
 
@@ -37,12 +40,18 @@ public struct AutomatedFunnelEvaluationContext: Equatable, Hashable, Sendable {
     subscribedLabelerDIDs: Set<String> = [],
     ignoredLabelerDIDs: Set<String> = [],
     globallyIgnored: Bool = false,
-    explicitlyEnabledLabelerDIDs: Set<String> = []
+    explicitlyEnabledLabelerDIDs: Set<String> = [],
+    ignoredLabelsByLabeler: [String: Set<String>] = [:],
+    globallyIgnoredLabels: Set<String> = [],
+    explicitlyEnabledLabelsByLabeler: [String: Set<String>] = [:]
   ) {
     self.subscribedLabelerDIDs = subscribedLabelerDIDs
     self.ignoredLabelerDIDs = ignoredLabelerDIDs
     self.globallyIgnored = globallyIgnored
     self.explicitlyEnabledLabelerDIDs = explicitlyEnabledLabelerDIDs
+    self.ignoredLabelsByLabeler = ignoredLabelsByLabeler
+    self.globallyIgnoredLabels = globallyIgnoredLabels
+    self.explicitlyEnabledLabelsByLabeler = explicitlyEnabledLabelsByLabeler
   }
 }
 
@@ -55,6 +64,36 @@ public struct AutomatedFunnelEvaluationContext: Equatable, Hashable, Sendable {
 public enum AutomatedFunnelLabelPolicy {
   /// Canonical ATProto label value locked with `catbird-intel` V8 labeler.
   public static let labelValue = "automated-funnel"
+
+  /// All 6 first-party Catbird anti-spam label values emitted by `catbird-intel`.
+  public static let allCatbirdSpamLabelValues: Set<String> = [
+    "follow-spam",
+    "automated-funnel",
+    "solicitation-funnel",
+    "cloaked-reply",
+    "mention-spam",
+    "compromised-account"
+  ]
+
+  /// Catbird spam label values that soft-sink and display soft warning badges on thread replies.
+  /// Explicitly excludes `follow-spam`, which must never hide posts or replies.
+  public static let threadSunkSpamLabelValues: Set<String> = [
+    "automated-funnel",
+    "solicitation-funnel",
+    "cloaked-reply",
+    "mention-spam",
+    "compromised-account"
+  ]
+
+  /// Deterministic display order when an account carries multiple Catbird spam labels.
+  public static let spamLabelPriorityOrder: [String] = [
+    "compromised-account",
+    "cloaked-reply",
+    "mention-spam",
+    "solicitation-funnel",
+    "automated-funnel",
+    "follow-spam"
+  ]
 
   /// Primary first-party Catbird intel labeler DID emitting `automated-funnel`.
   public static let primaryLabelerDID = "did:web:intel.catbird.blue"
@@ -90,19 +129,76 @@ public enum AutomatedFunnelLabelPolicy {
     let ignored: Set<String>
     let enabled: Set<String>
     let globallyIgnored: Bool
+    let ignoredByLabeler: [String: Set<String>]
+    let globallyIgnoredLabels: Set<String>
+    let enabledByLabeler: [String: Set<String>]
 
     init(_ context: AutomatedFunnelEvaluationContext) {
       self.subscribed = Set(context.subscribedLabelerDIDs.compactMap { NotificationSpamShield.canonicalDID($0) })
       self.ignored = Set(context.ignoredLabelerDIDs.compactMap { NotificationSpamShield.canonicalDID($0) })
       self.enabled = Set(context.explicitlyEnabledLabelerDIDs.compactMap { NotificationSpamShield.canonicalDID($0) })
       self.globallyIgnored = context.globallyIgnored
+      var normIgnored: [String: Set<String>] = [:]
+      for (did, values) in context.ignoredLabelsByLabeler {
+        guard let canonical = NotificationSpamShield.canonicalDID(did) else { continue }
+        let normalizedValues = values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        normIgnored[canonical, default: []].formUnion(normalizedValues)
+      }
+      self.ignoredByLabeler = normIgnored
+      self.globallyIgnoredLabels = Set(
+        context.globallyIgnoredLabels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+      )
+      var normEnabled: [String: Set<String>] = [:]
+      for (did, values) in context.explicitlyEnabledLabelsByLabeler {
+        guard let canonical = NotificationSpamShield.canonicalDID(did) else { continue }
+        let normalizedValues = values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        normEnabled[canonical, default: []].formUnion(normalizedValues)
+      }
+      self.enabledByLabeler = normEnabled
     }
 
-    func permits(src: String) -> Bool {
+    func permits(src: String, val: String) -> Bool {
       guard defaultTrustedLabelerDIDs.contains(src) || subscribed.contains(src) else { return false }
-      if ignored.contains(src) { return false }
-      return !globallyIgnored || enabled.contains(src)
+      if val == labelValue {
+        if ignored.contains(src) { return false }
+        if globallyIgnored && !enabled.contains(src) { return false }
+      }
+      if ignoredByLabeler[src]?.contains(val) == true { return false }
+      if globallyIgnoredLabels.contains(val) && enabledByLabeler[src]?.contains(val) != true {
+        return false
+      }
+      return true
     }
+  }
+
+  /// Returns active, non-negated, non-expired Catbird spam label values matching `allowedValues`
+  /// from trusted labelers that have not been ignored by the viewer, ordered by `spamLabelPriorityOrder`.
+  public static func activeCatbirdSpamLabels(
+    in labels: [AutomatedFunnelLabelRecord],
+    allowedValues: Set<String> = allCatbirdSpamLabelValues,
+    context: AutomatedFunnelEvaluationContext = .default,
+    now: Date = Date()
+  ) -> [String] {
+    guard !labels.isEmpty, !allowedValues.isEmpty else { return [] }
+    let normalized = NormalizedContext(context)
+    let negatedKeys = activeNegatedKeys(in: labels, allowedValues: allowedValues, now: now)
+    var matched = Set<String>()
+    for label in labels {
+      if let activeVal = activePositiveLabelValue(
+        label,
+        allowedValues: allowedValues,
+        negatedKeys: negatedKeys,
+        context: normalized,
+        now: now
+      ) {
+        matched.insert(activeVal)
+      }
+    }
+    guard !matched.isEmpty else { return [] }
+    var ordered = spamLabelPriorityOrder.filter { matched.contains($0) }
+    let remaining = matched.subtracting(ordered).sorted()
+    ordered.append(contentsOf: remaining)
+    return ordered
   }
 
   /// Returns `true` when `labels` contain at least one active, non-negated, non-expired
@@ -113,18 +209,42 @@ public enum AutomatedFunnelLabelPolicy {
     context: AutomatedFunnelEvaluationContext = .default,
     now: Date = Date()
   ) -> Bool {
-    guard !labels.isEmpty else { return false }
-    let normalized = NormalizedContext(context)
-    let negatedKeys = activeNegatedKeys(in: labels, now: now)
-    return labels.contains { label in
-      isActivePositiveLabel(label, negatedKeys: negatedKeys, context: normalized, now: now)
-    }
+    !activeCatbirdSpamLabels(in: labels, allowedValues: [labelValue], context: context, now: now).isEmpty
+  }
+
+  /// Returns active thread-sinkable Catbird spam label values for a reply post,
+  /// excluding `follow-spam`, viewer-followed authors, and viewer-self replies.
+  public static func activeThreadSpamLabels(
+    authorDID: String?,
+    authorLabels: [AutomatedFunnelLabelRecord],
+    postLabels: [AutomatedFunnelLabelRecord],
+    viewerDID: String?,
+    isAuthorFollowedByViewer: Bool,
+    context: AutomatedFunnelEvaluationContext = .default,
+    now: Date = Date()
+  ) -> [String] {
+    if isAuthorFollowedByViewer || isSameAccount(authorDID, viewerDID) { return [] }
+    if authorLabels.isEmpty && postLabels.isEmpty { return [] }
+
+    let combined =
+      authorLabels.isEmpty
+      ? postLabels
+      : (postLabels.isEmpty ? authorLabels : authorLabels + postLabels)
+
+    return activeCatbirdSpamLabels(
+      in: combined,
+      allowedValues: threadSunkSpamLabelValues,
+      context: context,
+      now: now
+    )
   }
 
   /// Returns `true` when a thread reply should be sunk below normal human replies
-  /// behind the collapsible automated-funnel disclosure row.
+  /// behind the collapsible disclosure row.
   ///
-  /// Exempts the viewer's own replies and replies from accounts the viewer explicitly follows.
+  /// Sinks replies carrying active `automated-funnel`, `solicitation-funnel`, `cloaked-reply`,
+  /// `mention-spam`, or `compromised-account` labels. Never hides `follow-spam`-only replies,
+  /// viewer-self replies, or replies from accounts the viewer explicitly follows.
   public static func shouldSinkThreadReply(
     authorDID: String?,
     authorLabels: [AutomatedFunnelLabelRecord],
@@ -134,15 +254,37 @@ public enum AutomatedFunnelLabelPolicy {
     context: AutomatedFunnelEvaluationContext = .default,
     now: Date = Date()
   ) -> Bool {
-    if isAuthorFollowedByViewer || isSameAccount(authorDID, viewerDID) { return false }
-    if authorLabels.isEmpty && postLabels.isEmpty { return false }
+    !activeThreadSpamLabels(
+      authorDID: authorDID,
+      authorLabels: authorLabels,
+      postLabels: postLabels,
+      viewerDID: viewerDID,
+      isAuthorFollowedByViewer: isAuthorFollowedByViewer,
+      context: context,
+      now: now
+    ).isEmpty
+  }
 
-    let combined =
-      authorLabels.isEmpty
-      ? postLabels
-      : (postLabels.isEmpty ? authorLabels : authorLabels + postLabels)
-
-    return hasActiveLabel(in: combined, context: context, now: now)
+  /// Returns active Catbird spam label values that should drive a non-destructive profile callout.
+  /// Exempts the viewer's own profile and accounts the viewer explicitly follows.
+  public static func activeProfileCalloutSpamLabels(
+    profileDID: String?,
+    labels: [AutomatedFunnelLabelRecord],
+    viewerDID: String?,
+    isCurrentUser: Bool = false,
+    isFollowedByViewer: Bool = false,
+    context: AutomatedFunnelEvaluationContext = .default,
+    now: Date = Date()
+  ) -> [String] {
+    if isCurrentUser || isFollowedByViewer || isSameAccount(profileDID, viewerDID) {
+      return []
+    }
+    return activeCatbirdSpamLabels(
+      in: labels,
+      allowedValues: allCatbirdSpamLabelValues,
+      context: context,
+      now: now
+    )
   }
 
   /// Returns `true` when the profile header should display the inline bio context callout
@@ -166,33 +308,37 @@ public enum AutomatedFunnelLabelPolicy {
 
   private static func activeNegatedKeys(
     in labels: [AutomatedFunnelLabelRecord],
+    allowedValues: Set<String>,
     now: Date
   ) -> Set<LabelKey> {
     var negatedKeys = Set<LabelKey>()
     for label in labels where label.neg {
-      guard isAutomatedFunnelLabelValue(label.val),
+      let normalizedVal = label.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard allowedValues.contains(normalizedVal),
         !isExpired(label.exp, now: now),
         let src = NotificationSpamShield.canonicalDID(label.src)
       else { continue }
-      negatedKeys.insert(LabelKey(src: src, uri: canonicalSubjectURI(label.uri), val: labelValue))
+      negatedKeys.insert(LabelKey(src: src, uri: canonicalSubjectURI(label.uri), val: normalizedVal))
     }
     return negatedKeys
   }
 
-  private static func isActivePositiveLabel(
+  private static func activePositiveLabelValue(
     _ label: AutomatedFunnelLabelRecord,
+    allowedValues: Set<String>,
     negatedKeys: Set<LabelKey>,
     context: NormalizedContext,
     now: Date
-  ) -> Bool {
-    guard !label.neg,
-      isAutomatedFunnelLabelValue(label.val),
+  ) -> String? {
+    guard !label.neg else { return nil }
+    let normalizedVal = label.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard allowedValues.contains(normalizedVal),
       !isExpired(label.exp, now: now),
       let src = NotificationSpamShield.canonicalDID(label.src),
-      context.permits(src: src)
-    else { return false }
-    let key = LabelKey(src: src, uri: canonicalSubjectURI(label.uri), val: labelValue)
-    return !negatedKeys.contains(key)
+      context.permits(src: src, val: normalizedVal)
+    else { return nil }
+    let key = LabelKey(src: src, uri: canonicalSubjectURI(label.uri), val: normalizedVal)
+    return negatedKeys.contains(key) ? nil : normalizedVal
   }
 
   private static func isExpired(_ exp: Date?, now: Date) -> Bool {

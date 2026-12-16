@@ -1,0 +1,215 @@
+import CatbirdShared
+import Foundation
+import OSLog
+import Petrel
+
+/// Response payload for `GET /xrpc/blue.catbird.intel.getSpamLabels`.
+struct CatbirdSpamLabelsOutput: Decodable, Sendable {
+  let labels: [ComAtprotoLabelDefs.Label]
+}
+
+/// Batch fetcher and in-memory TTL cache for Catbird's `blue.catbird.intel.getSpamLabels` endpoint.
+///
+/// Positive entries cache for 10 minutes (bounded by label expiry); negative/empty results
+/// cache for 5 minutes so scrolling feeds, notifications, and threads never hammers Nest.
+/// Network, HTTP, and decoding errors fail open without poisoning the negative cache.
+actor CatbirdSpamLabelHydrator {
+  typealias BatchFetcher = @Sendable ([String]) async throws -> [ComAtprotoLabelDefs.Label]
+
+  static let shared = CatbirdSpamLabelHydrator()
+  static let endpoint = "blue.catbird.intel.getSpamLabels"
+  static let maxBatchSize = 100
+  static let defaultPositiveTTL: TimeInterval = 600
+  static let defaultNegativeTTL: TimeInterval = 300
+  static let maxCacheEntries = 4_000
+
+  private struct CacheEntry: Sendable {
+    let labels: [ComAtprotoLabelDefs.Label]
+    let expiresAt: Date
+    let insertedAt: Date
+  }
+
+  private let positiveTTL: TimeInterval
+  private let negativeTTL: TimeInterval
+  private let nowProvider: @Sendable () -> Date
+  private let logger = Logger(subsystem: "blue.catbird", category: "CatbirdSpamLabelHydrator")
+  private var cache: [String: CacheEntry] = [:]
+
+  init(
+    positiveTTL: TimeInterval = defaultPositiveTTL,
+    negativeTTL: TimeInterval = defaultNegativeTTL,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
+    self.positiveTTL = positiveTTL
+    self.negativeTTL = negativeTTL
+    self.nowProvider = now
+  }
+
+  /// Returns cached spam labels for `did`, or `nil` on a cache miss / expired entry.
+  /// An empty array `[]` indicates a fresh negative-cache hit.
+  func cachedLabels(for did: String) -> [ComAtprotoLabelDefs.Label]? {
+    guard let canonical = Self.canonicalActorDID(did) else { return nil }
+    let now = nowProvider()
+    guard let entry = cache[canonical] else { return nil }
+    guard entry.expiresAt > now else {
+      cache.removeValue(forKey: canonical)
+      return nil
+    }
+    return entry.labels
+  }
+
+  /// Clears all cached entries (used in unit tests and account reset paths).
+  func reset() {
+    cache.removeAll()
+  }
+
+  /// Batch-fetches Catbird spam labels via `blue.catbird.intel.getSpamLabels` through the
+  /// authenticated Nest BFF proxy (`atproto-proxy: did:web:intel.catbird.blue#catbird_intel`).
+  /// Strictly fails open on errors/offline.
+  func getSpamLabels(
+    dids: [String],
+    client: ATProtoClient
+  ) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    await getSpamLabels(dids: dids) { batch in
+      try await Self.fetchBatch(dids: batch, client: client)
+    }
+  }
+
+  /// Batch-fetches Catbird spam labels using an injectable batch fetcher (used by tests and live calls).
+  func getSpamLabels(
+    dids: [String],
+    fetcher: @escaping BatchFetcher
+  ) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    let normalizedDIDs = Self.normalizedUniqueDIDs(dids)
+    guard !normalizedDIDs.isEmpty else { return [:] }
+
+    var (result, missing) = collectCacheHitsAndMisses(for: normalizedDIDs, now: nowProvider())
+    guard !missing.isEmpty else { return result }
+
+    for batch in Self.chunk(missing, size: Self.maxBatchSize) {
+      if Task.isCancelled { break }
+      let fetched = await fetchAndCacheBatch(batch, fetcher: fetcher)
+      for (did, labels) in fetched {
+        result[did] = labels
+      }
+    }
+
+    return result
+  }
+
+  private func collectCacheHitsAndMisses(
+    for dids: [String],
+    now: Date
+  ) -> (hits: [String: [ComAtprotoLabelDefs.Label]], missing: [String]) {
+    var hits: [String: [ComAtprotoLabelDefs.Label]] = [:]
+    var missing: [String] = []
+    missing.reserveCapacity(dids.count)
+    for did in dids {
+      if let entry = cache[did], entry.expiresAt > now {
+        if !entry.labels.isEmpty {
+          hits[did] = entry.labels
+        }
+      } else {
+        cache.removeValue(forKey: did)
+        missing.append(did)
+      }
+    }
+    return (hits, missing)
+  }
+
+  private func fetchAndCacheBatch(
+    _ batch: [String],
+    fetcher: BatchFetcher
+  ) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    do {
+      let fetchedLabels = try await fetcher(batch)
+      let grouped = Self.groupLabelsByActorDID(fetchedLabels)
+      storeBatchResult(requestedDIDs: batch, grouped: grouped, now: nowProvider())
+      var batchResult: [String: [ComAtprotoLabelDefs.Label]] = [:]
+      for did in batch {
+        if let labels = grouped[did], !labels.isEmpty {
+          batchResult[did] = labels
+        }
+      }
+      return batchResult
+    } catch {
+      if !(Task.isCancelled || error is CancellationError) {
+        logger.debug("Spam label batch lookup failed open: \(error.localizedDescription)")
+      }
+      return [:]
+    }
+  }
+
+  private func storeBatchResult(
+    requestedDIDs: [String],
+    grouped: [String: [ComAtprotoLabelDefs.Label]],
+    now: Date
+  ) {
+    for did in requestedDIDs {
+      let labels = grouped[did] ?? []
+      let ttl: TimeInterval
+      if labels.isEmpty {
+        ttl = negativeTTL
+      } else {
+        let earliestFutureExp = labels.compactMap { $0.exp?.date }.filter { $0 > now }.min()
+        if let earliestFutureExp {
+          ttl = min(positiveTTL, max(1, earliestFutureExp.timeIntervalSince(now)))
+        } else {
+          ttl = positiveTTL
+        }
+      }
+      cache[did] = CacheEntry(
+        labels: labels,
+        expiresAt: now.addingTimeInterval(ttl),
+        insertedAt: now
+      )
+    }
+
+    if cache.count > Self.maxCacheEntries {
+      pruneCache(now: now)
+    }
+  }
+
+  private func pruneCache(now: Date) {
+    cache = cache.filter { $0.value.expiresAt > now }
+    guard cache.count > Self.maxCacheEntries else { return }
+    let overflow = cache.count - Self.maxCacheEntries
+    let oldestKeys = cache.sorted { $0.value.insertedAt < $1.value.insertedAt }.prefix(overflow).map(\.key)
+    for key in oldestKeys {
+      cache.removeValue(forKey: key)
+    }
+  }
+
+  // MARK: - Live XRPC Transport
+
+  private static func fetchBatch(
+    dids: [String],
+    client: ATProtoClient
+  ) async throws -> [ComAtprotoLabelDefs.Label] {
+    guard !dids.isEmpty else { return [] }
+    let intelDID = CatbirdGatewayConfiguration.current.intelServiceDID
+    await client.setServiceDID(intelDID, for: "blue.catbird.intel")
+
+    let network = await client.networkService
+    let queryItems = dids.map { URLQueryItem(name: "dids", value: $0) }
+    var urlRequest = try await network.createURLRequest(
+      endpoint: endpoint,
+      method: "GET",
+      headers: ["Accept": "application/json"],
+      body: nil,
+      queryItems: queryItems
+    )
+    urlRequest.timeoutInterval = 3.0
+    let serviceDID = await network.getServiceDID(for: endpoint) ?? intelDID
+    let (responseData, response) = try await network.performRequestReturningHTTPErrorResponses(
+      urlRequest,
+      skipTokenRefresh: false,
+      additionalHeaders: ["atproto-proxy": serviceDID]
+    )
+    guard (200..<300).contains(response.statusCode) else {
+      throw CatbirdIntelligenceError.invalidResponse(response.statusCode)
+    }
+    let decoded = try JSONDecoder().decode(CatbirdSpamLabelsOutput.self, from: responseData)
+    return decoded.labels
+  }
+}

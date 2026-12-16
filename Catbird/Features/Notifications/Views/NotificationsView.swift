@@ -533,34 +533,7 @@ struct NotificationsView: View {
           }
 
           if !viewModel.foldedSpamNotifications.isEmpty {
-            FoldedSpamNotificationsRow(
-              count: viewModel.foldedSpamCount,
-              isExpanded: $isFoldedSpamExpanded
-            )
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.vertical, Space.sm)
-            .catbirdMeasure(.feed)
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-
-            if isFoldedSpamExpanded {
-              ForEach(viewModel.foldedSpamNotifications) { group in
-                NotificationCard(
-                  group: group,
-                  onTap: { destination in
-                    navigationPath.wrappedValue.append(destination)
-                  }, path: navigationPath,
-                  isFollowExpanded: false,
-                  onToggleFollowExpanded: {},
-                  onInspectActors: { inspectingActorsGroup = group }
-                )
-                .equatable()
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.visible)
-                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-              }
-            }
+            foldedSpamSection(navigationPath: navigationPath)
           }
 
           if viewModel.paginationError != nil {
@@ -614,6 +587,98 @@ struct NotificationsView: View {
       startCircleRefresh()
       await viewModel.refreshNotifications()
       try? await viewModel.markNotificationsAsSeen()
+    }
+  }
+
+  @ViewBuilder
+  private func foldedSpamSection(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+    FoldedSpamNotificationsRow(
+      count: viewModel.foldedSpamCount,
+      reasons: viewModel.foldedSpamReasonSummary,
+      isExpanded: $isFoldedSpamExpanded
+    )
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.sm)
+    .catbirdMeasure(.feed)
+    .listRowInsets(EdgeInsets())
+    .listRowSeparator(.hidden)
+    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+
+    if isFoldedSpamExpanded {
+      ForEach(viewModel.foldedSpamNotifications) { group in
+        foldedSpamGroupRows(group: group, navigationPath: navigationPath)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func foldedSpamGroupRows(
+    group: GroupedNotification,
+    navigationPath: Binding<CatbirdNavigationPath>
+  ) -> some View {
+    let reasons = viewModel.foldedReasonTitles(for: group)
+    let isFollowExpanded = expandedFollowGroupIDs.contains(group.id)
+    VStack(alignment: .leading, spacing: Space.xs) {
+      if !reasons.isEmpty {
+        foldedSpamReasonStrip(reasons)
+      }
+      NotificationCard(
+        group: group,
+        onTap: { destination in
+          navigationPath.wrappedValue.append(destination)
+        }, path: navigationPath,
+        isFollowExpanded: isFollowExpanded,
+        onToggleFollowExpanded: { toggleFollowGroup(group.id) },
+        onInspectActors: { inspectingActorsGroup = group }
+      )
+      .equatable()
+    }
+    .listRowInsets(EdgeInsets())
+    .listRowSeparator(isFollowExpanded ? .hidden : .visible, edges: .bottom)
+    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+
+    if isFollowExpanded {
+      foldedSpamFollowerRows(for: group, navigationPath: navigationPath)
+    }
+  }
+
+  private func foldedSpamReasonStrip(_ reasons: [String]) -> some View {
+    HStack(spacing: Space.xs) {
+      ForEach(reasons.prefix(3), id: \.self) { reason in
+        CatbirdBadge(
+          Text(reason),
+          systemImage: "shield.lefthalf.filled",
+          tone: .warning
+        )
+      }
+    }
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.top, Space.sm)
+  }
+
+  @ViewBuilder
+  private func foldedSpamFollowerRows(
+    for group: GroupedNotification,
+    navigationPath: Binding<CatbirdNavigationPath>
+  ) -> some View {
+    let followers = group.notifications
+    ForEach(followers, id: \.cid) { follower in
+      let isLast = follower.cid == followers.last?.cid
+      FollowGroupFollowerRow(
+        notification: follower,
+        showsDivider: !isLast,
+        onTap: {
+          navigationPath.wrappedValue.append(
+            NavigationDestination.profile(follower.author.did.didString())
+          )
+        }
+      )
+      .listRowInsets(EdgeInsets())
+      .listRowSeparator(.hidden, edges: .top)
+      .listRowSeparator(isLast ? .visible : .hidden, edges: .bottom)
+      .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+      .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
     }
   }
 
