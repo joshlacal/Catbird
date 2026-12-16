@@ -246,3 +246,20 @@ class CloudCheckoutTests(unittest.TestCase):
         source = (verifier.ROOT / "ci_scripts/ci_post_clone.sh").read_text()
         self.assertGreater(source.index('python3 "$VERIFIER" checkouts --reports'),
                            source.index('checkout_sibling "$name"'))
+
+    def test_configured_origin_ignores_xcode_cloud_insteadof_proxy_rewrite(self):
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "--quiet", td], check=True)
+            subprocess.run(
+                ["git", "-C", td, "remote", "add", "origin", "https://github.com/joshlacal/Petrel.git"],
+                check=True,
+            )
+            env = {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "url.http://github.com/.insteadOf",
+                "GIT_CONFIG_VALUE_0": "https://github.com/",
+            }
+            with mock.patch.dict(os.environ, env):
+                rewritten = verifier.command("git", "-C", td, "remote", "get-url", "origin")
+                self.assertEqual(rewritten, "http://github.com/joshlacal/Petrel.git")
+                self.assertEqual(verifier.configured_origin(td), "https://github.com/joshlacal/Petrel.git")
