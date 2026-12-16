@@ -68,6 +68,7 @@ struct ThreadEntry: Identifiable, Hashable {
     // Keep the strong reference while its display metadata is loading.
     var draftQuotedPostURI: String?
     var draftQuotedPostCID: String?
+    var topic: AppBskyFeedPost.Topic?
 }
 
 // MARK: - Submit Validation
@@ -88,6 +89,8 @@ enum PostComposerAltTextRequirement {
 struct PostComposerSubmitValidationState: Equatable {
     enum Reason: Equatable {
         case emptyContent
+        case pollDraftOnly
+        case topic(ComposerTopicIssue)
         case overCharacterLimit(current: Int, max: Int)
         case threadPostOverCharacterLimit(postNumber: Int, over: Int)
         case posting
@@ -112,6 +115,10 @@ struct PostComposerSubmitValidationState: Equatable {
 
     var message: String? {
         switch reason {
+        case .topic(let issue):
+            return issue.errorDescription
+        case .pollDraftOnly:
+            return CatbirdPollDraft.PublicationError.draftOnly.errorDescription
         case .emptyContent:
             return String(localized: "Add text or media before posting.", comment: "Validation message when user tries to submit an empty post")
         case .overCharacterLimit(let current, let max):
@@ -162,9 +169,9 @@ struct PostComposerSubmitValidationState: Equatable {
 
     var shouldShowInlineMessage: Bool {
         switch reason {
-        case .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable, .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable, .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable, .circleAudienceUnresolved:
+        case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable, .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable, .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable, .circleAudienceUnresolved:
             return true
-        case .emptyContent, .posting, nil:
+        case .emptyContent, .pollDraftOnly, .posting, nil:
             return false
         }
     }
@@ -215,6 +222,7 @@ struct PostComposerDraft: Codable, Hashable {
   var pendingAudioThreadEntryID: UUID? = nil
   // Absent for Public drafts, so their stored JSON is unchanged and older drafts decode as Public.
   var circleDestination: CircleDraftDestination? = nil
+  var poll: CatbirdPollDraft? = nil
 }
 
 // MARK: - Codable Wrappers for Draft State
@@ -427,6 +435,7 @@ struct CodableThreadEntry: Codable, Hashable {
   var selectedLanguages: [LanguageCodeContainer]? = nil
   var outlineTags: [String]? = nil
   var linkFacets: [RichTextFacetUtils.LinkFacet]? = nil
+  var topic: AppBskyFeedPost.Topic? = nil
   
   init(
     from threadEntry: ThreadEntry, parentPost: AppBskyFeedDefs.PostView?, quotedPost: AppBskyFeedDefs.PostView?,
@@ -434,6 +443,7 @@ struct CodableThreadEntry: Codable, Hashable {
     encodeMedia: (PostComposerViewModel.MediaItem) -> CodableMediaItem = CodableMediaItem.init(from:)
   ) {
     self.draftEntryID = threadEntry.id
+    self.topic = threadEntry.topic
     self.text = threadEntry.text
     self.mediaItems = threadEntry.mediaItems.map(encodeMedia)
     self.videoItem = threadEntry.videoItem.map(encodeMedia)
@@ -456,6 +466,7 @@ struct CodableThreadEntry: Codable, Hashable {
   func toThreadEntry() -> ThreadEntry {
     var entry = ThreadEntry()
     entry.id = draftEntryID ?? UUID()
+    entry.topic = topic
     entry.text = text
     entry.mediaItems = mediaItems.map { $0.toMediaItem() }
     entry.videoItem = videoItem?.toMediaItem()

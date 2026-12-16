@@ -29,13 +29,15 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let savedFeeds = SettingsRoute(target: .init(screen: .feedLibrary))
     public static let interests = SettingsRoute(target: .init(screen: .interests))
     public static let appIcon = SettingsRoute(target: .init(screen: .appIcon))
-    // Legacy unsupported URLs return safely to Settings, never advertise an editor.
-    public static let appPasswords = home
+    public static let appPasswords = SettingsRoute(
+        target: .init(screen: .accountSecurity, control: .init(rawValue: "account.appPasswords"))
+    )
 
     public init?(routePath: String) {
         let clean = routePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         switch clean {
-        case "", "app-passwords", "intent-controls", "intent": self = .home
+        case "", "intent-controls", "intent": self = .home
+        case "app-passwords": self = .appPasswords
         case "privacy-and-security/activity": self.init(target: .init(screen: .activityPrivacy))
         case "notifications/activity": self.init(target: .init(screen: .activitySubscriptions))
         case "privacy-and-security", "privacy": self = .privacyAndSecurity

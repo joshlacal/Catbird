@@ -88,6 +88,7 @@ public struct OnboardingSuggestedAccountsStep: View {
         }
 
         List {
+          SuggestedStarterPacksSection(interests: selectedInterests.compactMap(BlueskyInterests.normalizedID))
           Section {
             ForEach(suggestedActors, id: \.did) { actor in
               suggestedActorRow(actor)
@@ -220,6 +221,7 @@ public struct OnboardingSuggestedAccountsStep: View {
     isLoading = true
     errorMessage = nil
 
+    let viewer = appState.userDID
     let interestIDs = selectedInterests.compactMap(BlueskyInterests.normalizedID)
     let sortedInterestIDs = interestIDs.sorted()
     var categories: [String?] = sortedInterestIDs.isEmpty ? [nil] : sortedInterestIDs.map { Optional($0) }
@@ -258,20 +260,18 @@ public struct OnboardingSuggestedAccountsStep: View {
       return collected.sorted { $0.index < $1.index }
     }
 
+    guard !Task.isCancelled, appState.userDID == viewer,
+          !appState.isAccountSwitchSuspended, appState.atProtoClient === client else { return }
     var actors: [AppBskyActorDefs.ProfileView] = []
     var seenDIDs = Set<String>()
     var initialFollowed = Set<String>()
 
     for result in results where result.index < (sortedInterestIDs.isEmpty ? 1 : sortedInterestIDs.count) {
-      for actor in result.actors {
+      for actor in DiscoverySuggestions.visiblePeople(
+        result.actors, account: viewer, policy: appState.moderationPolicy
+      ) {
         let did = actor.did.didString()
-        if did != appState.userDID,
-           actor.viewer?.blocking == nil,
-           actor.viewer?.muted != true,
-           actor.viewer?.blockedBy != true,
-           !seenDIDs.contains(did)
-        {
-          seenDIDs.insert(did)
+        if seenDIDs.insert(did).inserted {
           actors.append(actor)
           if actor.viewer?.following != nil {
             initialFollowed.insert(did)
@@ -281,15 +281,11 @@ public struct OnboardingSuggestedAccountsStep: View {
     }
 
     if actors.count < 5, let globalResult = results.first(where: { $0.index == categories.count - 1 }) {
-      for actor in globalResult.actors {
+      for actor in DiscoverySuggestions.visiblePeople(
+        globalResult.actors, account: viewer, policy: appState.moderationPolicy
+      ) {
         let did = actor.did.didString()
-        if did != appState.userDID,
-           actor.viewer?.blocking == nil,
-           actor.viewer?.muted != true,
-           actor.viewer?.blockedBy != true,
-           !seenDIDs.contains(did)
-        {
-          seenDIDs.insert(did)
+        if seenDIDs.insert(did).inserted {
           actors.append(actor)
           if actor.viewer?.following != nil {
             initialFollowed.insert(did)

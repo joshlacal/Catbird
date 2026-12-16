@@ -17,7 +17,7 @@
 
     let postListController = PostListCollectionController()
     private let topState = TopicTabState(sort: "top")
-    private let latestState = TopicTabState(sort: "latest")
+    private let latestState = TopicTabState(sort: SearchSort.latest.searchPostsV2Value)
     private var activeTabSort: String = "top"
 
     private var topObserver: UIKitStateObserver<TopicTabState>?

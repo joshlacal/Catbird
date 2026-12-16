@@ -155,6 +155,18 @@ struct EditProfileValidationTests {
     #expect(updatedRecord["website"] as? String == "https://catbird.blue")
   }
 
+  @Test("Updating a bio preserves ordered link references and future profile fields")
+  func updateProfilePreservesLinks() async throws {
+    let server = EditProfileStubProtocol.makeServer()
+    defer { EditProfileStubProtocol.release(server) }
+    let viewModel = try await Self.makeViewModel(server: server)
+    try await viewModel.updateProfile(description: "New bio")
+    let record = try #require(server.putRecordPayloads.last?["record"] as? [String: Any])
+    let links = try #require(record["links"] as? [[String: Any]])
+    #expect(links.compactMap { ($0["uri"] as? String)?.components(separatedBy: "/").last } == ["second", "first"])
+    #expect(record["futureField"] as? String == "preserve me")
+  }
+
   @Test("updateProfile preserves existing avatar and banner by default and clears them when requested")
   func updateProfileRemovesOrPreservesImages() async throws {
     let server = EditProfileStubProtocol.makeServer()
@@ -245,37 +257,46 @@ private final class EditProfileStubServer: @unchecked Sendable {
   var putRecordPayloads: [[String: Any]] { lock.withLock { _putRecordPayloads } }
   var createRecordPayloads: [[String: Any]] { lock.withLock { _createRecordPayloads } }
 
+  private static var existingRecord: String {
+    """
+      {
+        "uri": "at://\(Self.userDID)/app.bsky.actor.profile/self",
+        "cid": "\(Self.recordCID)",
+        "value": {
+          "$type": "app.bsky.actor.profile",
+          "displayName": "Alice",
+          "description": "Original bio",
+          "pronouns": "she/her",
+          "website": "https://existing.example.com",
+          "futureField": "preserve me",
+          "links": [
+            {"uri": "at://\(Self.userDID)/app.bsky.actor.link/second", "cid": "\(Self.recordCID)"},
+            {"uri": "at://\(Self.userDID)/app.bsky.actor.link/first", "cid": "\(Self.recordCID)"}
+          ],
+          "avatar": {
+            "$type": "blob",
+            "ref": { "$link": "\(Self.avatarCID)" },
+            "mimeType": "image/jpeg",
+            "size": 1024
+          },
+          "banner": {
+            "$type": "blob",
+            "ref": { "$link": "\(Self.bannerCID)" },
+            "mimeType": "image/jpeg",
+            "size": 4096
+          }
+        }
+      }
+      """
+  }
+
   func reply(for url: URL, bodyData: Data?) -> (status: Int, body: Data) {
     switch url.path {
     case "/xrpc/com.atproto.repo.getRecord":
       guard hasExistingRecord else {
         return (400, Data(#"{"error":"RecordNotFound","message":"Profile record not found"}"#.utf8))
       }
-      let json = """
-        {
-          "uri": "at://\(Self.userDID)/app.bsky.actor.profile/self",
-          "cid": "\(Self.recordCID)",
-          "value": {
-            "$type": "app.bsky.actor.profile",
-            "displayName": "Alice",
-            "description": "Original bio",
-            "pronouns": "she/her",
-            "website": "https://existing.example.com",
-            "avatar": {
-              "$type": "blob",
-              "ref": { "$link": "\(Self.avatarCID)" },
-              "mimeType": "image/jpeg",
-              "size": 1024
-            },
-            "banner": {
-              "$type": "blob",
-              "ref": { "$link": "\(Self.bannerCID)" },
-              "mimeType": "image/jpeg",
-              "size": 4096
-            }
-          }
-        }
-        """
+      let json = Self.existingRecord
       return (200, Data(json.utf8))
 
     case "/xrpc/com.atproto.repo.putRecord":

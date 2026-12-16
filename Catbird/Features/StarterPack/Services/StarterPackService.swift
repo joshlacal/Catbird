@@ -78,7 +78,9 @@ public final class StarterPackService: Sendable {
         _ members: [AppBskyGraphDefs.ListItemView],
         currentAccountDID: String
     ) -> [AppBskyGraphDefs.ListItemView] {
-        members.filter { isEligibleToFollow(subject: $0.subject, currentAccountDID: currentAccountDID) }
+        members.filter {
+            $0.subjectOptedOut != true && isEligibleToFollow(subject: $0.subject, currentAccountDID: currentAccountDID)
+        }
     }
     
     // MARK: - Follow Write Construction (G56)
@@ -511,7 +513,9 @@ public final class StarterPackService: Sendable {
         let draftDIDs = Set(draft.profiles.map { $0.did })
         
         // Members to delete
-        let membersToDelete = currentMembers.filter { !draftDIDs.contains($0.subject.did) }
+        let membersToDelete = currentMembers.filter {
+            $0.subject.did.didString() != accountDID && !draftDIDs.contains($0.subject.did)
+        }
         // Members to add
         let membersToAdd = draft.profiles.filter { !currentDIDs.contains($0.did) }
         
@@ -739,7 +743,7 @@ public final class StarterPackService: Sendable {
         }
     }
     
-    /// Copies all member profiles from a starter pack's list into a newly created curated list.
+    /// Copies visible profiles only, even when the owner can see who opted out.
     @discardableResult
     public func copyMembersToCuratedList(
         client: ATProtoClient,
@@ -752,7 +756,7 @@ public final class StarterPackService: Sendable {
         let members = try await fetchAllMembers(client: client, listUri: sourceListUri)
         guard !members.isEmpty else { return 0 }
         
-        let dids = members.map { $0.subject.did }
+        let dids = members.filter { $0.subjectOptedOut != true }.map { $0.subject.did }
         let creates = try buildListItemWrites(memberDIDs: dids, targetListUri: targetListUri)
         let repoIdentifier = try ATIdentifier(string: accountDID)
         

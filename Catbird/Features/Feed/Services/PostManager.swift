@@ -91,6 +91,7 @@ final class PostManager {
     languages: [LanguageCodeContainer],
     metadata: [String: String] = [:],
     hashtags: [String] = [],
+    topic: AppBskyFeedPost.Topic? = nil,
     facets: [AppBskyRichtextFacet] = [],
     parentPost: AppBskyFeedDefs.PostView? = nil,
     selfLabels: ComAtprotoLabelDefs.SelfLabels,
@@ -169,6 +170,7 @@ final class PostManager {
         langs: Array(languages.prefix(3)),
         labels: postLabels,
         tags: hashtags.isEmpty ? nil : hashtags,
+        topic: topic,
         createdAt: currentATProtocolDate
       )
       
@@ -316,6 +318,7 @@ final class PostManager {
             facets: facets,
             languages: languages,
             labels: selfLabels,
+            topic: topic,
             createdAt: currentATProtocolDate
           )
           
@@ -430,6 +433,7 @@ final class PostManager {
     facets: [AppBskyRichtextFacet]?,
     languages: [LanguageCodeContainer],
     labels: ComAtprotoLabelDefs.SelfLabels,
+    topic: AppBskyFeedPost.Topic?,
     createdAt: ATProtocolDate
   ) throws -> AppBskyFeedDefs.PostView {
     try createTemporaryPost(
@@ -442,6 +446,7 @@ final class PostManager {
       facets: facets,
       languages: languages,
       labels: labels,
+      topic: topic,
       createdAt: createdAt
     )
   }
@@ -456,6 +461,7 @@ final class PostManager {
     facets: [AppBskyRichtextFacet]?,
     languages: [LanguageCodeContainer],
     labels: ComAtprotoLabelDefs.SelfLabels,
+    topic: AppBskyFeedPost.Topic?,
     createdAt: ATProtocolDate
   ) throws -> AppBskyFeedDefs.PostView {
     // Create author using current user's profile if available
@@ -499,6 +505,7 @@ final class PostManager {
       langs: languages,
       labels: postLabels,
       tags: nil,
+      topic: topic,
       createdAt: createdAt
     )
     
@@ -664,6 +671,7 @@ final class PostManager {
     postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
     perPostLanguages: [[LanguageCodeContainer]]? = nil,
     perPostHashtags: [[String]]? = nil,
+    perPostTopics: [AppBskyFeedPost.Topic?]? = nil,
     preassignedRKeys: [String]? = nil,
     expectedAccountDID: String? = nil,
     playFeedback: Bool = true
@@ -793,6 +801,7 @@ final class PostManager {
           langs: Array(postLanguages.prefix(3)),
           labels: postLabels,
           tags: postHashtags.isEmpty ? nil : postHashtags,
+          topic: perPostTopics.flatMap { $0.indices.contains(index) ? $0[index] : nil },
           createdAt: postATProtocolDate
         )
         logger.debug("Post #\(index+1) object created")
@@ -927,6 +936,7 @@ final class PostManager {
             facets: facets?.first ?? nil,
             languages: perPostLanguages?.first ?? languages,
             labels: selfLabels,
+            topic: perPostTopics?.first ?? nil,
             createdAt: ATProtocolDate(date: currentDate)
           )
 
@@ -1041,7 +1051,9 @@ final class PostManager {
       labels: existingProfile.labels,
       joinedViaStarterPack: existingProfile.joinedViaStarterPack,
       pinnedPost: pinnedPost,
-      createdAt: existingProfile.createdAt
+      links: existingProfile.links,
+      createdAt: existingProfile.createdAt,
+      extraFields: existingProfile.extraFields
     )
 
     let putRecordInput = ComAtprotoRepoPutRecord.Input(

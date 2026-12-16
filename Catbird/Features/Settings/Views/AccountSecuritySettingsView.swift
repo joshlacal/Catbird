@@ -89,6 +89,7 @@ struct AccountSecuritySettingsView: View {
             SettingsScopeSection()
             SettingsPersistenceStatusSection(settings: appState.appSettings)
             profileSection
+            providerSignInSection
             exportSection
             circlesSection
             draftsSection
@@ -188,6 +189,34 @@ struct AccountSecuritySettingsView: View {
             .disabled(appState.userDID.isEmpty || isExportingData)
             .settingsControl(.init(rawValue: "account.management"))
         }
+    }
+
+    private var providerSignInSection: some View {
+        Section {
+            Button {
+                showProviderPage(.appPasswords)
+            } label: {
+                Label("App Passwords", systemImage: "key")
+            }
+            .settingsControl(.init(rawValue: "account.appPasswords"))
+            Button {
+                showProviderPage(.email)
+            } label: {
+                Label("Account Email", systemImage: "envelope")
+            }
+            .settingsControl(.init(rawValue: "account.email"))
+            Button {
+                showProviderPage(.recovery)
+            } label: {
+                Label("Reset Password", systemImage: "lock.open")
+            }
+            .settingsControl(.init(rawValue: "account.recovery"))
+        } header: {
+            Text("Sign-In & Recovery")
+        } footer: {
+            Text("Your hosting provider manages these settings. You can review where each link goes before opening it.")
+        }
+        .disabled(appState.userDID.isEmpty || isExportingData)
     }
 
     // MARK: - Export
@@ -412,11 +441,14 @@ struct AccountSecuritySettingsView: View {
 
     // MARK: - Hosting provider, erase, delete
 
-    private func showProviderPage() {
-        showAccountSheet(purpose: .manageAccount)
+    private func showProviderPage(_ action: AccountManagementPageResolver.Action = .general) {
+        showAccountSheet(purpose: .manageAccount, managementAction: action)
     }
 
-    private func showAccountSheet(purpose: AccountDeletionTarget.Purpose) {
+    private func showAccountSheet(
+        purpose: AccountDeletionTarget.Purpose,
+        managementAction: AccountManagementPageResolver.Action = .general
+    ) {
         let did = appState.userDID
         guard !did.isEmpty else { return }
         let revision = AppStateManager.shared.settingsAccountContextRevision
@@ -426,7 +458,8 @@ struct AccountSecuritySettingsView: View {
             did: did,
             handle: handle,
             accountRevision: revision,
-            purpose: purpose
+            purpose: purpose,
+            managementAction: managementAction
         )
     }
 

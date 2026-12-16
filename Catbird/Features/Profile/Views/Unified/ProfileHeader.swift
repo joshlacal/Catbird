@@ -818,8 +818,9 @@ struct ProfileHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Website
-            if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
+            if let links = profile.links, !links.isEmpty {
+                ProfileLinksView(profile: profile).environment(appState)
+            } else if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
                 let urlString = websiteURL.absoluteString
                 Button {
                     switch sceneContext.urlHandler.outcome(for: websiteURL) {

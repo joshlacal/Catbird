@@ -8,9 +8,15 @@ struct AccountManagementPageResolver: Sendable {
   typealias Fetch = @Sendable (URL) async throws -> Data
   typealias Probe = @Sendable (URLRequest) async -> Bool
 
+  enum Action: Equatable, Sendable {
+    case general, appPasswords, email, recovery
+  }
+
   struct Destination: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
       case accountSettings
+      case blueskyAppPasswords
+      case passwordReset
       case providerWebsite
     }
     let url: URL
@@ -35,7 +41,8 @@ struct AccountManagementPageResolver: Sendable {
   func destination(
     forPDS pdsURL: URL?,
     accountHandle: String? = nil,
-    userDID: String? = nil
+    userDID: String? = nil,
+    action: Action = .general
   ) async -> Destination? {
     guard let pdsURL, let pdsOrigin = Self.origin(of: pdsURL) else { return nil }
     let website = Destination(url: pdsOrigin, kind: .providerWebsite)
@@ -74,6 +81,22 @@ struct AccountManagementPageResolver: Sendable {
     }
 
     guard let origin = targetOrigin else { return website }
+    guard !Task.isCancelled else { return nil }
+
+    // The reference PDS refuses OAuth credentials for listing, creating and
+    // revoking app passwords. Bluesky hosts that UI separately from its OAuth
+    // account manager. Neither direct link needs an identifier or session data.
+    if origin.absoluteString == "https://bsky.social" {
+      switch action {
+      case .appPasswords:
+        guard let url = URL(string: "https://bsky.app/settings/app-passwords") else { return nil }
+        return Destination(url: url, kind: .blueskyAppPasswords)
+      case .recovery:
+        return Destination(url: origin.appendingPathComponent("account/reset-password"), kind: .passwordReset)
+      case .general, .email:
+        break
+      }
+    }
 
     let accountURL = origin.appendingPathComponent("account")
     let probeRequest = Self.makeNavigationProbeRequest(for: accountURL)

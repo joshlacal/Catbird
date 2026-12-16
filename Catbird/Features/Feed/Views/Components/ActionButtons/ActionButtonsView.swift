@@ -269,6 +269,12 @@ struct ActionButtonsView: View {
       toggleRepost: { handleRepostToggle() },
       quote: { handleQuotePost() },
       toggleLike: { handleLikeTap() },
+      shortcuts: {
+        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return nil }
+        return PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+          shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+        }
+      },
       sendViaChat: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -690,6 +696,10 @@ struct PostShareMenu: View {
       .disabled(!appState.isAuthenticated && onChooseChat == nil)
       .accessibilityIdentifier("shareToBlueskyChat")
 
+      PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+        destination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+      }
+
       #endif
 
       Button {
@@ -762,7 +772,7 @@ struct PostShareMenu: View {
 /// A share target chosen from a post's share menu, presented as a sheet from the
 /// scene that chose it.
 struct PostShareDestination: Identifiable {
-  enum Kind { case chat, image, story, native }
+  enum Kind { case chat, image, story, messages, native }
   let id = UUID()
   let kind: Kind
   let sceneContext: SceneNavigationContext
@@ -837,6 +847,10 @@ private struct PostShareSheetModifier: ViewModifier {
         if PostImagePolicy.canShare(postBox.value, appState: appState) {
           PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
             .applyAppStateEnvironment(appState)
+        }
+      case .messages:
+        if let link = PostShareShortcuts.publicLink(for: postBox.value) {
+          PostMessageComposer(payload: .link(link))
         }
       case .native:
         NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)

@@ -85,7 +85,7 @@
         .sheet(item: $destination) { item in
           switch item {
           case .share(let image): PostImageActivity(image: image)
-          case .message(let data): PostImageMessage(data: data)
+          case .message(let data): PostMessageComposer(payload: .image(data))
           }
         }
       }
@@ -368,15 +368,23 @@
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
   }
 
-  private struct PostImageMessage: UIViewControllerRepresentable {
-    let data: Data
+  struct PostMessageComposer: UIViewControllerRepresentable {
+    enum Payload {
+      case image(Data), link(URL)
+    }
+    let payload: Payload
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> MFMessageComposeViewController {
       let controller = MFMessageComposeViewController()
       controller.messageComposeDelegate = context.coordinator
-      controller.addAttachmentData(data, typeIdentifier: UTType.png.identifier, filename: "Catbird.png")
+      switch payload {
+      case .image(let data):
+        controller.addAttachmentData(data, typeIdentifier: UTType.png.identifier, filename: "Catbird.png")
+      case .link(let url):
+        controller.body = url.absoluteString
+      }
       return controller
     }
 

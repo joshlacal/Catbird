@@ -167,8 +167,29 @@ struct MLSResurrectionWave0Tests {
     )
   }
 
-  @Test(
-    "LocalStateFormatUnsupported wipe removes SQLite DB/WAL/SHM/journal while preserving Keychain recovery keys (P0-6)")
+  @Test("An incompatible database pauses chat initialization and keeps the original diagnostic")
+  @MainActor
+  func unsupportedLocalFormatStopsPolling() throws {
+    let state = MLSServiceState()
+    state.recordOpenFailure(CatbirdMLS.MlsError.LocalStateFormatUnsupported(message: "unsupported fixture"))
+    guard case .databaseFailed(let message) = state.status else {
+      Issue.record("Opening an incompatible database must stop initialization")
+      return
+    }
+    #expect(!message.contains("unsupported fixture"))
+    #expect(state.status.shouldStopPolling)
+    #expect(state.isInDatabaseCooldown)
+    let error = try #require(state.lastError as? CatbirdMLS.MlsError)
+    guard case .LocalStateFormatUnsupported(let detail) = error else {
+      Issue.record("Expected the original database diagnostic")
+      return
+    }
+    #expect(detail == "unsupported fixture")
+    state.clearDatabaseFailure()
+    #expect(!state.isInDatabaseCooldown)
+  }
+
+  @Test("Explicit database removal clears SQLite DB/WAL/SHM/journal while preserving Keychain recovery keys (P0-6)")
   func wipeUnsupportedLocalMLSDatabasePreservesKeychain() throws {
     let tempRoot = try makeTempStorageRoot()
     defer { archiveTempDir(tempRoot) }
@@ -1036,6 +1057,7 @@ struct MLSResurrectionWave0Tests {
               "keyId": "key-current",
               "signaturePublicKey": { "$bytes": "AQIDBA==" },
               "authGeneration": 1,
+              "verificationTier": "verified",
               "status": "active",
               "createdAt": "2026-11-01T10:00:00.000Z",
               "updatedAt": "2026-11-13T18:25:00.125Z",
@@ -1051,6 +1073,7 @@ struct MLSResurrectionWave0Tests {
               "keyId": "key-dormant",
               "signaturePublicKey": { "$bytes": "BQYHCA==" },
               "authGeneration": 1,
+              "verificationTier": "verified",
               "status": "active",
               "createdAt": "2026-11-01T10:00:00.000Z",
               "updatedAt": "2026-11-09T12:00:00.500Z",
@@ -1284,39 +1307,12 @@ struct MLSResurrectionWave0Tests {
     let deviceId = "dddddddd-1111-4222-8333-eeeeeeeeeeee"
     let keystore = Wave0RecordingKeyStore()
 
-    final class DeleteFaultGate: @unchecked Sendable {
-      let lock = NSLock()
-      var failRemoteDelete = false
-      func setFail(_ value: Bool) {
-        lock.lock()
-        failRemoteDelete = value
-        lock.unlock()
-      }
-      func shouldFail() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return failRemoteDelete
-      }
-    }
-    let faultGate = DeleteFaultGate()
-
     let transport = PetrelPlatformTransport(
       homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
       homeDsDid: NativeArchiveMockNetwork.dsDid,
       ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)),
       actorDeviceId: deviceId,
-      httpOverride: { req in
-        if faultGate.shouldFail(),
-          req.url.contains("deleteAccountData") || req.url.contains("deleteSpace")
-        {
-          return PlatformHttpResponse(
-            status: 503,
-            headers: [PlatformHttpHeader(name: "Content-Type", value: "application/json")],
-            body: Data(#"{"error":"ServiceUnavailable","message":"Simulated DS outage"}"#.utf8)
-          )
-        }
-        return network.handle(req)
-      }
+      httpOverride: { network.handle($0) }
     )
 
     let coordinator = try await MLSClientCoordinator.open(
@@ -1331,9 +1327,20 @@ struct MLSResurrectionWave0Tests {
       keystore: keystore,
       transport: transport
     )
-    _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
-
+    // Native enrollment resolves the DID through its own HTTP client. Keep
+    // the SQLite coordinator real and inject only the remote erasure result.
+    // The native transport retry is covered in wave2_unified.rs.
     let didHash = coordinator.accountDidHash
+    let keyID = "sig-\(didHash)"
+    let keyBytes = Data([0xAA, 0xBB, 0xCC])
+    try keystore.storeSignatureKeypair(keyId: keyID, keypairBytes: keyBytes)
+    enum SimulatedServiceError: Error { case unavailable }
+    var attempts: [String] = []
+    let erase: @MainActor @Sendable (String) async throws -> Void = { did in
+      attempts.append(did)
+      if attempts.count == 1 { throw SimulatedServiceError.unavailable }
+      await coordinator.close()
+    }
     let dbURL = try MLSAppGroupStorage.databaseURL(storageRoot: tempRoot, accountDid: accountDid)
     #expect(FileManager.default.fileExists(atPath: dbURL.path))
     #expect(keystore.hasDbKey(accountDidHash: didHash))
@@ -1345,14 +1352,13 @@ struct MLSResurrectionWave0Tests {
 
     // 1. Inject remote deleteAccountData failure: eraseCatbirdData MUST throw fail-closed
     //    BEFORE wiping <did_hash>.db or Keychain keys so the user can retry.
-    faultGate.setFail(true)
-    await #expect(throws: Error.self) {
+    await #expect(throws: SimulatedServiceError.unavailable) {
       try await AccountDeletionCoordinator.eraseCatbirdData(
         forDID: accountDid,
         storageRoot: tempRoot,
         keystore: keystore,
         modelContext: context,
-        coordinatorOverride: coordinator,
+        remoteMLSErasure: erase,
         accountRemovalOverride: { _ in }
       )
     }
@@ -1370,13 +1376,14 @@ struct MLSResurrectionWave0Tests {
     )
 
     // 2. Restore remote service and retry: remote deletion succeeds and local DB + keys are wiped.
-    faultGate.setFail(false)
+    #expect(attempts == [accountDid])
+    #expect(try keystore.loadSignatureKeypair(keyId: keyID) == keyBytes)
     try await AccountDeletionCoordinator.eraseCatbirdData(
       forDID: accountDid,
       storageRoot: tempRoot,
       keystore: keystore,
       modelContext: context,
-      coordinatorOverride: coordinator,
+      remoteMLSErasure: erase,
       accountRemovalOverride: { _ in }
     )
 
@@ -1387,7 +1394,7 @@ struct MLSResurrectionWave0Tests {
       )
     }
     #expect(!keystore.hasDbKey(accountDidHash: didHash))
-    await coordinator.close()
+    #expect(attempts == [accountDid, accountDid])
   }
 
   // MARK: - A2 & A6 Remediation Tests (`#159`)
@@ -1696,6 +1703,7 @@ struct MLSResurrectionWave0Tests {
         accountRevision: manager.settingsAccountContextRevision
       )
       let rendered = AccountDeletionSheet(target: target)
+        .environment(manager)
         .environment(appState)
         .modelContainer(container)
       let surface = try makeSecuritySurfaceHost(rendered)
@@ -1860,6 +1868,7 @@ struct MLSResurrectionWave0Tests {
         let rendered = NavigationStack {
           LabyrinthSettingsAndRestoreView(coordinator: coordinator)
         }
+        .environment(startupManager)
         .environment(appState)
         let surface = try makeSecuritySurfaceHost(rendered)
         host = surface

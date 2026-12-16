@@ -159,6 +159,7 @@
 				PrivacyInfo.xcprivacy,
 				Shared/WidgetDataReader.swift,
 				Shared/WidgetDesignSystem.swift,
+				TrendingTopicsWidget.swift,
 			);
 			target = 212D4B3E2ED1FE730036E016 /* NotificationServiceExtension */;
 		};

@@ -5,9 +5,12 @@ import Foundation
 
 extension ChatCheckupModel {
   /// Turns encrypted chat on, then checks again.
-  func turnOnChat(appState: AppState) async {
+  func turnOnChat(
+    appState: AppState,
+    present: @escaping @MainActor (URL) async throws -> URL
+  ) async {
     await act(appState: appState) {
-      try await appState.optInToMLSChat()
+      try await appState.setUpEncryptedChatFromSetup(additionalScopes: [], present: present)
       return nil
     }
   }

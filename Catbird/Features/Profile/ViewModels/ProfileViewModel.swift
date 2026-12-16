@@ -1059,6 +1059,20 @@ import AppKit
     }
   }
 
+  func loadProfileLinks() async throws -> ProfileLinkChanges {
+    guard let client, let owner = currentUserDID, isCurrentUser,
+          try await client.getDid() == owner else { throw ProfileLinkError.changed }
+    let (status, output) = try await client.com.atproto.repo.getRecord(
+      input: .init(repo: try ATIdentifier(string: owner), collection: AppBskyActorProfile.typeNSID, rkey: .selfKey)
+    )
+    guard status == 200, let record = output?.value.decoded(AppBskyActorProfile.self),
+          record.extraFields["links"] == nil else {
+      throw ProfileLinkError.changed
+    }
+    let links = try await ProfileLinkChanges.read(record.links ?? [], owner: owner, client: client)
+    return ProfileLinkChanges(owner: owner, original: links)
+  }
+
   /// Updates the signed-in user's profile record.
   ///
   /// For the text fields, `nil` keeps the existing value and an empty (or whitespace-only)
@@ -1073,7 +1087,8 @@ import AppKit
     avatar: Blob? = nil,
     banner: Blob? = nil,
     removeAvatar: Bool = false,
-    removeBanner: Bool = false
+    removeBanner: Bool = false,
+    linkChanges: ProfileLinkChanges? = nil
   ) async throws {
     let parsedWebsiteURI: URI? = if let website {
       try Self.validatedWebsiteURI(from: website)
@@ -1092,6 +1107,8 @@ import AppKit
         domain: "ProfileCreation", code: 0,
         userInfo: [NSLocalizedDescriptionKey: "Current user DID not available"])
     }
+
+    let linkRevision = try await linkChanges?.revision(client: client, currentUser: currentUserDID)
 
     // Get the profile record
     let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
@@ -1143,8 +1160,16 @@ import AppKit
         labels: existingProfile.labels,
         joinedViaStarterPack: existingProfile.joinedViaStarterPack,
         pinnedPost: existingProfile.pinnedPost,
-        createdAt: existingProfile.createdAt
+        links: existingProfile.links,
+        createdAt: existingProfile.createdAt,
+        extraFields: existingProfile.extraFields
       )
+
+      if let linkChanges, let linkRevision {
+        try await linkChanges.save(client: client, revision: linkRevision, profile: updatedProfile)
+        await loadProfile()
+        return
+      }
 
       // Put the updated record
       let putRecordInput = ComAtprotoRepoPutRecord.Input(
@@ -1167,6 +1192,7 @@ import AppKit
           ])
       }
     } else if getRecordCode == 400 {
+      guard linkChanges == nil else { throw ProfileLinkError.changed }
       // Create a new profile record
       updatedProfile = AppBskyActorProfile(
         displayName: displayName.flatMap(Self.nilIfBlank),

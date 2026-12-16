@@ -151,4 +151,114 @@ struct GatewayScopeSetUpgradeTests {
     #expect(MLSGrantedScopeCache.load(for: did, defaults: defaults) == ["atproto", "transition:generic"])
     #expect(MLSGrantedScopeCache.load(for: did.uppercased(), defaults: defaults) == ["atproto", "transition:generic"])
   }
+
+  @Test("Encrypted Circles ask for only the missing scopes, then reuse the account's grant")
+  @MainActor
+  func circleAndChatShareAConsent() async throws {
+    let manager = try await makeTestAuthManager()
+    let circle = GatewayPermission.circleEncryptedSpaces.rawValue
+    var grant: Set<String> = ["atproto", "blob:*/*", "transition:generic"]
+    var requests: [Set<String>] = []
+    manager.fetchGrantedScopesHook = { _ in grant }
+    manager.startGatewayScopeUpgradeHook = { requested, _, _ in
+      requests.append(requested)
+      return URL(string: "https://nest.catbird.blue/auth/upgrade")!
+    }
+    manager.completeGatewayScopeUpgradeHook = { _, _ in
+      grant.formUnion(Self.chatScopes)
+      grant.insert(circle)
+      return grant
+    }
+    var presentations = 0
+    for _ in 0 ..< 2 {
+      try await manager.ensureEncryptedCirclePermissions { _ in
+        presentations += 1
+        return Self.callback
+      }
+    }
+    #expect(requests == [Self.chatScopes.subtracting(["blob:*/*"]).union([circle])])
+    #expect(presentations == 1)
+  }
+
+  @Test("A Circle grant alone cannot proceed to encryption without its mailbox")
+  @MainActor
+  func partialCircleConsentFails() async throws {
+    let manager = try await makeTestAuthManager()
+    let partial: Set<String> = ["atproto", GatewayPermission.circleEncryptedSpaces.rawValue]
+    manager.fetchGrantedScopesHook = { _ in partial }
+    manager.startGatewayScopeUpgradeHook = { requested, _, _ in
+      #expect(requested == Self.chatScopes)
+      return URL(string: "https://nest.catbird.blue/auth/upgrade")!
+    }
+    manager.completeGatewayScopeUpgradeHook = { _, _ in partial }
+    await #expect(throws: GatewayPermissionError.permissionDenied) {
+      try await manager.ensureEncryptedCirclePermissions { _ in Self.callback }
+    }
+  }
+
+  @Test("A resolved own-account mailbox and reordered Circle scope do not prompt again")
+  @MainActor
+  func resolvedSpacesAreAccountSpecific() async throws {
+    let manager = try await makeTestAuthManager()
+    let mailbox = CatbirdOAuthScopes.partridgeMailboxScope
+    let circle = GatewayPermission.circleEncryptedSpaces.rawValue
+    let parts = circle.split(separator: "?", maxSplits: 1)
+    let reordered = String(parts[0]) + "?" + parts[1].split(separator: "&").reversed().joined(separator: "&")
+    let existing = Self.chatScopes.subtracting([mailbox]).union([
+      "atproto", mailbox + "&authority=did%3Aplc%3Atest1234", reordered
+    ])
+    manager.fetchGrantedScopesHook = { _ in existing }
+    try await manager.ensureEncryptedCirclePermissions { _ in
+      Issue.record("Existing grants should satisfy this account")
+      return Self.callback
+    }
+    #expect(EncryptedSpacePermissions.missing(Self.chatScopes, in: existing, for: "did:plc:different") == [mailbox])
+  }
+
+  @Test("A retired mailbox requests the current chat grant without requesting sign-in again")
+  @MainActor
+  func legacyMailboxUpgradeIncludesItsSuccessors() async throws {
+    let manager = try await makeTestAuthManager()
+    let old = CatbirdOAuthScopes.partridgeMailboxScope.replacingOccurrences(
+      of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth."
+    )
+    let circle = GatewayPermission.circleEncryptedSpaces.rawValue
+    manager.fetchGrantedScopesHook = { _ in ["atproto", "blob:*/*", old, circle] }
+    manager.startGatewayScopeUpgradeHook = { requested, _, _ in
+      #expect(requested == Self.chatScopes)
+      return URL(string: "https://nest.catbird.blue/auth/upgrade")!
+    }
+    manager.completeGatewayScopeUpgradeHook = { _, _ in Self.chatScopes.union(["atproto", circle]) }
+    try await manager.ensureEncryptedCirclePermissions { _ in Self.callback }
+  }
+
+  @Test("Different requests cannot share a consent already on screen")
+  @MainActor
+  func distinctConsentRejectedWhilePending() async throws {
+    let manager = try await makeTestAuthManager()
+    manager.startGatewayScopeUpgradeHook = { _, _, _ in URL(string: "https://nest.catbird.blue/auth/upgrade")! }
+    manager.completeGatewayScopeUpgradeHook = { _, _ in Self.chatScopes }
+    _ = try await manager.requestGatewayScopes(Self.chatScopes, label: "chat") { _ in
+      await #expect(throws: GatewayPermissionError.alreadyInProgress) {
+        _ = try await manager.requestGatewayScopes([GatewayPermission.circleEncryptedSpaces.rawValue], label: "Circle") { _ in
+          Issue.record("No second browser may open")
+          return Self.callback
+        }
+      }
+      return Self.callback
+    }
+  }
+
+  @Test("A new login discards only the previous session for that account")
+  func accountScopeCacheIsIsolated() throws {
+    let name = "test-scope-cache-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let other = "did:plc:other"
+    MLSGrantedScopeCache.store(Self.chatScopes, for: Self.did, defaults: defaults)
+    MLSGrantedScopeCache.store(["atproto"], for: other, defaults: defaults)
+    MLSGrantedScopeCache.remove(for: Self.did, defaults: defaults)
+    #expect(MLSGrantedScopeCache.load(for: Self.did, defaults: defaults) == nil)
+    #expect(MLSGrantedScopeCache.load(for: other, defaults: defaults) == ["atproto"])
+  }
 }

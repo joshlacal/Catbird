@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import AuthenticationServices
 import OSLog
 import Petrel
 import SwiftUI
@@ -174,8 +175,8 @@ struct NewConversationView: View {
       }
       .sheet(isPresented: $showingIntroduction) {
         MLSIntroSheet(
-          onContinue: { respondToIntroduction(accept: true) },
-          onNotNow: { respondToIntroduction(accept: false) }
+          onContinue: { respondToIntroduction(session: $0) },
+          onNotNow: { respondToIntroduction(session: nil) }
         )
         .presentationDetents([.large])
       }
@@ -742,14 +743,14 @@ struct NewConversationView: View {
 
   /// The introduction from the encrypted chat option. Continue turns encrypted chat on; the
   /// user then picks the kind again. Not now records the opt-out. Neither starts a chat.
-  private func respondToIntroduction(accept: Bool) {
+  private func respondToIntroduction(session: WebAuthenticationSession?) {
     showingIntroduction = false
     let accountDID = appState.userDID
     Task { @MainActor in
       guard appState.userDID == accountDID else { return }
-      if accept {
+      if let session {
         do {
-          try await appState.optInToMLSChat()
+          try await appState.optInToMLSChat(using: session)
         } catch {
           logger.error("Encrypted chat setup from the new conversation screen failed")
         }

@@ -193,7 +193,9 @@ extension ChatManager {
   /// Enables the group's join link, creating one on first use. The responses
   /// only carry the JoinLinkView, so the cached convo is re-fetched afterward.
   @MainActor
-  func enableJoinLink(convoId: String) async throws -> ChatBskyGroupDefs.JoinLinkView {
+  func enableJoinLink(
+    convoId: String, requireApproval: Bool = false, joinRule: ChatBskyGroupDefs.JoinRule = .anyone
+  ) async throws -> ChatBskyGroupDefs.JoinLinkView {
     guard let client else { throw GroupAdminError.noClient }
 
     let hasExistingLink = conversations
@@ -212,7 +214,7 @@ extension ChatManager {
         joinLink = link
       } else {
         let input = ChatBskyGroupCreateJoinLink.Input(
-          convoId: convoId, requireApproval: false, joinRule: .anyone)
+          convoId: convoId, requireApproval: requireApproval, joinRule: joinRule)
         let (responseCode, response) = try await client.chat.bsky.group.createJoinLink(input: input)
         guard responseCode >= 200 && responseCode < 300 else {
           throw GroupAdminError.network(code: responseCode)
@@ -258,13 +260,16 @@ extension ChatManager {
     guard let client else { throw GroupAdminError.noClient }
 
     do {
-      let params = ChatBskyGroupListJoinRequests.Parameters(convoId: convoId, limit: 100, cursor: nil)
-      let (responseCode, response) = try await client.chat.bsky.group.listJoinRequests(input: params)
-      guard responseCode >= 200 && responseCode < 300 else {
-        throw GroupAdminError.network(code: responseCode)
+      let requests: [ChatBskyGroupDefs.JoinRequestView] = try await BlueskyChatPages.collect { cursor in
+        guard self.client === client else { throw CancellationError() }
+        let params = ChatBskyGroupListJoinRequests.Parameters(convoId: convoId, limit: 100, cursor: cursor)
+        let (code, response) = try await client.chat.bsky.group.listJoinRequests(input: params)
+        guard self.client === client else { throw CancellationError() }
+        guard (200..<300).contains(code), let response else { throw GroupAdminError.network(code: code) }
+        return (response.requests, response.cursor)
       }
-      guard let requests = response?.requests else { throw GroupAdminError.emptyResponse }
-      return requests
+      var seen = Set<String>()
+      return requests.filter { seen.insert($0.requestedBy.did.didString()).inserted }
     } catch let error as GroupAdminError {
       throw error
     } catch {
@@ -337,10 +342,62 @@ extension ChatManager {
       let input = ChatBskyGroupUpdateJoinRequestsRead.Input(convoId: convoId)
       let (responseCode, _) = try await client.chat.bsky.group.updateJoinRequestsRead(input: input)
       if responseCode >= 200 && responseCode < 300 {
+        await refreshBlueskyUnreadCounts()
         await refreshConversation(convoId: convoId)
       }
     } catch {
       groupAdminLogger.warning("markJoinRequestsRead(\(convoId)) failed: \(error.localizedDescription)")
     }
+  }
+}
+
+/// Cursors are scoped to a single endpoint, filter and account. A repeated
+/// cursor is an incomplete response, never permission to loop indefinitely.
+enum BlueskyChatPages {
+  @MainActor
+  static func collect<Item>(
+    fetch: @MainActor (String?) async throws -> ([Item], String?)
+  ) async throws -> [Item] {
+    var cursor: String?
+    var seen = Set<String>()
+    var result: [Item] = []
+    repeat {
+      try Task.checkCancellation()
+      let (items, next) = try await fetch(cursor)
+      try Task.checkCancellation()
+      result.append(contentsOf: items)
+      guard let next, !next.isEmpty else { break }
+      guard seen.insert(next).inserted else { throw GroupAdminError.emptyResponse }
+      cursor = next
+    } while true
+    return result
+  }
+}
+
+/// Outgoing requests are owned by the current user. They must never appear
+/// among incoming requests eligible for accept, block or bulk decline.
+struct BlueskyRequestSnapshot {
+  var incoming: [ChatBskyConvoDefs.ConvoView] = []
+  var outgoing: [ChatBskyGroupDefs.JoinRequestConvoView] = []
+
+  init(_ items: [ChatBskyConvoListConvoRequests.OutputRequestsUnion]) {
+    var incomingIDs = Set<String>()
+    var outgoingIDs = Set<String>()
+    for item in items {
+      switch item {
+      case .chatBskyConvoDefsConvoView(let convo):
+        if incomingIDs.insert(convo.id).inserted { incoming.append(convo) }
+      case .chatBskyGroupDefsJoinRequestConvoView(let request):
+        if outgoingIDs.insert(request.convoId).inserted { outgoing.append(request) }
+      case .unexpected:
+        continue
+      }
+    }
+  }
+
+  /// Requests alone light up the tab, without adding their count to the
+  /// number of accepted conversations that need attention.
+  static func badge(for counts: ChatBskyConvoGetUnreadCounts.Output) -> Int {
+    counts.unreadAcceptedConvos > 0 ? counts.unreadAcceptedConvos : (counts.unreadRequestConvos > 0 ? 1 : 0)
   }
 }

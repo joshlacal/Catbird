@@ -81,9 +81,8 @@ final class CircleAppViewAuthCoordinator {
     let stored = userDefaults?.stringArray(forKey: Self.confirmedGrantDIDsKey) ?? []
     self.confirmedDIDs = Set(stored.filter { !$0.isEmpty })
 
-    // Logout, account switch, and account removal all post this. The grant
-    // itself lives in the AppView; this only drops local belief in it, so a
-    // second account never inherits the first account's authorized state.
+    // A switch must clear in-flight work without forgetting a confirmed
+    // grant for the departing account. Sign-out and removal forget both.
     invalidationObserver = NotificationCenter.default.addObserver(
       forName: .circleAccountInvalidated,
       object: nil,
@@ -95,7 +94,8 @@ final class CircleAppViewAuthCoordinator {
           (notification.userInfo?["accountDID"] as? String)
           ?? (notification.userInfo?["did"] as? String)
           ?? ""
-        self.invalidate(for: targetAccountDID)
+        let isSwitch = notification.userInfo?["accountSwitch"] as? Bool == true
+        self.invalidate(for: targetAccountDID, keepingConfirmation: isSwitch)
       }
     }
   }
@@ -108,8 +108,12 @@ final class CircleAppViewAuthCoordinator {
 
   /// Drops local belief in an AppView grant for the given DID (or active DID if nil).
   func invalidate(for did: String? = nil) {
+    invalidate(for: did, keepingConfirmation: false)
+  }
+
+  private func invalidate(for did: String?, keepingConfirmation: Bool) {
     guard let target = did ?? authorizedDID ?? authorizingDID, !target.isEmpty else { return }
-    removeConfirmedDID(target)
+    if !keepingConfirmation { removeConfirmedDID(target) }
     if target == authorizedDID || target == authorizingDID {
       generation += 1
       authorizingDID = nil

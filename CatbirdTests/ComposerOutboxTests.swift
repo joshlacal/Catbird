@@ -117,6 +117,42 @@ struct ComposerOutboxTests {
     )
   }
 
+  @Test("A write failure does not leave an in-memory post eligible for automatic retry")
+  func failedEnqueueRollsBack() async throws {
+    let (dir, file) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A file in the directory path makes the write fail even on a writable simulator.
+    try Data().write(to: file)
+    let outbox = ComposerOutbox(queueURL: file.appendingPathComponent("queue.json"))
+    let account = "did:plc:alice"
+    let item = await outbox.enqueue(draft: sampleDraft(), accountDID: account, recordKeys: ["one"])
+    #expect(item == nil)
+    #expect(!outbox.hasPendingItems)
+    #expect(!outbox.hasRetryableItems(for: account))
+  }
+
+  @Test("The public outbox refuses local polls and Circle drafts")
+  func localAndPrivateDraftsCannotBeQueued() throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    let account = "did:plc:alice"
+    var poll = sampleDraft()
+    poll.poll = CatbirdPollDraft()
+    var circle = sampleDraft()
+    let destination = """
+      {"accountDID":"did:plc:alice","spaceURI":"at:space/did:plc:alice/blue.catbird.circle/example",
+       "circleID":"example","name":"Friends","ownerDID":"did:plc:alice"}
+      """
+    circle.circleDestination = try JSONDecoder().decode(CircleDraftDestination.self, from: Data(destination.utf8))
+    let localItem = outbox.enqueuePrepared(draft: poll, accountDID: account, recordKeys: ["one"])
+    let privateItem = outbox.enqueuePrepared(draft: circle, accountDID: account, recordKeys: ["two"])
+    #expect(localItem == nil)
+    #expect(privateItem == nil)
+    #expect(!outbox.hasPendingItems)
+    #expect(!FileManager.default.fileExists(atPath: queueURL.path))
+  }
+
   @Test("Persists full PostComposerDraft snapshots and pre-assigned record keys across reload")
   func persistenceRoundTrip() async throws {
     let (dir, queueURL) = try makeTempQueueURL()
@@ -126,11 +162,12 @@ struct ComposerOutboxTests {
     let draft = sampleDraft(isThread: true)
     let expectedRecordIDs = ["3loutboxtid0001", "3loutboxtid0002"]
 
-    let enqueued = await outbox.enqueue(
+    let enqueuedResult = await outbox.enqueue(
       draft: draft,
       accountDID: "did:plc:alice",
       recordKeys: expectedRecordIDs
     )
+    let enqueued = try #require(enqueuedResult)
 
     let reloaded = ComposerOutbox(queueURL: queueURL)
     let aliceItems = reloaded.items(for: "did:plc:alice")
@@ -150,16 +187,18 @@ struct ComposerOutboxTests {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let outbox = ComposerOutbox(queueURL: queueURL)
-    let aliceItem = await outbox.enqueue(
+    let aliceItemResult = await outbox.enqueue(
       draft: sampleDraft(text: "Alice post"),
       accountDID: "did:plc:alice",
       recordKeys: ["3lalice0000001"]
     )
-    let bobItem = await outbox.enqueue(
+    let aliceItem = try #require(aliceItemResult)
+    let bobItemResult = await outbox.enqueue(
       draft: sampleDraft(text: "Bob post"),
       accountDID: "did:plc:bob",
       recordKeys: ["3lbob000000001"]
     )
+    let bobItem = try #require(bobItemResult)
 
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [aliceItem.id])
     #expect(outbox.items(for: "did:plc:bob").map(\.id) == [bobItem.id])
@@ -195,11 +234,12 @@ struct ComposerOutboxTests {
       feedbackHandler: { feedbackCount += 1 }
     )
     let expectedTID = "3lidempotent01"
-    let enqueued = await outbox.enqueue(
+    let enqueuedResult = await outbox.enqueue(
       draft: sampleDraft(text: "Queued offline"),
       accountDID: "did:plc:alice",
       recordKeys: [expectedTID]
     )
+    let enqueued = try #require(enqueuedResult)
 
     var receivedKeys: [[String]] = []
     // Reconnect network -> restorationGeneration advances -> drain runs.
@@ -236,11 +276,12 @@ struct ComposerOutboxTests {
       feedbackHandler: {}
     )
 
-    let transientItem = await outbox.enqueue(
+    let transientItemResult = await outbox.enqueue(
       draft: sampleDraft(text: "Flaky post"),
       accountDID: "did:plc:alice",
       recordKeys: ["3lflaky0000001"]
     )
+    let transientItem = try #require(transientItemResult)
 
     for attempt in 1...ComposerOutbox.maxRetryAttempts {
       await outbox.processAll(
@@ -262,11 +303,12 @@ struct ComposerOutboxTests {
       }
     }
 
-    let terminalItem = await outbox.enqueue(
+    let terminalItemResult = await outbox.enqueue(
       draft: sampleDraft(text: "Blocked post"),
       accountDID: "did:plc:alice",
       recordKeys: ["3lblocked00001"]
     )
+    let terminalItem = try #require(terminalItemResult)
     await outbox.processAll(
       accountDID: "did:plc:alice",
       targetItemID: terminalItem.id,
@@ -292,16 +334,18 @@ struct ComposerOutboxTests {
       feedbackHandler: {}
     )
 
-    let itemToPublish = await outbox.enqueue(
+    let itemToPublishResult = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: publishedPhoto),
       accountDID: "did:plc:alice",
       recordKeys: ["3lphoto0000001"]
     )
-    let itemToDiscard = await outbox.enqueue(
+    let itemToPublish = try #require(itemToPublishResult)
+    let itemToDiscardResult = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: discardedPhoto),
       accountDID: "did:plc:alice",
       recordKeys: ["3lphoto0000002"]
     )
+    let itemToDiscard = try #require(itemToDiscardResult)
 
     // Both photos are protected in memory (LiveDraftMediaReferences) and on disk (composer_outbox.json).
     #expect(outbox.heldDraftMediaURLStrings.contains(publishedPhoto.absoluteString))
@@ -489,21 +533,24 @@ struct ComposerOutboxTests {
       feedbackHandler: {}
     )
 
-    let item1 = await outbox.enqueue(
+    let item1Result = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: photo1),
       accountDID: "did:plc:alice",
       recordKeys: ["3litem10000001"]
     )
-    let item2 = await outbox.enqueue(
+    let item1 = try #require(item1Result)
+    let item2Result = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: photo2),
       accountDID: "did:plc:alice",
       recordKeys: ["3litem20000001"]
     )
-    let item3 = await outbox.enqueue(
+    let item2 = try #require(item2Result)
+    let item3Result = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: photo3),
       accountDID: "did:plc:alice",
       recordKeys: ["3litem30000001"]
     )
+    let item3 = try #require(item3Result)
 
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item2.id, item3.id])
 
@@ -533,11 +580,12 @@ struct ComposerOutboxTests {
     #expect(DraftPhotoSandbox.exists(photo2))
 
     // Re-enqueue a replacement item 2 to verify confirmed discard removes only that item and its photo.
-    let replacementItem2 = await outbox.enqueue(
+    let replacementItem2Result = await outbox.enqueue(
       draft: DraftPhotoSandbox.draft(naming: photo2),
       accountDID: "did:plc:alice",
       recordKeys: ["3litem20000002"]
     )
+    let replacementItem2 = try #require(replacementItem2Result)
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id, replacementItem2.id])
 
     // Confirmed discard removes replacementItem2 and cleans up photo2 while keeping items 1 and 3 intact.
@@ -575,7 +623,12 @@ struct ComposerOutboxTests {
     let permissions = try #require(attributes[.posixPermissions] as? Int)
     #expect((permissions & 0o777) == 0o600)
     #if os(iOS)
-      #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
+      #if targetEnvironment(simulator)
+        // A simulator may have no protection class. If one is reported, check it.
+        guard attributes[.protectionKey] != nil else { return }
+      #endif
+      let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
+      #expect(protection == .completeUntilFirstUserAuthentication)
     #endif
   }
 

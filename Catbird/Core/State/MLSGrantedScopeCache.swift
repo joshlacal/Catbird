@@ -20,6 +20,10 @@ enum MLSGrantedScopeCache {
     return stored
   }
 
+  static func remove(for did: String, defaults: UserDefaults) {
+    defaults.removeObject(forKey: key(for: did))
+  }
+
   static func store(_ scopes: Set<String>, for did: String, defaults: UserDefaults) {
     defaults.set(scopes.sorted(), forKey: key(for: did))
   }
@@ -42,6 +46,7 @@ final class MLSGrantedScopeResolver {
 
   private var answer: (scopes: [String], at: Date)?
   private var lastFailure: Date?
+  private var generation: UInt64 = 0
   private var inFlight: Task<[String]?, Never>?
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSGrantedScopes")
 
@@ -60,8 +65,11 @@ final class MLSGrantedScopeResolver {
     if let lastFailure, now.timeIntervalSince(lastFailure) < Self.retryAfterFailure {
       return answer?.scopes
     }
+    let startingGeneration = generation
     if let inFlight {
-      return await inFlight.value ?? answer?.scopes
+      let result = await inFlight.value
+      guard startingGeneration == generation else { return answer?.scopes }
+      return result ?? answer?.scopes
     }
     let logger = self.logger
     let task = Task { @MainActor () -> [String]? in
@@ -74,20 +82,37 @@ final class MLSGrantedScopeResolver {
     }
     inFlight = task
     let fetched = await task.value
+    guard startingGeneration == generation else { return answer?.scopes }
     inFlight = nil
     guard let fetched else {
       lastFailure = now
       return answer?.scopes
+    }
+    guard !fetched.isEmpty else {
+      // An explicit rejection supersedes a prior answer but shouldn't block a
+      // recovered session for the full freshness interval.
+      answer = nil
+      lastFailure = now
+      return []
     }
     answer = (fetched, now)
     lastFailure = nil
     return fetched
   }
 
+  /// An outstanding lookup may finish after a credential change, even if cancelled.
+  func invalidate() {
+    generation &+= 1
+    inFlight?.cancel()
+    inFlight = nil
+    answer = nil
+    lastFailure = nil
+  }
+
   /// Records an answer obtained another way: a completed permission upgrade returns the
   /// session's new scopes.
   func record(_ scopes: Set<String>, now: Date = Date()) {
+    invalidate()
     answer = (scopes.sorted(), now)
-    lastFailure = nil
   }
 }

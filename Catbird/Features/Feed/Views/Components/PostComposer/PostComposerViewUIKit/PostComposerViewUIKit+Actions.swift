@@ -12,7 +12,7 @@ private let pcActionsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? 
 
 extension PostComposerViewUIKit {
   func attachPastedImages(_ providers: [NSItemProvider], to vm: PostComposerViewModel) {
-    guard !providers.isEmpty, !isSubmitting else { return }
+    guard revision == nil, !vm.isEditingPollPost, !providers.isEmpty, !isSubmitting else { return }
     pendingPasteCount += 1
     Task { @MainActor in
       defer { pendingPasteCount -= 1 }
@@ -21,7 +21,7 @@ extension PostComposerViewUIKit {
   }
 
   func handleDroppedImageProviders(_ providers: [NSItemProvider], to vm: PostComposerViewModel) -> Bool {
-    guard !isSubmitting, vm.canAddMoreMedia else { return false }
+    guard revision == nil, !isSubmitting, vm.canAddMoreMedia else { return false }
     let accepted = providers.filter(ComposerImageInput.canAcceptDrop)
     guard !accepted.isEmpty else { return false }
     attachPastedImages(accepted, to: vm)
@@ -48,6 +48,10 @@ extension PostComposerViewUIKit {
   }
 
   func cancelAction(vm: PostComposerViewModel) {
+    if let revision {
+      if revision.hasChanges(in: vm) { showingDismissAlert = true } else { dismiss() }
+      return
+    }
     pcActionsLogger.info("PostComposerActions: Cancel tapped")
     if hasContent(vm: vm) || editingSession.savedDraftID != nil {
       pcActionsLogger.info("PostComposerActions: Showing dismiss alert due to content or saved draft")
@@ -61,8 +65,23 @@ extension PostComposerViewUIKit {
     }
   }
 
+  /// The UIKit delegate deliberately leaves marked text out of the draft until
+  /// the keyboard confirms it. Never send or stash the previous value instead.
+  private func inputIsCommitted(_ vm: PostComposerViewModel) -> Bool {
+    #if os(iOS)
+    if vm.activeRichTextView?.markedTextRange != nil {
+      appState.toastManager.show(ToastItem(
+        message: String(localized: "Confirm the text on your keyboard first."),
+        icon: "keyboard"
+      ))
+      return false
+    }
+    #endif
+    return true
+  }
+
   func saveDraftAndDismiss(vm: PostComposerViewModel) {
-    guard let snapshot = vm.captureEditingSnapshot() else { return }
+    guard !isSubmitting, inputIsCommitted(vm), let snapshot = vm.captureEditingSnapshot() else { return }
     do {
       _ = try editingSession.stash(snapshot)
       suppressAutoSaveOnDismiss = true
@@ -114,7 +133,7 @@ extension PostComposerViewUIKit {
   }
 
   func requestSingleMediaAction(_ target: PendingMediaReplacement, vm: PostComposerViewModel) {
-    guard vm.destination == .public else { return }
+    guard vm.destination == .public, !vm.isEditingPollPost else { return }
     if target == .audio, vm.pendingAudioURL != nil {
       showingAudioVisualizerPreview = true
       return
@@ -170,7 +189,7 @@ extension PostComposerViewUIKit {
   }
 
   func isThreadEntryNonEmpty(_ entry: ThreadEntry, at index: Int, vm: PostComposerViewModel) -> Bool {
-    if vm.pendingAudioThreadEntryID == entry.id { return true }
+    if entry.topic != nil || vm.pendingAudioThreadEntryID == entry.id { return true }
     if index == vm.currentThreadIndex {
       return !vm.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !vm.mediaItems.isEmpty
@@ -192,17 +211,27 @@ extension PostComposerViewUIKit {
   }
   
   func submitAction(vm: PostComposerViewModel) {
+    guard !isSubmitting, inputIsCommitted(vm) else { return }
+    if let revision {
+      saveRevision(revision, vm: vm)
+      return
+    }
     let validation = vm.submitValidationState
     guard canSubmit(vm: vm) else {
       pcActionsLogger.warning("PostComposerActions: Submit blocked - \(validation.message ?? "unknown validation failure")")
       return 
     }
-    pcActionsLogger.info("PostComposerActions: Submit initiated - isThreadMode: \(vm.isThreadMode), text length: \(vm.postText.count), media: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)")
+    guard !appState.isAccountSwitchSuspended, let snapshot = vm.captureEditingSnapshot() else { return }
+    let content = vm.editingContent()
+    let isPublicDestination = vm.destination == .public
     isSubmitting = true
-    
+
     Task { @MainActor in
-      let isPublicDestination = vm.destination == .public
       let preassignedRKeys: [String] = isPublicDestination ? await vm.preassignRecordKeys() : []
+      guard stillOwnsSubmission(vm, snapshot: snapshot, content: content) else {
+        isSubmitting = false
+        return
+      }
 
       if isPublicDestination, !appState.networkMonitor.isConnected, !appState.userDID.isEmpty {
         do {
@@ -219,7 +248,7 @@ extension PostComposerViewUIKit {
           }
           return
         }
-        await enqueueToOutboxAndDismiss(vm: vm, recordKeys: preassignedRKeys)
+        enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
         return
       }
 
@@ -253,7 +282,7 @@ extension PostComposerViewUIKit {
           return
         case .transient where isPublicDestination && !appState.userDID.isEmpty:
           pcActionsLogger.info("PostComposerActions: Transient submit failure; queueing in ComposerOutbox - error: \(String(describing: error), privacy: .public)")
-          await enqueueToOutboxAndDismiss(vm: vm, recordKeys: preassignedRKeys)
+          enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
         case .transient, .terminal:
           isSubmitting = false
           pcActionsLogger.error("PostComposerActions: Submit failed - error: \(String(describing: error), privacy: .public)")
@@ -268,21 +297,42 @@ extension PostComposerViewUIKit {
     }
   }
 
-  private func enqueueToOutboxAndDismiss(vm: PostComposerViewModel, recordKeys: [String]) async {
-    let draft = vm.saveDraftState()
-    let accountDID = appState.userDID
-    let isThread = vm.isThreadMode
-    let item = await ComposerOutbox.shared.enqueue(
-      draft: draft,
-      accountDID: accountDID,
-      recordKeys: recordKeys
-    )
+  private func stillOwnsSubmission(
+    _ vm: PostComposerViewModel, snapshot: ComposerEditingSnapshot, content: PostComposerViewModel.EditingContent
+  ) -> Bool {
+    !Task.isCancelled && !appState.isAccountSwitchSuspended && vm.ownsEditingDraft
+      && snapshot.claim == vm.editingClaim && snapshot.claim.accountDID == appState.userDID
+      && editingSession.snapshot()?.revision == snapshot.revision && vm.editingContent() == content
+  }
 
-    // Clear the composer's editing session after the outbox owns the draft and its media URLs.
-    if let snapshot = vm.captureEditingSnapshot() {
-      _ = vm.completeEditingSubmission(snapshot, content: vm.editingContent())
-    } else {
-      _ = vm.discardEditingDraft()
+  private func enqueueToOutboxAndDismiss(
+    vm: PostComposerViewModel, snapshot: ComposerEditingSnapshot,
+    content: PostComposerViewModel.EditingContent, recordKeys: [String]
+  ) {
+    guard stillOwnsSubmission(vm, snapshot: snapshot, content: content) else {
+      isSubmitting = false
+      return
+    }
+    let isThread = snapshot.draft.isThreadMode
+    guard let item = ComposerOutbox.shared.enqueuePrepared(
+      draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
+    ) else {
+      isSubmitting = false
+      vm.saveDraftIfNeeded()
+      appState.toastManager.show(ToastItem(
+        message: String(localized: "Couldn’t queue this post. Your draft is still open."),
+        icon: "exclamationmark.triangle"
+      ))
+      return
+    }
+
+    guard vm.completeEditingSubmission(snapshot, content: content) else {
+      isSubmitting = false
+      appState.toastManager.show(ToastItem(
+        message: String(localized: "Post queued. The draft is still open. Check the outbox before posting again."),
+        icon: "icloud.and.arrow.up"
+      ))
+      return
     }
     suppressAutoSaveOnDismiss = true
     isSubmitting = false

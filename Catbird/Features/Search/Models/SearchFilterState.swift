@@ -109,6 +109,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
   public var domain: String?
   public var url: String?
   public var hashtag: String?
+  public var topic: String?
 
   public var excludeAuthor: String?
   public var excludeMentions: String?
@@ -135,6 +136,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     domain: String? = nil,
     url: String? = nil,
     hashtag: String? = nil,
+    topic: String? = nil,
     excludeAuthor: String? = nil,
     excludeMentions: String? = nil,
     excludeDomain: String? = nil,
@@ -155,6 +157,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     self.domain = domain
     self.url = url
     self.hashtag = hashtag
+    self.topic = topic
     self.excludeAuthor = excludeAuthor
     self.excludeMentions = excludeMentions
     self.excludeDomain = excludeDomain
@@ -180,6 +183,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     if hasDomainFilter { count += 1 }
     if hasURLFilter { count += 1 }
     if hasHashtagFilter { count += 1 }
+    if isNonEmpty(topic) { count += 1 }
     if hasDateFilter { count += 1 }
     if hasLanguageFilter { count += 1 }
     if replyMode != .any { count += 1 }
@@ -256,6 +260,9 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
         "Doesn’t link to \(value)",
         comment: "Active search filter chip excluding posts linking to a URL — variable is a URL"
       )))
+    }
+    if let value = Self.trimmedValue(topic) {
+      add("tag", localized(LocalizedStringResource("Topic · \(value)", comment: "Filter on a topic selected by the author")))
     }
     if let value = Self.trimmedValue(hashtag) { add("number", Self.hashtagText(value)) }
     if let value = Self.trimmedValue(excludeHashtag) {
@@ -334,6 +341,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
       hasDomainFilter ||
       hasURLFilter ||
       hasHashtagFilter ||
+      isNonEmpty(topic) ||
       hasDateFilter ||
       replyMode != .any ||
       hasMedia ||
@@ -360,7 +368,8 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
   // MARK: - Validation
 
   public var isValid: Bool {
-    authorValidationError == nil &&
+    isValidTopic &&
+      authorValidationError == nil &&
       mentionsValidationError == nil &&
       domainValidationError == nil &&
       urlValidationError == nil &&
@@ -368,6 +377,11 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
       excludeMentionsValidationError == nil &&
       excludeDomainValidationError == nil &&
       excludeURLValidationError == nil
+  }
+
+  public var isValidTopic: Bool {
+    guard let topic = Self.trimmedValue(topic) else { return true }
+    return topic.count <= 100 && topic.utf8.count <= 1000
   }
 
   public var authorValidationError: String? {
@@ -551,6 +565,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
       domains: Self.trimmedList(domain),
       urls: Self.uriList(url),
       hashtags: Self.hashtagList(hashtag),
+      topics: Self.trimmedList(topic),
       excludeAuthors: Self.identifierList(excludeAuthor),
       excludeMentions: Self.identifierList(excludeMentions),
       excludeDomains: Self.trimmedList(excludeDomain),
@@ -634,6 +649,7 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     domain = try container.decodeIfPresent(String.self, forKey: .domain)
     url = try container.decodeIfPresent(String.self, forKey: .url)
     hashtag = try container.decodeIfPresent(String.self, forKey: .hashtag)
+    topic = try container.decodeIfPresent(String.self, forKey: .topic)
     excludeAuthor = try container.decodeIfPresent(String.self, forKey: .excludeAuthor)
     excludeMentions = try container.decodeIfPresent(String.self, forKey: .excludeMentions)
     excludeDomain = try container.decodeIfPresent(String.self, forKey: .excludeDomain)

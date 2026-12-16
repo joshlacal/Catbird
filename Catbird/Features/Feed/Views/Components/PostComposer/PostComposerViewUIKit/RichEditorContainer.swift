@@ -23,7 +23,7 @@ struct RichEditorContainer: View {
   let onLinkCreationRequested: (String, NSRange) -> Void
 
   let focusOnAppear: Bool
-  let focusActivationID: UUID
+  let focusActivationID: UUID?
 
   let onPhotosAction: () -> Void
   let onVideoAction: () -> Void
@@ -36,6 +36,7 @@ struct RichEditorContainer: View {
   let onLinkAction: () -> Void
 
   let allowTenor: Bool
+  var textOnly = false
   var minEditorHeight: CGFloat = 120
   #if os(iOS)
   var onTextViewCreated: ((UITextView) -> Void)? = nil
@@ -92,6 +93,7 @@ struct RichEditorContainer: View {
       onThreadAction: onThreadAction,
       onLinkAction: onLinkAction,
       allowTenor: allowTenor,
+      textOnly: textOnly,
       onTextViewCreated: { tv in
         onTextViewCreated?(tv)
       },

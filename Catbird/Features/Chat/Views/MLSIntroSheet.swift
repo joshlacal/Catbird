@@ -1,3 +1,4 @@
+import AuthenticationServices
 import OSLog
 import SwiftUI
 
@@ -6,7 +7,8 @@ import SwiftUI
 /// for "Continue". "Not now" turns encrypted chat off for the account; Settings > Messages
 /// turns it back on.
 struct MLSIntroSheet: View {
-  let onContinue: () -> Void
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  let onContinue: (WebAuthenticationSession) -> Void
   let onNotNow: () -> Void
 
   var body: some View {
@@ -50,7 +52,7 @@ struct MLSIntroSheet: View {
         }
 
         VStack(spacing: Space.md) {
-          Button(action: onContinue) {
+          Button(action: { onContinue(webAuthenticationSession) }) {
             Text("Continue")
               .appFont(AppTextRole.headline)
               .frame(maxWidth: .infinity)
@@ -122,8 +124,8 @@ struct MLSIntroSheetHost: View {
       }
       .sheet(isPresented: $isPresented) {
         MLSIntroSheet(
-          onContinue: { respond(accept: true) },
-          onNotNow: { respond(accept: false) }
+          onContinue: { respond(session: $0) },
+          onNotNow: { respond(session: nil) }
         )
         .presentationDetents([.large])
       }
@@ -221,14 +223,14 @@ struct MLSIntroSheetHost: View {
     }
   }
 
-  private func respond(accept: Bool) {
+  private func respond(session: WebAuthenticationSession?) {
     let did = presentedAccountDID
     isPresented = false
     guard let did, did == appState.userDID else { return }
     Task { @MainActor in
-      if accept {
+      if let session {
         do {
-          try await appState.optInToMLSChat()
+          try await appState.optInToMLSChat(using: session)
         } catch {
           logger.error("Encrypted chat setup after the introduction failed: \(error.localizedDescription)")
         }
@@ -244,5 +246,5 @@ struct MLSIntroSheetHost: View {
 }
 
 #Preview {
-  MLSIntroSheet(onContinue: {}, onNotNow: {})
+  MLSIntroSheet(onContinue: { _ in }, onNotNow: {})
 }

@@ -528,16 +528,10 @@ struct RefinedSearchView: View {
         .sheet(isPresented: $isShowingSuggestedProfiles) {
             SuggestedProfilesSheet(
                 profiles: viewModel.suggestedProfiles,
-                isLoading: viewModel.isSuggestedProfilesLoading,
+                category: viewModel.selectedSuggestedCategory,
                 onSelect: { profile in
                     isShowingSuggestedProfiles = false
                     navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
-                },
-                onRefresh: {
-                    Task {
-                        guard let client = appState.atProtoClient else { return }
-                        await viewModel.refreshSuggestedProfiles(client: client)
-                    }
                 }
             )
         }

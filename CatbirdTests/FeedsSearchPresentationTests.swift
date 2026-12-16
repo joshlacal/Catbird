@@ -367,7 +367,7 @@ struct FeedsSearchPresentationTests {
       await model.fetchTrendingVideos(client: appState.client)
 
       let urls = DiscoveryFailureURLProtocol.urls
-      for endpoint in ["app.bsky.unspecced.getTrends", "app.bsky.unspecced.getSuggestedUsers", "app.bsky.feed.getFeed"] {
+      for endpoint in ["app.bsky.unspecced.getTrends", "app.bsky.unspecced.getSuggestedUsersForDiscover", "app.bsky.feed.getFeed"] {
         #expect(urls.filter { $0.path == "/xrpc/\(endpoint)" }.count == (isRefresh ? 2 : 1),
           "Each fetch must reach the injected failure once, without retries; a second topics request also proves its loading guard reset")
       }

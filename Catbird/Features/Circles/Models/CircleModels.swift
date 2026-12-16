@@ -649,7 +649,8 @@ public extension Notification.Name {
 
   /// Posted when an account is logged out, switched away from, or removed.
   /// Synchronously invalidates loaded Circle models for the departing DID and increments their generation.
-  /// `userInfo` contains `accountDID` (String).
+  /// `userInfo` identifies the departing account in `accountDID` or `did`.
+  /// Only `accountSwitch == true` retains that account's confirmed consent.
   static let circleAccountInvalidated = Notification.Name("CircleAccountInvalidated")
 
   /// Posted when a Circle post or reply is published.

@@ -173,6 +173,7 @@ struct FeedActionBarActions {
   let toggleRepost: () -> Void
   let quote: () -> Void
   let toggleLike: () -> Void
+  let shortcuts: @MainActor () -> PostShareShortcuts?
   let sendViaChat: () -> Void
   let copyLink: () -> Void
   let canShareImage: () -> Bool
@@ -184,6 +185,7 @@ struct FeedActionBarActions {
     toggleRepost: @escaping () -> Void,
     quote: @escaping () -> Void,
     toggleLike: @escaping () -> Void,
+    shortcuts: @escaping @MainActor () -> PostShareShortcuts? = { nil },
     sendViaChat: @escaping () -> Void,
     copyLink: @escaping () -> Void,
     canShareImage: @escaping () -> Bool = { false },
@@ -194,6 +196,7 @@ struct FeedActionBarActions {
     self.toggleRepost = toggleRepost
     self.quote = quote
     self.toggleLike = toggleLike
+    self.shortcuts = shortcuts
     self.sendViaChat = sendViaChat
     self.copyLink = copyLink
     self.canShareImage = canShareImage
@@ -442,6 +445,9 @@ final class FeedActionBarView: UIView {
         self?.actions?.moreSharing()
       },
     ]
+    if state.canCopyLink, let shortcuts = actions?.shortcuts() {
+      items.insert(contentsOf: shortcuts.menuItems, at: 1)
+    }
     if actions?.canShareImage() == true {
       items.insert(UIAction(
         title: String(localized: "Share as Image"),

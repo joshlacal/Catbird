@@ -607,6 +607,7 @@ private struct PostContentLayout: View {
   let viewModel: PostViewModel
   @Binding var path: CatbirdNavigationPath
 
+  @Environment(\.feedPostID) private var feedPostID
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.moderationListFilterExemptDID) private var listFilterExemptDID
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -841,6 +842,11 @@ private struct PostContentLayout: View {
         path: $path
       )
       .padding(.bottom, PostView.baseUnit)
+      if feedPostID != nil, !isParentPost, visibilityContext == .public,
+         !moderation.concealsBody,
+         let likers = PostKnownLikers(displayed.value.viewer?.knownLikers, policy: moderationPolicy) {
+        PostKnownLikersView(likers: likers, postURI: displayed.value.uri.uriString(), path: $path)
+      }
     }
   }
 

@@ -58,6 +58,8 @@ final class FixtureMessageRequestsStore: MessageRequestsStore {
   static let accountDID = "did:plc:requestsfixtureself"
 
   private(set) var blueskyRequests: [MessageRequestItem]
+  private(set) var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] = []
+  private(set) var hasUnreadBlueskyRequests = false
   private(set) var encryptedRequests: [MessageRequestItem]
   let groupInvitationNotes: [MLSGroupInvitationNotes] = []
   let savedInvitationNotes: [MLSDirectComposeDraft] = []
@@ -73,6 +75,15 @@ final class FixtureMessageRequestsStore: MessageRequestsStore {
       blueskyRequests = []
       encryptedRequests = []
       return
+    }
+    hasUnreadBlueskyRequests = true
+    if let did = try? DID(didString: "did:plc:fixtureowner"), let handle = try? Handle(handleString: "owner.test") {
+      outgoingJoinRequests = [
+        .init(
+          convoId: "fixture-outgoing", name: "Weekend Walks", owner: .init(did: did, handle: handle),
+          memberCount: 8, memberLimit: 50, viewer: .init()
+        )
+      ]
     }
     let now = Date()
     let maya = RequestParticipant(did: "did:plc:fixturemaya", handle: "maya.bsky.social", displayName: "Maya Chen", avatarURL: nil, badge: .regular)
@@ -143,6 +154,14 @@ final class FixtureMessageRequestsStore: MessageRequestsStore {
     guard await simulate(.block, on: item) else { return false }
     remove(item)
     return true
+  }
+
+  func withdrawJoinRequest(convoID: String) async {
+    outgoingJoinRequests.removeAll { $0.convoId == convoID }
+  }
+
+  func markBlueskyRequestsRead() async {
+    hasUnreadBlueskyRequests = false
   }
 
   func declineAllBluesky() async {

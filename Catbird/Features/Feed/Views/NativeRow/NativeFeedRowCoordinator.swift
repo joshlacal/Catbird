@@ -421,6 +421,9 @@ final class NativeFeedRowCoordinator {
   private lazy var sharedOpenProfile: (String) -> Void = { [weak self] did in
     self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did))
   }
+  private lazy var sharedOpenLikes: (String) -> Void = { [weak self] uri in
+    self?.navigationPath.wrappedValue.append(NavigationDestination.postLikes(uri))
+  }
   private lazy var sharedOpenLink: (URL) -> Void = { [weak self] url in
     self?.openLink(url)
   }
@@ -952,7 +955,7 @@ final class NativeFeedRowCoordinator {
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
       displayScale: settings.displayScale, pronounSize: row.pronounSize,
       hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
-      embed: embedInput, parentPost: parentInput)
+      embed: embedInput, parentPost: parentInput, hasKnownLikers: row.postBox.knownLikers != nil)
   }
 
   private nonisolated static func externalLayoutInput(
@@ -1123,6 +1126,7 @@ final class NativeFeedRowCoordinator {
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
       openProfile: sharedOpenProfile,
+      openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
       openImagesWithZoom: sharedOpenImagesWithZoom,
@@ -1147,6 +1151,7 @@ final class NativeFeedRowCoordinator {
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
       openProfile: sharedOpenProfile,
+      openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
       openImagesWithZoom: sharedOpenImagesWithZoom,
@@ -1235,6 +1240,15 @@ final class NativeFeedRowCoordinator {
                 : String(localized: "like this post", comment: "Action phrase for error message when liking a post fails")
             )
           }
+        }
+      },
+      shortcuts: { [weak self] in
+        guard let self, self.isValidShareOrigin else { return nil }
+        let displayed = self.displayedPost(uri: uri, fallback: post)
+        return PostShareShortcuts(post: displayed, appState: self.appState, scene: self.sceneContext) { [weak self] in
+          guard let self, self.isValidShareOrigin else { return }
+          self.presentationModel.share(
+            displayed, destination: PostShareDestination(kind: .messages, sceneContext: self.sceneContext))
         }
       },
       sendViaChat: { [weak self] in
@@ -1669,7 +1683,8 @@ final class NativeFeedRowCoordinator {
       repostedParentAuthor = nil
     }
     let mainPrepared = preparePost(
-      item.post, postID: postID, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
+      item.post, postID: postID, feedPost: feedPost, replyTarget: repostedParentAuthor,
+      knownLikers: PostKnownLikers(item.post.viewer?.knownLikers, policy: settings.policy), settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
     if entry.threadDisplayMode == "expanded",
@@ -1747,6 +1762,7 @@ final class NativeFeedRowCoordinator {
     postID: String,
     feedPost: AppBskyFeedPost,
     replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
+    knownLikers: PostKnownLikers? = nil,
     settings: Settings
   ) -> Row.PreparedParentPost {
     let author = post.author
@@ -1780,7 +1796,7 @@ final class NativeFeedRowCoordinator {
     let avatarRequest = ImageRequestFactory.avatar(
       avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
     return Row.PreparedParentPost(
-      post: post,
+      postBox: NativeFeedRowPostBox(post, knownLikers: knownLikers),
       postURIString: postURIString,
       authorDIDString: authorDIDString,
       contentAccessibilityIdentifier: "post.\(postURIString)",

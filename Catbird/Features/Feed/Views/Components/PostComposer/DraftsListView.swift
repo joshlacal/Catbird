@@ -1058,6 +1058,9 @@ private struct MinimizedDraftRow: View {
               tone: .info
             )
           }
+          if draft.poll != nil {
+            CatbirdBadge(Text("Poll · On this device"), systemImage: "chart.bar", tone: .info)
+          }
           if let circleName = draft.circleDestination?.name {
             CatbirdBadge(Text(verbatim: circleName), systemImage: "person.2.fill", tone: .accent)
           }
@@ -1188,7 +1191,7 @@ private struct DraftRow: View {
   }
 
   private var hasBadges: Bool {
-    isCurrentlyOpen || draft.circleName != nil || draft.isReply || draft.isQuote || draft.isThread
+    isCurrentlyOpen || draft.hasPoll || draft.circleName != nil || draft.isReply || draft.isQuote || draft.isThread
       || draft.remoteMediaDeviceName != nil
       || (draft.hasMedia && draft.thumbnailURLs.isEmpty)
   }
@@ -1201,6 +1204,9 @@ private struct DraftRow: View {
           systemImage: "pencil",
           tone: .accent
         )
+      }
+      if draft.hasPoll {
+        CatbirdBadge(Text("Poll · On this device"), systemImage: "chart.bar", tone: .info)
       }
       if let circleName = draft.circleName {
         CatbirdBadge(Text(verbatim: circleName), systemImage: "person.2.fill", tone: .accent)
@@ -1254,7 +1260,7 @@ private struct DraftRow: View {
         Image(systemName: "checkmark.icloud")
           .catbirdSymbol(.inline)
           .accessibilityLabel("Synced")
-      } else if isSyncEnabled, draft.isLocalOnly, draft.circleName == nil,
+      } else if isSyncEnabled, draft.isLocalOnly, draft.circleName == nil, !draft.hasPoll,
                 draft.recoveryReason == nil, draft.syncIssue == nil {
         Text(verbatim: "·")
           .accessibilityHidden(true)

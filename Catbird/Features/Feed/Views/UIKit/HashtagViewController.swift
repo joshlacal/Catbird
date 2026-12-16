@@ -258,14 +258,12 @@
 
     private func performInitialSearchFetch(using client: ATProtoClient) async {
       do {
-        let lang = self.state.languageFilter.map { LanguageCodeContainer(languageCode: $0) }
-        let (code, output) = try await client.app.bsky.feed.searchPosts(
-          input: .init(
-            q: "#\(self.tag)",
-            sort: self.state.sortByRecent ? "latest" : "top",
-            lang: lang,
-            limit: 30
-          )
+        let filters = SearchFilterState(
+          sort: self.state.sortByRecent ? .latest : .top,
+          hashtag: self.tag, language: self.state.languageFilter
+        )
+        let (code, output) = try await client.app.bsky.feed.searchPostsV2(
+          input: filters.toSearchPostsV2Parameters(query: "", limit: 30)
         )
         guard !Task.isCancelled else { return }
         guard (200...299).contains(code), let output else {
@@ -299,15 +297,12 @@
       defer { self.state.isLoadingMore = false }
 
       do {
-        let lang = self.state.languageFilter.map { LanguageCodeContainer(languageCode: $0) }
-        let (code, output) = try await client.app.bsky.feed.searchPosts(
-          input: .init(
-            q: "#\(self.tag)",
-            sort: self.state.sortByRecent ? "latest" : "top",
-            lang: lang,
-            limit: 30,
-            cursor: cursor
-          )
+        let filters = SearchFilterState(
+          sort: self.state.sortByRecent ? .latest : .top,
+          hashtag: self.tag, language: self.state.languageFilter
+        )
+        let (code, output) = try await client.app.bsky.feed.searchPostsV2(
+          input: filters.toSearchPostsV2Parameters(query: "", cursor: cursor, limit: 30)
         )
         guard !Task.isCancelled, (200...299).contains(code), let output else { return }
         let settings = await self.appState.buildFilterSettings()

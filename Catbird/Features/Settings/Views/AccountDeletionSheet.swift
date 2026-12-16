@@ -258,7 +258,11 @@ struct AccountDeletionSheet: View {
                 .textSelection(.enabled)
             }
           } footer: {
-            Text("If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account.")
+            if flow.target.purpose == .manageAccount {
+              Text("If the website is signed in to a different account, switch accounts there first.")
+            } else {
+              Text("If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account.")
+            }
           }
         }
 
@@ -415,7 +419,16 @@ struct AccountDeletionSheet: View {
   private var navigationTitleText: String {
     switch flow.target.purpose {
     case .manageAccount:
-      return String(localized: "Manage Hosted Account", comment: "Navigation title for managing hosted account via provider")
+      switch flow.target.managementAction {
+      case .general:
+        return String(localized: "Manage Hosted Account", comment: "Navigation title for managing hosted account via provider")
+      case .appPasswords:
+        return String(localized: "App Passwords")
+      case .email:
+        return String(localized: "Account Email")
+      case .recovery:
+        return String(localized: "Reset Password")
+      }
     case .eraseCatbirdData:
       return String(localized: "Erase Catbird Data", comment: "Navigation title for erasing Catbird cloud and local data")
     case .deletionOptions:
@@ -448,12 +461,33 @@ struct AccountDeletionSheet: View {
     if flow.target.purpose == .deletionOptions {
       return destination.kind == .accountSettings ? "Continue Account Deletion" : "Open Hosting Provider Website"
     }
-    return destination.kind == .accountSettings ? "Open Account Settings" : "Open Hosting Provider Website"
+    switch destination.kind {
+    case .blueskyAppPasswords: return String(localized: "Open App Passwords on Bluesky")
+    case .passwordReset: return String(localized: "Open Password Reset")
+    case .accountSettings: return String(localized: "Open Account Settings")
+    case .providerWebsite: return String(localized: "Open Hosting Provider Website")
+    }
   }
 
   private var handoffExplanation: String {
     if flow.target.purpose == .deletionOptions {
       return "If your external hosting provider uses passwordless OAuth and does not accept password confirmation above, you can also complete deletion on your provider’s website."
+    }
+    switch flow.target.managementAction {
+    case .appPasswords:
+      if flow.destination?.kind == .blueskyAppPasswords {
+        return String(localized: "Review, create, or revoke app passwords on Bluesky. Keep each app password private.")
+      }
+      return String(localized: "Look for App Passwords in your provider’s security settings. Some providers don’t offer them.")
+    case .email:
+      return String(localized: "Open your provider’s account settings to verify or change your email address. Enter any confirmation code on the provider’s website.")
+    case .recovery:
+      if flow.destination?.kind == .passwordReset {
+        return String(localized: "Request a password reset from Bluesky and finish it on their website.")
+      }
+      return String(localized: "Use your provider’s sign-in or account recovery options to reset your password. For passwordless accounts, follow the provider’s recovery instructions.")
+    case .general:
+      break
     }
     if flow.destination?.kind == .providerWebsite {
       return "Open your hosting provider’s website and look for account settings to manage your handle, email, or sign-in options."
@@ -484,6 +518,9 @@ struct AccountDeletionSheet: View {
     case .ready, .cancelled, .opening:
       return nil
     case .opened:
+      if flow.target.purpose == .manageAccount {
+        return String(localized: "The website opened. Your provider will confirm any changes there.")
+      }
       return "The website opened. Catbird can’t confirm changes or deletion made there."
     case .failed:
       return "Couldn’t open the website. Copy this address into your browser instead:"
@@ -519,7 +556,8 @@ struct AccountDeletionSheet: View {
         return await AccountManagementPageResolver().destination(
           forPDS: pdsURL,
           accountHandle: target.handle,
-          userDID: target.did
+          userDID: target.did,
+          action: target.purpose == .manageAccount ? target.managementAction : .general
         )
       }
       guard !Task.isCancelled else { return }

@@ -105,6 +105,7 @@ struct EditProfileView: View {
   @State private var displayName: String = ""
   @State private var description: String = ""
   @State private var pronouns: String = ""
+  @State private var links: ProfileLinkChanges?
   @State private var website: String = ""
   @State private var avatarImage: PlatformImage?
   @State private var bannerImage: PlatformImage?
@@ -179,7 +180,17 @@ struct EditProfileView: View {
   }
 
   private var hasUnsavedChanges: Bool {
-    draftState.hasUnsavedChanges
+    draftState.hasUnsavedChanges || links?.hasChanges == true
+  }
+
+  private var canEditLinks: Bool {
+    viewModel.isCurrentUser && appState.userDID == viewModel.currentUserDID
+      && !appState.ageAccess.restrictsMatureContent
+  }
+
+  private var linksAreValid: Bool {
+    guard let links, links.hasChanges else { return true }
+    return canEditLinks && links.isValid
   }
 
   var body: some View {
@@ -203,11 +214,21 @@ struct EditProfileView: View {
                 #endif
                 .autocorrectionDisabled()
 
+              if links?.items.isEmpty == false {
+                Text("Catbird shows this website when there are no profile links.")
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.text(.secondary))
+              }
               if let websiteValidationError {
                 Text(websiteValidationError)
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.semantic(.danger))
               }
+            }
+
+            if canEditLinks {
+              ProfileLinksEditor(viewModel: viewModel, changes: $links)
+                .disabled(isUploading)
             }
 
             // Bio
@@ -285,7 +306,7 @@ struct EditProfileView: View {
                 .fontWeight(.semibold)
             }
           }
-          .disabled(isUploading || isOverLimit || !isWebsiteValid)
+          .disabled(isUploading || isOverLimit || !isWebsiteValid || !linksAreValid)
         }
       }
       .photosPicker(
@@ -533,7 +554,7 @@ struct EditProfileView: View {
   }
 
   private var websiteValidationError: String? {
-    guard let normalized = ProfileViewModel.normalizedWebsite(website) else {
+    guard website != initialWebsite, let normalized = ProfileViewModel.normalizedWebsite(website) else {
       return nil
     }
     do {
@@ -633,7 +654,7 @@ struct EditProfileView: View {
   }
 
   private func saveProfile() {
-    guard !isOverLimit, isWebsiteValid else {
+    guard !isOverLimit, isWebsiteValid, linksAreValid else {
       errorMessage = websiteValidationError
       return
     }
@@ -658,16 +679,18 @@ struct EditProfileView: View {
           bannerBlob = try await viewModel.uploadImageBlob(bannerData)
         }
 
-        // Pass every text field (empty strings included) so cleared fields are removed.
+        // Preserve newer repository fields when only the links changed. An
+        // explicit empty string still clears a field the person edited.
         try await viewModel.updateProfile(
-          displayName: displayName,
-          description: description,
-          pronouns: pronouns,
-          website: normalizedWebsite(website) ?? "",
+          displayName: displayName == initialDisplayName ? nil : displayName,
+          description: description == initialDescription ? nil : description,
+          pronouns: pronouns == initialPronouns ? nil : pronouns,
+          website: website == initialWebsite ? nil : (normalizedWebsite(website) ?? ""),
           avatar: avatarBlob,
           banner: bannerBlob,
           removeAvatar: removeAvatar && avatarBlob == nil,
-          removeBanner: removeBanner && bannerBlob == nil
+          removeBanner: removeBanner && bannerBlob == nil,
+          linkChanges: links?.hasChanges == true ? links : nil
         )
 
         await MainActor.run {
@@ -677,7 +700,9 @@ struct EditProfileView: View {
       } catch {
         await MainActor.run {
           isUploading = false
-          if let updateError = error as? ProfileViewModel.ProfileUpdateError {
+          if let linkError = error as? ProfileLinkError {
+            errorMessage = linkError.errorDescription
+          } else if let updateError = error as? ProfileViewModel.ProfileUpdateError {
             errorMessage = updateError.errorDescription
           } else {
             errorMessage = UserFacingError.message(for: error, action: "save your profile")

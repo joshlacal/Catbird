@@ -141,6 +141,9 @@ final class DraftPost {
     })?.text {
       return entryText
     }
+    if draft.poll != nil {
+      return String(localized: "Poll draft")
+    }
     let imageCount = draft.mediaItems.isEmpty
       ? draft.threadEntries.reduce(0) { $0 + $1.mediaItems.count }
       : draft.mediaItems.count

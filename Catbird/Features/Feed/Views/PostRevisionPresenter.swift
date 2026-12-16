@@ -12,6 +12,7 @@ extension Notification.Name {
 
 struct PostRevisionPresenter: ViewModifier {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var state: PostState
   let viewModel: PostViewModel
   let menu: PostContextMenuViewModel
@@ -20,7 +21,9 @@ struct PostRevisionPresenter: ViewModifier {
     content.sheet(item: $state.revisionSheet) { request in
       switch request {
       case .edit:
-        PostEditSheet(post: state.currentPost) { updated in
+        PostComposerViewUIKit(
+          editing: state.currentPost, appState: appState, editingSession: sceneContext.composerEditingSession
+        ) { updated in
           guard updated.author.did.didString() == appState.userDID else { return }
           if state.currentPost.uri == updated.uri {
             state.currentPost = updated

@@ -100,6 +100,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public var profileCursor: String?
   public var feedCursor: String?
   public var starterPackCursor: String?
+  private var usesLegacyPackSearch = false
 
   // MARK: - Saved Searches
   public var savedSearches: [SavedSearch] = []
@@ -560,27 +561,22 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     suggestedUsersGeneration &+= 1
     let generation = suggestedUsersGeneration
 
-    do {
-      let catParam = category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      let input = AppBskyUnspeccedGetSuggestedUsers.Parameters(
-        category: catParam?.isEmpty == false ? catParam : nil,
-        limit: 25
-      )
-      let (statusCode, response) = try await BlueskyTopicsHeader.perform(client: client) {
-        try await client.app.bsky.unspecced.getSuggestedUsers(input: input)
-      }
-      guard generation == self.suggestedUsersGeneration else { return }
-      if statusCode == 200, let actorsResponse = response {
-        suggestedProfiles = actorsResponse.actors
-      } else {
-        suggestedProfiles = []
-      }
-    } catch {
-      guard generation == self.suggestedUsersGeneration else { return }
-      logger.error("Error fetching suggested users: \(error.localizedDescription)")
+    let viewer = appState.userDID
+    defer {
+      if generation == suggestedUsersGeneration { isSuggestedProfilesLoading = false }
     }
-    if generation == self.suggestedUsersGeneration {
-      isSuggestedProfilesLoading = false
+    do {
+      let actors = try await DiscoverySuggestions.people(client: client, surface: .init(category: category))
+      guard !Task.isCancelled, generation == suggestedUsersGeneration,
+            !appState.isAccountSwitchSuspended, viewer == appState.userDID,
+            appState.atProtoClient === client else { return }
+      suggestedProfiles = DiscoverySuggestions.visiblePeople(
+        actors, account: viewer, policy: appState.moderationPolicy
+      )
+    } catch {
+      guard !Task.isCancelled, generation == suggestedUsersGeneration else { return }
+      // A failed same-category refresh keeps the last good suggestions.
+      logger.debug("Suggested accounts unavailable")
     }
   }
 
@@ -1134,33 +1130,44 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   // MARK: - Starter Pack Search (G01)
 
+  /// Cursors are endpoint-specific. Select the legacy endpoint only on an
+  /// unsupported first request, and keep that endpoint for subsequent pages.
+  private func starterPackPage(
+    client: ATProtoClient, query: String, cursor: String?, legacy: Bool
+  ) async throws -> (rows: [AppBskyGraphDefs.StarterPackViewBasic], cursor: String?, legacy: Bool) {
+    if !legacy {
+      do {
+        let (code, response) = try await client.app.bsky.graph.searchStarterPacksV2(
+          input: .init(q: query, limit: 25, cursor: cursor)
+        )
+        guard (200...299).contains(code), let response else {
+          throw Petrel.NetworkError.responseError(statusCode: code)
+        }
+        return (response.starterPacks.map(DiscoverySuggestions.summary), response.cursor, false)
+      } catch {
+        guard cursor == nil, DiscoverySuggestions.unsupported(error) else { throw error }
+        try Task.checkCancellation()
+      }
+    }
+    let (code, response) = try await client.app.bsky.graph.searchStarterPacks(
+      input: .init(q: query, limit: 25, cursor: cursor)
+    )
+    guard (200...299).contains(code), let response else { throw NetworkError.serverError(code) }
+    return (response.starterPacks, response.cursor, true)
+  }
+
   private func searchStarterPacks(
     client: ATProtoClient,
     request: SearchRequestSnapshot,
     cursor: String?
   ) async {
     do {
-      let input = AppBskyGraphSearchStarterPacks.Parameters(
-        q: request.query,
-        limit: 25,
-        cursor: cursor
-      )
-      let (responseCode, response) = try await client.app.bsky.graph.searchStarterPacks(input: input)
-
+      let page = try await starterPackPage(client: client, query: request.query, cursor: cursor, legacy: false)
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
-      guard case .success = SearchHTTPResponseClassification.classify(statusCode: responseCode, payload: response),
-            let packsResponse = response
-      else {
-        let failureError = NetworkError.serverError(responseCode)
-        logger.error("Search starter packs failed with status \(responseCode)")
-        searchError = failureError
-        starterPackResults = []
-        starterPackCursor = nil
-        return
-      }
-
-      starterPackResults = packsResponse.starterPacks
-      starterPackCursor = packsResponse.cursor
+      usesLegacyPackSearch = page.legacy
+      var seen: Set<ATProtocolURI> = []
+      starterPackResults = page.rows.filter { seen.insert($0.uri).inserted }
+      starterPackCursor = page.cursor
     } catch {
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
       logger.error("Error searching starter packs: \(error.localizedDescription)")
@@ -1179,27 +1186,13 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     else { return }
 
     do {
-      let input = AppBskyGraphSearchStarterPacks.Parameters(
-        q: request.query,
-        limit: 25,
-        cursor: cursor
+      let page = try await starterPackPage(
+        client: client, query: request.query, cursor: cursor, legacy: usesLegacyPackSearch
       )
-      let (responseCode, response) = try await client.app.bsky.graph.searchStarterPacks(input: input)
-
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
-      guard case .success = SearchHTTPResponseClassification.classify(statusCode: responseCode, payload: response),
-            let packsResponse = response
-      else {
-        let failureError = NetworkError.serverError(responseCode)
-        logger.error("Error loading more starter packs: HTTP \(responseCode)")
-        loadMoreError = failureError
-        return
-      }
-
-      let existing = Set(starterPackResults.map { $0.uri.uriString() })
-      let newOnes = packsResponse.starterPacks.filter { !existing.contains($0.uri.uriString()) }
-      starterPackResults.append(contentsOf: newOnes)
-      starterPackCursor = packsResponse.cursor
+      var seen = Set(starterPackResults.map { $0.uri })
+      starterPackResults.append(contentsOf: page.rows.filter { seen.insert($0.uri).inserted })
+      starterPackCursor = page.cursor
     } catch {
       guard requestGeneration.accepts(request), !Task.isCancelled else { return }
       logger.error("Error loading more starter packs: \(error.localizedDescription)")

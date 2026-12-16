@@ -5,6 +5,56 @@ import Testing
 
 @Suite("Post editing")
 struct PostEditTests {
+  #if DEBUG && os(iOS)
+  @MainActor
+  @Test func lazyRevisionPreservesLanguageTagsAndEmbed() async throws {
+    let base = SocialActionsFixtureData.original
+    let raw = ATProtoData.object([
+      "$type": .string("app.bsky.feed.post"),
+      "text": .string("Photo"),
+      "langs": .array([.string("pt-BR"), .string("zh-Hant")]),
+      "embed": .object(["$type": .string("app.bsky.embed.images")])
+    ])
+    let post = AppBskyFeedDefs.PostView(
+      uri: base.uri, cid: base.cid, author: base.author, record: .data(raw), indexedAt: base.indexedAt
+    )
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let state = AppState(userDID: post.author.did.didString(), client: client)
+    let revision = ComposerRevision(post: post) { _ in }
+    let editor = revision.makeEditor(appState: state)
+    #expect(!revision.hasChanges(in: editor))
+    #expect(editor.selectedLanguages.map(\.languageTag) == ["pt-BR", "zh-Hant"])
+    revision.updateText(NSAttributedString(string: ""), in: editor)
+    #expect(revision.canSave(editor, now: post.indexedAt.date.addingTimeInterval(30)))
+    let updated = try revision.draft(from: editor).applying(to: raw)
+    #expect(updated["langs"] == raw["langs"])
+    #expect(updated["embed"] == raw["embed"])
+  }
+
+  @MainActor
+  @Test func publishedRevisionDoesNotClaimADraftAndCannotResubmit() async {
+    let post = SocialActionsFixtureData.original
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let state = AppState(userDID: post.author.did.didString(), client: client)
+    let revision = ComposerRevision(post: post) { _ in }
+    let editor = revision.makeEditor(appState: state)
+    let opened = post.indexedAt.date.addingTimeInterval(60)
+    #expect(editor.editingSession == nil)
+    #expect(!editor.ownsEditingDraft)
+    #expect(editor.postText == revision.original.text)
+    #expect(!revision.hasChanges(in: editor))
+    #expect(!revision.canSave(editor, now: opened))
+
+    revision.updateText(NSAttributedString(string: "The kingfisher is back by the river."), in: editor)
+    #expect(revision.hasChanges(in: editor))
+    #expect(revision.draft(from: editor).text == editor.richAttributedText.string)
+    #expect(revision.canSave(editor, now: opened))
+    #expect(!revision.canSave(editor, now: post.indexedAt.date.addingTimeInterval(PostEditPolicy.window)))
+    revision.unconfirmed = true
+    #expect(!revision.canSave(editor, now: opened))
+  }
+  #endif
+
   @MainActor
   @Test func mergingEngagementKeepsHistoryAccessible() async throws {
     let base = PostViewModelTestFixtures.testPost

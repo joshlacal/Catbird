@@ -96,18 +96,38 @@ struct SearchFilterWiringTests {
     #expect(pagination.contains("cursor: cursor"))
   }
 
+  @Test("Hashtag pages preserve the tag and language and map Latest to recent")
+  func hashtagPages() {
+    let filters = SearchFilterState(sort: .latest, hashtag: "#猫", language: "ja")
+    let page = filters.toSearchPostsV2Parameters(query: "", cursor: "next", limit: 30)
+    #expect(page.query == nil)
+    #expect(page.hashtags == ["猫"])
+    #expect(page.languages?.count == 1)
+    #expect(page.sort == "recent")
+    #expect(page.cursor == "next")
+  }
+
   @Test("starter pack search uses generated graph endpoint and cursor")
   func starterPackSearchUsesGeneratedGraphEndpointAndCursor() throws {
     let source = try sourceFile("Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift")
 
-    let starterPackSearch = try #require(functionBody("private func searchStarterPacks", in: source))
-    #expect(starterPackSearch.contains("client.app.bsky.graph.searchStarterPacks"))
-    #expect(starterPackSearch.contains("starterPackResults = packsResponse.starterPacks"))
-    #expect(starterPackSearch.contains("starterPackCursor = packsResponse.cursor"))
+    let page = try #require(functionBody("private func starterPackPage", in: source))
+    #expect(page.contains("client.app.bsky.graph.searchStarterPacksV2("))
+    #expect(page.contains("response.starterPacks.map(DiscoverySuggestions.summary)"))
+    #expect(page.contains("guard cursor == nil, DiscoverySuggestions.unsupported(error)"))
+    #expect(page.contains("client.app.bsky.graph.searchStarterPacks("))
+
+    let initial = try #require(functionBody("private func searchStarterPacks", in: source))
+    #expect(initial.contains("starterPackPage("))
+    #expect(initial.contains("legacy: false"))
+    #expect(initial.contains("usesLegacyPackSearch = page.legacy"))
+    #expect(initial.contains("starterPackCursor = page.cursor"))
 
     let pagination = try #require(functionBody("private func loadMoreStarterPacks", in: source))
-    #expect(pagination.contains("client.app.bsky.graph.searchStarterPacks"))
-    #expect(pagination.contains("starterPackCursor = packsResponse.cursor"))
+    #expect(pagination.contains("starterPackPage("))
+    #expect(pagination.contains("cursor: cursor, legacy: usesLegacyPackSearch"))
+    #expect(pagination.contains("Set(starterPackResults.map"))
+    #expect(pagination.contains("starterPackCursor = page.cursor"))
   }
 
   @Test("filter changes and full searches reset pagination")

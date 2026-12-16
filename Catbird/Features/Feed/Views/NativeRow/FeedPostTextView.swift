@@ -222,7 +222,8 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   /// while the menu is shown. Only web links have a menu.
   private func linkMenuTarget(at point: CGPoint) -> LinkPreviewContextMenu.Target? {
     guard linkPreviewBrowser != nil, let layout = hitTestLayout,
-      let run = linkRun(at: point, in: layout), URLSchemePolicy.isWeb(run.url)
+      let run = linkRun(at: point, in: layout), URLSchemePolicy.isValidatedWebURL(run.url),
+      PostLinkWarning(url: run.url, label: layout.text.attributedSubstring(from: run.range).string) == nil
     else { return nil }
     return LinkPreviewContextMenu.Target(url: run.url, rects: rects(of: run.range))
   }
@@ -235,8 +236,8 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
 
   /// Opens the link under `point`, if any.
   func activateLink(at point: CGPoint) {
-    guard let url = link(at: point) else { return }
-    onOpenLink?(url)
+    guard let layout = hitTestLayout, let run = linkRun(at: point, in: layout) else { return }
+    _ = openLink(run.url, range: run.range)
   }
 
   /// The rectangles, in this view's coordinates, that the text of `range` occupies; one per line.
@@ -302,9 +303,7 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
     if let cachedLinkActions { return cachedLinkActions }
     let actions = linkRuns.map { run in
       UIAccessibilityCustomAction(name: run.name) { [weak self] _ in
-        guard let onOpenLink = self?.onOpenLink else { return false }
-        onOpenLink(run.url)
-        return true
+        self?.openLink(run.url, range: run.range) ?? false
       }
     }
     cachedLinkActions = actions
@@ -349,8 +348,31 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
     return path.isEmpty ? nil : UIAccessibility.convertToScreenCoordinates(path, in: self)
   }
 
-  fileprivate func openLink(_ url: URL) -> Bool {
-    guard let onOpenLink else { return false }
+  /// Taps, VoiceOver actions and the Links rotor take the same path. A reused row must
+  /// never open a URL from an accessibility element belonging to the previous post.
+  fileprivate func openLink(_ url: URL, range: NSRange) -> Bool {
+    guard let onOpenLink, let text = attributedText, range.location < text.length else { return false }
+    var currentRange = NSRange()
+    let target = text.attribute(
+      .feedLink, at: range.location, longestEffectiveRange: &currentRange,
+      in: NSRange(location: 0, length: text.length)
+    ) as? URL
+    guard target == url, currentRange == range else { return false }
+    if URLSchemePolicy.isWeb(url) {
+      guard URLSchemePolicy.isValidatedWebURL(url) else { return false }
+      if let warning = PostLinkWarning(url: url, label: text.attributedSubstring(from: range).string) {
+        guard var presenter = window?.rootViewController else { return false }
+        while let presented = presenter.presentedViewController { presenter = presented }
+        guard isDescendant(of: presenter.view), !presenter.isBeingDismissed else { return false }
+        let alert = UIAlertController(title: warning.title, message: warning.message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Open Link"), style: .default) { _ in
+          onOpenLink(url)
+        })
+        presenter.present(alert, animated: true)
+        return true
+      }
+    }
     onOpenLink(url)
     return true
   }
@@ -414,7 +436,7 @@ private final class LinkAccessibilityElement: UIAccessibilityElement {
   }
 
   override func accessibilityActivate() -> Bool {
-    textView?.openLink(url) ?? false
+    textView?.openLink(url, range: range) ?? false
   }
 }
 #endif

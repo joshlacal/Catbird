@@ -18,21 +18,32 @@ struct SocialActionsUIFixture: View {
   @State private var fixtureSendCount = 0
   @State private var preview: Preview?
   private enum Preview: String, Identifiable {
-    case edit, image, history
+    case edit, image, history, poll
     var id: String { rawValue }
   }
   @State private var showingDrafts = false
   @State private var fixtureContainer: ModelContainer?
 
   var body: some View {
+    // These two settings flows must bypass even the existing fixture's mock session,
+    // profile transport and preference store.
+    if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"],
+      let mode = SocialPermissionFixture.Mode(rawValue: value) {
+      SocialPermissionFixture(mode: mode)
+    } else {
+      actionsContent
+    }
+  }
+
+  private var actionsContent: some View {
     NavigationStack {
       if let appState, let sceneContext {
         ScrollView {
           VStack(alignment: .leading, spacing: 20) {
             Text(verbatim: "Post actions")
-              .font(.title2.bold())
+              .appFont(AppTextRole.title2.weight(.bold))
             Text(verbatim: "A quiet afternoon by the water. A post to share with a friend.")
-              .font(.body)
+              .appFont(AppTextRole.body)
             HStack {
               Text(verbatim: "@river.test")
                 .foregroundStyle(.secondary)
@@ -46,7 +57,7 @@ struct SocialActionsUIFixture: View {
             }
             Divider()
             Text(result)
-              .font(.callout)
+              .appFont(AppTextRole.callout)
               .textSelection(.enabled)
               .accessibilityIdentifier("socialFixtureResult")
             if stagedPost != nil {
@@ -82,7 +93,15 @@ struct SocialActionsUIFixture: View {
           Group {
             switch target {
             case .edit:
-              PostEditSheet(post: SocialActionsFixtureData.original) { _ in }
+              PostComposerViewUIKit(
+                editing: SocialActionsFixtureData.original, appState: appState,
+                editingSession: sceneContext.composerEditingSession
+              ) { _ in }
+            case .poll:
+              PostComposerViewUIKit(
+                restoringFromDraft: SocialActionsFixtureData.pollDraft, appState: appState,
+                editingSession: sceneContext.composerEditingSession
+              )
             case .image:
               PostImageShareSheet(post: SocialActionsFixtureData.post)
             case .history:
@@ -193,6 +212,61 @@ struct SocialActionsUIFixture: View {
   }
 }
 
+/// Passive production sections with no AppState, coordinator, account, or OAuth session.
+/// Every action stays local, including retry and backup navigation.
+private struct SocialPermissionFixture: View {
+  enum Mode: String {
+    case chat, circle
+    case unreadableBackup = "circle-backup"
+  }
+
+  let mode: Mode
+  @State private var showingExplanation = false
+  @State private var name = "River walks"
+  @State private var members = [SocialActionsFixtureData.post.author]
+
+  var body: some View {
+    NavigationStack {
+      if mode == .chat {
+        SettingsFocusedForm(initialFocus: nil) {
+          Section { LabeledContent("Applies to", value: "@viewer.test") }
+          EncryptedChatAccessSection(
+            isOptedIn: Binding(get: { true }, set: { _ in explain() }),
+            busy: false, missingGrant: true, allowAccess: explain
+          )
+        }
+        .navigationTitle("Messages")
+      } else {
+        Form {
+          NewCircleFields(name: $name, selectedMembers: $members, addMembers: explain)
+          Section("Encryption") {
+            NewCircleEncryptionSummary(
+              supportsImages: true, needsPermission: mode == .circle && !members.isEmpty,
+              eligibilityMessage: mode == .unreadableBackup ? CircleManagementCopy.archiveUnreadable : nil,
+              hasDetails: mode == .unreadableBackup, checkMembers: explain, openBackups: explain
+            )
+          }
+          NewCirclePrivacySection()
+        }
+        .navigationTitle("New Circle")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: explain) }
+          ToolbarItem(placement: .confirmationAction) { Button("Create", action: explain) }
+        }
+      }
+    }
+    .dynamicTypeSize(ProcessInfo.processInfo.arguments.contains("--social-large-text") ? .accessibility3 : .large)
+    .alert("Offline preview", isPresented: $showingExplanation) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("No permissions were requested and no account data changed.")
+    }
+  }
+
+  private func explain() { showingExplanation = true }
+}
+
 /// The production profile screen for the fixture's Germ profile, loaded through
 /// `SocialFixtureProtocol`.
 private struct SocialFixtureProfile: View {
@@ -278,6 +352,12 @@ enum SocialActionsFixtureData {
   }
 
   static let viewerDID = "did:plc:socialfixtureviewer"
+  static var pollDraft: PostComposerDraft {
+    var question = draft("Which bird should we look for on our next river walk?")
+    question.poll = CatbirdPollDraft(options: [.init(text: "Kingfisher"), .init(text: "Great blue heron")])
+    return question
+  }
+
   static func draft(_ text: String) -> PostComposerDraft {
     PostComposerDraft(
       postText: text, mediaItems: [], videoItem: nil, selectedGif: nil,

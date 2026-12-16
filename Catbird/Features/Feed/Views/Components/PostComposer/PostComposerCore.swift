@@ -31,6 +31,7 @@ extension PostComposerViewModel {
     // MARK: - Post Management
 
     func resetPost() {
+        poll = nil
         isUpdatingText = true
         defer { isUpdatingText = false }
 
@@ -102,6 +103,7 @@ extension PostComposerViewModel {
     }
 
     func removeThreadPost(at index: Int) {
+        guard index != 0 || poll == nil else { return }
         guard threadEntries.count > 1 && threadEntries.indices.contains(index) else { return }
 
         threadEntries.remove(at: index)
@@ -139,6 +141,12 @@ extension PostComposerViewModel {
     }
 
     var submitValidationState: PostComposerSubmitValidationState {
+        if let issue = topicIssue {
+            return PostComposerSubmitValidationState(canSubmit: false, reason: .topic(issue))
+        }
+        if poll != nil {
+            return PostComposerSubmitValidationState(canSubmit: false, reason: .pollDraftOnly)
+        }
         if isPosting {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .posting)
         }
@@ -439,6 +447,7 @@ extension PostComposerViewModel {
 
     @MainActor
     func handleMediaPaste(_ items: [NSItemProvider]) async {
+        guard !isEditingPollPost else { return }
         // A post carries images or one video, never both.
         if let videoProvider = items.first(where: { Self.pastedMovieType(in: $0) != nil }) {
             if items.count > 1 {
@@ -694,6 +703,7 @@ extension PostComposerViewModel {
         guard appState.userDID == accountDID, !appState.isAccountSwitchSuspended else {
             throw CancellationError()
         }
+        guard draft.poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
         guard draft.circleDestination == nil else {
             throw CircleError.invalidParameter("Offline outbox retries are only supported for public posts.")
         }
@@ -775,6 +785,8 @@ extension PostComposerViewModel {
 
     @discardableResult
     func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+        guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
+        if let issue = topicIssue { throw issue }
         let submitSignpost = PerformanceSignposts.beginInterval("ComposerSubmit")
         defer { PerformanceSignposts.endInterval("ComposerSubmit", submitSignpost) }
 
@@ -979,6 +991,7 @@ extension PostComposerViewModel {
             postgateEmbeddingRules: postgateRules,
             perPostLanguages: perPostLanguages,
             perPostHashtags: perPostHashtags,
+            perPostTopics: validEntries.map(\.topic),
             preassignedRKeys: recordKeys,
             expectedAccountDID: appState.userDID,
             playFeedback: playFeedback
@@ -1063,6 +1076,8 @@ extension PostComposerViewModel {
 
     @discardableResult
     func createPost(recordKey: String? = nil, playFeedback: Bool = true) async throws -> Bool {
+        guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
+        if let issue = topicIssue { throw issue }
         try appState.ageAccess.require(.generalContent)
         guard !isSubmissionActive else { throw editingOwnershipError() }
         let submissionSnapshot = captureEditingSnapshot()
@@ -1189,6 +1204,7 @@ extension PostComposerViewModel {
                 languages: selectedLanguages,
                 metadata: [:],
                 hashtags: outlineTags,
+                topic: selectedTopic,
                 facets: facets,
                 parentPost: parentPost,
                 selfLabels: selfLabels,
@@ -1315,6 +1331,7 @@ extension PostComposerViewModel {
     }
 
     func selectGif(_ gif: TenorGif) {
+        guard !isEditingPollPost else { return }
         selectedGif = gif
         showingGifPicker = false
         // Clear other media when GIF is selected
@@ -1424,6 +1441,7 @@ extension PostComposerViewModel {
     }
 
     func removeThreadEntry(at index: Int) {
+        guard index != 0 || poll == nil else { return }
         guard threadEntries.count > 1, threadEntries.indices.contains(index) else { return }
         // The live editor holds the active entry's text; save it before indices shift.
         updateCurrentThreadEntry()
@@ -1451,6 +1469,8 @@ extension PostComposerViewModel {
     }
 
     func moveThreadEntry(from sourceIndex: Int, to destinationIndex: Int) {
+        // The question belongs to the first post. Moving it would attach options to unrelated text.
+        guard poll == nil || (sourceIndex != 0 && destinationIndex != 0) else { return }
         guard sourceIndex != destinationIndex,
               threadEntries.indices.contains(sourceIndex),
               threadEntries.indices.contains(destinationIndex) else { return }

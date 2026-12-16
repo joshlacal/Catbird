@@ -126,6 +126,8 @@ struct MessageRequestsScreen: View {
   @State private var noteDraft: MLSDirectComposeDraft?
   @State private var showingChatSettings = false
   @State private var showingDeclineAll = false
+  @State private var withdrawalCandidate: ChatBskyGroupDefs.JoinRequestConvoView?
+  @State private var isUpdatingBluesky = false
 
   init(
     store: any MessageRequestsStore,
@@ -199,7 +201,24 @@ struct MessageRequestsScreen: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Every pending Bluesky request will be removed. Encrypted requests are not affected.")
+      Text("This declines incoming Bluesky requests. Your outgoing join requests and encrypted chats stay unchanged.")
+    }
+    .confirmationDialog(
+      "Withdraw Join Request?",
+      isPresented: Binding(get: { withdrawalCandidate != nil }, set: { if !$0 { withdrawalCandidate = nil } }),
+      titleVisibility: .visible,
+      presenting: withdrawalCandidate
+    ) { request in
+      Button("Withdraw Request", role: .destructive) {
+        Task {
+          isUpdatingBluesky = true
+          defer { isUpdatingBluesky = false }
+          await store.withdrawJoinRequest(convoID: request.convoId)
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { request in
+      Text("You’ll need to request to join “\(request.name)” again if you change your mind.")
     }
     .sheet(item: $legacyBlockCandidate) { item in
       if let sender = item.sender {
@@ -254,11 +273,29 @@ struct MessageRequestsScreen: View {
           }
         }
       }
+      if !store.outgoingJoinRequests.isEmpty {
+        Section("Sent Group Requests") {
+          ForEach(store.outgoingJoinRequests, id: \.convoId) { request in
+            VStack(alignment: .leading, spacing: Space.xs) {
+              Text(verbatim: request.name)
+                .appFont(AppTextRole.body.weight(.semibold))
+              Text("Waiting for approval from @\(request.owner.handle.description)")
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(.secondary)
+              Button("Withdraw Request", role: .destructive) { withdrawalCandidate = request }
+                .buttonStyle(.borderless)
+                .frame(minHeight: ControlHeight.minHitTarget)
+                .disabled(isUpdatingBluesky || store.isLoading)
+                .accessibilityIdentifier("messageRequests.withdraw.\(request.convoId)")
+            }
+          }
+        }
+      }
       invitationNoteSections
     }
     .modifier(MessageRequestsListStyle())
-    .animation(.default, value: store.blueskyRequests.map(\.id))
-    .animation(.default, value: store.encryptedRequests.map(\.id))
+    .catbirdAnimation(Motion.enter, value: store.blueskyRequests.map(\.id))
+    .catbirdAnimation(Motion.enter, value: store.encryptedRequests.map(\.id))
     .accessibilityIdentifier("messageRequests.list")
   }
 
@@ -379,6 +416,18 @@ struct MessageRequestsScreen: View {
         }
         .disabled(store.isLoading)
         .keyboardShortcut("r", modifiers: .command)
+        if store.hasUnreadBlueskyRequests {
+          Button {
+            Task {
+              isUpdatingBluesky = true
+              defer { isUpdatingBluesky = false }
+              await store.markBlueskyRequestsRead()
+            }
+          } label: {
+            Label("Mark Bluesky Requests as Read", systemImage: "envelope.open")
+          }
+          .disabled(isUpdatingBluesky || store.isLoading)
+        }
         if !store.blueskyRequests.isEmpty {
           Button(role: .destructive) {
             showingDeclineAll = true

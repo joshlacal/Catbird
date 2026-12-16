@@ -126,7 +126,13 @@
       ) { [weak self] _ in
         self?.presentAddToList(for: profile)
       }
-      sections.append(UIMenu(options: .displayInline, children: [addToListAction]))
+      let packAction = UIAction(
+        title: String(localized: "Add to Starter Packs"),
+        image: UIImage(systemName: "person.3")
+      ) { [weak self] _ in
+        self?.presentHostedSheet(StarterPackMembershipSheet(profile: profile))
+      }
+      sections.append(UIMenu(options: .displayInline, children: [addToListAction, packAction]))
       return sections
     }
 

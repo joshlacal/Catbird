@@ -57,6 +57,14 @@ struct StarterPackProfilesStep: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             
+            if !draft.optedOutDIDs.isEmpty {
+                CatbirdNotice(
+                    tone: .info,
+                    message: Text("People who opted out are hidden from the public pack. Saving your edits removes them from its list.")
+                )
+                .padding(.horizontal, Space.screenMargin)
+            }
+
             // Header stats
             HStack {
                 Text(
@@ -157,6 +165,8 @@ struct StarterPackProfilesStep: View {
                 Text("You", comment: "Badge indicating the search result row belongs to the current signed-in user.")
                     .appFont(AppTextRole.caption)
                     .foregroundColor(.secondary)
+            } else if draft.optedOutDIDs.contains(profile.did) {
+                CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
             } else if isSelected {
                 CatbirdIconButton(
                     systemImage: "checkmark",

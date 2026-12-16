@@ -22,6 +22,7 @@
     struct AccessibilityShape: Equatable {
       let hasParent: Bool
       let hasRepost: Bool
+      let hasKnownLikers: Bool
       let hasReplyIndicator: Bool
       let hasImageGrid: Bool
       let hasExternalEmbed: Bool
@@ -32,6 +33,7 @@
       static let plain = AccessibilityShape(
         hasParent: false,
         hasRepost: false,
+        hasKnownLikers: false,
         hasReplyIndicator: false,
         hasImageGrid: false,
         hasExternalEmbed: false,
@@ -65,6 +67,7 @@
     let headerView = FeedPostHeaderLineView()
     let textView = FeedPostTextView()
     let actionBar = FeedActionBarView.dequeueReusable()
+    var knownLikersControl: FeedKnownLikersControl?
     let optionsButton = PostOptionsMenuButtonView.dequeueReusable()
     let optionsGlyph = UIImageView(image: UIImage(systemName: "ellipsis"))
 
@@ -165,6 +168,7 @@
       toggleRepost: { [weak self] in self?.resolvedActionBarActions()?.toggleRepost() },
       quote: { [weak self] in self?.resolvedActionBarActions()?.quote() },
       toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
+      shortcuts: { [weak self] in self?.resolvedActionBarActions()?.shortcuts() },
       sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
       copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
       canShareImage: { [weak self] in self?.resolvedActionBarActions()?.canShareImage() == true },
@@ -249,6 +253,7 @@
       let shape = AccessibilityShape(
         hasParent: hasParent,
         hasRepost: hasRepost,
+        hasKnownLikers: knownLikersControl?.isHidden == false,
         hasReplyIndicator: currentPostFlags.hasReplyIndicator,
         hasImageGrid: currentPostFlags.hasImageGrid,
         hasExternalEmbed: currentPostFlags.hasExternalEmbed,
@@ -278,6 +283,7 @@
       if currentPostFlags.hasVideoEmbed, let videoEmbedView { postElements.append(videoEmbedView) }
       if currentPostFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
       postElements.append(actionBar)
+      if let knownLikersControl, !knownLikersControl.isHidden { postElements.append(knownLikersControl) }
       return postElements
     }
 
@@ -322,6 +328,7 @@
         shadowObservation.replace(with: nil)
       }
       avatarView.prepareForCellReuse()
+      knownLikersControl?.clear()
       hideReplyIndicatorIfNeeded()
       hideAllEmbedsIfNeeded()
       textView.onOpenLink = nil
@@ -340,6 +347,7 @@
     func clearContent() {
       textView.attributedText = nil
       avatarView.prepareForReuse()
+      knownLikersControl?.clear()
       imageGridView?.clearImages()
       externalEmbedView?.clearImages()
       quoteCardView?.clearImages()

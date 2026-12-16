@@ -77,10 +77,16 @@ public struct StarterPackWizardView: View {
     
     public init(
         mode: WizardMode = .create,
+        initialMember: AppBskyActorDefs.ProfileViewBasic? = nil,
         onCompletion: ((ATProtocolURI) -> Void)? = nil
     ) {
         self.mode = mode
         self.onCompletion = onCompletion
+        if case .create = mode, let initialMember {
+            let seed = StarterPackDraft(profiles: [initialMember])
+            _draft = State(initialValue: seed)
+            _initialDraft = State(initialValue: seed)
+        }
     }
     
     public var body: some View {
@@ -394,6 +400,7 @@ public struct StarterPackWizardView: View {
             let items = try await StarterPackService.shared.fetchAllMembers(client: client, listUri: list.uri)
             var seen = Set<String>()
             let profiles = items
+                .filter { $0.subjectOptedOut != true }
                 .map { Self.basicProfile(from: $0.subject) }
                 .filter { seen.insert($0.did.didString()).inserted }
             let loadedDraft = StarterPackDraft(
@@ -427,12 +434,15 @@ public struct StarterPackWizardView: View {
         
         let initialFeeds: [AppBskyFeedDefs.GeneratorView] = pack.feeds ?? []
         var initialProfiles: [AppBskyActorDefs.ProfileViewBasic] = []
+        var optedOutDIDs: Set<DID> = []
         
         // Fetch all list items
         if let listUri = pack.list?.uri {
             do {
                 let items = try await StarterPackService.shared.fetchAllMembers(client: client, listUri: listUri)
-                initialProfiles = items.map { Self.basicProfile(from: $0.subject) }
+                optedOutDIDs = Set(items.filter { $0.subjectOptedOut == true }.map { $0.subject.did })
+                initialProfiles = items.filter { !optedOutDIDs.contains($0.subject.did) }
+                    .map { Self.basicProfile(from: $0.subject) }
             } catch {
                 logger.error("Failed to preload starter pack members: \(error.localizedDescription)")
                 preloadFailed = true
@@ -440,12 +450,13 @@ public struct StarterPackWizardView: View {
             }
         }
         
-        let loadedDraft = StarterPackDraft(
+        var loadedDraft = StarterPackDraft(
             name: initialName,
             description: initialDesc,
             profiles: initialProfiles,
             feeds: initialFeeds
         )
+        loadedDraft.optedOutDIDs = optedOutDIDs
         self.draft = loadedDraft
         self.initialDraft = loadedDraft
     }

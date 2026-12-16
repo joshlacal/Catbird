@@ -37,8 +37,11 @@ enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
 final class NativeFeedRowPostBox: @unchecked Sendable {
   let post: AppBskyFeedDefs.PostView
 
-  init(_ post: AppBskyFeedDefs.PostView) {
+  let knownLikers: PostKnownLikers?
+
+  init(_ post: AppBskyFeedDefs.PostView, knownLikers: PostKnownLikers? = nil) {
     self.post = post
+    self.knownLikers = knownLikers
   }
 }
 
@@ -53,6 +56,8 @@ struct NativeFeedRowActions {
   let openPostURI: (ATProtocolURI) -> Void
   /// A tap on the avatar or repost banner, with the actor's DID.
   let openProfile: (String) -> Void
+  /// A tap on the hydrated preview of people the viewer follows who liked this post.
+  let openLikes: (String) -> Void
   /// A tap on a mention, hashtag, link run, or external link card.
   let openLink: (URL) -> Void
   /// A tap on an image inside a native image grid (post or quote), opening `EnhancedImageViewer`.
@@ -90,6 +95,7 @@ struct NativeFeedRowActions {
     openPost: @escaping (AppBskyFeedDefs.PostView) -> Void,
     openPostURI: @escaping (ATProtocolURI) -> Void = { _ in },
     openProfile: @escaping (String) -> Void,
+    openLikes: @escaping (String) -> Void = { _ in },
     openLink: @escaping (URL) -> Void,
     openImages: @escaping ([AppBskyEmbedImages.ViewImage], Int) -> Void = { _, _ in },
     openImagesWithZoom: (([AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]) -> Void)? = nil,
@@ -107,6 +113,7 @@ struct NativeFeedRowActions {
     self.openPost = openPost
     self.openPostURI = openPostURI
     self.openProfile = openProfile
+    self.openLikes = openLikes
     self.openLink = openLink
     self.openImages = openImages
     self.openImagesWithZoom = openImagesWithZoom

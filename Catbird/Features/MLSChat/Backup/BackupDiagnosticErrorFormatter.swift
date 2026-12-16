@@ -89,8 +89,25 @@ enum BackupDiagnosticErrorFormatter {
     return formatInternal(raw: raw, fallbackText: localized, combinedLower: combined.lowercased())
   }
 
-  static func format(rawMessage: String) -> FormattedBackupDiagnosticError {
+  static func format(
+    rawMessage: String,
+    establishedMailbox: String? = nil,
+    accountDID: String? = nil
+  ) -> FormattedBackupDiagnosticError {
     let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    // The mailbox URI in status is cached. Only identify a possible cutover
+    // when the current operation also failed to find the mailbox or epoch.
+    if let accountDID, !accountDID.isEmpty,
+      establishedMailbox == "at:space/\(accountDID)/blue.catbird.labyrinth.mailbox/self",
+      ["labyrinth: not found: space", "labyrinth: not found: epoch"].contains(where: trimmed.lowercased().contains)
+    {
+      return FormattedBackupDiagnosticError(
+        summary: String(
+          localized: "Catbird couldn’t find the matching backup on your server. This device remembers an earlier mailbox. Keep this device signed in and contact support before starting over. A fresh backup would erase your existing backup."
+        ),
+        technicalDetail: trimmed
+      )
+    }
     return formatInternal(raw: trimmed, fallbackText: trimmed, combinedLower: trimmed.lowercased())
   }
 
@@ -131,7 +148,18 @@ enum BackupDiagnosticErrorFormatter {
     )
   }
 
+  static func unreadableSessionSummary(forLowercased lower: String) -> String? {
+    if lower.contains("malformed input: state truncated") || lower.contains("malformed input: ambiguous v4 state") {
+      return String(
+        localized: "Catbird couldn’t read the backup information on this device. Check for an app update before trying again. Starting a fresh backup would erase your existing backup.",
+        comment: "The local encrypted backup session could not be decoded. Starting over is destructive."
+      )
+    }
+    return nil
+  }
+
   private static func knownSummary(forLowercased lower: String) -> String? {
+    if let summary = unreadableSessionSummary(forLowercased: lower) { return summary }
     if missingAtprotoKemTokens.contains(where: { lower.contains($0) }) {
       return String(
         localized: "Encrypted chat backups aren’t supported on this account’s server yet because it doesn’t publish an account encryption key (#atproto_kem).",

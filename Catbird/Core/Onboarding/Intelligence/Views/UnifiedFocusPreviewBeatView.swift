@@ -66,6 +66,9 @@ struct UnifiedFocusPreviewBeatView: View {
 
           previewStreamSection
           collapsibleLineupDrawer
+          if viewModel.mode == .newAccountOnboarding {
+            SuggestedStarterPacksSection(interests: viewModel.interestsToPersist)
+          }
         }
         .padding(.horizontal, Space.lg)
         .padding(.top, Space.sm)
@@ -167,6 +170,9 @@ struct UnifiedFocusPreviewBeatView: View {
 
           previewStreamSection
           collapsibleLineupDrawer
+          if viewModel.mode == .newAccountOnboarding {
+            SuggestedStarterPacksSection(interests: viewModel.interestsToPersist)
+          }
 
           Text("Shortcuts:  [1/2/3] Keep · Boost · Quiet    [Space] Peek Posts    [⌘↩] Apply Lens    [Esc] Skip")
             .appFont(AppTextRole.caption2)

@@ -695,7 +695,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
   /// An in-flight upgrade that asks for several scopes in one consent (encrypted chat).
   @ObservationIgnored
-  private var inFlightScopeSetUpgrade: Task<Set<String>, Error>?
+  private var inFlightScopeSetUpgrade: (did: String, scopes: Set<String>, task: Task<Set<String>, Error>)?
 
   // Internal test / dependency injection hooks
   @ObservationIgnored
@@ -1131,6 +1131,11 @@ final class AuthenticationManager: AuthProgressDelegate {
     advanceAuthSessionRevision()
     authenticationContinuityEpoch &+= 1
     logger.debug(.stateUpdated)
+    if case .unauthenticated = newState, let departingDID = state.userDID {
+      // Includes terminal expiry. Switching accounts goes through .initializing and
+      // keeps the suspended account's last confirmed grant for an offline return.
+      AppState.forgetGrantedOAuthScopes(for: departingDID)
+    }
     if case .authenticated = newState {
       // A sign-out explanation is stale once any account is signed in again.
       pendingAuthAlert = nil
@@ -1991,6 +1996,7 @@ final class AuthenticationManager: AuthProgressDelegate {
           source: "handleOAuthCallback"
         )
         self.logger.debug(.callbackDIDResolved)
+        await AppState.forgetGrantedOAuthScopes(for: did)
 
         self.logger.debug(.callbackHandleResolved)
         self.handle = try await client.getHandle()
@@ -2134,6 +2140,7 @@ final class AuthenticationManager: AuthProgressDelegate {
         resolvedUserDID,
         source: "handleGatewayCallback"
       )
+      AppState.forgetGrantedOAuthScopes(for: userDID)
 
       self.handle = accountInfo.handle
       if let handle = self.handle {
@@ -2289,7 +2296,7 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
     if let inFlight = inFlightScopeSetUpgrade {
       logger.info("Cancelling in-flight gateway scope-set upgrade")
-      inFlight.cancel()
+      inFlight.task.cancel()
       inFlightScopeSetUpgrade = nil
     }
   }
@@ -2315,6 +2322,11 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw GatewayPermissionError.cancelled
     }
 
+    if AppStateManager.shared.authentication === self,
+      !AppStateManager.shared.allowsPermissionRequest(for: expectedDID)
+    {
+      throw GatewayPermissionError.stateChanged
+    }
     let expectedAppState = AppStateManager.shared.getState(for: expectedDID)
     let expectedAppStateUserDID = AppStateManager.shared.lifecycle.userDID
 
@@ -2337,7 +2349,9 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw GatewayPermissionError.cancelled
     }
 
-    if isSwitchingAccount {
+    if isSwitchingAccount || (AppStateManager.shared.authentication === self
+      && !AppStateManager.shared.allowsPermissionRequest(for: snapshot.did))
+    {
       logger.error("Account switch began during permission upgrade")
       throw GatewayPermissionError.stateChanged
     }
@@ -2371,6 +2385,63 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
   }
 
+  @MainActor
+  private func currentGatewayGrants(for snapshot: GatewayPermissionContinuitySnapshot) async throws -> Set<String> {
+    let revision = authSessionRevision
+    let currentScopes: Set<String>
+    do {
+      if let hook = fetchGrantedScopesHook {
+        currentScopes = try await hook(snapshot.did)
+      } else {
+        currentScopes = try await snapshot.client.fetchGrantedScopes(for: snapshot.did)
+      }
+    } catch {
+      if revision == authSessionRevision, EncryptedSpacePermissions.sessionRejected(error) {
+        try validatePermissionContinuity(against: snapshot)
+        AppState.forgetGrantedOAuthScopes(for: snapshot.did)
+      }
+      if Task.isCancelled || error is CancellationError {
+        throw GatewayPermissionError.cancelled
+      }
+      throw error
+    }
+
+    // Validate continuity snapshot before already-granted return
+    try validatePermissionContinuity(against: snapshot)
+
+    guard revision == authSessionRevision else { throw GatewayPermissionError.stateChanged }
+    snapshot.appState?.recordGrantedOAuthScopes(currentScopes)
+    return currentScopes
+  }
+
+  /// The Circle and its recovery mailbox are protected by different permissions.
+  /// A live read must succeed before we ask for either, so an outage cannot trigger consent.
+  @MainActor
+  func ensureEncryptedCirclePermissions(
+    present: @escaping @MainActor (URL) async throws -> URL
+  ) async throws {
+    let snapshot = try capturePermissionContinuitySnapshot()
+    let current = try await currentGatewayGrants(for: snapshot)
+    let required = EncryptedSpacePermissions.encryptedCircle
+    let missing = EncryptedSpacePermissions.missing(required, in: current, for: snapshot.did)
+    guard !missing.isEmpty else {
+      await snapshot.appState?.refreshChatEligibility(current)
+      try validatePermissionContinuity(against: snapshot)
+      return
+    }
+    let granted = try await requestGatewayScopes(
+      EncryptedSpacePermissions.chatUpgrade(missing, granted: current, for: snapshot.did),
+      label: "encrypted Circles",
+      present: present
+    )
+    try validatePermissionContinuity(against: snapshot)
+    guard GatewayScopeGrantMatching.grants(granted, coverAll: required, accountDID: snapshot.did) else {
+      throw GatewayPermissionError.permissionDenied
+    }
+    await snapshot.appState?.refreshChatEligibility(granted)
+    try validatePermissionContinuity(against: snapshot)
+  }
+
   /// Ensures that the specified gateway permission is granted for the currently authenticated user.
   /// If the permission is already granted, returns immediately without opening a browser.
   /// Otherwise, initiates a progressive JIT OAuth upgrade flow via Nest and the Petrel client.
@@ -2394,25 +2465,10 @@ final class AuthenticationManager: AuthProgressDelegate {
     let snapshot = try capturePermissionContinuitySnapshot()
 
     // 2. Fetch granted scopes (throwing - transport errors throw and never mean an empty grant)
-    let currentScopes: Set<String>
-    do {
-      if let hook = fetchGrantedScopesHook {
-        currentScopes = try await hook(snapshot.did)
-      } else {
-        currentScopes = try await snapshot.client.fetchGrantedScopes(for: snapshot.did)
-      }
-    } catch {
-      if Task.isCancelled || error is CancellationError {
-        throw GatewayPermissionError.cancelled
-      }
-      throw error
-    }
-
-    // Validate continuity snapshot before already-granted return
-    try validatePermissionContinuity(against: snapshot)
+    let currentScopes = try await currentGatewayGrants(for: snapshot)
 
     // 3. Skip browser if grant present
-    if currentScopes.contains(permission.rawValue) {
+    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did) {
       logger.info("Gateway permission \(permission.rawValue) is already granted for \(snapshot.did)")
       return
     }
@@ -2459,6 +2515,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       guard let self = self else { throw GatewayPermissionError.clientUnavailable }
       try await self.performGatewayScopeUpgrade(
         permission: permission,
+        currentScopes: currentScopes,
         snapshot: snapshot,
         present: present
       )
@@ -2499,18 +2556,19 @@ final class AuthenticationManager: AuthProgressDelegate {
   @MainActor
   private func performGatewayScopeUpgrade(
     permission: GatewayPermission,
+    currentScopes: Set<String>,
     snapshot: GatewayPermissionContinuitySnapshot,
     present: @MainActor (URL) async throws -> URL
   ) async throws {
     let grantedScopes = try await performGatewayScopeUpgrade(
-      scopes: [permission.rawValue],
+      scopes: EncryptedSpacePermissions.replacements(in: currentScopes, for: snapshot.did).union([permission.rawValue]),
       label: permission.rawValue,
       snapshot: snapshot,
       present: present
     )
 
     // Verify actual returned grant contains requested permission
-    guard grantedScopes.contains(permission.rawValue) else {
+    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did) else {
       logger.error("Returned scopes missing requested permission \(permission.rawValue): \(grantedScopes)")
       throw GatewayPermissionError.missingGrantedScope(permission)
     }
@@ -2632,7 +2690,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     // Validate continuity snapshot after completion
     try validatePermissionContinuity(against: snapshot)
-
+    snapshot.appState?.recordGrantedOAuthScopes(grantedScopes)
     return grantedScopes
   }
 
@@ -2666,9 +2724,12 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
 
     let upgradeTask: Task<Set<String>, Error>
-    if let existing = inFlightScopeSetUpgrade, !existing.isCancelled {
+    if let existing = inFlightScopeSetUpgrade, !existing.task.isCancelled {
+      guard existing.did == snapshot.did, existing.scopes == scopes else {
+        throw GatewayPermissionError.alreadyInProgress
+      }
       logger.info("Sharing the in-flight scope-set upgrade for \(label)")
-      upgradeTask = existing
+      upgradeTask = existing.task
     } else {
       upgradeTask = Task { @MainActor [weak self] () -> Set<String> in
         guard let self else { throw GatewayPermissionError.clientUnavailable }
@@ -2679,16 +2740,17 @@ final class AuthenticationManager: AuthProgressDelegate {
           present: present
         )
       }
-      inFlightScopeSetUpgrade = upgradeTask
+      inFlightScopeSetUpgrade = (snapshot.did, scopes, upgradeTask)
     }
     defer {
-      if inFlightScopeSetUpgrade == upgradeTask {
+      if inFlightScopeSetUpgrade?.task == upgradeTask {
         inFlightScopeSetUpgrade = nil
       }
     }
 
     do {
       let grantedScopes = try await upgradeTask.value
+      try validatePermissionContinuity(against: snapshot)
       logger.info("Gateway scope-set upgrade finished for \(label)")
       return grantedScopes
     } catch {
@@ -3023,6 +3085,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     // Clean up cached AppState and either preserve or wipe persistent MLS and local data.
     try await AppStateManager.shared.removeAccount(did, erasingChats: erasingChats)
+    AppState.forgetGrantedOAuthScopes(for: did)
 
     removeStoredHandle(for: did)
     if inFlightPermission?.did == did {
@@ -3297,7 +3360,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: nil,
-        userInfo: ["accountDID": previousDID]
+        userInfo: ["accountDID": previousDID, "accountSwitch": true]
       )
       await CircleFeedCache.shared.purge(accountDID: previousDID)
       await CircleMediaLoader.shared.purge(accountDID: previousDID)

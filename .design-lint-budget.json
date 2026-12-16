@@ -258,14 +258,7 @@
     },
     "Catbird/Features/Chat/Views/ConversationManagementView.swift" : {
       "deprecated_foreground_color" : 6,
-      "off_grid_spacing" : 3,
-      "raw_animation" : 1,
-      "raw_color" : 3,
-      "raw_corner_radius" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 11,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_font_size" : 1
+      "raw_color" : 3
     },
     "Catbird/Features/Chat/Views/ConversationView.swift" : {
       "raw_spacing" : 4
@@ -283,7 +276,6 @@
       "swiftlint.no_raw_system_font_size" : 2
     },
     "Catbird/Features/Chat/Views/MessageRequestsView.swift" : {
-      "raw_animation" : 2,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
       "raw_spacing" : 1,
@@ -332,9 +324,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Circles/Views/CreateCircleView.swift" : {
-      "raw_color" : 3,
-      "raw_font" : 2,
-      "raw_spacing" : 5
+      "raw_font" : 2
     },
     "Catbird/Features/Feed/Services/PostHeightCalculator.swift" : {
       "raw_font" : 2
@@ -436,10 +426,8 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/EnhancedRichTextEditor.swift" : {
       "off_grid_spacing" : 1,
-      "raw_color" : 2,
       "raw_font" : 4,
-      "raw_spacing" : 2,
-      "swiftlint.no_hardcoded_blue" : 1
+      "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift" : {
       "deprecated_foreground_color" : 2,
@@ -532,7 +520,6 @@
       "off_grid_spacing" : 2,
       "raw_color" : 5,
       "raw_corner_radius" : 3,
-      "raw_spacing" : 7,
       "swiftlint.no_raw_corner_radius" : 3
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift" : {
@@ -541,16 +528,11 @@
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Thread.swift" : {
       "off_grid_spacing" : 1,
       "raw_animation" : 2,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 6,
-      "swiftlint.no_raw_corner_radius" : 1
+      "raw_spacing" : 6
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift" : {
-      "raw_animation" : 2,
       "raw_color" : 3,
-      "raw_font" : 1,
-      "raw_spacing" : 12,
-      "swiftlint.no_raw_text_style_font" : 1
+      "raw_spacing" : 12
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/ReplySourcePostView.swift" : {
       "off_grid_spacing" : 2,
@@ -751,9 +733,7 @@
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/SocialActionsUIFixture.swift" : {
-      "raw_font" : 4,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_text_style_font" : 3
+      "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/TappableTextView.swift" : {
       "raw_spacing" : 1
@@ -764,11 +744,6 @@
     },
     "Catbird/Features/Feed/Views/Thread/LoadFailureViews.swift" : {
       "raw_spacing" : 2
-    },
-    "Catbird/Features/Feed/Views/Thread/PostStatsView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/Thread/QuotesView.swift" : {
       "deprecated_foreground_color" : 1
@@ -1406,22 +1381,22 @@
   },
   "ruleTotals" : {
     "deprecated_foreground_color" : 368,
-    "off_grid_spacing" : 190,
-    "raw_animation" : 63,
-    "raw_color" : 733,
-    "raw_corner_radius" : 116,
-    "raw_font" : 316,
-    "raw_spacing" : 1272,
+    "off_grid_spacing" : 186,
+    "raw_animation" : 58,
+    "raw_color" : 727,
+    "raw_corner_radius" : 114,
+    "raw_font" : 310,
+    "raw_spacing" : 1248,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
-    "swiftlint.no_hardcoded_blue" : 9,
-    "swiftlint.no_raw_corner_radius" : 92,
-    "swiftlint.no_raw_system_font_size" : 56,
+    "swiftlint.no_hardcoded_blue" : 8,
+    "swiftlint.no_raw_corner_radius" : 90,
+    "swiftlint.no_raw_system_font_size" : 55,
     "swiftlint.no_raw_system_text_style_font" : 3,
-    "swiftlint.no_raw_text_style_font" : 142,
+    "swiftlint.no_raw_text_style_font" : 138,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3399
+  "totalViolations" : 3344
 }

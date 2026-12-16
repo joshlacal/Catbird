@@ -149,6 +149,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   let hasReplyIndicator: Bool
   /// Whether the row shows a "Reposted by …" banner above the post.
   let hasRepostBanner: Bool
+  let hasKnownLikers: Bool
   /// Optional native embed layout input (`images`, `external`, `quote`, `recordWithMedia`).
   let embed: FeedRowEmbedLayoutInput?
   /// Optional parent post shown above the main post with a vertical thread connector line.
@@ -160,7 +161,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
     pronounSize: CGSize? = nil, hasReplyIndicator: Bool = false,
     hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
-    parentPost: ParentPostInput? = nil
+    parentPost: ParentPostInput? = nil, hasKnownLikers: Bool = false
   ) {
     self.postID = postID
     self.width = width
@@ -177,6 +178,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.pronounSize = pronounSize
     self.hasReplyIndicator = hasReplyIndicator
     self.hasRepostBanner = hasRepostBanner
+    self.hasKnownLikers = hasKnownLikers
     self.embed = embed
     self.parentPost = parentPost
   }
@@ -452,7 +454,8 @@ enum FeedRowLayoutEngine {
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
       isAutomated: input.isAutomated,
       pronounSize: input.pronounSize, hasReplyIndicator: input.hasReplyIndicator,
-      text: input.text, embed: input.embed, typography: t, scale: scale)
+      text: input.text, embed: input.embed, typography: t, scale: scale,
+      hasKnownLikers: input.hasKnownLikers)
 
     let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
     let dividerTop = nearestPixel(rowBottom, scale: scale, tiesUp: false)
@@ -481,6 +484,10 @@ enum FeedRowLayoutEngine {
       dividerFrame: dividerFrame)
   }
 
+  static func knownLikersHeight(typography: FeedRowTypography) -> CGFloat {
+    max(ControlHeight.minHitTarget, ceil(typography.caption.lineHeight) + Space.sm)
+  }
+
   /// Lays out one `PostView`-equivalent section starting at `originY` within the row's content lane.
   private static func layoutPostSection(
     originY: CGFloat,
@@ -496,7 +503,8 @@ enum FeedRowLayoutEngine {
     text: NSAttributedString,
     embed: FeedRowEmbedLayoutInput?,
     typography t: FeedRowTypography,
-    scale: CGFloat
+    scale: CGFloat,
+    hasKnownLikers: Bool = false
   ) -> (FeedRowPostSectionLayout, CGFloat) {
     let m = FeedRowMetrics.self
 
@@ -640,7 +648,8 @@ enum FeedRowLayoutEngine {
     }
 
     let actionBarFrame = CGRect(x: contentX, y: actionTop, width: contentWidth, height: m.actionBarHeight)
-    let contentBottom = actionBarFrame.maxY + m.actionBarBottom
+    let likerHeight = hasKnownLikers ? FeedRowLayoutEngine.knownLikersHeight(typography: t) : 0
+    let contentBottom = actionBarFrame.maxY + likerHeight + m.actionBarBottom
     let sectionBottom = max(contentBottom, avatarFrame.maxY + m.avatarColumnInset)
     let snappedSectionHeight = nearestPixel(max(0, sectionBottom - originY), scale: scale, tiesUp: true)
     let postContainerFrame = CGRect(

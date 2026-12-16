@@ -75,6 +75,31 @@ final class MLSServiceState {
     return Date().timeIntervalSince(failedAt) < databaseRetryCooldown
   }
 
+  /// Opening a session is read-only on failure. Only an explicit reset can
+  /// discard an incompatible database and rotate this installation’s identity.
+  @MainActor
+  func recordOpenFailure(_ error: Error) {
+    lastError = error
+    if case CatbirdMLS.MlsError.LocalStateFormatUnsupported = error {
+      markDatabaseFailed(
+        message: String(
+          localized: "This version of Catbird can’t open your encrypted chats. Your local data is still on this device. Check for an app update.",
+          comment: "The encrypted chat database needs a compatible version of the app"
+        ))
+      return
+    }
+    let message =
+      UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "start encrypted chat", comment: "Action phrase when initializing encrypted chat fails")
+      )
+      ?? String(
+        localized: "Couldn’t start encrypted chat. Try again.",
+        comment: "Fallback error when initializing encrypted chat fails")
+    status = .failed(message)
+  }
+
   /// Mark database as failed - stops polling until cooldown expires
   func markDatabaseFailed(message: String) {
     status = .databaseFailed(message)
@@ -942,6 +967,7 @@ final class AppState {
     guard appSettings.suspendLocalChanges(for: userDID) else {
       throw AccountServiceWork.BarrierError.accountChanged
     }
+    grantedScopeResolver.invalidate()
     accountServiceWork.suspend()
     graphManager.cancelInFlightCacheRefreshes()
     ageAccess.suspend()
@@ -1926,7 +1952,9 @@ final class AppState {
     if result == .unknown {
       // Only a grant read from the gateway counts; a failed read claims nothing.
       if let granted = try? await probeClient.fetchGrantedScopes(for: userDID) {
-        permissionNeeded = !granted.contains(GatewayPermission.circleSpaces.rawValue)
+        permissionNeeded = !GatewayScopeGrantMatching.grants(
+          granted, cover: GatewayPermission.circleSpaces.rawValue, accountDID: userDID
+        )
       }
       guard !Task.isCancelled, client === probeClient,
         circleCapabilityProbeID == probeID,
@@ -2296,27 +2324,86 @@ final class AppState {
     #endif
   }
 
-  /// The OAuth scopes this account's session holds, as the gateway reports them, for
-  /// Spaces eligibility checks (`I15`).
-  ///
-  /// The gateway is asked at most once every few minutes; chat checks in between reuse
-  /// its answer. When the gateway cannot be reached this is its last answer; when it has
-  /// never answered (offline first launch, or a sign-in that does not go through the
-  /// gateway) it is the set chat needs, which is what every launch assumed before the
-  /// gateway was consulted.
+  private static var grantDefaults: UserDefaults {
+    UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
+  }
+
+  /// A fresh sign-in may carry fewer grants, even when the DID hasn't changed.
+  @MainActor
+  static func forgetGrantedOAuthScopes(for did: String) {
+    if let account = AppStateManager.shared.getState(for: did) {
+      account.grantedScopeResolver.invalidate()
+      account.spacesEligibility = nil
+    }
+    MLSGrantedScopeCache.remove(for: did, defaults: grantDefaults)
+  }
+
+  /// Every successful gateway upgrade replaces this session's complete grant.
+  @MainActor
+  func recordGrantedOAuthScopes(_ granted: Set<String>) {
+    grantedScopeResolver.record(granted)
+    MLSGrantedScopeCache.store(granted, for: userDID, defaults: Self.grantDefaults)
+  }
+
+  /// The last gateway answer for this account is usable while offline. With no
+  /// answer, leave eligibility unconfirmed instead of assuming every scope.
   @MainActor
   func resolveGrantedOAuthScopes() async -> [String] {
-    let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
     let client = self.client
     let did = userDID
-    if let scopes = await grantedScopeResolver.gatewayScopes(fetch: {
-      try await client.fetchGrantedScopes(for: did)
-    }) {
-      MLSGrantedScopeCache.store(Set(scopes), for: did, defaults: defaults)
+    let scopes = await grantedScopeResolver.gatewayScopes {
+      if let hook = AppStateManager.shared.authentication.fetchGrantedScopesHook {
+        return try await hook(did)
+      }
+      do {
+        return try await client.fetchGrantedScopes(for: did)
+      } catch {
+        if EncryptedSpacePermissions.sessionRejected(error) { return [] }
+        throw error
+      }
+    }
+    guard self.client === client, userDID == did else { return [] }
+    if let scopes {
+      guard !scopes.isEmpty else {
+        MLSGrantedScopeCache.remove(for: did, defaults: Self.grantDefaults)
+        return []
+      }
+      MLSGrantedScopeCache.store(Set(scopes), for: did, defaults: Self.grantDefaults)
       return scopes
     }
-    return MLSGrantedScopeCache.load(for: did, defaults: defaults)
-      ?? MLSAppGroupStorage.requiredSpacesScopes
+    return MLSGrantedScopeCache.load(for: did, defaults: Self.grantDefaults) ?? []
+  }
+
+  /// Read-only preflight for automatic member previews. Only a user action may start OAuth.
+  @MainActor
+  func hasEncryptedCirclePermissions() async -> Bool {
+    let granted = Set(await resolveGrantedOAuthScopes())
+    return AppStateManager.shared.lifecycle.appState === self
+      && GatewayScopeGrantMatching.grants(
+        granted, coverAll: EncryptedSpacePermissions.encryptedCircle, accountDID: userDID
+      )
+  }
+
+  /// Reusing an open coordinator skips its initial permission probe. Check the
+  /// active gateway session again when the account opens Messages settings.
+  /// This read cannot open a browser or start an enrollment.
+  @MainActor
+  func recheckChatAccessInSettings() async {
+    guard isMLSRuntimeAllowed, AppStateManager.shared.lifecycle.appState === self else { return }
+    grantedScopeResolver.invalidate()
+    guard await getOrOpenMLSCoordinator() != nil, !Task.isCancelled else { return }
+    let scopes = await resolveGrantedOAuthScopes()
+    guard !Task.isCancelled, AppStateManager.shared.lifecycle.appState === self else { return }
+    await refreshChatEligibility(Set(scopes))
+  }
+
+  @MainActor
+  func refreshChatEligibility(_ granted: Set<String>) async {
+    guard isMLSRuntimeAllowed, let coordinator = mlsCoordinator,
+      let status = try? await coordinator.checkSpacesEligibility(grantedScopes: granted.sorted()),
+      mlsCoordinator === coordinator, AppStateManager.shared.lifecycle.appState === self
+    else { return }
+    spacesEligibility = status
   }
 
   /// Open or reuse the per-account `MLSClientCoordinator` (`Spec §4`, `§6.3`, `I8`, `I15`).
@@ -2389,11 +2476,10 @@ final class AppState {
         let bareHomeDsDid = environment.bareServiceDID
         let homeDsEndpointString = environment.endpointURL.absoluteString
 
-        var effectiveDeviceId = deviceId
         let config = CatbirdMlsClientConfig(
           storageRoot: storageRoot.path,
           accountDid: targetUserDID,
-          deviceId: effectiveDeviceId,
+          deviceId: deviceId,
           homeDsDid: bareHomeDsDid,
           homeDsEndpoint: homeDsEndpointString,
           pdsEndpoint: pdsEndpoint
@@ -2405,64 +2491,18 @@ final class AppState {
           homeDsEndpoint: environment.endpointURL,
           homeDsDid: bareHomeDsDid,
           ownPdsEndpoint: clientBaseURL,
-          actorDeviceId: effectiveDeviceId
+          actorDeviceId: deviceId
         )
 
-        let coordinator: MLSClientCoordinator
-        do {
-          coordinator = try await MLSClientCoordinator.open(
-            config: config,
-            keystore: keystore,
-            transport: transport
-          )
-        } catch CatbirdMLS.MlsError.LocalStateFormatUnsupported(let message) {
-          self.logger.warning(
-            "MLS: Local database format unsupported (\(message, privacy: .public)); wiping local MLS artifacts, minting a fresh deviceId, and retrying once"
-          )
-          // The database cannot be read by this build, so it has to go. An unsaved
-          // recovery code lives in the Keychain, not the database, and may be the
-          // only way back into the backup. Keep those receipts and the Circle keys,
-          // which belong to a separate store and may be needed to read older posts.
-          Self.wipeLocalMLSArtifacts(
-            for: targetUserDID,
-            storageRoot: storageRoot,
-            keystore: keystore,
-            preservingRecoveryReceipts: true,
-            preservingCircleKeys: true
-          )
-          if self.userDID == targetUserDID {
-            self.mlsDeviceIdentityMismatch = false
-          }
-          guard self.userDID == targetUserDID else { throw CancellationError() }
-          let freshDeviceId = self.resolvedMLSDeviceID()
-          guard freshDeviceId != Self.unpersistedLockedDeviceID else {
-            throw CatbirdMLS.MlsError.LocalStateFormatUnsupported(message: message)
-          }
-          effectiveDeviceId = freshDeviceId
-          let retryConfig = CatbirdMlsClientConfig(
-            storageRoot: storageRoot.path,
-            accountDid: targetUserDID,
-            deviceId: freshDeviceId,
-            homeDsDid: bareHomeDsDid,
-            homeDsEndpoint: homeDsEndpointString,
-            pdsEndpoint: pdsEndpoint
-          )
-          let retryTransport = PetrelPlatformTransport(
-            atProtoClient: activeClient,
-            boundAccountDid: targetUserDID,
-            homeDsEndpoint: environment.endpointURL,
-            homeDsDid: bareHomeDsDid,
-            ownPdsEndpoint: clientBaseURL,
-            actorDeviceId: freshDeviceId
-          )
-          coordinator = try await MLSClientCoordinator.open(
-            config: retryConfig,
-            keystore: keystore,
-            transport: retryTransport
-          )
-        }
+        // Only the native storage driver can migrate the database. An unsupported
+        // version may still contain unsent messages and the only local backup keys.
+        let coordinator = try await MLSClientCoordinator.open(
+          config: config,
+          keystore: keystore,
+          transport: transport
+        )
         if let sharedDefaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) {
-          sharedDefaults.set(effectiveDeviceId, forKey: "mlsDeviceId_\(coordinator.accountDidHash)")
+          sharedDefaults.set(deviceId, forKey: "mlsDeviceId_\(coordinator.accountDidHash)")
           sharedDefaults.set(homeDsEndpointString, forKey: "mlsHomeDsEndpoint_\(coordinator.accountDidHash)")
           sharedDefaults.set(pdsEndpoint, forKey: "mlsPdsEndpoint_\(coordinator.accountDidHash)")
         }
@@ -2509,6 +2549,7 @@ final class AppState {
 
         self.mlsCoordinator = coordinator
         self.mlsBlockCoordinatorStorage = nil
+        self.mlsServiceState.clearDatabaseFailure()
         self.mlsServiceState.status = .ready
         self.mlsServiceState.retryCount = 0
         self.mlsServiceState.lastError = nil
@@ -2520,17 +2561,7 @@ final class AppState {
         return coordinator
       } catch {
         self.logger.error("MLS: Failed to open MLSClientCoordinator: \(error.localizedDescription)")
-        let message =
-          UserFacingError.message(
-            for: error,
-            action: String(
-              localized: "start encrypted chat", comment: "Action phrase when initializing encrypted chat fails")
-          )
-          ?? String(
-            localized: "Couldn’t start encrypted chat. Try again.",
-            comment: "Fallback error when initializing encrypted chat fails")
-        self.mlsServiceState.status = .failed(message)
-        self.mlsServiceState.lastError = error
+        self.mlsServiceState.recordOpenFailure(error)
         return nil
       }
     }
@@ -5406,22 +5437,27 @@ final class AppState {
     additionalScopes: Set<String> = [],
     present: @escaping @MainActor (URL) async throws -> URL
   ) async -> EncryptedChatPermissionFailure? {
+    guard AppStateManager.shared.lifecycle.appState === self else { return .unavailable }
     // Re-authorizing is an explicit request to use encrypted chat.
     ExperimentalSettings.shared.enableMLSChat(for: userDID)
     guard var coordinator = await getOrOpenMLSCoordinator() else {
       return .unavailable
     }
     var scopes = await resolveGrantedOAuthScopes()
+    guard !scopes.isEmpty else { return .unavailable }
     var status = try? await coordinator.checkSpacesEligibility(grantedScopes: scopes)
     var failure: EncryptedChatPermissionFailure?
 
     let missing: Set<String>
     if case .missingOAuthScopes(let missingScopes)? = status?.reason {
       // `atproto` is the sign-in itself, never something an upgrade adds.
-      missing = Set(missingScopes).subtracting(["atproto"])
+      missing = EncryptedSpacePermissions.chatUpgrade(
+        Set(missingScopes).subtracting(["atproto"]), granted: Set(scopes), for: userDID
+      )
     } else {
       missing = []
     }
+    guard AppStateManager.shared.lifecycle.appState === self else { return .unavailable }
     if !missing.isEmpty {
       do {
         let granted = try await AppStateManager.shared.authentication.requestGatewayScopes(
@@ -5429,9 +5465,7 @@ final class AppState {
           label: "encrypted chat",
           present: present
         )
-        let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-        MLSGrantedScopeCache.store(granted, for: userDID, defaults: defaults)
-        grantedScopeResolver.record(granted)
+        guard AppStateManager.shared.lifecycle.appState === self else { return .unavailable }
         scopes = granted.sorted()
         // The upgrade replaced the session; take the coordinator that follows it.
         guard let current = await getOrOpenMLSCoordinator() else {
@@ -5461,12 +5495,11 @@ final class AppState {
       }
     }
 
-    if let status {
-      spacesEligibility = status
+    guard let status, AppStateManager.shared.lifecycle.appState === self else {
+      return failure ?? .unavailable
     }
-    guard spacesEligibility?.eligible == true else {
-      return failure
-    }
+    spacesEligibility = status
+    guard status.eligible else { return failure }
     do {
       _ = try await coordinator.enrollDevice(grantedScopes: scopes)
     } catch {
@@ -5845,6 +5878,7 @@ final class AppState {
     circleOpenerCache.reset()
     _circleNotificationService = nil
     _circleNotificationsModel = nil
+    grantedScopeResolver.invalidate()
     client = newClient
     resetModerationInboxModel()
     ageAccess.startPreflight()

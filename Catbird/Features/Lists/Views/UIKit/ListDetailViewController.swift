@@ -28,8 +28,9 @@
     private var didStartInitialLoad = false
     private var didTearDown = false
 
-    private var isModerationList: Bool {
-      self.viewModel?.listDetails?.purpose == .appbskygraphdefsmodlist
+    private var isPeopleOnlyList: Bool {
+      guard let viewModel, viewModel.listDetails != nil else { return false }
+      return !viewModel.hasPostsFeed
     }
 
     init(
@@ -84,7 +85,7 @@
         self.viewModel?.listDetails?.name
         ?? String(localized: "List", comment: "Fallback navigation title for list detail screen")
       navigationItem.largeTitleDisplayMode = .inline
-      if self.isModerationList || self.viewModel == nil {
+      if self.isPeopleOnlyList || self.viewModel == nil {
         navigationItem.titleView = nil
       } else {
         navigationItem.titleView = self.segmentedControl
@@ -153,7 +154,7 @@
     }
 
     func reconcileContent() {
-      let shouldUseDirectFeed = self.viewModel != nil && !self.isModerationList && self.selectedTab == .feed
+      let shouldUseDirectFeed = self.viewModel != nil && !self.isPeopleOnlyList && self.selectedTab == .feed
       if shouldUseDirectFeed {
         self.mountDirectFeedIfNeeded()
       } else {

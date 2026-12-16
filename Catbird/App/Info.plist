@@ -9,6 +9,16 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>instagram-stories</string>
+		<string>whatsapp</string>
+		<string>tg</string>
+		<string>mailto</string>
+		<string>discord</string>
+		<string>sgnl</string>
+		<string>googlegmail</string>
+		<string>fb</string>
+		<string>fb-messenger</string>
+		<string>snapchat</string>
+		<string>reddit</string>
 	</array>
 	<key>CatbirdFeatures</key>
 	<dict>

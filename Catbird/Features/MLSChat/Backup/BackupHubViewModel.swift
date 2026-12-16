@@ -878,7 +878,7 @@ final class BackupHubViewModel {
         ? "Stalled at epoch \(pending) (retries: \(status.directoryPublicationRetryCount))"
         : "Pending epoch \(pending) (retries: \(status.directoryPublicationRetryCount))"
     } else {
-      directorySync = "Up to date"
+      directorySync = "No pending publication"
     }
     return [
       "Account: \(account) (\(did))",
@@ -887,7 +887,7 @@ final class BackupHubViewModel {
       "Epoch: \(status.epochSeq) · Recovery Gen: \(status.recoveryGeneration)",
       "Attention: \(status.recoveryNeedsAttention) · Pending Approval: \(isPendingDeviceApproval)",
       "Active Devices: \(status.activeDeviceIds.count) · Pending Queue: \(pendingQueueCount)",
-      "Mailbox Space: \(status.mailboxSpaceUri)",
+      "Mailbox Space (cached): \(status.mailboxSpaceUri)",
       "Directory Sync: \(directorySync)",
       "Directory Error: \(status.directoryPublicationError ?? "none")",
       "Backup Availability: \(effectiveBackupUnavailableReason.map { "Unavailable (\($0))" } ?? "available")",
@@ -1891,6 +1891,9 @@ final class BackupHubViewModel {
     approvalState: DeviceApprovalState?
   ) -> String {
     let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    if let summary = BackupDiagnosticErrorFormatter.unreadableSessionSummary(forLowercased: raw) {
+      return summary
+    }
     if raw.contains("sibling") || raw.contains("recently active") || raw.contains("active device") {
       return String(
         localized: "Another device on your account was active recently. Approve this device from it, or try starting fresh again in a little while."

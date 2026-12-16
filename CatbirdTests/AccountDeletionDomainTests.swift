@@ -382,6 +382,73 @@ struct AccountManagementPageResolverTests {
     #expect(await log.urls.isEmpty)
   }
 
+  @Test("The confirmed Bluesky issuer hands app passwords and reset to their own pages without identifiers")
+  func blueskyCredentialActions() async throws {
+    let provider = resolver(
+      #"{"resource":"https://pds.example","authorization_servers":["https://bsky.social"]}"#
+    )
+    let pds = URL(string: "https://pds.example")
+    let appPasswords = await provider.destination(
+      forPDS: pds, accountHandle: "alice.example", userDID: "did:plc:alice", action: .appPasswords
+    )
+    #expect(appPasswords?.kind == .blueskyAppPasswords)
+    #expect(appPasswords?.url.absoluteString == "https://bsky.app/settings/app-passwords")
+    let reset = await provider.destination(
+      forPDS: pds, accountHandle: "alice.example", userDID: "did:plc:alice", action: .recovery
+    )
+    #expect(reset?.kind == .passwordReset)
+    #expect(reset?.url.absoluteString == "https://bsky.social/account/reset-password")
+    let email = await provider.destination(forPDS: pds, accountHandle: "alice.example", action: .email)
+    #expect(email?.kind == .accountSettings)
+    #expect(email?.url.absoluteString == "https://bsky.social/account?login_hint=alice.example")
+  }
+
+  @Test("Self-hosted sign-in controls stay on that provider")
+  func selfHostedAccountManagement() async {
+    let provider = resolver(
+      #"{"resource":"https://pds.example","authorization_servers":["https://pds.example"]}"#,
+      probeResponse: true
+    )
+    let actions: [AccountManagementPageResolver.Action] = [.appPasswords, .email, .recovery]
+    for action in actions {
+      let destination = await provider.destination(
+        forPDS: URL(string: "https://pds.example"), accountHandle: "alice.example", action: action
+      )
+      #expect(destination?.kind == .accountSettings)
+      #expect(destination?.url.absoluteString == "https://pds.example/account?login_hint=alice.example")
+    }
+  }
+
+  @Test("Mismatched issuer metadata never redirects to another site's password manager")
+  func refusedBlueskyIssuer() async {
+    let provider = resolver(
+      #"{"resource":"https://pds.example","authorization_servers":["https://bsky.social"]}"#,
+      issuerBody: #"{"issuer":"https://other.example"}"#
+    )
+    let destination = await provider.destination(
+      forPDS: URL(string: "https://pds.example"), accountHandle: "alice.example", action: .appPasswords
+    )
+    #expect(destination?.kind == .providerWebsite)
+    #expect(destination?.url.absoluteString == "https://pds.example")
+  }
+
+  @Test("Changing the active account invalidates the pending app-password handoff")
+  func appPasswordHandoffRequiresCurrentAccount() async {
+    let target = AccountDeletionTarget(
+      did: "did:plc:alice", handle: "alice.example", accountRevision: 1,
+      purpose: .manageAccount, managementAction: .appPasswords
+    )
+    var flow = AccountDeletionFlow(target: target)
+    let destination = await resolver(nil).destination(
+      forPDS: URL(string: "https://bsky.social"), action: target.managementAction
+    )
+    flow.resolveDestination(destination, currentDID: target.did, currentRevision: target.accountRevision)
+    #expect(flow.canOpen)
+    let attempt = flow.prepareToOpen(currentDID: target.did, currentRevision: 2)
+    #expect(attempt == nil)
+    #expect(flow.phase == .accountChanged)
+  }
+
   @Test("Display host omits the default port")
   func displayHost() {
     #expect(AccountManagementPageResolver.displayHost(of: URL(string: "https://bsky.social/account")!) == "bsky.social")

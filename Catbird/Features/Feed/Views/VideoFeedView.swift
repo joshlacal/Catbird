@@ -758,6 +758,11 @@ private struct VideoFeedItemView: View {
         canQuote: !(item.post.viewer?.embeddingDisabled ?? false) && isValidShareOrigin,
         canSendViaChat: appState.isAuthenticated && isValidShareOrigin,
         shareURL: shareURL,
+        sharePost: { item.post },
+        onShareMessages: {
+          guard let sceneContext, isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+        },
         onSendViaChat: {
           guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -1086,6 +1091,8 @@ struct VideoFeedSecondaryActions {
   let canQuote: Bool
   let canSendViaChat: Bool
   let shareURL: URL?
+  let sharePost: @MainActor () -> AppBskyFeedDefs.PostView
+  let onShareMessages: @MainActor () -> Void
   let onSendViaChat: () -> Void
   let onCopyLink: () -> Void
   let onImageShare: () -> Void
@@ -1176,6 +1183,8 @@ struct VideoFeedReactionControls: View {
 }
 
 private struct VideoFeedShareMenuButton: View {
+  @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   let actions: VideoFeedSecondaryActions
 
   var body: some View {
@@ -1185,6 +1194,10 @@ private struct VideoFeedShareMenuButton: View {
         Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
       }
       .disabled(!actions.canSendViaChat)
+      if let sceneContext, actions.shareURL != nil {
+        PostShareShortcuts(
+          post: actions.sharePost(), appState: appState, scene: sceneContext, showMessages: actions.onShareMessages)
+      }
       #endif
 
       Button(action: actions.onCopyLink) {
