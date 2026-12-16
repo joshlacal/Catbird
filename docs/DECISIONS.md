@@ -169,3 +169,17 @@ This choice is provisional until merge. Change the supported feeds in FetchType.
 Perch.usdz sits beside the bird under its existing camera and receives the same studio environment. Only sign-in requests the wider stage. The branch continues off both edges, and the small sprig at left leaves open sky in front of the bill. Its pivots follow the existing frame loop, pause with the scene and return to rest under Reduce Motion. The material carries soft shading at the rest positions of the toes. This is reversible before merge. Compare the bare silhouette with the debug argument `-CatbirdBarePerch YES`.
 
 Use a close portrait of the standing master for Icon Composer and the five character alternates. Keep the Classic marks intact. Render the singing and sleeping expressions with the same facial controls as the model. Check the compiled app icon as well as the Settings previews because Icon Composer applies its own transforms.
+
+### Portrait framing and compact perch
+
+The icon camera looks down across the near wing. The shoulder breaks the long neck outline while the eye highlights and bill stay readable in the small crop. This is a camera and pose change to the standing rig. Classic artwork stays unchanged.
+
+Sign-in keeps the full-width branch. Other full-body views use a short twig with the same foot pads, including the static launch image. The shared renderer caches one template per style and clones its moving parts per view. Pinned artwork captures and Reduce Motion keep the foliage still.
+
+Keep the branch visible on the first live frame. A separate opacity animation left the feet floating during the handoff from the compact twig to the wide branch on slower launches.
+
+Use the standalone PerchedLaunch PNGs for UILaunchScreen and keep the matching LaunchIcon catalog entry for the SwiftUI placeholder. An existing simulator kept its old head-only launch snapshot after a build number change. Using a distinct launch image key refreshed the snapshot without erasing app data.
+
+### Frame 69 app icons
+
+Josh selected the +21° orbit, 6° elevation and 135 mm perspective view at 115% crop. Use that camera for the default icon, five character alternates and their Settings previews. Preserve the original crop anchor so both eyes and the wing stay in frame. Chirp and Sleepy keep their expression controls. The Classic pair and full-body launch artwork are independent of this crop.
