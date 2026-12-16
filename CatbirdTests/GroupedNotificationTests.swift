@@ -50,6 +50,65 @@ struct GroupedNotificationTests {
     #expect(rows.first?.hasUnreadNotifications == false)
   }
 
+  @Test func preservesServerTotalForIntactFollowSamplesOnly() throws {
+    let first = try RenderingFixtures.profile(did: "did:web:first.test")
+    let second = try RenderingFixtures.profile(did: "did:web:second.test")
+    let missing = try DID(didString: "did:web:missing.test")
+    let blocked = AppBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: "did:web:blocked.test"), handle: try Handle(handleString: "blocked.test"),
+      viewer: .init(blockedBy: true))
+    func resolve(_ actors: [DID], count: Int = 20) throws -> GroupedNotification {
+      let follow = group(
+        "event",
+        .appBskyNotificationGetGroupedNotificationsFollowGroup(
+          .init(items: actors.map { .init(actor: $0) })), count: count)
+      let output = API.Output(
+        groups: [follow],
+        relatedViews: [first, second, blocked].map { .appBskyActorDefsProfileViewBasic($0) })
+      let page = GroupedNotificationPage(output, viewer: viewer)
+      return try #require(page.resolve(page: 0, labels: [:]).first)
+    }
+
+    let sample = [first.did, second.did]
+    let resolved = try resolve(sample)
+    #expect(resolved.notifications.count == 2)
+    #expect(resolved.reportedCount == 20)
+    #expect(resolved.displayCount == 20)
+    #expect(try resolve(sample + [missing]).displayCount == 20)
+    #expect(try resolve([first.did], count: 2).displayCount == 1)
+    let viewerDID = try DID(didString: viewer)
+    for filtered in [blocked.did, first.did, viewerDID] {
+      let row = try resolve(sample + [filtered, missing])
+      #expect(row.reportedCount == nil)
+      #expect(row.displayCount == 2)
+    }
+  }
+
+  @Test func moderationSplitDropsTheServerTotal() async throws {
+    let first = try RenderingFixtures.profile(did: "did:web:first.test")
+    let second = try RenderingFixtures.profile(did: "did:web:second.test")
+    let follow = group(
+      "event",
+      .appBskyNotificationGetGroupedNotificationsFollowGroup(
+        .init(items: [.init(actor: first.did), .init(actor: second.did)])), count: 20)
+    let output = API.Output(
+      groups: [follow],
+      relatedViews: [.appBskyActorDefsProfileViewBasic(first), .appBskyActorDefsProfileViewBasic(second)])
+    let did = second.did.didString()
+    let label = try RenderingFixtures.accountLabel(
+      "follow-spam", did: did, src: AutomatedFunnelTestFixtures.intelLabelerDID)
+    let model = NotificationsViewModel(
+      client: nil, moderationPolicy: AutomatedFunnelTestFixtures.policy(),
+      spamLabelFetcher: { _ in [did: [label]] }, useClassicNotifications: false, accountDID: viewer,
+      groupedPageLoader: { _, _ in (200, output) })
+    await model.loadNotifications()
+    let visible = try #require(model.groupedNotifications.first)
+    #expect(visible.reportedCount == nil)
+    #expect(visible.displayCount == 1)
+    #expect(visible.notifications.first?.author.did == first.did)
+    #expect(model.foldedSpamCount == 1)
+  }
+
   @Test func multiplePostsKeepOrderWithoutMissingOrBlockedSubjects() throws {
     let actor = try RenderingFixtures.profile(did: "did:web:actor.test")
     let post = PublicPostTestFixtures.makePostView(

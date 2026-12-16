@@ -107,15 +107,20 @@ struct GroupedNotificationPage {
       let target = postURI.flatMap(source.post)
       if postURI != nil && target == nil { return nil }
       var seen = Set<DID>()
+      var unresolved = 0
       let members = dids.compactMap { did -> Item? in
-        guard seen.insert(did).inserted, let actor = source.actors[did] else { return nil }
+        guard seen.insert(did).inserted, did.didString() != source.viewer else { return nil }
+        guard let actor = source.actors[did] else {
+          unresolved += 1
+          return nil
+        }
         return member(actor, reason: reason, subject: subject ?? postURI, pack: pack)
       }
-      // At most ten profiles may be supplied even on a much larger group.
-      // A later moderation split discards this total to avoid counting hidden actors.
-      let total =
-        members.count >= 2 && group.count > members.count
-          && dids.contains(where: { source.actors[$0] == nil }) ? group.count : nil
+      // A limited sample or missing profiles need not lower the server total.
+      // Drop it for duplicates, self, and blocked actors. Later moderation splits
+      // also discard it. A count of two requires two names on the card.
+      let intact = members.count + unresolved == dids.count
+      let total = intact && group.count > max(2, members.count) ? group.count : nil
       return row(type, members, subject: target, total: total)
     }
 

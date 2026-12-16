@@ -363,31 +363,3 @@ enum BlueskyChatPages {
     return result
   }
 }
-
-/// Outgoing requests are owned by the current user. They must never appear
-/// among incoming requests eligible for accept, block or bulk decline.
-struct BlueskyRequestSnapshot {
-  var incoming: [ChatBskyConvoDefs.ConvoView] = []
-  var outgoing: [ChatBskyGroupDefs.JoinRequestConvoView] = []
-
-  init(_ items: [ChatBskyConvoListConvoRequests.OutputRequestsUnion]) {
-    var incomingIDs = Set<String>()
-    var outgoingIDs = Set<String>()
-    for item in items {
-      switch item {
-      case .chatBskyConvoDefsConvoView(let convo):
-        if incomingIDs.insert(convo.id).inserted { incoming.append(convo) }
-      case .chatBskyGroupDefsJoinRequestConvoView(let request):
-        if outgoingIDs.insert(request.convoId).inserted { outgoing.append(request) }
-      case .unexpected:
-        continue
-      }
-    }
-  }
-
-  /// Requests alone light up the tab, without adding their count to the
-  /// number of accepted conversations that need attention.
-  static func badge(for counts: ChatBskyConvoGetUnreadCounts.Output) -> Int {
-    counts.unreadAcceptedConvos > 0 ? counts.unreadAcceptedConvos : (counts.unreadRequestConvos > 0 ? 1 : 0)
-  }
-}

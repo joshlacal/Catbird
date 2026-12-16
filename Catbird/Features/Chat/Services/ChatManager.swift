@@ -3038,22 +3038,24 @@ final class ChatManager: StateInvalidationSubscriber {
   /// Updates the message requests and accepted conversations lists based on status
   @MainActor
   func updateConversationsByStatus() {
-    // The regular inbox contains a partial page. A complete requests snapshot
-    // must survive normal polling, including requests outside that page.
-    let incoming = conversations.filter { $0.status?.rawValue == "request" }
-    if hasRequestSnapshot {
-      let accepted = Set(conversations.filter { $0.status?.rawValue == "accepted" }.map(\.id))
-      let existing = Set(messageRequests.map(\.id))
-      messageRequests.removeAll { accepted.contains($0.id) }
-      messageRequests.insert(contentsOf: incoming.filter { !existing.contains($0.id) }, at: 0)
-    } else {
-      messageRequests = incoming
-    }
+    messageRequests = BlueskyRequestSnapshot.merging(
+      conversations, into: hasRequestSnapshot ? messageRequests : nil)
     acceptedConversations = conversations.filter { $0.status?.rawValue == "accepted" || $0.status == nil }
     
-      logger.debug("Updated conversation lists: \(self.messageRequests.count) requests, \(self.acceptedConversations.count) accepted")
+    logger.debug("Updated conversation lists: \(self.messageRequests.count) requests, \(self.acceptedConversations.count) accepted")
   }
   
+  /// Keep the cached inbox in sync with a freshly loaded request, including
+  /// after Mark All Read. An unrelated log event may reuse the cached page.
+  @MainActor
+  func applyRequestSnapshot(_ snapshot: BlueskyRequestSnapshot) {
+    let refreshed = snapshot.refreshing(conversations)
+    if refreshed != conversations { conversations = refreshed }
+    messageRequests = snapshot.incoming
+    outgoingJoinRequests = snapshot.outgoing
+    hasRequestSnapshot = true
+  }
+
   /// Keep request pagination independent of the main inbox and publish only
   /// complete snapshots. A failed page leaves the previous rows actionable.
   @MainActor
@@ -3077,9 +3079,7 @@ final class ChatManager: StateInvalidationSubscriber {
       }
       guard requestsLoadID == ticket.id, isCurrentPollingOperation(ticket, client: client) else { return false }
       let snapshot = BlueskyRequestSnapshot(pages)
-      messageRequests = snapshot.incoming
-      outgoingJoinRequests = snapshot.outgoing
-      hasRequestSnapshot = true
+      applyRequestSnapshot(snapshot)
       await refreshBlueskyUnreadCounts()
       guard isCurrentPollingOperation(ticket, client: client) else { return false }
       await syncConversationMemberProfiles(from: snapshot.incoming)

@@ -35,6 +35,57 @@ struct BlueskyChatParityTests {
     #expect(snapshot.outgoing.map(\.convoId) == ["group"])
   }
 
+  @Test("Inbox updates replace request previews and read state while preserving off-page requests")
+  func refreshExistingRequests() throws {
+    let manager = ChatManager()
+    let sender = ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:sender"))
+    func request(_ id: String, text: String = "Hello", unread: Int = 1) -> ChatBskyConvoDefs.ConvoView {
+      let message = ChatBskyConvoDefs.MessageView(
+        id: text, rev: "r1", text: text, sender: sender, sentAt: ATProtocolDate(date: Date()))
+      return .init(
+        id: id, rev: "r1", members: [], lastMessage: .chatBskyConvoDefsMessageView(message),
+        muted: false, status: .request, unreadCount: unread)
+    }
+
+    let offPage = request("off-page", unread: 0)
+    let original = request("dm")
+    manager.applyRequestSnapshot(
+      BlueskyRequestSnapshot([
+        .chatBskyConvoDefsConvoView(offPage), .chatBskyConvoDefsConvoView(original)
+      ]))
+
+    let read = request("dm", unread: 0)
+    manager.conversations = [read]
+    manager.updateConversationsByStatus()
+    #expect(manager.messageRequests == [offPage, read])
+    #expect(manager.unreadMessageRequestsCount == 0)
+
+    let reply = request("dm", text: "Another message")
+    let newRequest = request("new")
+    manager.conversations = [newRequest, reply]
+    manager.updateConversationsByStatus()
+    manager.updateConversationsByStatus()
+    #expect(manager.messageRequests == [newRequest, offPage, reply])
+    #expect(manager.unreadMessageRequestsCount == 2)
+
+    manager.conversations = [.init(id: "dm", rev: "r2", members: [], muted: false, status: .accepted, unreadCount: 0)]
+    manager.updateConversationsByStatus()
+    #expect(manager.messageRequests == [newRequest, offPage])
+    #expect(manager.acceptedConversations.map(\.id) == ["dm"])
+  }
+
+  @Test("A cached inbox page cannot undo a read snapshot")
+  func preserveReadSnapshot() {
+    let manager = ChatManager()
+    manager.conversations = [.init(id: "dm", rev: "r1", members: [], muted: false, status: .request, unreadCount: 1)]
+    let read = ChatBskyConvoDefs.ConvoView(
+      id: "dm", rev: "r1", members: [], muted: false, status: .request, unreadCount: 0)
+    manager.applyRequestSnapshot(BlueskyRequestSnapshot([.chatBskyConvoDefsConvoView(read)]))
+    manager.updateConversationsByStatus()
+    #expect(manager.messageRequests == [read])
+    #expect(manager.unreadMessageRequestsCount == 0)
+  }
+
   @Test("Cyclic cursors fail without presenting a partial roster")
   func cyclicCursorFails() async {
     var calls = 0
