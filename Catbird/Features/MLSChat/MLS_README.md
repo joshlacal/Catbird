@@ -4,7 +4,7 @@ Catbird presents end-to-end encrypted Messaging Layer Security (MLS) conversatio
 
 ## Core architecture invariants
 
-- **Cryptographic core (`CatbirdMLSCore` `v1.5.48`)**: Wraps the shared Rust `catbird-mls` crate via UniFFI using OpenMLS `0.10.0-rc.1` with hybrid post-quantum ciphersuite `0x0010` (`MLKEM768X25519`) and owns a per-account encrypted SQLCipher database.
+- **Cryptographic core (`CatbirdMLSCore`)**: Wraps the shared Rust `catbird-mls` crate via UniFFI using OpenMLS `0.10.0-rc.1` with hybrid post-quantum ciphersuite `0x0010` (`MLKEM768X25519`) and owns a per-account encrypted SQLCipher database.
 - **Opt-in activation**: Fresh sign-ins perform no unsolicited MLS or AT Protocol Spaces network calls until the user explicitly opens encrypted chat or enables backups.
 - **Non-destructive sign-out**: Signing out of an account retains its local encrypted SQLCipher chat database on device rather than wiping local message state, while unregistering push delivery for the signed-out account so signing back in preserves local conversation history.
 - **Partridge encrypted history backups (`blue.catbird.partridge.*`)**: Encrypted message-history archives (formerly `blue.catbird.labyrinth.*`) reside in AT Protocol Spaces on supported servers, enabling post-OAuth hybrid post-quantum QR device pairing and recovery-code or passkey history restoration.

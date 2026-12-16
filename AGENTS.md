@@ -13,7 +13,7 @@
 
 ## Project Overview
 
-Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It uses `Petrel` and `PetrelCatbird` for AT Protocol and Catbird lexicon communication, and `CatbirdMLSCore` (`v1.5.48`, wrapping Rust `catbird-mls` via UniFFI) for end-to-end encrypted messaging, Partridge history backups, and private encrypted Circles. See the [build guide](README.md#build-the-apple-app) for the sibling package pins (`.github/ci/ios-dependencies.json`) and Xcode version used by CI.
+Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It uses `Petrel` and `PetrelCatbird` for AT Protocol and Catbird lexicon communication, and `CatbirdMLSCore` (the Swift wrapper for the Rust `catbird-mls` library) for end-to-end encrypted messaging, Partridge history backups, and private encrypted Circles. See the [build guide](README.md#build-the-apple-app) for the sibling package pins (`.github/ci/ios-dependencies.json`) and Xcode version used by CI.
 
 ### Platform Support & Targets
 - **iPhone and iPad (`iOS 18+`)**: Uses direct UIKit navigation and collection-backed view controllers across primary scrolling and chat surfaces (Waves 3–4 UIKit shell cutover: `FeedCollectionViewControllerIntegrated`, `HomeFeed` / `FeedScreen` view controllers, `ThreadViewController`, `ProfileViewController`, `SearchViewController`, `ChatListHostViewController`, `DirectChatDraftViewController`, Bluesky and MLS chat controllers using native `keyboardLayoutGuide`, and `AgeProtectedContainerViewController` forwarding `navigationItem` and `contentScrollView`), adopting Liquid Glass on iOS 26 and later.
@@ -24,7 +24,7 @@ Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It
 ## Build & Test
 
 ```bash
-# Verify pinned sibling revisions (Petrel, PetrelCatbird, CatbirdMLSCore v1.5.48)
+# Verify pinned sibling revisions (Petrel, PetrelCatbird, CatbirdMLSCore) and the public v1.5.48 binary
 python3 scripts/verify_ios_ci_dependencies.py manifest
 
 # Build for iOS simulator (matches CI local-integration sibling mode)
@@ -262,7 +262,7 @@ Liquid Glass is the standard translucent material design system for controls, na
 ## Key Components & Subsystems
 
 - **AuthManager & Gateway OAuth**: Confidential-client OAuth via Nest (`api.catbird.blue`), incremental permission upgrades (`GatewayPermission`), DPoP key management, and multi-account isolation via `AppStateManager`.
-- **Encrypted MLS Chat & Partridge Backups (`CatbirdMLSCore` `v1.5.48`)**:
+- **Encrypted MLS Chat & Partridge Backups (`CatbirdMLSCore`)**:
   - Uses Rust `catbird-mls` via UniFFI with OpenMLS `0.10.0-rc.1` hybrid post-quantum suite `0x0010` (`MLKEM768X25519`) and per-account SQLCipher databases.
   - Opt-in per account: fresh sign-ins perform zero unsolicited MLS or Spaces network calls until the user enables encrypted features.
   - Strict channel isolation: Catbird never silently falls back or routes messages between encrypted MLS conversations and plain Bluesky DMs.

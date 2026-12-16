@@ -19,7 +19,7 @@ The app targets iOS and iPadOS 18 or later and macOS 15.6 or later. To match the
    python3 scripts/verify_ios_ci_dependencies.py manifest
    ```
 
-   Check out the revisions printed by that command in the three sibling repositories. The dependency manifest also pins the published `CatbirdMLSFFI.xcframework` release (`v1.5.48`) and its SHA-256 checksum. [Dependency manifest](.github/ci/ios-dependencies.json)
+   Use each package’s `revision` from the [dependency manifest](.github/ci/ios-dependencies.json) for the sibling checkouts. When Petrel also has a `publishedRevision`, the package wrappers use it to verify their published dependencies. The manifest pins the public `CatbirdMLSFFI.xcframework` binary separately by version (`v1.5.48`) and SHA-256 checksum. The Swift wrapper can have newer source changes than that binary.
 2. Select Xcode 27.1 as the active developer directory. If the Metal compiler is missing, run `xcodebuild -downloadComponent MetalToolchain`.
 3. From the `Catbird` directory, build the app with the same sibling package mode as CI:
 
