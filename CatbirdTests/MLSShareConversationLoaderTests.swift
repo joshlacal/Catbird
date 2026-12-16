@@ -16,10 +16,10 @@ struct MLSShareConversationLoaderTests {
   private let convoID2 = "22222222-2222-4222-8222-222222222222"
   private let convoID3 = "33333333-3333-4333-8333-333333333333"
 
-  @Test("Canonicalizes rows, deduplicates IDs, and passes only filtered rows to cachedOrFetchMembers")
+  @Test("Collapses a legacy group alias and passes only canonical rows to cachedOrFetchMembers")
   func canonicalizesAndDeduplicatesRows() async {
     let valid1 = makeRow(id: convoID1, groupByte: 0x01, title: "Valid One")
-    let duplicate1 = makeRow(id: convoID1, groupByte: 0x01, title: "Duplicate One")
+    let alias1 = makeRow(id: String(repeating: "01", count: 16), groupByte: 0x01, title: "Legacy Alias")
     let rawOnly = makeRow(id: String(repeating: "02", count: 16), groupByte: 0x02, title: "Raw Only")
     let malformed = makeRow(id: "NOT-A-VALID-UUID", groupByte: 0x03, title: "Malformed")
     let valid2 = makeRow(id: convoID2, groupByte: 0x04, title: "Valid Two")
@@ -35,7 +35,7 @@ struct MLSShareConversationLoaderTests {
       dependencies: makeDependencies(
         listConversations: { limit in
           requestedLimit = limit
-          return [valid1, duplicate1, rawOnly, malformed, valid2]
+          return [alias1, valid1, rawOnly, malformed, valid2]
         },
         cachedOrFetchMembers: { rows in
           memberFetchRowIDs = rows.map(\.conversationId)
@@ -53,10 +53,11 @@ struct MLSShareConversationLoaderTests {
     #expect(memberFetchRowIDs == [convoID1, convoID2])
   }
 
-  @Test("Fails closed when canonicalize detects ambiguous identity rows")
-  func failsClosedOnAmbiguousIdentityRows() async {
+  @Test("Fails closed when a group has multiple canonical rows", arguments: [false, true])
+  func failsClosedOnAmbiguousIdentityRows(repeatID: Bool) async {
     let rowA = makeRow(id: convoID1, groupByte: 0x01)
-    let rowB = makeRow(id: convoID2, groupByte: 0x01)
+    let rowB = makeRow(id: repeatID ? convoID1 : convoID2, groupByte: 0x01)
+    let healthy = makeRow(id: convoID3, groupByte: 0x04)
     var memberFetchCalled = false
     let loader = MLSShareConversationLoader(initiallyLoading: true)
 
@@ -65,7 +66,7 @@ struct MLSShareConversationLoaderTests {
       currentUserDID: { self.accountA },
       isValidOrigin: { true },
       dependencies: makeDependencies(
-        listConversations: { _ in [rowA, rowB] },
+        listConversations: { _ in [rowA, rowB, healthy] },
         cachedOrFetchMembers: { _ in
           memberFetchCalled = true
           return [:]

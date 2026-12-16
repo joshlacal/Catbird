@@ -86,11 +86,13 @@
       let window = self.makeHostWindow(for: tabBar, size: CGSize(width: 834, height: 1194))
       defer { window.isHidden = true }
 
+      let searchNav = try #require(tabBar.searchNavigationController)
+      #expect(tabBar.searchTab.viewController === searchNav)
+      // Selecting a visible tab whose controller UIKit put under More raises an exception.
+      try #require(searchNav.parent === tabBar)
       tabBar.selectedTab = tabBar.searchTab
       tabBar.view.layoutIfNeeded()
-
-      let searchNav = tabBar.searchNavigationController!
-      #expect(tabBar.searchTab.viewController === searchNav)
+      #expect(tabBar.selectedTab === tabBar.searchTab)
 
       let topVC = try #require(searchNav.topViewController)
       topVC.loadViewIfNeeded()

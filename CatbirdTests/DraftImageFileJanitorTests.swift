@@ -234,10 +234,18 @@ struct DraftImageFileJanitorTests {
     #expect(write.created)
     #expect(LocalCacheFileProtection.isExcludedFromBackup(sandbox.directory))
     #expect(LocalCacheFileProtection.isExcludedFromBackup(fileURL))
-    #if os(iOS)
       let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+      #if targetEnvironment(simulator)
+        // Some simulator volumes omit protection metadata even for an explicitly protected file.
+        if attributes[.protectionKey] == nil {
+          let control = sandbox.directory.appendingPathComponent("protection-control.jpg")
+          try bytes.write(to: control, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+          let controlAttributes = try FileManager.default.attributesOfItem(atPath: control.path)
+          #expect(controlAttributes[.protectionKey] == nil)
+          return
+        }
+      #endif
       #expect(attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication)
-    #endif
   }
 
   @Test("Outbox account purge immediately unpins orphaned photos while keeping photos shared with another account")

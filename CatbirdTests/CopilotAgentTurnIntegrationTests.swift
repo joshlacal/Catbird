@@ -37,6 +37,31 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(await fixture.readClients.count == 1)
   }
 
+    @Test(.enabled(if: supported))
+    func authorizedLinksArriveBeforeTheFirstDelta() async throws {
+      guard #available(iOS 26.0, macOS 26.0, *) else { return }
+      let url = try #require(URL(string: "https://example.com/report"))
+      let client = await ATProtoClient(baseURL: url)
+      let fixture = Fixture()
+      let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
+      let stream = await agent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Read \(url.absoluteString)",
+        context: .search(query: "report"), history: [], route: .onDevice,
+        currentClient: client, imageAuthorization: .denied
+      )
+      let events = try await collect(stream)
+      let firstText = try #require(
+        events.firstIndex {
+          if case .textDelta = $0 { return true }
+          return false
+        })
+      #expect(
+        events[..<firstText].contains { event in
+          guard case .allowedLinks(let keys) = event else { return false }
+          return keys.contains(AskCatbirdLinkRegistry.key(for: url))
+        })
+    }
+
   @Test(.enabled(if: supported), arguments: Stage.allCases, Invalidation.allCases)
   func actualActorInvalidationSuppressesAllStaleEvents(_ stage: Stage, _ invalidation: Invalidation) async throws {
     guard #available(iOS 26.0, macOS 26.0, *) else { return }

@@ -895,9 +895,10 @@ struct FirstInstallSetupPolicyTests {
     )
 
     #expect(
-      result == .needsAttention(
-        FirstInstallSetupInlineIssue(tone: .danger, message: "Network unavailable")
-      )
+      result
+        == .needsAttention(
+          FirstInstallSetupInlineIssue(tone: .danger, message: "Couldn’t set up encrypted chat. Try again.")
+        )
     )
     #expect(circlesCalls == 0)
     #expect(!completed)

@@ -166,9 +166,11 @@
         identifier: Self.savedGroupIdentifier, children: savedTabs
       )
 
+      // UIKit can put the fifth controller under More even when compactTabIdentifiers
+      // still displays it. Keep all four compact tabs ahead of sidebar-only entries.
       var allTabs: [UITab] = [
-        self.homeTab, self.notificationsTab, self.profileTab,
-        self.messagesTab, self.searchTab, self.libraryGroup
+        self.homeTab, self.notificationsTab, self.messagesTab, self.searchTab,
+        self.profileTab, self.libraryGroup
       ]
       if let pinnedGroup = self.pinnedGroup { allTabs.append(pinnedGroup) }
       if let savedGroup = self.savedGroup { allTabs.append(savedGroup) }

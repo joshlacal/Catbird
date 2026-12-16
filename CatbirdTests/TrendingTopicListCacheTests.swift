@@ -488,10 +488,15 @@ struct TrendingTopicCacheCleanupWiringTests {
     let removal = try #require(
       functionBody("func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws", in: manager)
     )
-    let deleted = try #require(removal.range(of: "TrendingTopicsDiskCache.remove(accountDID:"))
-    let throwingReset = try #require(removal.range(of: "MLSClient.shared.clearStorage"))
+    let deleted = try #require(removal.range(of: "TrendingTopicsDiskCache.remove(accountDID: userDID)"))
+    let evicted = try #require(removal.range(of: "authenticatedStates.removeValue(forKey: userDID)"))
+    #expect(deleted.lowerBound < evicted.lowerBound, "Drop stored trends before evicting the account")
+    // Chat teardown now handles failures internally. No early exit may bypass cache cleanup.
+    let beforeDeletion = String(removal[..<deleted.lowerBound])
     #expect(
-      deleted.lowerBound < throwingReset.lowerBound, "A removal that fails in the MLS reset must still drop trends")
+      beforeDeletion.range(of: #"\b(try\b(?![?!])|throw|return)\b"#, options: .regularExpression) == nil,
+      "A failed account removal must still drop stored trends"
+    )
 
     let deletion = try sourceFile("Catbird/Features/Settings/Models/AccountDeletionFlow.swift")
     let purge = try #require(

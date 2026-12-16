@@ -1,14 +1,23 @@
 # Encrypted messaging in the Apple app
 
-Catbird shows encrypted Messaging Layer Security (MLS) conversations alongside Bluesky direct messages. The two use different backends. Follow the encrypted path below when investigating membership, message delivery or recovery.
+Catbird presents end-to-end encrypted Messaging Layer Security (MLS) conversations alongside standard Bluesky direct messages. The two transports use completely separate backends and storage: Catbird never silently falls back or cross-routes messages between encrypted MLS conversations and unencrypted Bluesky direct messages.
+
+## Core architecture invariants
+
+- **Cryptographic core (`CatbirdMLSCore`)**: Wraps the shared Rust `catbird-mls` crate via UniFFI using OpenMLS `0.10.0-rc.1` with hybrid post-quantum ciphersuite `0x0010` (`MLKEM768X25519`) and owns a per-account encrypted SQLCipher database.
+- **Opt-in activation**: Fresh sign-ins perform no unsolicited MLS or AT Protocol Spaces network calls until the user explicitly opens encrypted chat or enables backups.
+- **Non-destructive sign-out**: Signing out of an account retains its local encrypted SQLCipher chat database on device rather than wiping local message state, while unregistering push delivery for the signed-out account so signing back in preserves local conversation history.
+- **Partridge encrypted history backups (`blue.catbird.partridge.*`)**: Encrypted message-history archives (formerly `blue.catbird.labyrinth.*`) reside in AT Protocol Spaces on supported servers, enabling post-OAuth hybrid post-quantum QR device pairing and recovery-code or passkey history restoration.
+
+## Code entry points
 
 | To work on | Start here |
 | --- | --- |
 | Account opt-in, device state and the lifetime of the account’s `MLSClientCoordinator` | [AppState](../../Core/State/AppState.swift) |
-| Conversation list and choice of chat type | [Chat tab](../Chat/Views/ChatTabView.swift) and [new conversation](../Chat/Views/NewConversationView.swift) |
+| Conversation list, UIKit chat host and choice of chat type | [Chat tab](../Chat/Views/ChatTabView.swift) and [new conversation](../Chat/Views/NewConversationView.swift) |
 | Encrypted conversation rendering and interaction | [MLS conversation detail](MLSConversationDetailView.swift) |
 | Message history, sends and read progress | [MLS conversation data source](../UnifiedChat/ViewModels/MLSConversationDataSource.swift) |
-| Backup, device pairing and restore | [Backup views and view model](Backup/) |
-| Background delivery | [Notification service extension](../../../NotificationServiceExtension/README.md) |
+| Partridge backup, hybrid-PQ QR device pairing and restore | [Backup views and view model](Backup/) |
+| Background delivery and memory-gated wake decryption | [Notification service extension](../../../NotificationServiceExtension/README.md) |
 
-The app calls the Rust-backed coordinator through the sibling `CatbirdMLSCore` Swift package. That SDK owns the per-account encrypted store and MLS operations. The app’s message data source adapts coordinator state for the UI. Start with the pinned sibling revision when investigating behavior across this boundary. [Dependency manifest](../../../.github/ci/ios-dependencies.json)
+Start with the pinned sibling revisions when investigating behavior across the Swift/Rust FFI boundary. [Dependency manifest](../../../.github/ci/ios-dependencies.json)

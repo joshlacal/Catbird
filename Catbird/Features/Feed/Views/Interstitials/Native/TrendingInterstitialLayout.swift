@@ -22,7 +22,7 @@ enum TrendingInterstitialMetrics {
   static let topicCardVerticalPadding: CGFloat = 9     // Spacing.md
   static let topicCardCornerRadius: CGFloat = 9        // Size.radiusMD
   static let topicStackSpacing: CGFloat = 6       // card VStack and row HStack spacing Spacing.sm
-  static let topicTitleSpacing: CGFloat = 3       // category/title VStack spacing Spacing.xs
+    static let topicTitleSpacing = Space.xs
   static let mediaFanSize = CGSize(width: 108, height: 86)
   static let mediaCardSize = CGSize(width: 62, height: 72)
   static let mediaCardCornerRadius: CGFloat = 7
@@ -282,7 +282,7 @@ enum TrendingInterstitialLayoutEngine {
       break
     case .cards(let count):
       y += m.sectionSpacing
-      let action = openVideosActionSize(width: input.width, typography: t)
+        let action = openVideosActionSize(typography: t)
       let videos = sectionHeader(title: videosHeading, actionSize: action, width: input.width, typography: t)
       videosHeader = videos.offset(by: y)
       y += videos.height + m.videosStackSpacing
@@ -293,7 +293,7 @@ enum TrendingInterstitialLayoutEngine {
       y += videoCardSize.height
     case .empty(let message):
       y += m.sectionSpacing
-      let action = openVideosActionSize(width: input.width, typography: t)
+        let action = openVideosActionSize(typography: t)
       let videos = sectionHeader(title: videosHeading, actionSize: action, width: input.width, typography: t)
       videosHeader = videos.offset(by: y)
       y += videos.height + m.videosStackSpacing
@@ -360,10 +360,10 @@ enum TrendingInterstitialLayoutEngine {
   }
 
   /// "Open The Vids" label plus the small disclosure chevron, at least 44pt tall.
-  static func openVideosActionSize(width: CGFloat, typography t: TrendingInterstitialTypography) -> CGSize {
+    static func openVideosActionSize(typography style: TrendingInterstitialTypography) -> CGSize {
     let m = TrendingInterstitialMetrics.self
-    let text = TrendingInterstitialText.singleLineSize(openVideosText(typography: t), scale: t.displayScale)
-    let glyph = t.disclosureGlyphSize
+      let text = TrendingInterstitialText.singleLineSize(openVideosText(typography: style), scale: style.displayScale)
+      let glyph = style.disclosureGlyphSize
     return CGSize(
       width: text.width + m.disclosureSpacing + glyph.width,
       height: max(m.minimumActionHeight, text.height, glyph.height))
@@ -384,7 +384,7 @@ enum TrendingInterstitialLayoutEngine {
         kerning: 0),
       topic.description.map {
         TrendingInterstitialText.attributed(
-          $0, font: t.subheadline, color: .secondaryLabel, lineSpacing: t.roleLineSpacing,
+            $0, font: t.subheadline, color: .secondaryLabel, lineSpacing: t.topicDescriptionLineSpacing,
           lineHeightFactor: t.lineHeightFactor, kerning: t.kerning)
       },
       topic.postCountText.map {

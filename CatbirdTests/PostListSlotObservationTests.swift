@@ -55,6 +55,53 @@
       #expect(!subscribedToSlots, "updateUIViewController must not subscribe to PostListSlotState and self-invalidate")
     }
 
+    @Test("Coalesced SwiftUI header updates preserve the latest scroll position and the mounted rows")
+    func headerUpdatesPreserveViewport() async throws {
+      let probe = PostListTestSupport.SlotProbeBox()
+      func header(_ height: Int) -> AnyView {
+        AnyView(PostListTestSupport.SlotProbeView(title: String(height), height: CGFloat(height), box: probe))
+      }
+      let list = try await PostListTestSupport.makePinnedProfileList(header: header(300))
+      let controller = list.controller
+      let collection = list.collection
+      defer { controller.cancelTasks() }
+      try await PostListTestSupport.scrollAndLayout(collection, to: 100)
+      let entries = controller.entries
+      let revision = controller.snapshotRevision
+      let headerPath = IndexPath(item: 0, section: 0)
+      let rowPath = IndexPath(item: 0, section: 1)
+      let row = try #require(collection.cellForItem(at: rowPath))
+      let content = row.contentView
+      func update(_ height: Int) {
+        controller.applySwiftUIUpdate {
+          controller.headerView = header(height)
+          controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+        }
+      }
+
+      for step in 1...20 { update(300 + step * 6) }
+      try await PostListTestSupport.waitUntil(window: list.window) {
+        probe.latestTitle == "420" && abs((collection.cellForItem(at: headerPath)?.frame.height ?? 0) - 420) < 1
+      }
+      try await PostListTestSupport.expectOffset(100, in: controller)
+      #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - 320) < 1)
+      #expect(!controller.isHeaderPinned)
+      #expect(controller.snapshotRevision == revision)
+      #expect(collection.cellForItem(at: rowPath) === row)
+      #expect(row.contentView === content)
+      let settledCount = probe.bodyEvalCount
+      try await Task.sleep(for: .milliseconds(150))
+      list.window.layoutIfNeeded()
+      #expect(probe.bodyEvalCount == settledCount)
+
+      // A scroll between scheduling and publishing the next header must win.
+      update(300)
+      try await PostListTestSupport.scrollAndLayout(collection, to: 75)
+      try await PostListTestSupport.waitUntil(window: list.window) { probe.latestTitle == "300" }
+      try await PostListTestSupport.expectOffset(75, in: controller)
+      #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - 225) < 1)
+    }
+
     @Test("Reassigning an unchanged hostingEnvironment does not re-evaluate mounted slot bodies")
     func unchangedHostingEnvironmentDoesNotReevaluateHeaderSlot() async throws {
       let probe = PostListTestSupport.SlotProbeBox()

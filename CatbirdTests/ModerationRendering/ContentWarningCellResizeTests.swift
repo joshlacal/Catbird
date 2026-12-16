@@ -827,15 +827,16 @@ struct ContentWarningCellResizeTests {
     // 3. BlockedAnchorCell: verify hydration task + custom action ("Show identifier") invoke onInvalidateHeight cleanly.
     collectionView.contentOffset = CGPoint(x: 0, y: blockedCell.frame.minY - collectionView.adjustedContentInset.top + 16)
     collectionView.layoutIfNeeded()
-    #expect(blockedAnchorInvalidateCount >= 1,
-      "BlockedAnchorCell .task hydration settlement must invoke onInvalidateHeight")
-    let blockedAnchorViewportY = blockedCell.frame.minY - collectionView.contentOffset.y
-    let identityElement = try #require(
-      await Self.waitForAccessibilityElement(in: blockedCell.contentView) {
-        ($0.label ?? "").contains("Blocked account")
-      },
-      "BlockedAnchorCell must render BlockedContentCard identity row"
-    )
+      let blockedAnchorViewportY = blockedCell.frame.minY - collectionView.contentOffset.y
+      // The loading row already says “Blocked account”. Only the settled row exposes the action.
+      let settledIdentity = await Self.waitForAccessibilityElement(in: blockedCell.contentView) { element in
+        (element.label ?? "").contains("Blocked account")
+          && element.object.accessibilityCustomActions?.contains(where: { $0.name == "Show identifier" }) == true
+      }
+      #expect(
+        blockedAnchorInvalidateCount >= 1,
+        "BlockedAnchorCell .task hydration settlement must invoke onInvalidateHeight")
+      let identityElement = try #require(settledIdentity, "BlockedAnchorCell must render the settled identity row")
     let showIdentifierAction = try #require(
       identityElement.object.accessibilityCustomActions?.first { $0.name == "Show identifier" },
       "Settled BlockedContentCard without profile must expose Show identifier custom action"

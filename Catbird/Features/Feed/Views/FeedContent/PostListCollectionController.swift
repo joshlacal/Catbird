@@ -120,10 +120,44 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private let footerSlot = PostListSlotState()
     private var hasSyncedSlotEnvironments = false
 
-  var headerView: AnyView? {
-      get { headerSlot.untrackedContent }
-    set { headerSlot.updateContent(newValue) }
-  }
+    private var pendingHeaderView: AnyView?
+
+    var headerView: AnyView? {
+      get { pendingHeaderView ?? headerSlot.untrackedContent }
+      set {
+        // Keep structural changes immediate. Coalesce content updates outside SwiftUI's
+        // update pass so UIKit cannot resize the cell before we capture its anchor.
+        if isApplyingSwiftUIUpdate, headerSlot.hasContent, !isHeaderPinned, let newValue {
+          let scheduled = pendingHeaderView != nil
+          pendingHeaderView = newValue
+          guard !scheduled else { return }
+          Task { @MainActor [weak self] in
+            guard let self, let header = self.pendingHeaderView else { return }
+            self.headerView = header
+          }
+          return
+        }
+        pendingHeaderView = nil
+        applyHeaderView(newValue)
+      }
+    }
+
+    private func applyHeaderView(_ header: AnyView?) {
+      guard header != nil, headerSlot.hasContent, !isHeaderPinned, pendingScrollOffset == nil,
+        !CollectionViewCellResizeAnchor.isPerformingResize,
+        let collectionView, let path = dataSource?.indexPath(for: .header),
+        let cell = collectionView.cellForItem(at: path)
+      else {
+        headerSlot.updateContent(header)
+        return
+      }
+      let offset = collectionView.contentOffset
+      let anchor = (offset: offset, viewportY: cell.frame.minY - offset.y)
+      CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell, anchor: anchor) {
+        self.headerSlot.updateContent(header)
+      }
+    }
+
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
   var pinnedHeaderView: AnyView? {

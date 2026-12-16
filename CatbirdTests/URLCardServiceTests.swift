@@ -150,9 +150,13 @@ struct URLCardServiceTests {
       PostComposerViewModel.redactedURLForLogging("https://example.com/path?a=1")
         == "https://example.com/path?a=1"
     )
-    #expect(
-      PostComposerViewModel.redactedURLForLogging("not a valid url #secret")
-        == "not a valid url "
-    )
+    // Foundation can parse a relative path with spaces by percent-encoding it.
+    let relative = PostComposerViewModel.redactedURLForLogging("not a valid url #secret")
+    #expect(relative.removingPercentEncoding == "not a valid url ")
+
+    // An unclosed IPv6 literal forces the raw-string fallback.
+    let malformed = "https://[invalid#secret"
+    #expect(URLComponents(string: malformed) == nil)
+    #expect(PostComposerViewModel.redactedURLForLogging(malformed) == "https://[invalid")
   }
 }
