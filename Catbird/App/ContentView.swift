@@ -186,9 +186,9 @@ struct ContentViewLoadingView: View {
       if loadedAccountDID != did {
         resetForAccountSwitch()
         loadedAccountDID = did
-        let vm = FeedsStartPageViewModel(appState: appState)
-        viewModel = vm
-        await vm.initializeWithModelContext(modelContext)
+        let model = FeedsStartPageViewModel(appState: appState)
+        viewModel = model
+        await model.initializeWithModelContext(modelContext)
       }
       guard !Task.isCancelled else { return }
       await reloadFeeds()
@@ -209,25 +209,25 @@ struct ContentViewLoadingView: View {
     }
 
     private func reloadFeeds() async {
-      guard let vm = viewModel else { return }
-      await vm.updateCaches()
-      guard !Task.isCancelled, viewModel === vm else { return }
-      let pinnedRaw = vm.cachedPinnedFeeds.filter { !SystemFeedTypes.isTimelineFeed($0) }
-      let pinnedSet = Set(vm.cachedPinnedFeeds)
-      let savedRaw = vm.cachedSavedFeeds.filter { !pinnedSet.contains($0) && !SystemFeedTypes.isTimelineFeed($0) }
+      guard let model = viewModel else { return }
+      await model.updateCaches()
+      guard !Task.isCancelled, viewModel === model else { return }
+      let pinnedRaw = model.cachedPinnedFeeds.filter { !SystemFeedTypes.isTimelineFeed($0) }
+      let pinnedSet = Set(model.cachedPinnedFeeds)
+      let savedRaw = model.cachedSavedFeeds.filter { !pinnedSet.contains($0) && !SystemFeedTypes.isTimelineFeed($0) }
 
-      pinnedEntries = pinnedRaw.compactMap { makeEntry(for: $0, vm: vm) }
-      savedEntries = savedRaw.compactMap { makeEntry(for: $0, vm: vm) }
+      pinnedEntries = pinnedRaw.compactMap { makeEntry(for: $0, model: model) }
+      savedEntries = savedRaw.compactMap { makeEntry(for: $0, model: model) }
     }
 
-    private func makeEntry(for uriString: String, vm: FeedsStartPageViewModel) -> IPadSidebarFeedEntry? {
+    private func makeEntry(for uriString: String, model: FeedsStartPageViewModel) -> IPadSidebarFeedEntry? {
       guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
       let isList = uriString.contains("/app.bsky.graph.list/")
       let fetchType: FetchType = isList ? .list(uri) : .feed(uri)
       let title: String
-      if let generator = vm.feedGenerators[uri], !generator.displayName.isEmpty {
+      if let generator = model.feedGenerators[uri], !generator.displayName.isEmpty {
         title = generator.displayName
-      } else if let list = vm.listDetails[uri], !list.name.isEmpty {
+      } else if let list = model.listDetails[uri], !list.name.isEmpty {
         title = list.name
       } else if let cached = FetchType.lookupCachedGeneratorName(for: uri), !cached.isEmpty {
         title = cached
@@ -1090,8 +1090,8 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.mainComposeOverlayActions) private var actions
-    var selectedFeed: FetchType? = nil
-    var currentFeedName: String? = nil
+    var selectedFeed: FetchType?
+    var currentFeedName: String?
     var matchedSourceID: String = "compose"
     var embedsInUIKitHost: Bool = false
 

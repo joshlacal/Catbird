@@ -270,7 +270,9 @@
           .destination(.hashtag("localtopic"))
         ])
     }
+  }
 
+  extension CatbirdMainTabBarControllerTests {
     @Test func sidebarDestinationSetsCurrentPrimaryTabIndexToNil() async throws {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "tabnil")
       defer {

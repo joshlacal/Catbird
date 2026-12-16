@@ -215,7 +215,9 @@ final class SceneWindowState {
       setPresentationAttached(true)
     }
   #endif
+}
 
+extension SceneWindowState {
   // MARK: - App Lock
 
   /// The window shows a sheet, popover, alert or other presentation that would draw above

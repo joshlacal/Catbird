@@ -286,7 +286,9 @@ final class ChatCheckupModel {
     snapshot.unsyncedConversations = appState.mlsSyncIncompleteConversationIDs.count
     return snapshot
   }
+}
 
+extension ChatCheckupModel {
   private struct OwnDevices {
     let rows: [OwnDeviceApprovalRow]
     /// This device's key count on the chat server, when the list holds this device.
@@ -328,16 +330,18 @@ final class ChatCheckupModel {
     return unsigned
   }
 
+  struct SecurityAnomalies: Sendable {
+    let witnessAnomaly: [DeviceApprovalPeer]
+    let pdsOnly: [DeviceApprovalPeer]
+    let unrecognized: [DeviceApprovalPeer]
+  }
+
   /// Classifies signed registered sibling devices into witness-anomaly, PDS-only,
   /// and unrecognized lists without trusting client-supplied `deviceName` strings.
   nonisolated static func securityAnomalyDevices(
     currentDeviceId: String,
     registered: [RegisteredDeviceInfo]
-  ) -> (
-    witnessAnomaly: [DeviceApprovalPeer],
-    pdsOnly: [DeviceApprovalPeer],
-    unrecognized: [DeviceApprovalPeer]
-  ) {
+  ) -> SecurityAnomalies {
     let currentKey = currentDeviceId.lowercased()
     let otherRegistered = registered.filter {
       !$0.isCurrentDevice
@@ -354,7 +358,7 @@ final class ChatCheckupModel {
         lastActiveAt: DeviceRowModel.parseISO8601(reg.lastActiveAt)
       )
     }
-    return (
+    return SecurityAnomalies(
       witnessAnomaly: otherRegistered.filter { $0.status == "witness_only" }.map(peer(from:)),
       pdsOnly: otherRegistered.filter { $0.status == "pds_only" }.map(peer(from:)),
       unrecognized: otherRegistered.filter { $0.unrecognized && $0.status != "witness_only" }.map(peer(from:))

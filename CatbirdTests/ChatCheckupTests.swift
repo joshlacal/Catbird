@@ -258,7 +258,9 @@ struct ChatCheckupTests {
     #expect(report.firstProblem?.problem.blocksLaterChecks == true)
     #expect(isNotChecked(report.result(for: .permissions)))
   }
+}
 
+extension ChatCheckupTests {
   @Test("The signed device list keeps the rows the chat server reported")
   func signedDeviceRows() {
     func registered(_ id: String, status: String) -> RegisteredDeviceInfo {

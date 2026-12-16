@@ -89,8 +89,9 @@
       }
     }
 
-    static func dismantleUIViewController(_ uiViewController: CatbirdRootShellViewController, coordinator: Coordinator)
-    {
+    static func dismantleUIViewController(
+      _ uiViewController: CatbirdRootShellViewController, coordinator: Coordinator
+    ) {
       uiViewController.teardownForDismantle()
     }
   }

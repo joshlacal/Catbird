@@ -319,7 +319,9 @@ final class AppLockCoordinatorTests {
     lock.appWillBecomeActive()
     #expect(!lock.isLocked)
   }
+}
 
+extension AppLockCoordinatorTests {
   // MARK: - Privacy Shield
 
   @Test("Resigning active engages privacy shield immediately without prompting, and brief return clears it")

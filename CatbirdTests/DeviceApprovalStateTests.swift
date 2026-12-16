@@ -233,7 +233,9 @@ struct DeviceApprovalStateTests {
     #expect(OwnDeviceApprovalRow(deviceId: me, deviceName: "Mac mini", status: .active).specificName == "Mac mini")
     #expect(OwnDeviceApprovalRow(deviceId: me, deviceName: "Catbird", status: .active).specificName == nil)
   }
+}
 
+extension DeviceApprovalStateTests {
   @Test("The server's own group-delivery rows never count as approvers")
   func federatedRowsIgnored() throws {
     let state = try #require(

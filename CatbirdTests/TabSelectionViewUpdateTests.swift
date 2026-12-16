@@ -240,10 +240,7 @@
       defer { account.cleanup() }
 
       var selectedTab = 0
-      let binding = Binding<Int>(
-        get: { selectedTab },
-        set: { selectedTab = $0 }
-      )
+      let binding = Binding<Int>(get: { selectedTab }, set: { selectedTab = $0 })
 
       MainContentView.bindTabSelection(context: context, selectedTab: binding)
 
@@ -260,31 +257,23 @@
       let _: (DrawerPanGesture) -> (DrawerPanGestureRecognizer, DrawerPanGesture.Context) -> Void =
         DrawerPanGesture.updateUIGestureRecognizer
 
-      XCTAssertTrue(
-        SideDrawer<Color, Color>.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: true))
-      XCTAssertFalse(
-        SideDrawer<Color, Color>.allowsSwipeGesture(isEnabled: true, isHomeSelected: false, isRootView: true))
-      XCTAssertFalse(
-        SideDrawer<Color, Color>.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: false))
-      XCTAssertFalse(
-        SideDrawer<Color, Color>.allowsSwipeGesture(isEnabled: false, isHomeSelected: true, isRootView: true))
+      typealias Drawer = SideDrawer<Color, Color>
+      XCTAssertTrue(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: true))
+      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: false, isRootView: true))
+      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: false))
+      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: false, isHomeSelected: true, isRootView: true))
+
+      func gesture(onHome: Bool) -> DrawerPanGesture {
+        let allowed = Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: onHome, isRootView: true)
+        return DrawerPanGesture(
+          canRecognize: allowed, isOpenState: false, onChanged: { _ in }, onEnded: { _, _ in },
+          canOpen: { allowed }, isDrawerOpen: { false }
+        )
+      }
 
       let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
       let otherPan = UIPanGestureRecognizer()
-
-      let homeAllowed = SideDrawer<Color, Color>.allowsSwipeGesture(
-        isEnabled: true,
-        isHomeSelected: true,
-        isRootView: true
-      )
-      let homeGesture = DrawerPanGesture(
-        canRecognize: homeAllowed,
-        isOpenState: false,
-        onChanged: { _ in },
-        onEnded: { _, _ in },
-        canOpen: { homeAllowed },
-        isDrawerOpen: { false }
-      )
+      let homeGesture = gesture(onHome: true)
       let coordinator = DrawerPanGesture.Coordinator(
         onChanged: homeGesture.onChanged,
         onEnded: homeGesture.onEnded,
@@ -304,19 +293,7 @@
       XCTAssertFalse(recognizer.shouldRequireFailure(of: otherPan))
 
       // Switch to a non-Home tab (e.g. Messages): gesture disables and yields to tab pans.
-      let messagesAllowed = SideDrawer<Color, Color>.allowsSwipeGesture(
-        isEnabled: true,
-        isHomeSelected: false,
-        isRootView: true
-      )
-      let messagesGesture = DrawerPanGesture(
-        canRecognize: messagesAllowed,
-        isOpenState: false,
-        onChanged: { _ in },
-        onEnded: { _, _ in },
-        canOpen: { messagesAllowed },
-        isDrawerOpen: { false }
-      )
+      let messagesGesture = gesture(onHome: false)
       messagesGesture.applyState(to: recognizer, coordinator: coordinator)
       XCTAssertFalse(recognizer.isEnabled, "Drawer pan gesture must be disabled off the Home tab")
       XCTAssertFalse(coordinator.canRecognizeGesture(in: hostView))
