@@ -229,6 +229,16 @@ enum SettingsCatalog {
         add(SettingsScreenID.smartFilters.title, .smartFilters, "feed.smartFilters", SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Smart Filters", "AI filters", "feed filter rules", "natural language filters"])
     #if os(iOS)
       add(
+        String(localized: "Use Classic Following"),
+        .feedsDiscovery, "feed.classicFollowing", SettingsScreenID.feedsDiscovery.title, thisDeviceScope,
+        ["old following", "classic timeline", "legacy", "new posts"]
+      )
+      add(
+        String(localized: "Use Classic Notifications"),
+        .notifications, "notifications.classicTimeline", SettingsScreenID.notifications.title, thisDeviceScope,
+        ["old notifications", "classic timeline", "legacy", "mentions", "grouping"]
+      )
+      add(
         String(
           localized: "Keep My Place",
           comment: "Settings search entry for the reading position in Following and lists."

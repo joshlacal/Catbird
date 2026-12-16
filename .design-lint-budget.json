@@ -1043,11 +1043,6 @@
       "raw_animation" : 1,
       "raw_spacing" : 1
     },
-    "Catbird/Features/Profile/Views/VerificationInfoSheet.swift" : {
-      "raw_font" : 1,
-      "raw_spacing" : 9,
-      "swiftlint.no_raw_system_font_size" : 1
-    },
     "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift" : {
       "raw_color" : 5,
       "raw_font" : 4,
@@ -1385,18 +1380,18 @@
     "raw_animation" : 58,
     "raw_color" : 727,
     "raw_corner_radius" : 114,
-    "raw_font" : 310,
-    "raw_spacing" : 1248,
+    "raw_font" : 309,
+    "raw_spacing" : 1239,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 8,
     "swiftlint.no_raw_corner_radius" : 90,
-    "swiftlint.no_raw_system_font_size" : 55,
+    "swiftlint.no_raw_system_font_size" : 54,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 138,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3344
+  "totalViolations" : 3333
 }

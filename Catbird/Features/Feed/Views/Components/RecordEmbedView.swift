@@ -491,6 +491,7 @@ struct RecordEmbedView: View {
                     ModerationMediaGate(ui: media) {
                         PostExternalEmbedContent(
                             external: external.external,
+                            atmosphereData: external.data,
                             postID: postID,
                             enclosingAuthorDID: post.author.did.didString(),
                             presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
@@ -594,6 +595,7 @@ struct RecordEmbedView: View {
                             ModerationMediaGate(ui: media) {
                                 PostExternalEmbedContent(
                                     external: externalView.external,
+                                    atmosphereData: externalView.data,
                                     postID: "\(postID)-embedded",
                                     enclosingAuthorDID: post.author.did.didString(),
                                     presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly

@@ -534,6 +534,7 @@ import os
       tabTapObserver?.stopObserving()
       sceneContext = context
       guard isViewLoaded else { return }
+      bindFollowingBadge()
       setupTabTapObserver()
       reloadAllCells()
       updateBackgroundState()
@@ -1338,7 +1339,11 @@ import os
           .restore(in: collectionView, indexPath: path)
       }
       captureCurrentScrollPosition()
-      stateManager.showInsertedPosts(count: count)
+      if stateManager.usesFollowingV2 {
+        stateManager.offerFollowingPosts(above: previousHead)
+      } else {
+        stateManager.showInsertedPosts(count: count)
+      }
       syncNewPostsPill()
     }
 
@@ -1601,7 +1606,15 @@ import os
 
     // MARK: - Observers
 
+    private func bindFollowingBadge() {
+      guard stateManager.currentFeedType == .timeline,
+        sceneContext.accountDID == stateManager.appState.userDID
+      else { return }
+      sceneContext.feedViewportStore.followingBadge.manager = stateManager
+    }
+
     private func setupObservers() {
+      bindFollowingBadge()
       stateObserver = UIKitStateObserver(observing: stateManager) { [weak self] _ in
         Task { @MainActor [weak self] in
           await self?.performUpdate()

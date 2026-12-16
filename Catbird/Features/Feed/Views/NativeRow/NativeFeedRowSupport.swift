@@ -282,7 +282,7 @@ extension NativeFeedRowSupport {
 
     case .appBskyEmbedExternalView(let externalView):
       return !moderation.concealsMedia && !moderation.media.filter
-        && supportsExternal(externalView.external, policy: policy)
+        && externalView.data == nil && supportsExternal(externalView.external, policy: policy)
 
     case .appBskyEmbedRecordView(let recordView):
       return supportsQuoteRecord(recordView.record, policy: policy)
@@ -297,7 +297,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-        guard supportsExternal(externalView.external, policy: policy) else { return false }
+        guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       default:
         return false
       }
@@ -421,7 +421,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedGalleryView(let galleryView):
         guard supportsGallery(galleryView, maxItems: 4) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-        guard supportsExternal(externalView.external, policy: policy) else { return false }
+        guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedRecordWithMediaView(let nestedRWM):
@@ -432,7 +432,7 @@ extension NativeFeedRowSupport {
         case .appBskyEmbedGalleryView(let galleryView):
           guard supportsGallery(galleryView, maxItems: 4) else { return false }
         case .appBskyEmbedExternalView(let externalView):
-          guard supportsExternal(externalView.external, policy: policy) else { return false }
+          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
         case .appBskyEmbedVideoView(let videoView):
           guard supportsVideo(videoView) else { return false }
         default:

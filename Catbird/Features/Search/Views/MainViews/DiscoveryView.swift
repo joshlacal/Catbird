@@ -23,6 +23,7 @@ struct DiscoveryView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var showInterestPicker = false
     @State private var showInviteFriends = false
+    @State private var showAtmosphere = false
     @State private var packRefreshID = 0
     @State private var showInviteScanner = false
     var body: some View {
@@ -121,6 +122,9 @@ struct DiscoveryView: View {
                 }
             )
         }
+        .sheet(isPresented: $showAtmosphere) {
+            AtmosphereView()
+        }
         .sheet(isPresented: $showInviteFriends) {
             InviteFriendsView()
         }
@@ -138,7 +142,9 @@ struct DiscoveryView: View {
             onScanQR: { showInviteScanner = true },
             onExploreFeeds: { showAddFeedSheet = true },
             onOpenTopics: { showAllTrendingTopics = true },
-            showsTopics: appState.appSettings.showTrendingTopics
+            showsTopics: appState.appSettings.showTrendingTopics,
+            onOpenAtmosphere: appState.atProtoClient != nil && appState.ageAccess.allows(.generalContent)
+                ? { showAtmosphere = true } : nil
         )
     }
 }
@@ -232,6 +238,7 @@ struct DiscoveryToolsSection: View {
     let onExploreFeeds: () -> Void
     let onOpenTopics: () -> Void
     var showsTopics: Bool = true
+    var onOpenAtmosphere: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -246,6 +253,9 @@ struct DiscoveryToolsSection: View {
                 tool("Invite Friends", detail: "Share your invite card", icon: "person.badge.plus", action: onInviteFriends)
                 tool("Scan QR", detail: "Open a profile from its code", icon: "qrcode.viewfinder", action: onScanQR)
                 tool("Custom Feeds", detail: "Explore curated feeds", icon: "rectangle.on.rectangle.angled", action: onExploreFeeds)
+                if let onOpenAtmosphere {
+                    tool("Atmosphere", detail: "Discover articles, photos, streams, and apps", icon: "globe", action: onOpenAtmosphere)
+                }
                 if showsTopics {
                     tool("All Trending Topics", detail: "Browse the latest conversations", icon: "chart.line.uptrend.xyaxis", action: onOpenTopics)
                 }

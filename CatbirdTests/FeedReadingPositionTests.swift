@@ -7,11 +7,12 @@
   @Suite("Remember Following and lists on this device")
   @MainActor
   struct FeedReadingPositionTests {
-    @Test("Off by default, survives a new viewport, isolates accounts and windows, and clears on opt-out")
+    @Test("Classic is off by default, survives a new viewport, isolates accounts and windows, and clears on opt-out")
     func savedPlace() throws {
       let name = UUID().uuidString
       let defaults = try #require(UserDefaults(suiteName: name))
       defer { defaults.removePersistentDomain(forName: name) }
+      FeedExperiencePreferences.setClassicFollowing(true, for: "one", in: defaults)
       let scene = UUID()
       let position = FeedReadingPosition(account: "one", window: scene, defaults: defaults)
       let viewport = FeedViewportState(readingPosition: position)
@@ -40,6 +41,7 @@
       let name = UUID().uuidString
       let defaults = try #require(UserDefaults(suiteName: name))
       defer { defaults.removePersistentDomain(forName: name) }
+      FeedExperiencePreferences.setClassicFollowing(true, for: "one", in: defaults)
       let viewport = FeedViewportState(readingPosition: .init(account: "one", window: nil, defaults: defaults))
       let anchor = FeedViewportState.ScrollAnchor(
         postID: "first", offsetFromTop: -160,

@@ -78,6 +78,14 @@ final class FeedModel: StateInvalidationSubscriber {
     let cursor: String
   }
   @ObservationIgnored @MainActor private var refreshBoundary: RefreshBoundary?
+  @MainActor var followingBoundary: String? {
+    guard lastFeedType == .timeline, !restoredRowsLackCursor, let refreshBoundary,
+      refreshBoundary.feedKey == cacheKey(for: lastFeedType.identifier),
+      refreshBoundary.firstID == posts.first?.id
+    else { return nil }
+    return refreshBoundary.cursor
+  }
+
   /// Posts a background refresh could not yet connect to the retained rows.
   @MainActor private(set) var headGaps: [FeedHeadGap] = []
   @MainActor private var isFillingHeadGap = false
@@ -592,7 +600,8 @@ final class FeedModel: StateInvalidationSubscriber {
     fetch: FetchType,
     forceRefresh: Bool = true,
     strategy: FeedLoadStrategy = .fullRefresh,
-    isUserInitiated: Bool = false
+    isUserInitiated: Bool = false,
+    followingV2: Bool = false
   ) async {
     guard !Task.isCancelled else { return }
     let isBackgroundOperation = (strategy == .backgroundRefresh) && !isUserInitiated
@@ -623,7 +632,9 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     error = nil
 
-    let keepPlace = strategy == .keepPlace && fetch.supportsReadingPosition
+    let anchoredFollowing = followingV2 && fetch == .timeline
+    let keepPlace = (strategy == .keepPlace && fetch.supportsReadingPosition)
+      || (anchoredFollowing && strategy == .backgroundRefresh)
     // Check for pre-warmed data from account switch
     if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh,
       !keepPlace || posts.isEmpty
@@ -700,7 +711,10 @@ final class FeedModel: StateInvalidationSubscriber {
         keepPlace
           && !restoredRowsLackCursor && refreshBoundary?.feedKey == publication.feedKey
           && refreshBoundary?.firstID == posts.first?.id ? refreshBoundary?.cursor : nil
-      let page = try await feedManager.fetchPage(fetchType: fetch, cursor: nil, since: since)
+      let page = try await feedManager.fetchPage(
+        fetchType: fetch, cursor: nil, since: since,
+        limit: anchoredFollowing && since != nil ? FollowingRefreshPolicy.prependLimit : 50
+      )
       let (fetchedPosts, newCursor) = (page.posts, page.continuation(since: since))
       try checkPublication(publication)
 
@@ -726,11 +740,13 @@ final class FeedModel: StateInvalidationSubscriber {
         if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
           let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
-            newPosts, cursor: newCursor, since: since, tracksGaps: tracksGaps, publication: publication)
+            newPosts, cursor: newCursor, since: since,
+            tracksGaps: tracksGaps && !(anchoredFollowing && since != nil && !newPosts.isEmpty),
+            publication: publication)
           publishedFetchedPosts += head.fetchedPosts
           let merge = FeedHeadMerge.merge(
             fresh: head.posts, freshCursor: head.cursor, above: posts,
-            gaps: headGaps, tracksGaps: tracksGaps)
+            gaps: headGaps, tracksGaps: tracksGaps, since: since)
           // A truncated cache or prewarmed page has no usable tail cursor.
           // Continue from the overlapping server page and let pagination deduplicate.
           if cursor == nil && hasMore {
@@ -977,7 +993,10 @@ final class FeedModel: StateInvalidationSubscriber {
     defer { isFillingHeadGap = false }
 
     do {
-      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetchType, cursor: gap.cursor)
+      let response = try await feedManager.fetchPage(
+        fetchType: fetchType, cursor: gap.cursor, since: gap.since)
+      let pagePosts = response.posts
+      let pageCursor = response.continuation(since: gap.since)
       try checkPublication(publication)
       let filterSettings = await getFilterSettings(for: fetchType)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)

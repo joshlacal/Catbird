@@ -96,6 +96,7 @@ struct ProfileHeader: View {
                 kind: kind,
                 displayName: profile.displayName ?? profile.handle.description,
                 verifications: profile.verification?.verifications ?? [],
+                verificationAction: ProfileVerificationAction.available(for: profile, in: appState),
                 onSelectProfile: { did in
                     path.append(NavigationDestination.profile(did))
                 }

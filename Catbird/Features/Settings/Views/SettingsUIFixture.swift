@@ -92,6 +92,22 @@ struct SettingsUIFixture: View {
   private func destination(supportStore: SupportTipStore) -> some View {
     switch screen {
     // Retain direct historical screens; new tests use canonical typed targets.
+    #if os(iOS)
+    case "timelines":
+      if let appState {
+        List {
+          NavigationLink("Feeds") { FeedsDiscoverySettingsView() }
+            .accessibilityIdentifier("timelineFixture.feeds")
+          NavigationLink("Notification Settings") { NotificationSettingsView() }
+            .accessibilityIdentifier("timelineFixture.settings")
+          NavigationLink("Notifications") { NotificationsView(appState: appState, hostsNavigationStack: false) }
+            .accessibilityIdentifier("timelineFixture.inbox")
+          NavigationLink("Atmosphere") { AtmosphereView() }
+            .accessibilityIdentifier("timelineFixture.atmosphere")
+        }
+        .navigationTitle("Timelines")
+      }
+    #endif
     case "content": ContentMediaSettingsView()
     case "about": AboutSettingsView(supportStore: supportStore)
     case SettingsScreenID.helpAbout.rawValue: HelpAboutSettingsView()

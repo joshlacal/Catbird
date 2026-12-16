@@ -157,6 +157,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
     @ObservationIgnored var headPeekInterval: TimeInterval = FeedConstants.newPostsCheckInterval
     @ObservationIgnored var headPeekProvider: (@Sendable (FetchType, Int) async throws -> [AppBskyFeedDefs.FeedViewPost])?
     @ObservationIgnored private var headPeekTask: Task<Void, Never>?
+  @ObservationIgnored private var followingLastCheck: (boundary: String, date: Date)?
+  @ObservationIgnored private var followingCheckInFlight = false
 
     var isHeadPeekMonitoringActive: Bool {
         guard let headPeekTask else { return false }
@@ -310,6 +312,22 @@ final class FeedStateManager: StateInvalidationSubscriber {
     // MARK: - Setup
     
     private func setupObservers() {
+      let experienceToken = NotificationCenter.default.addObserver(
+        forName: .followingExperienceDidChange, object: nil, queue: .main
+      ) { [weak self] notification in
+        guard let account = notification.object as? String else { return }
+        Task { @MainActor in
+          guard let self, self.appState.userDID == account, self.feedType == .timeline,
+            !self.isCleanedUp
+          else { return }
+          self.stopHeadPeekMonitoring()
+          self.followingLastCheck = nil
+          self.clearNewPostsIndicator()
+          self.startHeadPeekMonitoring(trigger: .focus)
+        }
+      }
+      notificationTokens.append(experienceToken)
+
         let deleteToken = NotificationCenter.default.addObserver(
             forName: Notification.Name.feedPostDeleted,
             object: nil,
@@ -488,12 +506,17 @@ final class FeedStateManager: StateInvalidationSubscriber {
         return await client.hasValidSession()
     }
     
+  private var readingPosition: FeedReadingPosition {
+    FeedReadingPosition(account: appState.userDID, window: nil, feed: feedType.identifier)
+  }
+
+  var usesFollowingV2: Bool { readingPosition.usesFollowingV2 }
+
   // Cached rows can arrive while the first request is suspended. Decide before
   // starting the request so its eventual publication also keeps those rows.
   private var keepsReadingPosition: Bool {
     #if os(iOS)
-      feedType.supportsReadingPosition
-        && UserDefaults.standard.bool(forKey: FeedReadingPosition.preferenceKey)
+      feedType.supportsReadingPosition && readingPosition.isEnabled
     #else
       false
     #endif
@@ -506,11 +529,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
       await feedModel.loadFeed(
         fetch: feedType,
         forceRefresh: true,
-        strategy: keepsReadingPosition ? .keepPlace : .fullRefresh
+        strategy: keepsReadingPosition ? .keepPlace : .fullRefresh,
+        followingV2: usesFollowingV2
       )
             await waitForModelLoad()
             guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended else { return false }
-            if firstPageHasOutcome { return true }
+            if firstPageHasOutcome {
+              offerRestoredFollowingPosts()
+              return true
+            }
         }
         return true
     }
@@ -573,9 +600,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             await feedModel.loadFeed(
                 fetch: feedType,
                 forceRefresh: false,
-        strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh
+                strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh,
+                followingV2: usesFollowingV2
             )
             await updatePostsFromModel()
+            offerRestoredFollowingPosts()
             loadingState = .idle
             return
         }
@@ -811,7 +840,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         fetch: feedType,
         forceRefresh: true,
         strategy: merge ? .keepPlace : .fullRefresh,
-        isUserInitiated: true
+        isUserInitiated: true,
+        followingV2: usesFollowingV2
       )
 
             guard !Task.isCancelled && !isAppInBackground else { return }
@@ -1403,6 +1433,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
     func reapplyFilters() async {
         logger.debug("Reapplying filters to \(self.feedModel.posts.count) posts")
 
+        // The old offer may contain an avatar or count the new policy hides.
+        if usesFollowingV2, insertedPostsAreVisible { clearNewPostsIndicator() }
         // Trigger FeedModel to re-process its posts with current filter settings
         let filteredPosts = feedModel.applyFilters(withSettings: appState.feedFilterSettings)
         refreshRawFetchedCount()
@@ -1476,6 +1508,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// Smart refresh that preserves scroll position and UI state
     @MainActor
     func smartRefresh() async {
+      if usesFollowingV2, feedModel.followingBoundary != nil {
+        await checkFollowing(.returned, now: Date())
+        return
+      }
         // Don't start new tasks if app is in background
         guard !isAppInBackground, !isLoadingInitialData, !isLoading else {
             logger.debug("Skipping smart refresh - app is backgrounded or already loading")
@@ -1547,6 +1583,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// Background refresh that doesn't disrupt the current UI state
     @MainActor
     func backgroundRefresh() async {
+      if usesFollowingV2, feedModel.followingBoundary != nil {
+        await checkFollowing(.returned, now: Date())
+        return
+      }
         // Don't start if already refreshing or app is in background
         guard !isAppInBackground, !isLoadingInitialData,
               loadingState != .refreshing,
@@ -1631,6 +1671,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             isTrackingNewPosts = false
         }
 
+        if usesFollowingV2, let previous = postsBeforeRefresh.first {
+          offerFollowingPosts(above: previous.id)
+          return
+        }
+
         let topFeedPosts = posts.prefix(20).compactMap { (try? $0.feedViewPostBox)?.value }
         let diff = FeedHeadPeekDiff.compute(
             peekedPosts: topFeedPosts,
@@ -1651,6 +1696,23 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
     }
 
+  private func offerRestoredFollowingPosts() {
+    guard usesFollowingV2, !isCleanedUp, !isAppInBackground, !Task.isCancelled,
+      !appState.isAccountSwitchSuspended, feedModel.error == nil,
+      let previous = feedModel.retainedHeadID
+    else { return }
+    offerFollowingPosts(above: previous)
+  }
+
+  func offerFollowingPosts(above previousHead: String) {
+    let diff = FollowingRefreshPolicy.offer(
+      above: previousHead, posts: posts, policy: appState.moderationPolicy, accountDID: appState.userDID)
+    guard diff.newPostsCount > 0 else { return }
+    newPostsAuthorAvatars = diff.authorAvatars
+    latestNewPostURI = diff.newestPostURI
+    showInsertedPosts(count: diff.newPostsCount)
+  }
+
   /// Unlike a speculative head peek, the full inserted range is already on screen.
   func showInsertedPosts(count: Int) {
     guard count > 0 else { return }
@@ -1670,7 +1732,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             if !isScrolledAwayFromTop {
                 isScrolledAwayFromTop = true
             }
-    } else if clamped <= (insertedPostsAreVisible ? 1 : Self.scrollDismissNewPostsThreshold) {
+    } else if clamped <= newPostsDismissDistance {
             if isScrolledAwayFromTop {
                 isScrolledAwayFromTop = false
             }
@@ -1700,6 +1762,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
         latestNewPostURI = nil
     }
     
+  private var newPostsDismissDistance: CGFloat {
+    guard insertedPostsAreVisible else { return Self.scrollDismissNewPostsThreshold }
+    return usesFollowingV2 ? FollowingRefreshPolicy.settledDistance : 1
+  }
+
     /// Checks if the new posts indicator should be dismissed based on distance from the top.
     @MainActor
     func shouldDismissNewPostsIndicator(for distanceFromTop: CGFloat) -> Bool {
@@ -1709,7 +1776,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 return false
             }
         }
-        return hasNewPosts && distanceFromTop <= Self.scrollDismissNewPostsThreshold
+        return hasNewPosts && distanceFromTop <= newPostsDismissDistance
     }
 
     /// Applies a computed head peek diff while respecting dismissal cooldown.
@@ -1812,14 +1879,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
             loadMoreTask = nil
             stopAutomaticRefreshMonitoring()
             stopHeadPeekMonitoring()
-            clearNewPostsIndicator()
+            // A staged range still belongs to this account when it becomes active again.
+            if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
             logger.debug("Aggregate background suspended manager-owned feed work")
             return false
         case .active:
             let resumed = isAppInBackground
             isAppInBackground = false
             startAutomaticRefreshMonitoring()
-            startHeadPeekMonitoring()
+            startHeadPeekMonitoring(trigger: resumed ? .returned : nil)
             // Never clear caller-owned loading state merely because a scene activated.
             return resumed
         case .inactive:
@@ -1867,17 +1935,18 @@ final class FeedStateManager: StateInvalidationSubscriber {
         isAutoRefreshEligible = eligible
         if eligible {
             startAutomaticRefreshMonitoring()
-            startHeadPeekMonitoring()
+            startHeadPeekMonitoring(trigger: .focus)
         } else {
             cancelReconnectRetry()
             stopAutomaticRefreshMonitoring()
             stopHeadPeekMonitoring()
-            clearNewPostsIndicator()
+            // A staged range still belongs to this account when it becomes active again.
+            if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
         }
     }
 
     /// Starts at most one lightweight head-peek polling loop for active chronological feeds.
-    private func startHeadPeekMonitoring() {
+    private func startHeadPeekMonitoring(trigger: FollowingRefreshPolicy.Trigger? = nil) {
         guard headPeekTask == nil,
               isAutoRefreshEligible,
               !isAppInBackground,
@@ -1887,6 +1956,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         logger.debug("Starting lightweight head peek monitoring for \(self.feedType.identifier)")
 
         headPeekTask = Task { @MainActor [weak self] in
+            if let trigger { await self?.checkFollowing(trigger, now: Date()) }
             while !Task.isCancelled {
                 guard let self else { return }
                 let interval = max(0.05, self.headPeekInterval)
@@ -1906,9 +1976,55 @@ final class FeedStateManager: StateInvalidationSubscriber {
         headPeekTask = nil
     }
 
-    /// Peeks the top of an active chronological feed without mutating `posts` or `feedModel.posts`.
+  private var canCheckFollowing: Bool {
+    !Task.isCancelled && !isAppInBackground && !isCleanedUp && isAutoRefreshEligible
+      && !appState.isAccountSwitchSuspended && !hasInFlightLoad && !feedModel.isLoadingMore
+      && !insertedPostsAreVisible && usesFollowingV2
+  }
+
+  /// Only commit an offer for the same account and top page that initiated the check.
+  private func checkFollowing(_ trigger: FollowingRefreshPolicy.Trigger, now: Date) async {
+    guard canCheckFollowing, !followingCheckInFlight, let boundary = feedModel.followingBoundary,
+      let head = posts.first, let current = (try? head.feedViewPostBox)?.value,
+      FollowingRefreshPolicy.due(
+        trigger, now: now, fetchedAt: feedModel.lastRefreshTime,
+        lastCheck: followingLastCheck?.boundary == boundary ? followingLastCheck?.date : nil,
+        interval: headPeekInterval)
+    else { return }
+
+    followingCheckInFlight = true
+    defer { followingCheckInFlight = false }
+    let latest: AppBskyFeedDefs.FeedViewPost?
+    do {
+      if let headPeekProvider {
+        latest = try await headPeekProvider(.timeline, 1).first
+      } else {
+        latest = try await feedModel.feedManager.peekFeedHead(fetchType: .timeline, limit: 1).first
+      }
+    } catch {
+      // A failed peek must not advance the freshness clock.
+      return
+    }
+    guard canCheckFollowing, feedModel.followingBoundary == boundary, posts.first?.id == head.id
+    else { return }
+    guard let latest, latest.post.uri != current.post.uri || latest.reason != current.reason else {
+      followingLastCheck = (boundary, now)
+      return
+    }
+    await feedModel.loadFeed(
+      fetch: .timeline, forceRefresh: false, strategy: .backgroundRefresh, followingV2: true)
+    guard canCheckFollowing, feedModel.error == nil else { return }
+    await updatePostsFromModel(immediate: true)
+    offerFollowingPosts(above: head.id)
+  }
+
+    /// Older servers without a start cursor can still use the Classic lightweight peek.
     @MainActor
     func performHeadPeekIfEligible(now: Date = Date()) async {
+      if usesFollowingV2, feedModel.followingBoundary != nil {
+        await checkFollowing(.interval, now: now)
+        return
+      }
         guard !isAppInBackground,
               !isCleanedUp,
               isAutoRefreshEligible,
@@ -1983,6 +2099,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     /// Checks conditions and performs automatic refresh if appropriate
     private func checkAndPerformAutomaticRefresh() async {
+        if usesFollowingV2, feedModel.followingBoundary != nil { return }
         // Don't refresh if app is in background
         guard !isAppInBackground else {
             logger.debug("⏸️ Skipping auto-refresh: app in background")
@@ -2115,6 +2232,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Update the feed type
         self.feedType = newFetchType
+        followingLastCheck = nil
         resetTrendingState()
         startHeadPeekMonitoring()
         

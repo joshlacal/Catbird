@@ -5,6 +5,7 @@ struct VerificationInfoSheet: View {
   let kind: VerificationBadgeKind
   let displayName: String
   let verifications: [AppBskyActorDefs.VerificationView]
+  var verificationAction: ProfileVerificationAction?
   var onSelectProfile: ((String) -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
@@ -12,6 +13,7 @@ struct VerificationInfoSheet: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @State private var pendingRemoval: ProfileVerificationAction?
   @State private var resolvedHandles: [String: String] = [:]
 
   private static let learnMoreURL = URL(string: "https://bsky.social/about/blog/04-21-2025-verification")!
@@ -19,15 +21,23 @@ struct VerificationInfoSheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Space.xl) {
           headerBlock
           explanationBlock
           if kind == .regular, !validVerifications.isEmpty {
             sourcesBlock
           }
+          if let action = verificationAction, action.isRemoval {
+            Button(role: .destructive) {
+              pendingRemoval = action
+            } label: {
+              Label("Remove My Verification", systemImage: action.symbol)
+            }
+            .buttonStyle(.catbird(.destructive))
+          }
           actionsBlock
         }
-        .padding(20)
+        .padding(Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .navigationTitle(navigationTitle)
@@ -39,6 +49,9 @@ struct VerificationInfoSheet: View {
           Button("Close") { dismiss() }
         }
       }
+    }
+    .sheet(item: $pendingRemoval) { action in
+      ProfileVerificationSheet(action: action) { dismiss() }
     }
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
@@ -58,16 +71,16 @@ struct VerificationInfoSheet: View {
   }
 
   private var headerBlock: some View {
-    HStack(alignment: .center, spacing: 12) {
+    HStack(alignment: .center, spacing: Space.md) {
       VerificationBadgeView(kind: kind)
-        .font(.system(size: 36, weight: .semibold))
-      VStack(alignment: .leading, spacing: 2) {
+        .catbirdSymbol(.prominent, weight: .semibold)
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text(headerTitle)
           .appFont(AppTextRole.title3)
           .fontWeight(.semibold)
         Text(displayName)
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(1)
       }
     }
@@ -83,12 +96,12 @@ struct VerificationInfoSheet: View {
   }
 
   private var explanationBlock: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       Text(explanationHeadline)
         .appFont(AppTextRole.headline)
       Text(explanationBody)
         .appFont(AppTextRole.body)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.text(.secondary))
         .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -118,7 +131,7 @@ struct VerificationInfoSheet: View {
   }
 
   private var sourcesBlock: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
       if validVerifications.dropFirst().isEmpty {
         Text("Verified by", comment: "Section heading above a single verification source.")
           .appFont(AppTextRole.headline)
@@ -126,7 +139,7 @@ struct VerificationInfoSheet: View {
         Text("Verified by \(validVerifications.count) sources", comment: "Section heading above multiple verification sources — %1$lld is the number of sources.")
           .appFont(AppTextRole.headline)
       }
-      VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         ForEach(validVerifications, id: \.uri) { entry in
           verificationRow(entry)
         }
@@ -136,7 +149,7 @@ struct VerificationInfoSheet: View {
 
   private func verificationRow(_ entry: AppBskyActorDefs.VerificationView) -> some View {
     let did = entry.issuer.didString()
-    let handle = resolvedHandles[did]
+    let handle = entry.issuerHandle?.description ?? resolvedHandles[did]
     return Button {
       dismiss()
       if let onSelectProfile {
@@ -171,7 +184,7 @@ struct VerificationInfoSheet: View {
     .buttonStyle(.plain)
     .accessibilityHint("Opens verifier's profile")
     .task(id: did) {
-      await resolveHandle(forDID: did)
+      if handle == nil { await resolveHandle(forDID: did) }
     }
   }
 
@@ -186,7 +199,7 @@ struct VerificationInfoSheet: View {
     if resolvedHandles[did] != nil { return }
     guard let client = appState.atProtoClient else { return }
     guard let identifier = try? ATIdentifier(string: did) else { return }
-    guard let params = try? AppBskyActorGetProfile.Parameters(actor: identifier) else { return }
+    let params = AppBskyActorGetProfile.Parameters(actor: identifier)
     do {
       let (code, profile) = try await client.app.bsky.actor.getProfile(input: params)
       guard code == 200, let profile else { return }
@@ -200,7 +213,7 @@ struct VerificationInfoSheet: View {
   }
 
   private var actionsBlock: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       Spacer(minLength: 0)
       Button {
         openURL(Self.learnMoreURL)
@@ -210,7 +223,7 @@ struct VerificationInfoSheet: View {
       }
       .buttonStyle(.catbird(.tonal, size: .md))
     }
-    .padding(.top, 4)
+    .padding(.top, Space.xs)
   }
 }
 
