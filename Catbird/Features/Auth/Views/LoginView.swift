@@ -216,7 +216,7 @@ struct LoginView: View {
                                     .font(catbirdTitleFont(geometry: geometry))
                                     .foregroundStyle(.primary)
                                 
-                                Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen.")
+                                Text("\(Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen."))*")
                                     .font(catbirdSubtitleFont(geometry: geometry))
                                     // Vibrant .secondary turns muddy over the sky.
                                     .foregroundStyle(.primary.opacity(0.7))
@@ -947,6 +947,14 @@ struct LoginView: View {
                 HStack(spacing: Space.lg) { legalLinks }
                 VStack(spacing: 0) { legalLinks }
             }
+            Text(
+                "* Catbird is an independent client for the Bluesky social network. It is neither developed by nor affiliated with Bluesky Social, PBC.",
+                comment: "Sign-in footnote explaining the asterisk after Bluesky. Keep the company name unchanged."
+            )
+            .appFont(AppTextRole.caption)
+            .frame(maxWidth: 400)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("login.independentClientDisclosure")
         }
         .appFont(AppTextRole.footnote)
         .multilineTextAlignment(.center)
