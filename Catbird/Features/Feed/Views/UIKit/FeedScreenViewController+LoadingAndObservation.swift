@@ -252,6 +252,22 @@
         }
         self.filterObservers.append(token)
       }
+
+      let trendingToken = NotificationCenter.default.addObserver(
+        forName: FeedStateManager.trendingContentDidChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        Task { @MainActor [weak self] in
+          guard let self, !self.isTornDown,
+                let manager = self.stateManager,
+                notification.object as? FeedStateManager === manager else { return }
+          let requestID =
+            "\(self.appState.userDID)|\(manager.currentFeedType.identifier)|\(self.appState.appSettings.showTrendingTopics)|\(self.appState.appSettings.showTrendingVideos)"
+          self.feedController?.setTrendingContent(manager.trendingContent(for: requestID))
+        }
+      }
+      self.filterObservers.append(trendingToken)
     }
   }
 #endif

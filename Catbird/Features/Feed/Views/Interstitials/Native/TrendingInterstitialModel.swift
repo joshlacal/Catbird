@@ -10,7 +10,7 @@ import Petrel
 @MainActor
 struct TrendingInterstitialModel {
   struct Topic {
-    let trend: AppBskyUnspeccedDefs.TrendView
+    let item: TrendingTopicDisplayItem
     let layout: TrendingInterstitialLayoutInput.Topic
     let symbol: String
     let tint: TrendingTopicCategoryStyle.Tint
@@ -46,6 +46,9 @@ struct TrendingInterstitialModel {
 
   let showTopics: Bool
   let showVideos: Bool
+  let effectiveSource: TrendingTopicsSource
+  let canSwitchTopicSource: Bool
+  let topicsHeading: String
   let topics: [Topic]
   /// Previews the account's policy lets the carousel list.
   let videos: [AppBskyFeedDefs.FeedViewPost]
@@ -53,7 +56,9 @@ struct TrendingInterstitialModel {
   let policy: ModerationPolicy
 
   static let empty = TrendingInterstitialModel(
-    showTopics: false, showVideos: false, topics: [], videos: [], videosState: .hidden, policy: .failClosed)
+    showTopics: false, showVideos: false, effectiveSource: .global, canSwitchTopicSource: false,
+    topicsHeading: TrendingInterstitialLayoutEngine.topicsHeading,
+    topics: [], videos: [], videosState: .hidden, policy: .failClosed)
 
   var hasContent: Bool { !topics.isEmpty || videosState != .hidden }
 
@@ -61,12 +66,40 @@ struct TrendingInterstitialModel {
     let showTopics = appState.appSettings.showTrendingTopics
     let showVideos = appState.appSettings.showTrendingVideos
     let policy = appState.moderationPolicy
+
+    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+    let preparedClusterTrends = ClusterTrendFilter.prepare(content.clusterTrends, mutedWords: mutedWords)
+    let hasClusterTrends = !preparedClusterTrends.isEmpty
+    let hasGlobalTrends = !content.trends.isEmpty
+    let canSwitchTopicSource = hasClusterTrends && hasGlobalTrends
+    let requestedSource = appState.appSettings.resolvedTrendingTopicsSource
+    let effectiveSource: TrendingTopicsSource
+    if requestedSource == .communities && hasClusterTrends {
+      effectiveSource = .communities
+    } else if requestedSource == .global && hasGlobalTrends {
+      effectiveSource = .global
+    } else if hasClusterTrends {
+      effectiveSource = .communities
+    } else {
+      effectiveSource = .global
+    }
+
+    let topicsHeading = effectiveSource == .communities
+      ? TrendingInterstitialLayoutEngine.communitiesTopicsHeading
+      : TrendingInterstitialLayoutEngine.topicsHeading
+
     let topics: [Topic]
     if showTopics {
-      let visibleTrends = content.trends.prefix(6)
-      let artworks = appState.topicArtworks(for: visibleTrends)
-      topics = zip(visibleTrends, artworks).map { trend, artwork in
-        topic(for: trend, artwork: artwork)
+      let visibleItems: [TrendingTopicDisplayItem]
+      switch effectiveSource {
+      case .communities:
+        visibleItems = preparedClusterTrends.prefix(6).map { .community($0) }
+      case .global:
+        visibleItems = content.trends.prefix(6).map { .global($0) }
+      }
+      let artworks = appState.topicArtworks(for: visibleItems[...])
+      topics = zip(visibleItems, artworks).map { item, artwork in
+        topic(for: item, artwork: artwork)
       }
     } else {
       topics = []
@@ -79,30 +112,32 @@ struct TrendingInterstitialModel {
       videosState = videos.isEmpty ? .empty(message: emptyVideosMessage) : .cards(count: videos.count)
     }
     return TrendingInterstitialModel(
-      showTopics: showTopics, showVideos: showVideos, topics: topics, videos: videos,
+      showTopics: showTopics, showVideos: showVideos,
+      effectiveSource: effectiveSource, canSwitchTopicSource: canSwitchTopicSource,
+      topicsHeading: topicsHeading, topics: topics, videos: videos,
       videosState: videosState, policy: policy)
   }
 
   private static func topic(
-    for trend: AppBskyUnspeccedDefs.TrendView,
+    for item: TrendingTopicDisplayItem,
     artwork: (preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])
   ) -> Topic {
     // One evaluation gives both the media (the SwiftUI fan reads it without actors) and the
     // participants (trend actors first, then preview authors).
-    let categoryName = trend.category.map(TrendingTopicCategoryStyle.name(for:))
-    let description = TrendingTopicPresentation.description(for: trend)
-    let postCount = trend.postCount > 0 ? postCountText(trend.postCount) : nil
+    let categoryName = item.eyebrowText
+    let description = item.description
+    let postCount = item.postCount > 0 ? postCountText(item.postCount) : nil
     let participants = artwork.participants
     return Topic(
-      trend: trend,
+      item: item,
       layout: .init(
-        categoryName: categoryName, title: trend.displayName, description: description,
+        categoryName: categoryName, title: item.title, description: description,
         postCountText: postCount, participantCount: participants.count),
-      symbol: TrendingTopicCategoryStyle.symbol(for: trend.category),
-      tint: TrendingTopicCategoryStyle.tint(for: trend.category),
+      symbol: TrendingTopicCategoryStyle.symbol(for: item.category),
+      tint: TrendingTopicCategoryStyle.tint(for: item.category),
       media: Array(artwork.preview.media.prefix(3)),
       participants: participants,
-      accessibilityLabel: [categoryName, trend.displayName, description, postCount]
+      accessibilityLabel: [categoryName, item.title, description, postCount]
         .compactMap { $0 }.joined(separator: ", "))
   }
 
@@ -155,7 +190,13 @@ struct TrendingInterstitialModel {
   }
 
   func layoutInput(width: CGFloat, typography: TrendingInterstitialTypography) -> TrendingInterstitialLayoutInput {
-    TrendingInterstitialLayoutInput(width: width, typography: typography, topics: topics.map(\.layout), videos: videosState)
+    TrendingInterstitialLayoutInput(
+      width: width,
+      typography: typography,
+      topicsHeading: topicsHeading,
+      topics: topics.map(\.layout),
+      videos: videosState
+    )
   }
 }
 #endif

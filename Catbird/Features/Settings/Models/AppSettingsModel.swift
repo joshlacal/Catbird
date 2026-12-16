@@ -240,6 +240,7 @@ final class AppSettingsModel {
     var useInAppBrowser: Bool = true
     var showTrendingTopics: Bool = true
     var showTrendingVideos: Bool = true
+    var trendingTopicsSource: String = "communities"
     
     // Thread Preferences (local-only overrides)
     var threadSortOrder: String = "hot"

@@ -260,7 +260,11 @@ struct RefinedSearchView: View {
         .sheet(isPresented: $isShowingAllTrendingTopics) {
             AllTrendingTopicsView(
                 topics: viewModel.trendingTopics,
-                onSelect: handleTopicSelection
+                clusterTrends: viewModel.clusterTrends,
+                selectedSource: viewModel.effectiveTrendingSource,
+                onSelect: handleTopicSelection,
+                onSelectClusterTrend: handleClusterTrendSelection,
+                onSelectSource: { viewModel.selectedTrendSource = $0 }
             )
         }
         .sheet(isPresented: $isShowingAllSavedSearches) {
@@ -1396,6 +1400,19 @@ struct RefinedSearchView: View {
         }
         if let client = appState.atProtoClient {
             let term = topic.displayName.isEmpty ? topic.topic : topic.displayName
+            searchText = term
+            viewModel.searchQuery = term
+            viewModel.commitSearch(client: client)
+        }
+    }
+
+    private func handleClusterTrendSelection(_ trend: ClusterTrendItem) {
+        if let uri = appState.seedClusterTrendFeedPlaceholder(for: trend) {
+            sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+            return
+        }
+        if let client = appState.atProtoClient {
+            let term = trend.resolvedDisplayName
             searchText = term
             viewModel.searchQuery = term
             viewModel.commitSearch(client: client)

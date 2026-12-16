@@ -245,6 +245,10 @@ import AppKit
         bool(String(localized: "Open Links in Catbird"), \.useInAppBrowser)
         bool(String(localized: "Show Trending Topics"), \.showTrendingTopics)
         bool(String(localized: "Show Trending Videos"), \.showTrendingVideos)
+        string(String(localized: "Trending Topics Source"), \.trendingTopicsSource, [
+            TrendingTopicsSource.communities.rawValue: String(localized: "Your Communities"),
+            TrendingTopicsSource.global.rawValue: String(localized: "Global")
+        ])
         string(String(localized: "Thread Sort Order"), \.threadSortOrder, [
             "hot": String(localized: "Top"),
             "top": String(localized: "Top"),
@@ -1069,6 +1073,7 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
     @TrackedSetting var useInAppBrowser: Bool
     @TrackedSetting var showTrendingTopics: Bool
     @TrackedSetting var showTrendingVideos: Bool
+    @TrackedSetting var trendingTopicsSource: String
 
     // Thread Preferences
     @TrackedSetting var threadSortOrder: String
@@ -1094,6 +1099,13 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
 
     // MLS Chat
     @TrackedSetting var mlsMessageRetentionDays: Int
+}
+
+extension AppSettings {
+    var resolvedTrendingTopicsSource: TrendingTopicsSource {
+        get { TrendingTopicsSource(rawValue: trendingTopicsSource) ?? .communities }
+        set { trendingTopicsSource = newValue.rawValue }
+    }
 }
 
 // MARK: - Environment

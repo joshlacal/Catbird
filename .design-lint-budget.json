@@ -1148,12 +1148,7 @@
       "raw_spacing" : 5
     },
     "Catbird/Features/Search/Views/MainViews/DiscoveryView.swift" : {
-      "deprecated_foreground_color" : 12,
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 33,
-      "swiftlint.no_raw_system_font_size" : 1
+      "raw_spacing" : 1
     },
     "Catbird/Features/Search/Views/MainViews/ResultsView.swift" : {
       "deprecated_foreground_color" : 5,
@@ -1205,10 +1200,6 @@
       "raw_font" : 2,
       "raw_spacing" : 13,
       "swiftlint.no_raw_system_font_size" : 2
-    },
-    "Catbird/Features/Search/Views/Sections/TrendingTopicsSection.swift" : {
-      "raw_color" : 1,
-      "raw_spacing" : 6
     },
     "Catbird/Features/Search/Views/Sections/TrendingVideosSection.swift" : {
       "raw_color" : 4,
@@ -1375,23 +1366,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 368,
-    "off_grid_spacing" : 186,
+    "deprecated_foreground_color" : 356,
+    "off_grid_spacing" : 185,
     "raw_animation" : 58,
-    "raw_color" : 727,
+    "raw_color" : 725,
     "raw_corner_radius" : 114,
-    "raw_font" : 309,
-    "raw_spacing" : 1239,
+    "raw_font" : 308,
+    "raw_spacing" : 1201,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 8,
     "swiftlint.no_raw_corner_radius" : 90,
-    "swiftlint.no_raw_system_font_size" : 54,
+    "swiftlint.no_raw_system_font_size" : 53,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 138,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3333
+  "totalViolations" : 3278
 }

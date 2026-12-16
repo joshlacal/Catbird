@@ -152,6 +152,18 @@ enum TrendingTopicCategoryStyle {
         tint: .cyan,
         name: String(localized: "Weather", comment: "Trending topic category name")
       )
+    case "art_culture":
+      return Style(
+        symbol: "paintpalette",
+        tint: .pink,
+        name: String(localized: "Art & Culture", comment: "Trending topic category name")
+      )
+    case "community_meta":
+      return Style(
+        symbol: "person.2",
+        tint: .indigo,
+        name: String(localized: "Community", comment: "Trending topic category name")
+      )
     case "other":
       return Style(
         symbol: "sparkles",
@@ -203,10 +215,18 @@ struct TrendingTopicCategoryMark: View {
 struct TrendingTopicHeading: View {
   let title: String
   let category: String?
+  var eyebrowOverride: String? = nil
   var size: CGFloat = 22
   var titleLineLimit: Int?
   /// Search rows put media in the leading slot, so their heading omits the category mark.
   var showsMark = true
+
+  private var resolvedEyebrow: String? {
+    if let override = eyebrowOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+      return override
+    }
+    return category.map(TrendingTopicCategoryStyle.name(for:))
+  }
 
   var body: some View {
     HStack(alignment: .top, spacing: Space.sm) {
@@ -214,8 +234,8 @@ struct TrendingTopicHeading: View {
         TrendingTopicCategoryMark(category: category)
       }
       VStack(alignment: .leading, spacing: Space.xs) {
-        if let category {
-          Text(TrendingTopicCategoryStyle.name(for: category))
+        if let resolvedEyebrow {
+          Text(resolvedEyebrow)
             .appFont(AppTextRole.caption.weight(.medium))
             .foregroundStyle(TrendingTopicCategoryStyle.color(for: category))
             .lineLimit(1)
