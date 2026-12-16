@@ -81,15 +81,15 @@
         appState: appState,
         appStateManager: manager,
         sceneContext: sceneContext,
-        shellEnvironment: env,
-        initialTabIndex: 1
+        shellEnvironment: env
       )
-      let window = self.makeHostWindow(for: tabBar, size: CGSize(width: 834, height: 1194))
+      // Host the controller supplied by the actual search tab. A standalone test
+      // window has no scene in which UIKit can present the system search tab.
+      let searchTab = try #require(tabBar.tabs.first { $0 === tabBar.searchTab })
+      let searchNav = try #require(searchTab.viewController as? CatbirdNavigationController)
+      #expect(searchNav === tabBar.searchNavigationController)
+      let window = self.makeHostWindow(for: searchNav, size: CGSize(width: 834, height: 1194))
       defer { window.isHidden = true }
-
-      #expect(tabBar.selectedTab === tabBar.searchTab)
-      let searchNav = try #require(tabBar.searchNavigationController)
-      #expect(tabBar.searchTab.viewController === searchNav)
 
       let topVC = try #require(searchNav.topViewController)
       topVC.loadViewIfNeeded()
