@@ -57,12 +57,8 @@
                 }
                 .pickerStyle(.segmented)
                 Toggle("Accent gradient", isOn: $gradient)
-                if let preview {
-                  actions(preview)
-                }
-                if let notice {
-                  Text(notice).appFont(AppTextRole.footnote)
-                }
+                if let preview { actions(preview) }
+                if let notice { Text(notice).appFont(AppTextRole.footnote) }
               }
               .frame(maxWidth: 480)
               .padding(Space.lg)
@@ -156,7 +152,6 @@
         }
         .buttonStyle(.catbird(.tonal, fullWidth: true))
       }
-
     }
 
     static var instagramURL: URL? {
@@ -370,7 +365,8 @@
 
   struct PostMessageComposer: UIViewControllerRepresentable {
     enum Payload {
-      case image(Data), link(URL)
+      case image(Data)
+      case link(URL)
     }
     let payload: Payload
 

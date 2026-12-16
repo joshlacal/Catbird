@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Catbird
 
 @Suite("Displayed post links")
@@ -15,8 +16,10 @@ struct PostLinkWarningTests {
   @Test("External destinations require visible, matching hosts")
   func mismatches() throws {
     let destination = try #require(URL(string: "https://example.org/actual"))
-    for label in ["", "read this", "example.org other", "example.or", "https://other.org", "example.org.evil.test",
-                  "bsky.app@example.org", "example.org\u{202E}"] {
+    for label in [
+      "", "read this", "example.org other", "example.or", "https://other.org", "example.org.evil.test",
+      "bsky.app@example.org", "example.org\u{202E}"
+    ] {
       let warning = try #require(PostLinkWarning(url: destination, label: label))
       #expect(warning.host == "example.org")
       #expect(warning.url == destination)

@@ -14,14 +14,16 @@ struct PostKnownLikers: Equatable, Sendable {
 
   init?(_ source: AppBskyFeedDefs.KnownLikers?, policy: ModerationPolicy) {
     guard let source, !source.actors.isEmpty, policy.isConfirmed,
-          policy.accountDID != nil else { return nil }
+      policy.accountDID != nil
+    else { return nil }
     var visible: [Actor] = []
     // The feed Lexicon supplies at most five accounts. Three visible avatars fit the row.
     for profile in source.actors.prefix(5) {
       let did = profile.did.didString()
       guard profile.viewer?.blockedBy != true, profile.viewer?.blocking == nil,
-            profile.viewer?.blockingByList == nil, profile.viewer?.muted != true,
-            !visible.contains(where: { $0.id == did }) else { continue }
+        profile.viewer?.blockingByList == nil, profile.viewer?.muted != true,
+        !visible.contains(where: { $0.id == did })
+      else { continue }
 
       let decision = policy.decide(profile: profile)
       guard !decision.ui(.profileList).filter else { continue }
@@ -43,9 +45,11 @@ struct PostKnownLikers: Equatable, Sendable {
         && !"✅✓✔☑".unicodeScalars.contains(scalar)
     }
     let name = String(scalars).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    guard name.unicodeScalars.contains(where: {
-      !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
-    }) else { return nil }
+    guard
+      name.unicodeScalars.contains(where: {
+        !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+      })
+    else { return nil }
     return name
   }
 

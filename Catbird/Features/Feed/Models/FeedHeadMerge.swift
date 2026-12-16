@@ -17,7 +17,7 @@ struct FeedHeadGap: Equatable, Sendable {
   /// The first retained row below the missing posts.
   let beforePostID: String
   /// The original lower bound remains fixed even after a newer refresh.
-  var since: String? = nil
+  var since: String?
 
   /// A gap holds only while its two rows are still adjacent. Any later
   /// replacement or filtering of the list that separates them retires it.
@@ -186,7 +186,10 @@ enum FeedHeadMerge {
       pageCursor != gap.since
     else { return (filled, nil) }
     let afterPostID = missing.last?.id ?? gap.afterPostID
-    return (filled, FeedHeadGap(cursor: pageCursor, afterPostID: afterPostID, beforePostID: gap.beforePostID, since: gap.since))
+    return (
+      filled,
+      FeedHeadGap(cursor: pageCursor, afterPostID: afterPostID, beforePostID: gap.beforePostID, since: gap.since)
+    )
   }
 
   /// The gap whose position is within `gapFillDistance` rows of `postID`.

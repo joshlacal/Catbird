@@ -191,6 +191,11 @@ struct SearchFilterWiringTests {
     #expect(source.contains("SearchFiltersSheet("))
   }
 
+}
+
+// MARK: - Search field focus and reconciliation
+
+extension SearchFilterWiringTests {
   @Test("recent search fill arrow restores focus after iPad deactivation while staying silent when focus holds (ctl #13)")
   func recentSearchFillFocusStateMachine() throws {
     // iPhone path: focus stays true across the fill tap, so no focus toggle is requested.

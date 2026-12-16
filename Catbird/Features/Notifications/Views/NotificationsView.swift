@@ -49,8 +49,9 @@ struct NotificationsView: View {
 
   private func reloadExperienceIfNeeded() {
     let account = appState.userDID
-    guard viewModel.accountDID != account ||
-      viewModel.useClassicNotifications != FeedExperiencePreferences.useClassicNotifications(for: account)
+    guard
+      viewModel.accountDID != account
+        || viewModel.useClassicNotifications != FeedExperiencePreferences.useClassicNotifications(for: account)
     else { return }
     tabAppearTask?.cancel()
     circleRefresh.cancel()
@@ -88,14 +89,14 @@ struct NotificationsView: View {
       }
     }
     .onChange(of: selectedFilter) { _, newFilter in
-      inspectingActorsGroup = nil
-      expandedFollowGroupIDs.removeAll()
-      isFoldedSpamExpanded = false
-      savedScrollPositionId = nil
-      scrollPosition = ScrollPosition(idType: String.self)
-      lastLoadMoreTriggerTime = 0
+        inspectingActorsGroup = nil
+        expandedFollowGroupIDs.removeAll()
+        isFoldedSpamExpanded = false
+        savedScrollPositionId = nil
+        scrollPosition = ScrollPosition(idType: String.self)
+        lastLoadMoreTriggerTime = 0
       Task {
-        guard newFilter == selectedFilter else { return }
+          guard newFilter == selectedFilter else { return }
         await viewModel.setFilter(newFilter)
       }
     }
@@ -108,17 +109,17 @@ struct NotificationsView: View {
         capturedCatchUpUnreadCount = newCount
       }
     }
-    .onReceive(NotificationCenter.default.publisher(for: .notificationsExperienceDidChange)) { event in
-      guard event.object as? String == appState.userDID else { return }
-      reloadExperienceIfNeeded()
-    }
+      .onReceive(NotificationCenter.default.publisher(for: .notificationsExperienceDidChange)) { event in
+        guard event.object as? String == appState.userDID else { return }
+        reloadExperienceIfNeeded()
+      }
     .onChange(of: appState.userDID) { _, _ in
-      reloadExperienceIfNeeded()
+        reloadExperienceIfNeeded()
       capturedCatchUpUnreadCount = appState.notificationManager.unreadCount
       catchUpRefreshTick &+= 1
     }
     .onAppear {
-      reloadExperienceIfNeeded()
+        reloadExperienceIfNeeded()
       handleTabAppear()
     }
     .task(id: appState.circlesEnabled) {
@@ -263,11 +264,11 @@ struct NotificationsView: View {
   @ViewBuilder
   private func notificationRoot(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
       notificationContent(navigationPath: navigationPath)
-        .safeAreaInset(edge: .top, spacing: 0) {
-          if !viewModel.useClassicNotifications {
-            NotificationFeedPicker(selection: $selectedFilter)
-          }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !viewModel.useClassicNotifications {
+          NotificationFeedPicker(selection: $selectedFilter)
         }
+      }
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle("Notifications")
       #if os(iOS)
@@ -395,13 +396,14 @@ struct NotificationsView: View {
   }
 
   private var emptyView: some View {
-    let message: LocalizedStringResource = switch selectedFilter {
-    case .all: "Likes, replies, follows, and mentions will show up here."
-    case .mentions: "Replies, mentions, and quotes will show up here."
-    case .followers: "People who follow you will show up here."
-    case .following: "Notifications from people you follow will show up here."
-    case .activity: "Turn on post alerts from a profile to see new posts here."
-    }
+    let message: LocalizedStringResource =
+      switch selectedFilter {
+      case .all: "Likes, replies, follows, and mentions will show up here."
+      case .mentions: "Replies, mentions, and quotes will show up here."
+      case .followers: "People who follow you will show up here."
+      case .following: "Notifications from people you follow will show up here."
+      case .activity: "Turn on post alerts from a profile to see new posts here."
+      }
     return CatbirdEmptyState(
       selectedFilter == .mentions ? "Nothing Mentioned Yet" : "All Quiet Here",
       message: message,
@@ -545,14 +547,16 @@ struct NotificationsView: View {
             let group = item.group
             let isFollowExpanded = expandedFollowGroupIDs.contains(group.id)
             if !viewModel.useClassicNotifications, selectedFilter != .followers,
-              let heading = notificationSection(index: index, groups: indexedGroups) {
+              let heading = notificationSection(index: index, groups: indexedGroups)
+            {
               Text(heading)
                 .appFont(AppTextRole.headline)
                 .listRowSeparator(.hidden)
                 .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
             if selectedFilter == .followers, group.type == .follow || group.type == .followBack,
-              let follower = group.notifications.first, group.notifications.count == 1 {
+              let follower = group.notifications.first, group.notifications.count == 1
+            {
               FollowGroupFollowerRow(notification: follower, showsDivider: false, leadingIndent: Space.screenMargin) {
                 navigationPath.wrappedValue.append(NavigationDestination.profile(follower.author.did.didString()))
               }

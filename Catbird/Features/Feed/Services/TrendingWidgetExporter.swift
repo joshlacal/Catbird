@@ -122,7 +122,8 @@ enum TrendingWidgetTopics {
         Task { @MainActor [weak self, weak state] in
           guard let state, self?.state === state, self?.installed == true,
             state.appSettings.showTrendingTopics, !state.isAccountSwitchSuspended,
-            state.ageAccess.allows(.generalContent) else { return }
+            state.ageAccess.allows(.generalContent)
+          else { return }
           _ = try? await TrendingFeedContent.fetchTopics(appState: state, client: client)
         }
         return
@@ -135,7 +136,10 @@ enum TrendingWidgetTopics {
       // The shared encoder stores dates to the second. Repeated list or policy events
       // with unchanged content need no WidgetKit refresh.
       if let previous = storedSnapshot(), previous.accountDID == owner, previous.topics == topics,
-        abs(previous.fetchedAt.timeIntervalSince(cache.fetchedAt)) < 1 { return }
+        abs(previous.fetchedAt.timeIntervalSince(cache.fetchedAt)) < 1
+      {
+        return
+      }
       guard let data = SharedIPCSerialization.encode(snapshot, context: "TrendingWidgetExporter") else {
         clear()
         return

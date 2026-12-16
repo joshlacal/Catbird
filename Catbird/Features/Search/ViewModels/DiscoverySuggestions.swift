@@ -11,9 +11,13 @@ enum DiscoverySuggestions {
     init(category: String?, expanded: Bool = false) {
       let trimmed = category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let value = trimmed?.isEmpty == false ? trimmed : nil
-      if expanded { self = .seeMore(value) }
-      else if let value { self = .explore(value) }
-      else { self = .discover }
+      if expanded {
+        self = .seeMore(value)
+      } else if let value {
+        self = .explore(value)
+      } else {
+        self = .discover
+      }
     }
 
     var category: String? {
@@ -85,9 +89,10 @@ enum DiscoverySuggestions {
     viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
   ) -> Bool {
     guard !account.isEmpty, profile.moderationDID != account,
-          policy.accountDID == nil || policy.accountDID == account,
-          viewer?.blockedBy != true, viewer?.blocking == nil, viewer?.blockingByList == nil,
-          viewer?.muted != true, viewer?.mutedByList == nil else { return false }
+      policy.accountDID == nil || policy.accountDID == account,
+      viewer?.blockedBy != true, viewer?.blocking == nil, viewer?.blockingByList == nil,
+      viewer?.muted != true, viewer?.mutedByList == nil
+    else { return false }
     let decision = policy.decide(profile: profile)
     return !decision.ui(.profileList).filter && !decision.ui(.profileView).blur
       && !decision.ui(.displayName).blur && !decision.ui(.avatar).blur
@@ -121,10 +126,11 @@ enum DiscoverySuggestions {
       // The profile decider does not handle labels on a pack or its list.
       // Only suggest unlabelled records and never surface an opted-out pack.
       guard let list = pack.list, list.viewer?.referenceListOptOut == nil,
-            list.viewer?.blocked == nil, list.viewer?.muted != true,
-            pack.labels?.isEmpty != false, list.labels?.isEmpty != false,
-            allows(pack.creator, viewer: pack.creator.viewer, account: account, policy: policy),
-            seen.insert(pack.uri).inserted else { return nil }
+        list.viewer?.blocked == nil, list.viewer?.muted != true,
+        pack.labels?.isEmpty != false, list.labels?.isEmpty != false,
+        allows(pack.creator, viewer: pack.creator.viewer, account: account, policy: policy),
+        seen.insert(pack.uri).inserted
+      else { return nil }
       return summary(pack)
     }
   }
@@ -148,9 +154,9 @@ enum DiscoverySuggestions {
 /// Optional recommendations. Failures leave the account picker and all
 /// other discovery controls available, with no automatic follow writes.
 struct SuggestedStarterPacksSection: View {
-  var interests: [String]? = nil
+  var interests: [String]?
   var refreshID = 0
-  var onOpen: ((ATProtocolURI) -> Void)? = nil
+  var onOpen: ((ATProtocolURI) -> Void)?
   @Environment(AppState.self) private var appState
   @State private var packs: [AppBskyGraphDefs.StarterPackView] = []
   @State private var sourceAccount = ""
@@ -176,8 +182,9 @@ struct SuggestedStarterPacksSection: View {
             .padding(.horizontal, Space.screenMargin)
           ForEach(visible.prefix(3), id: \.uri) { pack in
             Button {
-              if let onOpen { onOpen(pack.uri) }
-              else {
+              if let onOpen {
+                onOpen(pack.uri)
+              } else {
                 path = CatbirdNavigationPath()
                 selection = pack
               }
@@ -196,17 +203,20 @@ struct SuggestedStarterPacksSection: View {
         selection = nil
       }
       guard !request.account.isEmpty, !appState.isAccountSwitchSuspended,
-            let client = appState.atProtoClient,
-            let result = try? await DiscoverySuggestions.packs(client: client, interests: request.interests),
-            !Task.isCancelled, !appState.isAccountSwitchSuspended,
-            appState.userDID == request.account, appState.atProtoClient === client else { return }
+        let client = appState.atProtoClient,
+        let result = try? await DiscoverySuggestions.packs(client: client, interests: request.interests),
+        !Task.isCancelled, !appState.isAccountSwitchSuspended,
+        appState.userDID == request.account, appState.atProtoClient === client
+      else { return }
       sourceAccount = request.account
       packs = result
     }
-    .sheet(isPresented: Binding(
-      get: { selection != nil && sourceAccount == appState.userDID },
-      set: { if !$0 { selection = nil } }
-    )) {
+    .sheet(
+      isPresented: Binding(
+        get: { selection != nil && sourceAccount == appState.userDID },
+        set: { if !$0 { selection = nil } }
+      )
+    ) {
       if let selection {
         NavigationStack(path: $path) {
           StarterPackView(uri: selection.uri, path: $path)

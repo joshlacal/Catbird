@@ -1,5 +1,5 @@
-import CatbirdMLSCore
 import AuthenticationServices
+import CatbirdMLSCore
 import OSLog
 import Petrel
 import SwiftUI

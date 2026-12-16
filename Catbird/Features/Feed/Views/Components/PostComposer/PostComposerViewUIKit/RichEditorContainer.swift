@@ -93,7 +93,7 @@ struct RichEditorContainer: View {
       onThreadAction: onThreadAction,
       onLinkAction: onLinkAction,
       allowTenor: allowTenor,
-      textOnly: textOnly,
+        textOnly: textOnly,
       onTextViewCreated: { tv in
         onTextViewCreated?(tv)
       },

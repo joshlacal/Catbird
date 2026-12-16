@@ -221,23 +221,24 @@ struct ProfileLinksEditor: View {
 
   private func move(_ id: UUID, offset: Int) {
     guard var updated = changes,
-          let index = updated.items.firstIndex(where: { $0.id == id }),
-          updated.items.indices.contains(index + offset) else { return }
+      let index = updated.items.firstIndex(where: { $0.id == id }),
+      updated.items.indices.contains(index + offset)
+    else { return }
     updated.items.swapAt(index, index + offset)
     changes = updated
   }
 
   private func addressField(_ url: Binding<String>) -> some View {
     #if os(iOS)
-    CatbirdTextField(
-      text: url, prompt: "https://example.com", label: String(localized: "Link address"),
-      autocorrectionDisabled: true, keyboardType: .URL, autocapitalization: .never
-    )
+      CatbirdTextField(
+        text: url, prompt: "https://example.com", label: String(localized: "Link address"),
+        autocorrectionDisabled: true, keyboardType: .URL, autocapitalization: .never
+      )
     #else
-    CatbirdTextField(
-      text: url, prompt: "https://example.com", label: String(localized: "Link address"),
-      autocorrectionDisabled: true
-    )
+      CatbirdTextField(
+        text: url, prompt: "https://example.com", label: String(localized: "Link address"),
+        autocorrectionDisabled: true
+      )
     #endif
   }
 }

@@ -8,36 +8,36 @@ import SwiftUI
 //
 
 struct PostHeaderView: View {
-    let displayName: String
-    let handle: String
-    private var edited = false
-    private let timestamp: Timestamp
-    var pronouns: String? = nil
-    var verificationKind: VerificationBadgeKind? = nil
-    var isAutomated = false
+  let displayName: String
+  let handle: String
+  private var edited = false
+  private let timestamp: Timestamp
+  var pronouns: String? = nil
+  var verificationKind: VerificationBadgeKind? = nil
+  var isAutomated = false
 
-    @Environment(AppState.self) private var appState: AppState?
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+  @Environment(AppState.self) private var appState: AppState?
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
-    init(
-        displayName: String,
-        handle: String,
-        timeAgo: Date,
-        edited: Bool = false,
-        pronouns: String? = nil,
-        verificationKind: VerificationBadgeKind? = nil,
-        isAutomated: Bool = false
-    ) {
-        self.displayName = displayName
-        self.handle = handle
-        self.edited = edited
-        self.timestamp = .date(timeAgo)
-        self.pronouns = pronouns
-        self.verificationKind = verificationKind
-        self.isAutomated = isAutomated
-    }
-    
+  init(
+    displayName: String,
+    handle: String,
+    timeAgo: Date,
+    edited: Bool = false,
+    pronouns: String? = nil,
+    verificationKind: VerificationBadgeKind? = nil,
+    isAutomated: Bool = false
+  ) {
+    self.displayName = displayName
+    self.handle = handle
+    self.edited = edited
+    self.timestamp = .date(timeAgo)
+    self.pronouns = pronouns
+    self.verificationKind = verificationKind
+    self.isAutomated = isAutomated
+  }
+
     private enum Timestamp {
         case date(Date)
         case formatted(String, String)
@@ -157,10 +157,10 @@ struct PostHeaderView: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
 
-                Text(edited ? String(localized: "\(shortTimeAgo) · Edited") : shortTimeAgo)
+        Text(edited ? String(localized: "\(shortTimeAgo) · Edited") : shortTimeAgo)
                     .appBody()
                     .foregroundStyle(metaColor)
-                    .accessibilityLabel(edited ? String(localized: "\(accessibleTimeAgo), edited") : accessibleTimeAgo)
+          .accessibilityLabel(edited ? String(localized: "\(accessibleTimeAgo), edited") : accessibleTimeAgo)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)

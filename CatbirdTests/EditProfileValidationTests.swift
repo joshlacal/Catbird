@@ -259,35 +259,35 @@ private final class EditProfileStubServer: @unchecked Sendable {
 
   private static var existingRecord: String {
     """
-      {
-        "uri": "at://\(Self.userDID)/app.bsky.actor.profile/self",
-        "cid": "\(Self.recordCID)",
-        "value": {
-          "$type": "app.bsky.actor.profile",
-          "displayName": "Alice",
-          "description": "Original bio",
-          "pronouns": "she/her",
-          "website": "https://existing.example.com",
-          "futureField": "preserve me",
-          "links": [
-            {"uri": "at://\(Self.userDID)/app.bsky.actor.link/second", "cid": "\(Self.recordCID)"},
-            {"uri": "at://\(Self.userDID)/app.bsky.actor.link/first", "cid": "\(Self.recordCID)"}
-          ],
-          "avatar": {
-            "$type": "blob",
-            "ref": { "$link": "\(Self.avatarCID)" },
-            "mimeType": "image/jpeg",
-            "size": 1024
-          },
-          "banner": {
-            "$type": "blob",
-            "ref": { "$link": "\(Self.bannerCID)" },
-            "mimeType": "image/jpeg",
-            "size": 4096
-          }
+    {
+      "uri": "at://\(Self.userDID)/app.bsky.actor.profile/self",
+      "cid": "\(Self.recordCID)",
+      "value": {
+        "$type": "app.bsky.actor.profile",
+        "displayName": "Alice",
+        "description": "Original bio",
+        "pronouns": "she/her",
+        "website": "https://existing.example.com",
+        "futureField": "preserve me",
+        "links": [
+          {"uri": "at://\(Self.userDID)/app.bsky.actor.link/second", "cid": "\(Self.recordCID)"},
+          {"uri": "at://\(Self.userDID)/app.bsky.actor.link/first", "cid": "\(Self.recordCID)"}
+        ],
+        "avatar": {
+          "$type": "blob",
+          "ref": { "$link": "\(Self.avatarCID)" },
+          "mimeType": "image/jpeg",
+          "size": 1024
+        },
+        "banner": {
+          "$type": "blob",
+          "ref": { "$link": "\(Self.bannerCID)" },
+          "mimeType": "image/jpeg",
+          "size": 4096
         }
       }
-      """
+    }
+    """
   }
 
   func reply(for url: URL, bodyData: Data?) -> (status: Int, body: Data) {

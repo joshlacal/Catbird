@@ -31,12 +31,12 @@ enum ProfileLinkPolicy {
 
   static func destination(_ raw: String) -> URL? {
     guard let value = ProfileViewModel.normalizedWebsite(raw),
-          !value.contains("\\"),
-          (try? ProfileViewModel.validatedWebsiteURI(from: value)) != nil,
-          var parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
-          parts.user == nil, parts.password == nil,
-          let host = parts.host?.lowercased(),
-          !shorteners.contains(where: { host == $0 || host.hasSuffix("." + $0) })
+      !value.contains("\\"),
+      (try? ProfileViewModel.validatedWebsiteURI(from: value)) != nil,
+      var parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
+      parts.user == nil, parts.password == nil,
+      let host = parts.host?.lowercased(),
+      !shorteners.contains(where: { host == $0 || host.hasSuffix("." + $0) })
     else { return nil }
     parts.scheme = "https"
     parts.host = host
@@ -75,7 +75,8 @@ enum ProfileLinkPolicy {
 
   static func ownedKey(_ uri: ATProtocolURI, by owner: String) -> RecordKey? {
     guard uri.authority == owner, uri.collectionNSID == AppBskyActorLink.typeNSID,
-          !uri.isSpace else { return nil }
+      !uri.isSpace
+    else { return nil }
     return uri.rkey
   }
 
@@ -85,7 +86,9 @@ enum ProfileLinkPolicy {
     var id: String { record.uri.uriString() }
   }
 
-  static func visible(_ links: [AppBskyActorDefs.ProfileLinkView], owner: String, policy: ModerationPolicy) -> [Visible] {
+  static func visible(
+    _ links: [AppBskyActorDefs.ProfileLinkView], owner: String, policy: ModerationPolicy
+  ) -> [Visible] {
     guard policy.isConfirmed else { return [] }
     let options = policy.options()
     var destinations = Set<URL>()
@@ -100,14 +103,20 @@ enum ProfileLinkPolicy {
       let list = decision.ui(.contentList)
       let media = decision.ui(.contentMedia)
       guard !list.filter, !list.blur, !media.filter, !media.blur,
-            destinations.insert(url).inserted, records.insert(link.uri.uriString()).inserted else { continue }
+        destinations.insert(url).inserted, records.insert(link.uri.uriString()).inserted
+      else { continue }
       result.append(Visible(record: link, url: url))
       if result.count == maxLinks { break }
     }
     return result
   }
 
-  enum Safety: String, Decodable { case block, warn, trusted = "whitelist", none }
+  enum Safety: String, Decodable {
+    case block
+    case warn
+    case trusted = "whitelist"
+    case none
+  }
 
   static func checkURL(for url: URL) -> URL? {
     var parts = URLComponents(string: "https://go.bsky.app/safelink/check")
@@ -124,7 +133,8 @@ enum ProfileLinkPolicy {
     var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
     request.httpShouldHandleCookies = false
     guard let (data, response) = try? await URLSession.shared.data(for: request),
-          (response as? HTTPURLResponse)?.statusCode == 200 else { return .none }
+      (response as? HTTPURLResponse)?.statusCode == 200
+    else { return .none }
     return (try? JSONDecoder().decode(Response.self, from: data).action) ?? .none
   }
 }
@@ -159,19 +169,23 @@ struct ProfileLinkChanges: Sendable {
       && items.allSatisfy { $0.trimmedTitle.count <= ProfileLinkPolicy.maxTitle && $0.trimmedTitle.utf8.count <= 320 }
   }
 
-  static func read(_ refs: [ComAtprotoRepoStrongRef], owner: String, client: ATProtoClient) async throws -> [ProfileLinkDraft] {
+  static func read(_ refs: [ComAtprotoRepoStrongRef], owner: String, client: ATProtoClient) async throws
+    -> [ProfileLinkDraft]
+  {
     guard refs.count <= ProfileLinkPolicy.maxLinks else { throw ProfileLinkError.changed }
     let repo = try ATIdentifier(string: owner)
     var result = [ProfileLinkDraft]()
     var seen = Set<String>()
     for ref in refs {
       guard let key = ProfileLinkPolicy.ownedKey(ref.uri, by: owner),
-            seen.insert(ref.uri.uriString()).inserted else { throw ProfileLinkError.changed }
+        seen.insert(ref.uri.uriString()).inserted
+      else { throw ProfileLinkError.changed }
       let (status, output) = try await client.com.atproto.repo.getRecord(
         input: .init(repo: repo, collection: AppBskyActorLink.typeNSID, rkey: key)
       )
       guard status == 200, let output, output.uri == ref.uri, output.cid == ref.cid,
-            let value = output.value.decoded(AppBskyActorLink.self) else { throw ProfileLinkError.changed }
+        let value = output.value.decoded(AppBskyActorLink.self)
+      else { throw ProfileLinkError.changed }
       result.append(.init(url: value.url.uriString(), title: value.title ?? "", reference: ref, stored: value))
     }
     return result
@@ -179,7 +193,9 @@ struct ProfileLinkChanges: Sendable {
 
   /// Build new records and profile references together. Preserve original refs
   /// on a reorder and opaque fields, labels and creation dates on edits.
-  func writes() async throws -> (refs: [ComAtprotoRepoStrongRef], writes: [ComAtprotoRepoApplyWrites.InputWritesUnion]) {
+  func writes() async throws -> (
+    refs: [ComAtprotoRepoStrongRef], writes: [ComAtprotoRepoApplyWrites.InputWritesUnion]
+  ) {
     guard isValid else { throw ProfileLinkError.invalid }
     typealias Write = ComAtprotoRepoApplyWrites
     let collection = AppBskyActorLink.typeNSID
@@ -252,9 +268,10 @@ struct ProfileLinkChanges: Sendable {
       collection: AppBskyActorProfile.typeNSID, rkey: .selfKey, value: .record(updated)
     )
     try Task.checkCancellation()
-    let (status, _) = try await client.com.atproto.repo.applyWrites(input: .init(
-      repo: try ATIdentifier(string: owner), writes: batch.writes + [.init(update)], swapCommit: revision
-    ))
+    let (status, _) = try await client.com.atproto.repo.applyWrites(
+      input: .init(
+        repo: try ATIdentifier(string: owner), writes: batch.writes + [.init(update)], swapCommit: revision
+      ))
     guard status == 200 else { throw ProfileLinkError.changed }
   }
 }

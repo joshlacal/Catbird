@@ -11,7 +11,47 @@ import os
 private let pcMediaLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerMedia")
 
 extension PostComposerViewUIKit {
-  
+  func attachPastedImages(_ providers: [NSItemProvider], to editor: PostComposerViewModel) {
+    guard revision == nil, !editor.isEditingPollPost, !providers.isEmpty, !isSubmitting else { return }
+    pendingPasteCount += 1
+    Task { @MainActor in
+      defer { pendingPasteCount -= 1 }
+      await editor.handleMediaPaste(providers)
+    }
+  }
+
+  func handleDroppedImageProviders(_ providers: [NSItemProvider], to editor: PostComposerViewModel) -> Bool {
+    guard revision == nil, !isSubmitting, editor.canAddMoreMedia else { return false }
+    let accepted = providers.filter(ComposerImageInput.canAcceptDrop)
+    guard !accepted.isEmpty else { return false }
+    attachPastedImages(accepted, to: editor)
+    return true
+  }
+
+  enum PendingMediaReplacement: Equatable {
+    case video
+    case gif
+    case audio
+    case recordVideo
+
+    var replacementTitle: LocalizedStringResource {
+      switch self {
+      case .video, .recordVideo:
+        return LocalizedStringResource(
+          "Replace Existing Media with Video?",
+          comment: "Confirmation title when attaching video would replace existing media")
+      case .gif:
+        return LocalizedStringResource(
+          "Replace Existing Media with GIF?",
+          comment: "Confirmation title when attaching a GIF would replace existing media")
+      case .audio:
+        return LocalizedStringResource(
+          "Replace Existing Media with Audio?",
+          comment: "Confirmation title when recording audio would replace existing media")
+      }
+    }
+  }
+
   @ViewBuilder
   func mediaAttachmentsSection(vm: PostComposerViewModel) -> some View {
     let hasMedia = hasActiveAttachments(vm: vm)

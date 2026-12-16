@@ -777,9 +777,9 @@ private struct VideoFeedItemView: View {
         },
         canShareImage: {
           #if os(iOS)
-          isValidShareOrigin && PostImagePolicy.canShare(item.post, appState: appState)
+            isValidShareOrigin && PostImagePolicy.canShare(item.post, appState: appState)
           #else
-          false
+            false
           #endif
         },
         onNativeShare: {
@@ -1194,10 +1194,10 @@ private struct VideoFeedShareMenuButton: View {
         Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
       }
       .disabled(!actions.canSendViaChat)
-      if let sceneContext, actions.shareURL != nil {
-        PostShareShortcuts(
-          post: actions.sharePost(), appState: appState, scene: sceneContext, showMessages: actions.onShareMessages)
-      }
+        if let sceneContext, actions.shareURL != nil {
+          PostShareShortcuts(
+            post: actions.sharePost(), appState: appState, scene: sceneContext, showMessages: actions.onShareMessages)
+        }
       #endif
 
       Button(action: actions.onCopyLink) {
@@ -1206,9 +1206,9 @@ private struct VideoFeedShareMenuButton: View {
       .disabled(actions.shareURL == nil)
 
       #if os(iOS)
-      if actions.canShareImage() {
-        Button("Share as Image", systemImage: "photo", action: actions.onImageShare)
-      }
+        if actions.canShareImage() {
+          Button("Share as Image", systemImage: "photo", action: actions.onImageShare)
+        }
       Button(action: actions.onNativeShare) {
         Label("More…", systemImage: "square.and.arrow.up")
       }

@@ -312,23 +312,23 @@ final class FeedStateManager: StateInvalidationSubscriber {
     // MARK: - Setup
     
     private func setupObservers() {
-      let experienceToken = NotificationCenter.default.addObserver(
-        forName: .followingExperienceDidChange, object: nil, queue: .main
-      ) { [weak self] notification in
-        guard let account = notification.object as? String else { return }
-        Task { @MainActor in
-          guard let self, self.appState.userDID == account, self.feedType == .timeline,
-            !self.isCleanedUp
-          else { return }
-          self.stopHeadPeekMonitoring()
-          self.followingLastCheck = nil
-          self.clearNewPostsIndicator()
-          self.startHeadPeekMonitoring(trigger: .focus)
-        }
+    let experienceToken = NotificationCenter.default.addObserver(
+      forName: .followingExperienceDidChange, object: nil, queue: .main
+    ) { [weak self] notification in
+      guard let account = notification.object as? String else { return }
+      Task { @MainActor in
+        guard let self, self.appState.userDID == account, self.feedType == .timeline,
+          !self.isCleanedUp
+        else { return }
+        self.stopHeadPeekMonitoring()
+        self.followingLastCheck = nil
+        self.clearNewPostsIndicator()
+        self.startHeadPeekMonitoring(trigger: .focus)
       }
-      notificationTokens.append(experienceToken)
+    }
+    notificationTokens.append(experienceToken)
 
-        let deleteToken = NotificationCenter.default.addObserver(
+    let deleteToken = NotificationCenter.default.addObserver(
             forName: Notification.Name.feedPostDeleted,
             object: nil,
             queue: .main
@@ -534,10 +534,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
       )
             await waitForModelLoad()
             guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended else { return false }
-            if firstPageHasOutcome {
-              offerRestoredFollowingPosts()
-              return true
-            }
+      if firstPageHasOutcome {
+        offerRestoredFollowingPosts()
+        return true
+      }
         }
         return true
     }
@@ -600,11 +600,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             await feedModel.loadFeed(
                 fetch: feedType,
                 forceRefresh: false,
-                strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh,
-                followingV2: usesFollowingV2
+        strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh,
+        followingV2: usesFollowingV2
             )
             await updatePostsFromModel()
-            offerRestoredFollowingPosts()
+      offerRestoredFollowingPosts()
             loadingState = .idle
             return
         }
@@ -1433,8 +1433,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
     func reapplyFilters() async {
         logger.debug("Reapplying filters to \(self.feedModel.posts.count) posts")
 
-        // The old offer may contain an avatar or count the new policy hides.
-        if usesFollowingV2, insertedPostsAreVisible { clearNewPostsIndicator() }
+    // The old offer may contain an avatar or count the new policy hides.
+    if usesFollowingV2, insertedPostsAreVisible { clearNewPostsIndicator() }
         // Trigger FeedModel to re-process its posts with current filter settings
         let filteredPosts = feedModel.applyFilters(withSettings: appState.feedFilterSettings)
         refreshRawFetchedCount()
@@ -1505,88 +1505,91 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     // MARK: - iOS 18+ Smart Refresh Methods
     
-    /// Smart refresh that preserves scroll position and UI state
-    @MainActor
-    func smartRefresh() async {
-      if usesFollowingV2, feedModel.followingBoundary != nil {
-        await checkFollowing(.returned, now: Date())
-        return
-      }
-        // Don't start new tasks if app is in background
-        guard !isAppInBackground, !isLoadingInitialData, !isLoading else {
-            logger.debug("Skipping smart refresh - app is backgrounded or already loading")
-            return
-        }
-        
-        guard await beginFeedRequest(), !isLoadingInitialData, !isLoading,
-              !feedModel.isLoading, !feedModel.isBackgroundRefreshing else { return }
-
-        // Cancel any existing tasks
-        refreshTask?.cancel()
-        
-        // Snapshot current posts before refresh to detect genuinely new posts
-        postsBeforeRefresh = posts
-        isTrackingNewPosts = false
-
-        refreshTask = Task {
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            // Use background refresh strategy to preserve UI continuity
-            loadingState = .refreshing
-            errorMessage = nil
-            hasReachedEnd = false
-
-            logger.debug("Starting smart refresh for feed: \(self.feedType.identifier)")
-
-            // Load fresh data using the feed model
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true, strategy: .backgroundRefresh)
-
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            if posts != feedModel.posts {
-                posts = feedModel.posts
-                cleanupViewModels()
-            }
-            // Check if feed load encountered an error
-            if let error = feedModel.error {
-                logger.error("Smart refresh failed: \(error.localizedDescription)")
-                errorMessage = UserFacingError.message(
-                    for: error,
-                    action: String(localized: "refresh this feed", comment: "Action phrase when smart feed refresh fails")
-                )
-                loadingState = .error(error)
-                return
-            }
-
-            // Update posts from the model
-            await updatePostsFromModel()
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            await trackNewPostsAfterRefresh()
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            // Reset pagination state if needed
-            if !feedModel.hasMore {
-                hasReachedEnd = true
-            }
-
-            logger.debug("Smart refresh completed successfully for feed: \(self.feedType.identifier)")
-
-            if !Task.isCancelled {
-                loadingState = .idle
-            }
-        }
-        
-        try? await refreshTask?.value
+  /// Smart refresh that preserves scroll position and UI state
+  @MainActor
+  func smartRefresh() async {
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.returned, now: Date())
+      return
     }
-    
+    // Don't start new tasks if app is in background
+    guard !isAppInBackground, !isLoadingInitialData, !isLoading else {
+      logger.debug("Skipping smart refresh - app is backgrounded or already loading")
+      return
+    }
+
+    guard await beginFeedRequest(), !isLoadingInitialData, !isLoading,
+      !feedModel.isLoading, !feedModel.isBackgroundRefreshing
+    else { return }
+
+    // Cancel any existing tasks
+    refreshTask?.cancel()
+
+    // Snapshot current posts before refresh to detect genuinely new posts
+    postsBeforeRefresh = posts
+    isTrackingNewPosts = false
+
+    refreshTask = Task { await performSmartRefresh() }
+    try? await refreshTask?.value
+  }
+
+  @MainActor
+  private func performSmartRefresh() async {
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    // Use background refresh strategy to preserve UI continuity
+    loadingState = .refreshing
+    errorMessage = nil
+    hasReachedEnd = false
+
+    logger.debug("Starting smart refresh for feed: \(self.feedType.identifier)")
+
+    // Load fresh data using the feed model
+    await feedModel.loadFeed(fetch: feedType, forceRefresh: true, strategy: .backgroundRefresh)
+
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    if posts != feedModel.posts {
+      posts = feedModel.posts
+      cleanupViewModels()
+    }
+    // Check if feed load encountered an error
+    if let error = feedModel.error {
+      logger.error("Smart refresh failed: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh this feed", comment: "Action phrase when smart feed refresh fails")
+      )
+      loadingState = .error(error)
+      return
+    }
+
+    // Update posts from the model
+    await updatePostsFromModel()
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    await trackNewPostsAfterRefresh()
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    // Reset pagination state if needed
+    if !feedModel.hasMore {
+      hasReachedEnd = true
+    }
+
+    logger.debug("Smart refresh completed successfully for feed: \(self.feedType.identifier)")
+
+    if !Task.isCancelled {
+      loadingState = .idle
+    }
+  }
+
     /// Background refresh that doesn't disrupt the current UI state
     @MainActor
     func backgroundRefresh() async {
-      if usesFollowingV2, feedModel.followingBoundary != nil {
-        await checkFollowing(.returned, now: Date())
-        return
-      }
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.returned, now: Date())
+      return
+    }
         // Don't start if already refreshing or app is in background
         guard !isAppInBackground, !isLoadingInitialData,
               loadingState != .refreshing,
@@ -1671,12 +1674,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
             isTrackingNewPosts = false
         }
 
-        if usesFollowingV2, let previous = postsBeforeRefresh.first {
-          offerFollowingPosts(above: previous.id)
-          return
-        }
+    if usesFollowingV2, let previous = postsBeforeRefresh.first {
+      offerFollowingPosts(above: previous.id)
+      return
+    }
 
-        let topFeedPosts = posts.prefix(20).compactMap { (try? $0.feedViewPostBox)?.value }
+    let topFeedPosts = posts.prefix(20).compactMap { (try? $0.feedViewPostBox)?.value }
         let diff = FeedHeadPeekDiff.compute(
             peekedPosts: topFeedPosts,
             against: postsBeforeRefresh,
@@ -1776,7 +1779,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 return false
             }
         }
-        return hasNewPosts && distanceFromTop <= newPostsDismissDistance
+    return hasNewPosts && distanceFromTop <= newPostsDismissDistance
     }
 
     /// Applies a computed head peek diff while respecting dismissal cooldown.
@@ -1879,15 +1882,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
             loadMoreTask = nil
             stopAutomaticRefreshMonitoring()
             stopHeadPeekMonitoring()
-            // A staged range still belongs to this account when it becomes active again.
-            if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
+      // A staged range still belongs to this account when it becomes active again.
+      if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
             logger.debug("Aggregate background suspended manager-owned feed work")
             return false
         case .active:
             let resumed = isAppInBackground
             isAppInBackground = false
             startAutomaticRefreshMonitoring()
-            startHeadPeekMonitoring(trigger: resumed ? .returned : nil)
+      startHeadPeekMonitoring(trigger: resumed ? .returned : nil)
             // Never clear caller-owned loading state merely because a scene activated.
             return resumed
         case .inactive:
@@ -1935,18 +1938,18 @@ final class FeedStateManager: StateInvalidationSubscriber {
         isAutoRefreshEligible = eligible
         if eligible {
             startAutomaticRefreshMonitoring()
-            startHeadPeekMonitoring(trigger: .focus)
+      startHeadPeekMonitoring(trigger: .focus)
         } else {
             cancelReconnectRetry()
             stopAutomaticRefreshMonitoring()
             stopHeadPeekMonitoring()
-            // A staged range still belongs to this account when it becomes active again.
-            if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
+      // A staged range still belongs to this account when it becomes active again.
+      if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
         }
     }
 
     /// Starts at most one lightweight head-peek polling loop for active chronological feeds.
-    private func startHeadPeekMonitoring(trigger: FollowingRefreshPolicy.Trigger? = nil) {
+  private func startHeadPeekMonitoring(trigger: FollowingRefreshPolicy.Trigger? = nil) {
         guard headPeekTask == nil,
               isAutoRefreshEligible,
               !isAppInBackground,
@@ -1956,7 +1959,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         logger.debug("Starting lightweight head peek monitoring for \(self.feedType.identifier)")
 
         headPeekTask = Task { @MainActor [weak self] in
-            if let trigger { await self?.checkFollowing(trigger, now: Date()) }
+      if let trigger { await self?.checkFollowing(trigger, now: Date()) }
             while !Task.isCancelled {
                 guard let self else { return }
                 let interval = max(0.05, self.headPeekInterval)
@@ -2018,13 +2021,13 @@ final class FeedStateManager: StateInvalidationSubscriber {
     offerFollowingPosts(above: head.id)
   }
 
-    /// Older servers without a start cursor can still use the Classic lightweight peek.
+  /// Older servers without a start cursor can still use the Classic lightweight peek.
     @MainActor
     func performHeadPeekIfEligible(now: Date = Date()) async {
-      if usesFollowingV2, feedModel.followingBoundary != nil {
-        await checkFollowing(.interval, now: now)
-        return
-      }
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.interval, now: now)
+      return
+    }
         guard !isAppInBackground,
               !isCleanedUp,
               isAutoRefreshEligible,
@@ -2099,7 +2102,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     /// Checks conditions and performs automatic refresh if appropriate
     private func checkAndPerformAutomaticRefresh() async {
-        if usesFollowingV2, feedModel.followingBoundary != nil { return }
+    if usesFollowingV2, feedModel.followingBoundary != nil { return }
         // Don't refresh if app is in background
         guard !isAppInBackground else {
             logger.debug("⏸️ Skipping auto-refresh: app in background")
@@ -2232,7 +2235,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Update the feed type
         self.feedType = newFetchType
-        followingLastCheck = nil
+    followingLastCheck = nil
         resetTrendingState()
         startHeadPeekMonitoring()
         

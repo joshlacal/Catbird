@@ -16,7 +16,9 @@ struct PostLinkWarning: Equatable, Sendable {
     parts?.fragment = nil
     let address = parts?.string ?? host
     // Isolate the real host from the rest of the URL, including any right-to-left text.
-    return String(localized: "This link opens \u{2066}\(host)\u{2069}. Check the address before continuing.\n\n\u{2066}\(address)\u{2069}")
+    return String(
+      localized:
+        "This link opens \u{2066}\(host)\u{2069}. Check the address before continuing.\n\n\u{2066}\(address)\u{2069}")
   }
 
   init?(url: URL, label: String) {
@@ -27,14 +29,16 @@ struct PostLinkWarning: Equatable, Sendable {
     let fullURL = lower.hasPrefix("https://") || lower.hasPrefix("http://")
     let candidate = URL(string: fullURL ? text : "https://" + text)
     let hasWhitespace = text.contains(where: \.isWhitespace)
-    let hasCredentials = url.user() != nil || url.password() != nil
+    let hasCredentials =
+      url.user() != nil || url.password() != nil
       || candidate?.user() != nil || candidate?.password() != nil
     if !host.isEmpty, !hasCredentials {
       if !hasWhitespace, candidate?.host()?.lowercased() == host { return nil }
 
       // A descriptive caption like "my post" is normal for an internal link. A link that
       // claims to go to another site still warrants a warning, even for an internal target.
-      let trusted = URLSchemePolicy.isBluesky(url)
+      let trusted =
+        URLSchemePolicy.isBluesky(url)
         || ["bsky.social", "blueskyweb.xyz", "blueskyweb.zendesk.com"].contains(host)
       let firstWord = text.prefix { !$0.isWhitespace && $0 != "/" }
       if trusted, !fullURL, !firstWord.contains(".") { return nil }

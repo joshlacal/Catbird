@@ -653,6 +653,11 @@ struct EditProfileView: View {
     #endif
   }
 
+  private func uploadProfileImage(_ image: PlatformImage?, targetSize: CGSize) async throws -> Blob? {
+    guard let image, let data = Self.preparedImageData(image, targetSize: targetSize) else { return nil }
+    return try await viewModel.uploadImageBlob(data)
+  }
+
   private func saveProfile() {
     guard !isOverLimit, isWebsiteValid, linksAreValid else {
       errorMessage = websiteValidationError
@@ -666,18 +671,8 @@ struct EditProfileView: View {
       }
 
       do {
-        var avatarBlob: Blob?
-        var bannerBlob: Blob?
-
-        if let avatarImage,
-           let avatarData = Self.preparedImageData(avatarImage, targetSize: Self.avatarPixelSize) {
-          avatarBlob = try await viewModel.uploadImageBlob(avatarData)
-        }
-
-        if let bannerImage,
-           let bannerData = Self.preparedImageData(bannerImage, targetSize: Self.bannerPixelSize) {
-          bannerBlob = try await viewModel.uploadImageBlob(bannerData)
-        }
+        let avatarBlob = try await uploadProfileImage(avatarImage, targetSize: Self.avatarPixelSize)
+        let bannerBlob = try await uploadProfileImage(bannerImage, targetSize: Self.bannerPixelSize)
 
         // Preserve newer repository fields when only the links changed. An
         // explicit empty string still clears a field the person edited.

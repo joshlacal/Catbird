@@ -45,15 +45,17 @@ struct MLSSyncUXFixesTests {
       #expect(result.summary.contains("earlier mailbox"))
       #expect(result.technicalDetail == raw)
       for (uri, did) in [(legacy, "did:plc:other"), (current, "did:plc:owner")] {
-        #expect(BackupDiagnosticErrorFormatter.format(
-          rawMessage: raw, establishedMailbox: uri, accountDID: did
-        ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+        #expect(
+          BackupDiagnosticErrorFormatter.format(
+            rawMessage: raw, establishedMailbox: uri, accountDID: did
+          ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
       }
     }
     for raw in ["labyrinth: forbidden", "labyrinth: malformed input: state truncated", "timeout"] {
-      #expect(BackupDiagnosticErrorFormatter.format(
-        rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
-      ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+      #expect(
+        BackupDiagnosticErrorFormatter.format(
+          rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
+        ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
     }
   }
 

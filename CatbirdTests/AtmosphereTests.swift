@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Atmosphere typed previews and activity")
@@ -27,10 +28,12 @@ struct AtmosphereTests {
   }
 
   private func preview(_ data: [String: Any]) throws -> AtmosphereContent? {
-    let view = try decode(AppBskyEmbedExternal.View.self, [
-      "external": ["uri": "https://example.com", "title": "Link", "description": ""],
-      "data": data
-    ])
+    let view = try decode(
+      AppBskyEmbedExternal.View.self,
+      [
+        "external": ["uri": "https://example.com", "title": "Link", "description": ""],
+        "data": data
+      ])
     return try AtmosphereContent(#require(view.data), outer: view.external)
   }
 
@@ -56,10 +59,11 @@ struct AtmosphereTests {
     ])
     #expect(empty?.kind == .link)
     #expect(empty?.image == nil)
-    let stream = try #require(try preview([
-      "$type": "app.bsky.embed.external#viewLivestream", "uri": "https://example.com/live",
-      "title": "Live", "description": "", "active": true, "endedAt": date
-    ]))
+    let stream = try #require(
+      try preview([
+        "$type": "app.bsky.embed.external#viewLivestream", "uri": "https://example.com/live",
+        "title": "Live", "description": "", "active": true, "endedAt": date
+      ]))
     #expect(stream.kind == .livestream)
     #expect(stream.detail == String(localized: "Ended"))
   }
@@ -87,8 +91,10 @@ struct AtmosphereTests {
     ]
     let related: [[String: Any]] = [
       ["$type": "app.bsky.actor.defs#profileViewBasic", "did": owner, "handle": "alice.example.com"],
-      ["$type": "app.bsky.actor.defs#profileViewBasic", "did": other, "handle": "bob.example.com",
-       "viewer": ["muted": true]]
+      [
+        "$type": "app.bsky.actor.defs#profileViewBasic", "did": other, "handle": "bob.example.com",
+        "viewer": ["muted": true]
+      ]
     ]
     func rows() throws -> [AtmosphereContent] {
       let response = try decode(AtmosphereTimeline.Timeline.Output.self, ["feed": [group], "relatedViews": related])

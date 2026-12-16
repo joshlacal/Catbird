@@ -175,7 +175,7 @@ struct CatbirdGatewayConfiguration: Sendable, Equatable {
       "repo:blue.catbird.labyrinth.mailboxKeys": "repo:blue.catbird.partridge.mailboxKeys",
       oldMailbox: CatbirdOAuthScopes.partridgeMailboxScope,
       preInviteMailbox: CatbirdOAuthScopes.partridgeMailboxScope,
-      oldConversation: CatbirdOAuthScopes.partridgeConversationScope,
+      oldConversation: CatbirdOAuthScopes.partridgeConversationScope
     ]
   }()
 }

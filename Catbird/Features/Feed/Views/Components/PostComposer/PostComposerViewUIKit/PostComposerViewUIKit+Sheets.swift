@@ -154,7 +154,7 @@ extension PostComposerViewUIKit {
         LabelSelectorView(selectedLabels: Binding(
           get: { vm.selectedLabels },
           set: { vm.selectedLabels = $0 }
-        ), lockedLabels: revision?.original.labels ?? [])
+          ), lockedLabels: revision?.original.labels ?? [])
       }
       .sheet(isPresented: $showingOutlineTagsEditor) {
         NavigationStack {

@@ -94,39 +94,39 @@ struct LinkPreviewContextMenuTests {
     #expect(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: linkPoint) == nil)
   }
 
-  @Test("A mismatched link cannot load a preview or open before consent")
-  func misleadingFeedLink() async throws {
-    let window = makeWindow()
-    defer { window.isHidden = true }
-    let host = try #require(window.rootViewController)
-    let font = FeedRowTypography.resolved(fontManager: FontManager(), boldText: false, contentSize: .large).body
-    let textView = FeedPostTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 40))
-    textView.attributedText = NSAttributedString(
-      string: "elsewhere.example", attributes: [.font: font, .feedLink: webURL]
-    )
-    var opened: [URL] = []
-    textView.onOpenLink = { opened.append($0) }
-    let browser = StubBrowser()
-    textView.linkPreviewBrowser = browser
-    host.view.addSubview(textView)
-    let point = CGPoint(x: 10, y: 10)
-    #expect(textView.link(at: point) == webURL)
-    let menu = try #require(textView.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-    let delegate = try #require(menu.delegate)
-    #expect(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: point) == nil)
+    @Test("A mismatched link cannot load a preview or open before consent")
+    func misleadingFeedLink() async throws {
+      let window = makeWindow()
+      defer { window.isHidden = true }
+      let host = try #require(window.rootViewController)
+      let font = FeedRowTypography.resolved(fontManager: FontManager(), boldText: false, contentSize: .large).body
+      let textView = FeedPostTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 40))
+      textView.attributedText = NSAttributedString(
+        string: "elsewhere.example", attributes: [.font: font, .feedLink: webURL]
+      )
+      var opened: [URL] = []
+      textView.onOpenLink = { opened.append($0) }
+      let browser = StubBrowser()
+      textView.linkPreviewBrowser = browser
+      host.view.addSubview(textView)
+      let point = CGPoint(x: 10, y: 10)
+      #expect(textView.link(at: point) == webURL)
+      let menu = try #require(textView.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+      let delegate = try #require(menu.delegate)
+      #expect(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: point) == nil)
 
-    textView.activateLink(at: point)
-    #expect(opened.isEmpty)
-    let alert = try #require(host.presentedViewController as? UIAlertController)
-    #expect(alert.message?.contains(webURL.absoluteString) == true)
-    #expect(alert.actions.contains { $0.style == .cancel })
-    await withCheckedContinuation { continuation in
-      alert.dismiss(animated: false) { continuation.resume() }
+      textView.activateLink(at: point)
+      #expect(opened.isEmpty)
+      let alert = try #require(host.presentedViewController as? UIAlertController)
+      #expect(alert.message?.contains(webURL.absoluteString) == true)
+      #expect(alert.actions.contains { $0.style == .cancel })
+      await withCheckedContinuation { continuation in
+        alert.dismiss(animated: false) { continuation.resume() }
+      }
+      #expect(opened.isEmpty)
     }
-    #expect(opened.isEmpty)
-  }
 
-  // MARK: - URLHandler
+    // MARK: - URLHandler
 
   @Test func previewIsTheSystemBrowserForWebLinksOnly() throws {
     let handler = URLHandler()

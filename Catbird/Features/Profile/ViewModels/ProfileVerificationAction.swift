@@ -30,8 +30,9 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
     in appState: AppState
   ) -> Self? {
     guard SettingsAccountBoundary.isCurrent(appState.userDID),
-          !appState.isTransitioningAccounts, appState.ageAccess.allows(.generalContent),
-          appState.atProtoClient != nil, let viewer = appState.currentUserProfile else { return nil }
+      !appState.isTransitioningAccounts, appState.ageAccess.allows(.generalContent),
+      appState.atProtoClient != nil, let viewer = appState.currentUserProfile
+    else { return nil }
     return Self(
       account: appState.userDID, viewer: viewer.did, verification: viewer.verification,
       labels: viewer.labels, profile: profile
@@ -48,9 +49,10 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
     // A regular checkmark, a local badge or a hidden-badge preference does
     // not confer authority. An invalid trusted status can mean impersonation.
     guard account == viewer.didString(), viewer != profile.did,
-          verification?.trustedVerifierStatus == "valid",
-          Self.usable(labels), Self.usable(profile.labels),
-          profile.verification?.trustedVerifierStatus != "invalid" else { return nil }
+      verification?.trustedVerifierStatus == "valid",
+      Self.usable(labels), Self.usable(profile.labels),
+      profile.verification?.trustedVerifierStatus != "invalid"
+    else { return nil }
     let existing = profile.verification?.verifications ?? []
     if profile.verification?.verifiedStatus == "invalid", existing.contains(where: \.isValid) {
       return nil
@@ -76,20 +78,22 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
 
   private static func ownedKey(_ uri: ATProtocolURI, issuer: DID) -> RecordKey? {
     guard !uri.isSpace, uri.authority == issuer.didString(),
-          uri.collectionNSID == AppBskyGraphVerification.typeNSID,
-          let key = uri.recordKey, (try? TID(tidString: key)) != nil else { return nil }
+      uri.collectionNSID == AppBskyGraphVerification.typeNSID,
+      let key = uri.recordKey, (try? TID(tidString: key)) != nil
+    else { return nil }
     return uri.rkey
   }
 
   func validateFreshProfiles(_ profiles: [AppBskyActorDefs.ProfileViewDetailed]) throws {
     guard canSubmit, let viewer = profiles.first(where: { $0.did == issuer }),
-          let target = profiles.first(where: { $0.did == subject }),
-          let current = Self(
-            account: issuer.didString(), viewer: viewer.did, verification: viewer.verification,
-            labels: viewer.labels, profile: target
-          ),
-          current == self,
-          current.displayName.utf8.elementsEqual(displayName.utf8) else { throw Failure.changed }
+      let target = profiles.first(where: { $0.did == subject }),
+      let current = Self(
+        account: issuer.didString(), viewer: viewer.did, verification: viewer.verification,
+        labels: viewer.labels, profile: target
+      ),
+      current == self,
+      current.displayName.utf8.elementsEqual(displayName.utf8)
+    else { throw Failure.changed }
   }
 
   func grantRecord(at date: Date) throws -> AppBskyGraphVerification {
@@ -103,8 +107,8 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
     -> ComAtprotoRepoApplyWrites.Delete
   {
     guard removals.contains(uri), let key = Self.ownedKey(uri, issuer: issuer),
-          record.uri == uri, record.cid != nil,
-          record.value.decoded(AppBskyGraphVerification.self)?.subject == subject
+      record.uri == uri, record.cid != nil,
+      record.value.decoded(AppBskyGraphVerification.self)?.subject == subject
     else { throw Failure.invalidRecord }
     return .init(collection: AppBskyGraphVerification.typeNSID, rkey: key)
   }
@@ -175,7 +179,8 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
         return false
       }
       guard let (status, profile) = try? await client.app.bsky.actor.getProfile(input: .init(actor: .did(subject))),
-            status == 200, let profile, profile.did == subject else { continue }
+        status == 200, let profile, profile.did == subject
+      else { continue }
       let records = profile.verification?.verifications ?? []
       if let created {
         if records.contains(where: { $0.issuer == issuer && $0.uri == created }) { return true }
@@ -190,9 +195,10 @@ struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
   private func checkSession(_ appState: AppState, _ client: ATProtoClient, _ revision: UInt64) async throws {
     try Task.checkCancellation()
     guard try await client.getDid() == issuer.didString(),
-          appState.userDID == issuer.didString(), appState.atProtoClient === client,
-          !appState.isTransitioningAccounts, appState.ageAccess.allows(.generalContent),
-          SettingsAccountBoundary.isCurrent(appState.userDID, revision: revision) else { throw Failure.changed }
+      appState.userDID == issuer.didString(), appState.atProtoClient === client,
+      !appState.isTransitioningAccounts, appState.ageAccess.allows(.generalContent),
+      SettingsAccountBoundary.isCurrent(appState.userDID, revision: revision)
+    else { throw Failure.changed }
     try Task.checkCancellation()
   }
 }

@@ -26,7 +26,8 @@ struct CatbirdGatewayConfigurationTests {
     let mailbox = CatbirdOAuthScopes.partridgeMailboxScope
     let conversation = CatbirdOAuthScopes.partridgeConversationScope
     let legacyMailbox = mailbox.replacingOccurrences(of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth.")
-    let legacyConversation = conversation.replacingOccurrences(of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth.")
+    let legacyConversation = conversation.replacingOccurrences(
+      of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth.")
     let firstMailbox = legacyMailbox.replacingOccurrences(
       of: "&collection=blue.catbird.labyrinth.inviteLinkSecret", with: ""
     )

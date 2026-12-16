@@ -136,16 +136,16 @@ extension ChatManager {
     }
   }
 
+  private static func groupMemberDID(_ rawValue: String) throws -> DID {
+    guard let member = try? DID(didString: rawValue) else { throw GroupAdminError.invalidDID }
+    return member
+  }
+
   @MainActor
   func removeGroupMember(convoId: String, memberDID: String) async throws {
     guard let client else { throw GroupAdminError.noClient }
 
-    let member: DID
-    do {
-      member = try DID(didString: memberDID)
-    } catch {
-      throw GroupAdminError.invalidDID
-    }
+    let member = try Self.groupMemberDID(memberDID)
 
     do {
       let input = ChatBskyGroupRemoveMembers.Input(convoId: convoId, members: [member])
@@ -282,12 +282,7 @@ extension ChatManager {
   func approveJoinRequest(convoId: String, memberDID: String) async throws {
     guard let client else { throw GroupAdminError.noClient }
 
-    let member: DID
-    do {
-      member = try DID(didString: memberDID)
-    } catch {
-      throw GroupAdminError.invalidDID
-    }
+    let member = try Self.groupMemberDID(memberDID)
 
     do {
       let input = ChatBskyGroupApproveJoinRequest.Input(convoId: convoId, member: member)
@@ -311,12 +306,7 @@ extension ChatManager {
   func rejectJoinRequest(convoId: String, memberDID: String) async throws {
     guard let client else { throw GroupAdminError.noClient }
 
-    let member: DID
-    do {
-      member = try DID(didString: memberDID)
-    } catch {
-      throw GroupAdminError.invalidDID
-    }
+    let member = try Self.groupMemberDID(memberDID)
 
     do {
       let input = ChatBskyGroupRejectJoinRequest.Input(convoId: convoId, member: member)

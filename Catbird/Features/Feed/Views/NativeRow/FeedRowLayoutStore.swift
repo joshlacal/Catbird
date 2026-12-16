@@ -35,8 +35,8 @@ final class FeedRowLayoutStore {
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
     let hasRepostBanner: Bool
-    // A moderation change can remove the preview without changing the serialized post.
-    let hasKnownLikers: Bool
+      // A moderation change can remove the preview without changing the serialized post.
+      let hasKnownLikers: Bool
     /// Changes with the clock for a quoted post's header time.
     let quoteTimeText: String?
     let quoteIsAutomated: Bool
@@ -68,7 +68,7 @@ final class FeedRowLayoutStore {
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
       hasRepostBanner = input.hasRepostBanner
-      hasKnownLikers = input.hasKnownLikers
+        hasKnownLikers = input.hasKnownLikers
       quoteTimeText = input.embed?.quoteTimeText
       quoteIsAutomated = input.embed?.quoteIsAutomated ?? false
       hasParentPost = input.parentPost != nil

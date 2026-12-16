@@ -11,42 +11,6 @@ import os
 private let pcActionsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerActions")
 
 extension PostComposerViewUIKit {
-  func attachPastedImages(_ providers: [NSItemProvider], to vm: PostComposerViewModel) {
-    guard revision == nil, !vm.isEditingPollPost, !providers.isEmpty, !isSubmitting else { return }
-    pendingPasteCount += 1
-    Task { @MainActor in
-      defer { pendingPasteCount -= 1 }
-      await vm.handleMediaPaste(providers)
-    }
-  }
-
-  func handleDroppedImageProviders(_ providers: [NSItemProvider], to vm: PostComposerViewModel) -> Bool {
-    guard revision == nil, !isSubmitting, vm.canAddMoreMedia else { return false }
-    let accepted = providers.filter(ComposerImageInput.canAcceptDrop)
-    guard !accepted.isEmpty else { return false }
-    attachPastedImages(accepted, to: vm)
-    return true
-  }
-
-  
-  enum PendingMediaReplacement: Equatable {
-    case video
-    case gif
-    case audio
-    case recordVideo
-
-    var replacementTitle: LocalizedStringResource {
-      switch self {
-      case .video, .recordVideo:
-        return LocalizedStringResource("Replace Existing Media with Video?", comment: "Confirmation title when attaching video would replace existing media")
-      case .gif:
-        return LocalizedStringResource("Replace Existing Media with GIF?", comment: "Confirmation title when attaching a GIF would replace existing media")
-      case .audio:
-        return LocalizedStringResource("Replace Existing Media with Audio?", comment: "Confirmation title when recording audio would replace existing media")
-      }
-    }
-  }
-
   func cancelAction(vm: PostComposerViewModel) {
     if let revision {
       if revision.hasChanges(in: vm) { showingDismissAlert = true } else { dismiss() }
@@ -69,13 +33,14 @@ extension PostComposerViewUIKit {
   /// the keyboard confirms it. Never send or stash the previous value instead.
   private func inputIsCommitted(_ vm: PostComposerViewModel) -> Bool {
     #if os(iOS)
-    if vm.activeRichTextView?.markedTextRange != nil {
-      appState.toastManager.show(ToastItem(
-        message: String(localized: "Confirm the text on your keyboard first."),
-        icon: "keyboard"
-      ))
-      return false
-    }
+      if vm.activeRichTextView?.markedTextRange != nil {
+        appState.toastManager.show(
+          ToastItem(
+            message: String(localized: "Confirm the text on your keyboard first."),
+            icon: "keyboard"
+          ))
+        return false
+      }
     #endif
     return true
   }
@@ -313,25 +278,28 @@ extension PostComposerViewUIKit {
       isSubmitting = false
       return
     }
-    let isThread = snapshot.draft.isThreadMode
-    guard let item = ComposerOutbox.shared.enqueuePrepared(
-      draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
-    ) else {
+    guard
+      let item = ComposerOutbox.shared.enqueuePrepared(
+        draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
+      )
+    else {
       isSubmitting = false
       vm.saveDraftIfNeeded()
-      appState.toastManager.show(ToastItem(
-        message: String(localized: "Couldn’t queue this post. Your draft is still open."),
-        icon: "exclamationmark.triangle"
-      ))
+      appState.toastManager.show(
+        ToastItem(
+          message: String(localized: "Couldn’t queue this post. Your draft is still open."),
+          icon: "exclamationmark.triangle"
+        ))
       return
     }
 
     guard vm.completeEditingSubmission(snapshot, content: content) else {
       isSubmitting = false
-      appState.toastManager.show(ToastItem(
-        message: String(localized: "Post queued. The draft is still open. Check the outbox before posting again."),
-        icon: "icloud.and.arrow.up"
-      ))
+      appState.toastManager.show(
+        ToastItem(
+          message: String(localized: "Post queued. The draft is still open. Check the outbox before posting again."),
+          icon: "icloud.and.arrow.up"
+        ))
       return
     }
     suppressAutoSaveOnDismiss = true
@@ -342,24 +310,34 @@ extension PostComposerViewUIKit {
     BGTaskSchedulerManager.schedule()
     #endif
 
-    let toastMessage = isThread
-      ? String(localized: "Thread queued — will send when online.", comment: "Toast shown when a thread is queued in the outbox for offline retry.")
-      : String(localized: "Post queued — will send when online.", comment: "Toast shown when a post is queued in the outbox for offline retry.")
-    let capturedAppState = appState
-    appState.toastManager.show(ToastItem(
-      message: toastMessage,
-      icon: "icloud.and.arrow.up",
-      duration: 4.0,
-      actionTitle: String(localized: "Retry", comment: "Toast action button to retry a queued outbox post immediately."),
-      action: {
-        Task { @MainActor in
-          await ComposerOutbox.shared.retryNow(id: item.id, appState: capturedAppState)
-        }
-      }
-    ))
-
+    showQueuedPostToast(id: item.id, isThread: snapshot.draft.isThreadMode)
     dismissReason = .submit
     dismiss()
+  }
+
+  private func showQueuedPostToast(id: UUID, isThread: Bool) {
+    let toastMessage =
+      isThread
+      ? String(
+        localized: "Thread queued — will send when online.",
+        comment: "Toast shown when a thread is queued in the outbox for offline retry.")
+      : String(
+        localized: "Post queued — will send when online.",
+        comment: "Toast shown when a post is queued in the outbox for offline retry.")
+    let capturedAppState = appState
+    appState.toastManager.show(
+      ToastItem(
+        message: toastMessage,
+        icon: "icloud.and.arrow.up",
+        duration: 4.0,
+        actionTitle: String(
+          localized: "Retry", comment: "Toast action button to retry a queued outbox post immediately."),
+        action: {
+          Task { @MainActor in
+            await ComposerOutbox.shared.retryNow(id: id, appState: capturedAppState)
+          }
+        }
+      ))
   }
   
   func canSubmit(vm: PostComposerViewModel) -> Bool {

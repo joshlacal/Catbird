@@ -109,9 +109,10 @@ enum EncryptedSpacePermissions {
 
   /// Include only the direct successors of grants held by this account.
   static func replacements(in granted: Set<String>, for did: String) -> Set<String> {
-    Set(CatbirdGatewayConfiguration.retiredChatGrants.compactMap { old, successor in
-      GatewayScopeGrantMatching.grants(granted, cover: old, accountDID: did) ? successor : nil
-    })
+    Set(
+      CatbirdGatewayConfiguration.retiredChatGrants.compactMap { old, successor in
+        GatewayScopeGrantMatching.grants(granted, cover: old, accountDID: did) ? successor : nil
+      })
   }
 
   /// The gateway retires the old mailbox and conversation scopes together. Request all

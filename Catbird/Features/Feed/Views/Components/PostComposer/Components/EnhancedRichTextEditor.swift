@@ -53,7 +53,7 @@ class LinkEditableTextView: UITextView {
         super.buildMenu(with: builder)
         
         // Only add "Create Link" if there's selected text
-        guard linkCreationDelegate != nil, selectedRange.length > 0,
+      guard linkCreationDelegate != nil, selectedRange.length > 0,
               !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             logger.debug("📝 buildMenu: No valid text selected")
             return
@@ -124,7 +124,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   var onThreadAction: (() -> Void)?
   var onLinkAction: (() -> Void)?
   var allowTenor: Bool = false
-  var textOnly = false
+    var textOnly = false
 
   // Optional callback to receive the created UITextView
   // Used to wire up activeRichTextView reference in PostComposerViewModel
@@ -187,7 +187,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     textView.onLayoutWidthChange = { [weak coordinator = context.coordinator] textView in
       coordinator?.updateHeight(for: textView)
     }
-    textView.linkCreationDelegate = textOnly ? nil : context.coordinator
+      textView.linkCreationDelegate = textOnly ? nil : context.coordinator
     textView.requestFocusOnAttach = focusOnAppear
     textView.font = getAppropriateFont()
     // The placeholder is a subview VoiceOver doesn't read, so it also names the field.
@@ -199,8 +199,8 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     }
     textView.backgroundColor = .clear
     textView.isScrollEnabled = false
-    textView.isEditable = context.environment.isEnabled
-    textView.isUserInteractionEnabled = context.environment.isEnabled
+      textView.isEditable = context.environment.isEnabled
+      textView.isUserInteractionEnabled = context.environment.isEnabled
     textView.textContainer.lineFragmentPadding = 0
     textView.textContainerInset = .zero
     
@@ -210,7 +210,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     
     // Enable link detection and interaction
     textView.linkTextAttributes = [
-      .foregroundColor: UIColor(context.environment.catbirdTheme.accentText),
+        .foregroundColor: UIColor(context.environment.catbirdTheme.accentText),
       .underlineStyle: NSUnderlineStyle.single.rawValue
     ]
     
@@ -226,14 +226,17 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     
     // Enable Writing Tools for AI-powered text editing
     textView.writingToolsBehavior = .complete
-    textView.allowedWritingToolsResultOptions = textOnly ? [.plainText] : [
+      textView.allowedWritingToolsResultOptions =
+        textOnly
+        ? [.plainText]
+        : [
       .plainText, // Plain text formatting
       .richText,  // Rich text with links (important for Bluesky posts!)
       .list       // Bullet/numbered lists
     ]
     
     // Enable Genmoji support
-    textView.supportsAdaptiveImageGlyph = !textOnly
+      textView.supportsAdaptiveImageGlyph = !textOnly
     
     // Configure paste behavior for social media posts
     let pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
@@ -246,10 +249,11 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       UTType.flatRTFD.identifier,
       ComposerImageInput.adaptiveGlyphIdentifier
     ])
-    textView.pasteConfiguration = textOnly
-      ? UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier])
-      : pasteConfiguration
-    textView.pasteDelegate = textOnly ? nil : context.coordinator
+      textView.pasteConfiguration =
+        textOnly
+        ? UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier])
+        : pasteConfiguration
+      textView.pasteDelegate = textOnly ? nil : context.coordinator
     
     // The composer owns its accessory controls through a SwiftUI safe-area
     // inset so the same chips, counter, and menu stay visible with or without
@@ -273,12 +277,12 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   
   func updateUIView(_ uiView: UITextView, context: Context) {
     context.coordinator.onMediaPasted = onMediaPasted
-    let enabled = context.environment.isEnabled
-    if uiView.isEditable != enabled {
-      if !enabled && uiView.isFirstResponder { uiView.resignFirstResponder() }
-      uiView.isEditable = enabled
-      uiView.isUserInteractionEnabled = enabled
-    }
+      let enabled = context.environment.isEnabled
+      if uiView.isEditable != enabled {
+        if !enabled && uiView.isFirstResponder { uiView.resignFirstResponder() }
+        uiView.isEditable = enabled
+        uiView.isUserInteractionEnabled = enabled
+      }
     // Update font if needed
     var fontChanged = false
     let newFont = getAppropriateFont()
@@ -355,7 +359,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       context.coordinator.lastFocusID = focusActivationID
       if !uiView.isFirstResponder {
         DispatchQueue.main.async {
-          if uiView.isEditable { _ = uiView.becomeFirstResponder() }
+            if uiView.isEditable { _ = uiView.becomeFirstResponder() }
         }
       }
     }
@@ -492,7 +496,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     }
     
     func createKeyboardAccessoryView(containerWidth: CGFloat) -> UIView? {
-      guard !parent.textOnly, containerWidth.isFinite, containerWidth > 0 else { return nil }
+        guard !parent.textOnly, containerWidth.isFinite, containerWidth > 0 else { return nil }
       let toolbarView = KeyboardToolbarView(
         onPhotos: parent.onPhotosAction,
         onVideo: parent.onVideoAction,
@@ -904,7 +908,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
 // MARK: - Keyboard Toolbar View with Liquid Glass
 
 struct KeyboardToolbarView: View {
-  @Environment(\.catbirdTheme) private var theme
+    @Environment(\.catbirdTheme) private var theme
   let onPhotos: (() -> Void)?
   let onVideo: (() -> Void)?
   let onAudio: (() -> Void)?
@@ -1087,7 +1091,7 @@ struct KeyboardToolbarView: View {
                 .padding(.vertical, Space.hairline)
                 .overlay(
                   Radius.xs.shape
-                    .stroke(theme.border(.subtle), lineWidth: Space.hairline)
+                      .stroke(theme.border(.subtle), lineWidth: Space.hairline)
                 )
                 .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
                 .contentShape(Rectangle())

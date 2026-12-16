@@ -20,8 +20,8 @@ public struct StarterPackDraft: Sendable, Equatable {
     public var description: String
     public var profiles: [AppBskyActorDefs.ProfileViewBasic]
     public var feeds: [AppBskyFeedDefs.GeneratorView]
-    /// Owner-only annotations on the original pack. Never written into the public record.
-    var optedOutDIDs: Set<DID> = []
+  /// Owner-only annotations on the original pack. Never written into the public record.
+  var optedOutDIDs: Set<DID> = []
     
     public init(
         name: String = "",
@@ -106,7 +106,7 @@ public struct StarterPackDraft: Sendable, Equatable {
     // MARK: - Mutating Helpers
     
     public mutating func addProfile(_ profile: AppBskyActorDefs.ProfileViewBasic) -> Bool {
-        guard !optedOutDIDs.contains(profile.did), profiles.count < Self.maxProfilesCount else { return false }
+    guard !optedOutDIDs.contains(profile.did), profiles.count < Self.maxProfilesCount else { return false }
         guard !profiles.contains(where: { $0.did == profile.did }) else { return false }
         profiles.append(profile)
         return true

@@ -95,7 +95,8 @@ struct ThreadViewMainPostView: View, Equatable {
   /// The layout applies the `contentView` moderation: header and actions stay
   /// visible, text and embed sit behind the body gate, media behind the media gate.
   var body: some View {
-    let displayed = postState.currentPost.uri == post.value.uri && postState.currentPost.editedAt != nil
+    let displayed =
+      postState.currentPost.uri == post.value.uri && postState.currentPost.editedAt != nil
       ? postState.currentPostBox : post
     ThreadMainPostLayout(
       post: displayed,
@@ -109,7 +110,7 @@ struct ThreadViewMainPostView: View, Equatable {
       postState: postState
     )
     .modifier(ThreadMainPostPresentationsModifier(
-      post: displayed,
+        post: displayed,
       postState: postState,
       contextMenuViewModel: contextMenuViewModel,
       viewModel: viewModel,
@@ -558,13 +559,13 @@ private struct ThreadMainPostLayout: View {
           // gates restore a reveal for this post from `ModerationRevealStore`.
           .environment(\.moderationRevealSubject, post.value.uri.uriString())
           #if os(iOS)
-          if post.value.editedAt != nil && visibilityContext == .public {
-            Button("Edited · View History", systemImage: "clock.arrow.circlepath") {
-              postState.revisionSheet = .history
+            if post.value.editedAt != nil && visibilityContext == .public {
+              Button("Edited · View History", systemImage: "clock.arrow.circlepath") {
+                postState.revisionSheet = .history
+              }
+              .appFont(AppTextRole.subheadline)
+              .frame(minHeight: ControlHeight.minHitTarget)
             }
-            .appFont(AppTextRole.subheadline)
-            .frame(minHeight: ControlHeight.minHitTarget)
-          }
           #endif
           Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
             .appSubheadline()

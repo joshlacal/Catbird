@@ -345,7 +345,7 @@ extension PostComposerViewModel {
         // Debounced URL embed selection to prevent premature link card generation
         // Cancel any pending URL selection task
         urlEmbedSelectionTask?.cancel()
-        guard !isEditingPollPost else { return }
+    guard !isEditingPollPost else { return }
         
         let firstEligibleURL = Self.firstEligibleEmbedURL(from: urls)
 
@@ -358,7 +358,7 @@ extension PostComposerViewModel {
                 
                 // Check if task was cancelled or URL is no longer valid
                 guard !Task.isCancelled, 
-                      !isEditingPollPost, detectedURLs.contains(firstURL),
+          !isEditingPollPost, detectedURLs.contains(firstURL),
                       Self.isEligibleForURLCard(firstURL),
                       selectedEmbedURL == nil else {
                     return
@@ -455,7 +455,7 @@ extension PostComposerViewModel {
                 return
             }
             
-            guard !isEditingPollPost else { return }
+      guard !isEditingPollPost else { return }
             // Set as quote post instead of URL card
             quotedPost = post
             if isThreadMode && threadEntries.indices.contains(currentThreadIndex) {
@@ -491,18 +491,18 @@ extension PostComposerViewModel {
     
     @MainActor
     func loadURLCard(for urlString: String) async {
-        guard !isEditingPollPost else { return }
+    guard !isEditingPollPost else { return }
         guard Self.isEligibleForURLCard(urlString),
               URL(string: urlString) != nil,
               appState.atProtoClient != nil else { return }
         
         isLoadingURLCard = true
-        defer { isLoadingURLCard = false }
+    defer { isLoadingURLCard = false }
 
-        do {
+    do {
             var cardResponse = try await URLCardService.fetchURLCard(for: urlString)
             cardResponse.sourceURL = urlString
-            guard !isEditingPollPost else { return }
+      guard !isEditingPollPost else { return }
             urlCards[urlString] = cardResponse
             // Start the thumbnail upload now if this card is already the embed (P176).
             preUploadThumbnails()

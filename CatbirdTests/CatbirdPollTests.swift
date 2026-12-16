@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Poll drafts")
@@ -89,9 +90,9 @@ struct CatbirdPollTests {
   @Test("Existing drafts without a poll remain syncable and replies cannot attach polls")
   func legacyDraft() async throws {
     let json = """
-    {"postText":"Hello","mediaItems":[],"selectedLanguages":[],"selectedLabels":[],
-    "outlineTags":[],"threadEntries":[],"isThreadMode":false,"currentThreadIndex":0}
-    """
+      {"postText":"Hello","mediaItems":[],"selectedLanguages":[],"selectedLabels":[],
+      "outlineTags":[],"threadEntries":[],"isThreadMode":false,"currentThreadIndex":0}
+      """
     let draft = try JSONDecoder().decode(PostComposerDraft.self, from: Data(json.utf8))
     #expect(draft.poll == nil)
     #expect(DraftSyncTranslator.isSyncable(draft))

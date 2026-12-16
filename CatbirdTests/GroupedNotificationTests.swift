@@ -22,21 +22,28 @@ struct GroupedNotificationTests {
 
   private func page(id: String, cursor: String? = nil) throws -> API.Output {
     let actor = try RenderingFixtures.profile(did: "did:web:actor.test")
-    let follow = group(id, .appBskyNotificationGetGroupedNotificationsFollowGroup(.init(items: [.init(actor: actor.did)])))
+    let follow = group(
+      id, .appBskyNotificationGetGroupedNotificationsFollowGroup(.init(items: [.init(actor: actor.did)])))
     return .init(cursor: cursor, groups: [follow], relatedViews: [.appBskyActorDefsProfileViewBasic(actor)])
   }
 
   @Test func keepsServerGroupsWithoutSelfDuplicatesOrContacts() throws {
     let actor = try RenderingFixtures.profile(did: "did:web:actor.test")
-    let me = try RenderingFixtures.profile(did: viewer)
-    let follow = group("event", .appBskyNotificationGetGroupedNotificationsFollowGroup(.init(items: [
-      .init(actor: actor.did), .init(actor: actor.did), .init(actor: me.did)
-    ])), count: 3)
-    let contact = group("contact", .appBskyNotificationGetGroupedNotificationsContactMatchNotification(.init(actor: actor.did)))
-    let page = GroupedNotificationPage(.init(
-      groups: [follow, follow, contact], relatedViews: [
-        .appBskyActorDefsProfileViewBasic(me), .appBskyActorDefsProfileViewBasic(actor)
-      ]), viewer: viewer)
+    let viewerProfile = try RenderingFixtures.profile(did: viewer)
+    let follow = group(
+      "event",
+      .appBskyNotificationGetGroupedNotificationsFollowGroup(
+        .init(items: [
+          .init(actor: actor.did), .init(actor: actor.did), .init(actor: viewerProfile.did)
+        ])), count: 3)
+    let contact = group(
+      "contact", .appBskyNotificationGetGroupedNotificationsContactMatchNotification(.init(actor: actor.did)))
+    let page = GroupedNotificationPage(
+      .init(
+        groups: [follow, follow, contact],
+        relatedViews: [
+          .appBskyActorDefsProfileViewBasic(viewerProfile), .appBskyActorDefsProfileViewBasic(actor)
+        ]), viewer: viewer)
     let rows = page.resolve(page: 0, labels: [:], seenAt: timestamp.date)
     #expect(rows.map(\.id) == ["grouped:event"])
     #expect(rows.first?.notifications.map(\.author.did) == [actor.did])
@@ -50,12 +57,17 @@ struct GroupedNotificationTests {
       authorDID: try DID(didString: viewer))
     let deleted = try ATProtocolURI(uriString: "at://did:web:viewer.test/app.bsky.feed.post/def")
     let extra = try ATProtocolURI(uriString: "at://did:web:viewer.test/app.bsky.feed.post/ghi")
-    let likes = group("likes", .appBskyNotificationGetGroupedNotificationsMultiPostLikeGroup(
-      .init(actor: actor.did, items: [.init(post: post.uri), .init(post: deleted), .init(post: extra)])), count: 3)
-    let page = GroupedNotificationPage(.init(groups: [likes], relatedViews: [
-      .appBskyActorDefsProfileViewBasic(actor), .appBskyFeedDefsPostView(post),
-      .appBskyFeedDefsNotFoundPost(.init(uri: deleted, notFound: true))
-    ]), viewer: viewer)
+    let likes = group(
+      "likes",
+      .appBskyNotificationGetGroupedNotificationsMultiPostLikeGroup(
+        .init(actor: actor.did, items: [.init(post: post.uri), .init(post: deleted), .init(post: extra)])), count: 3)
+    let page = GroupedNotificationPage(
+      .init(
+        groups: [likes],
+        relatedViews: [
+          .appBskyActorDefsProfileViewBasic(actor), .appBskyFeedDefsPostView(post),
+          .appBskyFeedDefsNotFoundPost(.init(uri: deleted, notFound: true))
+        ]), viewer: viewer)
     let rows = page.resolve(page: 3, labels: [:])
     #expect(rows.first?.relatedPostURIs == [post.uri, extra])
     #expect(rows.first?.subjectPost?.uri == post.uri)
@@ -82,9 +94,10 @@ struct GroupedNotificationTests {
     for tab in NotificationsViewModel.NotificationFilter.allCases.dropFirst() {
       await model.setFilter(tab)
     }
-    #expect(await calls.paths == [
-      "all/-", "all/next", "people-i-follow/-", "conversations/-", "followers/-", "activity/-"
-    ])
+    #expect(
+      await calls.paths == [
+        "all/-", "all/next", "people-i-follow/-", "conversations/-", "followers/-", "activity/-"
+      ])
   }
 
   @Test func classicNeverCallsGroupedAndUnsupportedFallsBackOnFirstPage() async {

@@ -32,8 +32,10 @@ struct ProfileVerificationSheet: View {
             Text("Remove your verification for this account? Verifications from other people will stay in place.")
               .appFont(AppTextRole.body)
           } else if action.canSubmit {
-            Text("Confirm that this account is authentic. Your verification will be public and applies to the name and handle shown here.")
-              .appFont(AppTextRole.body)
+            Text(
+              "Confirm that this account is authentic. Your verification will be public and applies to the name and handle shown here."
+            )
+            .appFont(AppTextRole.body)
           } else {
             Text("This account needs a display name before you can verify it.")
               .appFont(AppTextRole.body)

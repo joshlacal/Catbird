@@ -12,11 +12,11 @@ import OSLog
 
 @MainActor
 @Observable final class FollowViewModel {
-    enum Sort: String {
-      case latest, top
-    }
+  enum Sort: String {
+    case latest, top
+  }
 
-    private(set) var order: Sort?
+  private(set) var order: Sort?
     private let client: ATProtoClient?
     private let userDID: String  // This is the DID of the profile we're viewing
     private let logger = Logger(subsystem: "blue.catbird", category: "FollowViewModel")
@@ -43,26 +43,26 @@ import OSLog
       self.userDID = userDID
     }
     
-    /// Each cursor belongs to one actor and one server-side ordering.
-    func selectOrder(_ selection: Sort) {
-      guard !isLoadingMore, order != selection else { return }
-      order = selection
-      followsCursor = nil
-      followersCursor = nil
-      follows = []
-      followers = []
-      hasLoadedFollows = false
-      hasLoadedFollowers = false
-      hasMoreFollows = false
-      hasMoreFollowers = false
-      error = nil
-    }
+  /// Each cursor belongs to one actor and one server-side ordering.
+  func selectOrder(_ selection: Sort) {
+    guard !isLoadingMore, order != selection else { return }
+    order = selection
+    followsCursor = nil
+    followersCursor = nil
+    follows = []
+    followers = []
+    hasLoadedFollows = false
+    hasLoadedFollowers = false
+    hasMoreFollows = false
+    hasMoreFollowers = false
+    error = nil
+  }
 
-    func setDefaultOrder(viewer: String) {
-      if order == nil { selectOrder(viewer == userDID ? .latest : .top) }
-    }
+  func setDefaultOrder(viewer: String) {
+    if order == nil { selectOrder(viewer == userDID ? .latest : .top) }
+  }
 
-    /// Reloads following from the first page.
+  /// Reloads following from the first page.
     func refreshFollowing() async {
         guard !isLoadingMore else { return }
         followsCursor = nil
@@ -87,8 +87,8 @@ import OSLog
             let params = AppBskyGraphGetFollows.Parameters(
               actor: try ATIdentifier(string: userDID),
               limit: 20,
-              cursor: followsCursor,
-              sort: order?.rawValue
+        cursor: followsCursor,
+        sort: order?.rawValue
             )
 
             let (responseCode, output) = try await client.app.bsky.graph.getFollows(input: params)
@@ -143,8 +143,8 @@ import OSLog
               let params = AppBskyGraphGetFollowers.Parameters(
                   actor: try ATIdentifier(string: userDID),
                   limit: 20,
-                  cursor: followersCursor,
-                  sort: order?.rawValue
+        cursor: followersCursor,
+        sort: order?.rawValue
               )
 
               let (responseCode, output) = try await client.app.bsky.graph.getFollowers(input: params)

@@ -42,7 +42,7 @@ struct GroupedNotificationPage {
     var seen = Set<String>()
     return groups.compactMap { group in
       guard !group.id.isEmpty, seen.insert(group.id).inserted else { return nil }
-      return resolve(group, page: page, labels: labels, seenAt: seenAt)
+      return Resolver(source: self, group: group, page: page, labels: labels, seenAt: seenAt).resolve()
     }
   }
 
@@ -51,13 +51,19 @@ struct GroupedNotificationPage {
     return posts[uri]
   }
 
-  private func resolve(_ group: API.Group, page: Int, labels: Labels, seenAt: Date?) -> GroupedNotification? {
-    func member(
+  private struct Resolver {
+    let source: GroupedNotificationPage
+    let group: API.Group
+    let page: Int
+    let labels: Labels
+    let seenAt: Date?
+
+    private func member(
       _ actor: Profile, reason: String, subject: ATProtocolURI? = nil,
       content: Post? = nil, pack: ATProtocolURI? = nil
     ) -> Item? {
       let did = actor.did.didString()
-      guard did != viewer, actor.viewer?.blockedBy != true, actor.viewer?.blocking == nil,
+      guard did != source.viewer, actor.viewer?.blockedBy != true, actor.viewer?.blocking == nil,
         actor.viewer?.blockingByList == nil,
         let profileURI = try? ATProtocolURI(uriString: "at://\(did)/app.bsky.actor.profile/self")
       else { return nil }
@@ -72,11 +78,12 @@ struct GroupedNotificationPage {
         uri: content?.uri ?? profileURI,
         cid: content?.cid ?? CIDString(CID.fromBlob(Data("\(group.id)/\(did)".utf8))),
         author: profile, reason: reason, reasonSubject: subject,
-        record: content?.record ?? .data(.object([:])), starterPack: pack.flatMap { packs[$0] },
-        isRead: seenAt.map { group.indexedAt.date <= $0 } ?? group.isRead, indexedAt: group.indexedAt, labels: content?.labels)
+        record: content?.record ?? .data(.object([:])), starterPack: pack.flatMap { source.packs[$0] },
+        isRead: seenAt.map { group.indexedAt.date <= $0 } ?? group.isRead, indexedAt: group.indexedAt,
+        labels: content?.labels)
     }
 
-    func row(
+    private func row(
       _ type: NotificationType, _ members: [Item], subject: Post? = nil, parent: Post? = nil,
       related: [ATProtocolURI] = [], total: Int? = nil
     ) -> GroupedNotification? {
@@ -87,95 +94,120 @@ struct GroupedNotificationPage {
       }
       return GroupedNotification(
         id: "grouped:\(group.id)", type: type,
-        notifications: labels.isEmpty ? members : CatbirdSpamLabelHydrator.hydrateNotifications(members, labelsByDID: labels),
+        notifications: labels.isEmpty
+          ? members : CatbirdSpamLabelHydrator.hydrateNotifications(members, labelsByDID: labels),
         subjectPost: hydrated(subject), parentPost: hydrated(parent), pageNumber: page,
         relatedPostURIs: related, reportedCount: total)
     }
 
-    func people(
+    private func people(
       _ type: NotificationType, _ reason: String, _ dids: [DID],
       postURI: ATProtocolURI? = nil, subject: ATProtocolURI? = nil, pack: ATProtocolURI? = nil
     ) -> GroupedNotification? {
-      let target = postURI.flatMap(post)
+      let target = postURI.flatMap(source.post)
       if postURI != nil && target == nil { return nil }
       var seen = Set<DID>()
       let members = dids.compactMap { did -> Item? in
-        guard seen.insert(did).inserted, let actor = actors[did] else { return nil }
+        guard seen.insert(did).inserted, let actor = source.actors[did] else { return nil }
         return member(actor, reason: reason, subject: subject ?? postURI, pack: pack)
       }
       // At most ten profiles may be supplied even on a much larger group.
       // A later moderation split discards this total to avoid counting hidden actors.
-      let total = members.count >= 2 && group.count > members.count
-        && dids.contains(where: { actors[$0] == nil }) ? group.count : nil
+      let total =
+        members.count >= 2 && group.count > members.count
+          && dids.contains(where: { source.actors[$0] == nil }) ? group.count : nil
       return row(type, members, subject: target, total: total)
     }
 
-    func multiple(
+    private func multiple(
       _ type: NotificationType, _ reason: String, _ did: DID, _ uris: [ATProtocolURI]
     ) -> GroupedNotification? {
       var seen = Set<ATProtocolURI>()
       let available = uris.filter {
-        $0.spaceRef == nil && !unavailable.contains($0) && seen.insert($0).inserted
+        $0.spaceRef == nil && !source.unavailable.contains($0) && seen.insert($0).inserted
       }
-      guard let first = available.lazy.compactMap({ self.post($0) }).first,
-        let actor = actors[did], let item = member(actor, reason: reason, subject: first.uri) else { return nil }
+      guard let first = available.lazy.compactMap({ self.source.post($0) }).first,
+        let actor = source.actors[did], let item = member(actor, reason: reason, subject: first.uri)
+      else { return nil }
       return row(type, [item], subject: first, related: available)
     }
 
-    func conversation(
+    private func conversation(
       _ type: NotificationType, _ uri: ATProtocolURI, _ parent: ATProtocolURI?
     ) -> GroupedNotification? {
-      guard let value = post(uri),
-        let item = member(value.author, reason: type.rawValue, subject: parent, content: value) else { return nil }
-      return row(type, [item], subject: value, parent: parent.flatMap(post))
+      guard let value = source.post(uri),
+        let item = member(value.author, reason: type.rawValue, subject: parent, content: value)
+      else { return nil }
+      return row(type, [item], subject: value, parent: parent.flatMap(source.post))
     }
 
-    switch group.kind {
-    case .appBskyNotificationGetGroupedNotificationsLikeGroup(let v):
-      return people(.like, "like", v.items.map(\.actor), postURI: v.post)
-    case .appBskyNotificationGetGroupedNotificationsRepostGroup(let v):
-      return people(.repost, "repost", v.items.map(\.actor), postURI: v.post)
-    case .appBskyNotificationGetGroupedNotificationsLikeViaRepostGroup(let v):
-      return people(.likeViaRepost, "like-via-repost", v.items.map(\.actor), postURI: v.post, subject: v.viaRepost)
-    case .appBskyNotificationGetGroupedNotificationsRepostViaRepostGroup(let v):
-      return people(.repostViaRepost, "repost-via-repost", v.items.map(\.actor), postURI: v.post, subject: v.viaRepost)
-    case .appBskyNotificationGetGroupedNotificationsMultiPostLikeGroup(let v):
-      return multiple(.like, "like", v.actor, v.items.map(\.post))
-    case .appBskyNotificationGetGroupedNotificationsMultiPostRepostGroup(let v):
-      return multiple(.repost, "repost", v.actor, v.items.map(\.post))
-    case .appBskyNotificationGetGroupedNotificationsMultiPostLikeViaRepostGroup(let v):
-      return multiple(.likeViaRepost, "like-via-repost", v.actor, v.items.map(\.post))
-    case .appBskyNotificationGetGroupedNotificationsMultiPostRepostViaRepostGroup(let v):
-      return multiple(.repostViaRepost, "repost-via-repost", v.actor, v.items.map(\.post))
-    case .appBskyNotificationGetGroupedNotificationsFollowGroup(let v):
-      let pack = v.items.first?.starterPack
-      return people(.follow, "follow", v.items.map(\.actor), pack: v.items.allSatisfy { $0.starterPack == pack } ? pack : nil)
-    case .appBskyNotificationGetGroupedNotificationsFollowBackNotification(let v):
-      return people(.followBack, "follow", [v.actor], pack: v.starterPack)
-    case .appBskyNotificationGetGroupedNotificationsGeneratorLikeGroup(let v):
-      guard generators.contains(v.generator) else { return nil }
-      return people(.feedgenLike, "like", v.items.map(\.actor), subject: v.generator)
-    case .appBskyNotificationGetGroupedNotificationsSubscribedPostGroup(let v):
-      let members = v.items.compactMap { item -> Item? in
-        guard let actor = actors[item.actor], let value = post(item.post), value.author.did == item.actor else { return nil }
-        return member(actor, reason: "subscribed-post", content: value)
+    func resolve() -> GroupedNotification? {
+      switch group.kind {
+      case .appBskyNotificationGetGroupedNotificationsLikeGroup(let activity):
+        return people(.like, "like", activity.items.map(\.actor), postURI: activity.post)
+      case .appBskyNotificationGetGroupedNotificationsRepostGroup(let activity):
+        return people(.repost, "repost", activity.items.map(\.actor), postURI: activity.post)
+      case .appBskyNotificationGetGroupedNotificationsLikeViaRepostGroup(let activity):
+        return people(
+          .likeViaRepost, "like-via-repost", activity.items.map(\.actor), postURI: activity.post,
+          subject: activity.viaRepost)
+      case .appBskyNotificationGetGroupedNotificationsRepostViaRepostGroup(let activity):
+        return people(
+          .repostViaRepost, "repost-via-repost", activity.items.map(\.actor), postURI: activity.post,
+          subject: activity.viaRepost)
+      case .appBskyNotificationGetGroupedNotificationsMultiPostLikeGroup(let activity):
+        return multiple(.like, "like", activity.actor, activity.items.map(\.post))
+      case .appBskyNotificationGetGroupedNotificationsMultiPostRepostGroup(let activity):
+        return multiple(.repost, "repost", activity.actor, activity.items.map(\.post))
+      case .appBskyNotificationGetGroupedNotificationsMultiPostLikeViaRepostGroup(let activity):
+        return multiple(.likeViaRepost, "like-via-repost", activity.actor, activity.items.map(\.post))
+      case .appBskyNotificationGetGroupedNotificationsMultiPostRepostViaRepostGroup(let activity):
+        return multiple(.repostViaRepost, "repost-via-repost", activity.actor, activity.items.map(\.post))
+      default: return socialActivity()
       }
-      return row(.activitySubscription, members, subject: members.first.flatMap { post($0.uri) })
-    case .appBskyNotificationGetGroupedNotificationsReplyNotification(let v):
-      return conversation(.reply, v.post, v.parent)
-    case .appBskyNotificationGetGroupedNotificationsQuoteNotification(let v):
-      return conversation(.quote, v.post, v.parent)
-    case .appBskyNotificationGetGroupedNotificationsMentionNotification(let v):
-      return conversation(.mention, v.post, v.parent)
-    case .appBskyNotificationGetGroupedNotificationsVerifiedNotification(let v):
-      return people(.verified, "verified", [v.actor])
-    case .appBskyNotificationGetGroupedNotificationsUnverifiedNotification(let v):
-      return people(.unverified, "unverified", [v.actor])
-    case .appBskyNotificationGetGroupedNotificationsStarterPackJoinedNotification(let v):
-      guard packs[v.starterPack] != nil else { return nil }
-      return people(.starterpackJoined, "starterpack-joined", [v.actor], subject: v.starterPack)
-    case .appBskyNotificationGetGroupedNotificationsContactMatchNotification, .unexpected:
-      return nil
+    }
+
+    private func socialActivity() -> GroupedNotification? {
+      switch group.kind {
+      case .appBskyNotificationGetGroupedNotificationsFollowGroup(let activity):
+        let pack = activity.items.first?.starterPack
+        return people(
+          .follow, "follow", activity.items.map(\.actor),
+          pack: activity.items.allSatisfy { $0.starterPack == pack } ? pack : nil)
+      case .appBskyNotificationGetGroupedNotificationsFollowBackNotification(let activity):
+        return people(.followBack, "follow", [activity.actor], pack: activity.starterPack)
+      case .appBskyNotificationGetGroupedNotificationsGeneratorLikeGroup(let activity):
+        guard source.generators.contains(activity.generator) else { return nil }
+        return people(.feedgenLike, "like", activity.items.map(\.actor), subject: activity.generator)
+      case .appBskyNotificationGetGroupedNotificationsVerifiedNotification(let activity):
+        return people(.verified, "verified", [activity.actor])
+      case .appBskyNotificationGetGroupedNotificationsUnverifiedNotification(let activity):
+        return people(.unverified, "unverified", [activity.actor])
+      case .appBskyNotificationGetGroupedNotificationsStarterPackJoinedNotification(let activity):
+        guard source.packs[activity.starterPack] != nil else { return nil }
+        return people(.starterpackJoined, "starterpack-joined", [activity.actor], subject: activity.starterPack)
+      default: return postActivity()
+      }
+    }
+
+    private func postActivity() -> GroupedNotification? {
+      switch group.kind {
+      case .appBskyNotificationGetGroupedNotificationsSubscribedPostGroup(let activity):
+        let members = activity.items.compactMap { item -> Item? in
+          guard let actor = source.actors[item.actor], let value = source.post(item.post),
+            value.author.did == item.actor
+          else { return nil }
+          return member(actor, reason: "subscribed-post", content: value)
+        }
+        return row(.activitySubscription, members, subject: members.first.flatMap { source.post($0.uri) })
+      case .appBskyNotificationGetGroupedNotificationsReplyNotification(let activity):
+        return conversation(.reply, activity.post, activity.parent)
+      case .appBskyNotificationGetGroupedNotificationsQuoteNotification(let activity):
+        return conversation(.quote, activity.post, activity.parent)
+      case .appBskyNotificationGetGroupedNotificationsMentionNotification(let activity):
+        return conversation(.mention, activity.post, activity.parent)
+      default: return nil
+      }
     }
   }
 }

@@ -8,7 +8,8 @@
   /// identifiers are passed to a different app. Web intents can open in Safari.
   enum PostLinkApp: String, CaseIterable {
     case messages, whatsapp, discord, telegram, signal, germ, mail, gmail
-    case facebook, messenger, line, snapchat, reddit, threads, x
+    case facebook, messenger, line, snapchat, reddit, threads
+    case twitter = "x"
 
     var title: String {
       switch self {
@@ -26,7 +27,7 @@
       case .mail: String(localized: "Email")
       case .line: "LINE"
       case .threads: "Threads"
-      case .x: "X"
+      case .twitter: "X"
       }
     }
 
@@ -38,7 +39,7 @@
       case .germ: "lock.bubble"
       case .messages, .line, .whatsapp: "message"
       case .telegram: "paperplane"
-      case .threads, .x: "square.and.pencil"
+      case .threads, .twitter: "square.and.pencil"
       }
     }
 
@@ -71,29 +72,34 @@
       case .telegram: URL(string: "tg://msg_url").map(canOpen) == true
       case .mail: URL(string: "mailto:").map(canOpen) == true
       case .germ: hasGerm
-      case .line, .threads, .x: true
+      case .line, .threads, .twitter: true
+      }
+    }
+
+    private var handoffPrefix: String? {
+      switch self {
+      case .messages, .discord, .signal, .facebook, .messenger: nil
+      case .gmail: "googlegmail:///co?body="
+      case .snapchat: "https://snapchat.com/scan?attachmentUrl="
+      case .reddit: "https://www.reddit.com/submit?url="
+      case .whatsapp: "whatsapp://send?text="
+      case .telegram: "tg://msg_url?url="
+      case .germ: "https://germdm.app/s/#url="
+      case .mail: "mailto:?body="
+      case .line: "https://line.me/R/share?text="
+      case .threads: "https://www.threads.com/intent/post?text="
+      case .twitter: "https://twitter.com/intent/tweet?url="
       }
     }
 
     func handoff(for link: URL) -> URL? {
+      // Messages uses the system composer. Copy-only destinations open without a link.
+      guard let prefix = handoffPrefix else { return copyDestination }
       let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
       guard let encoded = link.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved) else {
         return nil
       }
-      switch self {
-      case .messages: return nil // Use the system message composer instead of an undocumented SMS body parameter.
-      case .discord, .signal, .facebook, .messenger: return copyDestination
-      case .gmail: return URL(string: "googlegmail:///co?body=\(encoded)")
-      case .snapchat: return URL(string: "https://snapchat.com/scan?attachmentUrl=\(encoded)")
-      case .reddit: return URL(string: "https://www.reddit.com/submit?url=\(encoded)")
-      case .whatsapp: return URL(string: "whatsapp://send?text=\(encoded)")
-      case .telegram: return URL(string: "tg://msg_url?url=\(encoded)")
-      case .germ: return URL(string: "https://germdm.app/s/#url=\(encoded)")
-      case .mail: return URL(string: "mailto:?body=\(encoded)")
-      case .line: return URL(string: "https://line.me/R/share?text=\(encoded)")
-      case .threads: return URL(string: "https://www.threads.com/intent/post?text=\(encoded)")
-      case .x: return URL(string: "https://twitter.com/intent/tweet?url=\(encoded)")
-      }
+      return URL(string: prefix + encoded)
     }
   }
 
@@ -120,10 +126,12 @@
 
     static func canStage(_ conversation: ChatBskyConvoDefs.ConvoView, account: String) -> Bool {
       guard !conversation.id.isEmpty, conversation.status == .accepted, !conversation.isLockedForSending,
-        conversation.members.contains(where: { $0.did.didString() == account }) else { return false }
+        conversation.members.contains(where: { $0.did.didString() == account })
+      else { return false }
       guard !conversation.isGroupConversation else { return true }
       guard let peer = conversation.directDisplayMember(currentUserDID: account),
-        peer.did.didString() != account else { return false }
+        peer.did.didString() != account
+      else { return false }
       return peer.chatDisabled != true && peer.viewer?.blockedBy != true
         && peer.viewer?.blocking == nil && peer.viewer?.blockingByList == nil
     }
@@ -156,65 +164,78 @@
             symbol: conversation.isGroupConversation ? "person.2" : "person"
           ) {
             ModernChatSelectionView.stage(
-              post: post, convoId: id, isMLS: false, sceneContext: scene, accountDID: account
+              post: post, destination: (convoId: id, isMLS: false), sceneContext: scene, accountDID: account
             ) {
-              isCurrent() && appState.chatManager.acceptedConversations.contains {
-                $0.id == id && Self.canStage($0, account: account)
-              }
+              isCurrent()
+                && appState.chatManager.acceptedConversations.contains {
+                  $0.id == id && Self.canStage($0, account: account)
+                }
             }
           }
         }
         if !recent.isEmpty {
-          sections.append(Group(
-            id: "shareRecentChats", title: String(localized: "Recent Chats"),
-            symbol: "clock", items: recent))
+          sections.append(
+            Group(
+              id: "shareRecentChats", title: String(localized: "Recent Chats"),
+              symbol: "clock", items: recent))
         }
       }
 
       if post.author.labels?.contains(where: { $0.val == "!no-unauthenticated" }) != true {
-        let canMessage = MFMessageComposeViewController.canSendText()
-        let viewer = appState.currentUserProfile
-        let hasGerm = appState.isAuthenticated && viewer?.did.didString() == account && viewer?.associated?.germ != nil
-        let apps = PostLinkApp.allCases.filter {
-          $0.available(canMessage: canMessage, hasGerm: hasGerm) { UIApplication.shared.canOpenURL($0) }
-        }
-        let items = apps.map { app in
-          Item(id: "shareLink.\(app.rawValue)", title: app.actionTitle, symbol: app.icon) {
-            guard isCurrent() else { return }
-            if app == .messages {
-              if MFMessageComposeViewController.canSendText() { showMessages() }
-              return
-            }
-            guard let url = app.handoff(for: link) else { return }
-            if app.copyDestination != nil {
-              guard UIApplication.shared.canOpenURL(url) else {
-                appState.toastManager.show(ToastItem(
-                  message: String(localized: "Couldn’t open \(app.title). Try More… to share the link."),
-                  icon: "exclamationmark.triangle"
-                ))
-                return
-              }
-              UIPasteboard.general.setItems(
-                [["public.utf8-plain-text": link.absoluteString]],
-                options: [.expirationDate: Date().addingTimeInterval(300), .localOnly: true]
-              )
-            }
-            let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
-              app == .germ ? [.universalLinksOnly: true] : [:]
-            UIApplication.shared.open(url, options: options) { opened in
-              guard !opened, isCurrent() else { return }
-              appState.toastManager.show(ToastItem(
-                message: String(localized: "Couldn’t open \(app.title). Try More… to share the link."),
-                icon: "exclamationmark.triangle"
-              ))
-            }
-          }
-        }
-        sections.append(Group(
-          id: "shareLinkVia", title: String(localized: "Share Link Via"), symbol: "paperplane", items: items))
+        sections.append(
+          Self.linkGroup(
+            for: link, appState: appState, account: account, isCurrent: isCurrent, showMessages: showMessages))
       }
       guard !sections.isEmpty else { return nil }
       groups = sections
+    }
+
+    private static func linkGroup(
+      for link: URL, appState: AppState, account: String, isCurrent: @escaping @MainActor () -> Bool,
+      showMessages: @escaping @MainActor () -> Void
+    ) -> Group {
+      let canMessage = MFMessageComposeViewController.canSendText()
+      let viewer = appState.currentUserProfile
+      let hasGerm = appState.isAuthenticated && viewer?.did.didString() == account && viewer?.associated?.germ != nil
+      let apps = PostLinkApp.allCases.filter {
+        $0.available(canMessage: canMessage, hasGerm: hasGerm) { UIApplication.shared.canOpenURL($0) }
+      }
+      let items = apps.map { app in
+        Item(id: "shareLink.\(app.rawValue)", title: app.actionTitle, symbol: app.icon) {
+          guard isCurrent() else { return }
+          if app == .messages {
+            if MFMessageComposeViewController.canSendText() { showMessages() }
+            return
+          }
+          guard let url = app.handoff(for: link) else { return }
+          if app.copyDestination != nil {
+            guard UIApplication.shared.canOpenURL(url) else {
+              appState.toastManager.show(
+                ToastItem(
+                  message: String(localized: "Couldn’t open \(app.title). Try More… to share the link."),
+                  icon: "exclamationmark.triangle"
+                ))
+              return
+            }
+            UIPasteboard.general.setItems(
+              [["public.utf8-plain-text": link.absoluteString]],
+              options: [.expirationDate: Date().addingTimeInterval(300), .localOnly: true]
+            )
+          }
+          let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+            app == .germ ? [.universalLinksOnly: true] : [:]
+          UIApplication.shared.open(url, options: options) { opened in
+            guard !opened, isCurrent() else { return }
+            appState.toastManager.show(
+              ToastItem(
+                message: String(localized: "Couldn’t open \(app.title). Try More… to share the link."),
+                icon: "exclamationmark.triangle"
+              ))
+          }
+        }
+      }
+      return Group(
+        id: "shareLinkVia", title: String(localized: "Share Link Via"), symbol: "paperplane", items: items)
     }
 
     var body: some View {

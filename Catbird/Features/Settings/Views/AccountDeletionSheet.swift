@@ -261,7 +261,9 @@ struct AccountDeletionSheet: View {
             if flow.target.purpose == .manageAccount {
               Text("If the website is signed in to a different account, switch accounts there first.")
             } else {
-              Text("If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account.")
+              Text(
+                "If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account."
+              )
             }
           }
         }
@@ -421,7 +423,8 @@ struct AccountDeletionSheet: View {
     case .manageAccount:
       switch flow.target.managementAction {
       case .general:
-        return String(localized: "Manage Hosted Account", comment: "Navigation title for managing hosted account via provider")
+        return String(
+          localized: "Manage Hosted Account", comment: "Navigation title for managing hosted account via provider")
       case .appPasswords:
         return String(localized: "App Passwords")
       case .email:
@@ -478,14 +481,21 @@ struct AccountDeletionSheet: View {
       if flow.destination?.kind == .blueskyAppPasswords {
         return String(localized: "Review, create, or revoke app passwords on Bluesky. Keep each app password private.")
       }
-      return String(localized: "Look for App Passwords in your provider’s security settings. Some providers don’t offer them.")
+      return String(
+        localized: "Look for App Passwords in your provider’s security settings. Some providers don’t offer them.")
     case .email:
-      return String(localized: "Open your provider’s account settings to verify or change your email address. Enter any confirmation code on the provider’s website.")
+      return String(
+        localized:
+          "Open your provider’s account settings to verify or change your email address. Enter any confirmation code on the provider’s website."
+      )
     case .recovery:
       if flow.destination?.kind == .passwordReset {
         return String(localized: "Request a password reset from Bluesky and finish it on their website.")
       }
-      return String(localized: "Use your provider’s sign-in or account recovery options to reset your password. For passwordless accounts, follow the provider’s recovery instructions.")
+      return String(
+        localized:
+          "Use your provider’s sign-in or account recovery options to reset your password. For passwordless accounts, follow the provider’s recovery instructions."
+      )
     case .general:
       break
     }

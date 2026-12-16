@@ -98,22 +98,18 @@ struct AccountManagementPageResolver: Sendable {
       }
     }
 
+    return await accountPage(at: origin, loginHint: loginHint, fallback: website)
+  }
+
+  private func accountPage(at origin: URL, loginHint: String?, fallback: Destination) async -> Destination? {
     let accountURL = origin.appendingPathComponent("account")
     let probeRequest = Self.makeNavigationProbeRequest(for: accountURL)
     let supportsAccount = await probe(probeRequest)
     if Task.isCancelled { return nil }
 
-    if supportsAccount {
-      let finalURL: URL
-      if let loginHint, !loginHint.isEmpty {
-        finalURL = Self.appendLoginHint(loginHint, to: accountURL)
-      } else {
-        finalURL = accountURL
-      }
-      return Destination(url: finalURL, kind: .accountSettings)
-    } else {
-      return website
-    }
+    guard supportsAccount else { return fallback }
+    let finalURL = loginHint.map { Self.appendLoginHint($0, to: accountURL) } ?? accountURL
+    return Destination(url: finalURL, kind: .accountSettings)
   }
 
   /// Appends a target login_hint query parameter scoping the provider UI to the deleted account.

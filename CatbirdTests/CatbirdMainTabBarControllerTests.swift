@@ -46,7 +46,9 @@
       shell.syncBadgesSynchronously()
       #expect(shell.homeTab.badgeValue == nil)
     }
+  }
 
+  extension CatbirdMainTabBarControllerTests {
     @Test func compactTabBarHasFourTabsWithDirectSearchNavController() async {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "tabcompact")
       defer {

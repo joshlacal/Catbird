@@ -13,15 +13,20 @@
 
     var body: some View {
       Section {
-        Toggle("Use Classic Following", isOn: Binding(
-          get: { classic },
-          set: { FeedExperiencePreferences.setClassicFollowing($0, for: account) }
-        ))
+        Toggle(
+          "Use Classic Following",
+          isOn: Binding(
+            get: { classic },
+            set: { FeedExperiencePreferences.setClassicFollowing($0, for: account) }
+          )
+        )
         .settingsControl(.init(rawValue: "feed.classicFollowing"))
       } header: {
         FeedSettingsSourceHeader(title: "Following", source: .thisDevice)
       } footer: {
-        Text("Following keeps your place when new posts arrive. Choose Classic to use the previous timeline for this account.")
+        Text(
+          "Following keeps your place when new posts arrive. Choose Classic to use the previous timeline for this account."
+        )
       }
 
       Section {
@@ -49,10 +54,13 @@
 
     var body: some View {
       Section {
-        Toggle("Use Classic Notifications", isOn: Binding(
-          get: { classic },
-          set: { FeedExperiencePreferences.setClassicNotifications($0, for: account) }
-        ))
+        Toggle(
+          "Use Classic Notifications",
+          isOn: Binding(
+            get: { classic },
+            set: { FeedExperiencePreferences.setClassicNotifications($0, for: account) }
+          )
+        )
         .settingsControl(.init(rawValue: "notifications.classicTimeline"))
       } header: {
         FeedSettingsSourceHeader(title: "Timeline", source: .thisDevice)

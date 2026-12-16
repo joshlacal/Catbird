@@ -83,7 +83,8 @@ final class MLSServiceState {
     if case CatbirdMLS.MlsError.LocalStateFormatUnsupported = error {
       markDatabaseFailed(
         message: String(
-          localized: "This version of Catbird can’t open your encrypted chats. Your local data is still on this device. Check for an app update.",
+          localized:
+            "This version of Catbird can’t open your encrypted chats. Your local data is still on this device. Check for an app update.",
           comment: "The encrypted chat database needs a compatible version of the app"
         ))
       return

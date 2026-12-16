@@ -227,7 +227,8 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     recordKeys: [String]
   ) -> ComposerOutboxItem? {
     guard !accountDID.isEmpty, !recordKeys.isEmpty, draft.poll == nil,
-          draft.circleDestination == nil else { return nil }
+      draft.circleDestination == nil
+    else { return nil }
     let item = ComposerOutboxItem(
       id: UUID(),
       accountDID: accountDID,
@@ -244,7 +245,8 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       items.removeLast()
       return nil
     }
-    logger.info("Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
+    logger.info(
+      "Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
     return item
   }
 

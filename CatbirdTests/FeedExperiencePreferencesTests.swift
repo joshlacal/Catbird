@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Catbird
 
 @Suite("Classic timeline preferences")
@@ -36,7 +37,8 @@ struct FeedExperiencePreferencesTests {
     @MainActor
     func search() {
       let following = SettingsTarget(screen: .feedsDiscovery, control: .init(rawValue: "feed.classicFollowing"))
-      let notifications = SettingsTarget(screen: .notifications, control: .init(rawValue: "notifications.classicTimeline"))
+      let notifications = SettingsTarget(
+        screen: .notifications, control: .init(rawValue: "notifications.classicTimeline"))
       #expect(SettingsCatalog.search("old following").contains { $0.target == following })
       #expect(SettingsCatalog.search("old notifications").contains { $0.target == notifications })
     }

@@ -170,7 +170,7 @@ struct GatewayScopeSetUpgradeTests {
       return grant
     }
     var presentations = 0
-    for _ in 0 ..< 2 {
+    for _ in 0..<2 {
       try await manager.ensureEncryptedCirclePermissions { _ in
         presentations += 1
         return Self.callback
@@ -240,7 +240,8 @@ struct GatewayScopeSetUpgradeTests {
     manager.completeGatewayScopeUpgradeHook = { _, _ in Self.chatScopes }
     _ = try await manager.requestGatewayScopes(Self.chatScopes, label: "chat") { _ in
       await #expect(throws: GatewayPermissionError.alreadyInProgress) {
-        _ = try await manager.requestGatewayScopes([GatewayPermission.circleEncryptedSpaces.rawValue], label: "Circle") { _ in
+        let circle = GatewayPermission.circleEncryptedSpaces.rawValue
+        _ = try await manager.requestGatewayScopes([circle], label: "Circle") { _ in
           Issue.record("No second browser may open")
           return Self.callback
         }

@@ -6,55 +6,63 @@
 //
 
 #if os(iOS)
-import Petrel
-import UIKit
+  import Petrel
+  import UIKit
 
-// MARK: - Post Options Menu
+  // MARK: - Post Options Menu
 
-/// The objects a post's options menu reads and drives. The menu's items set `postState`'s
-/// presentation flags, which `PostPresentationsModifier` presents.
-@MainActor
-struct PostOptionsMenuContext {
-  let postState: PostState
-  let contextMenuViewModel: PostContextMenuViewModel
-  let viewModel: PostViewModel
-  let appState: AppState
-  /// The custom feed that accepts "Show More / Show Less" feedback, if any.
-  let feedInteractionTarget: FeedInteractionTarget?
-  let visibilityContext: PostVisibilityContext
-}
+  /// The objects a post's options menu reads and drives. The menu's items set `postState`'s
+  /// presentation flags, which `PostPresentationsModifier` presents.
+  @MainActor
+  struct PostOptionsMenuContext {
+    let postState: PostState
+    let contextMenuViewModel: PostContextMenuViewModel
+    let viewModel: PostViewModel
+    let appState: AppState
+    /// The custom feed that accepts "Show More / Show Less" feedback, if any.
+    let feedInteractionTarget: FeedInteractionTarget?
+    let visibilityContext: PostVisibilityContext
 
-@MainActor
-enum PostOptionsMenuBuilder {
-  static func allowsAskCatbird(visibilityContext: PostVisibilityContext, isAvailable: Bool) -> Bool {
-    visibilityContext == .public && isAvailable
-  }
-
-  /// The options menu for `post`, in the same sections and order as the SwiftUI menu
-  /// (`PostContentLayout.swiftUIPostOptionsMenu`). Built each time the menu opens, so items
-  /// reflect the post's current state.
-  static func elements(post: AppBskyFeedDefs.PostView, context: PostOptionsMenuContext) -> [UIMenuElement] {
-    let postState = context.postState
-    let contextMenuViewModel = context.contextMenuViewModel
-    let viewModel = context.viewModel
-    let appState = context.appState
-    let feedInteractionTarget = context.feedInteractionTarget
-    let visibilityContext = context.visibilityContext
-    var sections: [[UIMenuElement]] = []
-
-    if visibilityContext == .public {
+    fileprivate func revisionAction(for post: AppBskyFeedDefs.PostView) -> UIAction? {
+      guard visibilityContext == .public else { return nil }
+      let postState = self.postState
       if post.editedAt != nil {
-        sections.append([UIAction.postOption(String(localized: "View Edit History"), systemImage: "clock.arrow.circlepath") {
+        return UIAction.postOption(String(localized: "View Edit History"), systemImage: "clock.arrow.circlepath") {
           postState.revisionSheet = .history
-        }])
-      } else if postState.isOwnPost && post.author.did.didString() == appState.userDID && PostEditPolicy.canEdit(post) {
-        sections.append([UIAction.postOption(String(localized: "Edit Post"), systemImage: "pencil") {
-          postState.revisionSheet = .edit
-        }])
+        }
+      }
+      guard postState.isOwnPost, post.author.did.didString() == appState.userDID, PostEditPolicy.canEdit(post) else {
+        return nil
+      }
+      return UIAction.postOption(String(localized: "Edit Post"), systemImage: "pencil") {
+        postState.revisionSheet = .edit
       }
     }
+  }
 
-    if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
+  @MainActor
+  enum PostOptionsMenuBuilder {
+    static func allowsAskCatbird(visibilityContext: PostVisibilityContext, isAvailable: Bool) -> Bool {
+      visibilityContext == .public && isAvailable
+    }
+
+    /// The options menu for `post`, in the same sections and order as the SwiftUI menu
+    /// (`PostContentLayout.swiftUIPostOptionsMenu`). Built each time the menu opens, so items
+    /// reflect the post's current state.
+    static func elements(post: AppBskyFeedDefs.PostView, context: PostOptionsMenuContext) -> [UIMenuElement] {
+      let postState = context.postState
+      let contextMenuViewModel = context.contextMenuViewModel
+      let viewModel = context.viewModel
+      let appState = context.appState
+      let feedInteractionTarget = context.feedInteractionTarget
+      let visibilityContext = context.visibilityContext
+      var sections: [[UIMenuElement]] = []
+
+      if let revision = context.revisionAction(for: post) {
+        sections.append([revision])
+      }
+
+      if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
       sections.append([
         UIAction.postOption(
           String(localized: "Ask Catbird", comment: "Post options menu item to ask Catbird intelligence about this post"),

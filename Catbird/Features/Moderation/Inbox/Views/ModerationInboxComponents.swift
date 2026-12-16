@@ -235,7 +235,9 @@ struct ModerationReportRow: View {
 enum ModerationSubjectPreview: Equatable, Sendable {
   case idle
   case loading
-  case post(uri: ATProtocolURI, authorHandle: String, authorDisplayName: String?, text: String, createdAt: Date?, earlierVersion: Bool = false)
+  case post(
+    uri: ATProtocolURI, authorHandle: String, authorDisplayName: String?, text: String, createdAt: Date?,
+    earlierVersion: Bool = false)
   case profile(did: String, handle: String, displayName: String?)
   case unavailable(archivedText: String?)
 

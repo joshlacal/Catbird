@@ -32,9 +32,10 @@ struct ProfileLinksTests {
     let check = try #require(ProfileLinkPolicy.checkURL(for: url))
     #expect(check.host == "go.bsky.app")
     #expect(check.absoluteString.contains("%2B"))
-    #expect(URLComponents(url: check, resolvingAgainstBaseURL: false)?.queryItems == [
-      URLQueryItem(name: "u", value: url.absoluteString)
-    ])
+    #expect(
+      URLComponents(url: check, resolvingAgainstBaseURL: false)?.queryItems == [
+        URLQueryItem(name: "u", value: url.absoluteString)
+      ])
   }
 
   @Test func recognizesSupportPagesWithoutTrustingLookalikes() throws {
@@ -74,7 +75,8 @@ struct ProfileLinksTests {
     ]
     #expect(ProfileLinkPolicy.visible(records, owner: owner, policy: .failClosed).isEmpty)
     #expect(ProfileLinkPolicy.visible(records, owner: "did:web:imposter.test", policy: policy).isEmpty)
-    #expect(ProfileLinkPolicy.visible(records + records, owner: owner, policy: policy).map(\.id) == [first.uri.uriString()])
+    #expect(
+      ProfileLinkPolicy.visible(records + records, owner: owner, policy: policy).map(\.id) == [first.uri.uriString()])
     let wrongType = try ATProtocolURI(uriString: "at://\(owner)/app.bsky.actor.profile/self")
     #expect(ProfileLinkPolicy.ownedKey(wrongType, by: owner) == nil)
   }
@@ -97,9 +99,9 @@ struct ProfileLinksTests {
     changes.items[1] = .init(url: "new.example.com")
     let batch = try await changes.writes()
     try #require(batch.refs.count == 2 && batch.writes.count == 3)
-    guard case let .comAtprotoRepoApplyWritesUpdate(update) = batch.writes[0],
-          case let .comAtprotoRepoApplyWritesCreate(create) = batch.writes[1],
-          case let .comAtprotoRepoApplyWritesDelete(delete) = batch.writes[2]
+    guard case .comAtprotoRepoApplyWritesUpdate(let update) = batch.writes[0],
+      case .comAtprotoRepoApplyWritesCreate(let create) = batch.writes[1],
+      case .comAtprotoRepoApplyWritesDelete(let delete) = batch.writes[2]
     else {
       Issue.record("Expected link update, create and delete")
       return

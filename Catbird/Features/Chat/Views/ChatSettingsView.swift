@@ -71,7 +71,9 @@ struct EncryptedChatAccessSection: View {
     } header: {
       Text("Encrypted Chat")
     } footer: {
-      Text("Encrypted chat is on by default. When it’s off, this account can’t send or receive encrypted messages or get alerts for them. Bluesky direct messages aren’t affected.")
+      Text(
+        "Encrypted chat is on by default. When it’s off, this account can’t send or receive encrypted messages or get alerts for them. Bluesky direct messages aren’t affected."
+      )
     }
   }
 }
@@ -270,7 +272,7 @@ struct ChatSettingsView: View {
       }
       .task(id: appState.userDID) {
         loadOptInStatus()
-        async let coordinatorOpen: Void = checkAccessIfOptedIn()
+      async let coordinatorOpen: Void = checkAccessIfOptedIn()
         async let blueskyLoad: Void = loadPrivacyEditor()
         async let encryptedLoad: Void = loadEncryptedPrivacyEditorIfOptedIn()
         _ = await (coordinatorOpen, blueskyLoad, encryptedLoad)

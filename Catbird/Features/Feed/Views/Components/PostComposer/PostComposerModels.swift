@@ -68,7 +68,7 @@ struct ThreadEntry: Identifiable, Hashable {
     // Keep the strong reference while its display metadata is loading.
     var draftQuotedPostURI: String?
     var draftQuotedPostCID: String?
-    var topic: AppBskyFeedPost.Topic?
+  var topic: AppBskyFeedPost.Topic?
 }
 
 // MARK: - Submit Validation
@@ -87,94 +87,123 @@ enum PostComposerAltTextRequirement {
 }
 
 struct PostComposerSubmitValidationState: Equatable {
-    enum Reason: Equatable {
-        case emptyContent
-        case pollDraftOnly
-        case topic(ComposerTopicIssue)
-        case overCharacterLimit(current: Int, max: Int)
-        case threadPostOverCharacterLimit(postNumber: Int, over: Int)
-        case posting
-        case videoPreparing
-        case mediaPreparing
-        case mediaUnavailable
-        case videoBlocked(String)
-        case missingAltText
-        case threadPostMissingAltText(postNumber: Int)
-        case replyLoading
-        case replyUnavailable
-        case quoteLoading
-        case pendingAudio
-        case circleImagesUnavailable
-        case circleUnsupportedMedia
-        case circleEncryptionKeysUnavailable
-        case circleAudienceUnresolved(CircleDraftAudienceIssue)
-    }
+  enum Reason: Equatable {
+    case emptyContent
+    case pollDraftOnly
+    case topic(ComposerTopicIssue)
+    case overCharacterLimit(current: Int, max: Int)
+    case threadPostOverCharacterLimit(postNumber: Int, over: Int)
+    case posting
+    case videoPreparing
+    case mediaPreparing
+    case mediaUnavailable
+    case videoBlocked(String)
+    case missingAltText
+    case threadPostMissingAltText(postNumber: Int)
+    case replyLoading
+    case replyUnavailable
+    case quoteLoading
+    case pendingAudio
+    case circleImagesUnavailable
+    case circleUnsupportedMedia
+    case circleEncryptionKeysUnavailable
+    case circleAudienceUnresolved(CircleDraftAudienceIssue)
+  }
 
-    let canSubmit: Bool
-    let reason: Reason?
+  let canSubmit: Bool
+  let reason: Reason?
 
-    var message: String? {
-        switch reason {
-        case .topic(let issue):
-            return issue.errorDescription
-        case .pollDraftOnly:
-            return CatbirdPollDraft.PublicationError.draftOnly.errorDescription
-        case .emptyContent:
-            return String(localized: "Add text or media before posting.", comment: "Validation message when user tries to submit an empty post")
-        case .overCharacterLimit(let current, let max):
-            let over = current - max
-            return String(
-                localized: "\(over) characters over the limit.",
-                comment: "Validation message when post exceeds character limit; variable is number of extra characters"
-            )
-        case .threadPostOverCharacterLimit(let postNumber, let over):
-            return String(
-                localized: "Post \(postNumber) is \(over) characters over the limit.",
-                comment: "Validation message when a numbered post in a thread exceeds character limit; first variable is 1-based post number, second is number of extra characters"
-            )
-        case .posting:
-            return String(localized: "Posting…", comment: "Status message while post is being published")
-        case .mediaPreparing:
-            return String(localized: "Media is still preparing.", comment: "Validation message while image or media attachments are still loading")
-        case .mediaUnavailable:
-            return String(localized: "An attachment couldn’t be loaded. Retry it or remove it before posting.", comment: "Validation message when a media attachment failed to load")
-        case .videoPreparing:
-            return String(localized: "Video is still preparing.", comment: "Validation message while attached video is still loading")
-        case .videoBlocked(let reason):
-            return reason
-        case .circleUnsupportedMedia:
-            return String(localized: "GIFs, video, and audio are unavailable in Circles. Remove the attachment to continue.", comment: "Validation message when unsupported media is attached to a Circle post")
-        case .circleImagesUnavailable:
-            return String(localized: "Images are unavailable for this Circle. Remove the attachments to post text.", comment: "Validation message when images are not supported for the selected Circle")
-        case .circleEncryptionKeysUnavailable:
-            return CircleAudienceRowState.keysUnavailable.message
-        case .circleAudienceUnresolved(let issue):
-            return issue.message
-        case .missingAltText:
-            return String(localized: "Add alt text to every media attachment before posting.", comment: "Validation message when user has require-alt-text enabled and media lacks alt text")
-        case .threadPostMissingAltText(let postNumber):
-            return String(localized: "Post \(postNumber) needs alt text.", comment: "Validation message when a numbered post in a thread is missing required alt text; variable is 1-based post number")
-        case .replyLoading:
-            return String(localized: "Loading the original post…", comment: "Validation message while parent post for a reply is still loading")
-        case .replyUnavailable:
-            return String(localized: "The post you’re replying to is unavailable.", comment: "Validation message when parent post for a reply cannot be loaded")
-        case .quoteLoading:
-            return String(localized: "The quoted post must load before this draft can be posted.", comment: "Validation message while quoted post is still loading")
-        case .pendingAudio:
-            return String(localized: "Finish or remove your audio attachment before posting.", comment: "Validation message while audio recording is still pending visualizer generation")
-        case nil:
-            return nil
-        }
+  var message: String? {
+    switch reason {
+    case .topic(let issue):
+      return issue.errorDescription
+    case .pollDraftOnly:
+      return CatbirdPollDraft.PublicationError.draftOnly.errorDescription
+    case .emptyContent:
+      return String(
+        localized: "Add text or media before posting.",
+        comment: "Validation message when user tries to submit an empty post")
+    case .overCharacterLimit(let current, let max):
+      let over = current - max
+      return String(
+        localized: "\(over) characters over the limit.",
+        comment: "Validation message when post exceeds character limit; variable is number of extra characters"
+      )
+    case .threadPostOverCharacterLimit(let postNumber, let over):
+      return String(
+        localized: "Post \(postNumber) is \(over) characters over the limit.",
+        comment:
+          "Validation message when a numbered post in a thread exceeds character limit; first variable is 1-based post number, second is number of extra characters"
+      )
+    case .posting:
+      return String(localized: "Posting…", comment: "Status message while post is being published")
+    case .mediaPreparing:
+      return String(
+        localized: "Media is still preparing.",
+        comment: "Validation message while image or media attachments are still loading")
+    case .mediaUnavailable:
+      return String(
+        localized: "An attachment couldn’t be loaded. Retry it or remove it before posting.",
+        comment: "Validation message when a media attachment failed to load")
+    case .videoPreparing:
+      return String(
+        localized: "Video is still preparing.", comment: "Validation message while attached video is still loading")
+    case .videoBlocked(let reason):
+      return reason
+    case .circleUnsupportedMedia:
+      return String(
+        localized: "GIFs, video, and audio are unavailable in Circles. Remove the attachment to continue.",
+        comment: "Validation message when unsupported media is attached to a Circle post")
+    case .circleImagesUnavailable:
+      return String(
+        localized: "Images are unavailable for this Circle. Remove the attachments to post text.",
+        comment: "Validation message when images are not supported for the selected Circle")
+    case .circleEncryptionKeysUnavailable:
+      return CircleAudienceRowState.keysUnavailable.message
+    case .circleAudienceUnresolved(let issue):
+      return issue.message
+    case .missingAltText:
+      return String(
+        localized: "Add alt text to every media attachment before posting.",
+        comment: "Validation message when user has require-alt-text enabled and media lacks alt text")
+    case .threadPostMissingAltText(let postNumber):
+      return String(
+        localized: "Post \(postNumber) needs alt text.",
+        comment:
+          "Validation message when a numbered post in a thread is missing required alt text; variable is 1-based post number"
+      )
+    case .replyLoading:
+      return String(
+        localized: "Loading the original post…",
+        comment: "Validation message while parent post for a reply is still loading")
+    case .replyUnavailable:
+      return String(
+        localized: "The post you’re replying to is unavailable.",
+        comment: "Validation message when parent post for a reply cannot be loaded")
+    case .quoteLoading:
+      return String(
+        localized: "The quoted post must load before this draft can be posted.",
+        comment: "Validation message while quoted post is still loading")
+    case .pendingAudio:
+      return String(
+        localized: "Finish or remove your audio attachment before posting.",
+        comment: "Validation message while audio recording is still pending visualizer generation")
+    case nil:
+      return nil
     }
+  }
 
-    var shouldShowInlineMessage: Bool {
-        switch reason {
-        case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable, .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable, .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable, .circleAudienceUnresolved:
-            return true
-        case .emptyContent, .pollDraftOnly, .posting, nil:
-            return false
-        }
+  var shouldShowInlineMessage: Bool {
+    switch reason {
+    case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
+      .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable,
+      .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable,
+      .circleAudienceUnresolved:
+      return true
+    case .emptyContent, .pollDraftOnly, .posting, nil:
+      return false
     }
+  }
 }
 
 // MARK: - Platform Compatibility
@@ -222,7 +251,7 @@ struct PostComposerDraft: Codable, Hashable {
   var pendingAudioThreadEntryID: UUID? = nil
   // Absent for Public drafts, so their stored JSON is unchanged and older drafts decode as Public.
   var circleDestination: CircleDraftDestination? = nil
-  var poll: CatbirdPollDraft? = nil
+  var poll: CatbirdPollDraft?
 }
 
 // MARK: - Codable Wrappers for Draft State
@@ -435,7 +464,7 @@ struct CodableThreadEntry: Codable, Hashable {
   var selectedLanguages: [LanguageCodeContainer]? = nil
   var outlineTags: [String]? = nil
   var linkFacets: [RichTextFacetUtils.LinkFacet]? = nil
-  var topic: AppBskyFeedPost.Topic? = nil
+  var topic: AppBskyFeedPost.Topic?
   
   init(
     from threadEntry: ThreadEntry, parentPost: AppBskyFeedDefs.PostView?, quotedPost: AppBskyFeedDefs.PostView?,

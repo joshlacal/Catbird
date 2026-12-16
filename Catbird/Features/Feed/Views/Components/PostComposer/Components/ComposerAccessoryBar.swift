@@ -440,7 +440,7 @@ struct ComposerAccessoryBar: View {
         detail: audioDisabledReason,
         isDisabled: isAudioDisabled,
         action: actions.onAudio
-      ),
+      )
     ]
     if let onPoll = actions.onPoll {
       attachments.append(

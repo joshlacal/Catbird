@@ -1,10 +1,12 @@
 import Foundation
 import Petrel
 import Testing
-#if os(iOS)
-import UIKit
-#endif
+
 @testable import Catbird
+
+#if os(iOS)
+  import UIKit
+#endif
 
 @Suite("Known likers")
 struct PostKnownLikersTests {
@@ -43,8 +45,9 @@ struct PostKnownLikersTests {
     for viewer in [
       AppBskyActorDefs.ViewerState(muted: true),
       AppBskyActorDefs.ViewerState(blockedBy: true),
-      AppBskyActorDefs.ViewerState(blocking: try ATProtocolURI(
-        uriString: "at://did:web:self.test/app.bsky.graph.block/example"))
+      AppBskyActorDefs.ViewerState(
+        blocking: try ATProtocolURI(
+          uriString: "at://did:web:self.test/app.bsky.graph.block/example"))
     ] {
       let profile = AppBskyActorDefs.ProfileViewBasic(did: actor.did, handle: actor.handle, viewer: viewer)
       #expect(PostKnownLikers(.init(count: 1, actors: [profile]), policy: policy) == nil)
@@ -66,44 +69,44 @@ struct PostKnownLikersTests {
   }
 
   #if os(iOS)
-  @MainActor
-  @Test("Native rows cache separate heights and clear the preview when reused")
-  func layoutAndReuse() throws {
-    let source = try NativeFeedRowTestFactory.layoutInput(text: "Post")
-    let withPreview = FeedRowLayoutInput(
-      postID: source.postID, width: source.width, typography: source.typography,
-      displayName: source.displayName, handle: source.handle, timeText: source.timeText,
-      verificationSymbol: source.verificationSymbol, text: source.text,
-      contentSignature: source.contentSignature, maxContentWidth: source.maxContentWidth,
-      displayScale: source.displayScale, hasKnownLikers: true
-    )
-    let store = FeedRowLayoutStore()
-    let normal = store.layout(for: source)
-    let expanded = store.layout(for: withPreview)
-    #expect(store.cachedCount == 2)
-    #expect(expanded.height - normal.height >= ControlHeight.minHitTarget)
-    #expect(expanded.actionBarFrame == normal.actionBarFrame)
+    @MainActor
+    @Test("Native rows cache separate heights and clear the preview when reused")
+    func layoutAndReuse() throws {
+      let source = try NativeFeedRowTestFactory.layoutInput(text: "Post")
+      let withPreview = FeedRowLayoutInput(
+        postID: source.postID, width: source.width, typography: source.typography,
+        displayName: source.displayName, handle: source.handle, timeText: source.timeText,
+        verificationSymbol: source.verificationSymbol, text: source.text,
+        contentSignature: source.contentSignature, maxContentWidth: source.maxContentWidth,
+        displayScale: source.displayScale, hasKnownLikers: true
+      )
+      let store = FeedRowLayoutStore()
+      let normal = store.layout(for: source)
+      let expanded = store.layout(for: withPreview)
+      #expect(store.cachedCount == 2)
+      #expect(expanded.height - normal.height >= ControlHeight.minHitTarget)
+      #expect(expanded.actionBarFrame == normal.actionBarFrame)
 
-    var opened: String?
-    let actions = NativeFeedRowActions(
-      openPost: { _ in }, openProfile: { _ in }, openLikes: { opened = $0 }, openLink: { _ in },
-      actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
-      layoutWidthChanged: { _, _ in }
-    )
-    let context = NativePostSectionConfigureContext(
-      layout: expanded.postSectionLayout, origin: .zero, typography: source.typography,
-      displayScale: 1, actions: actions, shadowUpdates: nil
-    )
-    let actor = try ModerationFixtures.profile("alice")
-    let likers = try #require(PostKnownLikers(.init(count: 1, actors: [actor]), policy: policy))
-    let control = FeedKnownLikersControl(frame: .zero)
-    control.configure(likers, context: context, metadataColor: .secondaryLabel, uri: "test")
-    #expect(control.accessibilityLabel == likers.label())
-    control.sendActions(for: .primaryActionTriggered)
-    #expect(opened == "test")
-    control.clear()
-    #expect(control.isHidden)
-    #expect(control.accessibilityLabel == nil)
-  }
+      var opened: String?
+      let actions = NativeFeedRowActions(
+        openPost: { _ in }, openProfile: { _ in }, openLikes: { opened = $0 }, openLink: { _ in },
+        actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
+        layoutWidthChanged: { _, _ in }
+      )
+      let context = NativePostSectionConfigureContext(
+        layout: expanded.postSectionLayout, origin: .zero, typography: source.typography,
+        displayScale: 1, actions: actions, shadowUpdates: nil
+      )
+      let actor = try ModerationFixtures.profile("alice")
+      let likers = try #require(PostKnownLikers(.init(count: 1, actors: [actor]), policy: policy))
+      let control = FeedKnownLikersControl(frame: .zero)
+      control.configure(likers, context: context, metadataColor: .secondaryLabel, uri: "test")
+      #expect(control.accessibilityLabel == likers.label())
+      control.sendActions(for: .primaryActionTriggered)
+      #expect(opened == "test")
+      control.clear()
+      #expect(control.isHidden)
+      #expect(control.accessibilityLabel == nil)
+    }
   #endif
 }

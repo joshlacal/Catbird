@@ -281,7 +281,8 @@ private actor FollowRecordCreatedAtCacheActor {
       accountDID: accountDID
     )
     let partitioned = NotificationModeration.partitionGroups(preferencePartition.visible, policy: policy)
-    let visible = currentFilter == .followers
+    let visible =
+      currentFilter == .followers
       ? Self.individualFollowers(partitioned.visible) : partitioned.visible
     groupedNotifications = visible
     foldedSpamNotifications = Self.mergeFoldedSpamGroups(
@@ -306,9 +307,10 @@ private actor FollowRecordCreatedAtCacheActor {
     var rows: [GroupedNotification] = []
     for group in groups where group.type == .follow || group.type == .followBack {
       for member in group.notifications where seen.insert(member.author.did).inserted {
-        rows.append(GroupedNotification(
-          id: "follower:\(member.author.did.didString())", type: group.type, notifications: [member],
-          subjectPost: nil, parentPost: nil, pageNumber: group.pageNumber))
+        rows.append(
+          GroupedNotification(
+            id: "follower:\(member.author.did.didString())", type: group.type, notifications: [member],
+            subjectPost: nil, parentPost: nil, pageNumber: group.pageNumber))
       }
     }
     return rows
@@ -466,7 +468,9 @@ private actor FollowRecordCreatedAtCacheActor {
   /// `autoPaginationPageLimit`, so pages whose groups the preferences or the
   /// moderation policy filter entirely never leave the list waiting.
   func loadMoreNotifications() async {
-    guard !isLoading, !isRefreshing, !isLoadingMore, hasMoreNotifications, cursor != nil, !Task.isCancelled else { return }
+    guard !isLoading, !isRefreshing, !isLoadingMore, hasMoreNotifications, cursor != nil, !Task.isCancelled else {
+      return
+    }
 
     let generation = fetchGeneration
     isLoadingMore = true
@@ -549,7 +553,8 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Sets the filter and refreshes notifications
   func setFilter(_ filter: NotificationFilter) async {
     guard filter != currentFilter, !Task.isCancelled,
-      !useClassicNotifications || filter == .all || filter == .mentions else { return }
+      !useClassicNotifications || filter == .all || filter == .mentions
+    else { return }
 
     fetchGeneration += 1
     currentFilter = filter
@@ -601,7 +606,8 @@ private actor FollowRecordCreatedAtCacheActor {
       emptyGroupPages = result.groups.isEmpty ? emptyGroupPages + 1 : 0
       cursor = result.cursor.flatMap {
         guard !$0.isEmpty, visitedCursors.insert($0).inserted,
-          result.legacy || emptyGroupPages < 5 else { return nil }
+          result.legacy || emptyGroupPages < 5
+        else { return nil }
         return $0
       }
       lastFetchDate = Date()
@@ -689,7 +695,8 @@ private actor FollowRecordCreatedAtCacheActor {
         // An unsupported or incompatible endpoint can fall back at a page boundary.
         // Never replay a grouped cursor on listNotifications or mask an auth or transport failure.
         let status = (error as? ATProtoXRPCError)?.statusCode ?? 0
-        let incompatible = error is XRPCResponseDecodingError || error is DecodingError
+        let incompatible =
+          error is XRPCResponseDecodingError || error is DecodingError
           || (error as? URLError)?.code == .cannotDecodeContentData
         guard cursor == nil, !Task.isCancelled, incompatible || [400, 404, 405, 410, 501].contains(status)
         else { throw error }

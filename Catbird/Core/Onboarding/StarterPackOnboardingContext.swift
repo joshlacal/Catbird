@@ -546,9 +546,9 @@ final class StarterPackOnboardingManager {
                         labels: profile.labels,
                         joinedViaStarterPack: strongRef,
                         pinnedPost: profile.pinnedPost,
-                        links: profile.links,
-                        createdAt: profile.createdAt,
-                        extraFields: profile.extraFields
+            links: profile.links,
+            createdAt: profile.createdAt,
+            extraFields: profile.extraFields
                     )
                     let putRecordInput = ComAtprotoRepoPutRecord.Input(
                         repo: try ATIdentifier(string: appState.userDID),

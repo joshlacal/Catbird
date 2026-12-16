@@ -13,11 +13,12 @@ struct ReferenceListOptOutTarget: Equatable {
     purpose: AppBskyGraphDefs.ListPurpose, indexedRecord: ATProtocolURI?
   ) {
     guard purpose == .appbskygraphdefsreferencelist,
-          viewer != creator, (try? DID(didString: viewer)) != nil,
-          (try? DID(didString: creator)) != nil, list.authority == creator,
-          list.collection == AppBskyGraphList.typeIdentifier,
-          let key = list.recordKey,
-          list.uriString() == "at://\(creator)/\(AppBskyGraphList.typeIdentifier)/\(key)" else { return nil }
+      viewer != creator, (try? DID(didString: viewer)) != nil,
+      (try? DID(didString: creator)) != nil, list.authority == creator,
+      list.collection == AppBskyGraphList.typeIdentifier,
+      let key = list.recordKey,
+      list.uriString() == "at://\(creator)/\(AppBskyGraphList.typeIdentifier)/\(key)"
+    else { return nil }
     self.viewer = viewer
     self.list = list
     self.indexedRecord = indexedRecord
@@ -51,7 +52,8 @@ struct ReferenceListOptOutTarget: Equatable {
         input: .init(repo: repo, collection: collection, rkey: rkey, cid: nil)
       )
       guard status == 200, let current, current.uri == record,
-            current.value.decoded(AppBskyGraphReferencelistoptout.self)?.subject == list else {
+        current.value.decoded(AppBskyGraphReferencelistoptout.self)?.subject == list
+      else {
         throw ListError.invalidResponse
       }
       guard try await client.getDid() == viewer else { throw CancellationError() }
@@ -85,7 +87,8 @@ struct ReferenceListOptOutTarget: Equatable {
           input: .init(list: list, limit: 1, cursor: nil)
         )
         guard status == 200, let response, response.list.uri == list,
-              response.list.purpose == .appbskygraphdefsreferencelist else { throw ListError.invalidResponse }
+          response.list.purpose == .appbskygraphdefsreferencelist
+        else { throw ListError.invalidResponse }
         return response.list.viewer?.referenceListOptOut
       }
     )
@@ -210,12 +213,17 @@ struct ReferenceListOptOutButton: View {
       if undo {
         Text("You’ll be eligible to appear in this starter pack again.")
       } else {
-        Text("Your account will no longer appear in this starter pack. Your opt-out is public. The creator can see it and may remove you from the list.")
+        Text(
+          "Your account will no longer appear in this starter pack. Your opt-out is public. The creator can see it and may remove you from the list."
+        )
       }
     }
-    .alert("Couldn’t Update Starter Pack", isPresented: Binding(
-      get: { failure != nil }, set: { if !$0 { failure = nil } }
-    )) {
+    .alert(
+      "Couldn’t Update Starter Pack",
+      isPresented: Binding(
+        get: { failure != nil }, set: { if !$0 { failure = nil } }
+      )
+    ) {
       Button("OK", role: .cancel) {}
     } message: {
       Text(failure ?? "")

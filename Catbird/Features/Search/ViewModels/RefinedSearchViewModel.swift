@@ -568,8 +568,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     do {
       let actors = try await DiscoverySuggestions.people(client: client, surface: .init(category: category))
       guard !Task.isCancelled, generation == suggestedUsersGeneration,
-            !appState.isAccountSwitchSuspended, viewer == appState.userDID,
-            appState.atProtoClient === client else { return }
+        !appState.isAccountSwitchSuspended, viewer == appState.userDID,
+        appState.atProtoClient === client
+      else { return }
       suggestedProfiles = DiscoverySuggestions.visiblePeople(
         actors, account: viewer, policy: appState.moderationPolicy
       )
@@ -1130,11 +1131,17 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   // MARK: - Starter Pack Search (G01)
 
+  private struct StarterPackPage {
+    let rows: [AppBskyGraphDefs.StarterPackViewBasic]
+    let cursor: String?
+    let legacy: Bool
+  }
+
   /// Cursors are endpoint-specific. Select the legacy endpoint only on an
   /// unsupported first request, and keep that endpoint for subsequent pages.
   private func starterPackPage(
     client: ATProtoClient, query: String, cursor: String?, legacy: Bool
-  ) async throws -> (rows: [AppBskyGraphDefs.StarterPackViewBasic], cursor: String?, legacy: Bool) {
+  ) async throws -> StarterPackPage {
     if !legacy {
       do {
         let (code, response) = try await client.app.bsky.graph.searchStarterPacksV2(
@@ -1143,7 +1150,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         guard (200...299).contains(code), let response else {
           throw Petrel.NetworkError.responseError(statusCode: code)
         }
-        return (response.starterPacks.map(DiscoverySuggestions.summary), response.cursor, false)
+        return StarterPackPage(
+          rows: response.starterPacks.map(DiscoverySuggestions.summary), cursor: response.cursor, legacy: false
+        )
       } catch {
         guard cursor == nil, DiscoverySuggestions.unsupported(error) else { throw error }
         try Task.checkCancellation()
@@ -1153,7 +1162,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       input: .init(q: query, limit: 25, cursor: cursor)
     )
     guard (200...299).contains(code), let response else { throw NetworkError.serverError(code) }
-    return (response.starterPacks, response.cursor, true)
+    return StarterPackPage(rows: response.starterPacks, cursor: response.cursor, legacy: true)
   }
 
   private func searchStarterPacks(

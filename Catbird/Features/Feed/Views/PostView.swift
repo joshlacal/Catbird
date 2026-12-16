@@ -843,8 +843,9 @@ private struct PostContentLayout: View {
       )
       .padding(.bottom, PostView.baseUnit)
       if feedPostID != nil, !isParentPost, visibilityContext == .public,
-         !moderation.concealsBody,
-         let likers = PostKnownLikers(displayed.value.viewer?.knownLikers, policy: moderationPolicy) {
+        !moderation.concealsBody,
+        let likers = PostKnownLikers(displayed.value.viewer?.knownLikers, policy: moderationPolicy)
+      {
         PostKnownLikersView(likers: likers, postURI: displayed.value.uri.uriString(), path: $path)
       }
     }

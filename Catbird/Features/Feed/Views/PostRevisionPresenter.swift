@@ -119,11 +119,17 @@ struct PostRevisionHistory: View {
   private func load() async {
     failed = false
     do {
-      guard let client = appState.atProtoClient else { failed = true; return }
+      guard let client = appState.atProtoClient else {
+        failed = true
+        return
+      }
       let (_, result) = try await client.app.bsky.feed.getPostVersions(input: .init(uri: uri))
       guard !Task.isCancelled, client === appState.atProtoClient, let result,
         result.uri == uri, !result.versions.isEmpty, result.versions.allSatisfy({ $0.uri == uri })
-      else { failed = true; return }
+      else {
+        failed = true
+        return
+      }
       versions = result.versions
     } catch {
       if !Task.isCancelled { failed = true }

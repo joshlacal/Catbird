@@ -262,7 +262,9 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
       )))
     }
     if let value = Self.trimmedValue(topic) {
-      add("tag", localized(LocalizedStringResource("Topic · \(value)", comment: "Filter on a topic selected by the author")))
+      add(
+        "tag",
+        localized(LocalizedStringResource("Topic · \(value)", comment: "Filter on a topic selected by the author")))
     }
     if let value = Self.trimmedValue(hashtag) { add("number", Self.hashtagText(value)) }
     if let value = Self.trimmedValue(excludeHashtag) {
@@ -336,17 +338,8 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
   /// Returns true when post-specific filters are active.
   /// Note: Language is general and does not restrict result scopes, matching social-app's POST_ONLY_FILTER_KEYS.
   public var hasPostOnlyFilters: Bool {
-    hasAuthorFilter ||
-      hasMentionsFilter ||
-      hasDomainFilter ||
-      hasURLFilter ||
-      hasHashtagFilter ||
-      isNonEmpty(topic) ||
-      hasDateFilter ||
-      replyMode != .any ||
-      hasMedia ||
-      hasVideo ||
-      following
+    hasAuthorFilter || hasMentionsFilter || hasDomainFilter || hasURLFilter || hasHashtagFilter || isNonEmpty(topic)
+      || hasDateFilter || replyMode != .any || hasMedia || hasVideo || following
   }
 
   /// True when nothing deviates from the neutral default (top + no filters).
@@ -368,15 +361,9 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
   // MARK: - Validation
 
   public var isValid: Bool {
-    isValidTopic &&
-      authorValidationError == nil &&
-      mentionsValidationError == nil &&
-      domainValidationError == nil &&
-      urlValidationError == nil &&
-      excludeAuthorValidationError == nil &&
-      excludeMentionsValidationError == nil &&
-      excludeDomainValidationError == nil &&
-      excludeURLValidationError == nil
+    isValidTopic && authorValidationError == nil && mentionsValidationError == nil && domainValidationError == nil
+      && urlValidationError == nil && excludeAuthorValidationError == nil && excludeMentionsValidationError == nil
+      && excludeDomainValidationError == nil && excludeURLValidationError == nil
   }
 
   public var isValidTopic: Bool {

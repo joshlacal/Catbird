@@ -77,7 +77,7 @@ struct PostVideoEmbedContent: View {
 /// Uses supplied link metadata in discovery; never loads a third-party player.
 struct PostExternalEmbedContent: View {
   let external: AppBskyEmbedExternal.ViewExternal
-  var atmosphereData: AppBskyEmbedExternal.ViewDataUnion? = nil
+  var atmosphereData: AppBskyEmbedExternal.ViewDataUnion?
   let postID: String
   var enclosingAuthorDID: String? = nil
   var presentationMode: TilePresentationMode = .inlineWithSheetExpand
@@ -238,7 +238,7 @@ struct PostEmbed: View {
         ModerationMediaGate(ui: mediaModeration) {
             PostExternalEmbedContent(
                 external: externalView.external,
-                atmosphereData: externalView.data,
+        atmosphereData: externalView.data,
                 postID: postID,
                 enclosingAuthorDID: authorDID?.didString()
             )

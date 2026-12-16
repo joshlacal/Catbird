@@ -35,7 +35,7 @@ enum DraftSyncTranslator {
   /// Circle drafts are private and never leave this device.
   static func isSyncable(_ draft: PostComposerDraft) -> Bool {
     guard draft.circleDestination == nil,
-          draft.poll == nil,
+      draft.poll == nil,
           draft.parentPostURI == nil,
           draft.pendingAudioURLString == nil,
           draft.quotedPostURI == nil || (draft.quotedPostCID.flatMap { try? CID.parse($0) } != nil),

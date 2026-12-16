@@ -993,7 +993,7 @@
         onSelectConversation(convoId)
       } else {
         Self.stage(
-          post: post, convoId: convoId, isMLS: isMLS, sceneContext: sceneContext,
+          post: post, destination: (convoId, isMLS), sceneContext: sceneContext,
           accountDID: model.accountDID, isValidOrigin: { isValidOrigin }
         )
       }
@@ -1004,9 +1004,10 @@
     /// Both the picker and recent-chat shortcuts stage a preview. Sending
     /// remains an explicit action in the conversation's composer.
     static func stage(
-      post: AppBskyFeedDefs.PostView, convoId: String, isMLS: Bool, sceneContext: SceneNavigationContext,
-      accountDID: String, isValidOrigin: @MainActor () -> Bool
+      post: AppBskyFeedDefs.PostView, destination: (convoId: String, isMLS: Bool),
+      sceneContext: SceneNavigationContext, accountDID: String, isValidOrigin: @MainActor () -> Bool
     ) {
+      let (convoId, isMLS) = destination
       guard isValidOrigin(), sceneContext.accountDID == accountDID, !sceneContext.isInvalidated else { return }
       let navigation = sceneContext.navigationManager
       navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)

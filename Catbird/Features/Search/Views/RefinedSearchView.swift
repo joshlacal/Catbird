@@ -528,7 +528,7 @@ struct RefinedSearchView: View {
         .sheet(isPresented: $isShowingSuggestedProfiles) {
             SuggestedProfilesSheet(
                 profiles: viewModel.suggestedProfiles,
-                category: viewModel.selectedSuggestedCategory,
+        category: viewModel.selectedSuggestedCategory,
                 onSelect: { profile in
                     isShowingSuggestedProfiles = false
                     navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))

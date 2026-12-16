@@ -71,19 +71,22 @@ enum CircleManagementCopy {
   }
   static var reviewExcludedMembers: String {
     String(
-      localized: "Some people you selected can’t join yet. Review the member list, then tap Create again to continue without them.",
+      localized:
+        "Some people you selected can’t join yet. Review the member list, then tap Create again to continue without them.",
       comment: "The encrypted Circle member check found additional exclusions during Create."
     )
   }
   static var archiveUnreadable: String {
     String(
-      localized: "Catbird couldn’t read your encrypted backup on this device. Check Encrypted Chat Backups before trying again. Keep your existing backup and queued messages.",
+      localized:
+        "Catbird couldn’t read your encrypted backup on this device. Check Encrypted Chat Backups before trying again. Keep your existing backup and queued messages.",
       comment: "Encrypted Circle key checks cannot open the owner's existing backup state."
     )
   }
   static var mailboxMissing: String {
     String(
-      localized: "Catbird couldn’t find the matching encryption keys on the server. Check Encrypted Chat Backups before creating this Circle. Keep your existing backup and queued messages."
+      localized:
+        "Catbird couldn’t find the matching encryption keys on the server. Check Encrypted Chat Backups before creating this Circle. Keep your existing backup and queued messages."
     )
   }
   static var directoryIncompleteHint: String {
@@ -899,14 +902,16 @@ final class CircleManagementViewModel {
       if directoryIncomplete {
         detail = CircleManagementCopy.directoryIncompleteHint
       } else if let cryptoError = error as? CircleCryptoError,
-                BackupDiagnosticErrorFormatter.unreadableSessionSummary(
-                  forLowercased: cryptoError.reason.lowercased()
-                ) != nil {
+        BackupDiagnosticErrorFormatter.unreadableSessionSummary(
+          forLowercased: cryptoError.reason.lowercased()
+        ) != nil
+      {
         detail = CircleManagementCopy.archiveUnreadable
       } else if let cryptoError = error as? CircleCryptoError,
-                ["labyrinth: not found: space", "labyrinth: not found: epoch"].contains(
-                  where: cryptoError.reason.lowercased().contains
-                ) {
+        ["labyrinth: not found: space", "labyrinth: not found: epoch"].contains(
+          where: cryptoError.reason.lowercased().contains
+        )
+      {
         detail = CircleManagementCopy.mailboxMissing
       } else {
         detail = nil
@@ -937,8 +942,9 @@ final class CircleManagementViewModel {
     let availability = await service.encryptionAvailability()
     guard !Task.isCancelled, generation == createPreviewGeneration else { return }
     if case .failed(let message) = state,
-       message == createEligibilityMessage || message == CircleManagementCopy.reviewExcludedMembers
-        || message == CircleManagementCopy.encryptionCheckFailed {
+      message == createEligibilityMessage || message == CircleManagementCopy.reviewExcludedMembers
+        || message == CircleManagementCopy.encryptionCheckFailed
+    {
       state = .idle
     }
     encryptionAvailability = availability

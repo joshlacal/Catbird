@@ -1,6 +1,6 @@
-import SwiftUI
 import NukeUI
 import Petrel
+import SwiftUI
 
 struct AtmosphereView: View {
   @Environment(AppState.self) private var appState
@@ -17,7 +17,8 @@ struct AtmosphereView: View {
 
   private var request: Request {
     let policy = appState.moderationPolicy
-    let available = !appState.isAccountSwitchSuspended && appState.ageAccess.allows(.generalContent)
+    let available =
+      !appState.isAccountSwitchSuspended && appState.ageAccess.allows(.generalContent)
       && policy.isConfirmed && policy.accountDID == appState.userDID
     return Request(tab: selection, account: appState.userDID, available: available)
   }
@@ -59,8 +60,9 @@ struct AtmosphereView: View {
           .id(selection)
           .refreshable { await model.load(selection, appState: appState) }
         } else {
-          ContentUnavailableView("Atmosphere unavailable", systemImage: "globe",
-                                 description: Text("Your account and moderation preferences must be ready first."))
+          ContentUnavailableView(
+            "Atmosphere unavailable", systemImage: "globe",
+            description: Text("Your account and moderation preferences must be ready first."))
         }
       }
       .navigationTitle("Atmosphere")
@@ -74,7 +76,8 @@ struct AtmosphereView: View {
   }
 
   @ViewBuilder private var cards: some View {
-    let muted = MutedWordMatcher.Compiled(words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
+    let muted = MutedWordMatcher.Compiled(
+      words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
     let policy = appState.moderationPolicy
     let visible = model.items.filter { $0.allowed(policy: policy, muted: muted) }
     let recommended = model.recommendations.filter { $0.allowed(policy: policy, muted: muted) }
@@ -90,8 +93,9 @@ struct AtmosphereView: View {
       .pickerStyle(.menu)
     }
     if visible.isEmpty && recommended.isEmpty && !model.isLoading && model.errorMessage == nil {
-      ContentUnavailableView("No recent items", systemImage: "globe",
-                             description: Text("Try another tab or pull to refresh."))
+      ContentUnavailableView(
+        "No recent items", systemImage: "globe",
+        description: Text("Try another tab or pull to refresh."))
     }
     if !recommended.isEmpty {
       Text("Recommended").appFont(AppTextRole.headline)
@@ -122,7 +126,8 @@ struct AtmospherePostPreview: View {
 
   var body: some View {
     if let content = AtmosphereContent(data, outer: external) {
-      let muted = MutedWordMatcher.Compiled(words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
+      let muted = MutedWordMatcher.Compiled(
+        words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
       if content.allowed(policy: policy, muted: muted, embedded: true) {
         ExternalEmbedLabelGate(labels: content.labels) {
           AtmosphereCard(content: content, readOnly: readOnly)
@@ -204,8 +209,8 @@ private struct AtmosphereCard: View {
   }
 }
 
-private extension AtmosphereContent.Kind {
-  var title: LocalizedStringKey {
+extension AtmosphereContent.Kind {
+  fileprivate var title: LocalizedStringKey {
     switch self {
     case .article: "Article"
     case .publication: "Publication"
@@ -216,7 +221,7 @@ private extension AtmosphereContent.Kind {
     }
   }
 
-  var sectionTitle: LocalizedStringKey {
+  fileprivate var sectionTitle: LocalizedStringKey {
     switch self {
     case .article: "Articles"
     case .publication: "Publications"
@@ -227,7 +232,7 @@ private extension AtmosphereContent.Kind {
     }
   }
 
-  var icon: String {
+  fileprivate var icon: String {
     switch self {
     case .article: "doc.richtext"
     case .publication: "newspaper"

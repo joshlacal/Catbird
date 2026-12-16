@@ -52,7 +52,9 @@ struct MLSIntroSheet: View {
         }
 
         VStack(spacing: Space.md) {
-          Button(action: { onContinue(webAuthenticationSession) }) {
+          Button {
+            onContinue(webAuthenticationSession)
+          } label: {
             Text("Continue")
               .appFont(AppTextRole.headline)
               .frame(maxWidth: .infinity)

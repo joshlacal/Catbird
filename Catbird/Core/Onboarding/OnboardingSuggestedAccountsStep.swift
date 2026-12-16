@@ -261,7 +261,8 @@ public struct OnboardingSuggestedAccountsStep: View {
     }
 
     guard !Task.isCancelled, appState.userDID == viewer,
-          !appState.isAccountSwitchSuspended, appState.atProtoClient === client else { return }
+      !appState.isAccountSwitchSuspended, appState.atProtoClient === client
+    else { return }
     var actors: [AppBskyActorDefs.ProfileView] = []
     var seenDIDs = Set<String>()
     var initialFollowed = Set<String>()

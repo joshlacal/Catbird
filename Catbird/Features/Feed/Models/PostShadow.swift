@@ -427,7 +427,7 @@ actor PostShadowManager {
             likeCount: likeCount,
             quoteCount: quoteCount,
             indexedAt: post.indexedAt,
-            editedAt: post.editedAt,
+      editedAt: post.editedAt,
             viewer: viewerState,
             labels: post.labels,
             threadgate: post.threadgate,

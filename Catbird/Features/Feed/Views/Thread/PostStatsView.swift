@@ -11,7 +11,7 @@ import Petrel
 struct PostStatsView: View {
     let post: AppBskyFeedDefs.PostView
   @Binding var path: CatbirdNavigationPath
-    @Environment(\.moderationPolicy) private var moderationPolicy
+  @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.locale) private var locale
 
     private static let baseUnit: CGFloat = 3
@@ -25,8 +25,8 @@ struct PostStatsView: View {
     }
 
     var body: some View {
-        let likers = PostKnownLikers(post.viewer?.knownLikers, policy: moderationPolicy)
-        if hasAnyStats || likers != nil {
+    let likers = PostKnownLikers(post.viewer?.knownLikers, policy: moderationPolicy)
+    if hasAnyStats || likers != nil {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
                     .padding(.horizontal, Self.baseUnit * 2)
@@ -107,10 +107,10 @@ struct PostStatsView: View {
                     .padding(.vertical, Self.baseUnit * 3)
                     .appFont(AppTextRole.body)
                 }
-                if let likers {
-                    PostKnownLikersView(likers: likers, postURI: post.uri.uriString(), path: $path)
-                        .padding(.horizontal, Space.sm)
-                }
+        if let likers {
+          PostKnownLikersView(likers: likers, postURI: post.uri.uriString(), path: $path)
+            .padding(.horizontal, Space.sm)
+        }
                 Divider()
                     .padding(.horizontal, Self.baseUnit * 2)
                     .padding(.vertical, Self.baseUnit * 2)

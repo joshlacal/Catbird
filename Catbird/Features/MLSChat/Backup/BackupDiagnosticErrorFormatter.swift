@@ -103,7 +103,8 @@ enum BackupDiagnosticErrorFormatter {
     {
       return FormattedBackupDiagnosticError(
         summary: String(
-          localized: "Catbird couldn’t find the matching backup on your server. This device remembers an earlier mailbox. Keep this device signed in and contact support before starting over. A fresh backup would erase your existing backup."
+          localized:
+            "Catbird couldn’t find the matching backup on your server. This device remembers an earlier mailbox. Keep this device signed in and contact support before starting over. A fresh backup would erase your existing backup."
         ),
         technicalDetail: trimmed
       )
@@ -151,7 +152,8 @@ enum BackupDiagnosticErrorFormatter {
   static func unreadableSessionSummary(forLowercased lower: String) -> String? {
     if lower.contains("malformed input: state truncated") || lower.contains("malformed input: ambiguous v4 state") {
       return String(
-        localized: "Catbird couldn’t read the backup information on this device. Check for an app update before trying again. Starting a fresh backup would erase your existing backup.",
+        localized:
+          "Catbird couldn’t read the backup information on this device. Check for an app update before trying again. Starting a fresh backup would erase your existing backup.",
         comment: "The local encrypted backup session could not be decoded. Starting over is destructive."
       )
     }

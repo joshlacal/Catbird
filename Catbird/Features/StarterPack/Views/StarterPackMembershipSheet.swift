@@ -23,17 +23,18 @@ struct StarterPackMembership: Identifiable, Sendable {
   ) {
     let pack = result.starterPack
     guard owner != target, pack.creator.did.didString() == owner,
-          Self.owns(pack.uri, owner, AppBskyGraphStarterpack.typeNSID),
-          let record = pack.record.decoded(AppBskyGraphStarterpack.self),
-          let list = pack.list, list.purpose == .appbskygraphdefsreferencelist,
-          list.uri == record.list, Self.owns(list.uri, owner, AppBskyGraphList.typeNSID)
+      Self.owns(pack.uri, owner, AppBskyGraphStarterpack.typeNSID),
+      let record = pack.record.decoded(AppBskyGraphStarterpack.self),
+      let list = pack.list, list.purpose == .appbskygraphdefsreferencelist,
+      list.uri == record.list, Self.owns(list.uri, owner, AppBskyGraphList.typeNSID)
     else { return nil }
 
     let sample = pack.listItemsSample?.first { $0.subject.did.didString() == target }
     let item = result.listItem ?? sample
     if let item {
       guard item.subject.did.didString() == target,
-            Self.owns(item.uri, owner, AppBskyGraphListitem.typeNSID) else { return nil }
+        Self.owns(item.uri, owner, AppBskyGraphListitem.typeNSID)
+      else { return nil }
     }
     id = pack.uri.uriString()
     self.list = list.uri
@@ -111,10 +112,12 @@ struct StarterPackMembershipSheet: View {
         Button("OK", role: .cancel) {}
       }
       .sheet(isPresented: $creating) {
-        StarterPackWizardView(initialMember: .init(
-          did: profile.did, handle: profile.handle, displayName: profile.displayName,
-          pronouns: profile.pronouns, avatar: profile.avatar, viewer: profile.viewer, labels: profile.labels
-        )) { _ in
+        StarterPackWizardView(
+          initialMember: .init(
+            did: profile.did, handle: profile.handle, displayName: profile.displayName,
+            pronouns: profile.pronouns, avatar: profile.avatar, viewer: profile.viewer, labels: profile.labels
+          )
+        ) { _ in
           refresh += 1
         }
       }
@@ -158,7 +161,8 @@ struct StarterPackMembershipSheet: View {
   private func load() async {
     let signedIn = appState.userDID
     guard let client = appState.atProtoClient, !signedIn.isEmpty,
-          signedIn != target, appState.ageAccess.allows(.generalContent) else {
+      signedIn != target, appState.ageAccess.allows(.generalContent)
+    else {
       failed = true
       return
     }
@@ -181,7 +185,8 @@ struct StarterPackMembershipSheet: View {
         guard status == 200, let page, signedIn == appState.userDID else { throw ListError.invalidResponse }
         for item in page.starterPacksWithMembership {
           if let pack = StarterPackMembership(item, owner: signedIn, target: target),
-             seen.insert(pack.id).inserted {
+            seen.insert(pack.id).inserted
+          {
             loaded.append(pack)
           }
         }
@@ -197,8 +202,9 @@ struct StarterPackMembershipSheet: View {
   private func toggle(_ pack: StarterPackMembership) async {
     let list = pack.list.uriString()
     guard let owner, owner == appState.userDID, appState.ageAccess.allows(.generalContent),
-          !loading, pack.canToggle, packs.contains(where: { $0.id == pack.id && $0.membership == pack.membership }),
-          pendingLists.insert(list).inserted else { return }
+      !loading, pack.canToggle, packs.contains(where: { $0.id == pack.id && $0.membership == pack.membership }),
+      pendingLists.insert(list).inserted
+    else { return }
     defer { pendingLists.remove(list) }
     do {
       let updated: ATProtocolURI?
@@ -206,9 +212,11 @@ struct StarterPackMembershipSheet: View {
         try await appState.listManager.removeMember(userDID: target, from: list, listItemURI: item)
         updated = nil
       } else {
-        guard let created = try await appState.listManager.addMember(
-          userDID: target, to: list, skipDuplicateCheck: true
-        ) else { throw ListError.invalidResponse }
+        guard
+          let created = try await appState.listManager.addMember(
+            userDID: target, to: list, skipDuplicateCheck: true
+          )
+        else { throw ListError.invalidResponse }
         updated = created
       }
       guard appState.userDID == owner else { return }

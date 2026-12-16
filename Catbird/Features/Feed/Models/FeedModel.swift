@@ -370,12 +370,13 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated { self?.handleModerationPolicyChange(originDID: originDID) }
     })
 
-    settingsObservers.append(NotificationCenter.default.addObserver(
-      forName: .confirmedPostEdit, object: nil, queue: .main
-    ) { [weak self] notification in
-      guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
-      MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
-    })
+    settingsObservers.append(
+      NotificationCenter.default.addObserver(
+        forName: .confirmedPostEdit, object: nil, queue: .main
+      ) { [weak self] notification in
+        guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
+        MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
+      })
 
     // Subscribe to post visibility changes (hide/unhide) to re-filter immediately (P0)
     let visibilityToken = NotificationCenter.default.addObserver(
@@ -633,7 +634,8 @@ final class FeedModel: StateInvalidationSubscriber {
     error = nil
 
     let anchoredFollowing = followingV2 && fetch == .timeline
-    let keepPlace = (strategy == .keepPlace && fetch.supportsReadingPosition)
+    let keepPlace =
+      (strategy == .keepPlace && fetch.supportsReadingPosition)
       || (anchoredFollowing && strategy == .backgroundRefresh)
     // Check for pre-warmed data from account switch
     if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh,
@@ -1246,9 +1248,11 @@ final class FeedModel: StateInvalidationSubscriber {
         post: updated, reply: old.reply, opThreadPostIndex: old.opThreadPostIndex,
         opThreadPostCount: old.opThreadPostCount, reason: old.reason,
         feedContext: old.feedContext, reqId: old.reqId, extraFields: old.extraFields)
-      guard let replacement = CachedFeedViewPost(
-        from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
-      ) else { continue }
+      guard
+        let replacement = CachedFeedViewPost(
+          from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
+        )
+      else { continue }
       refreshed[index] = replacement
       changed = true
     }
@@ -1264,13 +1268,16 @@ final class FeedModel: StateInvalidationSubscriber {
   }
 
   @MainActor
-  private func applyFilters(withSettings filterSettings: FeedFilterSettings, candidates: [CachedFeedViewPost]) -> [CachedFeedViewPost] {
+  private func applyFilters(withSettings filterSettings: FeedFilterSettings, candidates: [CachedFeedViewPost])
+    -> [CachedFeedViewPost]
+  {
     let settings = appState.makeFilterSettings(
       snapshot: retainedFilterPreferenceSnapshot(),
       localFilters: filterSettings,
       feedType: lastFeedType
     )
-    return filterCachedPosts(candidates, settings: settings,
+    return filterCachedPosts(
+      candidates, settings: settings,
       hideDuplicateParents: filterSettings.isFilterEnabled(name: "Hide Duplicate Posts"))
   }
 

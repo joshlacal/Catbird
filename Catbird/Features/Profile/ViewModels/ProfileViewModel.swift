@@ -1112,12 +1112,14 @@ import AppKit
 
   func loadProfileLinks() async throws -> ProfileLinkChanges {
     guard let client, let owner = currentUserDID, isCurrentUser,
-          try await client.getDid() == owner else { throw ProfileLinkError.changed }
+      try await client.getDid() == owner
+    else { throw ProfileLinkError.changed }
     let (status, output) = try await client.com.atproto.repo.getRecord(
       input: .init(repo: try ATIdentifier(string: owner), collection: AppBskyActorProfile.typeNSID, rkey: .selfKey)
     )
     guard status == 200, let record = output?.value.decoded(AppBskyActorProfile.self),
-          record.extraFields["links"] == nil else {
+      record.extraFields["links"] == nil
+    else {
       throw ProfileLinkError.changed
     }
     let links = try await ProfileLinkChanges.read(record.links ?? [], owner: owner, client: client)

@@ -163,7 +163,9 @@ struct StarterPackView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will create a new independent curated list containing the visible members of this starter pack. You can edit the list name and description before saving.")
+      Text(
+        "This will create a new independent curated list containing the visible members of this starter pack. You can edit the list name and description before saving."
+      )
         }
         .confirmationDialog(
             "Delete this starter pack?",
@@ -418,19 +420,20 @@ struct StarterPackView: View {
             
             followAllButton(pack)
 
-            if let list = pack.list,
-               let target = ReferenceListOptOutTarget(
-                 viewer: appState.userDID, creator: pack.creator.did.didString(),
-                 list: list.uri, purpose: list.purpose, indexedRecord: list.viewer?.referenceListOptOut
-               ) {
-                ReferenceListOptOutButton(target: target) {
-                    if let client = appState.atProtoClient {
-                        await loadProfileList(client: client, listUri: list.uri, cursor: nil)
-                    }
-                }
-                .id(target.list.uriString() + target.viewer)
-                .padding(.horizontal, Space.screenMargin)
-            }
+      if let list = pack.list,
+        let target = ReferenceListOptOutTarget(
+          viewer: appState.userDID, creator: pack.creator.did.didString(),
+          list: list.uri, purpose: list.purpose, indexedRecord: list.viewer?.referenceListOptOut
+        )
+      {
+        ReferenceListOptOutButton(target: target) {
+          if let client = appState.atProtoClient {
+            await loadProfileList(client: client, listUri: list.uri, cursor: nil)
+          }
+        }
+        .id(target.list.uriString() + target.viewer)
+        .padding(.horizontal, Space.screenMargin)
+      }
             
             if let error = followAllError {
                 CatbirdNotice(
@@ -565,7 +568,7 @@ struct StarterPackView: View {
     
     /// Whether Follow All would follow this member, taking follows changed on this screen into account.
     private func isEligibleForFollowAll(_ item: AppBskyGraphDefs.ListItemView, currentDID: String) -> Bool {
-        guard item.subjectOptedOut != true else { return false }
+    guard item.subjectOptedOut != true else { return false }
         let subject = item.subject
         let did = subject.did.didString()
         if did == currentDID || isFollowed(subject) { return false }
@@ -763,9 +766,9 @@ struct StarterPackView: View {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                             
-                            if item.subjectOptedOut == true {
-                                CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
-                            }
+              if item.subjectOptedOut == true {
+                CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+              }
                             if let description = subject.description, !description.isEmpty {
                                 Text(description)
                                     .appFont(AppTextRole.caption)
@@ -779,7 +782,7 @@ struct StarterPackView: View {
                 
                 Spacer()
                 
-                if !isSelf && item.subjectOptedOut != true {
+        if !isSelf && item.subjectOptedOut != true {
                     FollowButton(state: isFollowing ? .following : .notFollowing, size: .compact) {
                         Task {
                             await toggleMemberFollow(did: didString, isFollowing: isFollowing)

@@ -13,7 +13,7 @@ import SwiftUI
 struct CatbirdFeedWidgetBundle: WidgetBundle {
   var body: some Widget {
     CatbirdFeedWidget()
-    TrendingTopicsWidget()
+      TrendingTopicsWidget()
     ComposeWidget()
     FeedRectangularWidget()
   }

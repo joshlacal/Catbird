@@ -3092,7 +3092,8 @@ final class ChatManager: StateInvalidationSubscriber {
   @MainActor
   func withdrawBlueskyJoinRequest(convoId: String) async -> Bool {
     guard outgoingJoinRequests.contains(where: { $0.convoId == convoId }),
-      let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return false }
+      let ticket = pollingBarrier.begin(accountDID: pollingAccountDID)
+    else { return false }
     defer { pollingBarrier.finish(ticket) }
     guard let client else { return false }
     do {

@@ -175,8 +175,8 @@ struct CircleManagementView: View {
       .alert(CircleManagementCopy.rotateKeyNow, isPresented: $showingRotateConfirmation) {
         Button(CircleManagementCopy.rotateKeyNow) {
           Task {
-            guard let vm = activeViewModel, await authorizeEncryption(for: vm) else { return }
-            await vm.rotateKeyNow()
+            guard let model = activeViewModel, await authorizeEncryption(for: model) else { return }
+            await model.rotateKeyNow()
           }
         }
         Button("Cancel", role: .cancel) {}
@@ -190,9 +190,9 @@ struct CircleManagementView: View {
       ) { did in
         Button("Remove Member", role: .destructive) {
           Task {
-            guard let vm = activeViewModel else { return }
-            if vm.circle.isEncrypted, !(await authorizeEncryption(for: vm)) { return }
-            _ = try? await vm.removeMember(did: did)
+            guard let model = activeViewModel else { return }
+            if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
+            _ = try? await model.removeMember(did: did)
           }
         }
         Button("Cancel", role: .cancel) {}
@@ -652,26 +652,26 @@ struct CircleManagementView: View {
     }
   }
 
-  private func ensurePermission(for vm: CircleManagementViewModel, encrypted: Bool) async throws {
+  private func ensurePermission(for model: CircleManagementViewModel, encrypted: Bool) async throws {
     try await CircleEnablement.ensurePermission(
-      encrypted: encrypted, accountDID: vm.userDID, appState: appState,
+      encrypted: encrypted, accountDID: model.userDID, appState: appState,
       manager: appStateManager, using: webAuthenticationSession
     )
   }
 
   /// The member check itself needs mailbox access, before the Space is changed.
-  private func authorizeEncryption(for vm: CircleManagementViewModel) async -> Bool {
-    guard activeViewModel === vm, !isAuthorizingActivation else { return false }
+  private func authorizeEncryption(for model: CircleManagementViewModel) async -> Bool {
+    guard activeViewModel === model, !isAuthorizingActivation else { return false }
     isAuthorizingActivation = true
     defer { isAuthorizingActivation = false }
     do {
-      try await ensurePermission(for: vm, encrypted: true)
-      return activeViewModel === vm
+      try await ensurePermission(for: model, encrypted: true)
+      return activeViewModel === model
     } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
       return false
     } catch {
       if let message = UserFacingError.message(for: error, action: String(localized: "authorize Circles")) {
-        vm.state = .failed(message: message)
+        model.state = .failed(message: message)
       }
       return false
     }

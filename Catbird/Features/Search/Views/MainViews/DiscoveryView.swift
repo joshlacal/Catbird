@@ -23,8 +23,8 @@ struct DiscoveryView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var showInterestPicker = false
     @State private var showInviteFriends = false
-    @State private var showAtmosphere = false
-    @State private var packRefreshID = 0
+  @State private var showAtmosphere = false
+  @State private var packRefreshID = 0
     @State private var showInviteScanner = false
     var body: some View {
         ScrollView {
@@ -95,9 +95,9 @@ struct DiscoveryView: View {
                         path: $path
                     )
                 }
-                SuggestedStarterPacksSection(refreshID: packRefreshID) { uri in
-                    path.append(NavigationDestination.starterPack(uri))
-                }
+        SuggestedStarterPacksSection(refreshID: packRefreshID) { uri in
+          path.append(NavigationDestination.starterPack(uri))
+        }
                 // SRCH-007: Quick Actions Section
                 quickActionsSection
                 
@@ -110,7 +110,7 @@ struct DiscoveryView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable {
             guard let client = appState.atProtoClient else { return }
-            packRefreshID += 1
+      packRefreshID += 1
             await viewModel.refreshDiscoveryContent(client: client, displayScale: displayScale)
             await appState.liveEventService.fetchLiveEvents(force: true)
         }
@@ -122,9 +122,9 @@ struct DiscoveryView: View {
                 }
             )
         }
-        .sheet(isPresented: $showAtmosphere) {
-            AtmosphereView()
-        }
+    .sheet(isPresented: $showAtmosphere) {
+      AtmosphereView()
+    }
         .sheet(isPresented: $showInviteFriends) {
             InviteFriendsView()
         }
@@ -142,9 +142,9 @@ struct DiscoveryView: View {
             onScanQR: { showInviteScanner = true },
             onExploreFeeds: { showAddFeedSheet = true },
             onOpenTopics: { showAllTrendingTopics = true },
-            showsTopics: appState.appSettings.showTrendingTopics,
-            onOpenAtmosphere: appState.atProtoClient != nil && appState.ageAccess.allows(.generalContent)
-                ? { showAtmosphere = true } : nil
+      showsTopics: appState.appSettings.showTrendingTopics,
+      onOpenAtmosphere: appState.atProtoClient != nil && appState.ageAccess.allows(.generalContent)
+        ? { showAtmosphere = true } : nil
         )
     }
 }
@@ -200,16 +200,16 @@ private struct DiscoveryTrendingVideosContainer: View {
 }
 
 private struct DiscoverySuggestedProfilesContainer: View {
-    @Environment(AppState.self) private var appState
+  @Environment(AppState.self) private var appState
     let viewModel: RefinedSearchViewModel
     let client: ATProtoClient
   @Binding var path: CatbirdNavigationPath
 
     var body: some View {
         SuggestedProfilesSection(
-            profiles: DiscoverySuggestions.visiblePeople(
-                viewModel.suggestedProfiles, account: appState.userDID, policy: appState.moderationPolicy
-            ),
+      profiles: DiscoverySuggestions.visiblePeople(
+        viewModel.suggestedProfiles, account: appState.userDID, policy: appState.moderationPolicy
+      ),
             selectedCategory: viewModel.selectedSuggestedCategory,
             userInterests: viewModel.userInterests,
             isLoading: viewModel.isSuggestedProfilesLoading,
@@ -238,7 +238,7 @@ struct DiscoveryToolsSection: View {
     let onExploreFeeds: () -> Void
     let onOpenTopics: () -> Void
     var showsTopics: Bool = true
-    var onOpenAtmosphere: (() -> Void)? = nil
+  var onOpenAtmosphere: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -253,9 +253,11 @@ struct DiscoveryToolsSection: View {
                 tool("Invite Friends", detail: "Share your invite card", icon: "person.badge.plus", action: onInviteFriends)
                 tool("Scan QR", detail: "Open a profile from its code", icon: "qrcode.viewfinder", action: onScanQR)
                 tool("Custom Feeds", detail: "Explore curated feeds", icon: "rectangle.on.rectangle.angled", action: onExploreFeeds)
-                if let onOpenAtmosphere {
-                    tool("Atmosphere", detail: "Discover articles, photos, streams, and apps", icon: "globe", action: onOpenAtmosphere)
-                }
+        if let onOpenAtmosphere {
+          tool(
+            "Atmosphere", detail: "Discover articles, photos, streams, and apps", icon: "globe",
+            action: onOpenAtmosphere)
+        }
                 if showsTopics {
                     tool("All Trending Topics", detail: "Browse the latest conversations", icon: "chart.line.uptrend.xyaxis", action: onOpenTopics)
                 }

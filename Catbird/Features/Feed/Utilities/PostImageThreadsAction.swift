@@ -11,7 +11,10 @@
     var body: some View {
       if let composer = URL(string: "https://www.threads.com/intent/post") {
         Button {
-          guard let data = image.pngData() else { failed = true; return }
+          guard let data = image.pngData() else {
+            failed = true
+            return
+          }
           UIPasteboard.general.setItems(
             [["public.png": data]],
             options: [.expirationDate: Date().addingTimeInterval(300), .localOnly: true])

@@ -18,22 +18,24 @@
           return probe.scheme == "tg"
         }
       }
-      #expect(probes == [
-        "whatsapp://app", "discord://", "tg://msg_url", "sgnl://", "mailto:", "googlegmail:///co",
-        "fb://", "fb-messenger://", "snapchat://", "reddit://"
-      ])
+      #expect(
+        probes == [
+          "whatsapp://app", "discord://", "tg://msg_url", "sgnl://", "mailto:", "googlegmail:///co",
+          "fb://", "fb-messenger://", "snapchat://", "reddit://"
+        ])
       let schemes = Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String] ?? []
       for probe in probes {
         #expect(schemes.contains(URL(string: probe)?.scheme ?? ""))
       }
-      #expect(destinations == [.telegram, .line, .threads, .x])
+      #expect(destinations == [.telegram, .line, .threads, .twitter])
       #expect(PostLinkApp.germ.available(canMessage: false, hasGerm: true) { _ in false })
       #expect(PostLinkApp.messages.available(canMessage: true, hasGerm: false) { _ in false })
     }
 
     @Test func linksStayOneEncodedValueWithoutARecipient() throws {
       let link = try #require(URL(string: "https://bsky.app/profile/did:plc:test/post/abc?key=a+b&next=%23#part"))
-      let encoded = "https%3A%2F%2Fbsky.app%2Fprofile%2Fdid%3Aplc%3Atest%2Fpost%2Fabc%3Fkey%3Da%2Bb%26next%3D%2523%23part"
+      let encoded =
+        "https%3A%2F%2Fbsky.app%2Fprofile%2Fdid%3Aplc%3Atest%2Fpost%2Fabc%3Fkey%3Da%2Bb%26next%3D%2523%23part"
       for (app, prefix): (PostLinkApp, String) in [
         (.whatsapp, "whatsapp://send?text="),
         (.telegram, "tg://msg_url?url="),
@@ -44,7 +46,7 @@
         (.reddit, "https://www.reddit.com/submit?url="),
         (.line, "https://line.me/R/share?text="),
         (.threads, "https://www.threads.com/intent/post?text="),
-        (.x, "https://twitter.com/intent/tweet?url=")
+        (.twitter, "https://twitter.com/intent/tweet?url=")
       ] {
         #expect(app.handoff(for: link)?.absoluteString == prefix + encoded)
       }
@@ -69,24 +71,27 @@
         let post = PublicPostTestFixtures.makePostView(uri: try ATProtocolURI(uriString: uri), authorDID: author)
         return PostShareShortcuts.publicLink(for: post)
       }
-      #expect(try link("at://did:plc:author/app.bsky.feed.post/abc")?.absoluteString ==
-        "https://bsky.app/profile/author.test/post/abc")
+      #expect(
+        try link("at://did:plc:author/app.bsky.feed.post/abc")?.absoluteString
+          == "https://bsky.app/profile/author.test/post/abc")
       #expect(try link("at://did:plc:author/app.bsky.feed.like/abc") == nil)
       #expect(try link("at:space/did:plc:author/blue.catbird.circle/abc/did:plc:author/app.bsky.feed.post/abc") == nil)
     }
 
     @Test func recentChatsRequireAcceptedUnlockedMembership() throws {
-      let me = try ChatBskyActorDefs.ProfileViewBasic(
+      let viewerProfile = try ChatBskyActorDefs.ProfileViewBasic(
         did: DID(didString: viewer), handle: Handle(handleString: "viewer.test"))
       let peer = try ChatBskyActorDefs.ProfileViewBasic(
         did: DID(didString: "did:plc:peer"), handle: Handle(handleString: "peer.test"))
       func allowed(_ status: ChatBskyConvoDefs.ConvoStatus?, locked: Bool = false, account: String) -> Bool {
         let chat = ChatBskyConvoDefs.ConvoView(
-          id: "chat", rev: "1", members: [me, peer], muted: false, status: status, unreadCount: 0,
-          kind: locked ? .chatBskyConvoDefsGroupConvo(.init(
-            createdAt: ATProtocolDate(date: Date()), lockStatus: .locked, lockStatusModerationOverride: false,
-            memberCount: 2, memberLimit: 10, name: "Group"
-          )) : nil)
+          id: "chat", rev: "1", members: [viewerProfile, peer], muted: false, status: status, unreadCount: 0,
+          kind: locked
+            ? .chatBskyConvoDefsGroupConvo(
+              .init(
+                createdAt: ATProtocolDate(date: Date()), lockStatus: .locked, lockStatusModerationOverride: false,
+                memberCount: 2, memberLimit: 10, name: "Group"
+              )) : nil)
         return PostShareShortcuts.canStage(chat, account: account)
       }
       #expect(allowed(.accepted, account: viewer))
@@ -107,7 +112,7 @@
       var valid = true
       scene.navigationManager.tabSelection = { _ in valid = false }
       ModernChatSelectionView.stage(
-        post: post, convoId: "chat", isMLS: false, sceneContext: scene, accountDID: viewer,
+        post: post, destination: (convoId: "chat", isMLS: false), sceneContext: scene, accountDID: viewer,
         isValidOrigin: { valid })
       #expect(!valid)
       #expect(PendingChatShareStore.shared.peek(sceneID: scene.sceneID, accountDID: viewer, convoId: "chat") == nil)

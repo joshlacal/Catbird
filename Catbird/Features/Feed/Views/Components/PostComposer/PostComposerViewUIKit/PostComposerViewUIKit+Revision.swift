@@ -24,9 +24,10 @@ final class ComposerRevision {
     original = draft
     // Petrel can hold a lazy, untyped record. Read its tags without normalizing
     // region/script subtags or treating a missing typed cache as an empty list.
-    originalLanguages = record?["langs"]?.arrayValue?.compactMap { value in
-      value.stringValue.map { LanguageCodeContainer(languageCode: $0) }
-    } ?? []
+    originalLanguages =
+      record?["langs"]?.arrayValue?.compactMap { value in
+        value.stringValue.map { LanguageCodeContainer(languageCode: $0) }
+      } ?? []
     hasEmbed = record?["embed"] != nil
     descriptions = draft.alts
     readable = record?["text"]?.stringValue != nil

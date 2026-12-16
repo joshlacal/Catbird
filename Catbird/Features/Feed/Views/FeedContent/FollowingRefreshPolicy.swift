@@ -14,11 +14,12 @@ enum FollowingRefreshPolicy {
   static func due(
     _ trigger: Trigger, now: Date, fetchedAt: Date, lastCheck: Date?, interval: TimeInterval
   ) -> Bool {
-    let minimumAge: TimeInterval = switch trigger {
-    case .focus: 60
-    case .returned: 120
-    case .interval: max(0.05, interval)
-    }
+    let minimumAge: TimeInterval =
+      switch trigger {
+      case .focus: 60
+      case .returned: 120
+      case .interval: max(0.05, interval)
+      }
     return now.timeIntervalSince(max(fetchedAt, lastCheck ?? .distantPast)) >= minimumAge
   }
 

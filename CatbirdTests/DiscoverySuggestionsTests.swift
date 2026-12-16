@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Discovery recommendations")
@@ -50,8 +51,9 @@ struct DiscoverySuggestionsTests {
         uri: #atURI("at://did:plc:creator/app.bsky.graph.starterpack/3l7revaaaaaab"),
         cid: cid, record: .record(AppBskyGraphStarterpack(name: "Art", list: listURI, createdAt: now)),
         creator: creator,
-        list: .init(uri: listURI, cid: cid, name: "Art", purpose: .appbskygraphdefsreferencelist,
-                    listItemCount: 11, viewer: .init(referenceListOptOut: optedOut ? optOut : nil)),
+        list: .init(
+          uri: listURI, cid: cid, name: "Art", purpose: .appbskygraphdefsreferencelist,
+          listItemCount: 11, viewer: .init(referenceListOptOut: optedOut ? optOut : nil)),
         indexedAt: now
       )
     }

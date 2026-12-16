@@ -694,8 +694,14 @@ final class AuthenticationManager: AuthProgressDelegate {
   private var inFlightPermission: InFlightPermissionRequest?
 
   /// An in-flight upgrade that asks for several scopes in one consent (encrypted chat).
+  private struct ScopeSetUpgrade {
+    let did: String
+    let scopes: Set<String>
+    let task: Task<Set<String>, Error>
+  }
+
   @ObservationIgnored
-  private var inFlightScopeSetUpgrade: (did: String, scopes: Set<String>, task: Task<Set<String>, Error>)?
+  private var inFlightScopeSetUpgrade: ScopeSetUpgrade?
 
   // Internal test / dependency injection hooks
   @ObservationIgnored
@@ -2349,8 +2355,9 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw GatewayPermissionError.cancelled
     }
 
-    if isSwitchingAccount || (AppStateManager.shared.authentication === self
-      && !AppStateManager.shared.allowsPermissionRequest(for: snapshot.did))
+    if isSwitchingAccount
+      || (AppStateManager.shared.authentication === self
+        && !AppStateManager.shared.allowsPermissionRequest(for: snapshot.did))
     {
       logger.error("Account switch began during permission upgrade")
       throw GatewayPermissionError.stateChanged
@@ -2740,7 +2747,7 @@ final class AuthenticationManager: AuthProgressDelegate {
           present: present
         )
       }
-      inFlightScopeSetUpgrade = (snapshot.did, scopes, upgradeTask)
+      inFlightScopeSetUpgrade = ScopeSetUpgrade(did: snapshot.did, scopes: scopes, task: upgradeTask)
     }
     defer {
       if inFlightScopeSetUpgrade?.task == upgradeTask {

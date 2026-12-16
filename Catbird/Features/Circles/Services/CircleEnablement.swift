@@ -34,7 +34,8 @@ enum CircleEnablement {
     func checkAccount() throws {
       try Task.checkCancellation()
       guard !accountDID.isEmpty, manager.lifecycle.appState === appState,
-            appState.userDID == accountDID, manager.lifecycle.userDID == accountDID else {
+        appState.userDID == accountDID, manager.lifecycle.userDID == accountDID
+      else {
         throw GatewayPermissionError.stateChanged
       }
     }

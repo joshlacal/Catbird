@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Reference list and starter pack opt-out")
@@ -13,29 +14,33 @@ struct ReferenceListOptOutTests {
   private let indexed = #atURI("at://did:plc:alice/app.bsky.graph.referencelistoptout/3l7revaaaaaac")
 
   private func target(record: ATProtocolURI? = nil) throws -> ReferenceListOptOutTarget {
-    try #require(ReferenceListOptOutTarget(
-      viewer: viewer, creator: creator, list: list,
-      purpose: .appbskygraphdefsreferencelist, indexedRecord: record
-    ))
+    try #require(
+      ReferenceListOptOutTarget(
+        viewer: viewer, creator: creator, list: list,
+        purpose: .appbskygraphdefsreferencelist, indexedRecord: record
+      ))
   }
 
   @Test func onlyNonOwnersOfReferenceListsCanOptOut() {
     for purpose in [AppBskyGraphDefs.ListPurpose.appbskygraphdefscuratelist, .appbskygraphdefsmodlist] {
-      #expect(ReferenceListOptOutTarget(
-        viewer: viewer, creator: creator, list: list, purpose: purpose, indexedRecord: nil
-      ) == nil)
+      #expect(
+        ReferenceListOptOutTarget(
+          viewer: viewer, creator: creator, list: list, purpose: purpose, indexedRecord: nil
+        ) == nil)
     }
     for actor in [creator, ""] {
-      #expect(ReferenceListOptOutTarget(
-        viewer: actor, creator: creator, list: list,
-        purpose: .appbskygraphdefsreferencelist, indexedRecord: nil
-      ) == nil)
+      #expect(
+        ReferenceListOptOutTarget(
+          viewer: actor, creator: creator, list: list,
+          purpose: .appbskygraphdefsreferencelist, indexedRecord: nil
+        ) == nil)
     }
     let packURI = #atURI("at://did:plc:bob/app.bsky.graph.starterpack/3l7revaaaaaaa")
-    #expect(ReferenceListOptOutTarget(
-      viewer: viewer, creator: creator, list: packURI,
-      purpose: .appbskygraphdefsreferencelist, indexedRecord: nil
-    ) == nil)
+    #expect(
+      ReferenceListOptOutTarget(
+        viewer: viewer, creator: creator, list: packURI,
+        purpose: .appbskygraphdefsreferencelist, indexedRecord: nil
+      ) == nil)
   }
 
   @Test func recordNamesBackingListAndUsesViewersRepository() throws {
@@ -53,10 +58,11 @@ struct ReferenceListOptOutTests {
       #atURI("at://did:plc:bob/app.bsky.graph.referencelistoptout/3l7revaaaaaac"),
       #atURI("at://did:plc:alice/app.bsky.graph.list/3l7revaaaaaac")
     ] {
-      #expect(ReferenceListOptOutTarget(
-        viewer: viewer, creator: creator, list: list,
-        purpose: .appbskygraphdefsreferencelist, indexedRecord: uri
-      ) == nil)
+      #expect(
+        ReferenceListOptOutTarget(
+          viewer: viewer, creator: creator, list: list,
+          purpose: .appbskygraphdefsreferencelist, indexedRecord: uri
+        ) == nil)
     }
   }
 
@@ -64,13 +70,16 @@ struct ReferenceListOptOutTests {
     let store = ReferenceListOptOutStore()
     let initial = try target()
     var reads = 0
-    try await store.update(initial, removing: nil, delays: [.zero, .zero], write: {
-      #expect(store.isPending(initial))
-      return created
-    }, read: {
-      reads += 1
-      return reads == 1 ? nil : indexed
-    })
+    try await store.update(
+      initial, removing: nil, delays: [.zero, .zero],
+      write: {
+        #expect(store.isPending(initial))
+        return created
+      },
+      read: {
+        reads += 1
+        return reads == 1 ? nil : indexed
+      })
     #expect(reads == 2)
     #expect(store.record(for: initial) == indexed)
 
@@ -84,15 +93,19 @@ struct ReferenceListOptOutTests {
   @Test func writeReceiptSurvivesReadFailureAndRejectsStaleConfirmation() async throws {
     let store = ReferenceListOptOutStore()
     let subject = try target()
-    try await store.update(subject, removing: nil, delays: [.zero], write: { created }, read: {
-      throw ListError.invalidResponse
-    })
+    try await store.update(
+      subject, removing: nil, delays: [.zero], write: { created },
+      read: {
+        throw ListError.invalidResponse
+      })
     #expect(store.record(for: subject) == created)
     await #expect(throws: CancellationError.self) {
-      try await store.update(subject, removing: nil, delays: [], write: {
-        Issue.record("Stale confirmation attempted to create another record")
-        return created
-      }, read: { nil })
+      try await store.update(
+        subject, removing: nil, delays: [],
+        write: {
+          Issue.record("Stale confirmation attempted to create another record")
+          return created
+        }, read: { nil })
     }
     #expect(!store.isPending(subject))
   }
@@ -101,9 +114,11 @@ struct ReferenceListOptOutTests {
     let store = ReferenceListOptOutStore()
     let subject = try target(record: indexed)
     await #expect(throws: ListError.self) {
-      try await store.update(subject, removing: indexed, delays: [], write: {
-        throw ListError.permissionDenied
-      }, read: { nil })
+      try await store.update(
+        subject, removing: indexed, delays: [],
+        write: {
+          throw ListError.permissionDenied
+        }, read: { nil })
     }
     #expect(store.record(for: subject) == indexed)
     #expect(!store.isPending(subject))

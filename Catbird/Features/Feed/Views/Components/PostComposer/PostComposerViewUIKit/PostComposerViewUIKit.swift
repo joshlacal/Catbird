@@ -411,7 +411,7 @@ struct PostComposerViewUIKit: View {
 
           // Trailing: Post button with glass effect
           ToolbarItem(placement: .primaryAction) {
-            composerSubmitButton(vm: vm)
+              composerSubmitButton(vm: vm)
           }
         }
           .modifier(
@@ -455,7 +455,7 @@ struct PostComposerViewUIKit: View {
             }
           }
           ToolbarItem(placement: .primaryAction) {
-            composerSubmitButton(vm: vm)
+              composerSubmitButton(vm: vm)
           }
         }
           .modifier(
@@ -521,7 +521,9 @@ struct PostComposerViewUIKit: View {
                   revisionDetails(revision)
                     .disabled(!revision.readable || revision.unconfirmed)
                 } else if !vm.isThreadMode {
-                  if vm.poll == nil && vm.selectedTopic == nil && (appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil) {
+                  if vm.poll == nil && vm.selectedTopic == nil
+                    && (appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil)
+                  {
                     CircleAudiencePicker(
                       selectedDestination: Binding(
                         get: { vm.destination },
@@ -632,7 +634,10 @@ struct PostComposerViewUIKit: View {
             if vm.isEditingPollPost { catbirdTheme.surface(.elevated) }
           }
       }
-      .onDrop(of: revision == nil && !vm.isEditingPollPost ? [UTType.image, UTType.fileURL] : [], isTargeted: $isImageDropTargeted) { providers in
+      .onDrop(
+        of: revision == nil && !vm.isEditingPollPost ? [UTType.image, UTType.fileURL] : [],
+        isTargeted: $isImageDropTargeted
+      ) { providers in
         handleDroppedImageProviders(providers, to: vm)
       }
     )

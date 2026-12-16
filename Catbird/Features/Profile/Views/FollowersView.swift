@@ -86,27 +86,30 @@ struct FollowersView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.large)
     #endif
-        .toolbar {
-          ToolbarItem(placement: .primaryAction) {
-            Menu {
-              Picker("Sort by", selection: Binding(
-                get: { viewModel.order ?? (appState.userDID == userDID ? .latest : .top) },
-                set: { viewModel.selectOrder($0) }
-              )) {
-                Text("Latest").tag(FollowViewModel.Sort.latest)
-                Text("Top").tag(FollowViewModel.Sort.top)
-              }
-            } label: {
-              Label("Sort by", systemImage: "arrow.up.arrow.down")
-            }
-            .disabled(viewModel.isLoadingMore)
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Menu {
+          Picker(
+            "Sort by",
+            selection: Binding(
+              get: { viewModel.order ?? (appState.userDID == userDID ? .latest : .top) },
+              set: { viewModel.selectOrder($0) }
+            )
+          ) {
+            Text("Latest").tag(FollowViewModel.Sort.latest)
+            Text("Top").tag(FollowViewModel.Sort.top)
           }
+        } label: {
+          Label("Sort by", systemImage: "arrow.up.arrow.down")
         }
+        .disabled(viewModel.isLoadingMore)
+      }
+    }
         .refreshable {
             await viewModel.refreshFollowers()
         }
-        .task(id: viewModel.order ?? (appState.userDID == userDID ? .latest : .top)) {
-            viewModel.setDefaultOrder(viewer: appState.userDID)
+    .task(id: viewModel.order ?? (appState.userDID == userDID ? .latest : .top)) {
+      viewModel.setDefaultOrder(viewer: appState.userDID)
             // Then load followers
             if viewModel.followers.isEmpty && !viewModel.isLoadingMore {
                 await viewModel.loadFollowers()

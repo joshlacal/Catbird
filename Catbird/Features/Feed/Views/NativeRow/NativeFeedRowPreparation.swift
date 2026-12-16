@@ -148,7 +148,7 @@ enum NativeFeedRowPreparation {
           layout: nil, time: nil, quoteTime: nil, parentTime: nil, parentQuoteTime: nil))
         continue
       }
-      let time = RowTime(createdAt: row.createdAt, edited: row.postBox.post.editedAt != nil)
+        let time = RowTime(createdAt: row.createdAt, edited: row.postBox.post.editedAt != nil)
       let quoteTime = row.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
       let parentTime = row.parentPost.map { RowTime(createdAt: $0.createdAt) }
       let parentQuoteTime = row.parentPost?.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
@@ -180,16 +180,16 @@ enum NativeFeedRowPreparation {
     let accessibilityLabel: String
     private let validRange: Range<Date>?
 
-    let edited: Bool
+      let edited: Bool
 
-    init(createdAt: Date, edited: Bool = false, now: Date = Date()) {
+      init(createdAt: Date, edited: Bool = false, now: Date = Date()) {
       self.createdAt = createdAt
-      self.edited = edited
-      let short = shortTimeAgoString(from: createdAt, relativeTo: now)
-      let spoken = formatTimeAgo(from: createdAt, forAccessibility: true, relativeTo: now)
+        self.edited = edited
+        let short = shortTimeAgoString(from: createdAt, relativeTo: now)
+        let spoken = formatTimeAgo(from: createdAt, forAccessibility: true, relativeTo: now)
 
-      text = edited ? String(localized: "\(short) · Edited") : short
-      accessibilityLabel = edited ? String(localized: "\(spoken), edited") : spoken
+        text = edited ? String(localized: "\(short) · Edited") : short
+        accessibilityLabel = edited ? String(localized: "\(spoken), edited") : spoken
       let age = now.timeIntervalSince(createdAt)
       // Recently published rows change at elapsed-minute boundaries. Older dates change either at
       // local midnight (for RelativeDateTimeFormatter's named day boundaries) or at an elapsed

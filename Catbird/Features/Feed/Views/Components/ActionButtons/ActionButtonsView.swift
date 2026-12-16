@@ -269,12 +269,12 @@ struct ActionButtonsView: View {
       toggleRepost: { handleRepostToggle() },
       quote: { handleQuotePost() },
       toggleLike: { handleLikeTap() },
-      shortcuts: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return nil }
-        return PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
-          shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
-        }
-      },
+        shortcuts: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return nil }
+          return PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+            shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+          }
+        },
       sendViaChat: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -284,14 +284,14 @@ struct ActionButtonsView: View {
               let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
         PostShareDestination.copyLink(url, appState: appState)
       },
-      canShareImage: {
-        isValidShareOrigin && viewModel.capabilities.canPublicShare
-          && PostImagePolicy.canShare(postBox.value, appState: appState)
-      },
-      shareImage: { format in
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        shareDestination = PostShareDestination(kind: format == .story ? .story : .image, sceneContext: sceneContext)
-      },
+        canShareImage: {
+          isValidShareOrigin && viewModel.capabilities.canPublicShare
+            && PostImagePolicy.canShare(postBox.value, appState: appState)
+        },
+        shareImage: { format in
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: format == .story ? .story : .image, sceneContext: sceneContext)
+        },
       moreSharing: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
@@ -696,9 +696,9 @@ struct PostShareMenu: View {
       .disabled(!appState.isAuthenticated && onChooseChat == nil)
       .accessibilityIdentifier("shareToBlueskyChat")
 
-      PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
-        destination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
-      }
+        PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+          destination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+        }
 
       #endif
 
@@ -716,18 +716,18 @@ struct PostShareMenu: View {
       .disabled(ActionButtonViewModel.shareURL(for: postBox.value) == nil)
 
       #if os(iOS)
-      if isValidOrigin && PostImagePolicy.canShare(postBox.value, appState: appState) {
-        Button("Share as Image", systemImage: "photo") {
-          destination = PostShareDestination(kind: .image, sceneContext: sceneContext)
-        }
-        .accessibilityIdentifier("sharePostImage")
-        if PostImageShareSheet.instagramURL != nil {
-          Button("Instagram Stories", systemImage: "camera") {
-            destination = PostShareDestination(kind: .story, sceneContext: sceneContext)
+        if isValidOrigin && PostImagePolicy.canShare(postBox.value, appState: appState) {
+          Button("Share as Image", systemImage: "photo") {
+            destination = PostShareDestination(kind: .image, sceneContext: sceneContext)
           }
-          .accessibilityIdentifier("sharePostStory")
+          .accessibilityIdentifier("sharePostImage")
+          if PostImageShareSheet.instagramURL != nil {
+            Button("Instagram Stories", systemImage: "camera") {
+              destination = PostShareDestination(kind: .story, sceneContext: sceneContext)
+            }
+            .accessibilityIdentifier("sharePostStory")
+          }
         }
-      }
       Button {
         guard isValidOrigin else { return }
         if let onChooseMore { onChooseMore() } else {
@@ -834,32 +834,33 @@ private struct PostShareSheetModifier: ViewModifier {
   @ViewBuilder
   private func shareDestination(_ destination: PostShareDestination) -> some View {
     #if os(iOS)
-    if !destination.sceneContext.isInvalidated,
-       destination.sceneContext.accountDID == appState.userDID {
-      switch destination.kind {
-      case .chat:
-        ModernChatSelectionView(post: postBox.value, appState: appState, sceneContext: destination.sceneContext) {
-          self.destination = nil
+      if !destination.sceneContext.isInvalidated,
+        destination.sceneContext.accountDID == appState.userDID
+      {
+        switch destination.kind {
+        case .chat:
+          ModernChatSelectionView(post: postBox.value, appState: appState, sceneContext: destination.sceneContext) {
+            self.destination = nil
+          }
+          .applyAppStateEnvironment(appState)
+          .environment(destination.sceneContext)
+        case .image, .story:
+          if PostImagePolicy.canShare(postBox.value, appState: appState) {
+            PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
+              .applyAppStateEnvironment(appState)
+          }
+        case .messages:
+          if let link = PostShareShortcuts.publicLink(for: postBox.value) {
+            PostMessageComposer(payload: .link(link))
+          }
+        case .native:
+          NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
         }
-        .applyAppStateEnvironment(appState)
-        .environment(destination.sceneContext)
-      case .image, .story:
-        if PostImagePolicy.canShare(postBox.value, appState: appState) {
-          PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
-            .applyAppStateEnvironment(appState)
-        }
-      case .messages:
-        if let link = PostShareShortcuts.publicLink(for: postBox.value) {
-          PostMessageComposer(payload: .link(link))
-        }
-      case .native:
-        NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
       }
-    }
     #else
-    if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
-      ShareLink(item: url)
-    }
+      if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
+        ShareLink(item: url)
+      }
     #endif
   }
 }

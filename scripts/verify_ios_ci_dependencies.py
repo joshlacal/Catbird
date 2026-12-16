@@ -53,6 +53,11 @@ def manifest():
     for name, package in value["packages"].items():
         require(package["repository"] == f"joshlacal/{name}", f"Unexpected repository for {name}")
         require(re.fullmatch(r"[0-9a-f]{40}", package["revision"]), f"A full immutable revision is required for {name}")
+    # The app can consume a merged Petrel change before its next tagged release.
+    # Both wrappers must still agree on the exact published Petrel revision.
+    published = value["packages"]["Petrel"].get("publishedRevision")
+    require(isinstance(published, str) and re.fullmatch(r"[0-9a-f]{40}", published),
+            "Expected a full published Petrel revision for both wrappers")
     artifact = value["nativeArtifact"]
     require(artifact["url"].startswith("https://github.com/joshlacal/CatbirdMLSCore/releases/download/"), "Expected a published native artifact")
     require(re.fullmatch(r"[0-9a-f]{64}", artifact["checksum"]), "Invalid native artifact checksum")
@@ -81,6 +86,53 @@ def macro_trust():
     return entries
 
 
+def wrapper_manifests(expected):
+    """Check both the published dependency declarations and SwiftPM's active local graph."""
+    wrappers = {}
+    for owner, dependencies in (("PetrelCatbird", ("Petrel",)), ("CatbirdMLSCore", ("Petrel", "PetrelCatbird"))):
+        owner_dir = ROOT.parent / owner
+        wrappers[owner] = json.loads(command(
+            "swift", "package", "--manifest-cache", "none", "--package-path", str(owner_dir), "dump-package"
+        ))
+        source = (owner_dir / "Package.swift").read_text()
+        for dependency in dependencies:
+            selected = [
+                (kind, entry.get("path") or entry.get("location"))
+                for declaration in wrappers[owner]["dependencies"]
+                for kind, entries in declaration.items()
+                for entry in entries if entry.get("identity") == dependency.lower()
+            ]
+            # SwiftPM may shorten /private/tmp to /tmp on macOS. Compare canonical
+            # absolute paths against the unsymlinked checkouts verified below.
+            kind, location = selected[0] if len(selected) == 1 else (None, None)
+            require(kind == "fileSystem" and isinstance(location, str) and Path(location).is_absolute()
+                    and Path(location).resolve() == ROOT.parent / dependency,
+                    f"{owner} must resolve {dependency} to its exact sibling checkout")
+            package = expected["packages"][dependency]
+            revision = package["publishedRevision"] if dependency == "Petrel" else package["revision"]
+            rev_pattern = r'url:\s*"https://github.com/' + re.escape(package["repository"]) + r'(?:\.git)?",\s*revision:\s*"' + revision + '"'
+            if re.search(rev_pattern, source):
+                continue
+            # Tagged SwiftPM wrappers (e.g., PetrelCatbird 2.0.0) declare a semantic version
+            # requirement in Package.swift; verify the URL/version requirement and that
+            # Package.resolved pins the exact expected commit revision.
+            ver_pattern = r'url:\s*"https://github.com/' + re.escape(package["repository"]) + r'(?:\.git)?",\s*(?:\.upToNextMinor\(from:|from:|exact:)\s*"[^"]+"'
+            require(re.search(ver_pattern, source), f"{owner}'s published {dependency} pin disagrees with CI")
+            owner_resolved = owner_dir / "Package.resolved"
+            require(owner_resolved.is_file(), f"{owner} is missing Package.resolved for versioned {dependency} dependency")
+            owner_pins = json.loads(owner_resolved.read_text()).get("pins", [])
+            expected_url = f'https://github.com/{package["repository"]}'
+            matched = [
+                p.get("state", {}).get("revision")
+                for p in owner_pins
+                if p.get("identity") == dependency.lower()
+                and p.get("location", "").removesuffix(".git") == expected_url
+            ]
+            require(matched == [revision], f"{owner}'s Package.resolved {dependency} pin disagrees with CI: {matched}")
+
+    return wrappers
+
+
 def checkouts(expected, reports):
     require(os.environ.get("CATBIRD_MLS_LOCAL_INTEGRATION") == "1", "CI must use the pinned sibling SDKs")
     require(not os.environ.get("CATBIRD_MLS_FFI_PATH"), "CI must use the published native artifact")
@@ -104,34 +156,7 @@ def checkouts(expected, reports):
         require(not command("git", "-C", str(path), "status", "--porcelain"), f"Modified sibling checkout: {name}")
         checked[name] = {**package, "packageManifestSHA256": sha256(path / "Package.swift")}
 
-    # Confirm the wrappers' public SDK revisions agree even though this CI lane
-    # uses exact sibling overrides. Never silently mix a feature SDK with main.
-    for owner, dependencies in (("PetrelCatbird", ("Petrel",)), ("CatbirdMLSCore", ("Petrel", "PetrelCatbird"))):
-        owner_dir = ROOT.parent / owner
-        source = (owner_dir / "Package.swift").read_text()
-        for dependency in dependencies:
-            package = expected["packages"][dependency]
-            rev_pattern = r'url:\s*"https://github.com/' + re.escape(package["repository"]) + r'(?:\.git)?",\s*revision:\s*"' + package["revision"] + '"'
-            if re.search(rev_pattern, source):
-                continue
-            # Tagged SwiftPM wrappers (e.g., PetrelCatbird 2.0.0) declare a semantic version
-            # requirement in Package.swift; verify the URL/version requirement and that
-            # Package.resolved pins the exact expected commit revision.
-            ver_pattern = r'url:\s*"https://github.com/' + re.escape(package["repository"]) + r'(?:\.git)?",\s*(?:\.upToNextMinor\(from:|from:|exact:)\s*"[^"]+"'
-            require(re.search(ver_pattern, source), f"{owner}'s published {dependency} pin disagrees with CI")
-            owner_resolved = owner_dir / "Package.resolved"
-            require(owner_resolved.is_file(), f"{owner} is missing Package.resolved for versioned {dependency} dependency")
-            owner_pins = json.loads(owner_resolved.read_text()).get("pins", [])
-            expected_url = f'https://github.com/{package["repository"]}'
-            matched = [
-                p.get("state", {}).get("revision")
-                for p in owner_pins
-                if p.get("identity") == dependency.lower()
-                and p.get("location", "").removesuffix(".git") == expected_url
-            ]
-            require(matched == [package["revision"]], f"{owner}'s Package.resolved {dependency} pin disagrees with CI: {matched}")
-
-    core = json.loads(command("swift", "package", "--package-path", str(ROOT.parent / "CatbirdMLSCore"), "dump-package"))
+    core = wrapper_manifests(expected)["CatbirdMLSCore"]
     targets = {target["name"]: target for target in core["targets"]}
     ffi = targets["CatbirdMLSFFI"]
     require(all(ffi.get(key) == value for key, value in expected["nativeArtifact"].items()), "Core did not select the pinned public native artifact")

@@ -13,9 +13,11 @@ enum ComposerTopic {
 
   static func normalized(_ text: String) -> String? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard fits(trimmed), trimmed.unicodeScalars.contains(where: {
-      !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
-    }) else { return nil }
+    guard fits(trimmed),
+      trimmed.unicodeScalars.contains(where: {
+        !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+      })
+    else { return nil }
     return trimmed
   }
 }
@@ -52,11 +54,13 @@ extension PostComposerViewModel {
 
   func setTopic(_ value: String?, entryID: UUID) {
     guard !isPosting, !isSubmissionActive, !appState.isAccountSwitchSuspended,
-          threadEntries.indices.contains(currentThreadIndex),
-          threadEntries[currentThreadIndex].id == entryID else { return }
+      threadEntries.indices.contains(currentThreadIndex),
+      threadEntries[currentThreadIndex].id == entryID
+    else { return }
     if let value {
       guard allowsTopicSelection, let normalized = ComposerTopic.normalized(value),
-            normalized != selectedTopic?.value else { return }
+        normalized != selectedTopic?.value
+      else { return }
       threadEntries[currentThreadIndex].topic = AppBskyFeedPost.Topic(value: normalized)
     } else {
       threadEntries[currentThreadIndex].topic = nil
@@ -71,7 +75,9 @@ extension PostComposerViewModel {
       guard ComposerTopic.fits(topic.value), ComposerTopic.normalized(topic.value) != nil else { return .invalid }
       // Empty entries are ordinarily skipped when sending a thread. A topic must
       // never be silently discarded or shifted onto another entry.
-      let includesContent = index == currentThreadIndex ? hasContent
+      let includesContent =
+        index == currentThreadIndex
+        ? hasContent
         : !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
           || postingQuoteReference(for: entry) != nil
@@ -93,13 +99,17 @@ struct ComposerTopicControl: View {
           Button {
             presentsPicker = true
           } label: {
-            Label { Text(verbatim: topic.value) } icon: { Image(systemName: "tag.fill") }
-              .appFont(AppTextRole.footnote.weight(.medium))
-              .foregroundStyle(theme.accentText)
-              .multilineTextAlignment(.leading)
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(minHeight: ControlHeight.minHitTarget)
-              .contentShape(Rectangle())
+            Label {
+              Text(verbatim: topic.value)
+            } icon: {
+              Image(systemName: "tag.fill")
+            }
+            .appFont(AppTextRole.footnote.weight(.medium))
+            .foregroundStyle(theme.accentText)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .disabled(!editor.allowsTopicSelection)
@@ -178,10 +188,14 @@ private struct PostComposerTopicPicker: View {
               Button {
                 select(value)
               } label: {
-                Label { Text(verbatim: value) } icon: { Image(systemName: "tag") }
-                  .appFont(AppTextRole.body)
-                  .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-                  .contentShape(Rectangle())
+                Label {
+                  Text(verbatim: value)
+                } icon: {
+                  Image(systemName: "tag")
+                }
+                .appFont(AppTextRole.body)
+                .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+                .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
             }
@@ -217,11 +231,13 @@ private struct PostComposerTopicPicker: View {
     do {
       if !prefix.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
       guard !Task.isCancelled, editor.allowsTopicSelection, editor.currentThreadEntry.id == entryID,
-            let client = editor.appState.atProtoClient else { return }
+        let client = editor.appState.atProtoClient
+      else { return }
       let params = AppBskyFeedSearchTopics.Parameters(q: prefix.isEmpty ? nil : prefix, limit: 10)
       let (status, response) = try await client.app.bsky.feed.searchTopics(input: params)
       guard !Task.isCancelled, query == raw, editor.allowsTopicSelection,
-            client === editor.appState.atProtoClient, editor.currentThreadEntry.id == entryID else { return }
+        client === editor.appState.atProtoClient, editor.currentThreadEntry.id == entryID
+      else { return }
       guard (200..<300).contains(status), let response else {
         lookupFailed = true
         return

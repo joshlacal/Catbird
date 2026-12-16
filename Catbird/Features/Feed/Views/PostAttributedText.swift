@@ -25,7 +25,7 @@ struct PostAttributedText: View {
   var body: some View {
     #if os(iOS)
     if #available(iOS 27.0, *) {
-      linkedText
+        linkedText
     } else if #available(iOS 26.0, *), let factor = fontManager.lineHeightFactor,
       Self.containsLinks(attributedString) {
       let _ = (colorScheme, theme)
@@ -38,10 +38,10 @@ struct PostAttributedText: View {
         onOpenLink: { url in openURL(url) },
         linkPreviewBrowser: sceneContext?.urlHandler)
     } else {
-      linkedText
+        linkedText
     }
     #else
-    linkedText
+      linkedText
     #endif
   }
 
@@ -57,15 +57,18 @@ struct PostAttributedText: View {
 
   private var guardedLinkText: some View {
     Text(attributedString)
-      .environment(\.openURL, OpenURLAction { url in
-        if URLSchemePolicy.isWeb(url), !URLSchemePolicy.isValidatedWebURL(url) { return .discarded }
-        if let warning = PostLinkWarning.warning(for: url, in: self.attributedString) {
-          self.pendingWarning = warning
-        } else {
-          self.openURL(url)
+      .environment(
+        \.openURL,
+        OpenURLAction { url in
+          if URLSchemePolicy.isWeb(url), !URLSchemePolicy.isValidatedWebURL(url) { return .discarded }
+          if let warning = PostLinkWarning.warning(for: url, in: self.attributedString) {
+            self.pendingWarning = warning
+          } else {
+            self.openURL(url)
+          }
+          return .handled
         }
-        return .handled
-      })
+      )
       .alert(
         pendingWarning?.title ?? "",
         isPresented: Binding(
