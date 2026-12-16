@@ -1526,44 +1526,8 @@ struct FeedsStartPage: View {
   private func accountHeaderView(topInset: CGFloat) -> some View {
     Button(action: openCurrentUserProfile) {
       VStack(spacing: 0) {
-        // Keep the concentric clip inside the stretch transform, and preserve
-        // the safe-area reflection behind the drawer's native top controls.
-        FeedBannerArtwork(topInset: topInset) {
-          bannerImageView
-        }
-        .modifier(DrawerBannerInset())
-        .flexibleHeaderContent(height: bannerHeight + topInset)
-        .catbirdElevation(.floating)
-        .background(inSideDrawer ? Color.clear : catbirdTheme.surface(.card))
-
-        FeedsAccountIdentity(
-          displayName: profile?.displayName,
-          handle: profile?.handle.description,
-          avatarSize: avatarSize
-        ) {
-          accountAvatar
-        }
-        .padding(Space.md)
-        .frame(maxWidth: .infinity)
-        .background {
-          if !inSideDrawer {
-            Radius.xl.shape
-              .fill(catbirdTheme.surface(.elevated))
-          }
-        }
-        .modifier(LaunchpadGlassChip(
-          radius: .xl,
-          isEnabled: inSideDrawer
-        ))
-        .contentShape(Radius.xl.shape)
-        .padding(.horizontal, horizontalPadding)
-        .padding(.top, Space.md)
-        .padding(.bottom, Space.sm)
-        .background(
-          inSideDrawer
-            ? Color.clear
-            : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
-        )
+        accountHeaderBanner(topInset: topInset)
+        accountHeaderIdentityCard
       }
       .frame(maxWidth: drawerWidth)
       .contentShape(Rectangle())
@@ -1581,6 +1545,48 @@ struct FeedsStartPage: View {
     .accessibilityAddTraits(.isButton)
     .accessibilityAction(named: "Switch account", openAccountSwitcherFromHeader)
     .accessibilityIdentifier("feeds.profileHeader")
+  }
+
+  private func accountHeaderBanner(topInset: CGFloat) -> some View {
+    // Keep the concentric clip inside the stretch transform, and preserve
+    // the safe-area reflection behind the drawer's native top controls.
+    FeedBannerArtwork(topInset: topInset) {
+      bannerImageView
+    }
+    .modifier(DrawerBannerInset())
+    .flexibleHeaderContent(height: bannerHeight + topInset)
+    .catbirdElevation(.floating)
+    .background(inSideDrawer ? Color.clear : catbirdTheme.surface(.card))
+  }
+
+  private var accountHeaderIdentityCard: some View {
+    FeedsAccountIdentity(
+      displayName: profile?.displayName,
+      handle: profile?.handle.description,
+      avatarSize: avatarSize
+    ) {
+      accountAvatar
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity)
+    .background {
+      if !inSideDrawer {
+        Radius.xl.shape
+          .fill(catbirdTheme.surface(.elevated))
+      }
+    }
+    .modifier(LaunchpadGlassChip(radius: .xl, isEnabled: inSideDrawer))
+    .contentShape(Radius.xl.shape)
+    .padding(.horizontal, horizontalPadding)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
+    .background(accountHeaderCardBackground)
+  }
+
+  private var accountHeaderCardBackground: Color {
+    inSideDrawer
+      ? Color.clear
+      : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
   }
 
   @ViewBuilder
