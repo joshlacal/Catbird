@@ -315,10 +315,12 @@ struct MLSNotificationExtensionPreferenceTests {
     content.body = "sealed"
     content.sound = .default
     content.userInfo = [
-      "conversationId": "opted-out-conversation",
+      "conversationId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       "recipientAccountHash": hash,
       "wakeKind": "message",
     ]
+    let wake = try #require(MLSPushExtensionProcessor.decodePushWakePayload(from: content.userInfo))
+    #expect(wake.recipientAccountHash == hash)
     let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     let service = NotificationService(appGroupDefaults: defaults)
     let output: UNNotificationContent = await withCheckedContinuation { continuation in

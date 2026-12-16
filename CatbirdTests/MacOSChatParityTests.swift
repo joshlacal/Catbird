@@ -208,16 +208,17 @@ struct MacOSChatParityTests {
 
   @Test("MLS controller wires edit session, delete-for-me, and message reporting")
   func mlsEditDeleteAndReportWiring() async {
-    let appState = await makeAppState(userDID: "did:plc:alice")
     let controller = MLSConversationDetailController(
       conversationId: convoID,
       operations: makeNoopOperations()
     )
     let dataSource = MLSConversationDataSource(
       conversationId: convoID,
-      currentUserDID: appState.userDID,
-      appState: appState,
-      pendingSendStore: .shared
+      currentUserDID: "did:plc:alice",
+      appState: nil,
+      actionPerformer: MLSMessageActionPerformer(
+        edit: { _, _, _ in }, unsend: { _, _ in }, deleteForMe: { _, _ in }
+      )
     )
     dataSource.setActionConsentForTesting(resolved: true, pending: false)
     controller.dataSource = dataSource

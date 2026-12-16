@@ -81,15 +81,14 @@
         appState: appState,
         appStateManager: manager,
         sceneContext: sceneContext,
-        shellEnvironment: env
+        shellEnvironment: env,
+        initialTabIndex: 1
       )
       let window = self.makeHostWindow(for: tabBar, size: CGSize(width: 834, height: 1194))
       defer { window.isHidden = true }
 
-      tabBar.selectedTab = tabBar.searchTab
-      tabBar.view.layoutIfNeeded()
-
-      let searchNav = tabBar.searchNavigationController!
+      #expect(tabBar.selectedTab === tabBar.searchTab)
+      let searchNav = try #require(tabBar.searchNavigationController)
       #expect(tabBar.searchTab.viewController === searchNav)
 
       let topVC = try #require(searchNav.topViewController)
