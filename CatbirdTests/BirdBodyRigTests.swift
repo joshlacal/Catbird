@@ -126,10 +126,33 @@ struct BirdBodyRigTests {
     #expect(abs(skin.jointTransforms[neck].rotation.angle) < 0.0001)
   }
 
+  @Test("Compact perches keep both feet supported and animate independently")
+  @MainActor
+  func compactPerch() async throws {
+    let first = try await BirdPerch.load(.compact)
+    let second = try await BirdPerch.load(.compact)
+    let wood = try #require(first.root.findEntity(named: "Driftwood"))
+    let shoot = try #require(first.root.findEntity(named: "Sprig"))
+    let other = try #require(second.root.findEntity(named: "Sprig"))
+    #expect(first.root.isEnabled)
+    let bounds = wood.visualBounds(relativeTo: first.root)
+    #expect(bounds.min.x < -0.18 && bounds.max.x > 0.06)
+    #expect(bounds.extents.x < 1.3)
+    let rest = wood.transformMatrix(relativeTo: nil)
+    for _ in 0..<100 {
+      first.update(delta: 1 / 60, reduceMotion: false)
+    }
+    #expect(shoot.orientation.angle > 0.001)
+    #expect(other.orientation.angle < 0.001)
+    #expect(wood.transformMatrix(relativeTo: nil) == rest)
+    first.update(delta: 0, reduceMotion: true)
+    #expect(shoot.orientation.angle < 0.001)
+  }
+
   @Test("The sign-in perch keeps the grip fixed while only the foliage moves")
   @MainActor
   func signInPerch() async throws {
-    let perch = try await SignInPerch.load()
+    let perch = try await BirdPerch.load(.wide)
     let wood = try #require(perch.root.findEntity(named: "Driftwood"))
     let shoot = try #require(perch.root.findEntity(named: "Sprig"))
     let leaves = try ["Laurel", "Reed", "Willow"].map { name in
@@ -137,7 +160,7 @@ struct BirdBodyRigTests {
     }
     let rest = wood.transformMatrix(relativeTo: nil)
     let stalks = leaves.map(\.position)
-    #expect(!perch.root.isEnabled)
+    #expect(perch.root.isEnabled)
     for _ in 0..<100 {
       perch.update(delta: 1 / 60, reduceMotion: false)
     }

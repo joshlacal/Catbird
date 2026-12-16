@@ -218,6 +218,7 @@ WORKTREE_PLAN.md
 *.jpeg
 # Asset catalog images ship in the app and must stay tracked
 !Catbird/Resources/Assets.xcassets/**/*.png
+!Catbird/Resources/Launch/PerchedLaunch*.png
 # Log files
 *.txt
 # Claude-specific files
