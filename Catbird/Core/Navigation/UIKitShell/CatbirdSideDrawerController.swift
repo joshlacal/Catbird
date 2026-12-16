@@ -16,14 +16,12 @@
     private var sceneContext: SceneNavigationContext
     private let shellEnvironment: CatbirdShellEnvironment
     private let bridgeState: SideDrawerBridgeState
+    private let drawerDefaults: UserDefaults?
     private let onFeedSelected: @MainActor (FetchType, String) -> Void
     private let onOpenChange: @MainActor (Bool) -> Void
 
     private var dragState = SideDrawerDragState()
-    private let backdropMetrics = ConcentricDrawerBackdropMetrics()
-    private let backdropContainerView = UIView()
-    private let progressiveBlurView = ProgressiveBlurUIView()
-    private let scrimView = UIView()
+    private let backdropContainerView = SideDrawerBackdropView(frame: .zero)
     private let drawerContainerView = UIView()
     private var glassBackgroundController: CatbirdHostingController<ConcentricLiquidGlassDrawer<EmptyView>>?
     private var panCoordinator: DrawerPanGesture.Coordinator?
@@ -43,6 +41,7 @@
       currentFeedName: String = String(localized: "Timeline", comment: "Display name for Following timeline."),
       onFeedSelected: @escaping @MainActor (FetchType, String) -> Void = { _, _ in },
       onOpenChange: @escaping @MainActor (Bool) -> Void = { _ in },
+      drawerDefaults: UserDefaults? = UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard,
       makeRouteViewController: (@MainActor (CatbirdRoute) -> UIViewController)? = nil
     ) {
       self.appState = appState
@@ -52,6 +51,7 @@
       self.bridgeState = SideDrawerBridgeState(selectedFeed: selectedFeed, currentFeedName: currentFeedName)
       self.onFeedSelected = onFeedSelected
       self.onOpenChange = onOpenChange
+      self.drawerDefaults = drawerDefaults
 
       var feedSelectedProxy: (@MainActor (FetchType, String) -> Void)?
       var setOpenProxy: (@MainActor (Bool) -> Void)?
@@ -138,16 +138,11 @@
         self.drawerNavigationController.apply(routes: [], animated: false)
       }
       self.syncPanGestureState()
-      let targetProgress: CGFloat = open ? 1 : 0
-      if animated && self.viewIfLoaded?.window != nil {
-        CatbirdUIMotion.animate(open ? .enter : .exit, animated: true) {
-          self.applyProgressVisuals(progress: targetProgress)
-        }
-      } else {
-        self.applyProgressVisuals(progress: targetProgress)
+      self.backdropContainerView.settle(open: open, animated: animated) {
+        self.applyProgressVisuals(progress: open ? 1 : 0)
       }
       if wasOpen != open {
-        (UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard).set(open, forKey: "drawer_was_open")
+        self.drawerDefaults?.set(open, forKey: "drawer_was_open")
         if open { UIAccessibility.post(notification: .screenChanged, argument: nil) }
         self.onOpenChange(open)
       }
@@ -213,12 +208,7 @@
     }
 
     fileprivate func setupBackdropAndGlass() {
-      self.backdropContainerView.backgroundColor = .clear
-      self.backdropContainerView.isOpaque = false
       self.view.addSubview(self.backdropContainerView)
-      self.backdropContainerView.addSubview(self.progressiveBlurView)
-      self.scrimView.isUserInteractionEnabled = false
-      self.backdropContainerView.addSubview(self.scrimView)
       self.backdropContainerView.addGestureRecognizer(
         UITapGestureRecognizer(target: self, action: #selector(self.handleBackdropTap)))
       self.drawerContainerView.backgroundColor = .clear
@@ -250,6 +240,7 @@
 
     fileprivate func handlePanChanged(_ translation: CGFloat) {
       if !self.isOpen && !self.canRecognizePan { return }
+      self.backdropContainerView.interrupt()
       self.dragState.track(translation: translation, isDrawerOpen: self.isOpen)
       self.applyProgressVisuals(progress: self.currentProgress)
     }
@@ -268,7 +259,9 @@
 
     fileprivate func handlePanCancelled() {
       self.dragState.settle()
-      CatbirdUIMotion.animate(.enter, animated: true) { self.applyProgressVisuals(progress: self.isOpen ? 1 : 0) }
+      self.backdropContainerView.settle(open: self.isOpen, animated: true) {
+        self.applyProgressVisuals(progress: self.isOpen ? 1 : 0)
+      }
     }
     @objc fileprivate func handleBackdropTap() { self.setOpen(false, animated: true) }
     fileprivate func resolvedDrawerWidth(in totalWidth: CGFloat) -> CGFloat {
@@ -288,8 +281,6 @@
         self.bridgeState.drawerViewportSize = viewportSize
       }
       self.setFrame(self.backdropContainerView, to: bounds)
-      self.setFrame(self.progressiveBlurView, to: bounds)
-      self.setFrame(self.scrimView, to: bounds)
       let isRTL = self.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
       let xOffset = isRTL ? (bounds.width - drawerWidth) + drawerWidth * (1 - progress) : -drawerWidth * (1 - progress)
       self.setFrame(self.drawerContainerView, to: CGRect(x: xOffset, y: 0, width: drawerWidth, height: bounds.height))
@@ -300,16 +291,7 @@
     fileprivate func applyProgressVisuals(progress: CGFloat) {
       guard self.isViewLoaded else { return }
       self.layoutDrawer(progress: progress)
-      let reduceTransparency =
-        self.shellEnvironment.accessibilityReduceTransparency
-        || UIAccessibility.isReduceTransparencyEnabled
-      self.progressiveBlurView.isHidden = reduceTransparency
-      self.progressiveBlurView.fraction = reduceTransparency ? 0 : self.backdropMetrics.blurFraction(for: progress)
-      self.scrimView.backgroundColor =
-        reduceTransparency
-        ? UIColor(self.shellEnvironment.catbirdTheme.surface(.canvas))
-        : UIColor(CatbirdSRGBColor.trueBlackBackground.swiftUIColor)
-      self.scrimView.alpha = reduceTransparency ? progress * 0.65 : self.backdropMetrics.scrimOpacity(for: progress)
+      self.backdropContainerView.update(progress: progress, environment: self.shellEnvironment)
       let interactive = progress > 0.01
       self.backdropContainerView.isUserInteractionEnabled = interactive
       self.drawerContainerView.accessibilityElementsHidden = !interactive
