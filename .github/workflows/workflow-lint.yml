@@ -4,7 +4,7 @@ name: Workflow Lint
 #   1. actionlint with .github/actionlint.yaml (syntax, expressions, shellcheck).
 #   2. scripts/check_workflow_guardrails.py (40-char SHA pins, concurrency,
 #      permissions, timeout-minutes, and persist-credentials: false).
-#   3. scripts/tests/ (release pipeline unit tests).
+#   3. scripts/tests/ and scripts/ci/ (release pipeline and CI script unit tests).
 
 on:
   pull_request:
@@ -12,11 +12,8 @@ on:
       - ".github/actions/**"
       - ".github/workflows/**"
       - ".github/actionlint.yaml"
-      - "scripts/check_workflow_guardrails.py"
-      - "scripts/tests/**"
-      - "scripts/generate_telemetry_xcconfig.py"
-      - "scripts/verify_glitchtip_symbols.py"
-      - "scripts/upload-glitchtip-symbols.sh"
+      - "scripts/**"
+      - "ci_scripts/**"
       - "Catbird.xcodeproj/project.pbxproj"
   push:
     branches: [main, staging]
@@ -24,11 +21,8 @@ on:
       - ".github/actions/**"
       - ".github/workflows/**"
       - ".github/actionlint.yaml"
-      - "scripts/check_workflow_guardrails.py"
-      - "scripts/tests/**"
-      - "scripts/generate_telemetry_xcconfig.py"
-      - "scripts/verify_glitchtip_symbols.py"
-      - "scripts/upload-glitchtip-symbols.sh"
+      - "scripts/**"
+      - "ci_scripts/**"
       - "Catbird.xcodeproj/project.pbxproj"
   workflow_dispatch:
 
@@ -66,14 +60,23 @@ jobs:
       - name: Check workflow security guardrails
         run: python3 scripts/check_workflow_guardrails.py
 
-      - name: Run release pipeline unit tests
+      - name: Run release pipeline and CI script unit tests
         run: |
           set -euo pipefail
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v 2>&1 | tee "$RUNNER_TEMP/release-pipeline-tests.log"
           test_count="$(
             sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/release-pipeline-tests.log" | tail -n 1
           )"
-          if [[ -z "$test_count" || "$test_count" -lt 10 ]] || ! grep -Eq "^OK$" "$RUNNER_TEMP/release-pipeline-tests.log"; then
-            echo "Release pipeline tests expected at least 10 passing tests (got '${test_count:-0}')" >&2
+          if [[ -z "$test_count" || "$test_count" -lt 60 ]] || ! grep -Eq "^OK$" "$RUNNER_TEMP/release-pipeline-tests.log"; then
+            echo "Release pipeline tests expected at least 60 passing tests (got '${test_count:-0}')" >&2
+            exit 1
+          fi
+
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/ci -v 2>&1 | tee "$RUNNER_TEMP/ci-script-tests.log"
+          ci_test_count="$(
+            sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ci-script-tests.log" | tail -n 1
+          )"
+          if [[ -z "$ci_test_count" || "$ci_test_count" -lt 5 ]] || ! grep -Eq "^OK$" "$RUNNER_TEMP/ci-script-tests.log"; then
+            echo "CI script tests expected at least 5 passing tests (got '${ci_test_count:-0}')" >&2
             exit 1
           fi

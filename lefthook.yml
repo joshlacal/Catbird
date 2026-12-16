@@ -31,6 +31,16 @@ pre-commit:
       run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
       fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
 
+    dependency-guardrails:
+      glob: "{**/Package.resolved,**/Package.swift,Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift,.github/ci/ios-dependencies.json,ci_scripts/**,scripts/verify_ios_ci_dependencies.py,scripts/check_branch_pins.py,scripts/generate_open_source_licenses.py}"
+      run: |
+        python3 scripts/check_branch_pins.py && \
+        python3 scripts/generate_open_source_licenses.py --check-metadata && \
+        python3 scripts/verify_ios_ci_dependencies.py manifest && \
+        python3 scripts/verify_ios_ci_dependencies.py macro-trust && \
+        bash -n ci_scripts/ci_post_clone.sh
+      fail_text: "Offline dependency, license catalog, macro trust, or ci_post_clone.sh guardrail check failed."
+
 pre-push:
   commands:
     design-lint-diff:
