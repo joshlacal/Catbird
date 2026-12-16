@@ -15,6 +15,10 @@ final class PreferencesManager {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "PreferencesManager")
   private let sharedDefaults: UserDefaults
+  @ObservationIgnored private var filterSuspectedSpamObserver: NSObjectProtocol?
+  /// Forward-compatible Path 2 opt-in: when `filterSuspectedSpam` is enabled on this account,
+  /// include `did:web:intel.catbird.blue` in `atproto-accept-labelers` on AppView requests too.
+  @MainActor private(set) var includeCatbirdSpamLabelerInHeader = false
 
   // Add cache for server preferences to maintain consistency
   // Every path that caches preferences (including a launch that only reads the saved local row)
@@ -185,7 +189,26 @@ final class PreferencesManager {
     self.client = client
     self.modelContext = modelContext
     self.modelContainer = modelContext?.container
+    self.filterSuspectedSpamObserver = NotificationCenter.default.addObserver(
+      forName: NotificationManager.filterSuspectedSpamDidChange,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      guard let eventDID = notification.userInfo?["accountDID"] as? String,
+        let enabled = notification.userInfo?["enabled"] as? Bool
+      else { return }
+      Task { @MainActor [weak self] in
+        guard let self, !self.accountDID.isEmpty, self.accountDID == eventDID else { return }
+        await self.setIncludeCatbirdSpamLabeler(enabled)
+      }
+    }
     logger.debug("PreferencesManager initialized")
+  }
+
+  deinit {
+    if let filterSuspectedSpamObserver {
+      NotificationCenter.default.removeObserver(filterSuspectedSpamObserver)
+    }
   }
 
   /// Update client reference when it changes
@@ -229,6 +252,7 @@ final class PreferencesManager {
       logger.debug("PreferencesManager.configure called with same accountDID (\(accountDID)) - skipping reconfigure")
       return
     }
+    includeCatbirdSpamLabelerInHeader = false
     preferenceSessionGeneration &+= 1
     self.accountDID = accountDID
     appliedAcceptLabelerDIDs = nil
@@ -2075,11 +2099,17 @@ final class PreferencesManager {
   /// service carries `redact`, which makes the AppView apply its takedowns to this client's requests.
   /// This matches `@atproto/api` (`Agent.appLabelers`), which sends app labelers with `;redact` and
   /// subscribed labelers without it.
-  nonisolated static func acceptLabelers(subscribedDIDs: [String]) -> [AcceptedLabeler] {
+  nonisolated static func acceptLabelers(
+    subscribedDIDs: [String],
+    includeCatbirdSpamLabeler: Bool = false
+  ) -> [AcceptedLabeler] {
     var uniqueDIDs = OrderedSet<String>()
     uniqueDIDs.append(ModerationPrefs.blueskyModerationDID)
     for did in subscribedDIDs {
       uniqueDIDs.append(did)
+    }
+    if includeCatbirdSpamLabeler {
+      uniqueDIDs.append(AutomatedFunnelLabelPolicy.primaryLabelerDID)
     }
     return Array(
       uniqueDIDs.compactMap { didString -> AcceptedLabeler? in
@@ -2087,6 +2117,19 @@ final class PreferencesManager {
         return AcceptedLabeler(did: did, redact: didString == ModerationPrefs.blueskyModerationDID)
       }.prefix(20)
     )
+  }
+
+  /// Updates whether Catbird's first-party spam labeler (`did:web:intel.catbird.blue`) is
+  /// appended to `atproto-accept-labelers` on AppView requests and reapplies the header.
+  @MainActor
+  func setIncludeCatbirdSpamLabeler(_ enabled: Bool) async {
+    guard includeCatbirdSpamLabelerInHeader != enabled else { return }
+    includeCatbirdSpamLabelerInHeader = enabled
+    if let local = try? getLocalPreferences() {
+      await applyAcceptLabelersHeader(from: local)
+    } else if let confirmed = try? confirmedFeedFilterPreferences(), confirmed.accountDID == accountDID {
+      await applyAcceptLabelersHeader(from: confirmed)
+    }
   }
 
   /// Applies `atproto-accept-labelers` from this account's stored, server-confirmed preferences, so
@@ -2103,7 +2146,10 @@ final class PreferencesManager {
   /// Updates the network header `atproto-accept-labelers` based on current preferences
   @MainActor
   private func applyAcceptLabelersHeader(from preferences: Preferences) async {
-    let labelers = Self.acceptLabelers(subscribedDIDs: preferences.labelers.map { $0.did.didString() })
+    let labelers = Self.acceptLabelers(
+      subscribedDIDs: preferences.labelers.map { $0.did.didString() },
+      includeCatbirdSpamLabeler: includeCatbirdSpamLabelerInHeader
+    )
     let dids = labelers.map { $0.did.didString() }
 
     if let client = client {

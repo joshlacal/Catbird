@@ -359,6 +359,10 @@ import AppKit
       let (responseCode, profileData) = try await client.app.bsky.actor.getProfile(
         input: .init(actor: try ATIdentifier(string: userDID))
       )
+      let cachedSpamLabels = await fetchCachedSpamLabelsIfLoaded(
+        responseCode: responseCode,
+        profileData: profileData
+      )
 
       await MainActor.run {
         // A cancelled load keeps the profile already shown, but must not leave the screen
@@ -368,17 +372,9 @@ import AppKit
           logger.debug("ProfileViewModel[\(self.instanceId)]: Task cancelled during profile load")
           return
         }
-        
+
         if responseCode == 200, let profile = profileData {
-          self.profile = profile
-          self.error = nil
-          if !self.hasMarkedOpenHeaderReady, let openSignpost = self.openSignpost {
-            self.hasMarkedOpenHeaderReady = true
-            PerformanceSignposts.profileOpenHeaderReady(id: openSignpost)
-          }
-          logger.debug("ProfileViewModel[\(self.instanceId)]: Successfully loaded profile for \(profile.handle)")
-          
-          self.applyDefaultTabForLoadedProfile()
+          self.applyLoadedProfile(profile, cachedSpamLabels: cachedSpamLabels, client: client)
         } else {
           // Petrel drops the XRPC error body, so map by status: getProfile answers 400 for
           // deactivated, suspended and unknown accounts.
@@ -424,6 +420,61 @@ import AppKit
     if isLabeler && selectedProfileTab == .posts {
       selectedProfileTab = .labelerInfo
     }
+  }
+
+  private func fetchCachedSpamLabelsIfLoaded(
+    responseCode: Int,
+    profileData: AppBskyActorDefs.ProfileViewDetailed?
+  ) async -> [ComAtprotoLabelDefs.Label]? {
+    guard responseCode == 200, let loaded = profileData else { return nil }
+    return await CatbirdSpamLabelHydrator.shared.cachedLabels(for: loaded.did.didString())
+  }
+
+  private func applyLoadedProfile(
+    _ profile: AppBskyActorDefs.ProfileViewDetailed,
+    cachedSpamLabels: [ComAtprotoLabelDefs.Label]?,
+    client: ATProtoClient
+  ) {
+    let resolvedDID = profile.did.didString()
+    let initialProfile: AppBskyActorDefs.ProfileViewDetailed
+    if let cachedSpamLabels, !cachedSpamLabels.isEmpty {
+      let key = CatbirdSpamLabelHydrator.canonicalActorDID(resolvedDID) ?? resolvedDID.lowercased()
+      initialProfile = CatbirdSpamLabelHydrator.hydrateProfile(profile, labelsByDID: [key: cachedSpamLabels])
+    } else {
+      initialProfile = profile
+    }
+    self.profile = initialProfile
+    self.error = nil
+    if !self.hasMarkedOpenHeaderReady, let openSignpost = self.openSignpost {
+      self.hasMarkedOpenHeaderReady = true
+      PerformanceSignposts.profileOpenHeaderReady(id: openSignpost)
+    }
+    logger.debug("ProfileViewModel[\(self.instanceId)]: Successfully loaded profile for \(profile.handle)")
+    self.applyDefaultTabForLoadedProfile()
+    if cachedSpamLabels == nil {
+      self.hydrateSpamLabelsInBackground(for: profile, client: client)
+    }
+  }
+
+  /// Hydrates Catbird anti-spam labels for the loaded profile without delaying header rendering.
+  private func hydrateSpamLabelsInBackground(
+    for loadedProfile: AppBskyActorDefs.ProfileViewDetailed,
+    client: ATProtoClient
+  ) {
+    let targetDID = loadedProfile.did.didString()
+    let task = Task { @MainActor [weak self] in
+      let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(
+        dids: [targetDID],
+        client: client
+      )
+      guard let self, !Task.isCancelled, !labelsByDID.isEmpty else { return }
+      guard let current = self.profile, current.did == loadedProfile.did else { return }
+      let hydrated = CatbirdSpamLabelHydrator.hydrateProfile(current, labelsByDID: labelsByDID)
+      if hydrated.labels?.count != current.labels?.count {
+        self.profile = hydrated
+      }
+    }
+    activeLoadTasks.insert(task)
   }
 
   /// Reloads the header once the AppView has had a moment to index a follow or unfollow, so

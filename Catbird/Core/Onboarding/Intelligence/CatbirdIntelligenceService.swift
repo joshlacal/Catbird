@@ -380,6 +380,7 @@ public protocol CatbirdIntelligenceServicing: Sendable {
     limit: Int,
     cursor: String?
   ) async throws -> ClusterTrendFeedOutput
+  func getSpamLabels(dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]]
   func getCalibrationSwipes(
     selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
     seedFollowDIDs: [String],
@@ -429,6 +430,10 @@ public extension CatbirdIntelligenceServicing {
     cursor: String? = nil
   ) async throws -> ClusterTrendFeedOutput {
     throw CatbirdIntelligenceError.serviceUnavailable
+  }
+
+  public func getSpamLabels(dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    [:]
   }
 }
 
@@ -907,6 +912,11 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       items.append(URLQueryItem(name: "cursor", value: cursor))
     }
     return try await getIntelXRPC(endpoint: "blue.catbird.intel.getClusterTrendFeed", queryItems: items)
+  }
+
+  public func getSpamLabels(dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    guard await isActiveViewerContextValid() else { return [:] }
+    return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
   /// Fetches a localized cluster trend's post skeleton from `blue.catbird.intel.getClusterTrendFeed`

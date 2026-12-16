@@ -802,9 +802,15 @@ struct ProfileHeader: View {
                 }
             }
 
-      if showsAutomatedFunnelBioCallout {
-        ProfileAutomatedFunnelCallout()
-          .padding(.top, Space.xs)
+      if !activeProfileSpamCalloutLabels.isEmpty {
+        ProfileAutomatedFunnelCallout(
+          labelValues: activeProfileSpamCalloutLabels,
+          onViewDetails: {
+            selectedAccountLabelID = nil
+            showingAccountLabels = true
+          }
+        )
+        .padding(.top, Space.xs)
       }
 
             // Bio
@@ -919,8 +925,8 @@ struct ProfileHeader: View {
     return viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
   }
 
-  private var showsAutomatedFunnelBioCallout: Bool {
-    AutomatedFunnelLabelPolicy.shouldShowProfileBioCallout(
+  private var activeProfileSpamCalloutLabels: [String] {
+    AutomatedFunnelLabelPolicy.activeProfileCalloutSpamLabels(
       profile: profile,
       policy: moderationPolicy,
       viewerDID: appState.userDID,
@@ -945,10 +951,13 @@ struct ProfileHeader: View {
         return visibleAccountLabels.filter { $0.id == selectedAccountLabelID }
     }
 
-    private var subscribedLabelerDIDs: [String] {
-        let preferences = try? appState.preferencesManager.getLocalPreferences()
-        return ((preferences?.labelers.map { $0.did.didString() } ?? []) + [ReportingService.officialBlueskyDID]).sorted()
-    }
+  private var subscribedLabelerDIDs: [String] {
+    let preferences = try? appState.preferencesManager.getLocalPreferences()
+    let subscribed = preferences?.labelers.map { $0.did.didString() } ?? []
+    let combined = Set(subscribed + [ReportingService.officialBlueskyDID])
+      .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
+    return combined.sorted()
+  }
 
     private var canOfferChat: Bool {
         guard isActiveProfileViewer, !sceneContext.isInvalidated,
