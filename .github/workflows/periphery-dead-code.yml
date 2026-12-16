@@ -36,7 +36,8 @@ permissions:
 jobs:
   periphery-dead-code:
     runs-on: xcode-27
-    timeout-minutes: 60
+    # A cold indexed simulator build compiles both architectures before the scan.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -140,7 +141,8 @@ jobs:
             --report "$VALIDATION_DIR/periphery-report.json" \
             --write-baseline "$VALIDATION_DIR/periphery-baseline-candidate.json"
 
-          scoped_args=()
+          # Bash 3.2 treats an empty array as unset under nounset.
+          check_args=(--check)
           is_initialized="$(python3 -c 'import json; print("true" if json.load(open(".periphery-baseline.json")).get("initialized") else "false")')"
           if [[ "$EVENT_NAME" == "pull_request" && "$is_initialized" != "true" ]]; then
             git diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- 'Catbird/*.swift' 'Catbird/**/*.swift' \
@@ -149,15 +151,14 @@ jobs:
               echo "No changed Swift files in Catbird/ to dead-code check."
               exit 0
             fi
-            scoped_args=(--scoped-files-from "$VALIDATION_DIR/changed-swift-files.txt")
+            check_args+=(--scoped-files-from "$VALIDATION_DIR/changed-swift-files.txt")
           fi
 
           python3 scripts/check_periphery_baseline.py \
             --root "$PWD" \
             --report "$VALIDATION_DIR/periphery-report.json" \
             --baseline .periphery-baseline.json \
-            --check \
-            "${scoped_args[@]}"
+            "${check_args[@]}"
 
       - name: Block baseline ceiling increases on pull requests
         if: github.event_name == 'pull_request'
