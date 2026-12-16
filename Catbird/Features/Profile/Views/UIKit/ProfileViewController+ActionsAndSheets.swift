@@ -1,4 +1,5 @@
 #if os(iOS)
+  import CatbirdShared
   import Petrel
   import SwiftUI
   import UIKit
@@ -115,6 +116,7 @@
       let subscribed =
         Set((try? self.appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? [])
         .union([ReportingService.officialBlueskyDID])
+        .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
       let labels = AccountLabelPresentation.accountLabels(
         profile.labels ?? [],
         subjectDID: profile.did.didString(),

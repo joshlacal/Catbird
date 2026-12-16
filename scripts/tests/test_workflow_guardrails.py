@@ -226,6 +226,17 @@ jobs:
       errors = guardrails.check_workflow(wf_path, root=Path(tmp))
     self.assertEqual(errors, [])
 
+  def test_workflow_lint_covers_all_script_test_directories(self):
+    workflow_lint = (REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml").read_text(encoding="utf-8")
+    self.assertIn('"scripts/**"', workflow_lint)
+    self.assertIn('"ci_scripts/**"', workflow_lint)
+    script_test_dirs = sorted(
+      {p.parent.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "scripts").rglob("test_*.py")}
+    )
+    self.assertGreaterEqual(len(script_test_dirs), 2)
+    for test_dir in script_test_dirs:
+      self.assertIn(f"unittest discover -s {test_dir}", workflow_lint)
+
 
 if __name__ == "__main__":
   unittest.main()
