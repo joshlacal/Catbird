@@ -134,7 +134,7 @@ final class TrendingTopicCardView: TrendingCardControl {
     images: TrendingTopicImages
   ) {
     let signature = AppliedSignature(
-      trendLink: topic.trend.link,
+      trendLink: topic.item.previewKey,
       topicLayout: topic.layout,
       cardLayout: layout,
       size: size,
@@ -150,9 +150,10 @@ final class TrendingTopicCardView: TrendingCardControl {
       return
     }
     appliedSignature = signature
-    trendLink = topic.trend.link
+    trendLink = topic.item.previewKey
     appliedAllowsImageLoading = images.allowsImageLoading
     accessibilityLabel = topic.accessibilityLabel
+    accessibilityHint = topic.item.accessibilityHintText
     func place(_ view: UIView, _ frame: CGRect) {
       let frame = rtl ? CGRect(x: size.width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height) : frame
       // Labels draw lines with a constant line height ("Tight") lower, where SwiftUI's `Text` does.

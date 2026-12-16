@@ -96,6 +96,53 @@ extension AppState {
     }
   }
 
+  /// Batch evaluation for localized cluster trends, registering sample post URIs and sharing
+  /// one preference/labeler/moderation pass across all visible cards.
+  @MainActor
+  func topicArtworks(
+    for clusterTrends: ArraySlice<ClusterTrendItem>
+  ) -> [(preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])] {
+    guard !clusterTrends.isEmpty else { return [] }
+    trendingTopicMediaStore.registerClusterTrends(Array(clusterTrends))
+    guard let inputs = topicPreviewInputs() else {
+      return clusterTrends.map { _ in (TrendingTopicPreview(), []) }
+    }
+    let authorContext = topicAuthorPreviewContext(inputs.token, labelers: inputs.labelers)
+    return clusterTrends.map { trend in
+      let evaluated = evaluateTopicArtwork(
+        for: trend.resolvedFeedURIString,
+        actors: [],
+        inputs: inputs,
+        sharedAuthorContext: authorContext
+      )
+      return (evaluated.preview, evaluated.participants ?? [])
+    }
+  }
+
+  @MainActor
+  func topicArtworks(
+    for items: ArraySlice<TrendingTopicDisplayItem>
+  ) -> [(preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])] {
+    guard !items.isEmpty else { return [] }
+    let clusterItems = items.compactMap(\.clusterTrend)
+    if !clusterItems.isEmpty {
+      trendingTopicMediaStore.registerClusterTrends(clusterItems)
+    }
+    guard let inputs = topicPreviewInputs() else {
+      return items.map { _ in (TrendingTopicPreview(), []) }
+    }
+    let authorContext = topicAuthorPreviewContext(inputs.token, labelers: inputs.labelers)
+    return items.map { item in
+      let evaluated = evaluateTopicArtwork(
+        for: item.previewKey,
+        actors: item.seedActors,
+        inputs: inputs,
+        sharedAuthorContext: authorContext
+      )
+      return (evaluated.preview, evaluated.participants ?? [])
+    }
+  }
+
   @MainActor
   private func evaluateTopicArtwork(
     for link: String,

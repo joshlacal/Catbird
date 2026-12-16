@@ -68,6 +68,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   private static var sharedVideoCardCache: [String: TrendingInterstitialModel.VideoCard] = [:]
   private static var cachedHeaderTexts: (
     typographyKey: Int,
+    topicsTitle: String,
     topics: NSAttributedString,
     videos: NSAttributedString,
     openVideos: NSAttributedString
@@ -338,16 +339,16 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     isRightToLeft ? CGRect(x: width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height) : frame
   }
 
-  private static func headerTexts(for t: TrendingInterstitialTypography) -> (
+  private static func headerTexts(for t: TrendingInterstitialTypography, topicsHeading: String) -> (
     topics: NSAttributedString, videos: NSAttributedString, openVideos: NSAttributedString
   ) {
-    if let cached = cachedHeaderTexts, cached.typographyKey == t.generationKey {
+    if let cached = cachedHeaderTexts, cached.typographyKey == t.generationKey, cached.topicsTitle == topicsHeading {
       return (cached.topics, cached.videos, cached.openVideos)
     }
-    let topics = TrendingInterstitialLayoutEngine.headingText(TrendingInterstitialLayoutEngine.topicsHeading, typography: t)
+    let topics = TrendingInterstitialLayoutEngine.headingText(topicsHeading, typography: t)
     let videos = TrendingInterstitialLayoutEngine.headingText(TrendingInterstitialLayoutEngine.videosHeading, typography: t)
     let openVideos = TrendingInterstitialLayoutEngine.openVideosText(typography: t)
-    cachedHeaderTexts = (t.generationKey, topics, videos, openVideos)
+    cachedHeaderTexts = (t.generationKey, topicsHeading, topics, videos, openVideos)
     return (topics, videos, openVideos)
   }
 
@@ -363,7 +364,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
       return
     }
     let alignment: NSTextAlignment = isRightToLeft ? .right : .left
-    let headers = Self.headerTexts(for: t)
+    let headers = Self.headerTexts(for: t, topicsHeading: model.topicsHeading)
 
     // Header
     headerLabel.attributedText = headers.topics
@@ -649,10 +650,19 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
 
   @objc private func topicCardTapped(_ card: TrendingTopicCardView) {
     guard let link = card.trendLink, let configuration else { return }
-    if let topic = model.topics.first(where: { $0.trend.link == link }),
-       let uri = configuration.appState.seedTrendingFeedPlaceholder(for: topic.trend) {
-      configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
-      return
+    if let topic = model.topics.first(where: { $0.item.previewKey == link }) {
+      switch topic.item {
+      case .community(let trend):
+        if let uri = configuration.appState.seedClusterTrendFeedPlaceholder(for: trend) {
+          configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
+          return
+        }
+      case .global(let trend):
+        if let uri = configuration.appState.seedTrendingFeedPlaceholder(for: trend) {
+          configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
+          return
+        }
+      }
     }
     guard let url = URL(string: link, relativeTo: URL(string: "https://bsky.app")) else { return }
     _ = configuration.sceneContext.urlHandler.handle(url.absoluteURL)
@@ -738,6 +748,18 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
 
   private func optionsMenuItems() -> [UIMenuElement] {
     var items: [UIMenuElement] = []
+    if model.showTopics && model.canSwitchTopicSource {
+      let targetSource: TrendingTopicsSource = model.effectiveSource == .communities ? .global : .communities
+      let title = targetSource == .global
+        ? String(localized: "Show Global Trends", comment: "Menu action to switch Home trending interstitial to Bluesky global trends")
+        : String(localized: "Show Your Communities", comment: "Menu action to switch Home trending interstitial to localized community trends")
+      let imageName = targetSource == .global ? "globe" : "sparkles"
+      items.append(UIAction(title: title, image: UIImage(systemName: imageName)) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.configuration?.appState.appSettings.resolvedTrendingTopicsSource = targetSource
+        }
+      })
+    }
     if model.showTopics {
       items.append(UIAction(title: HideTarget.topics.menuActionTitle, image: UIImage(systemName: "eye.slash")) { [weak self] _ in
         self?.confirmHide(.topics)
@@ -830,18 +852,31 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
       cancelPreviewTasks()
       return
     }
-    appState.prefetchTopicPreviews(
-      trends: configuration.content.trends, displayScale: traitCollection.displayScale, owner: .timeline)
+    switch model.effectiveSource {
+    case .communities:
+      appState.prefetchTopicPreviews(
+        clusterTrends: configuration.content.clusterTrends,
+        displayScale: traitCollection.displayScale,
+        owner: .timeline
+      )
+    case .global:
+      appState.prefetchTopicPreviews(
+        trends: configuration.content.trends,
+        displayScale: traitCollection.displayScale,
+        owner: .timeline
+      )
+    }
     let scope = appState.topicPreviewLabelers + "|" + appState.topicPreviewAppliedLabelers
       + "|\(appState.trendingTopicMediaStore.revision)|"
     var identities = Set<String>()
     for topic in model.topics {
-      let link = topic.trend.link
+      let link = topic.item.previewKey
+      let sampleURIs = topic.item.samplePostURIs
       let identity = scope + link
       identities.insert(identity)
       guard previewTasks[identity] == nil else { continue }
       previewTasks[identity] = Task { @MainActor [weak self] in
-        await appState.loadTopicPreview(for: link)
+        await appState.loadTopicPreview(for: link, sampleURIs: sampleURIs.isEmpty ? nil : sampleURIs)
         self?.previewTasks[identity] = nil
       }
     }

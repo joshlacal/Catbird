@@ -1067,11 +1067,20 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// hosting view: that view's state is lost whenever the collection view is
     /// rebuilt (theme/font change, cell reuse), and `thevids` returns a different
     /// set on every request, so refetching on reappear visibly reshuffles videos.
-    private var trendingContent = TrendingFeedContent()
+    static let trendingContentDidChangeNotification = Notification.Name("FeedStateManager.trendingContentDidChange")
+
+    private var trendingContent = TrendingFeedContent() {
+        didSet {
+            guard oldValue != trendingContent else { return }
+            NotificationCenter.default.post(name: Self.trendingContentDidChangeNotification, object: self)
+        }
+    }
     private var trendingRequestID: String?
     private var trendingLoadedAt: Date?
     private var trendingTrendsVersion: UInt64?
     private var trendingTrendsFetchedAt: Date?
+    private var trendingClusterTrendsVersion: UInt64?
+    private var trendingClusterTrendsFetchedAt: Date?
     private var trendingVideosVersion: UInt64?
     private var trendingVideosFetchedAt: Date?
     private var trendingStoreInvalidationVersion: UInt64?
@@ -1079,6 +1088,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingInvalidated = false
     private var activeTrendingLoads = 0
     private var trendingRefreshTask: Task<Void, Never>?
+    private var lastTrendingDisplayScale: CGFloat?
     @ObservationIgnored private var trendingCacheObserverID: UUID?
 
     /// How long a loaded trending set stays on screen before a reappear refetches it.
@@ -1093,6 +1103,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// `force` (pull to refresh) fetches new lists even when Search or an earlier load fetched some within
     /// `TrendingTopicListCache.freshAge`. A pull whose load was cancelled still forces the next appear.
     func loadTrendingIfNeeded(requestID: String, displayScale: CGFloat, force: Bool = false) async {
+        lastTrendingDisplayScale = displayScale
         guard await isTrendingEligibleFeed() else {
             guard !Task.isCancelled else { return }
             appState.cancelTopicPreviewPrefetch(owner: .timeline)
@@ -1108,14 +1119,19 @@ final class FeedStateManager: StateInvalidationSubscriber {
             adoptCachedTrending(for: requestID, displayScale: displayScale, now: now)
         }
         guard force || shouldReloadTrending(for: requestID, now: now) else {
-            appState.prefetchTrendingFeedGenerators(for: trendingContent.trends)
-            appState.prefetchTopicPreviews(trends: trendingContent.trends, displayScale: displayScale, owner: .timeline)
+            prefetchActiveTimelinePreviews(for: trendingContent, displayScale: displayScale)
+            TrendingFeedContent.refreshClusterTrendsInBackgroundIfNeeded(
+                appState: appState, displayScale: displayScale, force: false
+            )
             return
         }
 
         let seededTrends = (!force && trendingRequestID == requestID) ? trendingContent.trends : []
         let seededTrendsVersion = (!force && trendingRequestID == requestID) ? trendingTrendsVersion : nil
         let seededTrendsFetchedAt = (!force && trendingRequestID == requestID) ? trendingTrendsFetchedAt : nil
+        let seededClusterTrends = (!force && trendingRequestID == requestID) ? trendingContent.clusterTrends : []
+        let seededClusterTrendsVersion = (!force && trendingRequestID == requestID) ? trendingClusterTrendsVersion : nil
+        let seededClusterTrendsFetchedAt = (!force && trendingRequestID == requestID) ? trendingClusterTrendsFetchedAt : nil
         let seededVideos = (!force && trendingRequestID == requestID) ? trendingContent.videos : []
         let seededVideosVersion = (!force && trendingRequestID == requestID) ? trendingVideosVersion : nil
         let seededVideosFetchedAt = (!force && trendingRequestID == requestID) ? trendingVideosFetchedAt : nil
@@ -1137,6 +1153,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendingLoadedAt = nil
             trendingTrendsVersion = nil
             trendingTrendsFetchedAt = nil
+            trendingClusterTrendsVersion = nil
+            trendingClusterTrendsFetchedAt = nil
             trendingVideosVersion = nil
             trendingVideosFetchedAt = nil
             trendingStoreInvalidationVersion = nil
@@ -1144,6 +1162,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             return
         }
         let cachedTrends = appState.isAccountSwitchSuspended ? nil : store.cachedTrends(for: viewerDID)
+        let cachedClusterTrends = appState.isAccountSwitchSuspended ? nil : store.cachedClusterTrends(for: viewerDID)
         let cachedVideos = appState.isAccountSwitchSuspended ? nil : store.cachedVideos(for: viewerDID)
 
         var resolved = outcome.content
@@ -1168,6 +1187,27 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendsVersion = seededTrendsVersion ?? cachedTrends.version
             trendsFetchedAt = seededTrendsFetchedAt ?? cachedTrends.fetchedAt
             trendsSucceeded = false
+        }
+
+        var clusterTrendsVersion: UInt64?
+        var clusterTrendsFetchedAt: Date?
+        if appState.appSettings.showTrendingTopics {
+            if let cachedClusterTrends {
+                let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+                let prepared = ClusterTrendFilter.prepare(cachedClusterTrends.trends, mutedWords: mutedWords)
+                resolved.clusterTrends = prepared
+                clusterTrendsVersion = cachedClusterTrends.version
+                clusterTrendsFetchedAt = cachedClusterTrends.fetchedAt
+                if !prepared.isEmpty {
+                    store.registerClusterTrends(prepared)
+                }
+            } else if !force, !seededClusterTrends.isEmpty {
+                resolved.clusterTrends = seededClusterTrends
+                clusterTrendsVersion = seededClusterTrendsVersion
+                clusterTrendsFetchedAt = seededClusterTrendsFetchedAt
+            }
+        } else {
+            resolved.clusterTrends = []
         }
 
         var videosVersion: UInt64?
@@ -1195,12 +1235,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingRequestID = requestID
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
+        trendingClusterTrendsVersion = clusterTrendsVersion
+        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
         trendingStoreInvalidationVersion = store.lists.invalidationVersion
         trendingStoreHardInvalidationVersion = store.lists.hardInvalidationVersion
         trendingLoadedAt = (trendsSucceeded && videosSucceeded) ? Date() : nil
         trendingInvalidated = false
+        prefetchActiveTimelinePreviews(for: resolved, displayScale: displayScale)
     }
 
     private func handleSharedTrendingCacheUpdate(for accountDID: String) {
@@ -1212,7 +1255,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
               let requestID = trendingRequestID else {
             return
         }
-        adoptCachedTrending(for: requestID, displayScale: nil, now: Date())
+        adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
     }
 
     private func adoptCachedTrending(for requestID: String, displayScale: CGFloat?, now: Date) {
@@ -1232,6 +1275,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var updated = (isSameRequest && !wasHardInvalidated) ? trendingContent : TrendingFeedContent()
         var trendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingTrendsVersion : nil
         var trendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingTrendsFetchedAt : nil
+        var clusterTrendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsVersion : nil
+        var clusterTrendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsFetchedAt : nil
         var videosVersion = (isSameRequest && !wasHardInvalidated) ? trendingVideosVersion : nil
         var videosFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingVideosFetchedAt : nil
         var trendsAreFresh = false
@@ -1252,11 +1297,31 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 }
                 trendsAreFresh = cached.isFresh
             }
+            if let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
+                let wouldDowngrade = !cachedCluster.isFresh
+                    && (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt < $0 } ?? false)
+                let isNewer = (clusterTrendsVersion != cachedCluster.version)
+                    || (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt > $0 } ?? false)
+                if !wouldDowngrade && isNewer {
+                    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+                    let prepared = ClusterTrendFilter.prepare(cachedCluster.trends, mutedWords: mutedWords)
+                    updated.clusterTrends = prepared
+                    clusterTrendsVersion = cachedCluster.version
+                    clusterTrendsFetchedAt = cachedCluster.fetchedAt
+                    if !prepared.isEmpty {
+                        appState.trendingTopicMediaStore.registerClusterTrends(prepared)
+                    }
+                    changed = true
+                }
+            }
         } else {
-            if !updated.trends.isEmpty { changed = true }
+            if !updated.trends.isEmpty || !updated.clusterTrends.isEmpty { changed = true }
             updated.trends = []
+            updated.clusterTrends = []
             trendsVersion = nil
             trendsFetchedAt = nil
+            clusterTrendsVersion = nil
+            clusterTrendsFetchedAt = nil
             trendsAreFresh = true
         }
 
@@ -1290,6 +1355,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingRequestID = requestID
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
+        trendingClusterTrendsVersion = clusterTrendsVersion
+        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
 
@@ -1306,10 +1373,28 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
         }
 
-        if !updated.trends.isEmpty {
-            appState.prefetchTrendingFeedGenerators(for: updated.trends)
-            if let displayScale {
-                appState.prefetchTopicPreviews(trends: updated.trends, displayScale: displayScale, owner: .timeline)
+        prefetchActiveTimelinePreviews(for: updated, displayScale: displayScale)
+    }
+
+    private func prefetchActiveTimelinePreviews(for content: TrendingFeedContent, displayScale: CGFloat?) {
+        if !content.trends.isEmpty {
+            appState.prefetchTrendingFeedGenerators(for: content.trends)
+        }
+        if !content.clusterTrends.isEmpty {
+            appState.trendingTopicMediaStore.registerClusterTrends(content.clusterTrends)
+        }
+        guard let displayScale else { return }
+        let effectiveSource = ClusterTrendFilter.effectiveSource(
+            requested: appState.appSettings.resolvedTrendingTopicsSource,
+            clusterTrends: content.clusterTrends,
+            isClusterTrendsAvailable: !content.clusterTrends.isEmpty
+        )
+        switch effectiveSource {
+        case .communities where !content.clusterTrends.isEmpty:
+            appState.prefetchTopicPreviews(clusterTrends: content.clusterTrends, displayScale: displayScale, owner: .timeline)
+        case .communities, .global:
+            if !content.trends.isEmpty {
+                appState.prefetchTopicPreviews(trends: content.trends, displayScale: displayScale, owner: .timeline)
             }
         }
     }
@@ -1322,6 +1407,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingLoadedAt = nil
         trendingTrendsVersion = nil
         trendingTrendsFetchedAt = nil
+        trendingClusterTrendsVersion = nil
+        trendingClusterTrendsFetchedAt = nil
         trendingVideosVersion = nil
         trendingVideosFetchedAt = nil
         trendingStoreInvalidationVersion = nil

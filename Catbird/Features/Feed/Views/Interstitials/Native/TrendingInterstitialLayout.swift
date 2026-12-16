@@ -61,18 +61,35 @@ struct TrendingInterstitialLayoutInput: Hashable, @unchecked Sendable {
 
   let width: CGFloat
   let typography: TrendingInterstitialTypography
+  let topicsHeading: String
   /// Shown topic cards; empty when the topics section is hidden.
   let topics: [Topic]
   let videos: Videos
 
+  init(
+    width: CGFloat,
+    typography: TrendingInterstitialTypography,
+    topicsHeading: String = TrendingInterstitialLayoutEngine.topicsHeading,
+    topics: [Topic],
+    videos: Videos
+  ) {
+    self.width = width
+    self.typography = typography
+    self.topicsHeading = topicsHeading
+    self.topics = topics
+    self.videos = videos
+  }
+
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.width == rhs.width && lhs.typography.generationKey == rhs.typography.generationKey
+      && lhs.topicsHeading == rhs.topicsHeading
       && lhs.topics == rhs.topics && lhs.videos == rhs.videos
   }
 
   func hash(into hasher: inout Hasher) {
     hasher.combine(width)
     hasher.combine(typography.generationKey)
+    hasher.combine(topicsHeading)
     hasher.combine(topics)
     hasher.combine(videos)
   }
@@ -221,6 +238,9 @@ enum TrendingInterstitialLayoutEngine {
   static var topicsHeading: String {
     String(localized: "Trending on Bluesky", comment: "Section heading for trending topics in the feed")
   }
+  static var communitiesTopicsHeading: String {
+    String(localized: "Trending in Your Communities", comment: "Section heading for localized community trending topics in the feed")
+  }
   static var videosHeading: String {
     String(localized: "Trending Videos", comment: "Section heading for trending videos in the feed")
   }
@@ -235,7 +255,7 @@ enum TrendingInterstitialLayoutEngine {
     var y = m.verticalPadding
 
     let header = sectionHeader(
-      title: topicsHeading, actionSize: CGSize(width: m.optionsButtonSide, height: m.optionsButtonSide),
+      title: input.topicsHeading, actionSize: CGSize(width: m.optionsButtonSide, height: m.optionsButtonSide),
       width: input.width, typography: t)
     let headerLayout = header.offset(by: y)
     y += header.height

@@ -12,6 +12,7 @@ import Petrel
 @MainActor
 final class TrendingTopicListCache {
   typealias Trend = AppBskyUnspeccedDefs.TrendView
+  typealias ClusterTrend = ClusterTrendItem
   typealias Video = AppBskyFeedDefs.FeedViewPost
 
   /// How long a list fetched in this session skips the network.
@@ -19,6 +20,13 @@ final class TrendingTopicListCache {
 
   struct CachedTrends: Equatable {
     let trends: [Trend]
+    let fetchedAt: Date
+    let version: UInt64
+    let isFresh: Bool
+  }
+
+  struct CachedClusterTrends: Equatable {
+    let trends: [ClusterTrend]
     let fetchedAt: Date
     let version: UInt64
     let isFresh: Bool
@@ -50,8 +58,10 @@ final class TrendingTopicListCache {
   private let disk: TrendingTopicsDiskCache
   private let now: () -> Date
   private var trends: [String: Cached<Trend>] = [:]
+  private var clusterTrends: [String: Cached<ClusterTrend>] = [:]
   private var videos: [String: Cached<Video>] = [:]
   private var trendsInFlight: [String: InFlight<Trend>] = [:]
+  private var clusterTrendsInFlight: [String: InFlight<ClusterTrend>] = [:]
   private var videosInFlight: [String: InFlight<Video>] = [:]
   private var listObservers: [UUID: ListObserver] = [:]
   private var nextVersion: UInt64 = 0
@@ -141,6 +151,58 @@ final class TrendingTopicListCache {
     notifyObservers(for: accountDID)
   }
 
+  // MARK: Cluster Trends
+
+  /// This account's localized cluster trends from memory, else from disk (up to `TrendingTopicsDiskCache.maxAge` old).
+  func cachedClusterTrends(for accountDID: String) -> CachedClusterTrends? {
+    guard !accountDID.isEmpty else { return nil }
+    if let memory = clusterTrends[accountDID] {
+      if now().timeIntervalSince(memory.fetchedAt) < TrendingTopicsDiskCache.maxAge {
+        return CachedClusterTrends(
+          trends: memory.value,
+          fetchedAt: memory.fetchedAt,
+          version: memory.version,
+          isFresh: isFresh(memory.fetchedAt)
+        )
+      }
+      clusterTrends[accountDID] = nil
+    }
+    guard let stored = disk.loadClusterTrends(accountDID: accountDID) else { return nil }
+    let version = allocateVersion()
+    clusterTrends[accountDID] = Cached(value: stored.trends, fetchedAt: stored.savedAt, version: version)
+    return CachedClusterTrends(
+      trends: stored.trends,
+      fetchedAt: stored.savedAt,
+      version: version,
+      isFresh: isFresh(stored.savedAt)
+    )
+  }
+
+  func fetchOrCoalesceClusterTrends(
+    for accountDID: String,
+    force: Bool = false,
+    fetch: @escaping @MainActor () async throws -> [ClusterTrend]
+  ) async throws -> [ClusterTrend] {
+    if !force, let cached = cachedClusterTrends(for: accountDID), cached.isFresh {
+      return cached.trends
+    }
+    return try await coalesce(\.clusterTrendsInFlight, accountDID: accountDID, fetch: fetch) { cache, list in
+      cache.storeClusterTrends(list, for: accountDID)
+    }
+  }
+
+  private func storeClusterTrends(_ list: [ClusterTrend], for accountDID: String) {
+    guard !accountDID.isEmpty else { return }
+    let fetchedAt = now()
+    clusterTrends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: allocateVersion())
+    if list.isEmpty {
+      disk.removeClusterTrends(accountDID: accountDID)
+    } else {
+      disk.storeClusterTrends(list, accountDID: accountDID, savedAt: fetchedAt)
+    }
+    notifyObservers(for: accountDID)
+  }
+
   // MARK: Videos (memory only)
 
   func cachedVideos(for accountDID: String) -> CachedVideos? {
@@ -180,8 +242,10 @@ final class TrendingTopicListCache {
   /// an account is suspended or retired.
   func invalidate() {
     trends.removeAll()
+    clusterTrends.removeAll()
     videos.removeAll()
     trendsInFlight.removeAll()
+    clusterTrendsInFlight.removeAll()
     videosInFlight.removeAll()
     trustedSince = now()
     invalidationVersion &+= 1
@@ -264,6 +328,18 @@ extension TrendingTopicMediaStore {
     fetch: @escaping @MainActor () async throws -> [TrendingTopicListCache.Trend]
   ) async throws -> [TrendingTopicListCache.Trend] {
     try await lists.fetchOrCoalesceTrends(for: accountDID, force: force, fetch: fetch)
+  }
+
+  func cachedClusterTrends(for accountDID: String) -> TrendingTopicListCache.CachedClusterTrends? {
+    lists.cachedClusterTrends(for: accountDID)
+  }
+
+  func fetchOrCoalesceClusterTrends(
+    for accountDID: String,
+    force: Bool = false,
+    fetch: @escaping @MainActor () async throws -> [TrendingTopicListCache.ClusterTrend]
+  ) async throws -> [TrendingTopicListCache.ClusterTrend] {
+    try await lists.fetchOrCoalesceClusterTrends(for: accountDID, force: force, fetch: fetch)
   }
 
   func cachedVideos(for accountDID: String) -> TrendingTopicListCache.CachedVideos? {

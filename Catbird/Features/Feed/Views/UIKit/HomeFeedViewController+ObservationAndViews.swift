@@ -19,8 +19,7 @@
 
     func scheduleTrendingLoadIfNeeded() {
       guard let manager = self.stateManager else { return }
-      let requestID =
-        "\(self.appState.userDID)|\(manager.currentFeedType.identifier)|\(self.appState.appSettings.showTrendingTopics)|\(self.appState.appSettings.showTrendingVideos)"
+      let requestID = self.trendingRequestID(for: manager)
       self.feedController?.setTrendingContent(manager.trendingContent(for: requestID))
       guard self.lastLoadedTrendingRequestID != requestID else { return }
       self.lastLoadedTrendingRequestID = requestID
@@ -32,6 +31,10 @@
         guard !Task.isCancelled, self.stateManager === manager else { return }
         self.feedController?.setTrendingContent(manager.trendingContent(for: requestID))
       }
+    }
+
+    private func trendingRequestID(for manager: FeedStateManager) -> String {
+      "\(self.appState.userDID)|\(manager.currentFeedType.identifier)|\(self.appState.appSettings.showTrendingTopics)|\(self.appState.appSettings.showTrendingVideos)"
     }
 
     func scheduleReconnectRetryIfNeeded() {
@@ -226,8 +229,11 @@
       self.lastKnownFirstPostID = manager.posts.first?.id
       self.feedPostsObserver = UIKitStateObserver(
         observing: manager,
-        tracking: { stateManager in
+        tracking: { [weak self] stateManager in
           _ = (stateManager.posts.count, stateManager.posts.first?.id, stateManager.reconnectRetryKey)
+          if let self {
+            _ = stateManager.trendingContent(for: self.trendingRequestID(for: stateManager))
+          }
         },
         onChange: { [weak self] stateManager in
           guard let self else { return }
@@ -238,6 +244,9 @@
             self.lastKnownFirstPostID = firstID
             self.handlePostsUpdated(stateManager.posts)
           }
+          self.feedController?.setTrendingContent(
+            stateManager.trendingContent(for: self.trendingRequestID(for: stateManager))
+          )
           self.scheduleReconnectRetryIfNeeded()
         }
       )
