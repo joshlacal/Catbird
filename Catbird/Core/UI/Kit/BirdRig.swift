@@ -13,7 +13,7 @@ import RealityKit
 import simd
 
 /// Pure computed eye-lid and squint angles produced by `BirdRig.resolvedEyeState(for:)`.
-/// Exposed as a value type so unit tests can verify exact `v5` staging invariants
+/// Exposed as a value type so unit tests can verify eyelid staging
 /// without needing a live RealityKit scene.
 struct BirdRigEyeState: Equatable, Sendable {
   let lidUpperLDeg: Float
@@ -21,7 +21,8 @@ struct BirdRigEyeState: Equatable, Sendable {
   let lidLowerLDeg: Float
   let lidLowerRDeg: Float
   let squintArcEnabled: Bool
-  let squintArcDeg: Float
+  let blinkArcL: Bool
+  let blinkArcR: Bool
 }
 
 /// Snapshot of which rig prims and materials were found on the loaded model
@@ -58,53 +59,79 @@ final class BirdRig {
       let next = SIMD2<Float>(yawRad, pitchRad)
       if let last = lastAppliedGaze, simd_length(last - next) < 1e-4 { return }
       lastAppliedGaze = next
-      entity.orientation = rest
+      entity.orientation =
+        rest
         * simd_quatf(angle: yawRad, axis: [0, 1, 0])
         * simd_quatf(angle: pitchRad, axis: [1, 0, 0])
     }
   }
 
-  let lidUpperL: Joint?
-  let lidUpperR: Joint?
-  let lidLowerL: Joint?
-  let lidLowerR: Joint?
-  let squintArcL: Joint?
-  let squintArcR: Joint?
+  /// The closed lines follow the surface of the cheek. Their USD rest scale
+  /// keeps them inside the face until the rig takes ownership of visibility.
+  @MainActor
+  private final class Eye {
+    let globe: Joint?
+    let gaze: Joint?
+    let upper: Joint?
+    let lower: Joint?
+    let happy: Joint?
+    let blink: Joint?
+
+    init(_ side: String, bind: (String) -> Joint?) {
+      globe = bind("Eye" + side)
+      gaze = bind("Eye" + side + "Gaze")
+      upper = bind("LidUpper" + side)
+      lower = bind("LidLower" + side)
+      happy = bind("SquintArc" + side)
+      blink = bind("BlinkArc" + side)
+      for line in [happy, blink] {
+        line?.entity.isEnabled = false
+        line?.entity.scale = .one
+      }
+      upper?.entity.isEnabled = false
+      lower?.entity.isEnabled = false
+    }
+
+    func apply(top: Float, bottom: Float, smiling: Bool, closed: Bool) {
+      func show(_ joint: Joint?, _ visible: Bool) {
+        guard let entity = joint?.entity, entity.isEnabled != visible else { return }
+        entity.isEnabled = visible
+      }
+      let open = !smiling && !closed
+      show(globe, open)
+      show(gaze, open)
+      show(upper, open && top > 0.3)
+      show(lower, open && bottom < -0.3)
+      show(happy, smiling)
+      show(blink, closed)
+      if open {
+        upper?.setLocalRotation(xDeg: top)
+        lower?.setLocalRotation(xDeg: bottom)
+      }
+    }
+  }
+
+  private let left: Eye
+  private let right: Eye
+  private var lastEyes: BirdRigEyeState?
   let beakUpper: Joint?
   let beakLower: Joint?
-  let eyeGazeL: Joint?
-  let eyeGazeR: Joint?
   let body: BirdBodyRig?
   let diagnostics: BirdRigDiagnostics
 
   init(bird: Entity) {
+    var allPairs: [(String, Joint?)] = []
     func bind(_ name: String) -> Joint? {
-      bird.findEntity(named: name).map { Joint(name: name, entity: $0) }
+      let joint = bird.findEntity(named: name).map { Joint(name: name, entity: $0) }
+      allPairs.append((name, joint))
+      return joint
     }
 
     body = BirdBodyRig(bird: bird)
-    lidUpperL = bind("LidUpperL")
-    lidUpperR = bind("LidUpperR")
-    lidLowerL = bind("LidLowerL")
-    lidLowerR = bind("LidLowerR")
-    squintArcL = bind("SquintArcL")
-    squintArcR = bind("SquintArcR")
+    left = Eye("L", bind: bind)
+    right = Eye("R", bind: bind)
     beakUpper = bind("BeakUpper")
     beakLower = bind("BeakLower")
-    eyeGazeL = bind("EyeLGaze")
-    eyeGazeR = bind("EyeRGaze")
-
-    // SquintArc starts disabled at rest so zero stray pixels or GPU draw work occur.
-    squintArcL?.entity.isEnabled = false
-    squintArcR?.entity.isEnabled = false
-
-    let allPairs: [(String, Joint?)] = [
-      ("LidUpperL", lidUpperL), ("LidUpperR", lidUpperR),
-      ("LidLowerL", lidLowerL), ("LidLowerR", lidLowerR),
-      ("SquintArcL", squintArcL), ("SquintArcR", squintArcR),
-      ("BeakUpper", beakUpper), ("BeakLower", beakLower),
-      ("EyeLGaze", eyeGazeL), ("EyeRGaze", eyeGazeR),
-    ]
     let bodyNames = ["Breast", "HeadTurn", "Spine/Neck", "WingL", "WingR", "Tail", "FootL", "FootR"]
     let bound = (body == nil ? [] : bodyNames) + allPairs.compactMap { $0.1 != nil ? $0.0 : nil }
     let missing = (body == nil ? bodyNames : []) + allPairs.compactMap { $0.1 == nil ? $0.0 : nil }
@@ -126,13 +153,8 @@ final class BirdRig {
     )
   }
 
-  /// Eye movements in the face’s local coordinates.
-  /// - `blink`: `LidUpper` `0° → +82°`, `LidLower` `0° → -64°`, `SquintArc` disabled at `0°`
-  /// - `sleepy` / `sleepyLoaf`: `LidUpper` `0° → +46°` / `+53°`, `LidLower` `0°`
-  /// - `happySquint` (`s ∈ 0...1`):
-  ///   - Close to the blink rim, then tuck it below the cheek.
-  ///   - As soon as the eye is covered, reveal the smile near its final
-  ///     angle so the face has no blank frame while the arc moves into place.
+  /// The happy arc takes precedence over an overlapping blink. Until the
+  /// switch, rotate the lids together so the globe is always covered.
   nonisolated static func resolvedEyeState(for pose: BirdPose) -> BirdRigEyeState {
     let s = min(max(pose.happySquint, 0), 1)
     let droopDeg = min(max(pose.lidDroopDeg, 0), 53)
@@ -150,7 +172,6 @@ final class BirdRig {
     let lidLowerR = lowerVisible * max(blinkR, lowerClose) * -64
 
     let arcEnabled = squintCloseDeg >= 120
-    let arcDeg = arcEnabled ? -76 - 10 * BirdMotionCore.smoothstep(0.49, 1, s) : 0
 
     return BirdRigEyeState(
       lidUpperLDeg: lidUpperL,
@@ -158,7 +179,8 @@ final class BirdRig {
       lidLowerLDeg: lidLowerL,
       lidLowerRDeg: lidLowerR,
       squintArcEnabled: arcEnabled,
-      squintArcDeg: arcDeg
+      blinkArcL: !arcEnabled && blinkL >= 0.84,
+      blinkArcR: !arcEnabled && blinkR >= 0.84
     )
   }
 
@@ -166,22 +188,14 @@ final class BirdRig {
   func apply(_ pose: BirdPose) {
     body?.apply(pose)
     let eyes = Self.resolvedEyeState(for: pose)
-    lidUpperL?.setLocalRotation(xDeg: eyes.lidUpperLDeg)
-    lidUpperR?.setLocalRotation(xDeg: eyes.lidUpperRDeg)
-    lidLowerL?.setLocalRotation(xDeg: eyes.lidLowerLDeg)
-    lidLowerR?.setLocalRotation(xDeg: eyes.lidLowerRDeg)
-
-    if let sqL = squintArcL {
-      if sqL.entity.isEnabled != eyes.squintArcEnabled {
-        sqL.entity.isEnabled = eyes.squintArcEnabled
-      }
-      sqL.setLocalRotation(xDeg: eyes.squintArcDeg)
-    }
-    if let sqR = squintArcR {
-      if sqR.entity.isEnabled != eyes.squintArcEnabled {
-        sqR.entity.isEnabled = eyes.squintArcEnabled
-      }
-      sqR.setLocalRotation(xDeg: eyes.squintArcDeg)
+    if eyes != lastEyes {
+      left.apply(
+        top: eyes.lidUpperLDeg, bottom: eyes.lidLowerLDeg,
+        smiling: eyes.squintArcEnabled, closed: eyes.blinkArcL)
+      right.apply(
+        top: eyes.lidUpperRDeg, bottom: eyes.lidLowerRDeg,
+        smiling: eyes.squintArcEnabled, closed: eyes.blinkArcR)
+      lastEyes = eyes
     }
 
     let open = min(max(pose.beakOpen, 0), 1)
@@ -191,7 +205,7 @@ final class BirdRig {
     let maxGaze = BirdMotionCore.maxGazeLeadRad
     let gx = min(max(pose.gazeLead.x, -maxGaze), maxGaze)
     let gy = min(max(pose.gazeLead.y, -maxGaze), maxGaze)
-    eyeGazeL?.setLocalGaze(yawRad: gx, pitchRad: gy)
-    eyeGazeR?.setLocalGaze(yawRad: gx, pitchRad: gy)
+    left.gaze?.setLocalGaze(yawRad: gx, pitchRad: gy)
+    right.gaze?.setLocalGaze(yawRad: gx, pitchRad: gy)
   }
 }

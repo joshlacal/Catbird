@@ -163,3 +163,9 @@ On iPhone and iPad, make reading continuity an optional device setting under Fee
 Keep the post identity, offset and timestamp on the device, separated by account, feed and iPad window. Limit the history to 32 positions, ignore positions older than a day and clear them when the switch is turned off. The app can search up to four additional pages through normal filtering. If the post is gone or too far back, open at the latest posts. Any new scroll takes precedence.
 
 This choice is provisional until merge. Change the supported feeds in FetchType.supportsReadingPosition and the retention window in FeedReadingPosition. No server migration is involved.
+
+## Sign-in mascot · Share the RealityKit camera with a sculpted perch
+
+Perch.usdz sits beside the bird under its existing camera and receives the same studio environment. Only sign-in requests the wider stage. The branch continues off both edges, and the small sprig at left leaves open sky in front of the bill. Its pivots follow the existing frame loop, pause with the scene and return to rest under Reduce Motion. The material carries soft shading at the rest positions of the toes. This is reversible before merge. Compare the bare silhouette with the debug argument `-CatbirdBarePerch YES`.
+
+Use a close portrait of the standing master for Icon Composer and the five character alternates. Keep the Classic marks intact. Render the singing and sleeping expressions with the same facial controls as the model. Check the compiled app icon as well as the Settings previews because Icon Composer applies its own transforms.

@@ -178,30 +178,38 @@ struct LoginView: View {
                     LaunchHandoffBackdrop(progress: launchHandoffProgress)
                 }
 
-                // Main content scroll view
-                ScrollView {
-                    VStack(spacing: adaptiveSpacing(geometry)) {
-                    // Logo/Header Area
-                    ZStack(alignment: .topLeading) {
-                        // Center logo and text
-                        VStack(spacing: adaptiveSpacing(geometry, factor: 0.4)) {
-                            // Live 3D mascot: drag to spin, tap to bounce.
-                            BirdSpinner(
-                                size: birdSize(geometry),
-                                role: .companion,
-                                mood: loginBirdMood,
-                                emote: loginBirdEmote,
-                                attention: loginBirdAttention,
-                                greetsOnAppear: !arrivesFromLoadingScreen,
-                                onAwake: {
-                                    signInBirdIsLive = true
-                                    finishLaunchHandoffIfReady()
-                                    greetStarterPackIfReady()
-                                }
-                            )
-                                .accessibilityHidden(true)
-                                .padding(.bottom, adaptiveSpacing(geometry, factor: 0.2))
-                                .launchHandoffBird(active: arrivesFromLoadingScreen, progress: launchHandoffProgress, screenMidY: screenMidY(geometry))
+        // Main content scroll view
+        ScrollView {
+          VStack(spacing: adaptiveSpacing(geometry)) {
+            if authMode == .selection {
+              Spacer(minLength: 0)
+                .frame(maxHeight: geometry.size.height * 0.08)
+            }
+            // Logo/Header Area
+            ZStack(alignment: .topLeading) {
+              // Center logo and text
+              VStack(spacing: adaptiveSpacing(geometry, factor: 0.4)) {
+                // The perch stays at rest as the bird reacts to touch.
+                BirdSpinner(
+                  size: birdSize(geometry),
+                  role: .companion,
+                  perchWidth: geometry.size.width,
+                  mood: loginBirdMood,
+                  emote: loginBirdEmote,
+                  attention: loginBirdAttention,
+                  greetsOnAppear: !arrivesFromLoadingScreen,
+                  onAwake: {
+                    signInBirdIsLive = true
+                    finishLaunchHandoffIfReady()
+                    greetStarterPackIfReady()
+                  }
+                )
+                .accessibilityHidden(true)
+                .launchHandoffBird(
+                  active: arrivesFromLoadingScreen,
+                  progress: launchHandoffProgress,
+                  screenMidY: screenMidY(geometry)
+                )
                             
                             VStack(spacing: 3) {
                                 Text(verbatim: "Catbird")
@@ -1260,14 +1268,15 @@ struct LoginView: View {
         return geometry.frame(in: .global).midY + (insets.bottom - insets.top) / 2
     }
 
-    /// The bird steps back when choosing a provider so the provider list, the
-    /// action button and the policy links all fit on one screen.
-    private func birdSize(_ geometry: GeometryProxy) -> CGFloat {
-        let isChoosingProvider = authMode == .signup
-            || authMode == .advanced
-            || (authMode == .login && showLoginProviderPicker)
-        return adaptiveSize(geometry, base: isChoosingProvider ? 180 : 250, min: isChoosingProvider ? 96 : 120)
-    }
+  /// The bird steps back when choosing a provider so the provider list, the
+  /// action button and the policy links all fit on one screen.
+  private func birdSize(_ geometry: GeometryProxy) -> CGFloat {
+    let isChoosingProvider =
+      authMode == .signup
+      || authMode == .advanced
+      || (authMode == .login && showLoginProviderPicker)
+    return adaptiveSize(geometry, base: isChoosingProvider ? 180 : 300, min: isChoosingProvider ? 96 : 156)
+  }
 
     private var providerSelection: Binding<AccountProviderChoice> {
         Binding(

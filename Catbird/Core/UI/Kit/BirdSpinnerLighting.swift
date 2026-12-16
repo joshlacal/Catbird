@@ -46,7 +46,7 @@ enum BirdSpinnerLighting {
     /// The matte head, the eyes and everything else. The glossy-only terms
     /// also light the diffuse head here; half strength keeps their highlights
     /// without flattening the body shading.
-    static let body = Look(sky: 1, glossy: 0.5, sun: 1, name: "BirdSpinnerStudio")
+    static let body = Look(sky: 1, glossy: 0.5, sun: 0.86, name: "BirdSpinnerStudio")
     /// The beak: the glossy world at full strength and a fraction of the sky,
     /// so its reflections stay dark and its top keeps a soft sheen. The sun
     /// is turned down so the sheen never tightens into a hot spot.
@@ -61,11 +61,11 @@ enum BirdSpinnerLighting {
   // MARK: Blender scene values
 
   /// Diffuse world colour overhead and underneath (Blender `Mix.001`).
-  private static let skyTop = SIMD3<Float>(0.80, 0.90, 1.00)
-  private static let skyBottom = SIMD3<Float>(0.22, 0.52, 1.00)
+  private static let skyTop = SIMD3<Float>(0.88, 0.93, 1.00)
+  private static let skyBottom = SIMD3<Float>(0.37, 0.56, 0.89)
   /// Diffuse world strength overhead and underneath (Blender `Map Range.003`).
   private static let skyTopStrength: Float = 0.58
-  private static let skyBottomStrength: Float = 0.72
+  private static let skyBottomStrength: Float = 0.56
 
   /// Glossy world colour (Blender `Mix.002` B).
   private static let glossyColor = SIMD3<Float>(0.92, 0.95, 1.00)
@@ -161,8 +161,9 @@ enum BirdSpinnerLighting {
       let image = CGImage(
         width: width, height: height, bitsPerComponent: 32, bitsPerPixel: 128,
         bytesPerRow: width * 16, space: space,
-        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue
-          | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+        bitmapInfo: CGBitmapInfo(
+          rawValue: CGImageAlphaInfo.noneSkipLast.rawValue
+            | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
         provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     else { throw CocoaError(.featureUnsupported) }
     return image

@@ -50,6 +50,7 @@ struct BirdSpinner: View {
     case companion
   }
 
+  private var perchWidth: CGFloat?
   var size: CGFloat = 120
   var role: Role = .loading
   var mood: BirdMood = .neutral
@@ -85,12 +86,14 @@ struct BirdSpinner: View {
   init(
     size: CGFloat = 120,
     role: Role = .loading,
+    perchWidth: CGFloat? = nil,
     mood: BirdMood = .neutral,
     emote: BirdEmoteTrigger? = nil,
     attention: BirdAttentionTarget? = nil,
     greetsOnAppear: Bool = true,
     onAwake: (@MainActor () -> Void)? = nil
   ) {
+    self.perchWidth = perchWidth
     self.size = size
     self.role = role
     self.mood = mood
@@ -236,12 +239,16 @@ struct BirdSpinner: View {
       onPrepareInstall: prepareStageInstall
     )
     .id(reloadToken)
-    .frame(width: size * BirdSpinnerMotion.stageScale, height: size * BirdSpinnerMotion.stageScale)
+    .frame(
+      width: max(perchWidth ?? 0, size * BirdSpinnerMotion.stageScale),
+      height: size * BirdSpinnerMotion.stageScale
+    )
     .allowsHitTesting(false)
   }
 
   @MainActor
   private func prepareStageInstall() {
+    motion.includesPerch = perchWidth != nil
     let shouldGreet = role == .companion && greetsOnAppear
     syncMotionConfiguration()
     #if DEBUG
@@ -653,6 +660,8 @@ final class BirdSpinnerMotion {
   private var core = BirdMotionCore()
   private var bird: Entity?
   private var rig: BirdRig?
+  var includesPerch = false
+  private var perch: SignInPerch?
   #if os(iOS)
   private var rigAnchor: AnchorEntity?
   private var sceneSubscription: (any Cancellable)?
@@ -716,7 +725,7 @@ final class BirdSpinnerMotion {
 
   /// Long lens for the three-quarter silhouette. The model is one unit tall.
   private static let cameraDistance: Float = 11
-  private static let frameFieldOfView: Float = 8.1
+  private static let frameFieldOfView: Float = 7.05
   /// The extra stage gives the wing tips and raised tail room to move.
   static let stageScale: CGFloat = 1.4
   /// The stage's field of view: wider than the frame's by `stageScale`, so
@@ -726,7 +735,8 @@ final class BirdSpinnerMotion {
     return 2 * atan(half) * 180 / .pi
   }()
   /// Exposure of the studio environment, in stops.
-  private static let lightExponent: Float = 0.4
+  private static let lightExponent: Float = 0.83
+  private static let beakLightExponent: Float = 0.62
 
   init() {
     #if DEBUG
@@ -805,6 +815,7 @@ final class BirdSpinnerMotion {
     powerMonitorTask?.cancel()
     powerMonitorTask = nil
     bird = nil
+    perch = nil
     rig = nil
     hasValidViewport = nil
     renderedFrameCount = 0
@@ -842,11 +853,13 @@ final class BirdSpinnerMotion {
 
     guard !Task.isCancelled, generation == installGeneration else { return }
 
-    let rigRoot = buildRigRoot(
-      loadedBird: loadedBird,
-      studioEnv: studioEnv,
-      beakEnv: beakEnv
-    )
+      let rigRoot = await buildRigRoot(
+        loadedBird: loadedBird,
+        studioEnv: studioEnv,
+        beakEnv: beakEnv,
+        generation: generation
+      )
+      guard let rigRoot else { return }
 
     // Reuse one deterministic world anchor at the origin (zero ARKit /
     // RealityFusion localized probe anchors).
@@ -899,11 +912,13 @@ final class BirdSpinnerMotion {
 
     guard !Task.isCancelled, generation == installGeneration else { return }
 
-    let rigRoot = buildRigRoot(
-      loadedBird: loadedBird,
-      studioEnv: studioEnv,
-      beakEnv: beakEnv
-    )
+      let rigRoot = await buildRigRoot(
+        loadedBird: loadedBird,
+        studioEnv: studioEnv,
+        beakEnv: beakEnv,
+        generation: generation
+      )
+      guard let rigRoot else { return }
 
     content.add(rigRoot)
     hasValidViewport = { true }
@@ -919,8 +934,20 @@ final class BirdSpinnerMotion {
   private func buildRigRoot(
     loadedBird: Entity,
     studioEnv: EnvironmentResource,
-    beakEnv: EnvironmentResource
-  ) -> Entity {
+    beakEnv: EnvironmentResource,
+    generation: UInt64
+  ) async -> Entity? {
+    // A missing optional prop should never block the sign-in screen.
+    var prop: SignInPerch?
+    if includesPerch {
+      do {
+        prop = try await SignInPerch.load()
+      } catch {
+        Self.logger.error("Perch unavailable: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    guard !Task.isCancelled, generation == installGeneration else { return nil }
+    self.perch = prop
     self.bird = loadedBird
     let boundRig = BirdRig(bird: loadedBird)
     self.rig = boundRig
@@ -940,13 +967,19 @@ final class BirdSpinnerMotion {
     rigRoot.addChild(studio)
     loadedBird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
 
+    if let prop {
+      rigRoot.addChild(prop.root)
+      prop.root.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
+    }
+
     // The beak is lit by its own environment so the sky does not fog it.
     // Attaching to the parent `Beak` Xform propagates hierarchically to
     // `BeakUpper`, `BeakLower`, and `BeakThroat`; fall back to matching prefix
     // if a custom asset places beak halves directly under `Catbird`.
     let beakStudio = Entity()
-    beakStudio.components.set(ImageBasedLightComponent(
-      source: .single(beakEnv), intensityExponent: Self.lightExponent))
+    beakStudio.components.set(
+      ImageBasedLightComponent(source: .single(beakEnv), intensityExponent: Self.beakLightExponent)
+    )
     rigRoot.addChild(beakStudio)
     if let beakParent = loadedBird.findEntity(named: BirdSpinnerAssets.beakName) {
       beakParent.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
@@ -956,6 +989,7 @@ final class BirdSpinnerMotion {
 
     let camera = PerspectiveCamera()
     camera.camera.fieldOfViewInDegrees = Self.fieldOfView
+    camera.camera.fieldOfViewOrientation = .vertical
     camera.position = [0, 0, Self.cameraDistance]
     rigRoot.addChild(camera)
 
@@ -1120,16 +1154,7 @@ final class BirdSpinnerMotion {
 
   // MARK: Frame Loop
 
-  private func apply(delta rawDelta: Float) {
-    guard let bird else { return }
-    #if DEBUG
-    if rawDelta > 0 { recordFrame(delta: rawDelta) }
-    #endif
-
-    // Do not reveal or advance while backgrounded/off-screen; keep LaunchIcon
-    // covering until settled frames have rendered into a valid non-zero viewport.
-    if core.isPaused { return }
-
+  private func revealWhenReady(delta rawDelta: Float) {
     let viewportReady = hasValidViewport?() ?? true
     if rawDelta > 0 && viewportReady {
       renderedFrameCount += 1
@@ -1143,7 +1168,23 @@ final class BirdSpinnerMotion {
       self.onFirstFrame = nil
       onFirstFrame()
     }
+  }
 
+  private func apply(delta rawDelta: Float) {
+    guard let bird else { return }
+    #if DEBUG
+      if rawDelta > 0 { recordFrame(delta: rawDelta) }
+    #endif
+
+    // Do not reveal or advance while backgrounded/off-screen; keep LaunchIcon
+    // covering until settled frames have rendered into a valid non-zero viewport.
+    if core.isPaused { return }
+
+    revealWhenReady(delta: rawDelta)
+
+    if core.reduceMotion {
+      perch?.update(delta: 0, reduceMotion: true)
+    }
     // Under Reduce Motion or before wake, apply exact rest pose once and stop writing.
     if core.reduceMotion || !core.isAwake {
       if !hasAppliedRestPose {
@@ -1166,6 +1207,7 @@ final class BirdSpinnerMotion {
       stepDelta = rawDelta
     }
 
+    perch?.update(delta: stepDelta, reduceMotion: false)
     let (pose, effects) = core.step(delta: stepDelta)
     if let moment = effects.deferredFeedback {
       if let sound = CatbirdFeedback.play(moment) {
