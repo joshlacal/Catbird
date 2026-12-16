@@ -248,7 +248,7 @@ struct BirdSpinner: View {
 
   @MainActor
   private func prepareStageInstall() {
-    motion.includesPerch = perchWidth != nil
+    motion.perchStyle = perchWidth == nil ? .compact : .wide
     let shouldGreet = role == .companion && greetsOnAppear
     syncMotionConfiguration()
     #if DEBUG
@@ -660,8 +660,8 @@ final class BirdSpinnerMotion {
   private var core = BirdMotionCore()
   private var bird: Entity?
   private var rig: BirdRig?
-  var includesPerch = false
-  private var perch: SignInPerch?
+  var perchStyle: BirdPerch.Style = .compact
+  private var perch: BirdPerch?
   #if os(iOS)
   private var rigAnchor: AnchorEntity?
   private var sceneSubscription: (any Cancellable)?
@@ -938,13 +938,11 @@ final class BirdSpinnerMotion {
     generation: UInt64
   ) async -> Entity? {
     // A missing optional prop should never block the sign-in screen.
-    var prop: SignInPerch?
-    if includesPerch {
-      do {
-        prop = try await SignInPerch.load()
-      } catch {
-        Self.logger.error("Perch unavailable: \(error.localizedDescription, privacy: .public)")
-      }
+    var prop: BirdPerch?
+    do {
+      prop = try await BirdPerch.load(perchStyle)
+    } catch {
+      Self.logger.error("Perch unavailable: \(error.localizedDescription, privacy: .public)")
     }
     guard !Task.isCancelled, generation == installGeneration else { return nil }
     self.perch = prop
@@ -1207,7 +1205,7 @@ final class BirdSpinnerMotion {
       stepDelta = rawDelta
     }
 
-    perch?.update(delta: stepDelta, reduceMotion: false)
+    perch?.update(delta: stepDelta, reduceMotion: core.pinnedPose != nil)
     let (pose, effects) = core.step(delta: stepDelta)
     if let moment = effects.deferredFeedback {
       if let sound = CatbirdFeedback.play(moment) {

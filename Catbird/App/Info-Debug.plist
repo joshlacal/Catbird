@@ -96,7 +96,7 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIImageName</key>
-		<string>LaunchIcon</string>
+		<string>PerchedLaunch</string>
 	</dict>
 	<key>UIObservationTrackingEnabled</key>
 	<true/>

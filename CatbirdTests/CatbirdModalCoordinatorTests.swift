@@ -158,6 +158,29 @@
         #expect(composerVC.preferredTransition != nil)
       }
     }
+
+    @Test func teardownForDismantleDismissesPresentedModalAndClearsRequests() async throws {
+      let harness = try await ModalCoordinatorTestHarness.make()
+      defer { harness.cleanup() }
+
+      let request = ScenePostComposerRequest(initialText: "Dismiss me")
+      harness.coordinator.presentPostComposer(request)
+      await harness.waitUntil {
+        harness.hostViewController.presentedViewController != nil
+          && harness.coordinator.activeComposerController?.isBeingPresented == false
+      }
+
+      #expect(harness.sceneContext.postComposerRequest?.id == request.id)
+      #expect(!harness.coordinator.isAppLockWithholdingContent)
+
+      harness.coordinator.teardownForDismantle()
+      await harness.waitUntil {
+        harness.hostViewController.presentedViewController == nil
+      }
+
+      #expect(harness.coordinator.activeComposerController == nil)
+      #expect(harness.sceneContext.postComposerRequest == nil)
+    }
   }
 
   @MainActor

@@ -7,16 +7,16 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import render_icons as art  # noqa: E402
+import render_icons as art
 
 sc = bpy.context.scene
 ob = bpy.data.objects
 root = ob["Gray catbird • move whole bird"]
-for n in ("Perch", "Canopy • camera backdrop"):
+for n in ("Powder perch", "Perch", "Canopy • camera backdrop"):
     if ob.get(n):
         ob[n].hide_render = True
 sc.render.film_transparent = True
@@ -54,29 +54,45 @@ def render(tag, res, samples):
     bpy.ops.render.render(write_still=True)
 
 
-base = cam.location.copy()
-unit = cam.data.ortho_scale / 480
+# Saved camera transform from the portrait study, frame 69 (+21° orbit, 6° up).
+# Keep the same viewpoint for every expression. Cropping changes the sensor
+# window, never the position of the bird or the camera.
+cam.matrix_world = Matrix((
+    (0.37609234, -0.14311978,  0.91546226,  8.08192348),
+    (0.91862112, -0.07164323, -0.38859040, -3.02324176),
+    (0.12120166,  0.98710889,  0.10452837,  1.82856703),
+    (0, 0, 0, 1),
+))
+cam.data.type = "PERSP"
+cam.data.sensor_fit = "HORIZONTAL"
+cam.data.lens = 135
+cam.data.dof.use_dof = False
+sc.cycles.use_denoising = True
+root["Tail flick"] = -68.0
 
 
-def frame(width=294, cx=259, cy=243, master=False):
-    x = cx - 240
-    y = 240 - cy
-    # Compensate for the existing nested Icon Composer layer and group transforms.
+def frame(master=False):
+    # The viewer scales around 58% from the left and 37% from the top.
+    # Blender measures shift in frame widths with positive Y pointing up.
+    crop = 1.15
+    x = -0.039 * crop + (0.58 - 0.5) * (crop - 1)
+    y = -0.0690582767 * crop + (0.5 - 0.37) * (crop - 1)
+    scale = 1.0
     if master:
-        x -= 5.645257 * width / 1024
-        y -= 120.0572 * width / 1024
-        width *= 1.408
-    cam.location = base + cam.matrix_world.to_quaternion() @ Vector(
-        (unit * x, unit * y, 0)
-    )
-    cam.data.ortho_scale = unit * width
+        # Invert the nested layer transforms in AppIcon.icon on its 1024pt canvas.
+        scale = 1.408
+        x -= 5.645257 / 1024
+        y -= 120.0572 / 1024
+    cam.data.sensor_width = 36 * scale / crop
+    cam.data.shift_x = x / scale
+    cam.data.shift_y = y / scale
 
 
 with tempfile.TemporaryDirectory() as folder:
     d = Path(folder)
     resources = Path(__file__).resolve().parents[2] / "Catbird/Resources"
     assets = resources / "Assets.xcassets"
-    pose(-9, -2, -4)
+    pose(5, 4, -6)
     frame(master=True)
     render("master", 2048, 40)
     shutil.copyfile(
@@ -85,9 +101,9 @@ with tempfile.TemporaryDirectory() as folder:
     )
     frame()
     render("portrait", 1024, 40)
-    pose(-18, -6, -6, 1, 0, 0.79, 0.75)
+    pose(-2, -1, -7, 1, 0, 0.79, 0.75)
     render("chorus", 1024, 40)
-    pose(-12, 7, 4, 0, 1, 0, 0.1)
+    pose(2, 12, 2, 0, 1, 0, 0.1)
     render("doze", 1024, 40)
 
     def write(path, pixels):

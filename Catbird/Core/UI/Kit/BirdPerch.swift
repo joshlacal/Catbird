@@ -4,20 +4,42 @@ import RealityKit
 /// A sibling of the bird, in the same world space as its planted feet.
 /// Only the shoot and the leaf stalks turn. Each blade is a closed, curved mesh.
 @MainActor
-final class SignInPerch {
+final class BirdPerch {
   let root: Entity
   private let shoot: Entity?
   private let leaves: [Entity]
   private var elapsed: Float = 0
-  private var reveal: Float = 0
   private var atRest = true
 
-  static func load() async throws -> SignInPerch {
-    guard let url = Bundle.main.url(forResource: "Perch", withExtension: "usdz") else {
-      throw CocoaError(.fileNoSuchFile)
+  enum Style: String {
+    case compact = "Twig"
+    case wide = "Perch"
+  }
+
+  private static var templates: [Style: Task<Entity, Error>] = [:]
+
+  static func purgeCachedResources() {
+    for task in templates.values { task.cancel() }
+    templates.removeAll()
+  }
+
+  static func load(_ style: Style) async throws -> BirdPerch {
+    let task =
+      templates[style]
+      ?? Task {
+        guard let url = Bundle.main.url(forResource: style.rawValue, withExtension: "usdz") else {
+          throw CocoaError(.fileNoSuchFile)
+        }
+        return try await Entity(contentsOf: url)
+      }
+    templates[style] = task
+    do {
+      let model = try await task.value
+      return BirdPerch(root: model.clone(recursive: true))
+    } catch {
+      if templates[style] == task { templates[style] = nil }
+      throw error
     }
-    let model = try await Entity(contentsOf: url)
-    return SignInPerch(root: model)
   }
 
   private init(root: Entity) {
@@ -29,21 +51,13 @@ final class SignInPerch {
       }
     #endif
     leaves = ["Laurel", "Reed", "Willow"].compactMap { root.findEntity(named: $0) }
-    root.isEnabled = false
+    // Show the perch with the very first frame of the bird. The launch
+    // placeholder already has a branch under the toes.
+    root.isEnabled = true
   }
 
   func update(delta: Float, reduceMotion: Bool) {
     let frameDelta: Float = min(max(delta, 0), 1.0 / 15)
-    // Wait for the launch portrait to hand off to the live stage.
-    if reveal < 1 {
-      reveal = reduceMotion ? 1 : min(1, reveal + frameDelta * 2.3)
-      root.isEnabled = true
-      if reveal == 1 {
-        root.components.remove(OpacityComponent.self)
-      } else {
-        root.components.set(OpacityComponent(opacity: reveal * reveal * (3 - 2 * reveal)))
-      }
-    }
     guard let shoot, shoot.isEnabled else { return }
     if reduceMotion {
       if !atRest {

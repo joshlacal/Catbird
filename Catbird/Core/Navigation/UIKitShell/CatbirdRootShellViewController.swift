@@ -28,7 +28,7 @@
     private var isInspectorMounted = false
     private var isInspectorVisible = false
     private var isHomeAtRoot = true
-    private(set) var currentPrimaryTabIndex: Int
+    private(set) var currentPrimaryTabIndex: Int?
     private var lastReportedModalBlocked: Bool?
     private var copilotObserver: UIKitStateObserver<SceneNavigationContext>?
     private var traitRegistration: (any UITraitChangeRegistration)?
@@ -110,6 +110,7 @@
 
     override var keyCommands: [UIKeyCommand]? {
       guard CopilotAvailability.isAvailable,
+        !self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle),
         !self.appState.userDID.isEmpty,
         self.appState.ageAccess.allows(.generalContent)
       else { return super.keyCommands }
@@ -185,9 +186,18 @@
     }
 
     func selectPrimaryTab(index: Int) {
-      self.currentPrimaryTabIndex = index
       self.mainTabBarController.selectPrimaryTab(index: index)
+      self.currentPrimaryTabIndex = self.mainTabBarController.currentPrimaryTabIndex
       self.syncDrawerGestureGate()
+    }
+
+    func teardownForDismantle() {
+      self.copilotObserver?.stopObserving()
+      self.copilotObserver = nil
+      self.modalCoordinator.teardownForDismantle()
+      if self.presentedViewController != nil {
+        self.dismiss(animated: false)
+      }
     }
 
     func updateAccount(appState newAppState: AppState, sceneContext newSceneContext: SceneNavigationContext) {
@@ -216,6 +226,11 @@
         self.syncDrawerGestureGate()
         self.onPrimaryTabSelected?(index)
       }
+      self.mainTabBarController.onSidebarTabSelected = { [weak self] in
+        guard let self else { return }
+        self.currentPrimaryTabIndex = nil
+        self.syncDrawerGestureGate()
+      }
       self.mainTabBarController.onHomeIsRootChanged = { [weak self] isRoot in
         guard let self else { return }
         self.isHomeAtRoot = isRoot
@@ -228,6 +243,7 @@
 
     @objc fileprivate func handleAskCatbirdKeyCommand() {
       guard CopilotAvailability.isAvailable,
+        !self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle),
         !self.appState.userDID.isEmpty,
         self.appState.ageAccess.allows(.generalContent)
       else { return }

@@ -36,6 +36,7 @@ enum BirdSpinnerAssets {
   /// entity and bound `EnvironmentResource` references until it tears down;
   /// subsequent mounts transparently reload on demand.
   static func purgeCachedResources() {
+    BirdPerch.purgeCachedResources()
     templateTask?.cancel()
     environmentTask?.cancel()
     beakEnvironmentTask?.cancel()
