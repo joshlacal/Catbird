@@ -64,7 +64,7 @@ struct BirdBodyRigTests {
       let eyes = BirdRig.resolvedEyeState(for: pose)
       if eyes.lidUpperLDeg >= 120 {
         #expect(eyes.squintArcEnabled)
-        #expect(eyes.squintArcDeg <= -76)
+        #expect(!eyes.blinkArcL && !eyes.blinkArcR)
       } else {
         #expect(!eyes.squintArcEnabled)
       }
@@ -89,6 +89,22 @@ struct BirdBodyRigTests {
     let neutralFoot = foot.orientation
     let neutralTail = tail.orientation
     var pose = BirdPose.rest
+    let globe = try #require(bird.findEntity(named: "EyeL"))
+    let gaze = try #require(bird.findEntity(named: "EyeLGaze"))
+    let closed = try #require(bird.findEntity(named: "BlinkArcL"))
+    let happy = try #require(bird.findEntity(named: "SquintArcL"))
+    pose.blinkL = 1
+    rig.apply(pose)
+    #expect(closed.isEnabled && closed.scale.x > 0.99)
+    #expect(!globe.isEnabled && !gaze.isEnabled && !happy.isEnabled)
+    #expect(bird.findEntity(named: "EyeR")?.isEnabled == true)
+    #expect(sibling.findEntity(named: "EyeL")?.isEnabled == true)
+    pose.happySquint = 1
+    rig.apply(pose)
+    #expect(!closed.isEnabled && happy.isEnabled && happy.scale.x > 0.99)
+    rig.apply(.rest)
+    #expect(globe.isEnabled && gaze.isEnabled && !happy.isEnabled && !closed.isEnabled)
+    pose = .rest
     pose.yaw = -0.25
     pose.pitch = 0.25
     pose.body.tailPitch = 0.25
@@ -108,5 +124,30 @@ struct BirdBodyRigTests {
     #expect(foot.orientation.vector == neutralFoot.vector)
     #expect(tail.orientation.vector == neutralTail.vector)
     #expect(abs(skin.jointTransforms[neck].rotation.angle) < 0.0001)
+  }
+
+  @Test("The sign-in perch keeps the grip fixed while only the foliage moves")
+  @MainActor
+  func signInPerch() async throws {
+    let perch = try await SignInPerch.load()
+    let wood = try #require(perch.root.findEntity(named: "Driftwood"))
+    let shoot = try #require(perch.root.findEntity(named: "Sprig"))
+    let leaves = try ["Laurel", "Reed", "Willow"].map { name in
+      try #require(shoot.findEntity(named: name))
+    }
+    let rest = wood.transformMatrix(relativeTo: nil)
+    let stalks = leaves.map(\.position)
+    #expect(!perch.root.isEnabled)
+    for _ in 0..<100 {
+      perch.update(delta: 1 / 60, reduceMotion: false)
+    }
+    #expect(perch.root.isEnabled)
+    #expect(wood.transformMatrix(relativeTo: nil) == rest)
+    #expect(leaves.map(\.position) == stalks)
+    #expect(leaves.allSatisfy { $0.orientation.angle > 0.001 })
+    perch.update(delta: 0, reduceMotion: true)
+    #expect(leaves.allSatisfy { $0.orientation.angle < 0.001 })
+    #expect(shoot.orientation.angle < 0.001)
+    #expect(wood.transformMatrix(relativeTo: nil) == rest)
   }
 }

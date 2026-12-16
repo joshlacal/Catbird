@@ -18,7 +18,7 @@ enum BirdSpinnerAssets {
 
   /// Emissive strength of the eye gradient. The exported 1.0 reads as a
   /// glowing LED under real-time lighting; ~0.3 keeps a subtle inner sheen.
-  static let eyeGlowIntensity: Float = 0.3
+  static let eyeGlowIntensity: Float = 0.22
   /// Emissive strength of the eye glints. The exported 1.0 comes out of
   /// RealityKit's tone mapping as light grey; 2.5 lands them on white, the
   /// sparkle they have in the Blender render.
@@ -178,10 +178,10 @@ enum BirdSpinnerAssets {
         let targetSpecular: Float?
         if let materialName = pbr.name {
           switch materialName {
-          case "CatbirdBeak":
+          case "Upper", "Lower":
             targetSpecular = 0.4
           case "Pearl", "Charcoal", "Mantle", "Primaries", "Rectrices", "Graphite", "Cinnamon",
-            "CatbirdLid", "CatbirdLidRim", "CatbirdMouth", "CatbirdTongue":
+            "Plumage", "Smoke", "Shadow", "Slate", "Mouth":
             targetSpecular = 0
           default:
             targetSpecular = nil

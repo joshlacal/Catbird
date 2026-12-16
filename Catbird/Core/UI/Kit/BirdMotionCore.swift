@@ -955,8 +955,10 @@ struct BirdMotionCore: Sendable {
 
     let dt = max(clock - lastDragClock, 1.0 / 120.0)
     lastDragClock = clock
+    // The crown sits above and right of center in the three-quarter view.
+    // Preserve the full field for look tracking and localize only petting.
     let petUpdate = petClassifier.feed(
-      normalized: SIMD2(nx, ny),
+      normalized: SIMD2((nx - 0.39) * 1.38, (ny + 0.26) * 1.45),
       deltaTime: min(dt, 0.1),
       allowPetting: allowPetting
     )
