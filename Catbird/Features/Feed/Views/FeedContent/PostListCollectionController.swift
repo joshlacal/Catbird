@@ -120,32 +120,42 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private let footerSlot = PostListSlotState()
     private var hasSyncedSlotEnvironments = false
 
-    private var headerResizePending = false
+    private var pendingHeaderView: AnyView?
 
     var headerView: AnyView? {
-      get { headerSlot.untrackedContent }
+      get { pendingHeaderView ?? headerSlot.untrackedContent }
       set {
-        headerSlot.updateContent(newValue)
-        guard newValue != nil, isViewLoaded, !headerResizePending else { return }
-        headerResizePending = true
-        if isApplyingSwiftUIUpdate {
-          // Measuring the hosting configuration can re-enter the representable's update.
-          Task { @MainActor [weak self] in self?.resizeVisibleHeader() }
-        } else {
-          resizeVisibleHeader()
+        // Keep structural changes immediate. Coalesce content updates outside SwiftUI's
+        // update pass so UIKit cannot resize the cell before we capture its anchor.
+        if isApplyingSwiftUIUpdate, headerSlot.hasContent, !isHeaderPinned, let newValue {
+          let scheduled = pendingHeaderView != nil
+          pendingHeaderView = newValue
+          guard !scheduled else { return }
+          Task { @MainActor [weak self] in
+            guard let self, let header = self.pendingHeaderView else { return }
+            self.headerView = header
+          }
+          return
         }
+        pendingHeaderView = nil
+        applyHeaderView(newValue)
       }
     }
 
-    /// A content-only update skips the snapshot. Measure the mounted header in place and
-    /// preserve its top edge. Once the picker pins, UIKit and pinnedHeaderDidLayout own it.
-    private func resizeVisibleHeader() {
-      defer { headerResizePending = false }
-      guard headerSlot.hasContent, !isHeaderPinned, pendingScrollOffset == nil,
+    private func applyHeaderView(_ header: AnyView?) {
+      guard header != nil, headerSlot.hasContent, !isHeaderPinned, pendingScrollOffset == nil,
+        !CollectionViewCellResizeAnchor.isPerformingResize,
         let collectionView, let path = dataSource?.indexPath(for: .header),
         let cell = collectionView.cellForItem(at: path)
-      else { return }
-      CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
+      else {
+        headerSlot.updateContent(header)
+        return
+      }
+      let offset = collectionView.contentOffset
+      let anchor = (offset: offset, viewportY: cell.frame.minY - offset.y)
+      CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell, anchor: anchor) {
+        self.headerSlot.updateContent(header)
+      }
     }
 
   /// A header that scrolls with the content until it reaches the navigation bar, then
