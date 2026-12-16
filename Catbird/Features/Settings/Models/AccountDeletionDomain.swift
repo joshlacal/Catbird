@@ -12,6 +12,7 @@ struct AccountDeletionTarget: Identifiable, Equatable {
   let handle: String?
   let accountRevision: UInt64
   var purpose: Purpose = .deletionOptions
+  var managementAction: AccountManagementPageResolver.Action = .general
 }
 
 struct AccountDeletionFlow {
@@ -32,7 +33,7 @@ struct AccountDeletionFlow {
 
   let target: AccountDeletionTarget
   private(set) var phase = Phase.ready
-  /// The destination never carries account or session details.
+  /// The provider may receive a public login hint. No credential is passed.
   private(set) var destination: AccountManagementPageResolver.Destination?
 
   var isResolvingDestination: Bool { phase == .ready && destination == nil }

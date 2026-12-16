@@ -8,6 +8,47 @@
   @Suite("CatbirdMainTabBarController", .serialized)
   @MainActor
   struct CatbirdMainTabBarControllerTests {
+    @Test func followingBadgeTracksOnlyThisScenesActiveTimeline() async {
+      let (account, scene) = await makeTestAccount(didSuffix: "tabfollowing")
+      let other = SceneNavigationContext(appState: account, sceneID: UUID())
+      let model = FeedModel(feedManager: FeedManager(client: nil), appState: account)
+      let manager = FeedStateManager(appState: account, feedModel: model, feedType: .timeline)
+      defer {
+        FeedExperiencePreferences.setClassicFollowing(false, for: account.userDID)
+        UserDefaults.standard.removeObject(
+          forKey: FeedExperiencePreferences.Timeline.following.key(for: account.userDID))
+        manager.cleanup()
+        other.invalidate()
+        scene.invalidate()
+        account.cleanup()
+      }
+      let shell = CatbirdMainTabBarController(
+        appState: account, appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: scene, shellEnvironment: CatbirdShellEnvironment()
+      )
+      shell.feedSelectionState.selectedFeed = .timeline
+      other.feedViewportStore.followingBadge.manager = manager
+      manager.showInsertedPosts(count: 12)
+      shell.syncBadgesSynchronously()
+      #expect(shell.homeTab.badgeValue == nil)
+      scene.feedViewportStore.followingBadge.manager = manager
+      for _ in 0..<20 where shell.homeTab.badgeValue == nil { await Task.yield() }
+      #expect(shell.homeTab.badgeValue == "")
+      shell.feedSelectionState.selectedFeed = .author(account.userDID)
+      shell.syncBadgesSynchronously()
+      #expect(shell.homeTab.badgeValue == nil)
+      shell.feedSelectionState.selectedFeed = .timeline
+      manager.clearNewPostsIndicator()
+      shell.syncBadgesSynchronously()
+      #expect(shell.homeTab.badgeValue == nil)
+      manager.showInsertedPosts(count: 1)
+      FeedExperiencePreferences.setClassicFollowing(true, for: account.userDID)
+      shell.syncBadgesSynchronously()
+      #expect(shell.homeTab.badgeValue == nil)
+    }
+  }
+
+  extension CatbirdMainTabBarControllerTests {
     @Test func compactTabBarHasFourTabsWithDirectSearchNavController() async {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "tabcompact")
       defer {

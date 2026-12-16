@@ -854,16 +854,15 @@ extension PostComposerDraft {
   }
 
   var hasMeaningfulContent: Bool {
-    !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
-      || quotedPostURI != nil || !outlineTags.isEmpty || !selectedLabels.isEmpty
-      || pendingAudioURLString != nil
-      || threadEntries.contains {
-        !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || !$0.mediaItems.isEmpty || $0.videoItem != nil || $0.selectedGif != nil
-          || $0.quotedPostURI != nil || !$0.hashtags.isEmpty
-          || $0.selectedEmbedURL != nil || !$0.urlsKeptForEmbed.isEmpty
-      }
+    if poll != nil || !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+    if !mediaItems.isEmpty || videoItem != nil || selectedGif != nil || pendingAudioURLString != nil { return true }
+    if quotedPostURI != nil || !outlineTags.isEmpty || !selectedLabels.isEmpty { return true }
+    return threadEntries.contains { entry in
+      if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+      if !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil { return true }
+      if entry.topic != nil || entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
+      return entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
+    }
   }
 
   var hasRecoverableContent: Bool {

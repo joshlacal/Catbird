@@ -111,6 +111,36 @@ struct CircleAppViewConsentTests {
     #expect(!coordinator.needsAuthorization(for: otherDID))
   }
 
+  @Test func switchingClearsActiveConsentButRemembersOnlyConfirmedAccounts() {
+    let suiteName = "blue.catbird.tests.circleSwitch.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let first = CircleAppViewAuthCoordinator(userDefaults: defaults)
+    let account = "did:plc:switchconfirmed"
+    consent(first, as: account)
+    first.confirmGrant(for: account)
+    for key in ["accountDID", "did"] {
+      NotificationCenter.default.post(
+        name: .circleAccountInvalidated, object: nil,
+        userInfo: [key: account, "accountSwitch": true]
+      )
+      #expect(first.state == .idle)
+      #expect(first.authorizedDID == nil)
+      #expect(first.needsAuthorization(for: otherDID))
+      #expect(!first.needsAuthorization(for: account))
+    }
+
+    let second = CircleAppViewAuthCoordinator(userDefaults: defaults)
+    #expect(!second.needsAuthorization(for: account))
+    #expect(second.needsAuthorization(for: otherDID))
+    NotificationCenter.default.post(
+      name: .circleAccountInvalidated, object: nil, userInfo: ["accountDID": account]
+    )
+    #expect(second.needsAuthorization(for: account))
+    #expect(CircleAppViewAuthCoordinator(userDefaults: defaults).needsAuthorization(for: account))
+  }
+
   @Test func confirmedGrantPersistsAcrossLaunchesAndClearsOnRefusalOrInvalidation() {
     let suiteName = "blue.catbird.tests.circleAppViewConsent.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!

@@ -146,7 +146,21 @@ enum SettingsCatalog {
             }
         }
         add(String(localized: "Handle", comment: "Settings search entry for Bluesky handle / username."), .accountSecurity, "account.handle", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Handle", "username"])
-        add(String(localized: "Hosting Provider", comment: "Settings search entry."), .accountSecurity, "account.management", SettingsScreenID.accountSecurity.title, String(localized: "Provider website", comment: "Settings search scope label."), ["Manage Hosted Account", "hosted account", "email", "sign-in codes", "2FA", "verification", "change handle"])
+    let providerScope = String(localized: "Provider website", comment: "Settings search scope label.")
+    add(
+      String(localized: "Hosting Provider", comment: "Settings search entry."), .accountSecurity, "account.management",
+      SettingsScreenID.accountSecurity.title, providerScope,
+      ["Manage Hosted Account", "hosted account", "sign-in codes", "2FA", "change handle"])
+    add(
+      String(localized: "App Passwords", comment: "Settings search entry."), .accountSecurity, "account.appPasswords",
+      SettingsScreenID.accountSecurity.title, providerScope,
+      ["app password", "create app password", "revoke app password"])
+    add(
+      String(localized: "Account Email", comment: "Settings search entry."), .accountSecurity, "account.email",
+      SettingsScreenID.accountSecurity.title, providerScope, ["change email", "verification", "verify email"])
+    add(
+      String(localized: "Reset Password", comment: "Settings search entry."), .accountSecurity, "account.recovery",
+      SettingsScreenID.accountSecurity.title, providerScope, ["account recovery", "forgot password", "change password"])
         add(String(localized: "Require App Unlock", comment: "Settings search entry."), .accountSecurity, "account.appLock", SettingsScreenID.accountSecurity.title, thisDeviceScope, ["Require App Unlock", "app lock", "Face ID", "Touch ID", "biometrics"])
         add(String(localized: "Chat Backup & Recovery", comment: "Settings search entry."), .accountSecurity, "account.labyrinthBackup", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Chat Backup & Recovery", "Encrypted Chat Backups", "Encrypted Spaces Backup", "Labyrinth Backup & Device Pairing", "Labyrinth", "backup", "passkey", "recovery code", "link device", "restore"])
         add(String(localized: "Devices", comment: "Settings search entry."), .accountSecurity, "account.mlsDevices", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Devices", "Authorized Devices", "devices", "MLS devices", "link device", "approve device", "revoke device"])
@@ -224,6 +238,14 @@ enum SettingsCatalog {
         add(SettingsScreenID.originalsOnlyAccounts.title, .originalsOnlyAccounts, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.feedFiltering.title)", currentAccountScope, ["Hidden Reposts", "Originals-Only Accounts", "repost tamer", "tamed", "originals only", "mute reposts", "muted reposts"])
         add(SettingsScreenID.smartFilters.title, .smartFilters, "feed.smartFilters", SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Smart Filters", "AI filters", "feed filter rules", "natural language filters"])
     #if os(iOS)
+      add(
+        String(localized: "Use Classic Following"), .feedsDiscovery, "feed.classicFollowing",
+        SettingsScreenID.feedsDiscovery.title, thisDeviceScope,
+        ["old following", "classic timeline", "legacy", "new posts"])
+      add(
+        String(localized: "Use Classic Notifications"), .notifications, "notifications.classicTimeline",
+        SettingsScreenID.notifications.title, thisDeviceScope,
+        ["old notifications", "classic timeline", "legacy", "mentions", "grouping"])
       add(
         String(
           localized: "Keep My Place",

@@ -283,7 +283,20 @@ struct StarterPackServiceTests {
         #expect(filtered.first?.subject.did == targetDID1)
     }
     
-    // MARK: - Write Composition & Attribution Tests
+  @Test func optedOutMembersCannotBeBulkFollowedOrReaddedWhileEditing() throws {
+    let member = AppBskyGraphDefs.ListItemView(
+      uri: #atURI("at://did:plc:creator/app.bsky.graph.listitem/item1"),
+      subject: makeProfileView(did: targetDID1), subjectOptedOut: true
+    )
+    #expect(service.filterEligibleMembers([member], currentAccountDID: currentDID).isEmpty)
+    var draft = StarterPackDraft()
+    draft.optedOutDIDs = [targetDID1]
+    let added = draft.addProfile(makeProfile(did: targetDID1))
+    #expect(!added)
+    #expect(draft.profiles.isEmpty)
+  }
+
+  // MARK: - Write Composition & Attribution Tests
     
     @Test("buildFollowWrites creates valid follow writes with via attribution")
     func testBuildFollowWritesAttribution() throws {

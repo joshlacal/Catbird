@@ -770,6 +770,7 @@ struct DraftPostViewModel: Identifiable {
   let createdDate: Date
   let modifiedDate: Date
   let previewText: String
+  let hasPoll: Bool
   let hasBodyText: Bool
   let hasMedia: Bool
   let isReply: Bool
@@ -797,6 +798,7 @@ struct DraftPostViewModel: Identifiable {
     self.createdDate = draftPost.createdDate
     self.modifiedDate = draftPost.modifiedDate
     let content = try? draftPost.decodeDraft()
+    self.hasPoll = content?.poll != nil
     let storedPreview = draftPost.previewText
     if let content {
       let authoredText = !content.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

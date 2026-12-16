@@ -338,16 +338,10 @@
       self.presentHostedSheet(
         SuggestedProfilesSheet(
           profiles: self.viewModel.suggestedProfiles,
-          isLoading: self.viewModel.isSuggestedProfilesLoading,
+          category: self.viewModel.selectedSuggestedCategory,
           onSelect: { [weak self] profile in
             self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
               self?.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
-            }
-          },
-          onRefresh: { [weak self] in
-            guard let self, let client = self.appState.atProtoClient else { return }
-            Task { @MainActor in
-              await self.viewModel.refreshSuggestedProfiles(client: client)
             }
           }
         )

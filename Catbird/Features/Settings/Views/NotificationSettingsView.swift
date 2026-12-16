@@ -26,6 +26,9 @@ struct NotificationSettingsView: View {
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       SettingsScopeSection()
+      #if os(iOS)
+        NotificationStyleSettings(account: appState.userDID).id(appState.userDID)
+      #endif
       deviceSection
       if let saveFailure {
         Section {

@@ -40,7 +40,11 @@
 
     func startObservingState() {
       self.notificationUnreadObserver = UIKitStateObserver(
-        observing: self.appState.notificationManager, tracking: { _ = $0.unreadCount },
+        observing: self.appState.notificationManager,
+        tracking: { [weak self] manager in
+          _ = manager.unreadCount
+          _ = self?.showsFollowingBadge
+        },
         onChange: { [weak self] _ in self?.syncBadgesSynchronously() }
       )
       self.appStateObserver = UIKitStateObserver(
@@ -101,7 +105,15 @@
       (self.navigationObserver, self.feedSelectionObserver, self.shellEnvObserver) = (nil, nil, nil)
     }
 
+    private var showsFollowingBadge: Bool {
+      self.feedSelectionState.selectedFeed == .timeline && !self.sceneContext.isInvalidated
+        && self.sceneContext.accountDID == self.appState.userDID
+        && self.sceneContext.feedViewportStore.followingBadge.isVisible(for: self.appState)
+    }
+
     func syncBadgesSynchronously() {
+      // A native unnumbered badge follows Home between compact tabs and the iPad sidebar.
+      self.homeTab.badgeValue = self.showsFollowingBadge ? "" : nil
       let notifCount = self.appState.notificationManager.unreadCount
       self.notificationsTab.badgeValue = notifCount > 0 ? "\(notifCount)" : nil
       let msgCount = self.appState.totalMessagesUnreadCount

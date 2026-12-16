@@ -77,13 +77,16 @@ struct PostVideoEmbedContent: View {
 /// Uses supplied link metadata in discovery; never loads a third-party player.
 struct PostExternalEmbedContent: View {
   let external: AppBskyEmbedExternal.ViewExternal
+  var atmosphereData: AppBskyEmbedExternal.ViewDataUnion?
   let postID: String
   var enclosingAuthorDID: String? = nil
   var presentationMode: TilePresentationMode = .inlineWithSheetExpand
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
 
   var body: some View {
-    if isReadOnly {
+    if let atmosphereData {
+      AtmospherePostPreview(data: atmosphereData, external: external, readOnly: isReadOnly)
+    } else if isReadOnly {
       ExternalEmbedLabelGate(labels: external.labels) {
         if let tileRef = TileReference.detect(external: external) {
           TileCardView(reference: tileRef, onActivate: nil)
@@ -235,6 +238,7 @@ struct PostEmbed: View {
         ModerationMediaGate(ui: mediaModeration) {
             PostExternalEmbedContent(
                 external: externalView.external,
+        atmosphereData: externalView.data,
                 postID: postID,
                 enclosingAuthorDID: authorDID?.didString()
             )

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import OSLog
 import SwiftUI
@@ -7,6 +8,7 @@ import SwiftUI
 /// `pending_approval` device unlock without losing the invite context — `Spec §6.4`).
 struct MLSEncryptedGroupInviteSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss
@@ -555,7 +557,7 @@ struct MLSEncryptedGroupInviteSheet: View {
     defer { isSettingUpMLS = false }
 
     do {
-      try await appState.optInToMLSChat()
+      try await appState.optInToMLSChat(using: webAuthenticationSession)
       if let eligibility = appState.spacesEligibility, !eligibility.eligible {
         showingSpacesGate = true
         return

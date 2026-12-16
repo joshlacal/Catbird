@@ -96,6 +96,7 @@ struct ProfileHeader: View {
                 kind: kind,
                 displayName: profile.displayName ?? profile.handle.description,
                 verifications: profile.verification?.verifications ?? [],
+        verificationAction: ProfileVerificationAction.available(for: profile, in: appState),
                 onSelectProfile: { did in
                     path.append(NavigationDestination.profile(did))
                 }
@@ -824,8 +825,9 @@ struct ProfileHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Website
-            if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
+      if let links = profile.links, !links.isEmpty {
+        ProfileLinksView(profile: profile).environment(appState)
+      } else if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
                 let urlString = websiteURL.absoluteString
                 Button {
                     switch sceneContext.urlHandler.outcome(for: websiteURL) {

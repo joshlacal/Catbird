@@ -36,6 +36,9 @@ final class FeedWidgetDataProvider {
   private var moderationPolicyObserver: NSObjectProtocol?
   private var ageAccessObserver: NSObjectProtocol?
   private var activeObserver: NSObjectProtocol?
+  #if os(iOS)
+    private let trendingWidget = TrendingWidgetExporter()
+  #endif
   private init() {
     moderationPolicyObserver = NotificationCenter.default.addObserver(
       forName: .moderationPolicyDidChange, object: nil, queue: .main
@@ -70,6 +73,9 @@ final class FeedWidgetDataProvider {
     // Write active DID so widget knows which account is current
     sharedDefaults?.set(accountDID, forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     clearExportedPostsIfRequired()
+    #if os(iOS)
+      trendingWidget.activate(accountDID: accountDID)
+    #endif
   }
 
   /// Updates widget data from a feed's posts
@@ -188,6 +194,9 @@ final class FeedWidgetDataProvider {
   /// changes, then requests that WidgetKit refresh the displayed entries.
   private func rebuildAfterModerationPolicyChange(originDID: String?) {
     guard !accountDID.isEmpty, originDID == accountDID else { return }
+    #if os(iOS)
+      trendingWidget.refresh()
+    #endif
     guard allowsContentExport() else {
       clearExportedPostsIfRequired()
       return
@@ -202,6 +211,9 @@ final class FeedWidgetDataProvider {
   private func handleAgeAccessChange(originDID: String?) {
     guard originDID == accountDID, !accountDID.isEmpty else { return }
     guard allowsContentExport() else {
+      #if os(iOS)
+        trendingWidget.refresh(allowRequest: false)
+      #endif
       clearExportedPostsIfRequired()
       return
     }
@@ -315,6 +327,9 @@ final class FeedWidgetDataProvider {
   /// posts stop appearing on the Home Screen.
   func clearWidgetData(for did: String) {
     guard !did.isEmpty else { return }
+    #if os(iOS)
+      trendingWidget.signedOut(did)
+    #endif
     guard let sharedDefaults = sharedDefaults else {
       logger.error("Failed to access shared defaults")
       return
@@ -352,6 +367,8 @@ final class FeedWidgetDataProvider {
           $0.kind == "CatbirdFeedWidget" || $0.kind == "CatbirdFeedRectangular"
         }
         guard let self else { return }
+          self.trendingWidget.configurationsChanged(
+            installed: widgets.contains { $0.kind == TrendingWidgetSnapshot.kind })
         if feedWidgets.isEmpty {
           self.hasConfiguredFeedWidgets = false
           self.configuredFeedKeys = []

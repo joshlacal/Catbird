@@ -202,6 +202,7 @@ final class URLHandlerRoutingTests: XCTestCase {
             ("https://bsky.app/settings/following-feed", .followingFeed),
             ("bluesky://settings/saved-feeds", .savedFeeds),
             ("https://bsky.app/settings/app-passwords", .appPasswords),
+      ("bluesky://settings/app-passwords", .appPasswords),
             ("bluesky://settings/interests", .interests),
             ("https://bsky.app/settings/app-icon", .appIcon)
         ]
@@ -212,7 +213,24 @@ final class URLHandlerRoutingTests: XCTestCase {
         }
     }
 
-    // MARK: - Percent Encoding & Entities
+  @MainActor
+  func testAccountSignInControlsAreSearchableAndRoutable() throws {
+    let appPasswords = try XCTUnwrap(SettingsRoute(routePath: "app-passwords"))
+    XCTAssertEqual(appPasswords.target.screen, .accountSecurity)
+    XCTAssertEqual(appPasswords.target.control?.rawValue, "account.appPasswords")
+    for (query, control) in [
+      ("revoke app password", "account.appPasswords"),
+      ("change email", "account.email"),
+      ("account recovery", "account.recovery")
+    ] {
+      let target = SettingsTarget(screen: .accountSecurity, control: .init(rawValue: control))
+      XCTAssertTrue(SettingsCatalog.search(query).contains { $0.target == target })
+      let route = SettingsRoute(target: target)
+      XCTAssertEqual(SettingsRoute(rawValue: route.rawValue), route)
+    }
+  }
+
+  // MARK: - Percent Encoding & Entities
 
     @MainActor
     func testPercentEncodingAndEntityRoutes() async throws {

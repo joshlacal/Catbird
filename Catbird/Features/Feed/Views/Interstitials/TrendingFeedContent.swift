@@ -33,7 +33,28 @@ struct TrendingFeedContent: Equatable {
         )
     }
 
-    @MainActor
+  /// Search, timeline, and the widget share one account-bound request. The widget
+  /// calls just this part, avoiding image prefetches and video requests.
+  @MainActor
+  static func fetchTopics(
+    appState: AppState, client: ATProtoClient, force: Bool = false
+  ) async throws -> [AppBskyUnspeccedDefs.TrendView] {
+    let viewerDID = appState.userDID
+    return try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) {
+      guard !Task.isCancelled, !appState.isAccountSwitchSuspended,
+        appState.atProtoClient === client
+      else { throw CancellationError() }
+      let (_, output) = try await BlueskyTopicsHeader.perform(client: client) {
+        try await client.app.bsky.unspecced.getTrends(input: .init(limit: 10))
+      }
+      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+        appState.atProtoClient === client
+      else { throw CancellationError() }
+      return output?.trends ?? []
+    }
+  }
+
+  @MainActor
     private static func loadTrends(
         appState: AppState, displayScale: CGFloat, force: Bool
     ) async -> (items: [AppBskyUnspeccedDefs.TrendView], failed: Bool) {
@@ -42,15 +63,7 @@ struct TrendingFeedContent: Equatable {
         }
         let viewerDID = appState.userDID
         do {
-            let trends = try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) {
-                let (_, output) = try await BlueskyTopicsHeader.perform(client: client) {
-                    try await client.app.bsky.unspecced.getTrends(input: .init(limit: 10))
-                }
-                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
-                    throw CancellationError()
-                }
-                return output?.trends ?? []
-            }
+      let trends = try await fetchTopics(appState: appState, client: client, force: force)
             guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
                 return ([], false)
             }

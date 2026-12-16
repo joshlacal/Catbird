@@ -168,33 +168,42 @@ struct FeedActionBarCounts: Sendable {
 }
 
 /// What the row's buttons and menu items do.
-struct FeedActionBarActions {
-  let reply: () -> Void
-  let toggleRepost: () -> Void
-  let quote: () -> Void
-  let toggleLike: () -> Void
-  let sendViaChat: () -> Void
-  let copyLink: () -> Void
-  let moreSharing: () -> Void
+  struct FeedActionBarActions {
+    let reply: () -> Void
+    let toggleRepost: () -> Void
+    let quote: () -> Void
+    let toggleLike: () -> Void
+    let shortcuts: @MainActor () -> PostShareShortcuts?
+    let sendViaChat: () -> Void
+    let copyLink: () -> Void
+    let canShareImage: () -> Bool
+    let shareImage: (PostImageFormat) -> Void
+    let moreSharing: () -> Void
 
-  init(
-    reply: @escaping () -> Void,
-    toggleRepost: @escaping () -> Void,
-    quote: @escaping () -> Void,
-    toggleLike: @escaping () -> Void,
-    sendViaChat: @escaping () -> Void,
-    copyLink: @escaping () -> Void,
-    moreSharing: @escaping () -> Void
-  ) {
-    self.reply = reply
-    self.toggleRepost = toggleRepost
-    self.quote = quote
-    self.toggleLike = toggleLike
-    self.sendViaChat = sendViaChat
-    self.copyLink = copyLink
-    self.moreSharing = moreSharing
+    init(
+      reply: @escaping () -> Void,
+      toggleRepost: @escaping () -> Void,
+      quote: @escaping () -> Void,
+      toggleLike: @escaping () -> Void,
+      shortcuts: @escaping @MainActor () -> PostShareShortcuts? = { nil },
+      sendViaChat: @escaping () -> Void,
+      copyLink: @escaping () -> Void,
+      canShareImage: @escaping () -> Bool = { false },
+      shareImage: @escaping (PostImageFormat) -> Void = { _ in },
+      moreSharing: @escaping () -> Void
+    ) {
+      self.reply = reply
+      self.toggleRepost = toggleRepost
+      self.quote = quote
+      self.toggleLike = toggleLike
+      self.shortcuts = shortcuts
+      self.sendViaChat = sendViaChat
+      self.copyLink = copyLink
+      self.canShareImage = canShareImage
+      self.shareImage = shareImage
+      self.moreSharing = moreSharing
+    }
   }
-}
 
 // MARK: - SwiftUI bridge
 
@@ -386,57 +395,80 @@ final class FeedActionBarView: UIView {
     layoutSlot(likeButton, index: 2)
   }
 
-  private func repostMenuItems() -> [UIMenuElement] {
-    guard let state else { return [] }
-    return [
-      UIAction(
-        title: state.isReposted
-          ? String(localized: "Remove Repost", comment: "Menu action to undo reposting a post")
-          : String(localized: "Repost", comment: "Menu action verb to repost a post"),
-        systemImage: "arrow.2.squarepath"
-      ) { [weak self] in
-        self?.actions?.toggleRepost()
-      },
-      UIAction(
-        title: String(localized: "Quote Post", comment: "Menu action to quote a post"),
-        systemImage: "quote.bubble",
-        isEnabled: !state.isQuoteDisabled
-      ) {
-        [weak self] in
-        self?.actions?.quote()
-      },
-    ]
-  }
+    private func repostMenuItems() -> [UIMenuElement] {
+      guard let state else { return [] }
+      return [
+        UIAction(
+          title: state.isReposted
+            ? String(localized: "Remove Repost", comment: "Menu action to undo reposting a post")
+            : String(localized: "Repost", comment: "Menu action verb to repost a post"),
+          systemImage: "arrow.2.squarepath"
+        ) { [weak self] in
+          self?.actions?.toggleRepost()
+        },
+        UIAction(
+          title: String(localized: "Quote Post", comment: "Menu action to quote a post"),
+          systemImage: "quote.bubble",
+          isEnabled: !state.isQuoteDisabled
+        ) {
+          [weak self] in
+          self?.actions?.quote()
+        }
+      ]
+    }
 
-  private func shareMenuItems() -> [UIMenuElement] {
-    guard let state else { return [] }
-    return [
-      UIAction(
-        title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
-        systemImage: "bubble.left.and.bubble.right",
-        isEnabled: state.canSendViaChat,
-        identifier: "shareToBlueskyChat"
-      ) { [weak self] in
-        self?.actions?.sendViaChat()
-      },
-      UIAction(
-        title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
-        systemImage: "link",
-        isEnabled: state.canCopyLink,
-        identifier: "copyPostLink"
-      ) { [weak self] in
-        self?.actions?.copyLink()
-      },
-      UIAction(
-        title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
-        systemImage: "square.and.arrow.up",
-        identifier: "morePostSharing"
-      ) {
-        [weak self] in
-        self?.actions?.moreSharing()
-      },
-    ]
-  }
+    private func shareMenuItems() -> [UIMenuElement] {
+      guard let state else { return [] }
+      var items: [UIMenuElement] = [
+        UIAction(
+          title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
+          systemImage: "bubble.left.and.bubble.right",
+          isEnabled: state.canSendViaChat,
+          identifier: "shareToBlueskyChat"
+        ) { [weak self] in
+          self?.actions?.sendViaChat()
+        },
+        UIAction(
+          title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
+          systemImage: "link",
+          isEnabled: state.canCopyLink,
+          identifier: "copyPostLink"
+        ) { [weak self] in
+          self?.actions?.copyLink()
+        },
+        UIAction(
+          title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
+          systemImage: "square.and.arrow.up",
+          identifier: "morePostSharing"
+        ) { [weak self] in
+          self?.actions?.moreSharing()
+        }
+      ]
+      if state.canCopyLink, let shortcuts = actions?.shortcuts() {
+        items.insert(contentsOf: shortcuts.menuItems, at: 1)
+      }
+      if actions?.canShareImage() == true {
+        items.insert(
+          UIAction(
+            title: String(localized: "Share as Image"),
+            systemImage: "photo",
+            identifier: "sharePostImage"
+          ) { [weak self] in
+            self?.actions?.shareImage(.portrait)
+          }, at: items.count - 1)
+        if PostImageShareSheet.instagramURL != nil {
+          items.insert(
+            UIAction(
+              title: String(localized: "Instagram Stories"),
+              systemImage: "camera",
+              identifier: "sharePostStory"
+            ) { [weak self] in
+              self?.actions?.shareImage(.story)
+            }, at: items.count - 1)
+        }
+      }
+      return items
+    }
 
   fileprivate static func replyAccessibilityLabel(count: Int) -> String {
     String(

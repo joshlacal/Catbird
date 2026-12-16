@@ -10,6 +10,7 @@ import Petrel
 
 struct LabelSelectorView: View {
   @Binding var selectedLabels: Set<ComAtprotoLabelDefs.LabelValue>
+  var lockedLabels: Set<String> = []
   @Environment(\.dismiss) private var dismiss
 
   /// The self-labels an author can put on a post. All of them are offered whatever the
@@ -56,6 +57,7 @@ struct LabelSelectorView: View {
                 }
               }
             }
+            .disabled(lockedLabels.contains(label.rawValue))
             .accessibilityAddTraits(selectedLabels.contains(label) ? .isSelected : [])
           }
         }

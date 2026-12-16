@@ -1,5 +1,6 @@
 #if os(iOS)
 import CatbirdMLSCore
+  import AuthenticationServices
 import OSLog
 import Petrel
 import SwiftUI
@@ -62,8 +63,8 @@ struct DirectChatDraftView: View {
       .chatConversationHeaderOverhang(onTap: openProfile)
       .sheet(isPresented: $showingIntroduction) {
         MLSIntroSheet(
-          onContinue: { respondToIntroduction(accept: true) },
-          onNotNow: { respondToIntroduction(accept: false) }
+            onContinue: { respondToIntroduction(session: $0) },
+            onNotNow: { respondToIntroduction(session: nil) }
         )
         .presentationDetents([.large])
       }
@@ -250,14 +251,14 @@ struct DirectChatDraftView: View {
 
   /// Continue turns encrypted chat on and, once ready, selects it, since that is what was
   /// tapped. Not now records the opt-out. Neither sends anything.
-  private func respondToIntroduction(accept: Bool) {
+    private func respondToIntroduction(session: WebAuthenticationSession?) {
     showingIntroduction = false
     let accountDID = appState.userDID
     Task { @MainActor in
       guard appState.userDID == accountDID else { return }
       do {
-        if accept {
-          try await appState.optInToMLSChat()
+          if let session {
+            try await appState.optInToMLSChat(using: session)
         } else {
           try await appState.optOutOfMLSChat()
         }
@@ -266,7 +267,7 @@ struct DirectChatDraftView: View {
       }
       guard appState.userDID == accountDID, let model else { return }
       await model.refreshReadiness()
-      if accept, model.encryptedOption == .available {
+        if session != nil, model.encryptedOption == .available {
         _ = model.select(.encrypted)
       }
     }

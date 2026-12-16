@@ -31,7 +31,7 @@ public struct TopicFeedView: View {
     var sortKey: String {
       switch self {
       case .top: return "top"
-      case .latest: return "latest"
+      case .latest: return SearchSort.latest.searchPostsV2Value
       }
     }
   }
@@ -39,7 +39,7 @@ public struct TopicFeedView: View {
   @State private var selectedTab: Tab = .top
   @State private var visitedTabs: Set<Tab> = [.top]
   @State private var topTabState = TopicTabState(sort: "top")
-  @State private var latestTabState = TopicTabState(sort: "latest")
+  @State private var latestTabState = TopicTabState(sort: SearchSort.latest.searchPostsV2Value)
   init(topic: String, path: Binding<CatbirdNavigationPath>) {
     self.topic = topic
     self._path = path

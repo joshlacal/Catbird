@@ -69,6 +69,25 @@
       if let topSection = self.makeOtherUserTopSection(for: profile) {
         sections.append(topSection)
       }
+      // The account profile may still be loading when the toolbar is built.
+      sections.append(
+        UIDeferredMenuElement.uncached { [weak self] complete in
+          guard let self, let current = self.loadedProfile, current.did == profile.did,
+            let action = ProfileVerificationAction.available(for: current, in: self.appState)
+          else {
+            complete([])
+            return
+          }
+          complete([
+            UIAction(
+              title: action.title,
+              image: UIImage(systemName: action.symbol),
+              attributes: action.isRemoval ? [.destructive] : []
+            ) { [weak self] _ in
+              self?.presentHostedSheet(ProfileVerificationSheet(action: action))
+            }
+          ])
+        })
       sections.append(contentsOf: self.makeOtherUserAccountSections(for: profile))
       sections.append(self.makeOtherUserFeedSection(for: profile))
       sections.append(self.makeOtherUserModerationSection(for: profile))
@@ -126,7 +145,13 @@
       ) { [weak self] _ in
         self?.presentAddToList(for: profile)
       }
-      sections.append(UIMenu(options: .displayInline, children: [addToListAction]))
+      let packAction = UIAction(
+        title: String(localized: "Add to Starter Packs"),
+        image: UIImage(systemName: "person.3")
+      ) { [weak self] _ in
+        self?.presentHostedSheet(StarterPackMembershipSheet(profile: profile))
+      }
+      sections.append(UIMenu(options: .displayInline, children: [addToListAction, packAction]))
       return sections
     }
 

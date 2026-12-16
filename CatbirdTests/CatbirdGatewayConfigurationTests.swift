@@ -18,6 +18,26 @@ struct CatbirdGatewayConfigurationTests {
     #expect(e2eWithoutOverride == configuration)
   }
 
+  @Test("consent can replace only the four historical encrypted chat grants")
+  func retiredChatGrants() throws {
+    let configuration = try CatbirdGatewayConfiguration.resolve(arguments: [])
+    let gateway = try CatbirdGatewayConfiguration.petrelGateway(origin: configuration.origin)
+    let replacements = gateway.upgradeScopeReplacements
+    let mailbox = CatbirdOAuthScopes.partridgeMailboxScope
+    let conversation = CatbirdOAuthScopes.partridgeConversationScope
+    let legacyMailbox = mailbox.replacingOccurrences(of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth.")
+    let legacyConversation = conversation.replacingOccurrences(
+      of: "blue.catbird.partridge.", with: "blue.catbird.labyrinth.")
+    let firstMailbox = legacyMailbox.replacingOccurrences(
+      of: "&collection=blue.catbird.labyrinth.inviteLinkSecret", with: ""
+    )
+    #expect(replacements.count == 4)
+    #expect(replacements["repo:blue.catbird.labyrinth.mailboxKeys"] == "repo:blue.catbird.partridge.mailboxKeys")
+    #expect(replacements[legacyMailbox] == mailbox)
+    #expect(replacements[firstMailbox] == mailbox)
+    #expect(replacements[legacyConversation] == conversation)
+  }
+
   @Test("the exact dev-api origin is available only in E2E mode")
   func exactStagingOverride() throws {
     let configuration = try CatbirdGatewayConfiguration.resolve(arguments: [
@@ -117,7 +137,10 @@ struct CatbirdGatewayConfigurationTests {
         contentsOf: repositoryURL.appendingPathComponent(path),
         encoding: .utf8
       )
-      #expect(source.contains(fragment), "Missing centralized routing in \(path)")
+      // A wrapped argument list still uses the same gateway.
+      let call = source.filter { !$0.isWhitespace }
+      let expected = fragment.filter { !$0.isWhitespace }
+      #expect(call.contains(expected), "Missing centralized routing in \(path)")
     }
 
   }

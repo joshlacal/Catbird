@@ -121,6 +121,15 @@
       barState = content.actionBarState
       barCounts = content.actionBarCounts
       actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
+      if let likers = content.postBox.knownLikers, let hostView {
+        let control = knownLikersControl ?? FeedKnownLikersControl(frame: .zero)
+        if control.superview !== hostView { hostView.addSubview(control) }
+        knownLikersControl = control
+        control.configure(
+          likers, context: context, metadataColor: content.metadataColor, uri: content.actionBarState.postURI)
+      } else {
+        knownLikersControl?.clear()
+      }
       if optionsButton.makeItems == nil {
         optionsButton.makeItems = optionsMenuProvider
       }
@@ -166,6 +175,11 @@
         layoutEmbed(embedLayout, origin: origin)
       }
       setFrame(actionBar, to: layout.actionBarFrame, origin: origin)
+      if let control = knownLikersControl, !control.isHidden {
+        let bar = layout.actionBarFrame
+        let frame = CGRect(x: bar.minX, y: bar.maxY, width: bar.width, height: control.rowHeight)
+        setFrame(control, to: frame, origin: origin)
+      }
       let glyph = local(layout.optionsButtonFrame, origin: origin)
       if optionsGlyph.frame != glyph { optionsGlyph.frame = glyph }
       // The hosted row overlays the padded glyph with this button, which SwiftUI sizes to the glyph's

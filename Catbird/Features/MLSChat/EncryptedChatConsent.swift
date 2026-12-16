@@ -46,3 +46,14 @@ extension WebAuthenticationSession {
     )
   }
 }
+
+extension AppState {
+  /// Called from an explicit opt-in. Foreground and background initialization never
+  /// present an account permission request on their own.
+  @MainActor
+  func optInToMLSChat(using session: WebAuthenticationSession) async throws {
+    try await setUpEncryptedChatFromSetup(additionalScopes: []) { authURL in
+      try await session.presentEncryptedChatConsent(authURL)
+    }
+  }
+}

@@ -155,9 +155,29 @@ struct CatbirdGatewayConfiguration: Sendable, Equatable {
     try GatewayConfiguration(
       gatewayURL: origin,
       callbackURL: URL(string: "https://catbird.blue/oauth/callback")!,
-      permissionCallbackURL: URL(string: "https://catbird.blue/oauth/permission-callback")!
+      permissionCallbackURL: URL(string: "https://catbird.blue/oauth/permission-callback")!,
+      upgradeScopeReplacements: retiredChatGrants
     )
   }
+
+  /// Nest no longer reissues Labyrinth grants. Only these published legacy grants can
+  /// be replaced, and only in an explicit consent flow for their Partridge successors.
+  static let retiredChatGrants: [String: String] = {
+    // Freeze the two historical Space types even if the current collection lists evolve.
+    let oldMailbox =
+      "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.inviteLinkSecret&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete"
+    let oldConversation =
+      "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek"
+    let preInviteMailbox = oldMailbox.replacingOccurrences(
+      of: "&collection=blue.catbird.labyrinth.inviteLinkSecret", with: ""
+    )
+    return [
+      "repo:blue.catbird.labyrinth.mailboxKeys": "repo:blue.catbird.partridge.mailboxKeys",
+      oldMailbox: CatbirdOAuthScopes.partridgeMailboxScope,
+      preInviteMailbox: CatbirdOAuthScopes.partridgeMailboxScope,
+      oldConversation: CatbirdOAuthScopes.partridgeConversationScope
+    ]
+  }()
 }
 
 extension CIDString {
