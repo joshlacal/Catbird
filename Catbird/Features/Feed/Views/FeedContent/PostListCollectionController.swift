@@ -120,10 +120,34 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private let footerSlot = PostListSlotState()
     private var hasSyncedSlotEnvironments = false
 
-  var headerView: AnyView? {
+    private var headerResizePending = false
+
+    var headerView: AnyView? {
       get { headerSlot.untrackedContent }
-    set { headerSlot.updateContent(newValue) }
-  }
+      set {
+        headerSlot.updateContent(newValue)
+        guard newValue != nil, isViewLoaded, !headerResizePending else { return }
+        headerResizePending = true
+        if isApplyingSwiftUIUpdate {
+          // Measuring the hosting configuration can re-enter the representable's update.
+          Task { @MainActor [weak self] in self?.resizeVisibleHeader() }
+        } else {
+          resizeVisibleHeader()
+        }
+      }
+    }
+
+    /// A content-only update skips the snapshot. Measure the mounted header in place and
+    /// preserve its top edge. Once the picker pins, UIKit and pinnedHeaderDidLayout own it.
+    private func resizeVisibleHeader() {
+      defer { headerResizePending = false }
+      guard headerSlot.hasContent, !isHeaderPinned, pendingScrollOffset == nil,
+        let collectionView, let path = dataSource?.indexPath(for: .header),
+        let cell = collectionView.cellForItem(at: path)
+      else { return }
+      CollectionViewCellResizeAnchor.performTopAnchoredResize(in: collectionView, for: cell)
+    }
+
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
   var pinnedHeaderView: AnyView? {
