@@ -12,7 +12,7 @@
 #
 # The CatbirdMLSFFI binary target is a remote, checksummed artifact on the
 # public CatbirdMLSCore release (nativeArtifact in the manifest), which Swift
-# Package Manager downloads itself; nothing extra is fetched here.
+# Package Manager downloads itself. Verify the selected target before Xcode starts.
 #
 # Xcode refuses to run a Swift macro from a remote package until someone trusts
 # it, and Xcode Cloud has no place to do that. ci_scripts/macros.json lists the
@@ -40,6 +40,12 @@ fail() {
 [[ -f "$MANIFEST" ]] || fail "missing dependency manifest: $MANIFEST"
 [[ -f "$VERIFIER" ]] || fail "missing manifest verifier: $VERIFIER"
 [[ -f "$MACRO_TRUST" ]] || fail "missing macro trust list: $MACRO_TRUST"
+
+# The environment of this hook does not carry over into Xcode's resolver. Reject
+# conflicting workflow settings instead of overriding them for this shell only.
+[[ "${CATBIRD_MLS_LOCAL_INTEGRATION-1}" == 1 && "${PETREL_LOCAL_INTEGRATION-1}" == 1 ]] ||
+  fail "Xcode Cloud must use the pinned sibling packages"
+[[ -z "${CATBIRD_MLS_FFI_PATH+x}" ]] || fail "Xcode Cloud must use the published CatbirdMLSFFI release"
 
 # Reuse the GitHub Actions parser: it validates the schema, the exact package
 # set, each repository name and each full revision, then prints
@@ -118,6 +124,12 @@ checkout_sibling() {
 for name in "${PACKAGES[@]}"; do
   checkout_sibling "$name" "$(revision_for "$name")"
 done
+
+# Verify the effective package graph and public FFI receipt, including when
+# Xcode Cloud retained an existing checkout with ignored local build products.
+reports="$(mktemp -d "${TMPDIR:-/tmp}/catbird-dependencies.XXXXXXXX")"
+CATBIRD_MLS_LOCAL_INTEGRATION=1 python3 "$VERIFIER" checkouts --reports "$reports" ||
+  fail "Catbird sibling or native release verification failed"
 
 echo "Sibling packages ready in $SIBLINGS_DIR:"
 for name in "${PACKAGES[@]}"; do
