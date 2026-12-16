@@ -270,6 +270,40 @@
           .destination(.hashtag("localtopic"))
         ])
     }
+
+    @Test func sidebarDestinationSetsCurrentPrimaryTabIndexToNil() async throws {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "tabnil")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let shell = CatbirdRootShellViewController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let window = self.makeHostWindow(for: shell, size: CGSize(width: 1024, height: 1366))
+      defer { window.isHidden = true }
+
+      let tabs = shell.mainTabBarController
+      tabs.traitOverrides.horizontalSizeClass = .regular
+      tabs.updateTraitsIfNeeded()
+
+      #expect(tabs.currentPrimaryTabIndex == 0)
+      #expect(shell.currentPrimaryTabIndex == 0)
+
+      tabs.tabBarController(tabs, didSelectTab: tabs.bookmarksTab, previousTab: tabs.homeTab)
+      tabs.selectedTab = tabs.bookmarksTab
+
+      #expect(tabs.currentPrimaryTabIndex == nil)
+      #expect(shell.currentPrimaryTabIndex == nil)
+
+      shell.selectPrimaryTab(index: 0)
+      #expect(tabs.currentPrimaryTabIndex == 0)
+      #expect(shell.currentPrimaryTabIndex == 0)
+    }
   }
 
   extension CatbirdMainTabBarControllerTests {

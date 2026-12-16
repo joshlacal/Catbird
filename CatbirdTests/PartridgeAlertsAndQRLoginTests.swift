@@ -81,6 +81,26 @@ struct PartridgeAlertsAndQRLoginTests {
     #expect(pending?.pendingApprovalCount == 1)
   }
 
+  @Test("DeviceSecurityAlert does not suppress alerts for federated-group-device names")
+  func deviceSecurityAlertDoesNotSuppressSpoofedFederatedName() {
+    let current = "11111111-1111-4111-8111-111111111111"
+    let alert = DeviceSecurityAlert.evaluate(
+      currentDeviceId: current,
+      rows: [
+        DeviceSecurityRow(deviceId: current, status: "active", isCurrentDevice: true),
+        DeviceSecurityRow(
+          deviceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          deviceName: "federated-group-device",
+          status: "pending_approval",
+          unrecognized: true
+        )
+      ]
+    )
+    #expect(alert?.pendingApprovalCount == 1)
+    #expect(alert?.unrecognizedCount == 1)
+    #expect(alert?.affectedDeviceIds == ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"])
+  }
+
   @Test("pds_only is upgraded to warning state and witness_only renders danger state on DeviceRowModel")
   func deviceRowModelWarningAndWitnessStates() {
     #expect(MLSDeviceActivityState.leftoverRecord.badgeTone == .warning)

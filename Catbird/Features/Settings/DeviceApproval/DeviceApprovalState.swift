@@ -78,9 +78,9 @@ enum DeviceApprovalState: Equatable, Sendable {
       return nil
     }
     let siblings = rows.filter {
-      $0.deviceId.lowercased() != currentKey && !$0.isFederatedGroupDevice
+      $0.deviceId.lowercased() != currentKey
     }
-    let approved = siblings.filter(\.isApproved)
+    let approved = siblings.filter { $0.isApproved && !$0.isFederatedGroupDevice }
     let waiting = siblings.filter(\.isPendingApproval)
 
     switch current.status {

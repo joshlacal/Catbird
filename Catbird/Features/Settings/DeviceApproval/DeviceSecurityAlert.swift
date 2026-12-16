@@ -26,10 +26,6 @@ struct DeviceSecurityRow: Equatable, Sendable {
     self.unrecognized = unrecognized
   }
 
-  var isFederatedGroupDevice: Bool {
-    deviceName == "federated-group-device"
-  }
-
   var displayName: String {
     if let deviceName, !OwnDeviceApprovalRow.genericDeviceNames.contains(deviceName.lowercased()) {
       return deviceName
@@ -173,7 +169,6 @@ struct DeviceSecurityAlert: Equatable, Sendable {
       guard !idKey.isEmpty,
         !row.isCurrentDevice,
         idKey != normalizedCurrent,
-        !row.isFederatedGroupDevice,
         row.status != "revoked"
       else {
         continue

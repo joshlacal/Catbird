@@ -21,6 +21,18 @@
     var onExternalComposeIntent: (@MainActor (String?) -> Void)?
     var onModalBlockedChange: (@MainActor (Bool) -> Void)?
 
+    final class Coordinator {
+      var lastObservedSwiftUITab: Int
+
+      init(initialTab: Int) {
+        self.lastObservedSwiftUITab = initialTab
+      }
+    }
+
+    func makeCoordinator() -> Coordinator {
+      Coordinator(initialTab: self.selectedTab)
+    }
+
     func makeUIViewController(context: Context) -> CatbirdRootShellViewController {
       let shellEnv = CatbirdShellEnvironment()
       shellEnv.update(
@@ -39,8 +51,10 @@
         initialTabIndex: self.selectedTab,
         onExternalComposeIntent: self.onExternalComposeIntent
       )
+      let coordinator = context.coordinator
       let selectedTabBinding = self.$selectedTab
       controller.onPrimaryTabSelected = { (newIndex: Int) in
+        coordinator.lastObservedSwiftUITab = newIndex
         guard selectedTabBinding.wrappedValue != newIndex else { return }
         Task { @MainActor in
           if selectedTabBinding.wrappedValue != newIndex { selectedTabBinding.wrappedValue = newIndex }
@@ -67,9 +81,17 @@
         uiViewController.appState !== self.appState || uiViewController.sceneContext !== self.sceneContext
         || uiViewController.mainTabBarController.trackedUserDID != self.appState.userDID
       if accountChanged { uiViewController.updateAccount(appState: self.appState, sceneContext: self.sceneContext) }
-      if uiViewController.mainTabBarController.currentPrimaryTabIndex != self.selectedTab {
-        uiViewController.selectPrimaryTab(index: self.selectedTab)
+      if context.coordinator.lastObservedSwiftUITab != self.selectedTab {
+        context.coordinator.lastObservedSwiftUITab = self.selectedTab
+        if uiViewController.mainTabBarController.currentPrimaryTabIndex != self.selectedTab {
+          uiViewController.selectPrimaryTab(index: self.selectedTab)
+        }
       }
+    }
+
+    static func dismantleUIViewController(_ uiViewController: CatbirdRootShellViewController, coordinator: Coordinator)
+    {
+      uiViewController.teardownForDismantle()
     }
   }
 #endif

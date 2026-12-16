@@ -251,6 +251,25 @@ struct DeviceApprovalStateTests {
       Issue.record("Expected noApprover, got \(state)")
       return
     }
+
+    let approvedState = try #require(
+      DeviceApprovalState.evaluate(
+        currentDeviceId: me,
+        rows: [
+          OwnDeviceApprovalRow(deviceId: me, status: .active, createdAt: hoursAgo(10)),
+          OwnDeviceApprovalRow(
+            deviceId: mac, deviceName: "federated-group-device", status: .active, createdAt: hoursAgo(900)),
+          OwnDeviceApprovalRow(
+            deviceId: ipad, deviceName: "federated-group-device", status: .pendingApproval, createdAt: hoursAgo(1))
+        ],
+        now: now
+      ))
+    guard case .approved(let waiting, let otherApprovedCount) = approvedState else {
+      Issue.record("Expected approved state with waiting sibling, got \(approvedState)")
+      return
+    }
+    #expect(otherApprovedCount == 0)
+    #expect(waiting.map(\.deviceId) == [ipad])
   }
 
   @Test("An unknown current device yields no state")

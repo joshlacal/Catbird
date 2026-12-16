@@ -135,13 +135,14 @@
     weak var sideDrawerController: CatbirdSideDrawerController?
 
     var onPrimaryTabSelected: (@MainActor (Int) -> Void)?
+    var onSidebarTabSelected: (@MainActor () -> Void)?
     var onHomeIsRootChanged: (@MainActor (Bool) -> Void)?
     var onFeedSelectionChanged: (@MainActor (FetchType, String) -> Void)?
     var onDrawerOpenRequested: (@MainActor (Bool) -> Void)?
 
-    var currentPrimaryTabIndex: Int {
-      guard let selectedTab else { return 0 }
-      return self.primaryTabIndex(for: selectedTab) ?? 0
+    var currentPrimaryTabIndex: Int? {
+      guard let selectedTab else { return nil }
+      return self.primaryTabIndex(for: selectedTab)
     }
 
     var isComposeZoomEligibleTab: Bool {
@@ -326,6 +327,7 @@
         self.onPrimaryTabSelected?(tabIndex)
       } else {
         self.sceneContext.navigationManager.updateCurrentTab(0)
+        self.onSidebarTabSelected?()
       }
       self.updateTabBarVisibility(animated: true)
     }

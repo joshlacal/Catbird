@@ -1,10 +1,12 @@
 import Foundation
 import Security
 import Testing
+
+@testable import Catbird
+
 #if os(iOS)
   import UIKit
 #endif
-@testable import Catbird
 
 final class FakeAppLockKeychain: AppLockKeychainStoring, @unchecked Sendable {
   private let lock = NSLock()
@@ -165,9 +167,11 @@ final class AppLockCoordinatorTests {
     #expect(!lock.shouldWithholdContent(for: .launching))
   }
 
-  @Test("Failed, cancelled or errored authentication stays locked", arguments: [
-    AppLockAuthOutcome.failed, .cancelled
-  ])
+  @Test(
+    "Failed, cancelled or errored authentication stays locked",
+    arguments: [
+      AppLockAuthOutcome.failed, .cancelled
+    ])
   func unlockFailureStaysLocked(outcome: AppLockAuthOutcome) async {
     let auth = FakeAppLockAuthenticator(outcomes: [outcome])
     let (lock, _) = makeCoordinator(enabled: true, authenticator: auth)
@@ -223,9 +227,11 @@ final class AppLockCoordinatorTests {
     #expect(auth.promptCount == 1)
   }
 
-  @Test("Disabling is rejected when authentication fails or is cancelled", arguments: [
-    AppLockAuthOutcome.failed, .cancelled, .notConfigured
-  ])
+  @Test(
+    "Disabling is rejected when authentication fails or is cancelled",
+    arguments: [
+      AppLockAuthOutcome.failed, .cancelled, .notConfigured
+    ])
   func disableRejectedWithoutAuth(outcome: AppLockAuthOutcome) async {
     let auth = FakeAppLockAuthenticator(outcomes: [outcome])
     let (lock, store) = makeCoordinator(enabled: true, authenticator: auth)
@@ -503,6 +509,50 @@ final class AppLockCoordinatorTests {
 
       sceneState.disconnect()
       #expect(sceneState.privacyShieldWindow == nil)
+    }
+
+    @Test("Locked iOS scene presents an interactive overlay window above modals and disables host input")
+    func lockedScenePresentsInteractiveWindowAboveModals() async throws {
+      let windowScene = try #require(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+      )
+      let hostWindow = UIWindow(windowScene: windowScene)
+      let rootVC = UIViewController()
+      hostWindow.rootViewController = rootVC
+      hostWindow.isHidden = false
+      hostWindow.layoutIfNeeded()
+
+      let modalVC = UIViewController()
+      rootVC.present(modalVC, animated: false)
+
+      let sceneState = SceneWindowState()
+      defer {
+        sceneState.disconnect()
+        rootVC.dismiss(animated: false)
+        hostWindow.isHidden = true
+        hostWindow.rootViewController = nil
+      }
+
+      sceneState.attach(to: hostWindow, presenter: rootVC)
+
+      let (lock, _) = makeCoordinator(enabled: true, authenticator: FakeAppLockAuthenticator(outcomes: [.cancelled]))
+      sceneState.updateAppLockOverlayWindow(mode: .lockScreen, appLock: lock, biometryType: .faceID)
+
+      let overlayWindow = try #require(sceneState.privacyShieldWindow)
+      #expect(sceneState.isShowingLockScreenWindow)
+      #expect(!overlayWindow.isHidden)
+      #expect(overlayWindow.windowLevel == .alert + 1)
+      #expect(overlayWindow.isUserInteractionEnabled)
+      #expect(!hostWindow.isUserInteractionEnabled)
+      #expect(hostWindow.accessibilityElementsHidden)
+      #expect(rootVC.presentedViewController === modalVC)
+
+      sceneState.updateAppLockOverlayWindow(mode: .hidden, appLock: lock, biometryType: .faceID)
+      #expect(!sceneState.isShowingLockScreenWindow)
+      #expect(overlayWindow.isHidden)
+      #expect(!overlayWindow.isUserInteractionEnabled)
+      #expect(hostWindow.isUserInteractionEnabled)
+      #expect(!hostWindow.accessibilityElementsHidden)
     }
   #endif
 }
