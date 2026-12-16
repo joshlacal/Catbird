@@ -1,5 +1,6 @@
 import AppIntents
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -800,10 +801,15 @@ struct UnifiedProfileView: View {
         if let profile = viewModel.profile,
            let client = appState.atProtoClient {
           let reportingService = ReportingService(client: client)
+          let localLabelers =
+            (try? appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? []
+          let trustedIssuers = Set(localLabelers + [ReportingService.officialBlueskyDID])
+            .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
           LabelsOnMeView(
             labels: AccountLabelPresentation.accountLabels(
-              profile.labels ?? [], subjectDID: profile.did.didString(),
-              subscribedIssuers: Set(((try? appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? []) + [ReportingService.officialBlueskyDID])
+              profile.labels ?? [],
+              subjectDID: profile.did.didString(),
+              subscribedIssuers: trustedIssuers
             ),
             targetDescription: String(
               localized: "Account @\(profile.handle.description)",

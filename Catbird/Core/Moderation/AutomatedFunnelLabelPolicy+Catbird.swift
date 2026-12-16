@@ -24,6 +24,8 @@ extension AutomatedFunnelEvaluationContext {
     var subscribed = Set<String>()
     var ignored = Set<String>()
     var enabled = Set<String>()
+    var ignoredByLabeler: [String: Set<String>] = [:]
+    var enabledByLabeler: [String: Set<String>] = [:]
 
     for labeler in policy.prefs.labelers {
       subscribed.insert(labeler.did)
@@ -34,13 +36,30 @@ extension AutomatedFunnelEvaluationContext {
           enabled.insert(labeler.did)
         }
       }
+      for value in AutomatedFunnelLabelPolicy.allCatbirdSpamLabelValues {
+        guard let pref = labeler.labels[value] else { continue }
+        if pref == .ignore {
+          ignoredByLabeler[labeler.did, default: []].insert(value)
+        } else {
+          enabledByLabeler[labeler.did, default: []].insert(value)
+        }
+      }
     }
+
+    let globallyIgnoredLabels = Set(
+      AutomatedFunnelLabelPolicy.allCatbirdSpamLabelValues.filter {
+        policy.prefs.labels[$0] == .ignore
+      }
+    )
 
     self.init(
       subscribedLabelerDIDs: subscribed,
       ignoredLabelerDIDs: ignored,
       globallyIgnored: policy.prefs.labels[AutomatedFunnelLabelPolicy.labelValue] == .ignore,
-      explicitlyEnabledLabelerDIDs: enabled
+      explicitlyEnabledLabelerDIDs: enabled,
+      ignoredLabelsByLabeler: ignoredByLabeler,
+      globallyIgnoredLabels: globallyIgnoredLabels,
+      explicitlyEnabledLabelsByLabeler: enabledByLabeler
     )
   }
 }
@@ -60,6 +79,29 @@ extension AutomatedFunnelLabelPolicy {
     )
   }
 
+  /// Returns active thread-sinkable Catbird spam label values for a reply post
+  /// (never includes `follow-spam`).
+  static func activeThreadSpamLabels(
+    post: AppBskyFeedDefs.PostView,
+    policy: ModerationPolicy? = nil,
+    viewerDID: String? = nil,
+    now: Date = Date()
+  ) -> [String] {
+    let authorLabels = post.author.labels ?? []
+    let postLabels = post.labels ?? []
+    guard !authorLabels.isEmpty || !postLabels.isEmpty else { return [] }
+
+    return activeThreadSpamLabels(
+      authorDID: post.author.did.didString(),
+      authorLabels: authorLabels.map(AutomatedFunnelLabelRecord.init),
+      postLabels: postLabels.map(AutomatedFunnelLabelRecord.init),
+      viewerDID: viewerDID ?? policy?.accountDID,
+      isAuthorFollowedByViewer: post.author.viewer?.following != nil,
+      context: AutomatedFunnelEvaluationContext(policy: policy),
+      now: now
+    )
+  }
+
   /// Evaluates whether a thread reply post should be sunk below normal human replies.
   static func shouldSinkThreadReply(
     post: AppBskyFeedDefs.PostView,
@@ -67,16 +109,26 @@ extension AutomatedFunnelLabelPolicy {
     viewerDID: String? = nil,
     now: Date = Date()
   ) -> Bool {
-    let authorLabels = post.author.labels ?? []
-    let postLabels = post.labels ?? []
-    guard !authorLabels.isEmpty || !postLabels.isEmpty else { return false }
+    !activeThreadSpamLabels(post: post, policy: policy, viewerDID: viewerDID, now: now).isEmpty
+  }
 
-    return shouldSinkThreadReply(
-      authorDID: post.author.did.didString(),
-      authorLabels: authorLabels.map(AutomatedFunnelLabelRecord.init),
-      postLabels: postLabels.map(AutomatedFunnelLabelRecord.init),
+  /// Returns active Catbird spam label values that should drive a non-destructive profile callout.
+  static func activeProfileCalloutSpamLabels(
+    profile: AppBskyActorDefs.ProfileViewDetailed,
+    policy: ModerationPolicy? = nil,
+    viewerDID: String? = nil,
+    isCurrentUser: Bool = false,
+    isFollowedByViewer: Bool? = nil,
+    now: Date = Date()
+  ) -> [String] {
+    guard let labels = profile.labels, !labels.isEmpty else { return [] }
+
+    return activeProfileCalloutSpamLabels(
+      profileDID: profile.did.didString(),
+      labels: labels.map(AutomatedFunnelLabelRecord.init),
       viewerDID: viewerDID ?? policy?.accountDID,
-      isAuthorFollowedByViewer: post.author.viewer?.following != nil,
+      isCurrentUser: isCurrentUser,
+      isFollowedByViewer: isFollowedByViewer ?? (profile.viewer?.following != nil),
       context: AutomatedFunnelEvaluationContext(policy: policy),
       now: now
     )

@@ -179,8 +179,13 @@ private actor FollowRecordCreatedAtCacheActor {
 
   /// One page of `listNotifications`, as the client returns it. Injected by
   /// tests; production reads the client.
-  typealias PageLoader = @Sendable (_ reasons: [String]?, _ cursor: String?) async throws
+  typealias PageLoader =
+    @Sendable (_ reasons: [String]?, _ cursor: String?) async throws
     -> (Int, AppBskyNotificationListNotifications.Output?)
+
+  /// Batch fetcher for Catbird anti-spam actor labels. Injected by tests; production
+  /// uses `CatbirdSpamLabelHydrator.shared`.
+  typealias SpamLabelFetcher = @Sendable (_ dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]]
 
   /// How many visible groups a first load or refresh fills the screen with.
   static let minimumVisibleGroups = 5
@@ -216,6 +221,28 @@ private actor FollowRecordCreatedAtCacheActor {
     foldedSpamNotifications.reduce(0) { $0 + $1.notifications.count }
   }
 
+  /// Unique human-readable spam reason pills across all folded notifications.
+  var foldedSpamReasonSummary: [String] {
+    var seen = Set<String>()
+    var summary: [String] = []
+    for group in foldedSpamNotifications {
+      for reason in foldedReasonTitles(for: group) where seen.insert(reason).inserted {
+        summary.append(reason)
+      }
+    }
+    return summary
+  }
+
+  /// Reason pill titles for one folded notification group.
+  func foldedReasonTitles(for group: GroupedNotification) -> [String] {
+    NotificationModeration.foldedReasonTitles(
+      for: group,
+      policy: moderationPolicy,
+      preferences: notificationManager?.preferences ?? NotificationPreferences(),
+      accountDID: notificationManager?.notificationAccountDID ?? moderationPolicy.accountDID
+    )
+  }
+
   private(set) var lastFetchDate: Date?
 
   var isStale: Bool {
@@ -235,15 +262,20 @@ private actor FollowRecordCreatedAtCacheActor {
 
   private func recomputeVisible() {
     let policy = moderationPolicy
-    let preferenceVisible = NotificationListVisibilityPolicy.visibleGroups(
+    let preferences = notificationManager?.preferences ?? NotificationPreferences()
+    let accountDID = notificationManager?.notificationAccountDID ?? policy.accountDID
+    let preferencePartition = NotificationListVisibilityPolicy.partitionGroups(
       unfilteredGroupedNotifications,
-      preferences: notificationManager?.preferences ?? NotificationPreferences(),
-      accountDID: notificationManager?.notificationAccountDID ?? policy.accountDID
+      preferences: preferences,
+      accountDID: accountDID
     )
-    let partitioned = NotificationModeration.partitionGroups(preferenceVisible, policy: policy)
+    let partitioned = NotificationModeration.partitionGroups(preferencePartition.visible, policy: policy)
     let visible = partitioned.visible
     groupedNotifications = visible
-    foldedSpamNotifications = partitioned.foldedSpam
+    foldedSpamNotifications = Self.mergeFoldedSpamGroups(
+      preferencePartition.filteredSpam,
+      partitioned.foldedSpam
+    )
     var indexed: [IndexedGroupedNotification] = []
     indexed.reserveCapacity(visible.count)
     for (idx, group) in visible.enumerated() {
@@ -252,6 +284,22 @@ private actor FollowRecordCreatedAtCacheActor {
     indexedGroupedNotifications = indexed
     if Self.signposter.isEnabled {
       Self.signposter.emitEvent("GroupProjection", "count: \(visible.count)")
+    }
+  }
+
+  private static func mergeFoldedSpamGroups(
+    _ preferenceFiltered: [GroupedNotification],
+    _ moderationFolded: [GroupedNotification]
+  ) -> [GroupedNotification] {
+    guard !preferenceFiltered.isEmpty else { return moderationFolded }
+    guard !moderationFolded.isEmpty else { return preferenceFiltered }
+    var seen = Set<String>()
+    let combined = (preferenceFiltered + moderationFolded).filter { seen.insert($0.id).inserted }
+    return combined.sorted { lhs, rhs in
+      if lhs.pageNumber != rhs.pageNumber {
+        return lhs.pageNumber < rhs.pageNumber
+      }
+      return lhs.latestNotification.indexedAt.date > rhs.latestNotification.indexedAt.date
     }
   }
   private(set) var isLoading = false
@@ -283,6 +331,7 @@ private actor FollowRecordCreatedAtCacheActor {
   private let client: ATProtoClient?
   @ObservationIgnored private let notificationManager: NotificationManager?
   @ObservationIgnored private let pageLoader: PageLoader?
+  @ObservationIgnored private let spamLabelFetcher: SpamLabelFetcher?
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsViewModel")
 
   // Add a new enum for filter types
@@ -309,12 +358,14 @@ private actor FollowRecordCreatedAtCacheActor {
     client: ATProtoClient?,
     notificationManager: NotificationManager? = nil,
     moderationPolicy: ModerationPolicy = .failClosed,
-    pageLoader: PageLoader? = nil
+    pageLoader: PageLoader? = nil,
+    spamLabelFetcher: SpamLabelFetcher? = nil
   ) {
     self.client = client
     self.notificationManager = notificationManager
     self.moderationPolicy = moderationPolicy
     self.pageLoader = pageLoader
+    self.spamLabelFetcher = spamLabelFetcher
   }
 
   // MARK: - Public Methods
@@ -634,12 +685,15 @@ private actor FollowRecordCreatedAtCacheActor {
       }
     }
 
-    // Fetch posts and viewer follow records concurrently
+    // Fetch posts, viewer follow records, and Catbird spam labels concurrently
     let urisSnapshot = Array(urisToFetch)
+    let authorDIDs = notifications.map { $0.author.did.didString() }
     async let fetchedPostsTask = fetchPosts(uris: urisSnapshot)
     async let viewerFollowCreatedAtTask = fetchViewerFollowCreatedAtByURI(for: notifications)
+    async let spamLabelsByDIDTask = fetchSpamLabels(for: authorDIDs)
     var fetchedPosts = await fetchedPostsTask
     let viewerFollowCreatedAtByURI = await viewerFollowCreatedAtTask
+    let spamLabelsByDID = await spamLabelsByDIDTask
 
     // Fallback: check if any reply parent was not decoded from notification.record
     var missingParentUris = Set<ATProtocolURI>()
@@ -657,10 +711,33 @@ private actor FollowRecordCreatedAtCacheActor {
         fetchedPosts[uri] = post
       }
     }
+
+    let hydratedNotifications: [AppBskyNotificationListNotifications.Notification]
+    if !spamLabelsByDID.isEmpty {
+      hydratedNotifications = CatbirdSpamLabelHydrator.hydrateNotifications(
+        notifications,
+        labelsByDID: spamLabelsByDID
+      )
+      for (uri, post) in fetchedPosts {
+        fetchedPosts[uri] = CatbirdSpamLabelHydrator.hydratePost(post, labelsByDID: spamLabelsByDID)
+      }
+    } else {
+      hydratedNotifications = notifications
+    }
+
     return await makeGroups(
-      notifications, pageNumber: pageNumber,
+      hydratedNotifications, pageNumber: pageNumber,
       fetchedPosts: fetchedPosts, viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
     )
+  }
+
+  private func fetchSpamLabels(for dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    guard !dids.isEmpty else { return [:] }
+    if let spamLabelFetcher {
+      return await spamLabelFetcher(dids)
+    }
+    guard pageLoader == nil, let client else { return [:] }
+    return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
   @concurrent

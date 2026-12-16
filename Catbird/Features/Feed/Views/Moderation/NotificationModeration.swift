@@ -32,8 +32,10 @@ enum NotificationModeration {
       }
 
       if let post = subjectForPost, policy.listFilter(post: post) {
-        if hasSpamLabel(in: post.labels, policy: policy, now: now)
-            || hasSpamLabel(in: post.author.labels, policy: policy, now: now) {
+        let postReason = group.notifications.first?.reason
+        if hasSpamLabel(in: post.labels, reason: postReason, policy: policy, now: now)
+          || hasSpamLabel(in: post.author.labels, reason: postReason, policy: policy, now: now)
+        {
           foldedSpam.append(group)
         }
         continue
@@ -98,10 +100,10 @@ enum NotificationModeration {
       notification.labels,
       notification.author.labels,
       subjectPost?.labels,
-      subjectPost?.author.labels,
+      subjectPost?.author.labels
     ]
     for labels in labelSets {
-      if let val = firstTrustedActiveSpamLabel(in: labels, policy: policy, now: now) {
+      if let val = firstTrustedActiveSpamLabel(in: labels, reason: notification.reason, policy: policy, now: now) {
         return .spamLabel(val)
       }
     }
@@ -143,16 +145,81 @@ enum NotificationModeration {
     return list.filter
   }
 
+  /// Returns human-readable reason pill titles explaining why `group` was folded as spam
+  /// (e.g. `"Follow Spam"`, `"Automated Promo Funnel"`, `"Solicitation Funnel"`, `"Cloaked Reply"`).
+  static func foldedReasonTitles(
+    for group: GroupedNotification,
+    policy: ModerationPolicy,
+    preferences: NotificationPreferences,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> [String] {
+    let subjectForPost: AppBskyFeedDefs.PostView?
+    switch group.type {
+    case .reply, .mention, .quote:
+      subjectForPost = group.subjectPost
+    default:
+      subjectForPost = nil
+    }
+
+    var seen = Set<String>()
+    var reasons: [String] = []
+
+    func appendReason(_ title: String) {
+      if seen.insert(title).inserted {
+        reasons.append(title)
+      }
+    }
+
+    for item in group.notifications {
+      if let matchedVal = NotificationListVisibilityPolicy.matchedSuspectedSpamLabel(
+        item,
+        preferences: preferences,
+        accountDID: accountDID,
+        now: now
+      ) {
+        appendReason(AccountLabelPresentation.builtInName(matchedVal))
+      }
+      if let signal = spamSignal(for: item, subjectPost: subjectForPost, policy: policy, now: now) {
+        appendReason(reasonTitle(for: signal))
+      }
+    }
+
+    if reasons.isEmpty, let post = subjectForPost {
+      let postReason = group.notifications.first?.reason
+      if let val = firstTrustedActiveSpamLabel(in: post.labels, reason: postReason, policy: policy, now: now)
+        ?? firstTrustedActiveSpamLabel(in: post.author.labels, reason: postReason, policy: policy, now: now)
+      {
+        appendReason(AccountLabelPresentation.builtInName(val))
+      }
+    }
+
+    return reasons
+  }
+
+  static func reasonTitle(for signal: NotificationSpamSignal) -> String {
+    switch signal {
+    case .spamLabel(let val):
+      AccountLabelPresentation.builtInName(val)
+    case .selfURIReplyCloak:
+      String(localized: "Cloaked Reply", comment: "Folded spam badge for a self-URI reply cloak.")
+    case .ownRepoColdMentionCloak:
+      String(localized: "Cold-Mention Cloak", comment: "Folded spam badge for an own-repo cold-mention cloak.")
+    }
+  }
+
   private static func hasSpamLabel(
     in labels: [ComAtprotoLabelDefs.Label]?,
+    reason: String?,
     policy: ModerationPolicy,
     now: Date
   ) -> Bool {
-    firstTrustedActiveSpamLabel(in: labels, policy: policy, now: now) != nil
+    firstTrustedActiveSpamLabel(in: labels, reason: reason, policy: policy, now: now) != nil
   }
 
   private static func firstTrustedActiveSpamLabel(
     in labels: [ComAtprotoLabelDefs.Label]?,
+    reason: String?,
     policy: ModerationPolicy,
     now: Date
   ) -> String? {
@@ -180,7 +247,7 @@ enum NotificationModeration {
       if let exp = label.exp, exp.date <= now { continue }
 
       let val = label.val.lowercased()
-      guard NotificationSpamShield.isSpamLabelValue(val) else { continue }
+      guard NotificationSpamShield.spamLabelApplies(val, toNotificationReason: reason) else { continue }
 
       let srcDID = label.src.didString()
       let key = LabelKey(src: srcDID.lowercased(), uri: label.uri.uriString(), val: val)

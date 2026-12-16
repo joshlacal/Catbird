@@ -55,8 +55,13 @@ public enum NotificationSpamShield {
     "mention-spam",
     "solicitation-funnel",
     "compromised-account",
+    "follow-spam",
     "catbird-spam"
   ]
+
+  /// Follow-spam label value emitted by V10 follow-spam detection.
+  /// Applies only to follow notifications (never hides posts or replies).
+  public static let followSpamLabelValue = "follow-spam"
 
   /// First-party Catbird labeler DIDs trusted for Catbird spam labels alongside the user's
   /// subscribed labelers and `moderation.bsky.app`.
@@ -80,6 +85,18 @@ public enum NotificationSpamShield {
 
   public static func isSpamLabelValue(_ rawValue: String) -> Bool {
     spamLabelValues.contains(rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+  }
+
+  /// Whether a spam label value applies to a notification with the given `reason`.
+  /// `follow-spam` applies only to `"follow"` notifications so it never hides replies or mentions.
+  public static func spamLabelApplies(_ rawValue: String, toNotificationReason rawReason: String?) -> Bool {
+    let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard spamLabelValues.contains(normalized) else { return false }
+    if normalized == followSpamLabelValue {
+      let reason = rawReason?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+      return reason == "follow"
+    }
+    return true
   }
 
   public static func isCatbirdSpamLabeler(_ did: String) -> Bool {
@@ -202,11 +219,11 @@ public enum NotificationSpamShield {
       return .allow
     }
 
-    if let spamLabel = firstActiveSpamLabel(in: userInfo) {
+    let reason = stringValue(userInfo, keys: ["reason", "notification_type", "type"]) ?? ""
+    if let spamLabel = firstActiveSpamLabel(in: userInfo, reason: reason) {
       return NotificationSpamVerdict(signal: .spamLabel(spamLabel))
     }
 
-    let reason = stringValue(userInfo, keys: ["reason", "notification_type", "type"]) ?? ""
     guard !reason.isEmpty, !exemptPushTypes.contains(reason.lowercased()) else {
       return .allow
     }
@@ -296,7 +313,10 @@ extension NotificationSpamShield {
     return false
   }
 
-  fileprivate static func firstActiveSpamLabel(in userInfo: [AnyHashable: Any]) -> String? {
+  fileprivate static func firstActiveSpamLabel(
+    in userInfo: [AnyHashable: Any],
+    reason: String?
+  ) -> String? {
     let labelKeys = [
       "labels",
       "spamLabels",
@@ -309,34 +329,34 @@ extension NotificationSpamShield {
     ]
     for key in labelKeys {
       guard let raw = userInfo[key] else { continue }
-      if let matched = firstActiveSpamLabel(inRawValue: raw) {
+      if let matched = firstActiveSpamLabel(inRawValue: raw, reason: reason) {
         return matched
       }
     }
     return nil
   }
 
-  fileprivate static func firstActiveSpamLabel(inRawValue raw: Any) -> String? {
+  fileprivate static func firstActiveSpamLabel(inRawValue raw: Any, reason: String?) -> String? {
     if let single = raw as? String {
       return
         single
         .split(separator: ",")
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        .first { spamLabelValues.contains($0) }
+        .first { spamLabelApplies($0, toNotificationReason: reason) }
     }
     if let strings = raw as? [String] {
       return
         strings
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        .first { spamLabelValues.contains($0) }
+        .first { spamLabelApplies($0, toNotificationReason: reason) }
     }
     if let objects = raw as? [[String: Any]] {
-      return firstActiveSpamLabel(inObjects: objects)
+      return firstActiveSpamLabel(inObjects: objects, reason: reason)
     }
     return nil
   }
 
-  fileprivate static func firstActiveSpamLabel(inObjects objects: [[String: Any]]) -> String? {
+  fileprivate static func firstActiveSpamLabel(inObjects objects: [[String: Any]], reason: String?) -> String? {
     var negated = Set<PushLabelKey>()
     var positives: [PushLabelKey] = []
     for obj in objects {
@@ -353,7 +373,7 @@ extension NotificationSpamShield {
         positives.append(key)
       }
     }
-    return positives.first { !negated.contains($0) && spamLabelValues.contains($0.val) }?.val
+    return positives.first { !negated.contains($0) && spamLabelApplies($0.val, toNotificationReason: reason) }?.val
   }
 
   fileprivate static func extractRecordReplyURIs(
