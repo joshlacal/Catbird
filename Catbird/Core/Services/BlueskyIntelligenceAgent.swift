@@ -1180,45 +1180,49 @@ actor BlueskyIntelligenceAgent {
         narrowedActivityID: UUID? = nil,
         validateImageAccess: @Sendable () async throws -> Void = {}
     ) async throws {
-        try turnGeneration.check(generation)
-        if let linkRegistry {
-            let initialAllowedLinks = await linkRegistry.snapshotKeys()
-            if !initialAllowedLinks.isEmpty {
-                continuation.yield(.allowedLinks(initialAllowedLinks))
-            }
+      try turnGeneration.check(generation)
+      // Link permissions belong to this response. Keep them private until the first
+      // authorized output, including when the turn is cancelled while waiting for it.
+      var pendingLinks = await linkRegistry?.snapshotKeys() ?? []
+      var previousContent = ""
+      var fullEmittedText = ""
+      // Post & entity ids the model cites are expanded before anything is shown or saved.
+      var answer = AskCatbirdRefStream(refs: postRefs, registry: entityRegistry)
+      func emit(_ step: (delta: String, newEntities: [CopilotEntity])) async {
+        if !pendingLinks.isEmpty {
+          continuation.yield(.allowedLinks(pendingLinks))
+          pendingLinks.removeAll()
         }
-        var previousContent = ""
-        var fullEmittedText = ""
-        // Post & entity ids the model cites are expanded before anything is shown or saved.
-        var answer = AskCatbirdRefStream(refs: postRefs, registry: entityRegistry)
-        func emit(_ step: (delta: String, newEntities: [CopilotEntity])) async {
-            // Emit each verified entity strictly BEFORE the text delta referencing its marker.
-            for entity in step.newEntities {
-                continuation.yield(.entity(entity))
-            }
-            guard !step.delta.isEmpty else { return }
-            fullEmittedText.append(step.delta)
-            continuation.yield(.textDelta(step.delta))
-            await deltaTracker?.recordDelta(step.delta)
+        // Emit each verified entity strictly BEFORE the text delta referencing its marker.
+        for entity in step.newEntities {
+          continuation.yield(.entity(entity))
         }
-        for try await latestContent in stream {
-            try await validateImageAccess()
-            try turnGeneration.check(generation)
-            if latestContent.count > previousContent.count {
-                if !(previousContent.isEmpty
-                    && latestContent.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .lowercased() == "null") {
-                    await emit(answer.nextWithEntities(latestContent))
-                }
-                previousContent = latestContent
-            }
-        }
-        if previousContent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "null" {
-            await emit(answer.finishWithEntities(previousContent))
-        }
-
+        guard !step.delta.isEmpty else { return }
+        fullEmittedText.append(step.delta)
+        continuation.yield(.textDelta(step.delta))
+        await deltaTracker?.recordDelta(step.delta)
+      }
+      for try await latestContent in stream {
         try await validateImageAccess()
         try turnGeneration.check(generation)
+        if latestContent.count > previousContent.count {
+          if !(previousContent.isEmpty
+            && latestContent.trimmingCharacters(in: .whitespacesAndNewlines)
+              .lowercased() == "null")
+          {
+            await emit(answer.nextWithEntities(latestContent))
+          }
+          previousContent = latestContent
+        }
+      }
+      if previousContent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "null" {
+        try await validateImageAccess()
+        try turnGeneration.check(generation)
+        await emit(answer.finishWithEntities(previousContent))
+      }
+
+      try await validateImageAccess()
+      try turnGeneration.check(generation)
 
         // 4K fallback collector: surface up to 3 total verified entities referenced in prose
         // when the model did not emit `[[ref]]` block directives.
