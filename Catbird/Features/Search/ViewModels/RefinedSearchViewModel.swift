@@ -593,15 +593,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     clearIfHardInvalidated()
     let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
     let resolvedScale = displayScale ?? lastKnownDisplayScale
-    if !force, service == nil,
-       let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
-      adoptCachedClusterTrendsIfNewer(cached, displayScale: resolvedScale)
-      if cached.isFresh {
-        if isSubscribed, let resolvedScale, effectiveTrendingSource == .communities, !clusterTrends.isEmpty {
-          appState.prefetchTopicPreviews(clusterTrends: clusterTrends, displayScale: resolvedScale, owner: .search)
-        }
-        return
-      }
+    if !force, service == nil, adoptFreshCachedClusterTrends(viewerDID: viewerDID, displayScale: resolvedScale) {
+      return
     }
 
     isClusterTrendsLoading = true
@@ -616,16 +609,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         force: force || service != nil
       ) { [appState] in
         let intelService = service ?? LiveCatbirdIntelligenceService(appState: appState, client: client)
-        let response = try await intelService.getClusterTrends(
-          communityIds: nil,
-          sceneSlug: nil,
-          scope: "auto",
-          dedup: true,
-          excludePolitical: true,
-          includePosts: true,
-          limit: 15,
-          cursor: nil
-        )
+        let response = try await intelService.getLocalizedClusterTrends()
         guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
           throw CancellationError()
         }
@@ -636,32 +620,52 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         clearIfHardInvalidated()
         return
       }
-      let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-      let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
-      clusterTrends = prepared
-      isClusterTrendsAvailable = !prepared.isEmpty
-      appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-      if let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID),
-         cached.trends == rawTrends {
-        appliedClusterTrendsVersion = cached.version
-        appliedClusterTrendsFetchedAt = cached.fetchedAt
-      } else {
-        appliedClusterTrendsVersion = nil
-        appliedClusterTrendsFetchedAt = nil
-      }
-      if isSubscribed, effectiveTrendingSource == .communities, !prepared.isEmpty {
-        appState.prefetchTopicPreviews(
-          clusterTrends: prepared,
-          displayScale: resolvedScale ?? 1.0,
-          owner: .search
-        )
-      }
+      applyFetchedClusterTrends(rawTrends, viewerDID: viewerDID, displayScale: resolvedScale)
     } catch {
       guard !Task.isCancelled else { return }
       logger.debug("Cluster trends unavailable, falling back to global trends: \(error.localizedDescription)")
       if clusterTrends.isEmpty {
         isClusterTrendsAvailable = false
       }
+    }
+  }
+
+  /// Adopts newer cached cluster trends; returns true when the cache is fresh and no fetch is needed.
+  private func adoptFreshCachedClusterTrends(viewerDID: String, displayScale: CGFloat?) -> Bool {
+    guard let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) else { return false }
+    adoptCachedClusterTrendsIfNewer(cached, displayScale: displayScale)
+    guard cached.isFresh else { return false }
+    if isSubscribed, let displayScale, effectiveTrendingSource == .communities, !clusterTrends.isEmpty {
+      appState.prefetchTopicPreviews(clusterTrends: clusterTrends, displayScale: displayScale, owner: .search)
+    }
+    return true
+  }
+
+  /// Publishes freshly fetched cluster trends and records which cache version they came from.
+  private func applyFetchedClusterTrends(
+    _ rawTrends: [ClusterTrendItem],
+    viewerDID: String,
+    displayScale resolvedScale: CGFloat?
+  ) {
+    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+    let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
+    clusterTrends = prepared
+    isClusterTrendsAvailable = !prepared.isEmpty
+    appState.trendingTopicMediaStore.registerClusterTrends(prepared)
+    if let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID),
+       cached.trends == rawTrends {
+      appliedClusterTrendsVersion = cached.version
+      appliedClusterTrendsFetchedAt = cached.fetchedAt
+    } else {
+      appliedClusterTrendsVersion = nil
+      appliedClusterTrendsFetchedAt = nil
+    }
+    if isSubscribed, effectiveTrendingSource == .communities, !prepared.isEmpty {
+      appState.prefetchTopicPreviews(
+        clusterTrends: prepared,
+        displayScale: resolvedScale ?? 1.0,
+        owner: .search
+      )
     }
   }
 

@@ -116,40 +116,50 @@ struct TrendingFeedContent: Equatable {
           for: viewerDID,
           force: force
         ) { [appState] in
-          let intelService = LiveCatbirdIntelligenceService(appState: appState, client: client)
-          let response = try await intelService.getClusterTrends(
-            communityIds: nil,
-            sceneSlug: nil,
-            scope: "auto",
-            dedup: true,
-            excludePolitical: true,
-            includePosts: true,
-            limit: 15,
-            cursor: nil
-          )
-          guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
-            throw CancellationError()
-          }
-          return response.trends
+          try await Self.requestClusterTrends(appState: appState, client: client, viewerDID: viewerDID)
         }
         guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
           return
         }
-        let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-        let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
-        if !prepared.isEmpty {
-          appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-          if appState.appSettings.resolvedTrendingTopicsSource == .communities {
-            appState.prefetchTopicPreviews(
-              clusterTrends: prepared,
-              displayScale: displayScale,
-              owner: .timeline
-            )
-          }
-        }
+        Self.adoptClusterTrends(rawTrends, appState: appState, displayScale: displayScale)
       } catch {
         // Keep decoupled from Global trends, Trending Videos, and feed startup.
       }
+    }
+  }
+
+  /// One Intelligence request for the viewer's localized cluster trends.
+  @MainActor
+  private static func requestClusterTrends(
+    appState: AppState,
+    client: ATProtoClient,
+    viewerDID: String
+  ) async throws -> [ClusterTrendItem] {
+    let intelService = LiveCatbirdIntelligenceService(appState: appState, client: client)
+    let response = try await intelService.getLocalizedClusterTrends()
+    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+      throw CancellationError()
+    }
+    return response.trends
+  }
+
+  /// Filters muted words, registers the trends, and prefetches previews when the timeline shows communities.
+  @MainActor
+  private static func adoptClusterTrends(
+    _ rawTrends: [ClusterTrendItem],
+    appState: AppState,
+    displayScale: CGFloat
+  ) {
+    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+    let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
+    guard !prepared.isEmpty else { return }
+    appState.trendingTopicMediaStore.registerClusterTrends(prepared)
+    if appState.appSettings.resolvedTrendingTopicsSource == .communities {
+      appState.prefetchTopicPreviews(
+        clusterTrends: prepared,
+        displayScale: displayScale,
+        owner: .timeline
+      )
     }
   }
 
