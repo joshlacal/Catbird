@@ -918,7 +918,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
     let request = beginSearchRequest()
     isSearchInFlight = true
-    await executeSearchForCurrentScope(client: client, request: request, isRefresh: true)
+    await executeSearchForCurrentScope(client: client, request: request)
   }
 
   // MARK: - Pagination
@@ -952,14 +952,13 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     isSearchInFlight = true
     searchExecutionTask = Task { [weak self] in
       guard let self else { return }
-      await self.executeSearchForCurrentScope(client: client, request: request, isRefresh: false)
+      await self.executeSearchForCurrentScope(client: client, request: request)
     }
   }
 
   private func executeSearchForCurrentScope(
     client: ATProtoClient,
-    request: SearchRequestSnapshot,
-    isRefresh: Bool
+    request: SearchRequestSnapshot
   ) async {
     defer {
       if requestGeneration.accepts(request) { isSearchInFlight = false }

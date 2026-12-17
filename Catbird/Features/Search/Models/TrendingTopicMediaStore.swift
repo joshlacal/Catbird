@@ -522,12 +522,17 @@ final class TrendingTopicMediaStore {
 enum TrendingTopicImageRequests {
   /// Matches frozen Nuke's TaskLoadImageKey, including ordered processor identities.
   struct Identity: Hashable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let imageID: String?
     let cachePolicy: URLRequest.CachePolicy
     let allowsCellularAccess: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let scale: Float
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let thumbnail: ImageRequest.ThumbnailOptions?
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let options: ImageRequest.Options
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let processors: [AnyHashable]
   }
 

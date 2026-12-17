@@ -28,11 +28,6 @@ struct TrendingFeedContent: Equatable {
   /// Loads both lists, reusing what Search or an earlier load fetched within
   /// `TrendingTopicListCache.freshAge` unless `force` (pull to refresh) asks for new ones.
   @MainActor
-  static func load(appState: AppState, displayScale: CGFloat, force: Bool = false) async -> Self {
-    await loadOutcome(appState: appState, displayScale: displayScale, force: force).content
-  }
-
-  @MainActor
   static func loadOutcome(appState: AppState, displayScale: CGFloat, force: Bool = false) async -> LoadOutcome {
     let seededClusterTrends = seedCachedClusterTrends(appState: appState)
     if !seededClusterTrends.isEmpty {
