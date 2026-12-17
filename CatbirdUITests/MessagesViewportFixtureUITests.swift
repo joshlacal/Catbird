@@ -40,7 +40,11 @@ final class MessagesViewportFixtureUITests: XCTestCase {
       "Typing must grow the production TextEditor rather than a surrogate footer")
     XCTAssertGreaterThan(grown.footerFrame.height, focused.footerFrame.height + grown.epsilon)
     XCTAssertLessThan(grown.collectionFrame.height, original.collectionFrame.height - grown.epsilon)
-    XCTAssertLessThanOrEqual(grown.collectionFrame.maxY, Double(app.keyboards.firstMatch.frame.minY) + grown.epsilon)
+    // The transcript runs edge to edge under the keyboard; assertFooterReservation proves rows stop at
+    // the composer, so the composer itself must ride above the keyboard.
+    XCTAssertLessThanOrEqual(
+      grown.footerFrame.maxY, Double(app.keyboards.firstMatch.frame.minY) + grown.epsilon,
+      "The composer must sit above the software keyboard")
     XCTAssertEqual(grown.offsetY, grown.legalBottom, accuracy: grown.epsilon)
     assertSendingBlocked(app, sample: grown)
     capture("Actual multiline TextEditor and software keyboard", app: app)
@@ -231,9 +235,12 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
       .withOffset(CGVector(dx: CGFloat(endTapX), dy: CGFloat(endCaret.midY))).tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    // The unified composer collapses an accessory while focused, so the editor shifts left;
+    // compare the caret's offset inside the editor rather than its screen position.
+    let endCaretOffset = endCaret.x - dismissed.editorFrame.x
     _ = try waitForSample(app) {
       $0.editorIsFirstResponder && $0.editorTextCount == 1 && $0.isSettled
-        && abs(($0.caretFrame?.x ?? -.infinity) - endCaret.x) <= $0.epsilon
+        && abs(($0.caretFrame?.x ?? -.infinity) - $0.editorFrame.x - endCaretOffset) <= $0.epsilon
     }
     let suffix = "\nsecond\nthird"
     typeExactLowercaseOnSoftwareKeyboard(suffix, app: app)
@@ -309,10 +316,11 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     var normalCaretHeight = 0.0
     var normalFontLineHeight = 0.0
     var normalBottomInset = 0.0
-    var normalKeyboardOpenBottomInset = 0.0
     for scenario in ["hi", "multiline", "counter950", "attached", "accessibility3"] {
       let app = try launchFixture(alignmentScenario: scenario)
-      let expectedCount = scenario == "counter950" ? 950
+      let expectedCount =
+        scenario == "counter950"
+        ? 950
         : scenario == "multiline" ? "one\nsecond\nthird".count : 2
       let sample = try waitForSample(app) {
         $0.editorTextCount == expectedCount && $0.caretFrame != nil && $0.isSettled
@@ -329,13 +337,27 @@ final class MessagesViewportFixtureUITests: XCTestCase {
       } else {
         // A preview, counter, or taller text changes the capsule's height.
         // Check the bottom row and touch target, not centering in the whole capsule.
-        assertSendRemainsInBottomRow(app, sample: sample, expectedBottomInset: normalBottomInset)
         if scenario == "counter950" {
-          XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "950")).firstMatch.exists)
-        } else if scenario == "attached" {
-          XCTAssertTrue(app.buttons["Remove post"].exists)
+          // The counter has its own line under the text; Send stays on the last text row above it.
+          let counter = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "950")).firstMatch
+          XCTAssertTrue(counter.exists)
+          assertComposerBounds(app, sample: sample)
+          let send = productionSendButtons(app).firstMatch.frame
+          XCTAssertLessThanOrEqual(
+            send.midY + 14, counter.frame.minY + 1,
+            "The 28-point Send circle must sit above the counter line")
         } else if scenario == "accessibility3" {
-          XCTAssertGreaterThan(try XCTUnwrap(sample.caretFrame).height, normalCaretHeight * 1.2,
+          // Larger text keeps one line; Send centers on that taller line, so its bottom inset grows.
+          assertSingleLineCenteredInCapsule(app, sample: sample)
+        } else {
+          assertSendRemainsInBottomRow(app, sample: sample, expectedBottomInset: normalBottomInset)
+        }
+        if scenario == "attached" {
+          XCTAssertTrue(
+            app.buttons["Remove attachment"].exists, "A staged post uses the composer's shared attachment row")
+        } else if scenario == "accessibility3" {
+          XCTAssertGreaterThan(
+            try XCTUnwrap(sample.caretFrame).height, normalCaretHeight * 1.2,
             "The larger-text fixture must actually enlarge the native text, not only pass a launch flag")
           XCTAssertGreaterThan(try XCTUnwrap(sample.editorFontLineHeight), normalFontLineHeight * 1.2)
           assertEditorContainsTextAndCaret(sample)
@@ -351,13 +373,9 @@ final class MessagesViewportFixtureUITests: XCTestCase {
         capture("Alignment seeded state: " + scenario + ", software keyboard open", app: app)
         XCTAssertEqual(productionEditor(app).value as? String, "hi")
         assertFooterReservation(opened)
-        if scenario == "hi" {
-          normalKeyboardOpenBottomInset = sendBottomInset(app, sample: opened)
-          assertSingleLineCenteredInCapsule(app, sample: opened)
-        } else {
-          assertSendRemainsInBottomRow(app, sample: opened, expectedBottomInset: normalKeyboardOpenBottomInset)
-          assertEditorContainsTextAndCaret(opened)
-        }
+        // Single-line text, larger or not: Send centers on the line, so check centering, not a fixed inset.
+        assertSingleLineCenteredInCapsule(app, sample: opened)
+        if scenario == "accessibility3" { assertEditorContainsTextAndCaret(opened) }
 
         app.buttons["messages.fixture.dismissKeyboard"].tap()
         let closed = try waitForSample(app) {
@@ -367,12 +385,8 @@ final class MessagesViewportFixtureUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         XCTAssertEqual(productionEditor(app).value as? String, "hi")
         assertFooterReservation(closed)
-        if scenario == "hi" {
-          assertSingleLineCenteredInCapsule(app, sample: closed)
-        } else {
-          assertSendRemainsInBottomRow(app, sample: closed, expectedBottomInset: normalBottomInset)
-          assertEditorContainsTextAndCaret(closed)
-        }
+        assertSingleLineCenteredInCapsule(app, sample: closed)
+        if scenario == "accessibility3" { assertEditorContainsTextAndCaret(closed) }
       }
       app.terminate()
     }
@@ -387,9 +401,19 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(send.minY, CGFloat(sample.footerFrame.y) - epsilon, file: file, line: line)
     XCTAssertLessThanOrEqual(send.maxY, CGFloat(sample.footerFrame.maxY) + epsilon, file: file, line: line)
     XCTAssertLessThanOrEqual(CGFloat(sample.editorFrame.maxX), send.minX + epsilon, file: file, line: line)
-    XCTAssertLessThanOrEqual(sample.editorFrame.height, 120 + sample.epsilon, file: file, line: line)
+    // Mirrors ChatComposerEditorMetrics.maximumHeight: five lines, then the editor scrolls.
+    // TextKit lines round up from the font's line height, so allow one point per line.
+    let maximumEditorHeight: Double
+    if let lineHeight = sample.editorFontLineHeight {
+      let textKitLine: Double = lineHeight.rounded(.up) + 1
+      maximumEditorHeight = 5 * textKitLine + 16
+    } else {
+      maximumEditorHeight = 121
+    }
+    XCTAssertLessThanOrEqual(sample.editorFrame.height, maximumEditorHeight + sample.epsilon, file: file, line: line)
     XCTAssertTrue(app.windows.firstMatch.frame.contains(send), file: file, line: line)
-    XCTAssertEqual(sample.sendCallbackCount, 0, "Geometry checks must not invoke even the local Send callback",
+    XCTAssertEqual(
+      sample.sendCallbackCount, 0, "Geometry checks must not invoke even the local Send callback",
       file: file, line: line)
   }
 
@@ -398,19 +422,24 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     assertComposerBounds(app, sample: sample, file: file, line: line)
     let send = productionSendButtons(app).firstMatch.frame
     // These calls use only single-line fixtures without a post preview or counter.
-    // The glass has symmetric outer padding, so its center equals the measured footer center.
-    // The 30-point circle is centered inside this 44-point accessibility/touch target.
-    let delta = Double(send.midY) - sample.footerFrame.midY
+    // ChatComposerView insets its glass capsule Space.xs (4) above and Space.sm (8) below
+    // the measured footer, so the capsule center sits 2 points above the footer center.
+    // The 28-point circle is centered inside its 44-point accessibility/touch target.
+    let capsuleMidY = sample.footerFrame.y + 4 + (sample.footerFrame.height - 12) / 2
+    let delta = Double(send.midY) - capsuleMidY
     print("Composer capsule alignment: sendFrame=\(send), footer=\(sample.footerFrame), delta=\(delta)")
-    XCTAssertEqual(Double(send.midY), sample.footerFrame.midY, accuracy: 1.5,
+    XCTAssertEqual(
+      Double(send.midY), capsuleMidY, accuracy: 1.5,
       "Single-line Send must be centered in the composer capsule within 1.5 points", file: file, line: line)
-    XCTAssertEqual(sample.editorFrame.midY, sample.footerFrame.midY, accuracy: 1.5,
+    XCTAssertEqual(
+      sample.editorFrame.midY, capsuleMidY, accuracy: 1.5,
       "Centering Send alone must not leave the native editor above the capsule center", file: file, line: line)
     guard let caret = sample.caretFrame else {
       XCTFail("The single-line native caret must be measured", file: file, line: line)
       return
     }
-    XCTAssertEqual(caret.midY, sample.footerFrame.midY, accuracy: 1.5,
+    XCTAssertEqual(
+      caret.midY, capsuleMidY, accuracy: 1.5,
       "The native single-line caret must be centered in the capsule within 1.5 points", file: file, line: line)
     assertEditorContainsTextAndCaret(sample, file: file, line: line)
   }
@@ -771,18 +800,20 @@ final class MessagesViewportFixtureUITests: XCTestCase {
   }
 
   private func productionSendButtons(_ app: XCUIApplication) -> XCUIElementQuery {
-    app.buttons.matching(NSPredicate(
-      format: "identifier == %@ AND label == %@",
-      "chat.composer.viewporttest", "Send message"
-    ))
+    app.buttons.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label == %@",
+        "chat.composer.sendButton", "Send message"
+      ))
   }
 
   private func productionEditor(_ app: XCUIApplication) -> XCUIElement {
-    // The retained native failure snapshot gives this inherited container ID
-    // to both the editor and placeholder. TextView type plus label is essential.
-    let editors = app.textViews.matching(NSPredicate(
-      format: "identifier == %@ AND label == %@", "chat.composer.viewporttest", "Local fixture text"
-    ))
+    // The unified composer gives the editor a fixed ID; TextView type plus label
+    // keeps the placeholder out of the match.
+    let editors = app.textViews.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label == %@", "chat.composer.textInput", "Local fixture text"
+      ))
     let editor = editors.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 5), "The actual production TextView must exist")
     XCTAssertEqual(editors.count, 1, "Exactly one production TextView must match the observed ID and label")
