@@ -11,6 +11,7 @@
     private let scrim = UIView()
     private var transition: UInt64 = 0
     private var fraction: CGFloat = 0
+    private var isAnimatingBlurSettle = false
     private(set) var blur: ProgressiveBlurUIView?
 
     override init(frame: CGRect) {
@@ -28,24 +29,52 @@
 
     func interrupt() {
       transition &+= 1
+      isAnimatingBlurSettle = false
+      blur?.pauseForInteractiveScrub()
     }
 
-    func settle(open: Bool, animated: Bool, changes: @escaping @MainActor () -> Void) {
+    func settle(
+      open: Bool,
+      animated: Bool,
+      changes: @escaping @MainActor () -> Void,
+      onSettled: (@MainActor () -> Void)? = nil
+    ) {
       interrupt()
       let revision = transition
+      let shouldAnimate = animated && window != nil
+      let intent: MotionIntent = open ? .enter : .exit
+      if shouldAnimate {
+        isAnimatingBlurSettle = true
+      }
       CatbirdUIMotion.animate(
-        open ? .enter : .exit, animated: animated && window != nil, changes: changes,
+        intent, animated: shouldAnimate, changes: {
+          changes()
+          self.isAnimatingBlurSettle = false
+          if shouldAnimate {
+            let targetFraction = self.fraction
+            if self.blur == nil && targetFraction > 0 {
+              self.installBlur(at: 0)
+            }
+            self.blur?.animateSettle(to: targetFraction, intent: intent, animated: true)
+          }
+        },
         completion: { [weak self] in
           guard let self, self.transition == revision else { return }
-          // UIKit can retain a non-nil effect with a clear presentation after
-          // a scrub is interrupted. Install the final surface outside that transaction.
+          // Install a fresh static surface beneath the outgoing blur before removing it
+          // so there is never an unblurred frame at settle completion.
           UIView.performWithoutAnimation {
-            self.blur?.removeFromSuperview()
-            self.blur = nil
-            if self.fraction > 0 { self.installBlur(at: self.fraction) }
+            let previousBlur = self.blur
+            if self.fraction > 0 {
+              self.installBlur(at: self.fraction)
+            } else {
+              self.blur = nil
+            }
+            previousBlur?.removeFromSuperview()
           }
+          onSettled?()
         }
       )
+      isAnimatingBlurSettle = false
     }
 
     func update(progress: CGFloat, environment: CatbirdShellEnvironment) {
@@ -53,10 +82,12 @@
         environment.accessibilityReduceTransparency || UIAccessibility.isReduceTransparencyEnabled
         || environment.catbirdTheme.isTrueBlack
       fraction = opaque ? 0 : metrics.blurFraction(for: progress)
-      if let blur {
-        blur.fraction = fraction
-      } else if fraction > 0 {
-        installBlur(at: fraction)
+      if !isAnimatingBlurSettle {
+        if let blur {
+          blur.fraction = fraction
+        } else if fraction > 0 {
+          installBlur(at: fraction)
+        }
       }
       scrim.backgroundColor =
         opaque

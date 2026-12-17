@@ -484,9 +484,9 @@ private struct ThreadMainPostLayout: View {
   /// The record fields this layout branches on, or `nil` when the record did
   /// not decode as a post. Read in a plain property so the decoded record
   /// never sits in the body's frame.
-  private var recordSummary: (hasText: Bool, createdAt: Date)? {
+  private var recordSummary: (hasText: Bool, createdAt: Date, topic: String?)? {
     guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
-    return (!feedPost.text.isEmpty, feedPost.createdAt.date)
+    return (!feedPost.text.isEmpty, feedPost.createdAt.date, feedPost.displayTopicValue)
   }
 
   private var hasEmbed: Bool {
@@ -515,6 +515,18 @@ private struct ThreadMainPostLayout: View {
             postState: postState,
             concealsAvatar: moderation.concealsAvatar
           )
+
+          if visibilityContext == .public, let topicValue = summary.topic {
+            PostTopicBreadcrumb(
+              topic: topicValue,
+              isInteractive: true,
+              accessibilityIdentifier: "threadMainPost.topicBadge"
+            ) {
+              path.append(NavigationDestination.topic(topicValue))
+            }
+            .padding(.horizontal, ThreadViewMainPostView.baseUnit * 3)
+            .padding(.bottom, Space.xs)
+          }
 
           if case .circle(let circle) = visibilityContext {
             Button {

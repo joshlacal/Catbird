@@ -402,6 +402,8 @@ public protocol CatbirdIntelligenceServicing: Sendable {
   func hydrateProfiles(dids: [DID]) async -> [String: HydratedRecommendedProfile]
   func hydrateFeeds(recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]) async -> [HydratedFeedOption]
   func hydrateStarterPacks(recommended: [BlueCatbirdOnboardingDefs.RecommendedStarterPack]) async -> [HydratedStarterPackOption]
+  func fetchSuggestedTopics(limit: Int) async -> [String]
+  func searchPopularFeeds(query: String, limit: Int) async -> [HydratedFeedOption]
   @MainActor
   func commitLineup(
     followDIDs: [String],
@@ -450,6 +452,14 @@ extension CatbirdIntelligenceServicing {
 
   public func getSpamLabels(dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
     [:]
+  }
+
+  func fetchSuggestedTopics(limit: Int) async -> [String] {
+    []
+  }
+
+  func searchPopularFeeds(query: String, limit: Int) async -> [HydratedFeedOption] {
+    []
   }
 }
 
@@ -1158,6 +1168,62 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       recommended: recommended,
       interBatchDelayMs: 0
     )
+  }
+
+  public func fetchSuggestedTopics(limit: Int) async -> [String] {
+    guard limit > 0 else { return [] }
+    var collected: [String] = []
+    var seen = Set<String>()
+
+    func appendTopics(_ raw: [String]) {
+      for item in raw {
+        let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = trimmed.lowercased()
+        guard trimmed.count >= 2, seen.insert(key).inserted else { continue }
+        collected.append(trimmed)
+        if collected.count >= limit { break }
+      }
+    }
+
+    if let (status, response) = try? await client.app.bsky.feed.searchTopics(
+      input: AppBskyFeedSearchTopics.Parameters(q: nil, limit: limit)
+    ), (200..<300).contains(status), let response {
+      appendTopics(response.topics.map(\.value))
+    }
+
+    if collected.count < limit,
+       let (status, trending) = try? await client.app.bsky.unspecced.getTrendingTopics(
+         input: AppBskyUnspeccedGetTrendingTopics.Parameters(limit: limit)
+       ), (200..<300).contains(status), let trending {
+      appendTopics((trending.topics + trending.suggested).map(\.topic))
+    }
+
+    return collected
+  }
+
+  public func searchPopularFeeds(query: String, limit: Int) async -> [HydratedFeedOption] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count >= 2, limit > 0 else { return [] }
+    let params = AppBskyUnspeccedGetPopularFeedGenerators.Parameters(limit: limit, cursor: nil, query: trimmed)
+    guard let (status, output) = try? await client.app.bsky.unspecced.getPopularFeedGenerators(input: params),
+          (200..<300).contains(status), let output
+    else {
+      return []
+    }
+    var seen = Set<String>()
+    return output.feeds.compactMap { gen in
+      let uri = gen.uri.uriString()
+      guard OnboardingFirstPartyFeeds.isTopicFeed(uri), seen.insert(uri).inserted else { return nil }
+      return HydratedFeedOption(
+        uri: uri,
+        displayName: gen.displayName,
+        creatorHandle: gen.creator.handle.description,
+        description: gen.description ?? "",
+        avatarURL: gen.avatar?.url,
+        likeCount: gen.likeCount ?? 0,
+        communityTitle: gen.creator.handle.description
+      )
+    }
   }
 
   @MainActor

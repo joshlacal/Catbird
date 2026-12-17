@@ -268,30 +268,7 @@ struct Post: View, Equatable {
                             .fill(Color.red.opacity(0.1))
                     )
             }
-            
-            // Tags with enhanced styling
-            if let tags = post.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text(verbatim: "#\(tag)")
-                                .customScaledFont(size: 13, weight: .medium, relativeTo: .footnote, design: .rounded)
-                                .foregroundColor(Color.accentColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.accentColor.opacity(0.1))
-                                )
-                                .onTapGesture {
-                                    path.append(NavigationDestination.hashtag(tag))
-                                }
-                                .accessibilityAddTraits(.isButton)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
+            // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
     
     private var sourceLanguageNames: String {

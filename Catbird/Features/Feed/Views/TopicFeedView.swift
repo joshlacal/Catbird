@@ -204,6 +204,7 @@ final class TopicTabState {
   var errorMessage: String? = nil
   var hasLoadedInitial: Bool = false
 
+  @ObservationIgnored private var usesKeywordFallback: Bool = false
   @ObservationIgnored private let contentFilterService = ContentFilterService()
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "TopicFeed")
 
@@ -211,10 +212,35 @@ final class TopicTabState {
     self.sort = sort
   }
 
+  /// Builds `searchPostsV2` query parameters: declared `topics` first for `app.bsky.feed.post#topic`
+  /// posts, or free-text `query` when falling back for keyword/trending topic views.
+  static func searchParameters(
+    topic: String,
+    sort: String,
+    cursor: String?,
+    usesKeywordFallback: Bool
+  ) -> AppBskyFeedSearchPostsV2.Parameters {
+    if usesKeywordFallback {
+      return AppBskyFeedSearchPostsV2.Parameters(
+        cursor: cursor,
+        limit: 25,
+        query: topic,
+        sort: sort
+      )
+    }
+    return AppBskyFeedSearchPostsV2.Parameters(
+      cursor: cursor,
+      limit: 25,
+      sort: sort,
+      topics: [topic]
+    )
+  }
+
   func loadInitial(topic: String, appState: AppState) async {
     guard !isLoading, !hasLoadedInitial else { return }
     isLoading = true
     errorMessage = nil
+    usesKeywordFallback = false
 
     if let page = await fetchPage(topic: topic, cursor: nil, appState: appState) {
       self.posts = page.posts
@@ -228,6 +254,7 @@ final class TopicTabState {
     guard !isLoading else { return }
     isLoading = true
     errorMessage = nil
+    usesKeywordFallback = false
 
     if let page = await fetchPage(topic: topic, cursor: nil, appState: appState) {
       self.posts = page.posts
@@ -261,13 +288,30 @@ final class TopicTabState {
       return nil
     }
 
+    let settings = await appState.buildFilterSettings()
+
+    // On page 1, prefer declared `topics: [topic]` search so posts tagged via `record.topic`
+    // surface even if the post body doesn't repeat the word; fall back to keyword `query`
+    // for trending topic phrases or AppViews without `topics` index coverage.
+    if cursor == nil && !usesKeywordFallback {
+      if let (code, data) = try? await client.app.bsky.feed.searchPostsV2(
+        input: Self.searchParameters(topic: topic, sort: sort, cursor: nil, usesKeywordFallback: false)
+      ), (200...299).contains(code), let data, !data.posts.isEmpty {
+        let visible = await contentFilterService.filterPostViews(data.posts, settings: settings)
+        if !visible.isEmpty {
+          return (visible, data.cursor)
+        }
+      }
+      usesKeywordFallback = true
+    }
+
     do {
       let (responseCode, data) = try await client.app.bsky.feed.searchPostsV2(
-        input: .init(
+        input: Self.searchParameters(
+          topic: topic,
+          sort: sort,
           cursor: cursor,
-          limit: 25,
-          query: topic,
-          sort: sort
+          usesKeywordFallback: usesKeywordFallback
         )
       )
       guard (200...299).contains(responseCode), let data else {
@@ -275,7 +319,6 @@ final class TopicTabState {
         errorMessage = String(localized: "Couldn’t load posts. Pull to try again.", comment: "Error message when topic search returns a server error")
         return nil
       }
-      let settings = await appState.buildFilterSettings()
       let visible = await contentFilterService.filterPostViews(data.posts, settings: settings)
       return (visible, data.cursor)
     } catch {

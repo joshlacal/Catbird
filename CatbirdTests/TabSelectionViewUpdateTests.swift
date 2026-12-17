@@ -332,6 +332,8 @@
       drawer.setOpen(true, animated: false)
       XCTAssertTrue(drawer.isOpen)
       XCTAssertTrue(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
+      // On iPhone (<768pt), the feed drawer extends the full width of the display.
+      XCTAssertEqual(drawer.drawerNavigationController.view.bounds.width, 390, accuracy: 0.5)
     }
 
     func testCatbirdSideDrawerControllerGestureGateFollowsHomeRoot() async {

@@ -256,7 +256,11 @@ public final class SceneOnboardingViewModel {
   /// Feed names from `app.bsky.feed.getFeedGenerators`, by URI.
   private var topicFeedNames: [String: String] = [:]
   private var topicFeedNameRequests = Set<String>()
-  /// Free-text topics added by the user (e.g. "chicken news", "interior decorators", "Netflix").
+  /// Dynamic popular topic feeds returned from AppView search for typed queries.
+  private var searchedPopularFeedsByQuery: [String: [OnboardingTopicFeed]] = [:]
+  /// Dynamic topic suggestions fetched from AppView trending/declared topics.
+  public private(set) var dynamicTopicSuggestions: [String] = []
+  /// Free-text topics added by the user.
   public private(set) var customTopics: [String] = []
   /// Explicit canonical Bluesky interests, including selections restored from preferences.
   public private(set) var selectedBlueskyInterests: Set<String> = []
@@ -411,14 +415,55 @@ public final class SceneOnboardingViewModel {
       && (activeFollowCount > 0 || activePinnedFeedCount > 0 || hasInterestChanges)
   }
 
-  /// Topic feeds the catalog attached to the groups matching the current search.
+  /// Topic feeds matching the current search: catalog-linked feeds followed by dynamic popular feeds.
   public var matchedSearchTopicFeeds: [OnboardingTopicFeed] {
     guard !trimmedSearchQuery.isEmpty else { return [] }
-    return OnboardingTopicFeed.collect(
+    let catalogFeeds = OnboardingTopicFeed.collect(
       from: Array(displayedCommunities.prefix(6)),
       names: topicFeedNames,
+      includeExternalGenerators: true,
       limit: 3
     )
+    let dynamicFeeds = searchedPopularFeedsByQuery[trimmedSearchQuery.lowercased()] ?? []
+    var combined = catalogFeeds
+    var seen = Set(combined.map(\.uri))
+    for feed in dynamicFeeds where seen.insert(feed.uri).inserted {
+      combined.append(feed)
+      if combined.count >= 6 { break }
+    }
+    return combined
+  }
+
+  /// Dynamic search suggestion chips derived from live Bluesky topics and diverse loaded catalog scenes.
+  public var quickSearchSuggestions: [String] {
+    var suggestions: [String] = []
+    var seen = Set<String>()
+    let maxSuggestions = 6
+
+    func appendSuggestion(_ raw: String) {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      let key = trimmed.lowercased()
+      guard trimmed.count >= 2, trimmed.count <= 32, seen.insert(key).inserted else { return }
+      suggestions.append(trimmed)
+    }
+
+    for topic in dynamicTopicSuggestions {
+      appendSuggestion(topic)
+      if suggestions.count >= maxSuggestions { return suggestions }
+    }
+
+    var seenMacroCategories = Set<String>()
+    for community in warmStartCommunities + featuredCommunities {
+      guard seenMacroCategories.insert(community.macroCategory).inserted else { continue }
+      let label = community.curatedListTags.first?.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let label, !label.isEmpty {
+        appendSuggestion(label)
+      } else {
+        appendSuggestion(community.sceneTitle)
+      }
+      if suggestions.count >= maxSuggestions { return suggestions }
+    }
+    return suggestions
   }
 
   /// Topic feeds offered before any search: those attached to the featured and related groups.
@@ -426,6 +471,7 @@ public final class SceneOnboardingViewModel {
     OnboardingTopicFeed.collect(
       from: warmStartCommunities + featuredCommunities,
       names: topicFeedNames,
+      includeExternalGenerators: true,
       limit: 10
     )
   }
@@ -803,7 +849,11 @@ public final class SceneOnboardingViewModel {
 
   /// Remembers the topic feeds attached to `communities` and fetches their real names once.
   private func noteTopicFeeds(in communities: [BlueCatbirdIntelDefs.CommunitySummary]) {
-    let feeds = OnboardingTopicFeed.collect(from: communities, names: topicFeedNames)
+    let feeds = OnboardingTopicFeed.collect(
+      from: communities,
+      names: topicFeedNames,
+      includeExternalGenerators: true
+    )
     rememberTopicFeeds(feeds)
     let missing = feeds.map(\.uri).filter { topicFeedNames[$0] == nil && topicFeedNameRequests.insert($0).inserted }
     guard !missing.isEmpty else { return }
@@ -897,6 +947,8 @@ public final class SceneOnboardingViewModel {
     selectedTopicFeedURIs = []
     customTopicFeedURIs = [:]
     customTopicInterestIDs = [:]
+    searchedPopularFeedsByQuery = [:]
+    dynamicTopicSuggestions = []
     customTopics = []
     selectedBlueskyInterests = []
     seedInitialInterests(initialInterests)
@@ -965,6 +1017,10 @@ public final class SceneOnboardingViewModel {
       }
       indexCommunities(output.featuredCommunities)
       indexCommunities(output.warmStartCommunities)
+      let fetchedTopics = await service.fetchSuggestedTopics(limit: 8)
+      if !fetchedTopics.isEmpty {
+        self.dynamicTopicSuggestions = fetchedTopics
+      }
     } catch CatbirdIntelligenceError.serviceUnavailable {
       logger.info("Community Intelligence XRPC unavailable (503); falling back to legacy suggestions.")
       if mode == .newAccountOnboarding {
@@ -1067,7 +1123,7 @@ public final class SceneOnboardingViewModel {
         guard let weight = selectionWeights[cid], weight > 0 else { return nil }
         return .init(communityId: cid, weight: weight)
       }
-    let lensSlugs = selectedTopicFeedURIs.sorted().compactMap(OnboardingFirstPartyFeeds.slug(for:))
+    let lensSlugs = selectedTopicFeedURIs.sorted().map { OnboardingFirstPartyFeeds.slug(for: $0) ?? $0 }
     return OnboardingManager.ExplorerSelectionSnapshot(
       communities: communities,
       topicLensSlugs: lensSlugs,
@@ -1114,7 +1170,7 @@ public final class SceneOnboardingViewModel {
     }
     customTopics.removeAll()
     for slug in snapshot.topicLensSlugs {
-      let uri = OnboardingFirstPartyFeeds.uri(forSlug: slug)
+      let uri = slug.hasPrefix("at://") ? slug : OnboardingFirstPartyFeeds.uri(forSlug: slug)
       selectedTopicFeedURIs.insert(uri)
       explicitlyDeselectedFeedURIs.remove(uri)
       introducedDefaultFeedURIs.remove(uri)
@@ -1124,7 +1180,7 @@ public final class SceneOnboardingViewModel {
       addCustomTopic(topic)
       let key = topic.lowercased()
       if let saved = snapshot.customTopicFeedURIs?[key], !saved.isEmpty {
-        customTopicFeedURIs[key] = saved.filter(OnboardingFirstPartyFeeds.isTopicFeed)
+        customTopicFeedURIs[key] = saved.filter(OnboardingFirstPartyFeeds.isGeneratorTopicFeed)
       }
       if let saved = snapshot.customTopicInterestIDs?[key], !saved.isEmpty {
         customTopicInterestIDs[key] = saved.compactMap(BlueskyInterests.normalizedID)
@@ -1255,6 +1311,9 @@ public final class SceneOnboardingViewModel {
     }
 
     do {
+      async let popularTask: [HydratedFeedOption] = trimmed.count >= 2
+        ? service.searchPopularFeeds(query: trimmed, limit: 6)
+        : []
       let out = try await service.listCommunities(
         query: trimmed.isEmpty ? nil : trimmed,
         macroCategory: selectedMacroCategory.queryValue,
@@ -1267,6 +1326,21 @@ public final class SceneOnboardingViewModel {
       displayedCommunities = out.communities
       if !trimmed.isEmpty && out.communities.count < Self.expansionThreshold {
         await expandSearch(trimmed, generation: generation)
+      }
+      let popularFeeds = await popularTask
+      guard !Task.isCancelled, self.searchGeneration == generation else { return }
+      if !trimmed.isEmpty && !popularFeeds.isEmpty {
+        let converted = popularFeeds.map { option in
+          topicFeedNames[option.uri] = option.displayName
+          return OnboardingTopicFeed(
+            uri: option.uri,
+            title: option.displayName,
+            symbolName: "sparkles",
+            communityTitle: option.communityTitle
+          )
+        }
+        rememberTopicFeeds(converted)
+        searchedPopularFeedsByQuery[trimmed.lowercased()] = converted
       }
     } catch {
       guard !Task.isCancelled, self.searchGeneration == generation else { return }

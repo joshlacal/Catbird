@@ -152,9 +152,6 @@ struct FeedsStartPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.containerViewportSize) private var parentViewportSize
   @State private var measuredContainerSize = CGSize.zero
-  /// True once the banner has scrolled up under the drawer's top bar, when the
-  /// rows beneath it need the system scroll-edge fade.
-  @State private var hasScrolledPastBanner = false
   #if os(iOS)
   @Environment(\.inSideDrawer) private var inSideDrawer
   #else
@@ -1424,18 +1421,11 @@ struct FeedsStartPage: View {
       // Refreshes from the banner pull rather than `.refreshable`, whose control
       // holds the drawer down with the banner stretched while it runs.
       .flexibleHeaderScrollView(onRefresh: { await handleRefresh() })
-      .onScrollGeometryChange(for: Bool.self) { geometry in
-        // The top bar (status bar + close button) is roughly 56pt below the
-        // banner's top inset, so its bottom edge meets the account row here.
-        geometry.contentOffset.y + geometry.contentInsets.top > max(0, bannerHeight - 56)
-      } action: { _, scrolledPast in
-        hasScrolledPastBanner = scrolledPast
-      }
       .frame(width: contentWidth)
       .frame(maxWidth: drawerWidth)
       .clipped()
       .ignoresSafeArea(edges: [.top, .bottom])
-      .modifier(DrawerAwareScrollBackground(showsTopEdgeEffect: hasScrolledPastBanner))
+      .modifier(DrawerAwareScrollBackground())
   }
 
   private func handleRefresh() async {
@@ -2076,7 +2066,13 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
 
   @ViewBuilder
   private var heroContainer: some View {
-    heroLayout
+    if #available(iOS 26.0, macOS 26.0, *) {
+      GlassEffectContainer(spacing: Space.sm) {
+        heroLayout
+      }
+    } else {
+      heroLayout
+    }
   }
 
   @ViewBuilder
@@ -2480,7 +2476,6 @@ private struct DrawerAwareThemedBackground: ViewModifier {
 }
 
 private struct DrawerAwareScrollBackground: ViewModifier {
-    let showsTopEdgeEffect: Bool
     #if os(iOS)
     @Environment(\.inSideDrawer) private var inSideDrawer
     #else
@@ -2492,24 +2487,21 @@ private struct DrawerAwareScrollBackground: ViewModifier {
             content
                 .scrollContentBackground(.hidden)
                 .background(Color.clear)
-                .modifier(DrawerBannerScrollEdgeModifier(isHidden: !showsTopEdgeEffect))
+                .modifier(DrawerBannerScrollEdgeModifier(isHidden: true))
         } else {
             content
         }
     }
 }
 
-/// While the banner is on screen it supplies its own blur behind the top
-/// controls, and the system scroll edge effect would cover that artwork with the
-/// drawer's backdrop color. Once the banner has scrolled away the effect returns,
-/// so rows passing under the status bar and close button fade instead of
-/// colliding with them.
+/// Keep the system scroll edge pockets disabled inside the side drawer so scrolling
+/// past the banner never tears down or flashes the underlying `SideDrawerBackdropView` blur.
 private struct DrawerBannerScrollEdgeModifier: ViewModifier {
   let isHidden: Bool
 
   func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.scrollEdgeEffectHidden(isHidden, for: .top)
+      content.scrollEdgeEffectHidden(isHidden, for: .all)
     } else {
       content
     }

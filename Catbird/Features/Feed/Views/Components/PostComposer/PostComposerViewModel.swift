@@ -270,11 +270,15 @@ final class PostComposerViewModel {
   
   // MARK: - Computed Properties
   
+  /// Rollout gate for attaching new poll drafts in the composer.
+  var isPollFeatureEnabled: Bool = CatbirdPollDraft.isFeatureEnabled
+
   /// Polls belong to the first post. Later thread entries can still include media.
   var isEditingPollPost: Bool { poll != nil && currentThreadIndex == 0 }
 
   var canAttachPoll: Bool {
-    poll == nil && currentThreadIndex == 0 && destination == .public
+    guard isPollFeatureEnabled else { return false }
+    return poll == nil && currentThreadIndex == 0 && destination == .public
       && unresolvedCircleAudience == nil && !isReply && !isPosting && !isSubmissionActive
       && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
       && threadEntries.first?.draftQuotedPostURI == nil && selectedEmbedURL == nil

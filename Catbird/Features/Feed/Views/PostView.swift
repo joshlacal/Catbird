@@ -766,6 +766,18 @@ private struct PostContentLayout: View {
       VStack(alignment: .leading, spacing: 0) {
         postHeader(for: feedPost)
 
+        if visibilityContext == .public, let topicValue = feedPost.displayTopicValue {
+          PostTopicBreadcrumb(
+            topic: topicValue,
+            isInteractive: !isReadOnlyPreview
+          ) {
+            guard !isReadOnlyPreview else { return }
+            path.append(NavigationDestination.topic(topicValue))
+          }
+          .padding(.horizontal, PostView.baseUnit)
+          .padding(.top, Space.hairline)
+        }
+
         if case .circle(let circle) = visibilityContext {
           Button {
             guard !isReadOnlyPreview else { return }

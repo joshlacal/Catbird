@@ -1243,6 +1243,25 @@ struct OnboardingIntelligenceTests {
     #expect(named.map(\.title) == ["Backyard chickens and poultry keepers", "Cozy TV"])
     #expect(OnboardingFirstPartyFeeds.slug(for: "at://did:plc:someoneelse/app.bsky.feed.generator/x") == nil)
     #expect(!OnboardingFirstPartyFeeds.isTopicFeed(OnboardingFirstPartyFeeds.forYouFeedURI))
+
+    let withExternal = OnboardingTopicFeed.collect(
+      from: communities,
+      names: [:],
+      includeExternalGenerators: true
+    )
+    #expect(withExternal.map(\.uri).contains("at://did:plc:someoneelse/app.bsky.feed.generator/recipes"))
+  }
+
+  @Test("Dynamic quick search suggestions derive from loaded communities without hardcoded showcase terms")
+  @MainActor
+  func dynamicQuickSearchSuggestionsFromCatalog() async throws {
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    await vm.loadInitialCatalog()
+
+    #expect(!vm.quickSearchSuggestions.isEmpty)
+    #expect(!vm.quickSearchSuggestions.contains("chicken news"))
+    #expect(!vm.quickSearchSuggestions.contains("Bake Off"))
   }
 
   @Test("Offline hydration covers Discover and For You; topic feeds fall back to their group")

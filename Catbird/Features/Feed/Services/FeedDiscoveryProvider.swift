@@ -126,6 +126,33 @@ struct FeedDiscoveryProvider: FeedDiscoveryProviding, FeedStorefrontProviding {
   }
 
   func fetchCatbirdFeeds() async -> [AppBskyFeedDefs.GeneratorView] {
+    if let actor = try? ATIdentifier(string: OnboardingFirstPartyFeeds.publisherDID),
+       let (status, output) = try? await client.app.bsky.feed.getActorFeeds(
+         input: AppBskyFeedGetActorFeeds.Parameters(actor: actor, limit: 50)
+       ),
+       status == 200, let output, !output.feeds.isEmpty {
+      let preferredOrder = Dictionary(
+        uniqueKeysWithValues: Self.catbirdFeedURIs.enumerated().map { ($0.element, $0.offset) }
+      )
+      return output.feeds.sorted { lhs, rhs in
+        let lRank = preferredOrder[lhs.uri.uriString()]
+        let rRank = preferredOrder[rhs.uri.uriString()]
+        switch (lRank, rRank) {
+        case (let l?, let r?):
+          return l < r
+        case (.some, .none):
+          return true
+        case (.none, .some):
+          return false
+        case (.none, .none):
+          let lLikes = lhs.likeCount ?? 0
+          let rLikes = rhs.likeCount ?? 0
+          if lLikes != rLikes { return lLikes > rLikes }
+          return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+      }
+    }
+
     let uris = Self.catbirdFeedURIs.compactMap { try? ATProtocolURI(uriString: $0) }
     guard !uris.isEmpty else { return [] }
     let params = AppBskyFeedGetFeedGenerators.Parameters(feeds: uris)

@@ -428,13 +428,7 @@ class PostHeightCalculator {
         
         // Check cache first
         if let cachedSize = textSizeCache.object(forKey: cacheKey) {
-            let height = cachedSize.cgSizeValue.height
-            
-            // Add more height if post has tags
-            if let tags = post.tags, !tags.isEmpty {
-                return height + 24
-            }
-            return height
+            return cachedSize.cgSizeValue.height
         }
         
         // Calculate text size if not cached using prebuilt attributes
@@ -451,12 +445,7 @@ class PostHeightCalculator {
         // Cache the calculated size
         let size = CGSize(width: textWidth, height: height)
         textSizeCache.setObject(NSValue(cgSize: size), forKey: cacheKey)
-        
-        // Add more height if post has tags
-        if let tags = post.tags, !tags.isEmpty {
-            return height + 24
-        }
-        
+
         return height
     }
     

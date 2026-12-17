@@ -1988,18 +1988,77 @@ private struct InlineTitleDisplayModifier: ViewModifier {
 private struct NotificationFeedPicker: View {
   @Binding var selection: NotificationsViewModel.NotificationFilter
 
+  @Environment(\.catbirdTheme) private var theme
+  @Namespace private var glassNamespace
+
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: Space.sm) {
-        ForEach(NotificationsViewModel.NotificationFilter.allCases, id: \.self) { feed in
-          CatbirdChip(title: feed.title, isSelected: feed == selection) {
-            selection = feed
-          }
-          .accessibilityIdentifier("notifications.feed.\(feed.rawValue)")
-        }
-      }
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.vertical, Space.xs)
+      filterTabsRow
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.xs)
     }
+    .catbirdAnimation(.instant, value: selection)
+  }
+
+  @ViewBuilder
+  private var filterTabsRow: some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      GlassEffectContainer(spacing: Space.sm) {
+        tabsContent
+      }
+    } else {
+      tabsContent
+    }
+  }
+
+  private var tabsContent: some View {
+    HStack(spacing: Space.sm) {
+      ForEach(NotificationsViewModel.NotificationFilter.allCases, id: \.self) { feed in
+        let isSelected = feed == selection
+        Button {
+          triggerSelectionHaptic()
+          selection = feed
+        } label: {
+          filterPill(feed: feed, isSelected: isSelected)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("notifications.feed.\(feed.rawValue)")
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func filterPill(feed: NotificationsViewModel.NotificationFilter, isSelected: Bool) -> some View {
+    let label = Text(feed.title)
+      .appFont(AppTextRole.footnote.weight(.semibold))
+      .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
+      .lineLimit(1)
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.sm)
+
+    if isSelected {
+      label.catbirdGlass(
+        .prominent,
+        in: Capsule(style: .continuous),
+        interactive: true,
+        tinted: true,
+        glassEffectID: (id: "selected-notification-filter", namespace: glassNamespace)
+      )
+    } else {
+      label.catbirdGlass(
+        .regular,
+        in: Capsule(style: .continuous),
+        interactive: true
+      )
+    }
+  }
+
+  private func triggerSelectionHaptic() {
+    #if os(iOS)
+    PlatformHaptics.selection()
+    #endif
   }
 }
