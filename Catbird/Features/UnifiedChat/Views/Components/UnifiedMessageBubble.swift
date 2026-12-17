@@ -1,6 +1,5 @@
 import SwiftUI
 import NukeUI
-import CatbirdMLSCore
 
 enum UnifiedMessageGroupPosition: Sendable {
   case single
@@ -69,8 +68,6 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   let message: Message
   @Binding var navigationPath: CatbirdNavigationPath
   var onReactionTapped: ((String) -> Void)?
-  var onAddReaction: ((String) -> Void)?
-  var onRequestEmojiPicker: ((String) -> Void)?
   var onLongPress: ((CGRect) -> Void)?
   var onMoreActions: (() -> Void)?
   #if os(iOS)
@@ -787,8 +784,6 @@ struct ChatRichTextView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   let attributedText: AttributedString
   let isCurrentUser: Bool
-
-  @Environment(AppState.self) private var appState
 
   var body: some View {
     Text(styledAttributedText)

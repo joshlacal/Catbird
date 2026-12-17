@@ -13,7 +13,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   UICollectionViewDelegateFlowLayout,
   UICollectionViewDataSourcePrefetching {
   typealias Message = DataSource.Message
-  private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatCollectionVC")
 
   // MARK: - Types
 
@@ -102,6 +101,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   /// The lifted bubble's snapshot, reused for the dismissal preview because the
   /// bubble itself is hidden while its menu is open.
   private var menuPreviewSnapshot: (identity: ChatMessageMenuIdentity, view: UIView)?
+    // periphery:ignore - holds the tap handler alive; it is never read back.
   private var backgroundTap: ChatTranscriptBackgroundTap?
   private let swipeToReply = ChatSwipeToReplyController()
   private var lastSnapshotItems: [Item] = []
@@ -528,12 +528,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               navigationPath: self.navigationPath,
               onReactionTapped: { emoji in
                 Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: true) }
-              },
-              onAddReaction: { emoji in
-                Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: false) }
-              },
-              onRequestEmojiPicker: { requestedMessageID in
-                self.onRequestEmojiPicker?(requestedMessageID)
               },
               onLongPress: nil,
               onMoreActions: { [weak self] in
@@ -1123,8 +1117,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   /// The mounted composer, if any (state bar and pending requests have none).
   var composerView: ChatComposerView? { composerHost?.composer }
-  /// The mounted state bar, shown when this chat cannot send.
-  var composerStateBar: ChatComposerStateBar? { composerHost?.stateBar }
     /// The mounted composer or state bar container view.
     var composerContainerView: UIView? { composerHost?.mountedView }
   /// The composer's delegate, for tests that replay late UIKit callbacks.

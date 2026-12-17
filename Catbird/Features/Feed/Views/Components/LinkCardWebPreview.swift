@@ -29,6 +29,7 @@ extension EnvironmentValues {
 
 /// Where a link card's preview comes from and whether links open in Catbird.
 struct LinkCardBrowser {
+  // periphery:ignore - read only by the macOS link menu, which the iOS scan does not see.
   let opensInAppBrowser: Bool
   #if os(iOS)
     weak var previews: LinkPreviewBrowsing?
