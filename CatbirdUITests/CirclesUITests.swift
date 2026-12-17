@@ -178,7 +178,7 @@ final class CirclesUITests: XCTestCase {
     openCirclesFeed()
     let postText = app.staticTexts["private family update for all members"]
     XCTAssertTrue(postText.waitForExistence(timeout: 5), "Expected post text in Circles feed")
-    let circleBadge = app.staticTexts["Circle: UI Family"]
+    let circleBadge = app.buttons.matching(identifier: "post.circleBadge")["Circle: UI Family"]
     XCTAssertTrue(circleBadge.waitForExistence(timeout: 5), "Expected UI Family circle badge on post")
 
     // 5. Verify reply and like actions inside this post container
