@@ -426,8 +426,8 @@ extension CatbirdIntelligenceServicing {
   }
 }
 
-public extension CatbirdIntelligenceServicing {
-  func getClusterTrends(
+extension CatbirdIntelligenceServicing {
+  public func getClusterTrends(
     communityIds: [Int]? = nil,
     sceneSlug: String? = nil,
     scope: String = "auto",
@@ -440,7 +440,7 @@ public extension CatbirdIntelligenceServicing {
     throw CatbirdIntelligenceError.serviceUnavailable
   }
 
-  func getClusterTrendFeed(
+  public func getClusterTrendFeed(
     trendId: String,
     limit: Int = 30,
     cursor: String? = nil

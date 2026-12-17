@@ -627,30 +627,49 @@ extension AppState {
       return
     }
     await withTopicPreviewAccountOperation {
-      await trendingTopicMediaStore.load(key: cacheKey, hydrate: { posts in
-        await self.hydrateQuotedPreviewPosts(in: posts, client: client, viewerDID: viewerDID, labelers: labelers)
-      }) {
-        try Task.checkCancellation()
-        guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended, self.userDID == viewerDID else { throw CancellationError() }
-        if let trendID = clusterTrendID {
-          return try await self.fetchClusterTrendPreviewPosts(
-            trendID: trendID,
-            candidateURIs: sampleURIs ?? self.trendingTopicMediaStore.sampleURIs(for: link),
-            client: client,
-            viewerDID: viewerDID,
-            labelers: labelers
-          )
+      await trendingTopicMediaStore.load(
+        key: cacheKey,
+        hydrate: { posts in
+          await self.hydrateQuotedPreviewPosts(in: posts, client: client, viewerDID: viewerDID, labelers: labelers)
+        },
+        fetch: {
+          try await self.fetchTopicPreviewPosts(
+            link: link, sampleURIs: sampleURIs, client: client, viewerDID: viewerDID, labelers: labelers)
         }
-        guard let uri = globalFeedURI else { throw CancellationError() }
-        return try await self.fetchGlobalTopicPreviewPosts(
-          uri: uri,
-          link: link,
-          client: client,
-          viewerDID: viewerDID,
-          labelers: labelers
-        )
-      }
+      )
     }
+  }
+
+  /// Preview posts for one trend link: a cluster trend's samples or feed, else a Global trend feed.
+  @MainActor
+  private func fetchTopicPreviewPosts(
+    link: String,
+    sampleURIs: [ATProtocolURI]?,
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
+    try Task.checkCancellation()
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID else {
+      throw CancellationError()
+    }
+    if let trendID = ClusterTrendItem.parseTrendFeedURI(link) {
+      return try await fetchClusterTrendPreviewPosts(
+        trendID: trendID,
+        candidateURIs: sampleURIs ?? trendingTopicMediaStore.sampleURIs(for: link),
+        client: client,
+        viewerDID: viewerDID,
+        labelers: labelers
+      )
+    }
+    guard let uri = TrendingTopicPreviewPolicy.feedURI(for: link) else { throw CancellationError() }
+    return try await fetchGlobalTopicPreviewPosts(
+      uri: uri,
+      link: link,
+      client: client,
+      viewerDID: viewerDID,
+      labelers: labelers
+    )
   }
 
   /// Preview posts for a localized cluster trend: its sample posts when known, else its trend feed.
@@ -681,7 +700,8 @@ extension AppState {
       limit: 12
     )
     guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
-          topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent else { throw CancellationError() }
+      topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent
+    else { throw CancellationError() }
     return result.posts
   }
 
@@ -696,16 +716,21 @@ extension AppState {
   ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
     // Reuse an already hydrated account feed when it has the default labeler scope.
     // Custom labeler subscriptions need a new response with their accepted-labeler header.
-    if labelers.isEmpty, trendingTopicMediaStore.consumePrefetchedFeedReuse(for: link), let cached = await getPrefetchedFeed(.feed(uri)) {
+    if labelers.isEmpty, trendingTopicMediaStore.consumePrefetchedFeedReuse(for: link),
+      let cached = await getPrefetchedFeed(.feed(uri))
+    {
       return Array(cached.posts.prefix(30))
     }
     try Task.checkCancellation()
     guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended,
-          userDID == viewerDID else { throw CancellationError() }
+      userDID == viewerDID
+    else { throw CancellationError() }
     let (status, response) = try await BlueskyTopicsHeader.performFeed(feedURI: uri.uriString(), client: client) {
       try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: 12))
     }
-    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID, topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent else { throw CancellationError() }
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
+      topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent
+    else { throw CancellationError() }
     guard status == 200, let response else { throw FeedPreviewError.fetchFailed(status) }
     return response.feed
   }
@@ -842,17 +867,23 @@ extension AppState {
       trendingTopicMediaStore.setClusterBatchTask(batchTask, for: batchKeys)
     }
 
-    let started = trendingTopicMediaStore.prefetchCoordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
+    let coordinator = trendingTopicMediaStore.prefetchCoordinator
+    let started = coordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
       guard let self, self.trendingTopicMediaStore.isActive, !Task.isCancelled else { return }
       await self.loadTopicPreview(for: link)
-      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended, self.userDID == viewerDID,
-            self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
-            self.trendingTopicMediaStore.revision == revision else { return }
+      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
+        self.userDID == viewerDID,
+        self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
+        self.trendingTopicMediaStore.revision == revision
+      else { return }
       let artwork = await self.preselectTopicArtworkOffMain(for: link, actors: [])
-      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended, self.userDID == viewerDID,
-            self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
-            self.trendingTopicMediaStore.revision == revision else { return }
-      self.trendingTopicMediaStore.warmImages(artwork.preview, participants: artwork.participants,
+      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
+        self.userDID == viewerDID,
+        self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
+        self.trendingTopicMediaStore.revision == revision
+      else { return }
+      self.trendingTopicMediaStore.warmImages(
+        artwork.preview, participants: artwork.participants,
         displayScale: displayScale, owner: owner)
     }
     if started {
@@ -881,7 +912,8 @@ extension AppState {
       let key = trend.resolvedFeedURIString
       guard boundedLinkSet.contains(key), seenLinks.insert(key).inserted else { return false }
       let cacheKey = labelers + "|" + key
-      let hasFresh = trendingTopicMediaStore.labelDefinitions(for: labelers) != nil
+      let hasFresh =
+        trendingTopicMediaStore.labelDefinitions(for: labelers) != nil
         && trendingTopicMediaStore.hasFreshEntry(for: cacheKey)
       return !hasFresh
         && !trend.resolvedSamplePostURIs.isEmpty
@@ -913,7 +945,9 @@ extension AppState {
           labelers: labelers
         )
         for trend in trends {
-          guard self.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
+          guard self.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else {
+            return
+          }
           let cacheKey = labelers + "|" + trend.resolvedFeedURIString
           guard !self.trendingTopicMediaStore.hasFreshEntry(for: cacheKey) else { continue }
           let ordered = trend.resolvedSamplePostURIs.prefix(perTrendSampleCap).map { $0.uriString() }
@@ -934,7 +968,8 @@ extension AppState {
       } catch {
         for trend in trends {
           guard self.trendingTopicMediaStore.isActive, !Task.isCancelled,
-                self.trendingTopicMediaStore.revision == revision else { return }
+            self.trendingTopicMediaStore.revision == revision
+          else { return }
           let cacheKey = labelers + "|" + trend.resolvedFeedURIString
           await self.trendingTopicMediaStore.load(key: cacheKey) {
             throw error

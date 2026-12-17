@@ -653,7 +653,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     isClusterTrendsAvailable = !prepared.isEmpty
     appState.trendingTopicMediaStore.registerClusterTrends(prepared)
     if let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID),
-       cached.trends == rawTrends {
+      cached.trends == rawTrends
+    {
       appliedClusterTrendsVersion = cached.version
       appliedClusterTrendsFetchedAt = cached.fetchedAt
     } else {
