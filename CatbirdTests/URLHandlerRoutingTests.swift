@@ -282,6 +282,10 @@ final class URLHandlerRoutingTests: XCTestCase {
         urlHandler.navigateAction = { destination, _ in
             capturedDestination = destination
         }
+    // Capture the hand-off: the real one signs in through the process-wide AuthManager and
+    // left it mid-sign-in for every later test in the run.
+    var dispatchedCallbacks: [URL] = []
+    urlHandler.oauthCallbackAction = { dispatchedCallbacks.append($0) }
 
         // Legitimate callback URLs are handled as OAuth callbacks (not routed as navigation destinations)
         let validHTTPSCallback = URL(string: "https://catbird.blue/oauth/callback?code=abc1234567890123456789012345678901234567890123")!
@@ -308,5 +312,8 @@ final class URLHandlerRoutingTests: XCTestCase {
         let handledExternal = await urlHandler.handleURL(externalURL)
         XCTAssertFalse(handledExternal, "Expected handleURL to return false for external URL when in-app browser is disabled")
         XCTAssertNil(capturedDestination, "External URL should not trigger navigation")
+    XCTAssertEqual(
+      dispatchedCallbacks, [validHTTPSCallback, validCustomSchemeCallback, validBlueCatbirdCallback],
+      "Exactly the three legitimate callbacks should reach the OAuth hand-off")
     }
 }

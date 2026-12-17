@@ -39,6 +39,8 @@ final class URLHandler {
     #endif
     
     var navigateAction: ((NavigationDestination, Int?) -> Void)?
+  /// Replaces the OAuth callback hand-off to `AppState` (used by tests); `nil` processes it.
+  var oauthCallbackAction: ((URL) -> Void)?
     var useInAppBrowser = true
     /// Replaces the system browser hand-off (used by tests); `nil` opens the default browser.
     @ObservationIgnored var systemBrowserOpener: (@MainActor (URL) async -> Bool)?
@@ -683,6 +685,10 @@ final class URLHandler {
     @MainActor
     private func handleOAuthCallback(_ url: URL) {
         logger.info("🔍 Processing OAuth callback")
+    if let oauthCallbackAction {
+      oauthCallbackAction(url)
+      return
+    }
         guard let appState = self.appState else {
             logger.error("❌ Cannot process OAuth callback - AppState reference is nil")
             return

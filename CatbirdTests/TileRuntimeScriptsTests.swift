@@ -51,6 +51,18 @@ struct TileRuntimeScriptsTests {
       }
       return messages.count >= targetCount
     }
+
+    /// Waits for a message matching `predicate`. Counting messages races with duplicate
+    /// initial reports, which can arrive after the test has already taken its baseline.
+    func waitForMessage(
+      timeoutSeconds: Double = 5.0, where predicate: (CapturedBridgeMessage) -> Bool
+    ) async -> Bool {
+      let deadline = Date().addingTimeInterval(timeoutSeconds)
+      while !messages.contains(where: predicate) && Date() < deadline {
+        try? await Task.sleep(nanoseconds: 25_000_000)
+      }
+      return messages.contains(where: predicate)
+    }
   }
 
   @MainActor
@@ -798,7 +810,9 @@ struct TileRuntimeScriptsTests {
       in: webView
     )
 
-    let gotResized = await recorder.waitForMessages(count: initialFitMessages.count + 1, timeoutSeconds: 3.0)
+    let gotResized = await recorder.waitForMessage(timeoutSeconds: 3.0) {
+      $0.protocolName == "size" && $0.kind == "request" && $0.id == nil && ($0.height ?? 0) >= 440
+    }
     #expect(gotResized, "Expected declarative sizing.fit to emit updated height after DOM resize")
 
     let updatedHeights = recorder.messages
