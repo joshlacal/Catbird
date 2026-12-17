@@ -24,6 +24,7 @@
     private var currentChildController: UIViewController?
     private var ageObserver: UIKitStateObserver<PlatformAgeAccess>?
     private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
+    private var navigationItemMirror: ShellNavigationItemMirror?
 
     var unwrappedContentController: UIViewController? {
       self.loadViewIfNeeded()
@@ -131,6 +132,7 @@
     isolated deinit {
       self.ageObserver?.stopObserving()
       self.themeObserver?.stopObserving()
+      self.navigationItemMirror?.stop()
     }
 
     func reconcileAccessState() {
@@ -161,6 +163,8 @@
 
     private func mountAgeGateIfNeeded() {
       if self.activeContentController != nil {
+        self.navigationItemMirror?.stop()
+        self.navigationItemMirror = nil
         self.removeChildController(self.activeContentController)
         self.activeContentController = nil
       }
@@ -202,58 +206,17 @@
       child.didMove(toParent: self)
 
       if child === self.activeContentController {
-        self.mirrorNavigationItem(from: child)
+        self.navigationItemMirror = ShellNavigationItemMirror(
+          source: child.navigationItem,
+          target: self.navigationItem,
+          tracksChanges: !(child is CatbirdShellChildController)
+        )
         (child as? CatbirdShellChildController)?.configureShellNavigationItem(self.navigationItem)
         for edge: NSDirectionalRectEdge in [.top, .bottom] {
           if let scrollView = child.contentScrollView(for: edge) {
             self.setContentScrollView(scrollView, for: edge)
           }
         }
-      }
-    }
-
-    private func mirrorNavigationItem(from child: UIViewController) {
-      let source = child.navigationItem
-      let target = self.navigationItem
-      if let title = source.title {
-        target.title = title
-      }
-      if source.largeTitleDisplayMode != .automatic {
-        target.largeTitleDisplayMode = source.largeTitleDisplayMode
-      }
-      if let titleView = source.titleView {
-        target.titleView = titleView
-      }
-      if let titleMenuProvider = source.titleMenuProvider {
-        target.titleMenuProvider = titleMenuProvider
-      }
-      self.mirrorNavigationBarButtonsAndSearch(from: source, to: target)
-    }
-
-    private func mirrorNavigationBarButtonsAndSearch(
-      from source: UINavigationItem,
-      to target: UINavigationItem
-    ) {
-      if let leftItems = source.leftBarButtonItems, !leftItems.isEmpty {
-        target.leftBarButtonItems = leftItems
-      }
-      if let rightItems = source.rightBarButtonItems, !rightItems.isEmpty {
-        target.rightBarButtonItems = rightItems
-      }
-      if let searchController = source.searchController {
-        target.searchController = searchController
-        target.hidesSearchBarWhenScrolling = source.hidesSearchBarWhenScrolling
-      } else if !source.hidesSearchBarWhenScrolling {
-        target.hidesSearchBarWhenScrolling = false
-      }
-      if source.preferredSearchBarPlacement != .automatic {
-        target.preferredSearchBarPlacement = source.preferredSearchBarPlacement
-      }
-      if let backAction = source.backAction {
-        target.backAction = backAction
-      }
-      if source.style != .navigator {
-        target.style = source.style
       }
     }
 
