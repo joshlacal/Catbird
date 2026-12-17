@@ -75,6 +75,14 @@ class SelectableSelfSizingTextView: UITextView {
     // NSAdaptiveImageGlyph runs (inline Bluemoji/Genmoji draw as nothing).
     guard let textLayoutManager = textContainer.textLayoutManager else { return nil }
 
+    // Measuring lays the live text container out at the probe width. SwiftUI
+    // also probes with widths other than the final one (an unbounded width
+    // while it checks flexibility), and if the view's frame then comes back
+    // unchanged, UIKit never resets the container. The text would stay laid
+    // out on one long line past the view's edge, so put the container back to
+    // the view's own width once the measurement is done.
+    defer { syncTextContainerWidthToBounds() }
+
     textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
     textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
 
@@ -131,7 +139,23 @@ class SelectableSelfSizingTextView: UITextView {
   
   private var lastKnownWidth: CGFloat = 0
 
+  /// The container width UIKit's `widthTracksTextView` keeps for the current bounds.
+  private var boundsContainerWidth: CGFloat {
+    bounds.width - textContainerInset.left - textContainerInset.right
+  }
+
+  /// Returns the text container to the view's width after an off-width
+  /// measurement. Before the first layout pass there is no width to track,
+  /// and UIKit sets the container when the frame is first assigned.
+  private func syncTextContainerWidthToBounds() {
+    guard textContainer.widthTracksTextView else { return }
+    let targetWidth = boundsContainerWidth
+    guard targetWidth > 0, abs(textContainer.size.width - targetWidth) > 0.5 else { return }
+    textContainer.size = CGSize(width: targetWidth, height: textContainer.size.height)
+  }
+
   override func layoutSubviews() {
+    syncTextContainerWidthToBounds()
     super.layoutSubviews()
 
     // Invalidate synchronously when width changes to prevent truncation on first render.
@@ -354,7 +378,11 @@ struct SelectableTextView: UIViewRepresentable {
     uiView: SelectableSelfSizingTextView,
     context: Context
   ) -> CGSize? {
-    let width = proposal.width ?? uiView.bounds.width
+    // An unbounded or missing width (SwiftUI's flexibility probe) falls back
+    // to the width the view already has. Returning nil there would hand the
+    // view to UIKit's unconstrained sizing, which measures it as one line.
+    let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    let width = proposedWidth ?? uiView.bounds.width
     guard width.isFinite, width > 0 else { return nil }
 
     let fittingSize = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
