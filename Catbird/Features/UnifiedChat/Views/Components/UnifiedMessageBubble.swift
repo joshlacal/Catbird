@@ -492,7 +492,9 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             mlsConversationID: (message as? MLSMessageAdapter)?.conversationID,
             navigationPath: $navigationPath
           )
-            .frame(maxWidth: maxBubbleWidth)
+          // The message menu owns long presses on the bubble, embeds included.
+          .environment(\.linkCardShowsLinkMenu, false)
+          .frame(maxWidth: maxBubbleWidth)
         }
 
         // Message text
