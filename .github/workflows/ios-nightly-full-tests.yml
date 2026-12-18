@@ -152,6 +152,13 @@ jobs:
       contents: read
 
     steps:
+      # Source-contract tests read Catbird sources by their build-time #filePath.
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+
       - name: Download nightly xctestrun product bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
