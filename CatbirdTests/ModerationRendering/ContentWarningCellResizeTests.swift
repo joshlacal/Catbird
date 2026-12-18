@@ -19,7 +19,13 @@ fileprivate final class ContentWarningGateTriggerModel {
 struct ContentWarningCellResizeTests {
   private typealias F = RenderingFixtures
 
-  private static let proMotionFrameBudgetMs: Double = 8.33
+    /// One 120Hz frame. Coverage-instrumented builds (CI runs every shard with code coverage) add
+    /// per-branch counters to every function the resize touches, roughly doubling its CPU time on a
+    /// hosted runner, so those runs get 3x headroom (failure messages still name the 8.33ms frame).
+    private static let proMotionFrameBudgetMs: Double = {
+      let isCoverageInstrumented = ProcessInfo.processInfo.environment["LLVM_PROFILE_FILE"] != nil
+      return isCoverageInstrumented ? 8.33 * 3 : 8.33
+    }()
 
   /// Measures actual CPU milliseconds executed on the calling thread via `CLOCK_THREAD_CPUTIME_ID`,
   /// avoiding false spikes from host OS scheduler preemption when parallel builds share the machine.
