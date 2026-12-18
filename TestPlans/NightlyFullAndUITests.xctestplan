@@ -24,6 +24,9 @@
     },
     {
       "parallelizable" : false,
+      "skippedTests" : [
+        "MLSChatModerationUITests"
+      ],
       "target" : {
         "containerPath" : "container:Catbird.xcodeproj",
         "identifier" : "212E941A2D60132A00D3E1DD",

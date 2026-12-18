@@ -410,8 +410,24 @@ public protocol CatbirdIntelligenceServicing: Sendable {
   ) async throws -> OnboardingCommitReceipt
 }
 
-public extension CatbirdIntelligenceServicing {
-  func getClusterTrends(
+extension CatbirdIntelligenceServicing {
+  /// The localized cluster-trends request the timeline and Search share.
+  func getLocalizedClusterTrends() async throws -> ClusterTrendsOutput {
+    try await getClusterTrends(
+      communityIds: nil,
+      sceneSlug: nil,
+      scope: "auto",
+      dedup: true,
+      excludePolitical: true,
+      includePosts: true,
+      limit: 15,
+      cursor: nil
+    )
+  }
+}
+
+extension CatbirdIntelligenceServicing {
+  public func getClusterTrends(
     communityIds: [Int]? = nil,
     sceneSlug: String? = nil,
     scope: String = "auto",
@@ -424,7 +440,7 @@ public extension CatbirdIntelligenceServicing {
     throw CatbirdIntelligenceError.serviceUnavailable
   }
 
-  func getClusterTrendFeed(
+  public func getClusterTrendFeed(
     trendId: String,
     limit: Int = 30,
     cursor: String? = nil

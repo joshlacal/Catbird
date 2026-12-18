@@ -818,11 +818,17 @@ extension FeedsSearchPresentationTests {
     let previousScheme = appState.themeManager.colorSchemeOverride
     appState.themeManager.colorSchemeOverride = scheme
     defer { appState.themeManager.colorSchemeOverride = previousScheme }
-    let host = try PresentationHost(content: content.environment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID())).fontManager(appState.fontManager).environment(\.colorScheme, scheme)
-      .environment(\.dynamicTypeSize, effectiveTypeSize).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(scheme == .light ? Color.white : Color.black)
-      .ignoresSafeArea(.container, edges: additionalSafeAreaInsets == nil ? .all : []), size: size, scheme: scheme,
-      requestedTypeSize: typeSize, effectiveTypeSize: effectiveTypeSize, systemCategory: systemCategory)
+      // applyAppStateEnvironment supplies the theme too; without it, dark-mode cards render light.
+      let themed = content.applyAppStateEnvironment(appState)
+        .environment(SceneNavigationContext(appState: appState, sceneID: UUID()))
+        .fontManager(appState.fontManager).environment(\.colorScheme, scheme)
+        .environment(\.dynamicTypeSize, effectiveTypeSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(scheme == .light ? Color.white : Color.black)
+        .ignoresSafeArea(.container, edges: additionalSafeAreaInsets == nil ? .all : [])
+      let host = try PresentationHost(
+        content: themed, size: size, scheme: scheme,
+        requestedTypeSize: typeSize, effectiveTypeSize: effectiveTypeSize, systemCategory: systemCategory)
     defer { host.close() }
     if let additionalSafeAreaInsets {
       try await host.applySyntheticSafeAreaInsets(additionalSafeAreaInsets)

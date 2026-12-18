@@ -260,8 +260,9 @@
       ) { [weak self] notification in
         Task { @MainActor [weak self] in
           guard let self, !self.isTornDown,
-                let manager = self.stateManager,
-                notification.object as? FeedStateManager === manager else { return }
+            let manager = self.stateManager,
+            notification.object as? FeedStateManager === manager
+          else { return }
           let requestID =
             "\(self.appState.userDID)|\(manager.currentFeedType.identifier)|\(self.appState.appSettings.showTrendingTopics)|\(self.appState.appSettings.showTrendingVideos)"
           self.feedController?.setTrendingContent(manager.trendingContent(for: requestID))

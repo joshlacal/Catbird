@@ -73,7 +73,7 @@ struct TrendingTopicsDiskCache {
   /// Removes every account's stored list.
   func removeAll() {
     for key in defaults.dictionaryRepresentation().keys
-      where key.hasPrefix(Self.keyPrefix) || key.hasPrefix(Self.clusterKeyPrefix) {
+    where key.hasPrefix(Self.keyPrefix) || key.hasPrefix(Self.clusterKeyPrefix) {
       defaults.removeObject(forKey: key)
     }
   }
@@ -87,8 +87,9 @@ struct TrendingTopicsDiskCache {
     guard !accountDID.isEmpty else { return nil }
     guard let data = defaults.data(forKey: key) else { return nil }
     guard let envelope = try? JSONDecoder().decode(Envelope<Item>.self, from: data),
-          envelope.accountDID == accountDID,
-          !envelope.trends.isEmpty else {
+      envelope.accountDID == accountDID,
+      !envelope.trends.isEmpty
+    else {
       defaults.removeObject(forKey: key)
       return nil
     }
@@ -104,7 +105,8 @@ struct TrendingTopicsDiskCache {
   private func storeItems<Item: Codable>(_ items: [Item], key: String, accountDID: String, savedAt: Date) {
     guard !accountDID.isEmpty, !items.isEmpty else { return }
     guard let data = try? JSONEncoder().encode(Envelope(accountDID: accountDID, trends: items, savedAt: savedAt)),
-          data.count <= Self.maxStoredBytes else {
+      data.count <= Self.maxStoredBytes
+    else {
       defaults.removeObject(forKey: key)
       return
     }

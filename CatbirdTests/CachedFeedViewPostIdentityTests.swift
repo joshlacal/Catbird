@@ -898,9 +898,11 @@ struct CachedFeedViewPostIdentityTests {
     let feedId = "timeline-multipage"
 
     let page1Posts = try (0..<3).map { index in
-      try #require(
+      // Build the record key before #require: inside the macro the interpolation captures `index` as Optional.
+      let entry = try makeFeedViewPost(rkey: "page1-" + String(index))
+      return try #require(
         CachedFeedViewPost(
-          from: try makeFeedViewPost(rkey: "page1-\(index)"),
+          from: entry,
           cursor: "cursor-1",
           feedType: feedId,
           feedOrder: index
@@ -908,9 +910,11 @@ struct CachedFeedViewPostIdentityTests {
       )
     }
     let page2Posts = try (0..<3).map { index in
-      try #require(
+      // Build the record key before #require: inside the macro the interpolation captures `index` as Optional.
+      let entry = try makeFeedViewPost(rkey: "page2-" + String(index))
+      return try #require(
         CachedFeedViewPost(
-          from: try makeFeedViewPost(rkey: "page2-\(index)"),
+          from: entry,
           cursor: "cursor-2",
           feedType: feedId,
           feedOrder: index + 3

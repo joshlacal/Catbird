@@ -29,7 +29,8 @@ final class ChatMessagePresentationUITests: XCTestCase {
       XCUIDevice.shared.orientation = .landscapeLeft
       waitForGeometry { $0.collectionFrame.width > 402 && $0.isSettled }
       assertExternalCardFits()
-      XCTAssertEqual(bubble().frame.width, 280, accuracy: 1, "The wide viewport must exercise the exact width cap")
+      XCTAssertEqual(
+        bubble().frame.width, bubbleWidthCap(), accuracy: 1, "The wide viewport must exercise the exact width cap")
       capture(scenario + "-landscape-width-cap")
       XCUIDevice.shared.orientation = .portrait
       waitForGeometry { $0.collectionFrame.width < 500 && $0.isSettled }
@@ -226,7 +227,7 @@ final class ChatMessagePresentationUITests: XCTestCase {
 
   func testReactionPillHoldShowsReactorsWithoutTogglingAndTapToggles() throws {
     launch("menu-incoming")
-    let pill = app.buttons["❤️, 1 reactions"].firstMatch
+    let pill = app.buttons["❤️, 1 reaction"].firstMatch
     XCTAssertTrue(pill.waitForExistence(timeout: 5))
     pill.press(forDuration: 0.8)
     XCTAssertTrue(app.navigationBars["Reactions"].waitForExistence(timeout: 5))
@@ -319,8 +320,12 @@ final class ChatMessagePresentationUITests: XCTestCase {
   }
 
   private func targetCell() -> XCUIElement { app.cells["chat.fixture.cell." + targetID].firstMatch }
+  /// Mirrors ChatBubbleWidth.cap: 75% of the transcript width, at most 420 points.
+  private func bubbleWidthCap() -> CGFloat { min(geometry().collectionFrame.width * 0.75, 420) }
   private func bubble() -> XCUIElement { app.descendants(matching: .any)["chat.message." + targetID].firstMatch }
-  private func menuAction(_ label: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch }
+  private func menuAction(_ label: String) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+  }
   private func openMenu() {
     let surface = bubble()
     XCTAssertTrue(surface.waitForExistence(timeout: 5))
@@ -347,9 +352,12 @@ final class ChatMessagePresentationUITests: XCTestCase {
   private func dragTranscript(towardOlder: Bool) {
     let collection = app.collectionViews["messages.fixture.transcript"].firstMatch
     let sample = geometry()
-    let usable = (sample.collectionFrame.height - sample.footerFrame.height) / sample.collectionFrame.height
-    let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(0.08 * usable)))
-    let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(0.92 * usable)))
+    // The transcript runs edge to edge: drag only in the band between the navigation bar and the composer.
+    let height = sample.collectionFrame.height
+    let top = (sample.adjustedInsetTop ?? 0) / height
+    let band = (sample.footerFrame.y - sample.collectionFrame.y) / height - top
+    let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(top + 0.08 * band)))
+    let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(top + 0.92 * band)))
     let (start, end) = towardOlder ? (upper, lower) : (lower, upper)
     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
     waitForGeometry { $0.isSettled }
@@ -361,7 +369,7 @@ final class ChatMessagePresentationUITests: XCTestCase {
     let surface = bubble()
     XCTAssertTrue(surface.waitForExistence(timeout: 5), file: file, line: line)
     let frame = surface.frame
-    XCTAssertLessThanOrEqual(frame.width, 281, "Production bubble width cap", file: file, line: line)
+    XCTAssertLessThanOrEqual(frame.width, bubbleWidthCap() + 1, "Production bubble width cap", file: file, line: line)
     for text in [title, descriptionText, recordBody] {
       let element = staticText(exactLabel: text)
       XCTAssertTrue(element.exists, "Expected production card content: " + text, file: file, line: line)
@@ -371,13 +379,17 @@ final class ChatMessagePresentationUITests: XCTestCase {
         "The text's full laid-out rectangle must fit inside the clipped bubble", file: file, line: line)
     }
     let cell = targetCell().frame
-    XCTAssertLessThanOrEqual(frame.maxY, cell.maxY - 8, "Timestamp remains outside the bubble", file: file, line: line)
+    // Times appear on tap since the bubble-run redesign, so no row is reserved under the bubble.
+    XCTAssertLessThanOrEqual(frame.maxY, cell.maxY + 1, "The bubble stays inside its cell", file: file, line: line)
     assertNoSend()
   }
 
   private func productionEditor() -> XCUIElement {
-    let editor = app.textViews.matching(NSPredicate(format: "identifier == %@ AND label == %@",
-      "chat.composer.viewporttest", "Local fixture text")).firstMatch
+    let editor = app.textViews.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label == %@",
+        "chat.composer.textInput", "Local fixture text")
+    ).firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     return editor
   }
@@ -390,7 +402,12 @@ final class ChatMessagePresentationUITests: XCTestCase {
   private func assertBottomPin() {
     waitForGeometry { $0.isSettled && abs($0.legalBottom - $0.offsetY) <= 2 }
     let sample = geometry()
-    XCTAssertEqual(sample.insetBottom, sample.footerFrame.height, accuracy: 1)
+    // The transcript runs edge to edge, so its bottom inset also clears the home-indicator area.
+    let bottomSafeArea = max(
+      0,
+      (sample.collectionFrame.y + sample.collectionFrame.height)
+        - (sample.footerFrame.y + sample.footerFrame.height))
+    XCTAssertEqual(sample.insetBottom, sample.footerFrame.height + bottomSafeArea, accuracy: 1)
   }
   private func targetRow() -> Row? {
     guard let rows = state()["rows"], let data = try? JSONSerialization.data(withJSONObject: rows) else { return nil }
@@ -427,9 +444,13 @@ final class ChatMessagePresentationUITests: XCTestCase {
     let settledFor: Double, offsetY: Double, legalBottom: Double, insetBottom: Double
     let collectionFrame: Rect, footerFrame: Rect
     let anchorID: String?
+    /// Height the navigation bar covers at the top of the edge-to-edge transcript.
+    var adjustedInsetTop: Double?
     var isSettled: Bool { !isDragging && !isTracking && !isDecelerating && settledFor >= 0.25 }
-    static let missing = Geometry(ready: false, editorIsFirstResponder: false, isDragging: false, isTracking: false,
+    static let missing = Geometry(
+      ready: false, editorIsFirstResponder: false, isDragging: false, isTracking: false,
       isDecelerating: false, settledFor: 0, offsetY: 0, legalBottom: 0, insetBottom: 0,
-      collectionFrame: .init(x: 0, y: 0, width: 0, height: 0), footerFrame: .init(x: 0, y: 0, width: 0, height: 0), anchorID: nil)
+      collectionFrame: .init(x: 0, y: 0, width: 0, height: 0), footerFrame: .init(x: 0, y: 0, width: 0, height: 0),
+      anchorID: nil)
   }
 }
