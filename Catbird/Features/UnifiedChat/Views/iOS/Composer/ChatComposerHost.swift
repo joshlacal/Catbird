@@ -9,16 +9,26 @@ import UIKit
 /// height and top edge.
 @MainActor
 final class ChatComposerHost: NSObject {
-  private static let logger = Logger(subsystem: "blue.catbird", category: "ChatComposerKeyboard")
+  static let logger = Logger(subsystem: "blue.catbird", category: "ChatComposerKeyboard")
 
   /// The bottom chrome's height (for the transcript inset) and its top edge
   /// (for the new-messages pill); `nil` anchor when nothing is mounted.
   var onLayoutChange: ((_ inset: CGFloat, _ topAnchor: NSLayoutYAxisAnchor?) -> Void)?
 
-  private weak var containerView: UIView?
+  private(set) weak var containerView: UIView?
   private(set) var composer: ChatComposerView?
   private(set) var stateBar: ChatComposerStateBar?
-    private(set) var bottomConstraint: NSLayoutConstraint?
+  /// `bar.bottom == keyboardLayoutGuide.top`, below required priority, so the
+  /// guide places the bar at rest and carries it through the interactive
+  /// swipe down whenever the floor below allows it.
+  private(set) var guideConstraint: NSLayoutConstraint?
+  /// `bar.bottom <= container.bottom - floor`: the keyboard's top edge, read
+  /// from the keyboard's own frame notifications. The keyboard layout guide
+  /// has repeatedly been left behind in this app (it stays at the safe area
+  /// while the keyboard covers the bar), so the bar never depends on it alone.
+  private(set) var keyboardFloorConstraint: NSLayoutConstraint?
+  /// The floor's height above the container's bottom; zero when released.
+  var keyboardFloor: CGFloat = 0
   private var config: InlineComposerConfig?
   private var restoredDraftKey: ChatComposerDraftKey?
   /// The stored draft this host put in the field, until the person edits it.
@@ -42,6 +52,9 @@ final class ChatComposerHost: NSObject {
     notificationCenter.addObserver(
       self, selector: #selector(keyboardWillChangeFrame(_:)),
       name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    notificationCenter.addObserver(
+      self, selector: #selector(keyboardDidChangeFrame(_:)),
+      name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     notificationCenter.addObserver(
       self, selector: #selector(keyboardWillHide(_:)),
       name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -185,16 +198,23 @@ final class ChatComposerHost: NSObject {
     containerView.layoutIfNeeded()
   }
 
-    /// Pins the bar's bottom edge directly to `containerView.keyboardLayoutGuide.topAnchor`
-    /// with `usesBottomSafeArea = true` so idle safe area, keyboard open, interactive
-    /// swipe-down dismissal, and rotation all track natively without fallbacks.
+  /// Pins the bar's bottom edge to the keyboard layout guide
+  /// (`usesBottomSafeArea = true`, so it rests above the home indicator) and
+  /// under the notification-driven keyboard floor. Whichever is higher wins:
+  /// the guide when it tracks the keyboard, the floor when the guide is left
+  /// behind.
   private func installBottomConstraints(for view: UIView, in containerView: UIView) {
-      containerView.keyboardLayoutGuide.usesBottomSafeArea = true
-      let bottom = view.bottomAnchor.constraint(
-        equalTo: containerView.keyboardLayoutGuide.topAnchor
+    containerView.keyboardLayoutGuide.usesBottomSafeArea = true
+    let guideCeiling = view.bottomAnchor.constraint(lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor)
+    let guidePull = view.bottomAnchor.constraint(equalTo: containerView.keyboardLayoutGuide.topAnchor)
+    guidePull.priority = .defaultHigh
+    let floor = view.bottomAnchor.constraint(
+      lessThanOrEqualTo: containerView.bottomAnchor,
+      constant: -keyboardFloor
     )
-      bottomConstraint = bottom
-      NSLayoutConstraint.activate([bottom])
+    guideConstraint = guidePull
+    keyboardFloorConstraint = floor
+    NSLayoutConstraint.activate([guideCeiling, guidePull, floor])
   }
 
   /// Removing the view also retires callbacks held by a previously open menu.
@@ -204,7 +224,8 @@ final class ChatComposerHost: NSObject {
     composer.delegate = nil
     composer.removeFromSuperview()
     self.composer = nil
-    bottomConstraint = nil
+    guideConstraint = nil
+    keyboardFloorConstraint = nil
     restoredDraftKey = nil
     untouchedRestoredDraft = nil
     publishLayout()
@@ -214,66 +235,9 @@ final class ChatComposerHost: NSObject {
     guard let stateBar else { return }
     stateBar.removeFromSuperview()
     self.stateBar = nil
-    bottomConstraint = nil
+    guideConstraint = nil
+    keyboardFloorConstraint = nil
     publishLayout()
-  }
-
-  // MARK: - Keyboard
-
-  /// The composer widens as a docked keyboard comes up and narrows as it goes,
-    /// in the keyboard's own motion.
-  @objc private func keyboardWillChangeFrame(_ notification: Notification) {
-    guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-    let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
-    let overlap = keyboardOverlap(screenFrame: frame)
-    setComposerExpanded(overlap > 0, duration: duration)
-  }
-
-  @objc private func keyboardWillHide(_ notification: Notification) {
-    let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
-    setComposerExpanded(false, duration: duration)
-  }
-
-  /// Morphs the composer between its resting width and its full typing width.
-  private func setComposerExpanded(_ expanded: Bool, duration: Double?) {
-    guard let composer, composer.isExpanded != expanded, let containerView else { return }
-    guard containerView.window != nil else {
-      composer.setExpanded(expanded)
-      return
-    }
-    containerView.layoutIfNeeded()
-    CatbirdUIMotion.animate(timing: keyboardTiming(duration: duration)) { [weak containerView] in
-      composer.setExpanded(expanded)
-      containerView?.layoutIfNeeded()
-    }
-  }
-
-  /// The keyboard's own duration as a critically damped spring, or the instant
-  /// intent when a notification gives none. Reduce Motion gets an ease-out.
-  private func keyboardTiming(duration: Double?) -> CatbirdUIMotion.Timing {
-    let reduceMotion = UIAccessibility.isReduceMotionEnabled
-    guard let duration, duration > 0 else { return CatbirdUIMotion.timing(.instant, reduceMotion: reduceMotion) }
-    return CatbirdUIMotion.Timing(duration: duration, dampingRatio: reduceMotion ? nil : 1)
-  }
-
-  /// The keyboard's overlap with the container, from a frame in screen
-  /// coordinates (as the keyboard notifications give it).
-  private func keyboardOverlap(screenFrame: CGRect) -> CGFloat {
-    guard let containerView, let window = containerView.window else { return 0 }
-    let frame: CGRect
-    let screenMaxY: CGFloat
-    if let screen = window.windowScene?.screen {
-      frame = containerView.convert(screenFrame, from: screen.coordinateSpace)
-      screenMaxY = containerView.convert(screen.bounds, from: screen.coordinateSpace).maxY
-    } else {
-      frame = containerView.convert(screenFrame, from: window)
-      screenMaxY = containerView.convert(window.bounds, from: window).maxY
-    }
-    return ChatComposerKeyboardGeometry.overlap(
-      keyboardFrame: frame,
-      containerBounds: containerView.bounds,
-      screenMaxY: screenMaxY
-    )
   }
 
   private func publishLayout() {

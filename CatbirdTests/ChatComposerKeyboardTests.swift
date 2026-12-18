@@ -3,8 +3,9 @@ import Testing
 import UIKit
 @testable import Catbird
 
-  /// The chat composer must pin directly to `keyboardLayoutGuide.topAnchor`
-  /// (`usesBottomSafeArea = true`) and its glass must match the thread's
+/// The chat composer follows `keyboardLayoutGuide.topAnchor`
+/// (`usesBottomSafeArea = true`), never sits under a docked keyboard even when
+/// that guide is left behind, and its glass matches the thread's
 /// reply prompt: 24pt in from each side, never wider than 400pt.
 @Suite("Chat composer and the keyboard")
 @MainActor
@@ -61,12 +62,12 @@ struct ChatComposerKeyboardTests {
     try body()
   }
 
-    @Test("The composer pins directly to keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
+    @Test("At rest the composer sits on keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
     func pinsDirectlyToKeyboardLayoutGuideWithBottomSafeArea() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
     let composer = try #require(mounted.host.composer)
-      let bottomConstraint = try #require(mounted.host.bottomConstraint)
+      let bottomConstraint = try #require(mounted.host.guideConstraint)
 
       #expect(bottomConstraint.firstAnchor === composer.bottomAnchor)
       #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
@@ -83,7 +84,7 @@ struct ChatComposerKeyboardTests {
       #expect(composer.frame.maxY <= mounted.container.bounds.maxY - 40 + 0.5)
   }
 
-    @Test("An unavailable state bar also pins directly to keyboardLayoutGuide.topAnchor")
+    @Test("An unavailable state bar also sits on keyboardLayoutGuide.topAnchor")
     func stateBarPinsDirectlyToKeyboardLayoutGuide() throws {
     let mounted = try mountComposer()
     defer { mounted.window.isHidden = true }
@@ -98,7 +99,7 @@ struct ChatComposerKeyboardTests {
       mounted.window.layoutIfNeeded()
 
       let stateBar = try #require(mounted.host.stateBar)
-      let bottomConstraint = try #require(mounted.host.bottomConstraint)
+      let bottomConstraint = try #require(mounted.host.guideConstraint)
       #expect(bottomConstraint.firstAnchor === stateBar.bottomAnchor)
       #expect(bottomConstraint.secondAnchor === mounted.container.keyboardLayoutGuide.topAnchor)
       #expect(bottomConstraint.relation == .equal)
@@ -126,17 +127,79 @@ struct ChatComposerKeyboardTests {
     #expect(ChatComposerKeyboardGeometry.overlap(keyboardFrame: beside, containerBounds: container, screenMaxY: 874) == 0)
   }
 
-  @Test("No clearance is added when the bar already clears the keyboard")
-  func clearanceOnlyWhenCovered() {
-    #expect(ChatComposerKeyboardGeometry.fallbackClearance(barMaxY: 538, containerMaxY: 874, keyboardOverlap: 336) == 0)
-    #expect(ChatComposerKeyboardGeometry.fallbackClearance(barMaxY: 791, containerMaxY: 874, keyboardOverlap: 336) == 336)
-    #expect(ChatComposerKeyboardGeometry.fallbackClearance(barMaxY: 791, containerMaxY: 874, keyboardOverlap: 0) == 0)
-  }
-
-  @Test("The fallback lets go only once the layout guide reaches the keyboard")
+  @Test("The keyboard floor lets go only once the layout guide reaches the keyboard")
   func guideCatchUp() {
     #expect(ChatComposerKeyboardGeometry.guideTracksKeyboard(guideTop: 538, containerMaxY: 874, keyboardOverlap: 336))
     #expect(!ChatComposerKeyboardGeometry.guideTracksKeyboard(guideTop: 874, containerMaxY: 874, keyboardOverlap: 336))
+  }
+
+  // MARK: - Keyboard floor
+
+  /// A unit-test window has no real keyboard, so its keyboard layout guide never
+  /// moves: exactly the device failure where the guide is left behind and the
+  /// keyboard covers the composer (Dec 18 2026 recording).
+  @Test("The composer rides above a docked keyboard even when the layout guide stays put")
+  func composerClearsKeyboardWhenGuideIsLeftBehind() throws {
+    let mounted = try mountComposer()
+    defer { mounted.window.isHidden = true }
+    try withoutAnimations {
+      let composer = try #require(mounted.host.composer)
+      let resting = composer.frame.maxY
+      let guideTop = mounted.container.keyboardLayoutGuide.layoutFrame.minY
+      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
+      let top = keyboardTop(keyboard, in: mounted)
+
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
+      #expect(abs(mounted.container.keyboardLayoutGuide.layoutFrame.minY - guideTop) < 0.5)
+      #expect(abs(composer.frame.maxY - top) < 0.5)
+
+      // The keyboard settles; the guide has not caught up, so the floor holds.
+      post(UIResponder.keyboardDidChangeFrameNotification, frame: keyboard, in: mounted)
+      mounted.host.releaseKeyboardFloorIfGuideTracks()
+      mounted.container.layoutIfNeeded()
+      #expect(abs(composer.frame.maxY - top) < 0.5)
+
+      // A taller keyboard (emoji, predictive bar) lifts the bar with it.
+      let taller = dockedKeyboard(height: keyboardHeight + 44, on: mounted.screen)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: taller, in: mounted)
+      #expect(abs(composer.frame.maxY - keyboardTop(taller, in: mounted)) < 0.5)
+
+      let hidden = taller.offsetBy(dx: 0, dy: taller.height)
+      post(UIResponder.keyboardWillHideNotification, frame: hidden, in: mounted)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: hidden, in: mounted)
+      #expect(abs(composer.frame.maxY - resting) < 0.5)
+    }
+  }
+
+  @Test("An unavailable state bar also rides above the keyboard when the guide stays put")
+  func stateBarClearsKeyboardWhenGuideIsLeftBehind() throws {
+    let mounted = try mountComposer()
+    defer { mounted.window.isHidden = true }
+    mounted.host.update(
+      config: InlineComposerConfig(unavailableReason: "Cannot reply", onSend: { _ in }, onAttachTapped: {}),
+      fontManager: FontManager()
+    )
+    mounted.window.layoutIfNeeded()
+    try withoutAnimations {
+      let bar = try #require(mounted.host.stateBar)
+      let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
+      #expect(abs(bar.frame.maxY - keyboardTop(keyboard, in: mounted)) < 0.5)
+    }
+  }
+
+  @Test("A floating keyboard leaves the composer at rest")
+  func floatingKeyboardLeavesComposerAtRest() throws {
+    let mounted = try mountComposer()
+    defer { mounted.window.isHidden = true }
+    try withoutAnimations {
+      let composer = try #require(mounted.host.composer)
+      let resting = composer.frame.maxY
+      let bounds = mounted.screen.bounds
+      let floating = CGRect(x: bounds.minX + 40, y: bounds.midY, width: 320, height: 260)
+      post(UIResponder.keyboardWillChangeFrameNotification, frame: floating, in: mounted)
+      #expect(abs(composer.frame.maxY - resting) < 0.5)
+    }
   }
 
   // MARK: - Width

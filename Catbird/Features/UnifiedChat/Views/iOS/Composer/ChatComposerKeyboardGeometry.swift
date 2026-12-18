@@ -6,9 +6,10 @@ import UIKit
 ///
 /// `ChatComposerHost` keeps the composer on the keyboard layout guide, which
 /// follows the keyboard frame by frame, including the interactive swipe down.
-/// The guide can be left behind, though: the composer then stays at its resting
-/// height while the keyboard covers it. These rules decide when the composer
-/// needs the notification's frame instead.
+/// The guide can be left behind, though: it stays at the safe area while the
+/// keyboard covers the composer. The host therefore also holds the composer
+/// above the notification's frame, and these rules say how far and when the
+/// guide has caught up.
 enum ChatComposerKeyboardGeometry {
   /// How far a docked keyboard covers the bottom of the container.
   ///
@@ -29,23 +30,8 @@ enum ChatComposerKeyboardGeometry {
     return min(max(0, covered), containerBounds.height)
   }
 
-  /// The extra bottom clearance the composer needs once a keyboard animation has
-  /// finished.
-  ///
-  /// - Parameters:
-  ///   - barMaxY: the bottom edge of the composer (or state bar), laid out.
-  ///   - containerMaxY: the bottom edge of the container.
-  ///   - keyboardOverlap: the keyboard's overlap from `overlap(...)`.
-  /// - Returns: the keyboard's overlap when the bar's bottom edge is still below
-  ///   the keyboard's top edge (the layout guide was left behind); otherwise zero.
-  static func fallbackClearance(barMaxY: CGFloat, containerMaxY: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
-    guard keyboardOverlap > 0 else { return 0 }
-    let keyboardTop = containerMaxY - keyboardOverlap
-    return barMaxY > keyboardTop + 1 ? keyboardOverlap : 0
-  }
-
   /// Whether the keyboard layout guide has caught up with the keyboard, so the
-  /// fallback can let go and the guide can track the interactive swipe down.
+  /// keyboard floor can let go and the guide can track the interactive swipe down.
   ///
   /// - Parameters:
   ///   - guideTop: the keyboard layout guide's top edge, in the container.
