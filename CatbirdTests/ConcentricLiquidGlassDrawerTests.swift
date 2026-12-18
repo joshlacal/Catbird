@@ -10,7 +10,7 @@ import UIKit
 @testable import Catbird
 
 #if os(iOS)
-  @Suite("Concentric Liquid Glass Drawer")
+  @Suite("Concentric Liquid Glass Drawer", .serialized)
   struct ConcentricLiquidGlassDrawerTests {
     @Test("panel frame keeps every outlined edge inside the display")
     func panelFrameKeepsOutlineInsideDisplay() {
