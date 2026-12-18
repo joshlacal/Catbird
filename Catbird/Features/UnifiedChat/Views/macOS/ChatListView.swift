@@ -272,12 +272,6 @@
             onReactionTapped: { emoji in
               dataSource.toggleReaction(messageID: id, emoji: emoji)
             },
-            onAddReaction: { emoji in
-              dataSource.addReaction(messageID: id, emoji: emoji)
-            },
-            onRequestEmojiPicker: { messageID in
-              onRequestEmojiPicker?(messageID)
-            },
             onLongPress: { bubbleGlobalFrame in
               reactionOverlay = ReactionOverlayState(
                 messageID: id,
