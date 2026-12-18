@@ -288,8 +288,7 @@
     }
     @objc fileprivate func handleBackdropTap() { self.setOpen(false, animated: true) }
     fileprivate func resolvedDrawerWidth(in totalWidth: CGFloat) -> CGFloat {
-      guard totalWidth.isFinite, totalWidth > 0 else { return 0 }
-      return ContainerLayoutMetrics.drawerWidth(availableWidth: totalWidth)
+      totalWidth.isFinite && totalWidth > 0 ? ContainerLayoutMetrics.drawerWidth(availableWidth: totalWidth) : 0
     }
 
     fileprivate func setFrame(_ view: UIView?, to frame: CGRect) {

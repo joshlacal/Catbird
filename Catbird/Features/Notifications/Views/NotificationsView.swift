@@ -2058,7 +2058,7 @@ private struct NotificationFeedPicker: View {
 
   private func triggerSelectionHaptic() {
     #if os(iOS)
-    PlatformHaptics.selection()
+      PlatformHaptics.selection()
     #endif
   }
 }

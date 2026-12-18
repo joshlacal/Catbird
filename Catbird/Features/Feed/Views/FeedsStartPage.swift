@@ -1425,7 +1425,7 @@ struct FeedsStartPage: View {
       .frame(maxWidth: drawerWidth)
       .clipped()
       .ignoresSafeArea(edges: [.top, .bottom])
-      .modifier(DrawerAwareScrollBackground())
+    .modifier(DrawerAwareScrollBackground())
   }
 
   private func handleRefresh() async {
@@ -2487,7 +2487,7 @@ private struct DrawerAwareScrollBackground: ViewModifier {
             content
                 .scrollContentBackground(.hidden)
                 .background(Color.clear)
-                .modifier(DrawerBannerScrollEdgeModifier(isHidden: true))
+        .modifier(DrawerBannerScrollEdgeModifier(isHidden: true))
         } else {
             content
         }

@@ -268,7 +268,7 @@ struct Post: View, Equatable {
                             .fill(Color.red.opacity(0.1))
                     )
             }
-            // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
+    // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
     
     private var sourceLanguageNames: String {

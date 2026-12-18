@@ -1311,7 +1311,8 @@ public final class SceneOnboardingViewModel {
     }
 
     do {
-      async let popularTask: [HydratedFeedOption] = trimmed.count >= 2
+      async let popularTask: [HydratedFeedOption] =
+        trimmed.count >= 2
         ? service.searchPopularFeeds(query: trimmed, limit: 6)
         : []
       let out = try await service.listCommunities(
@@ -1330,22 +1331,26 @@ public final class SceneOnboardingViewModel {
       let popularFeeds = await popularTask
       guard !Task.isCancelled, self.searchGeneration == generation else { return }
       if !trimmed.isEmpty && !popularFeeds.isEmpty {
-        let converted = popularFeeds.map { option in
-          topicFeedNames[option.uri] = option.displayName
-          return OnboardingTopicFeed(
-            uri: option.uri,
-            title: option.displayName,
-            symbolName: "sparkles",
-            communityTitle: option.communityTitle
-          )
-        }
-        rememberTopicFeeds(converted)
-        searchedPopularFeedsByQuery[trimmed.lowercased()] = converted
+        rememberSearchedPopularFeeds(popularFeeds, for: trimmed)
       }
     } catch {
       guard !Task.isCancelled, self.searchGeneration == generation else { return }
       logger.error("Community search failed: \(error.localizedDescription)")
     }
+  }
+
+  private func rememberSearchedPopularFeeds(_ popularFeeds: [HydratedFeedOption], for query: String) {
+    let converted = popularFeeds.map { option in
+      topicFeedNames[option.uri] = option.displayName
+      return OnboardingTopicFeed(
+        uri: option.uri,
+        title: option.displayName,
+        symbolName: "sparkles",
+        communityTitle: option.communityTitle
+      )
+    }
+    rememberTopicFeeds(converted)
+    searchedPopularFeedsByQuery[query.lowercased()] = converted
   }
 
   /// Searches with fewer matches than this also try the on-device rewrites of the query.

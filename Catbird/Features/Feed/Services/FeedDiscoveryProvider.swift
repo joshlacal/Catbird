@@ -127,10 +127,11 @@ struct FeedDiscoveryProvider: FeedDiscoveryProviding, FeedStorefrontProviding {
 
   func fetchCatbirdFeeds() async -> [AppBskyFeedDefs.GeneratorView] {
     if let actor = try? ATIdentifier(string: OnboardingFirstPartyFeeds.publisherDID),
-       let (status, output) = try? await client.app.bsky.feed.getActorFeeds(
-         input: AppBskyFeedGetActorFeeds.Parameters(actor: actor, limit: 50)
-       ),
-       status == 200, let output, !output.feeds.isEmpty {
+      let (status, output) = try? await client.app.bsky.feed.getActorFeeds(
+        input: AppBskyFeedGetActorFeeds.Parameters(actor: actor, limit: 50)
+      ),
+      status == 200, let output, !output.feeds.isEmpty
+    {
       let preferredOrder = Dictionary(
         uniqueKeysWithValues: Self.catbirdFeedURIs.enumerated().map { ($0.element, $0.offset) }
       )
@@ -138,8 +139,8 @@ struct FeedDiscoveryProvider: FeedDiscoveryProviding, FeedStorefrontProviding {
         let lRank = preferredOrder[lhs.uri.uriString()]
         let rRank = preferredOrder[rhs.uri.uriString()]
         switch (lRank, rRank) {
-        case (let l?, let r?):
-          return l < r
+        case (let lhsRank?, let rhsRank?):
+          return lhsRank < rhsRank
         case (.some, .none):
           return true
         case (.none, .some):

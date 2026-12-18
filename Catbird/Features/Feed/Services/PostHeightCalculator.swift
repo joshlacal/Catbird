@@ -428,7 +428,7 @@ class PostHeightCalculator {
         
         // Check cache first
         if let cachedSize = textSizeCache.object(forKey: cacheKey) {
-            return cachedSize.cgSizeValue.height
+        return cachedSize.cgSizeValue.height
         }
         
         // Calculate text size if not cached using prebuilt attributes

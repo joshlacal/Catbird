@@ -460,16 +460,16 @@ struct NativeFeedRowSupportTests {
 
   // MARK: - Header and footer extras
 
-  @Test("Out-of-band tags stay native and author-selected post topics are hosted")
-  func tagsAreNativeAndTopicHosts() throws {
+    @Test("Out-of-band tags stay native and author-selected post topics are hosted")
+    func tagsAreNativeAndTopicHosts() throws {
     let tagged = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], tags: ["swift"])
-    #expect(classify(tagged) == .native)
+      #expect(classify(tagged) == .native)
 
-    let withTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "Photography")
-    #expect(classify(withTopic) == .hosted(.topic))
+      let withTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "Photography")
+      #expect(classify(withTopic) == .hosted(.topic))
 
-    let blankTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "   ")
-    #expect(classify(blankTopic) == .native)
+      let blankTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "   ")
+      #expect(classify(blankTopic) == .native)
   }
 
   @Test("A long post is hosted for its reading time when the setting is on")

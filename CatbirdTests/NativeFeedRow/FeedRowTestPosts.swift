@@ -14,17 +14,17 @@ enum FeedRowTestPosts {
   /// features the native-row classifier looks at; every default is a plain post.
   /// `postKey` is the record key of the post's URI, so tests can tell two fixture posts apart.
   static func cachedPost(
-    text: String = "Feed fixture", likeCount: Int = 0, displayName: String = "Fixture",
-    langs: [String]? = nil, withImageEmbed: Bool = false, embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
-    asReply: Bool = false, replyWithGrandparent: Bool = false, replyParentNotFound: Bool = false,
-    replyParentBlocked: Bool = false, replyParentEmbed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
-    replyParentSelfDeclaredBot: Bool = false,
-    asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, topic: String? = nil, pronouns: String? = nil,
-    selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
-    authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
-    authorDID: String = "did:plc:fixture", liked: Bool = false, reposted: Bool = false,
-    handle: String = "author.test", replyCount: Int = 0, repostCount: Int = 0,
-    createdAt: Date = Date(timeIntervalSince1970: 0), avatar: String? = nil, bookmarked: Bool? = nil
+      text: String = "Feed fixture", likeCount: Int = 0, displayName: String = "Fixture",
+      langs: [String]? = nil, withImageEmbed: Bool = false, embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
+      asReply: Bool = false, replyWithGrandparent: Bool = false, replyParentNotFound: Bool = false,
+      replyParentBlocked: Bool = false, replyParentEmbed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
+      replyParentSelfDeclaredBot: Bool = false,
+      asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, topic: String? = nil, pronouns: String? = nil,
+      selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
+      authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
+      authorDID: String = "did:plc:fixture", liked: Bool = false, reposted: Bool = false,
+      handle: String = "author.test", replyCount: Int = 0, repostCount: Int = 0,
+      createdAt: Date = Date(timeIntervalSince1970: 0), avatar: String? = nil, bookmarked: Bool? = nil
   ) throws -> CachedFeedViewPost {
     let did = try DID(didString: authorDID)
     let viewer = authorBlockedViewer ? AppBskyActorDefs.ViewerState(blockedBy: true) : nil
@@ -43,7 +43,7 @@ enum FeedRowTestPosts {
     let resolvedEmbed = embed ?? (withImageEmbed ? imageEmbed : nil)
     let post = try postView(
       uri: "at://did:plc:fixture/app.bsky.feed.post/\(postKey)", text: text, likeCount: likeCount,
-      author: author, langs: langs, tags: tags, topic: topic, facets: facets,
+        author: author, langs: langs, tags: tags, topic: topic, facets: facets,
       embed: resolvedEmbed,
       viewerState: viewerState(liked: liked, reposted: reposted, pinned: pinned, postKey: postKey, bookmarked: bookmarked),
       replyCount: replyCount, repostCount: repostCount, createdAt: createdAt)
@@ -272,14 +272,15 @@ enum FeedRowTestPosts {
   }
 
   private static func postView(
-    uri: String, text: String, likeCount: Int, author: AppBskyActorDefs.ProfileViewBasic,
-    langs: [String]?, tags: [String]?, topic: String? = nil, facets: [AppBskyRichtextFacet]?, embed: AppBskyFeedDefs.PostViewEmbedUnion?,
-    viewerState: AppBskyFeedDefs.ViewerState?, replyCount: Int, repostCount: Int, createdAt: Date
+      uri: String, text: String, likeCount: Int, author: AppBskyActorDefs.ProfileViewBasic,
+      langs: [String]?, tags: [String]?, topic: String? = nil, facets: [AppBskyRichtextFacet]?,
+      embed: AppBskyFeedDefs.PostViewEmbedUnion?,
+      viewerState: AppBskyFeedDefs.ViewerState?, replyCount: Int, repostCount: Int, createdAt: Date
   ) throws -> AppBskyFeedDefs.PostView {
     let record = AppBskyFeedPost(
       text: text, entities: nil, facets: facets, reply: nil, embed: nil,
       langs: langs?.map { LanguageCodeContainer(languageCode: $0) }, labels: nil, tags: tags,
-      topic: topic.map { AppBskyFeedPost.Topic(value: $0) },
+        topic: topic.map { AppBskyFeedPost.Topic(value: $0) },
       createdAt: ATProtocolDate(date: createdAt))
     return AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: uri),

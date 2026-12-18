@@ -28,7 +28,7 @@ enum NativeFeedRowSupport: Equatable {
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
       pendingClassification, moderation, avatarConcealment, translationOffered, languageIndicator,
-      readingTime, topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
+        readingTime, topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
   /// The inputs the classifier cannot read from the post. The device language is
@@ -263,7 +263,7 @@ extension NativeFeedRowSupport {
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
     }
-    if feedPost.displayTopicValue != nil { return .topic }
+      if feedPost.displayTopicValue != nil { return .topic }
     return nil
   }
 

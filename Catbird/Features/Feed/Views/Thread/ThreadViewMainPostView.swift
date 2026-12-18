@@ -484,9 +484,16 @@ private struct ThreadMainPostLayout: View {
   /// The record fields this layout branches on, or `nil` when the record did
   /// not decode as a post. Read in a plain property so the decoded record
   /// never sits in the body's frame.
-  private var recordSummary: (hasText: Bool, createdAt: Date, topic: String?)? {
+  private var recordSummary: RecordSummary? {
     guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
-    return (!feedPost.text.isEmpty, feedPost.createdAt.date, feedPost.displayTopicValue)
+    return RecordSummary(
+      hasText: !feedPost.text.isEmpty, createdAt: feedPost.createdAt.date, topic: feedPost.displayTopicValue)
+  }
+
+  private struct RecordSummary {
+    let hasText: Bool
+    let createdAt: Date
+    let topic: String?
   }
 
   private var hasEmbed: Bool {

@@ -1256,12 +1256,12 @@ struct OnboardingIntelligenceTests {
   @MainActor
   func dynamicQuickSearchSuggestionsFromCatalog() async throws {
     let mock = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
-    await vm.loadInitialCatalog()
+    let viewModel = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    await viewModel.loadInitialCatalog()
 
-    #expect(!vm.quickSearchSuggestions.isEmpty)
-    #expect(!vm.quickSearchSuggestions.contains("chicken news"))
-    #expect(!vm.quickSearchSuggestions.contains("Bake Off"))
+    #expect(!viewModel.quickSearchSuggestions.isEmpty)
+    #expect(!viewModel.quickSearchSuggestions.contains("chicken news"))
+    #expect(!viewModel.quickSearchSuggestions.contains("Bake Off"))
   }
 
   @Test("Offline hydration covers Discover and For You; topic feeds fall back to their group")

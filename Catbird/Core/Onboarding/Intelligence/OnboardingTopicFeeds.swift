@@ -122,7 +122,8 @@ public struct OnboardingTopicFeed: Identifiable, Hashable, Sendable {
     for community in communities {
       for generator in community.feedGeneratorUris {
         let uri = generator.uriString()
-        let allowed = includeExternalGenerators
+        let allowed =
+          includeExternalGenerators
           ? OnboardingFirstPartyFeeds.isGeneratorTopicFeed(uri)
           : OnboardingFirstPartyFeeds.isTopicFeed(uri)
         guard allowed, seen.insert(uri).inserted else { continue }

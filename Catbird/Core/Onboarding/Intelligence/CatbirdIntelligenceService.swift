@@ -454,11 +454,11 @@ extension CatbirdIntelligenceServicing {
     [:]
   }
 
-  func fetchSuggestedTopics(limit: Int) async -> [String] {
+  public func fetchSuggestedTopics(limit: Int) async -> [String] {
     []
   }
 
-  func searchPopularFeeds(query: String, limit: Int) async -> [HydratedFeedOption] {
+  public func searchPopularFeeds(query: String, limit: Int) async -> [HydratedFeedOption] {
     []
   }
 }
@@ -1192,9 +1192,10 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     }
 
     if collected.count < limit,
-       let (status, trending) = try? await client.app.bsky.unspecced.getTrendingTopics(
-         input: AppBskyUnspeccedGetTrendingTopics.Parameters(limit: limit)
-       ), (200..<300).contains(status), let trending {
+      let (status, trending) = try? await client.app.bsky.unspecced.getTrendingTopics(
+        input: AppBskyUnspeccedGetTrendingTopics.Parameters(limit: limit)
+      ), (200..<300).contains(status), let trending
+    {
       appendTopics((trending.topics + trending.suggested).map(\.topic))
     }
 
@@ -1206,7 +1207,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     guard trimmed.count >= 2, limit > 0 else { return [] }
     let params = AppBskyUnspeccedGetPopularFeedGenerators.Parameters(limit: limit, cursor: nil, query: trimmed)
     guard let (status, output) = try? await client.app.bsky.unspecced.getPopularFeedGenerators(input: params),
-          (200..<300).contains(status), let output
+      (200..<300).contains(status), let output
     else {
       return []
     }

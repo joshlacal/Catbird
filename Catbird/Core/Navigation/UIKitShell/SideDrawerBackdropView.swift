@@ -47,7 +47,8 @@
         isAnimatingBlurSettle = true
       }
       CatbirdUIMotion.animate(
-        intent, animated: shouldAnimate, changes: {
+        intent, animated: shouldAnimate,
+        changes: {
           changes()
           self.isAnimatingBlurSettle = false
           if shouldAnimate {
