@@ -2475,7 +2475,8 @@ final class AuthenticationManager: AuthProgressDelegate {
     let currentScopes = try await currentGatewayGrants(for: snapshot)
 
     // 3. Skip browser if grant present
-    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did) {
+    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: currentScopes) {
       logger.info("Gateway permission \(permission.rawValue) is already granted for \(snapshot.did)")
       return
     }
@@ -2575,7 +2576,8 @@ final class AuthenticationManager: AuthProgressDelegate {
     )
 
     // Verify actual returned grant contains requested permission
-    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did) else {
+    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: grantedScopes) else {
       logger.error("Returned scopes missing requested permission \(permission.rawValue): \(grantedScopes)")
       throw GatewayPermissionError.missingGrantedScope(permission)
     }
