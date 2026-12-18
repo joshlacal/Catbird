@@ -316,6 +316,9 @@ struct FirstInstallSetupInlineIssue: Equatable, Sendable {
 enum FirstInstallSetupExecutionResult: Equatable, Sendable {
   /// Setup completed (or was superseded by an account switch); dismiss the sheet.
   case finished
+  /// Setup completed and encrypted chat was just turned on: keep the sheet open on the backup
+  /// page so the new backup gets protected (or an older one restored) before the sheet closes.
+  case continueToBackup
   /// A non-cancellation error or inconclusive result occurred; keep the sheet open with an inline notice.
   case needsAttention(FirstInstallSetupInlineIssue)
 }
@@ -326,6 +329,7 @@ final class FirstInstallSetupExecutor {
   private let logger = Logger(subsystem: "blue.catbird", category: "FirstInstallSetup")
   private var didApplyPush = false
   private var appliedMLSChoice: Bool?
+  private var didEnableEncryptedChat = false
 
   /// Dismisses immediately with zero OS prompts, zero MLS network calls, and zero Spaces OAuth calls.
   /// Encrypted chat stays undecided rather than turned off, so Messages offers it again the first
@@ -355,6 +359,7 @@ final class FirstInstallSetupExecutor {
       do {
         if selection.enableEncryptedChat {
           try await actions.optInToMLSChat()
+          didEnableEncryptedChat = true
         } else {
           try await actions.optOutOfMLSChat()
         }
@@ -432,7 +437,7 @@ final class FirstInstallSetupExecutor {
 
     guard actions.isCurrentAccountStillActive() else { return .finished }
     actions.markSetupCompleted()
-    return .finished
+    return didEnableEncryptedChat ? .continueToBackup : .finished
   }
 }
 
@@ -443,25 +448,45 @@ struct FirstInstallSetupSheet: View {
   let options: FirstInstallSetupOptions
   let onContinue: @MainActor (FirstInstallSetupSelection, FirstInstallSetupExecutor) async -> FirstInstallSetupExecutionResult
   let onNotNow: @MainActor (FirstInstallSetupExecutor) -> Void
+  /// Closes the sheet after the backup page. Setup is already marked completed by then.
+  let onFinishBackup: @MainActor () -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
   @State private var selection: FirstInstallSetupSelection
   @State private var isApplying = false
   @State private var inlineIssue: FirstInstallSetupInlineIssue?
   @State private var executor = FirstInstallSetupExecutor()
+  @State private var isShowingBackupStep = false
 
   init(
     options: FirstInstallSetupOptions,
     onContinue: @escaping @MainActor (FirstInstallSetupSelection, FirstInstallSetupExecutor) async -> FirstInstallSetupExecutionResult,
-    onNotNow: @escaping @MainActor (FirstInstallSetupExecutor) -> Void
+    onNotNow: @escaping @MainActor (FirstInstallSetupExecutor) -> Void,
+    onFinishBackup: @escaping @MainActor () -> Void
   ) {
     self.options = options
     self.onContinue = onContinue
     self.onNotNow = onNotNow
+    self.onFinishBackup = onFinishBackup
     _selection = State(initialValue: options.defaultSelection)
   }
 
   var body: some View {
+    Group {
+      if isShowingBackupStep {
+        FirstInstallBackupStepView(onFinish: onFinishBackup)
+          .transition(.opacity)
+      } else {
+        setupOptionsPage
+      }
+    }
+    .catbirdAnimation(MotionIntent.enter, value: isShowingBackupStep)
+    .catbirdSheetChrome(detents: [.large], dragIndicator: .visible, cornerRadius: .xl)
+    .modifier(FirstInstallSetupSheetFrame())
+    .interactiveDismissDisabled()
+  }
+
+  private var setupOptionsPage: some View {
     ScrollView {
       VStack(spacing: Space.xxl) {
         headerSection
@@ -484,9 +509,6 @@ struct FirstInstallSetupSheet: View {
       footerSection
     }
     .catbirdAnimation(MotionIntent.enter, value: inlineIssue)
-    .catbirdSheetChrome(detents: [.large], dragIndicator: .visible, cornerRadius: .xl)
-    .modifier(FirstInstallSetupSheetFrame())
-    .interactiveDismissDisabled()
   }
 
   // MARK: - Subviews
@@ -621,6 +643,9 @@ struct FirstInstallSetupSheet: View {
       switch result {
       case .finished:
         isApplying = false
+      case .continueToBackup:
+        isApplying = false
+        isShowingBackupStep = true
       case .needsAttention(let issue):
         inlineIssue = issue
         isApplying = false

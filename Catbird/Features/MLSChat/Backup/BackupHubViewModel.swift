@@ -446,7 +446,7 @@ enum BackupHealthState: Equatable, Sendable {
     case .backupUnsupportedOnServer:
       return String(localized: "Backups Unavailable for This Account")
     case .settingUp:
-      return String(localized: "Ready to Back Up")
+      return String(localized: "Backup Not Protected Yet")
     case .needsProtection:
       return String(localized: "Backup Is On, Not Protected Yet")
     case .refreshRecommended:
@@ -782,7 +782,7 @@ final class BackupHubViewModel {
       )
     case .settingUp:
       return String(
-        localized: "Backups start with your first encrypted chat, or as soon as you add a passkey or recovery code."
+        localized: "Add a passkey or recovery code so you can restore your chats on a new device. Backups start with your first encrypted chat, or as soon as you add one."
       )
     case .needsProtection:
       return String(localized: "Add a passkey or recovery code so you can restore your chats on a new device.")
