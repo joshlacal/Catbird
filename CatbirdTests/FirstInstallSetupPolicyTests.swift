@@ -620,7 +620,7 @@ struct FirstInstallSetupPolicyTests {
     let executor = FirstInstallSetupExecutor()
     let result = await executor.performContinue(options: options, selection: selection, actions: actions)
 
-    #expect(result == .finished)
+    #expect(result == .continueToBackup)
     #expect(events == ["push", "mlsOptIn", "completed"])
     #expect(settings.isMLSRuntimeAllowed(for: did))
     #expect(!settings.shouldPresentMLSIntro(for: did))
@@ -808,7 +808,7 @@ struct FirstInstallSetupPolicyTests {
         markSetupCompleted: { cancelledCompleted = true }
       )
     )
-    #expect(cancelResult == .finished)
+    #expect(cancelResult == .continueToBackup)
     #expect(cancelledCompleted)
 
     // Inconclusive / error surfaces inline, keeps sheet open, and retry skips already-applied Push + MLS
@@ -850,7 +850,7 @@ struct FirstInstallSetupPolicyTests {
       selection: selection,
       actions: actions
     )
-    #expect(retryAttempt == .finished)
+    #expect(retryAttempt == .continueToBackup)
     #expect(completed)
     #expect(pushCalls == 1)
     #expect(mlsCalls == 1)
@@ -1049,7 +1049,8 @@ private struct FirstInstallSetupSheetSnapshotHost: View {
         FirstInstallSetupSheet(
           options: options,
           onContinue: { _, _ in .finished },
-          onNotNow: { _ in }
+          onNotNow: { _ in },
+          onFinishBackup: {}
         )
         .environment(\.catbirdTheme, theme)
         .environment(\.colorScheme, colorScheme)
