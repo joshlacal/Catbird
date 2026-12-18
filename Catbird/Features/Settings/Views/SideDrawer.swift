@@ -732,7 +732,7 @@ final class ProgressiveBlurUIView: UIView {
       self.animator = newAnimator
       newAnimator.fractionComplete = clamped
     }
-}
+  }
 
   extension ProgressiveBlurUIView {
     private func startSettle(
