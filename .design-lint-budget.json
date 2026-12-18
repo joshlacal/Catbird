@@ -187,7 +187,7 @@
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
-      "raw_color" : 16,
+      "raw_color" : 9,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
       "raw_spacing" : 16,
@@ -1384,5 +1384,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3278
+  "totalViolations" : 3271
 }
