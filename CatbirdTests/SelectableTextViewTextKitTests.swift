@@ -23,8 +23,9 @@
       _ = view.intrinsicContentSize
       view.layoutIfNeeded()
 
-      #expect(view.textLayoutManager != nil,
-              "sizing forced a TextKit 1 fallback — adaptive image glyphs will not render")
+      #expect(
+        view.textLayoutManager != nil,
+        "sizing forced a TextKit 1 fallback — adaptive image glyphs will not render")
     }
 
     /// SwiftUI probes the thread anchor's text with an unbounded width, then hands
@@ -53,12 +54,14 @@
       view.frame = frame
       view.layoutIfNeeded()
 
-      #expect(abs(view.textContainer.size.width - frame.width) < 0.5,
-              "text container width \(view.textContainer.size.width), view width \(frame.width)")
+      #expect(
+        abs(view.textContainer.size.width - frame.width) < 0.5,
+        "text container width \(view.textContainer.size.width), view width \(frame.width)")
       let manager = try #require(view.textLayoutManager)
       manager.ensureLayout(for: manager.documentRange)
-      #expect(abs(manager.usageBoundsForTextContainer.height - wrappedHeight) < 0.5,
-              "laid-out height \(manager.usageBoundsForTextContainer.height), wrapped \(wrappedHeight)")
+      #expect(
+        abs(manager.usageBoundsForTextContainer.height - wrappedHeight) < 0.5,
+        "laid-out height \(manager.usageBoundsForTextContainer.height), wrapped \(wrappedHeight)")
       #expect(manager.usageBoundsForTextContainer.width <= frame.width + 0.5)
     }
   }

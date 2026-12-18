@@ -215,7 +215,7 @@ struct TrendingTopicCategoryMark: View {
 struct TrendingTopicHeading: View {
   let title: String
   let category: String?
-  var eyebrowOverride: String? = nil
+  var eyebrowOverride: String?
   var size: CGFloat = 22
   var titleLineLimit: Int?
   /// Search rows put media in the leading slot, so their heading omits the category mark.
