@@ -173,35 +173,6 @@ class PostHeightCalculator {
         case mainPost // For main post in thread view
     }
     
-    // MARK: - Thread Context
-    
-    /// Context information for thread-aware height calculation
-    struct ThreadContext {
-        let displayMode: ThreadDisplayMode
-        let sliceItems: [ThreadSliceItem]?
-        
-        enum ThreadDisplayMode: String {
-            case standard
-            case expanded
-            case collapsed
-        }
-        
-        struct ThreadSliceItem {
-        // periphery:ignore - kept on the slice item for thread height estimates.
-            let post: AppBskyFeedDefs.PostView
-        // periphery:ignore - kept on the slice item for thread height estimates.
-            let parentAuthor: AppBskyActorDefs.ProfileViewBasic?
-        }
-        
-        init(
-            displayMode: ThreadDisplayMode = .standard,
-            sliceItems: [ThreadSliceItem]? = nil,
-        ) {
-            self.displayMode = displayMode
-            self.sliceItems = sliceItems
-        }
-    }
-    
     // MARK: - Private Height Calculation Logic
     
     private func calculateUncachedHeight(for post: AppBskyFeedDefs.PostView, mode: CalculationMode) -> CGFloat {
@@ -527,41 +498,6 @@ class PostHeightCalculator {
     }
 }
 
-// MARK: - ThreadContext Extensions
-
-extension PostHeightCalculator.ThreadContext {
-    /// Create ThreadContext from CachedFeedViewPost for seamless integration
-    init(from cachedPost: CachedFeedViewPost) {
-        // Determine display mode from cached post
-        let displayMode: ThreadDisplayMode
-        switch cachedPost.threadDisplayMode {
-        case "expanded":
-            displayMode = .expanded
-        case "collapsed":
-            displayMode = .collapsed
-        default:
-            displayMode = .standard
-        }
-        
-        // Convert slice items only for multi-post thread display modes so standard rows
-        // never decode legacy serializedSliceItems payloads during height estimation.
-        var sliceItems: [ThreadSliceItem]? = nil
-        if displayMode != .standard, let cachedSliceItems = cachedPost.sliceItems {
-            sliceItems = cachedSliceItems.map { cachedSliceItem in
-                ThreadSliceItem(
-                    post: cachedSliceItem.post,
-                    parentAuthor: cachedSliceItem.parentAuthor
-                )
-            }
-        }
-        
-        self.init(
-            displayMode: displayMode,
-            sliceItems: sliceItems,
-        )
-    }
-}
-
 #else
 
 // macOS stubs - simplified height estimation
@@ -570,33 +506,6 @@ class PostHeightCalculator {
     
     enum CalculationMode: String {
         case compact, expanded, parentInThread, mainPost
-    }
-    
-    struct ThreadContext {
-        enum ThreadDisplayMode: String {
-            case standard, expanded, collapsed
-        }
-        
-        struct ThreadSliceItem {
-            let post: AppBskyFeedDefs.PostView
-            let parentAuthor: AppBskyActorDefs.ProfileViewBasic?
-        }
-        
-        let displayMode: ThreadDisplayMode
-        let sliceItems: [ThreadSliceItem]?
-        let hiddenCount: Int
-        
-        init(displayMode: ThreadDisplayMode = .standard, sliceItems: [ThreadSliceItem]? = nil, hiddenCount: Int = 0) {
-            self.displayMode = displayMode
-            self.sliceItems = sliceItems
-            self.hiddenCount = hiddenCount
-        }
-        
-        init(from cachedPost: CachedFeedViewPost) {
-            self.displayMode = .standard
-            self.sliceItems = nil
-            self.hiddenCount = 0
-        }
     }
     
     static func estimatedHeight(for post: AppBskyFeedDefs.PostView, mode: CalculationMode = .compact) -> CGFloat {

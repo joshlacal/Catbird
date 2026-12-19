@@ -637,6 +637,7 @@ final class PostComposerViewModel {
   }
 
   @discardableResult
+  // periphery:ignore - called by DraftImageFileCleanupTests and PostComposerSceneEditingTests.
   func unregisterLiveDraftProvider() -> Bool {
     guard let editingSession, let editingClaim else { return false }
     return editingSession.unregisterLiveDraftProvider(editorID: editingPresentationID, claim: editingClaim)
@@ -818,6 +819,7 @@ final class PostComposerViewModel {
     let tags: [String]
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let activeLinkFacets: [RichTextFacetUtils.LinkFacet]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadEntries: [ThreadEntry]
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadMedia: [[Media]]
@@ -827,6 +829,7 @@ final class PostComposerViewModel {
     let isThreadMode: Bool
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let currentThreadIndex: Int
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let parentURI: String?
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let quotedURI: String?
