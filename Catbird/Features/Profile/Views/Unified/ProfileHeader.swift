@@ -17,7 +17,7 @@ struct ProfileHeader: View {
     let appState: AppState
     @Binding var isEditingProfile: Bool
   @Binding var path: CatbirdNavigationPath
-    // periphery:ignore - part of the initializer every profile screen passes.
+  // periphery:ignore - part of the initializer every profile screen passes.
     let screenWidth: CGFloat
     let hideAvatar: Bool
     var requestUnblock: (@MainActor () -> Void)? = nil
@@ -177,11 +177,11 @@ struct ProfileHeader: View {
     }
 
     private struct SubscriptionSnapshot: Equatable {
-        // periphery:ignore - read only through the synthesized Equatable conformance.
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let id: String
-        // periphery:ignore - read only through the synthesized Equatable conformance.
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let post: Bool
-        // periphery:ignore - read only through the synthesized Equatable conformance.
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let reply: Bool
     }
 
@@ -1081,15 +1081,15 @@ struct ProfileHeader: View {
     // MARK: - Bio Helpers
 
     private struct BioCacheKey: Hashable {
-        // periphery:ignore - read only through the synthesized Hashable conformance.
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let description: String
-        // periphery:ignore - read only through the synthesized Hashable conformance.
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let highlightLinks: Bool
-        // periphery:ignore - read only through the synthesized Hashable conformance.
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let linkStyle: String
-        // periphery:ignore - read only through the synthesized Hashable conformance.
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let effectiveScheme: ColorScheme
-        // periphery:ignore - read only through the synthesized Hashable conformance.
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let darkThemeMode: ThemeManager.DarkThemeMode
         let accentColor: AccentColorOption
     }

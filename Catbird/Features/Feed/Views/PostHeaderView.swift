@@ -45,7 +45,7 @@ struct PostHeaderView: View {
 
     private var suppliedMetadataColor: Color?
 
-    // periphery:ignore - entry point for callers that already hold formatted time labels.
+  // periphery:ignore - entry point for callers that already hold formatted time labels.
     init(displayName: String, handle: String, timeText: String, accessibleTime: String,
          verificationKind: VerificationBadgeKind?, metadataColor: Color) {
         self.displayName = displayName

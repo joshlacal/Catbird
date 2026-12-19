@@ -232,7 +232,7 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let frame: CGRect
     /// All sub-frames below are in local coordinates of `frame`.
     let avatarFrame: CGRect
-    // periphery:ignore - read only through the synthesized Equatable conformance.
+      // periphery:ignore - read only through the synthesized Equatable conformance.
     let headerFrame: CGRect
     let nameFrame: CGRect
     let badgeFrame: CGRect?
