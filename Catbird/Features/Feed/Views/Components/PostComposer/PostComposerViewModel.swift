@@ -762,18 +762,25 @@ final class PostComposerViewModel {
   /// This comparison has no file writes, unlike the persisted media wrappers.
   struct EditingContent: Equatable {
     struct Media: Equatable {
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let id: UUID
       // periphery:ignore - read only through the synthesized Equatable conformance.
       let data: Data?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let videoData: Data?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let videoURL: URL?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let imageURL: URL?
       // periphery:ignore - read only through the synthesized Equatable conformance.
       let altText: String
       // periphery:ignore - read only through the synthesized Equatable conformance.
       let aspectRatio: CGSize?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isLoading: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isAudioVisualizerVideo: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isGifConversion: Bool
       // periphery:ignore - read only through the synthesized Equatable conformance.
       let caption: VideoCaption?
@@ -793,34 +800,53 @@ final class PostComposerViewModel {
       }
     }
 
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let text: String
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let poll: CatbirdPollDraft?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let media: [Media]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let video: Media?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let gif: TenorGif?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let languages: [LanguageCodeContainer]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let tags: [String]
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let activeLinkFacets: [RichTextFacetUtils.LinkFacet]
     let threadEntries: [ThreadEntry]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadMedia: [[Media]]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadVideos: [Media?]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let isThreadMode: Bool
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let currentThreadIndex: Int
     let parentURI: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let quotedURI: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let interactionSettings: PostInteractionSettingsState
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let pendingAudioURL: URL?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let pendingAudioThreadEntryID: UUID?
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let detectedURLs: [String]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let urlCards: [String: URLCardResponse]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let selectedEmbedURL: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let urlsKeptForEmbed: Set<String>
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let destination: CircleDestination
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let unresolvedCircleAudience: UnresolvedCircleAudience?
   }
 

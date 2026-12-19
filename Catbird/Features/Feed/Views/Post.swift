@@ -649,27 +649,38 @@ enum PostLanguageIndicators {
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
 /// the output of `facetsAsAttributedString.applyingPostBodyLinkAccent`.
 private struct PostStyledTextKey: Hashable, Sendable {
-    let text: String
-    let facets: [AppBskyRichtextFacet]?
-    let highlightLinks: Bool
-    let linkStyle: String
-    let fontGeneration: Int
-    let dynamicTypeSize: DynamicTypeSize
-    let colorScheme: ColorScheme
-    let darkThemeMode: String
-    let accentColor: String
-    let isBoldText: Bool
-    let textSize: CGFloat?
-    let textStyle: Font.TextStyle
-    let textDesign: Font.Design
-    let textWeight: Font.Weight
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let text: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let facets: [AppBskyRichtextFacet]?
+  let highlightLinks: Bool
+  let linkStyle: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let fontGeneration: Int
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let dynamicTypeSize: DynamicTypeSize
+  let colorScheme: ColorScheme
+  let darkThemeMode: String
+  let accentColor: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let isBoldText: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textSize: CGFloat?
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textStyle: Font.TextStyle
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textDesign: Font.Design
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textWeight: Font.Weight
 }
 
 /// Task identity for Bluemoji enrichment, combining the facet-styled text key
 /// with the user's adult-content policy preference.
 private struct BluemojiTaskKey: Hashable, Sendable {
-    let styledTextKey: PostStyledTextKey
-    let adultContentEnabled: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let styledTextKey: PostStyledTextKey
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let adultContentEnabled: Bool
 }
 /// Thread-safe in-memory cache for facet-styled post text (P074 / P278).
 private final class PostStyledTextCache: @unchecked Sendable {
