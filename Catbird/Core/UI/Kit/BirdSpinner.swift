@@ -50,6 +50,15 @@ struct BirdSpinner: View {
     case companion
   }
 
+  /// How the bird first comes into view.
+  enum Arrival: Sendable {
+    /// Already on his perch, as in the launch art.
+    case perched
+    /// Flies in from the viewer's left and lands. Under Reduce Motion he is
+    /// simply there.
+    case fliesIn
+  }
+
   private var perchWidth: CGFloat?
   var size: CGFloat = 120
   var role: Role = .loading
@@ -59,6 +68,9 @@ struct BirdSpinner: View {
   /// Honored when `role == .companion`. Pass `false` when handing off directly
   /// from the launch screen so the bird does not double-hop.
   var greetsOnAppear: Bool = true
+  /// How the companion comes to a wide perch. Flying in needs room to either
+  /// side, so it only applies with a `perchWidth`.
+  var arrival: Arrival = .perched
   /// Called once the live bird has replaced the static art and may move.
   var onAwake: (@MainActor () -> Void)?
 
@@ -77,6 +89,9 @@ struct BirdSpinner: View {
   @State private var motion = BirdSpinnerMotion()
   @State private var hasStageLease = false
   @State private var hasRendered = false
+  /// Set once the bird has been let onto his perch, so a stage rebuilt after
+  /// a memory warning shows him there instead of flying him in again.
+  @State private var hasLanded = false
   @State private var isVisible = false
   @State private var reloadToken = 0
   @State private var retryAttempt = 0
@@ -91,9 +106,11 @@ struct BirdSpinner: View {
     emote: BirdEmoteTrigger? = nil,
     attention: BirdAttentionTarget? = nil,
     greetsOnAppear: Bool = true,
+    arrival: Arrival = .perched,
     onAwake: (@MainActor () -> Void)? = nil
   ) {
     self.perchWidth = perchWidth
+    self.arrival = arrival
     self.size = size
     self.role = role
     self.mood = mood
@@ -107,13 +124,17 @@ struct BirdSpinner: View {
   fileprivate init(
     size: CGFloat = 120,
     role: Role = .loading,
+    perchWidth: CGFloat? = nil,
     mood: BirdMood = .neutral,
     emote: BirdEmoteTrigger? = nil,
     attention: BirdAttentionTarget? = nil,
     greetsOnAppear: Bool = true,
+    arrival: Arrival = .perched,
     debugBridge: BirdSpinnerDebugBridge?,
     onAwake: (@MainActor () -> Void)? = nil
   ) {
+    self.perchWidth = perchWidth
+    self.arrival = arrival
     self.size = size
     self.role = role
     self.mood = mood
@@ -124,6 +145,12 @@ struct BirdSpinner: View {
     self.onAwake = onAwake
   }
   #endif
+
+  /// The width of the stage when the bird is to fly in across it.
+  private var flightWidth: CGFloat? {
+    guard arrival == .fliesIn, role == .companion, !reduceMotion, !hasLanded else { return nil }
+    return perchWidth
+  }
 
   private var shouldMountStage: Bool {
     isVisible && hasStageLease && scenePhase != .background && size > 0
@@ -141,7 +168,8 @@ struct BirdSpinner: View {
         // Same art as the static launch screen, held until the 3D bird has
         // drawn settled frames into a valid viewport (and shown seamlessly
         // whenever the 3D stage is evicted or suspended for memory safety).
-        if !hasRendered {
+        // A bird that is about to fly in must not be seen on the perch first.
+        if !hasRendered, flightWidth == nil {
           Image("LaunchIcon")
             .resizable()
             .scaledToFit()
@@ -243,14 +271,20 @@ struct BirdSpinner: View {
       width: max(perchWidth ?? 0, size * BirdSpinnerMotion.stageScale),
       height: size * BirdSpinnerMotion.stageScale
     )
+    // The empty perch fades in, and then he flies to it.
+    .opacity(flightWidth != nil && !hasRendered ? 0 : 1)
     .allowsHitTesting(false)
   }
 
   @MainActor
   private func prepareStageInstall() {
     motion.perchStyle = perchWidth == nil ? .compact : .wide
-    let shouldGreet = role == .companion && greetsOnAppear
+    let fliesIn = flightWidth != nil
+    let shouldGreet = role == .companion && greetsOnAppear && !fliesIn
     syncMotionConfiguration()
+    if let flightWidth {
+      motion.awaitArrival(acrossStageWidth: flightWidth, birdSize: size)
+    }
     #if DEBUG
     debugBridge?.attach(motion)
     #endif
@@ -266,6 +300,7 @@ struct BirdSpinner: View {
         hasRendered = true
       } completion: {
         guard isVisible, hasStageLease, hasRendered else { return }
+        hasLanded = true
         motion.wake()
         onAwake?()
         if shouldGreet { motion.greet() }
@@ -728,6 +763,8 @@ final class BirdSpinnerMotion {
   private static let frameFieldOfView: Float = 7.05
   /// The extra stage gives the wing tips and raised tail room to move.
   static let stageScale: CGFloat = 1.4
+  /// Room for a spread wing beyond the edge of the stage, in bird heights.
+  private static let wingClearance: Float = 0.7
   /// The stage's field of view: wider than the frame's by `stageScale`, so
   /// the bird is drawn exactly as large as it would be in the frame alone.
   private static let fieldOfView: Float = {
@@ -776,6 +813,17 @@ final class BirdSpinnerMotion {
   /// Starts the bird moving. Called once the static art has faded out.
   func wake() {
     core.wake()
+    hasAppliedRestPose = false
+  }
+
+  /// Keeps the bird off stage until `wake()` and then flies him in from
+  /// beyond the left edge of a stage `stageWidth` points wide.
+  func awaitArrival(acrossStageWidth stageWidth: CGFloat, birdSize: CGFloat) {
+    guard birdSize > 0 else { return }
+    // The frame shows this many bird heights from top to bottom.
+    let frameHeight = 2 * Self.cameraDistance * tan(Self.frameFieldOfView * .pi / 360)
+    let halfStage = Float(stageWidth / birdSize) * frameHeight / 2
+    core.awaitArrival(from: halfStage + Self.wingClearance)
     hasAppliedRestPose = false
   }
 
@@ -996,7 +1044,7 @@ final class BirdSpinnerMotion {
     loadedBird.orientation =
       simd_quatf(angle: BirdPose.forwardTilt, axis: [1, 0, 0])
       * simd_quatf(angle: 52 * .pi / 180, axis: [0, 1, 0])
-    applyPose(.rest, to: loadedBird)
+    applyPose(core.idlePose, to: loadedBird)
     hasAppliedRestPose = true
     return rigRoot
   }
@@ -1186,7 +1234,7 @@ final class BirdSpinnerMotion {
     // Under Reduce Motion or before wake, apply exact rest pose once and stop writing.
     if core.reduceMotion || !core.isAwake {
       if !hasAppliedRestPose {
-        applyPose(.rest, to: bird)
+        applyPose(core.idlePose, to: bird)
         hasAppliedRestPose = true
       }
       return
@@ -1216,10 +1264,7 @@ final class BirdSpinnerMotion {
   }
 
   private func applyPose(_ pose: BirdPose, to bird: Entity) {
-    // Only a hop moves the entire model.
-    if bird.position.y != pose.body.rise {
-      bird.position.y = pose.body.rise
-    }
+    // The body rig carries the whole model when a hop or flight calls for it.
     rig?.apply(pose)
   }
 }
@@ -1282,6 +1327,11 @@ struct BirdSpinnerPlayground: View {
   /// measuring the cost of one spinner.
   @State private var showsSizes = !UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundSingle")
   @State private var bridge = BirdSpinnerDebugBridge()
+  /// `-BirdSpinnerPlaygroundFlyIn 1` starts on the sign-in screen's wide
+  /// perch with the bird flying in. The Fly In button replays it.
+  @State private var fliesIn = UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundFlyIn")
+  @State private var flight = 0
+  @State private var stageWidth: CGFloat = 0
 
   private let art = UserDefaults.standard.string(forKey: "BirdSpinnerPlaygroundArt")
 
@@ -1302,6 +1352,11 @@ struct BirdSpinnerPlayground: View {
         .padding(.horizontal, Space.screenMargin)
         .frame(maxWidth: .infinity)
       }
+      .onGeometryChange(for: CGFloat.self) { proxy in
+        proxy.size.width
+      } action: { width in
+        stageWidth = width
+      }
       .navigationTitle(Text(verbatim: "Bird Spinner"))
     }
     .onAppear {
@@ -1315,14 +1370,27 @@ struct BirdSpinnerPlayground: View {
     }
   }
 
+  @ViewBuilder
   private var stagePreview: some View {
+    if fliesIn && stageWidth == 0 {
+      // Wait for the width, or he would be shown perched before flying in.
+      Color.clear.frame(width: size, height: size)
+    } else {
+      livePreview
+    }
+  }
+
+  private var livePreview: some View {
     BirdSpinner(
       size: size,
       role: .companion,
+      perchWidth: fliesIn && stageWidth > 0 ? stageWidth : nil,
       mood: mood,
       greetsOnAppear: false,
+      arrival: fliesIn ? .fliesIn : .perched,
       debugBridge: bridge
     )
+    .id(flight)
     .opacity(art == "png" ? 0 : 1)
     .overlay {
       // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
@@ -1387,6 +1455,10 @@ struct BirdSpinnerPlayground: View {
         triggerButton("Happy + Tip") { bridge.triggerHappy(withTipSound: true) }
         triggerButton("Poke") { bridge.triggerPoke() }
         triggerButton("Flutter") { bridge.triggerFlutter() }
+        triggerButton("Fly In") {
+          fliesIn = true
+          flight += 1
+        }
         triggerButton("Pet") { bridge.triggerPet() }
         triggerButton("Sleepy Loaf") { bridge.triggerSleepyLoaf() }
         triggerButton("Wake Ruffle") { bridge.triggerWakeRuffle() }
