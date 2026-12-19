@@ -85,15 +85,28 @@ extension AppState {
     else {
       return nil
     }
-    if let coordinator = mlsCoordinator,
-       let rows = try? await signedOwnDeviceApprovalRows(coordinator: coordinator)
-    {
-      return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+    var removed = false
+    if let coordinator = mlsCoordinator {
+      do {
+        if let rows = try await signedOwnDeviceApprovalRows(coordinator: coordinator) {
+          return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+        }
+      } catch {
+        // The server refuses a removed device's signed read with `DeviceRevoked`. That
+        // refusal is the answer; the unsigned read below may still name the row.
+        removed = Self.isDeviceRevokedError(error)
+      }
     }
-    guard let unsigned = try? await unsignedOwnDeviceApprovalRows(deviceId: deviceId) else {
-      return nil
+    do {
+      let unsigned = try await unsignedOwnDeviceApprovalRows(deviceId: deviceId)
+      let rows = unsigned?.rows ?? []
+      if let state = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now) {
+        return state
+      }
+    } catch {
+      removed = removed || Self.isDeviceRevokedError(error)
     }
-    return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+    return removed ? .revoked : nil
   }
 }
 

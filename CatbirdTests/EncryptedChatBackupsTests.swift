@@ -1190,6 +1190,44 @@ struct EncryptedChatBackupsTests {
     #expect(startFresh.contains("one-hour waiting period"))
   }
 
+  @Test("A removed device is told it was removed, not to keep waiting")
+  func backupRefusalCopyNamesARemovedDevice() {
+    let refused = CatbirdMLS.MlsError.Internal(
+      message: "Internal error: API error: labyrinth: store refused access"
+    )
+
+    // The local flag still says pending: the device was removed while it waited.
+    let removedWhileWaiting = BackupHubViewModel.backupRefusalMessage(
+      for: refused,
+      approvalState: .revoked,
+      isPendingDeviceApproval: true
+    )
+    #expect(removedWhileWaiting == BackupHubViewModel.removedDeviceMessage)
+    #expect(removedWhileWaiting?.contains("waiting") == false)
+    #expect(removedWhileWaiting?.contains("Chat Checkup") == true)
+
+    // The server's own reason wins even when the approval state has not loaded, and even
+    // when the same error also carries a generic authorization word.
+    let named = CatbirdMLS.MlsError.InvalidState(
+      message: "NotAuthorized: service refused request: DeviceRevoked"
+    )
+    #expect(
+      BackupHubViewModel.backupRefusalMessage(
+        for: named,
+        approvalState: nil,
+        isPendingDeviceApproval: true
+      ) == BackupHubViewModel.removedDeviceMessage
+    )
+
+    #expect(BackupHubViewModel.isBackupRefusal(refused))
+    #expect(BackupHubViewModel.isBackupRefusal(named))
+    #expect(
+      !BackupHubViewModel.isBackupRefusal(
+        CatbirdMLS.MlsError.Internal(message: "The network connection was lost.")
+      )
+    )
+  }
+
   // MARK: - Recovery Code Two-Group Spot-Check
 
   private struct SeededGenerator: RandomNumberGenerator {
