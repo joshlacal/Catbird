@@ -244,22 +244,30 @@ struct BirdMotionCoreTests {
 
   // MARK: - Hop continuity, sleepy loaf, wake ruffle, flutter & audio jaw sync
 
-  @Test("4-phase Pixar hop is C0-continuous across every phase boundary and settles at rest")
+  @Test("The hop is continuous across every phase boundary and settles at rest")
   func hopCurveContinuityAndAnticipation() {
-    let crouch = BirdMotionCore.evaluateSingleHop(age: 0.045, height: 0.11)
-    #expect(crouch.offsetY < -0.015)
-    #expect(crouch.scaleY < 0.90)
+    let crouch = BirdMotionCore.evaluateSingleHop(
+      age: BirdMotionCore.hopCrouchEnd - 0.005, height: 0.11)
+    #expect(crouch.crouch > 0.045)
+    #expect(crouch.scaleY < 0.96)
+    #expect(crouch.rise == 0)
 
-    let apex = BirdMotionCore.evaluateSingleHop(age: 0.210, height: 0.11)
-    #expect(abs(apex.offsetY - 0.11) < 0.002)
+    let apex = BirdMotionCore.evaluateSingleHop(
+      age: (BirdMotionCore.hopLiftOff + BirdMotionCore.hopLand) / 2, height: 0.11)
+    #expect(abs(apex.rise - 0.11) < 0.002)
 
-    let end = BirdMotionCore.evaluateSingleHop(age: 0.580, height: 0.11)
-    #expect(end.offsetY == 0 && end.scaleY == 1 && end.pitchRad == 0)
+    let end = BirdMotionCore.evaluateSingleHop(age: BirdMotionCore.hopEnd, height: 0.11)
+    #expect(end.rise == 0 && end.crouch == 0 && end.scaleY == 1 && end.pitchRad == 0)
 
-    for boundary in [Float(0.048), 0.210, 0.365, 0.580] {
+    let boundaries = [
+      BirdMotionCore.hopCrouchEnd, BirdMotionCore.hopLiftOff, BirdMotionCore.hopLand,
+      BirdMotionCore.hopEnd
+    ]
+    for boundary in boundaries {
       let left = BirdMotionCore.evaluateSingleHop(age: boundary - 0.0005, height: 0.11)
       let right = BirdMotionCore.evaluateSingleHop(age: boundary + 0.0005, height: 0.11)
-      #expect(abs(right.offsetY - left.offsetY) < 0.003)
+      #expect(abs(right.rise - left.rise) < 0.003)
+      #expect(abs(right.crouch - left.crouch) < 0.003)
       #expect(abs(right.scaleY - left.scaleY) < 0.006)
       #expect(abs(right.pitchRad - left.pitchRad) < 0.006)
     }
