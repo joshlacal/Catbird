@@ -219,6 +219,9 @@ struct RestoreBackupSheet: View {
       if let error = viewModel.errorMessage {
         CatbirdNotice(tone: .danger, message: Text(error))
       }
+      if viewModel.isDeviceRemoved {
+        removedDeviceLink
+      }
 
       if viewModel.hasIncompatibleExternalPasskeyOnly {
         CatbirdNotice(
@@ -332,6 +335,9 @@ struct RestoreBackupSheet: View {
 
       if let error = viewModel.errorMessage {
         CatbirdNotice(tone: .danger, message: Text(error))
+      }
+      if viewModel.isDeviceRemoved {
+        removedDeviceLink
       }
 
       VStack(alignment: .leading, spacing: Space.sm) {
@@ -487,5 +493,15 @@ struct RestoreBackupSheet: View {
       }
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
     }
+  }
+
+  /// Chat Checkup is where a removed device sets encrypted chat up again.
+  private var removedDeviceLink: some View {
+    NavigationLink {
+      ChatCheckupView()
+    } label: {
+      Text("Open Chat Checkup")
+    }
+    .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
   }
 }
