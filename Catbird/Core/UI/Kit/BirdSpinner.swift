@@ -121,29 +121,29 @@ struct BirdSpinner: View {
   }
 
   #if DEBUG
-  fileprivate init(
-    size: CGFloat = 120,
-    role: Role = .loading,
-    perchWidth: CGFloat? = nil,
-    mood: BirdMood = .neutral,
-    emote: BirdEmoteTrigger? = nil,
-    attention: BirdAttentionTarget? = nil,
-    greetsOnAppear: Bool = true,
-    arrival: Arrival = .perched,
-    debugBridge: BirdSpinnerDebugBridge?,
-    onAwake: (@MainActor () -> Void)? = nil
-  ) {
-    self.perchWidth = perchWidth
-    self.arrival = arrival
-    self.size = size
-    self.role = role
-    self.mood = mood
-    self.emote = emote
-    self.attention = attention
-    self.greetsOnAppear = greetsOnAppear
-    self.debugBridge = debugBridge
-    self.onAwake = onAwake
-  }
+    fileprivate init(
+      size: CGFloat = 120,
+      role: Role = .loading,
+      perchWidth: CGFloat? = nil,
+      mood: BirdMood = .neutral,
+      emote: BirdEmoteTrigger? = nil,
+      attention: BirdAttentionTarget? = nil,
+      greetsOnAppear: Bool = true,
+      arrival: Arrival = .perched,
+      debugBridge: BirdSpinnerDebugBridge?,
+      onAwake: (@MainActor () -> Void)? = nil
+    ) {
+      self.perchWidth = perchWidth
+      self.arrival = arrival
+      self.size = size
+      self.role = role
+      self.mood = mood
+      self.emote = emote
+      self.attention = attention
+      self.greetsOnAppear = greetsOnAppear
+      self.debugBridge = debugBridge
+      self.onAwake = onAwake
+    }
   #endif
 
   /// The width of the stage when the bird is to fly in across it.
@@ -1272,370 +1272,370 @@ final class BirdSpinnerMotion {
 // MARK: - Playground & Art Capture
 
 #if DEBUG
-/// Lightweight non-frame-loop bridge so `BirdSpinnerPlayground` can send debug
-/// triggers and read one-shot `BirdRigDiagnostics` without observing frame ticks.
-@MainActor
-@Observable
-private final class BirdSpinnerDebugBridge {
-  var diagnostics: BirdRigDiagnostics?
-  private weak var motion: BirdSpinnerMotion?
+  /// Lightweight non-frame-loop bridge so `BirdSpinnerPlayground` can send debug
+  /// triggers and read one-shot `BirdRigDiagnostics` without observing frame ticks.
+  @MainActor
+  @Observable
+  private final class BirdSpinnerDebugBridge {
+    var diagnostics: BirdRigDiagnostics?
+    private weak var motion: BirdSpinnerMotion?
 
-  func attach(_ motion: BirdSpinnerMotion) {
-    self.motion = motion
-    motion.onDiagnosticsReady = { [weak self] diag in
-      self?.diagnostics = diag
+    func attach(_ motion: BirdSpinnerMotion) {
+      self.motion = motion
+      motion.onDiagnosticsReady = { [weak self] diag in
+        self?.diagnostics = diag
+      }
     }
-  }
 
-  func detach(_ motion: BirdSpinnerMotion) {
-    if self.motion === motion {
-      self.motion = nil
+    func detach(_ motion: BirdSpinnerMotion) {
+      if self.motion === motion {
+        self.motion = nil
+      }
     }
+
+    func triggerBlink(double: Bool = false) { motion?.debugTriggerBlink(double: double) }
+    func triggerDoubleTake() { motion?.debugTriggerDoubleTake() }
+    func triggerGreet() { motion?.play(.greet) }
+    func triggerHappy(withTipSound: Bool) {
+      motion?.play(.happy(feedback: withTipSound ? .supportThanks : nil))
+    }
+    func triggerPoke() { motion?.poke() }
+    func triggerFlutter() { motion?.debugTriggerFlutter() }
+    func triggerPet() { motion?.debugTriggerPet() }
+    func triggerSleepyLoaf() { motion?.debugTriggerSleepyLoaf() }
+    func triggerWakeRuffle() { motion?.debugTriggerWakeRuffle() }
+    func playSound(_ sound: BirdVoice.Sound) { motion?.debugPlaySoundAndChirp(sound) }
+    func setTimeScale(_ scale: Float) { motion?.debugSetTimeScale(scale) }
+    func setManualPose(_ pose: BirdPose?) { motion?.debugSetManualPose(pose) }
   }
 
-  func triggerBlink(double: Bool = false) { motion?.debugTriggerBlink(double: double) }
-  func triggerDoubleTake() { motion?.debugTriggerDoubleTake() }
-  func triggerGreet() { motion?.play(.greet) }
-  func triggerHappy(withTipSound: Bool) {
-    motion?.play(.happy(feedback: withTipSound ? .supportThanks : nil))
-  }
-  func triggerPoke() { motion?.poke() }
-  func triggerFlutter() { motion?.debugTriggerFlutter() }
-  func triggerPet() { motion?.debugTriggerPet() }
-  func triggerSleepyLoaf() { motion?.debugTriggerSleepyLoaf() }
-  func triggerWakeRuffle() { motion?.debugTriggerWakeRuffle() }
-  func playSound(_ sound: BirdVoice.Sound) { motion?.debugPlaySoundAndChirp(sound) }
-  func setTimeScale(_ scale: Float) { motion?.debugSetTimeScale(scale) }
-  func setManualPose(_ pose: BirdPose?) { motion?.debugSetManualPose(pose) }
-}
+  /// Debug screen for tuning the 3D bird's moods, emotes, lip-sync, and rig joints.
+  struct BirdSpinnerPlayground: View {
+    @Environment(\.catbirdTheme) private var theme
 
-/// Debug screen for tuning the 3D bird's moods, emotes, lip-sync, and rig joints.
-struct BirdSpinnerPlayground: View {
-  @Environment(\.catbirdTheme) private var theme
+    @State private var size: CGFloat = 220
+    @State private var mood: BirdMood = .neutral
+    @State private var slowMotion = false
+    @State private var showInspector = false
+    @State private var manualOverride = false
+    @State private var manualBlink: Float = 0
+    @State private var manualDroop: Float = 0
+    @State private var manualSquint: Float = 0
+    @State private var manualBeak: Float = 0
+    @State private var manualRollDeg: Float = 0
+    /// `-BirdSpinnerPlaygroundSingle 1` shows only the main instance, for
+    /// measuring the cost of one spinner.
+    @State private var showsSizes = !UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundSingle")
+    @State private var bridge = BirdSpinnerDebugBridge()
+    /// `-BirdSpinnerPlaygroundFlyIn 1` starts on the sign-in screen's wide
+    /// perch with the bird flying in. The Fly In button replays it.
+    @State private var fliesIn = UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundFlyIn")
+    @State private var flight = 0
+    @State private var stageWidth: CGFloat = 0
 
-  @State private var size: CGFloat = 220
-  @State private var mood: BirdMood = .neutral
-  @State private var slowMotion = false
-  @State private var showInspector = false
-  @State private var manualOverride = false
-  @State private var manualBlink: Float = 0
-  @State private var manualDroop: Float = 0
-  @State private var manualSquint: Float = 0
-  @State private var manualBeak: Float = 0
-  @State private var manualRollDeg: Float = 0
-  /// `-BirdSpinnerPlaygroundSingle 1` shows only the main instance, for
-  /// measuring the cost of one spinner.
-  @State private var showsSizes = !UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundSingle")
-  @State private var bridge = BirdSpinnerDebugBridge()
-  /// `-BirdSpinnerPlaygroundFlyIn 1` starts on the sign-in screen's wide
-  /// perch with the bird flying in. The Fly In button replays it.
-  @State private var fliesIn = UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundFlyIn")
-  @State private var flight = 0
-  @State private var stageWidth: CGFloat = 0
+    private let art = UserDefaults.standard.string(forKey: "BirdSpinnerPlaygroundArt")
 
-  private let art = UserDefaults.standard.string(forKey: "BirdSpinnerPlaygroundArt")
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing: Space.x3l) {
+            stagePreview
+            moodSection
+            triggersSection
+            inspectorSection
+            sizingSection
+            Text(verbatim: "Drag to look · rub crown to pet · tap to poke")
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+          }
+          .padding(.vertical, Space.xxl)
+          .padding(.horizontal, Space.screenMargin)
+          .frame(maxWidth: .infinity)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+          proxy.size.width
+        } action: { width in
+          stageWidth = width
+        }
+        .navigationTitle(Text(verbatim: "Bird Spinner"))
+      }
+      .onAppear {
+        BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(4)
+      }
+      .onDisappear {
+        BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(nil)
+      }
+      .onChange(of: slowMotion) { _, isSlow in
+        bridge.setTimeScale(isSlow ? 0.25 : 1.0)
+      }
+    }
 
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(spacing: Space.x3l) {
-          stagePreview
-          moodSection
-          triggersSection
-          inspectorSection
-          sizingSection
-          Text(verbatim: "Drag to look · rub crown to pet · tap to poke")
-            .appFont(AppTextRole.footnote)
+    @ViewBuilder
+    private var stagePreview: some View {
+      if fliesIn && stageWidth == 0 {
+        // Wait for the width, or he would be shown perched before flying in.
+        Color.clear.frame(width: size, height: size)
+      } else {
+        livePreview
+      }
+    }
+
+    private var livePreview: some View {
+      BirdSpinner(
+        size: size,
+        role: .companion,
+        perchWidth: fliesIn && stageWidth > 0 ? stageWidth : nil,
+        mood: mood,
+        greetsOnAppear: false,
+        arrival: fliesIn ? .fliesIn : .perched,
+        debugBridge: bridge
+      )
+      .id(flight)
+      .opacity(art == "png" ? 0 : 1)
+      .overlay {
+        // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
+        // art over the live bird, to check the two line up.
+        if art != nil {
+          Image("LaunchIcon")
+            .resizable()
+            .scaledToFit()
+            .opacity(art == "onion" ? 0.5 : 1)
+            .allowsHitTesting(false)
+        }
+      }
+      .accessibilityIdentifier("birdSpinner.main")
+    }
+
+    private var moodSection: some View {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        CatbirdSectionHeader(title: Text(verbatim: "Mood"))
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: Space.sm) {
+            ForEach(BirdMood.allCases, id: \.self) { candidate in
+              CatbirdChip(
+                title: Text(verbatim: candidate.rawValue.capitalized),
+                isSelected: mood == candidate
+              ) {
+                manualOverride = false
+                bridge.setManualPose(nil)
+                mood = candidate
+              }
+            }
+          }
+        }
+      }
+      .padding(Space.lg)
+      .catbirdCard(.panel)
+    }
+
+    private var triggersSection: some View {
+      VStack(alignment: .leading, spacing: Space.md) {
+        HStack {
+          CatbirdSectionHeader(title: Text(verbatim: "Emotes & Audio Sync"))
+          Spacer()
+          Toggle(isOn: $slowMotion) {
+            Text(verbatim: "0.25× Slow-Mo")
+              .appFont(AppTextRole.caption)
+          }
+          .labelsHidden()
+          Text(verbatim: "0.25×")
+            .appFont(AppTextRole.caption)
             .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, Space.xxl)
-        .padding(.horizontal, Space.screenMargin)
-        .frame(maxWidth: .infinity)
-      }
-      .onGeometryChange(for: CGFloat.self) { proxy in
-        proxy.size.width
-      } action: { width in
-        stageWidth = width
-      }
-      .navigationTitle(Text(verbatim: "Bird Spinner"))
-    }
-    .onAppear {
-      BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(4)
-    }
-    .onDisappear {
-      BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(nil)
-    }
-    .onChange(of: slowMotion) { _, isSlow in
-      bridge.setTimeScale(isSlow ? 0.25 : 1.0)
-    }
-  }
 
-  @ViewBuilder
-  private var stagePreview: some View {
-    if fliesIn && stageWidth == 0 {
-      // Wait for the width, or he would be shown perched before flying in.
-      Color.clear.frame(width: size, height: size)
-    } else {
-      livePreview
-    }
-  }
-
-  private var livePreview: some View {
-    BirdSpinner(
-      size: size,
-      role: .companion,
-      perchWidth: fliesIn && stageWidth > 0 ? stageWidth : nil,
-      mood: mood,
-      greetsOnAppear: false,
-      arrival: fliesIn ? .fliesIn : .perched,
-      debugBridge: bridge
-    )
-    .id(flight)
-    .opacity(art == "png" ? 0 : 1)
-    .overlay {
-      // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
-      // art over the live bird, to check the two line up.
-      if art != nil {
-        Image("LaunchIcon")
-          .resizable()
-          .scaledToFit()
-          .opacity(art == "onion" ? 0.5 : 1)
-          .allowsHitTesting(false)
-      }
-    }
-    .accessibilityIdentifier("birdSpinner.main")
-  }
-
-  private var moodSection: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      CatbirdSectionHeader(title: Text(verbatim: "Mood"))
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: Space.sm) {
-          ForEach(BirdMood.allCases, id: \.self) { candidate in
-            CatbirdChip(
-              title: Text(verbatim: candidate.rawValue.capitalized),
-              isSelected: mood == candidate
-            ) {
-              manualOverride = false
-              bridge.setManualPose(nil)
-              mood = candidate
-            }
+        LazyVGrid(
+          columns: [GridItem(.adaptive(minimum: 108), spacing: Space.sm)],
+          spacing: Space.sm
+        ) {
+          triggerButton("Blink") { bridge.triggerBlink(double: false) }
+          triggerButton("Double Blink") { bridge.triggerBlink(double: true) }
+          triggerButton("Double-Take") { bridge.triggerDoubleTake() }
+          triggerButton("Greet") { bridge.triggerGreet() }
+          triggerButton("Happy") { bridge.triggerHappy(withTipSound: false) }
+          triggerButton("Happy + Tip") { bridge.triggerHappy(withTipSound: true) }
+          triggerButton("Poke") { bridge.triggerPoke() }
+          triggerButton("Flutter") { bridge.triggerFlutter() }
+          triggerButton("Fly In") {
+            fliesIn = true
+            flight += 1
           }
+          triggerButton("Pet") { bridge.triggerPet() }
+          triggerButton("Sleepy Loaf") { bridge.triggerSleepyLoaf() }
+          triggerButton("Wake Ruffle") { bridge.triggerWakeRuffle() }
+          triggerButton("Peep 1") { bridge.playSound(.peep1) }
+          triggerButton("Peep 2") { bridge.playSound(.peep2) }
+          triggerButton("Peep 3") { bridge.playSound(.peep3) }
+          triggerButton("Tock") { bridge.playSound(.refreshTock2) }
+          triggerButton("Chip") { bridge.playSound(.refresh2) }
         }
       }
+      .padding(Space.lg)
+      .catbirdCard(.panel)
     }
-    .padding(Space.lg)
-    .catbirdCard(.panel)
-  }
 
-  private var triggersSection: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      HStack {
-        CatbirdSectionHeader(title: Text(verbatim: "Emotes & Audio Sync"))
-        Spacer()
-        Toggle(isOn: $slowMotion) {
-          Text(verbatim: "0.25× Slow-Mo")
-            .appFont(AppTextRole.caption)
-        }
-        .labelsHidden()
-        Text(verbatim: "0.25×")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
+    private func triggerButton(_ title: String, action: @escaping () -> Void) -> some View {
+      Button {
+        manualOverride = false
+        bridge.setManualPose(nil)
+        action()
+      } label: {
+        Text(verbatim: title)
+          .frame(maxWidth: .infinity)
       }
-
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 108), spacing: Space.sm)],
-        spacing: Space.sm
-      ) {
-        triggerButton("Blink") { bridge.triggerBlink(double: false) }
-        triggerButton("Double Blink") { bridge.triggerBlink(double: true) }
-        triggerButton("Double-Take") { bridge.triggerDoubleTake() }
-        triggerButton("Greet") { bridge.triggerGreet() }
-        triggerButton("Happy") { bridge.triggerHappy(withTipSound: false) }
-        triggerButton("Happy + Tip") { bridge.triggerHappy(withTipSound: true) }
-        triggerButton("Poke") { bridge.triggerPoke() }
-        triggerButton("Flutter") { bridge.triggerFlutter() }
-        triggerButton("Fly In") {
-          fliesIn = true
-          flight += 1
-        }
-        triggerButton("Pet") { bridge.triggerPet() }
-        triggerButton("Sleepy Loaf") { bridge.triggerSleepyLoaf() }
-        triggerButton("Wake Ruffle") { bridge.triggerWakeRuffle() }
-        triggerButton("Peep 1") { bridge.playSound(.peep1) }
-        triggerButton("Peep 2") { bridge.playSound(.peep2) }
-        triggerButton("Peep 3") { bridge.playSound(.peep3) }
-        triggerButton("Tock") { bridge.playSound(.refreshTock2) }
-        triggerButton("Chip") { bridge.playSound(.refresh2) }
-      }
+      .buttonStyle(.catbird(.tonal, size: .sm))
     }
-    .padding(Space.lg)
-    .catbirdCard(.panel)
-  }
 
-  private func triggerButton(_ title: String, action: @escaping () -> Void) -> some View {
-    Button {
-      manualOverride = false
-      bridge.setManualPose(nil)
-      action()
-    } label: {
-      Text(verbatim: title)
-        .frame(maxWidth: .infinity)
-    }
-    .buttonStyle(.catbird(.tonal, size: .sm))
-  }
-
-  private var inspectorSection: some View {
-    DisclosureGroup(isExpanded: $showInspector) {
-      VStack(alignment: .leading, spacing: Space.md) {
-        if let diag = bridge.diagnostics {
-          VStack(alignment: .leading, spacing: Space.xs) {
-            Text(verbatim: "Joints (\(diag.boundJointNames.count)): \(diag.boundJointNames.joined(separator: ", "))")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
-            if !diag.missingJointNames.isEmpty {
-              Text(verbatim: "Missing: \(diag.missingJointNames.joined(separator: ", "))")
+    private var inspectorSection: some View {
+      DisclosureGroup(isExpanded: $showInspector) {
+        VStack(alignment: .leading, spacing: Space.md) {
+          if let diag = bridge.diagnostics {
+            VStack(alignment: .leading, spacing: Space.xs) {
+              Text(verbatim: "Joints (\(diag.boundJointNames.count)): \(diag.boundJointNames.joined(separator: ", "))")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(theme.semantic(.warning))
+                .foregroundStyle(theme.text(.secondary))
+              if !diag.missingJointNames.isEmpty {
+                Text(verbatim: "Missing: \(diag.missingJointNames.joined(separator: ", "))")
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.semantic(.warning))
+              }
+              Text(verbatim: "Materials (\(diag.materialNames.count)): \(diag.materialNames.joined(separator: ", "))")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
             }
-            Text(verbatim: "Materials (\(diag.materialNames.count)): \(diag.materialNames.joined(separator: ", "))")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
+          }
+
+          Toggle(isOn: $manualOverride) {
+            Text(verbatim: "Manual Joint Override")
+              .appFont(AppTextRole.subheadline)
+          }
+          .onChange(of: manualOverride) { _, enabled in
+            applyManualSliders(enabled: enabled)
+          }
+
+          if manualOverride {
+            manualSlider("Blink", value: $manualBlink, range: 0...1)
+            manualSlider("Lid Droop (°)", value: $manualDroop, range: 0...53)
+            manualSlider("Happy Squint", value: $manualSquint, range: 0...1)
+            manualSlider("Beak Open", value: $manualBeak, range: 0...1)
+            manualSlider("Roll (°)", value: $manualRollDeg, range: -20...20)
+            Button {
+              manualBlink = 0
+              manualDroop = 0
+              manualSquint = 0
+              manualBeak = 0
+              manualRollDeg = 0
+              applyManualSliders(enabled: true)
+            } label: {
+              Text(verbatim: "Reset to Rest Pose")
+            }
+            .buttonStyle(.catbird(.outline, size: .sm))
           }
         }
+        .padding(.top, Space.sm)
+      } label: {
+        Text(verbatim: "Rig Inspector")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+      }
+      .padding(Space.lg)
+      .catbirdCard(.panel)
+    }
 
-        Toggle(isOn: $manualOverride) {
-          Text(verbatim: "Manual Joint Override")
+    private func manualSlider(
+      _ label: String,
+      value: Binding<Float>,
+      range: ClosedRange<Float>
+    ) -> some View {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack {
+          Text(verbatim: label).appFont(AppTextRole.caption)
+          Spacer()
+          Text(verbatim: String(format: "%.2f", value.wrappedValue))
+            .appFont(AppTextRole.caption.monospaced())
+            .foregroundStyle(theme.text(.secondary))
+        }
+        Slider(value: value, in: range) {
+          Text(verbatim: label)
+        }
+        .onChange(of: value.wrappedValue) { _, _ in
+          applyManualSliders(enabled: manualOverride)
+        }
+      }
+    }
+
+    private func applyManualSliders(enabled: Bool) {
+      guard enabled else {
+        bridge.setManualPose(nil)
+        return
+      }
+      bridge.setManualPose(
+        BirdPose.pinned(
+          yaw: BirdPose.restYaw,
+          pitch: 0,
+          roll: manualRollDeg * .pi / 180,
+          blink: manualBlink,
+          lidDroopDeg: manualDroop,
+          happySquint: manualSquint,
+          beakOpen: manualBeak
+        )
+      )
+    }
+
+    private var sizingSection: some View {
+      VStack(spacing: Space.md) {
+        Slider(value: $size, in: 60...320) {
+          Text(verbatim: "Size")
+        }
+        Toggle(isOn: $showsSizes) {
+          Text(verbatim: "Show small sizes")
             .appFont(AppTextRole.subheadline)
         }
-        .onChange(of: manualOverride) { _, enabled in
-          applyManualSliders(enabled: enabled)
-        }
-
-        if manualOverride {
-          manualSlider("Blink", value: $manualBlink, range: 0...1)
-          manualSlider("Lid Droop (°)", value: $manualDroop, range: 0...53)
-          manualSlider("Happy Squint", value: $manualSquint, range: 0...1)
-          manualSlider("Beak Open", value: $manualBeak, range: 0...1)
-          manualSlider("Roll (°)", value: $manualRollDeg, range: -20...20)
-          Button {
-            manualBlink = 0
-            manualDroop = 0
-            manualSquint = 0
-            manualBeak = 0
-            manualRollDeg = 0
-            applyManualSliders(enabled: true)
-          } label: {
-            Text(verbatim: "Reset to Rest Pose")
+        if showsSizes {
+          HStack(spacing: Space.xxl) {
+            BirdSpinner(size: 48)
+            BirdSpinner(size: 80)
+            BirdSpinner(size: 120)
           }
-          .buttonStyle(.catbird(.outline, size: .sm))
         }
       }
-      .padding(.top, Space.sm)
-    } label: {
-      Text(verbatim: "Rig Inspector")
-        .appFont(AppTextRole.headline)
-        .foregroundStyle(theme.text(.primary))
-    }
-    .padding(Space.lg)
-    .catbirdCard(.panel)
-  }
-
-  private func manualSlider(
-    _ label: String,
-    value: Binding<Float>,
-    range: ClosedRange<Float>
-  ) -> some View {
-    VStack(alignment: .leading, spacing: Space.xs) {
-      HStack {
-        Text(verbatim: label).appFont(AppTextRole.caption)
-        Spacer()
-        Text(verbatim: String(format: "%.2f", value.wrappedValue))
-          .appFont(AppTextRole.caption.monospaced())
-          .foregroundStyle(theme.text(.secondary))
-      }
-      Slider(value: value, in: range) {
-        Text(verbatim: label)
-      }
-      .onChange(of: value.wrappedValue) { _, _ in
-        applyManualSliders(enabled: manualOverride)
-      }
+      .padding(Space.lg)
+      .catbirdCard(.panel)
     }
   }
 
-  private func applyManualSliders(enabled: Bool) {
-    guard enabled else {
-      bridge.setManualPose(nil)
-      return
-    }
-    bridge.setManualPose(
-      BirdPose.pinned(
-        yaw: BirdPose.restYaw,
-        pitch: 0,
-        roll: manualRollDeg * .pi / 180,
-        blink: manualBlink,
-        lidDroopDeg: manualDroop,
-        happySquint: manualSquint,
-        beakOpen: manualBeak
-      )
-    )
+  #Preview("Bird spinner") {
+    BirdSpinnerPlayground()
   }
 
-  private var sizingSection: some View {
-    VStack(spacing: Space.md) {
-      Slider(value: $size, in: 60...320) {
-        Text(verbatim: "Size")
-      }
-      Toggle(isOn: $showsSizes) {
-        Text(verbatim: "Show small sizes")
-          .appFont(AppTextRole.subheadline)
-      }
-      if showsSizes {
-        HStack(spacing: Space.xxl) {
-          BirdSpinner(size: 48)
-          BirdSpinner(size: 80)
-          BirdSpinner(size: 120)
-        }
+  /// The bird alone in his rest pose on a flat backdrop, at the launch screen's
+  /// size, for capturing the static launch art: `tools/bird-art/capture.sh`
+  /// photographs it on white and on black and recovers the transparency.
+  ///
+  /// `simctl launch <udid> blue.catbird -BirdSpinnerArtCapture white|black`
+  struct BirdSpinnerArtCapture: View {
+    static let argument = "BirdSpinnerArtCapture"
+    /// The launch screen shows the art at 250pt.
+    static let size: CGFloat = 250
+
+    static var backdrop: Color? {
+      switch UserDefaults.standard.string(forKey: argument) {
+      case "white": .white
+      case "black": .black
+      default: nil
       }
     }
-    .padding(Space.lg)
-    .catbirdCard(.panel)
-  }
-}
 
-#Preview("Bird spinner") {
-  BirdSpinnerPlayground()
-}
+    let backdrop: Color
 
-/// The bird alone in his rest pose on a flat backdrop, at the launch screen's
-/// size, for capturing the static launch art: `tools/bird-art/capture.sh`
-/// photographs it on white and on black and recovers the transparency.
-///
-/// `simctl launch <udid> blue.catbird -BirdSpinnerArtCapture white|black`
-struct BirdSpinnerArtCapture: View {
-  static let argument = "BirdSpinnerArtCapture"
-  /// The launch screen shows the art at 250pt.
-  static let size: CGFloat = 250
-
-  static var backdrop: Color? {
-    switch UserDefaults.standard.string(forKey: argument) {
-    case "white": .white
-    case "black": .black
-    default: nil
+    var body: some View {
+      // Centred on the whole screen, not the safe area: matte.swift crops the
+      // middle of the screenshot.
+      ZStack {
+        backdrop
+        BirdSpinner(size: Self.size)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .ignoresSafeArea()
     }
   }
-
-  let backdrop: Color
-
-  var body: some View {
-    // Centred on the whole screen, not the safe area: matte.swift crops the
-    // middle of the screenshot.
-    ZStack {
-      backdrop
-      BirdSpinner(size: Self.size)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .ignoresSafeArea()
-  }
-}
 #endif

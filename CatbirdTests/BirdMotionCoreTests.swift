@@ -261,7 +261,7 @@ struct BirdMotionCoreTests {
 
     let boundaries = [
       BirdMotionCore.hopCrouchEnd, BirdMotionCore.hopLiftOff, BirdMotionCore.hopLand,
-      BirdMotionCore.hopEnd,
+      BirdMotionCore.hopEnd
     ]
     for boundary in boundaries {
       let left = BirdMotionCore.evaluateSingleHop(age: boundary - 0.0005, height: 0.11)

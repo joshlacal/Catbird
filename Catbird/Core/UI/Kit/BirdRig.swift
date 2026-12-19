@@ -132,8 +132,9 @@ final class BirdRig {
     right = Eye("R", bind: bind)
     beakUpper = bind("BeakUpper")
     beakLower = bind("BeakLower")
-    let bodyNames = ["Breast", "HeadTurn", "Spine/Neck", "WingL", "WingR", "FlightL", "FlightR", "Tail",
-      "LegL", "LegR",
+    let bodyNames = [
+      "Breast", "HeadTurn", "Spine/Neck", "WingL", "WingR", "FlightL", "FlightR", "Tail",
+      "LegL", "LegR"
     ]
     let bound = (body == nil ? [] : bodyNames) + allPairs.compactMap { $0.1 != nil ? $0.0 : nil }
     let missing = (body == nil ? bodyNames : []) + allPairs.compactMap { $0.1 == nil ? $0.0 : nil }
