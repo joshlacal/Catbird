@@ -759,7 +759,6 @@ final class PostComposerViewModel {
     return true
   }
 
-  // periphery:ignore - fields are read only through the synthesized Equatable conformance.
   /// This comparison has no file writes, unlike the persisted media wrappers.
   struct EditingContent: Equatable {
     struct Media: Equatable {

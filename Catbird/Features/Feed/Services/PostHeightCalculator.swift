@@ -186,7 +186,6 @@ class PostHeightCalculator {
             case collapsed
         }
         
-      // periphery:ignore - the cached slice post data is kept on the height context for thread estimates.
         struct ThreadSliceItem {
             let post: AppBskyFeedDefs.PostView
             let parentAuthor: AppBskyActorDefs.ProfileViewBasic?

@@ -646,7 +646,6 @@ enum PostLanguageIndicators {
     }
 }
 
-// periphery:ignore - fields are read only through the synthesized Hashable conformance.
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
 /// the output of `facetsAsAttributedString.applyingPostBodyLinkAccent`.
 private struct PostStyledTextKey: Hashable, Sendable {
@@ -666,7 +665,6 @@ private struct PostStyledTextKey: Hashable, Sendable {
     let textWeight: Font.Weight
 }
 
-// periphery:ignore - fields are read only through the synthesized Hashable conformance.
 /// Task identity for Bluemoji enrichment, combining the facet-styled text key
 /// with the user's adult-content policy preference.
 private struct BluemojiTaskKey: Hashable, Sendable {
