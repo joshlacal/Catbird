@@ -6,7 +6,6 @@ import AppKit
 import Petrel
 import CoreGraphics
 import SwiftUI
-import os
 
 #if os(iOS)
 /// Calculates consistent post heights before rendering to improve scroll stability
@@ -25,7 +24,6 @@ class PostHeightCalculator {
         // Image dimensions
         let imageGridAspectRatio: CGFloat
         let maxSingleImageHeight: CGFloat
-        let imageGridSpacing: CGFloat
         
         // External embed dimensions
         let externalEmbedHeight: CGFloat
@@ -36,7 +34,6 @@ class PostHeightCalculator {
         let recordWithMediaSpacing: CGFloat
         
         // Avatar dimensions
-        let avatarSize: CGFloat
         let avatarContainerWidth: CGFloat
         
         // Button heights
@@ -60,7 +57,6 @@ class PostHeightCalculator {
             
                 imageGridAspectRatio: 1.667,
                 maxSingleImageHeight: 800,
-                imageGridSpacing: 3,
             
                 externalEmbedHeight: 120,
                 externalEmbedThumbHeight: 80,
@@ -68,7 +64,6 @@ class PostHeightCalculator {
                 recordEmbedHeight: 150,
                 recordWithMediaSpacing: 8,
             
-                avatarSize: 48,
                 avatarContainerWidth: 54,
             
                 actionButtonsHeight: 36,
@@ -83,7 +78,6 @@ class PostHeightCalculator {
     }
 
     private var config: Config
-    private let logger = Logger(subsystem: "blue.catbird", category: "PostHeightCalculator")
     
     // Enhanced height cache with better memory management
     private var heightCache = NSCache<NSString, NSNumber>()
@@ -137,27 +131,6 @@ class PostHeightCalculator {
         return height
     }
     
-    /// Thread-aware height calculation - the core fix for height estimation errors
-    func calculateThreadHeight(
-        for post: AppBskyFeedDefs.PostView,
-        threadContext: ThreadContext,
-        mode: CalculationMode = .compact
-    ) -> CGFloat {
-        // Create comprehensive cache key including thread context
-        let contextKey = "\(threadContext.displayMode.rawValue)-\(threadContext.sliceItems?.count ?? 0)-\(threadContext.hiddenCount)"
-        let cacheKey = "\(post.uri.uriString())-\(mode.rawValue)-\(contextKey)" as NSString
-        
-        if let cachedHeight = heightCache.object(forKey: cacheKey) {
-            return cachedHeight.doubleValue
-        }
-        
-        let height = calculateUncachedThreadHeight(for: post, threadContext: threadContext, mode: mode)
-        heightCache.setObject(NSNumber(value: Double(height)), forKey: cacheKey)
-        
-        
-        return height
-    }
-    
     /// Calculate height for a parent post (may have special rendering)
     func calculateParentPostHeight(for parentPost: ParentPost) -> CGFloat {
         switch parentPost.threadItem.value {
@@ -167,17 +140,6 @@ class PostHeightCalculator {
         case .appBskyUnspeccedDefsThreadItemNotFound, .appBskyUnspeccedDefsThreadItemBlocked,
              .appBskyUnspeccedDefsThreadItemNoUnauthenticated, .unexpected:
             return 60 // Standard height for error states
-        }
-    }
-    
-    /// Calculate height for one reply row in the thread view
-    func calculateThreadItemHeight(for threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem) -> CGFloat {
-        switch threadItem.value {
-        case .appBskyUnspeccedDefsThreadItemPost(let threadItemPost):
-            return calculateHeight(for: threadItemPost.post, mode: .compact)
-        case .appBskyUnspeccedDefsThreadItemNotFound, .appBskyUnspeccedDefsThreadItemBlocked,
-             .appBskyUnspeccedDefsThreadItemNoUnauthenticated, .unexpected:
-            return 60
         }
     }
     
@@ -202,19 +164,6 @@ class PostHeightCalculator {
         textSizeCache.removeAllObjects()
     }
     
-    /// Batch calculate heights for multiple posts for better performance
-    func batchCalculateHeights(for posts: [AppBskyFeedDefs.PostView], mode: CalculationMode = .compact) -> [String: CGFloat] {
-        var results: [String: CGFloat] = [:]
-        results.reserveCapacity(posts.count)
-        
-        for post in posts {
-            let height = calculateHeight(for: post, mode: mode)
-            results[post.uri.uriString()] = height
-        }
-        
-        return results
-    }
-    
     // MARK: - Calculation Modes
     
     enum CalculationMode: String {
@@ -230,7 +179,6 @@ class PostHeightCalculator {
     struct ThreadContext {
         let displayMode: ThreadDisplayMode
         let sliceItems: [ThreadSliceItem]?
-        let hiddenCount: Int
         
         enum ThreadDisplayMode: String {
             case standard
@@ -239,133 +187,22 @@ class PostHeightCalculator {
         }
         
         struct ThreadSliceItem {
+        // periphery:ignore - kept on the slice item for thread height estimates.
             let post: AppBskyFeedDefs.PostView
+        // periphery:ignore - kept on the slice item for thread height estimates.
             let parentAuthor: AppBskyActorDefs.ProfileViewBasic?
         }
         
         init(
             displayMode: ThreadDisplayMode = .standard,
             sliceItems: [ThreadSliceItem]? = nil,
-            hiddenCount: Int = 0
         ) {
             self.displayMode = displayMode
             self.sliceItems = sliceItems
-            self.hiddenCount = hiddenCount
         }
     }
     
     // MARK: - Private Height Calculation Logic
-    
-    /// Calculate thread-aware height - handles expanded and collapsed thread modes
-    private func calculateUncachedThreadHeight(
-        for post: AppBskyFeedDefs.PostView,
-        threadContext: ThreadContext,
-        mode: CalculationMode
-    ) -> CGFloat {
-        switch threadContext.displayMode {
-        case .standard:
-            // Standard mode: single post + optional parent
-            return calculateStandardThreadHeight(for: post, mode: mode)
-            
-        case .expanded:
-            // Expanded mode: multiple full posts in sequence
-            return calculateExpandedThreadHeight(
-                for: post,
-                sliceItems: threadContext.sliceItems,
-                mode: mode
-            )
-            
-        case .collapsed:
-            // Collapsed mode: root + separator + last 2 posts
-            return calculateCollapsedThreadHeight(
-                for: post,
-                sliceItems: threadContext.sliceItems,
-                hiddenCount: threadContext.hiddenCount,
-                mode: mode
-            )
-        }
-    }
-    
-    private func calculateStandardThreadHeight(
-        for post: AppBskyFeedDefs.PostView,
-        mode: CalculationMode
-    ) -> CGFloat {
-        // Same as original single post calculation
-        return calculateUncachedHeight(for: post, mode: mode)
-    }
-    
-    private func calculateExpandedThreadHeight(
-        for post: AppBskyFeedDefs.PostView,
-        sliceItems: [ThreadContext.ThreadSliceItem]?,
-        mode: CalculationMode
-    ) -> CGFloat {
-        guard let sliceItems = sliceItems, !sliceItems.isEmpty else {
-            return calculateUncachedHeight(for: post, mode: mode)
-        }
-        
-        var totalHeight: CGFloat = 0
-        
-        // Add container padding (matches EnhancedFeedPost)
-        totalHeight += 9 // Top padding (baseUnit * 3)
-        totalHeight += 4.5 // Horizontal padding compensation
-        
-        // Calculate height for each post in the slice
-        for (index, sliceItem) in sliceItems.enumerated() {
-            let isLast = index == sliceItems.count - 1
-            let postMode: CalculationMode = isLast ? .compact : .parentInThread
-            
-            // Calculate individual post height
-            let postHeight = calculateUncachedHeight(for: sliceItem.post, mode: postMode)
-            totalHeight += postHeight
-            
-            // Add spacing between posts (matches EnhancedFeedPost)
-            if !isLast {
-                totalHeight += 6 // baseUnit * 2 spacing between posts
-            }
-        }
-        
-        return totalHeight
-    }
-    
-    private func calculateCollapsedThreadHeight(
-        for post: AppBskyFeedDefs.PostView,
-        sliceItems: [ThreadContext.ThreadSliceItem]?,
-        hiddenCount: Int,
-        mode: CalculationMode
-    ) -> CGFloat {
-        guard let sliceItems = sliceItems, sliceItems.count >= 3 else {
-            return calculateUncachedHeight(for: post, mode: mode)
-        }
-        
-        var totalHeight: CGFloat = 0
-        
-        // Add container padding
-        totalHeight += 9 // Top padding
-        totalHeight += 4.5 // Horizontal padding compensation
-        
-        // Root post (first item)
-        let rootPost = sliceItems[0]
-        totalHeight += calculateUncachedHeight(for: rootPost.post, mode: .parentInThread)
-        
-        // Thread separator height (estimated from ThreadSeparatorView)
-        totalHeight += 40 // Separator with hidden count text
-        
-        // Last 2 posts
-        let lastTwoItems = Array(sliceItems.suffix(2))
-        for (index, sliceItem) in lastTwoItems.enumerated() {
-            let isLast = index == lastTwoItems.count - 1
-            let postMode: CalculationMode = isLast ? .compact : .parentInThread
-            
-            totalHeight += calculateUncachedHeight(for: sliceItem.post, mode: postMode)
-            
-            // Add spacing between last posts
-            if !isLast {
-                totalHeight += 6 // baseUnit * 2 spacing
-            }
-        }
-        
-        return totalHeight
-    }
     
     private func calculateUncachedHeight(for post: AppBskyFeedDefs.PostView, mode: CalculationMode) -> CGFloat {
         var totalHeight: CGFloat = 0
@@ -428,13 +265,7 @@ class PostHeightCalculator {
         
         // Check cache first
         if let cachedSize = textSizeCache.object(forKey: cacheKey) {
-            let height = cachedSize.cgSizeValue.height
-            
-            // Add more height if post has tags
-            if let tags = post.tags, !tags.isEmpty {
-                return height + 24
-            }
-            return height
+        return cachedSize.cgSizeValue.height
         }
         
         // Calculate text size if not cached using prebuilt attributes
@@ -451,12 +282,7 @@ class PostHeightCalculator {
         // Cache the calculated size
         let size = CGSize(width: textWidth, height: height)
         textSizeCache.setObject(NSValue(cgSize: size), forKey: cacheKey)
-        
-        // Add more height if post has tags
-        if let tags = post.tags, !tags.isEmpty {
-            return height + 24
-        }
-        
+
         return height
     }
     
@@ -661,6 +487,7 @@ class PostHeightCalculator {
         }
     }
     
+    // periphery:ignore:parameters labels
     private func calculateRecordWithMediaEmbedHeight(for recordWithMediaView: AppBskyEmbedRecordWithMedia.View, labels: [ComAtprotoLabelDefs.Label]?) -> CGFloat {
         // Calculate record embed height
         let recordHeight = calculateRecordEmbedHeight(for: recordWithMediaView.record)
@@ -731,7 +558,6 @@ extension PostHeightCalculator.ThreadContext {
         self.init(
             displayMode: displayMode,
             sliceItems: sliceItems,
-            hiddenCount: cachedPost.threadHiddenCount ?? 0
         )
     }
 }
@@ -777,37 +603,18 @@ class PostHeightCalculator {
         return 200 // Simple fixed height for macOS
     }
     
-    static func estimatedThreadHeight(for post: AppBskyFeedDefs.PostView, threadContext: ThreadContext, mode: CalculationMode = .compact) -> CGFloat {
-        return 250 // Simple fixed height for threads on macOS
-    }
-    
     func calculateHeight(for post: AppBskyFeedDefs.PostView, mode: CalculationMode = .compact) -> CGFloat {
         return 200
-    }
-    
-    func calculateThreadHeight(for post: AppBskyFeedDefs.PostView, threadContext: ThreadContext, mode: CalculationMode = .compact) -> CGFloat {
-        return 250
     }
     
     func calculateParentPostHeight(for parentPost: ParentPost) -> CGFloat {
         return 180
     }
     
-    func calculateThreadItemHeight(for threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem) -> CGFloat {
-        return 160
-    }
-    
     func invalidateCache() {
         // No-op on macOS
     }
     
-    func batchCalculateHeights(for posts: [AppBskyFeedDefs.PostView], mode: CalculationMode = .compact) -> [String: CGFloat] {
-        var results: [String: CGFloat] = [:]
-        for post in posts {
-            results[post.uri.uriString()] = 200
-        }
-        return results
-    }
 }
 
 #endif

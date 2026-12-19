@@ -10,7 +10,7 @@ import UIKit
 @testable import Catbird
 
 #if os(iOS)
-  @Suite("Concentric Liquid Glass Drawer")
+  @Suite("Concentric Liquid Glass Drawer", .serialized)
   struct ConcentricLiquidGlassDrawerTests {
     @Test("panel frame keeps every outlined edge inside the display")
     func panelFrameKeepsOutlineInsideDisplay() {
@@ -175,6 +175,31 @@ import UIKit
       #expect(backdrop.blur == nil)
       #expect(backdrop.subviews.last?.alpha == 1)
       #expect(backdrop.subviews.last?.backgroundColor != nil)
+    }
+
+    @MainActor
+    @Test("Animated settle from partial scrub does not clear the blur animator synchronously")
+    func animatedSettleFromPartialScrubPreservesBlurMidFlight() throws {
+      guard !UIAccessibility.isReduceTransparencyEnabled else { return }
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+      let backdrop = SideDrawerBackdropView(frame: window.bounds)
+      let environment = CatbirdShellEnvironment()
+      window.addSubview(backdrop)
+      window.isHidden = false
+      defer { window.isHidden = true }
+
+      backdrop.update(progress: 0.45, environment: environment)
+      let scrubbed = try #require(backdrop.blur)
+      backdrop.settle(open: false, animated: true) {
+        backdrop.update(progress: 0, environment: environment)
+      }
+      // Mid-flight, the blur view remains mounted and animated instead of snapping away synchronously.
+      #expect(backdrop.blur === scrubbed)
+      let animatorValue = Mirror(reflecting: scrubbed).children.first { $0.label == "animator" }?.value
+      let animator = animatorValue.flatMap { Mirror(reflecting: $0).children.first?.value as? UIViewPropertyAnimator }
+      #expect(animator?.state == .active)
+      backdrop.interrupt()
+      backdrop.removeFromSuperview()
     }
 
     @Test("readability tuning lets system glass carry the surface")

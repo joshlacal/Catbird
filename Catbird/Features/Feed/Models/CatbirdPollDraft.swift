@@ -17,6 +17,7 @@ struct CatbirdPollDraft: Codable, Hashable, Sendable {
     }
   }
 
+  static let isFeatureEnabled = false
   static let minOptions = 2
   static let maxOptions = 6
   static let maxGraphemes = 25

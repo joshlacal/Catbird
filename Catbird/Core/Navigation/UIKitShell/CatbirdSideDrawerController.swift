@@ -33,6 +33,8 @@
     private var closeBarButtonItem: UIBarButtonItem?
     private var shortcutToolbarItems: [UIBarButtonItem] = []
     private var lastDrawerViewportSize: CGSize = .zero
+    private var activeSettleRevision: UInt64 = 0
+    private var isAnimatingSettle = false
     private let overlayView = SideDrawerOverlayView()
 
     init(
@@ -126,11 +128,18 @@
 
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
-      self.layoutDrawer(progress: self.currentProgress)
+      if self.isAnimatingSettle {
+        self.setFrame(self.backdropContainerView, to: self.view.bounds)
+        self.setFrame(self.glassBackgroundController?.view, to: self.drawerContainerView.bounds)
+        self.setFrame(self.drawerNavigationController.view, to: self.drawerContainerView.bounds)
+      } else {
+        self.layoutDrawer(progress: self.currentProgress)
+      }
     }
 
     func setOpen(_ open: Bool, animated: Bool) {
       let wasOpen = self.isOpen
+      let targetProgress: CGFloat = open ? 1 : 0
       self.isOpen = open
       self.bridgeState.isDrawerOpen = open
       self.dragState.settle()
@@ -138,8 +147,14 @@
         self.drawerNavigationController.apply(routes: [], animated: false)
       }
       self.syncPanGestureState()
+      self.activeSettleRevision &+= 1
+      let settleRevision = self.activeSettleRevision
+      self.isAnimatingSettle = animated && self.viewIfLoaded?.window != nil
       self.backdropContainerView.settle(open: open, animated: animated) {
-        self.applyProgressVisuals(progress: open ? 1 : 0)
+        self.applyProgressVisuals(progress: targetProgress)
+      } onSettled: { [weak self] in
+        guard let self, self.activeSettleRevision == settleRevision else { return }
+        self.isAnimatingSettle = false
       }
       if wasOpen != open {
         self.drawerDefaults?.set(open, forKey: "drawer_was_open")
@@ -240,6 +255,8 @@
 
     fileprivate func handlePanChanged(_ translation: CGFloat) {
       if !self.isOpen && !self.canRecognizePan { return }
+      self.activeSettleRevision &+= 1
+      self.isAnimatingSettle = false
       self.backdropContainerView.interrupt()
       self.dragState.track(translation: translation, isDrawerOpen: self.isOpen)
       self.applyProgressVisuals(progress: self.currentProgress)
@@ -259,13 +276,19 @@
 
     fileprivate func handlePanCancelled() {
       self.dragState.settle()
+      self.activeSettleRevision &+= 1
+      let settleRevision = self.activeSettleRevision
+      self.isAnimatingSettle = self.viewIfLoaded?.window != nil
       self.backdropContainerView.settle(open: self.isOpen, animated: true) {
         self.applyProgressVisuals(progress: self.isOpen ? 1 : 0)
+      } onSettled: { [weak self] in
+        guard let self, self.activeSettleRevision == settleRevision else { return }
+        self.isAnimatingSettle = false
       }
     }
     @objc fileprivate func handleBackdropTap() { self.setOpen(false, animated: true) }
     fileprivate func resolvedDrawerWidth(in totalWidth: CGFloat) -> CGFloat {
-      totalWidth.isFinite && totalWidth > 0 ? min(totalWidth * 0.85, 360) : 0
+      totalWidth.isFinite && totalWidth > 0 ? ContainerLayoutMetrics.drawerWidth(availableWidth: totalWidth) : 0
     }
 
     fileprivate func setFrame(_ view: UIView?, to frame: CGRect) {
