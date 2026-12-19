@@ -81,12 +81,12 @@ final class FeedPostHeaderLineView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+  // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
   /// - Parameters:
   ///   - originX: The x position of this view's left edge in the coordinate space of `layout`'s
   ///     frames; `0` when the view spans the row's content view.
   ///   - hideVerificationBadges: The user's "hide verification badges" preference. The badge
   ///     is also hidden when `verification` or the layout's badge frame is `nil`.
-    // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
   func configure(
     _ layout: FeedRowLayout, displayName: String, handle: String, timeText: String,
     timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
