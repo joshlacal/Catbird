@@ -187,7 +187,9 @@ class PostHeightCalculator {
         }
         
         struct ThreadSliceItem {
+        // periphery:ignore - kept on the slice item for thread height estimates.
             let post: AppBskyFeedDefs.PostView
+        // periphery:ignore - kept on the slice item for thread height estimates.
             let parentAuthor: AppBskyActorDefs.ProfileViewBasic?
         }
         

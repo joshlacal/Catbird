@@ -763,15 +763,19 @@ final class PostComposerViewModel {
   struct EditingContent: Equatable {
     struct Media: Equatable {
       let id: UUID
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let data: Data?
       let videoData: Data?
       let videoURL: URL?
       let imageURL: URL?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let altText: String
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let aspectRatio: CGSize?
       let isLoading: Bool
       let isAudioVisualizerVideo: Bool
       let isGifConversion: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let caption: VideoCaption?
 
       init(_ item: MediaItem) {
@@ -797,21 +801,25 @@ final class PostComposerViewModel {
     let languages: [LanguageCodeContainer]
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
     let tags: [String]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let activeLinkFacets: [RichTextFacetUtils.LinkFacet]
     let threadEntries: [ThreadEntry]
     let threadMedia: [[Media]]
     let threadVideos: [Media?]
     let isThreadMode: Bool
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let currentThreadIndex: Int
     let parentURI: String?
     let quotedURI: String?
     let interactionSettings: PostInteractionSettingsState
     let pendingAudioURL: URL?
     let pendingAudioThreadEntryID: UUID?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let detectedURLs: [String]
     let urlCards: [String: URLCardResponse]
     let selectedEmbedURL: String?
     let urlsKeptForEmbed: Set<String>
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let destination: CircleDestination
     let unresolvedCircleAudience: UnresolvedCircleAudience?
   }
