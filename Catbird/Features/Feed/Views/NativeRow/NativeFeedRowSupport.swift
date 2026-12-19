@@ -129,7 +129,7 @@ extension NativeFeedRowSupport {
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
   /// - reading time: `PostContentLayout.postHeader`
-  // periphery:ignore - the classifier's entry point for tests that build CachedFeedViewPost rows.
+    // periphery:ignore - the classifier's entry point for tests that build CachedFeedViewPost rows.
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
