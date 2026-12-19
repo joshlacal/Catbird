@@ -11,7 +11,7 @@ blender -b --factory-startup --disable-autoexec "$ART/Polish/Catbird.blend" \
   --python-exit-code 1 -P tools/bird-art/render_mascot_icons.py
 ```
 
-This renders the transparent 2048-pixel Icon Composer layer, five opaque 1024-pixel alternates and seven Settings previews. Classic and Liquid Glass Classic retain their original artwork. The generator uses the saved camera from frame 69 of the portrait study (+21° orbit, 6° elevation, 135 mm lens on a 36 mm sensor). It applies the 115% crop around 58% from the left and 37% from the top. The camera is fixed across expressions. The master framing compensates for the layer and group transforms in AppIcon.icon. Check the compiled icon at Home Screen size if those transforms change.
+This renders the transparent 2048-pixel Icon Composer layer, five opaque 1024-pixel alternates and seven Settings previews. Classic and Liquid Glass Classic retain their original artwork. The generator keeps the viewpoint of frame 69 of the portrait study (+21° orbit, 6° elevation, 135 mm lens) and aims the camera at the midpoint between his eyes for each expression. His head fills the outer circle of Apple's icon grid, 80.2% of the icon's width, and sits at the centre of the icon. That circle is the largest size the grid allows, and no wing shows at that size. The head measurements in the generator were taken from a render at that viewpoint; measure again if the head model changes. The master framing compensates for the layer and group transforms in AppIcon.icon. Check the compiled icon at Home Screen size if those transforms change.
 
 ## Rebuilding the current models
 
