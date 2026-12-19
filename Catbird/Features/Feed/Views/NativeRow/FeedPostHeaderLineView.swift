@@ -212,10 +212,6 @@ final class FeedPostHeaderLineView: UIView {
     let hasPronouns: Bool
     if let pronounsFrame, let pronouns, !pronouns.isEmpty {
       let label = ensurePronounsLabel()
-      let resolvedFrame = local(pronounsFrame, nil)
-      if label.frame != resolvedFrame {
-        label.frame = resolvedFrame
-      }
       if lastPronounsText != pronouns
         || lastPronounsTypographyKey != typography.generationKey
         || lastPronounsColor !== metadataColor {
@@ -230,6 +226,13 @@ final class FeedPostHeaderLineView: UIView {
             .foregroundColor: metadataColor.withAlphaComponent(0.9),
           ])
         label.accessibilityLabel = pronouns
+      }
+      // The layout gives the pronouns their place along the line; vertically they sit on the
+      // display name's baseline, like the handle, rather than centered in the taller name line.
+      let resolvedFrame = baselineAlignedFrame(
+        for: label, in: local(pronounsFrame, nil), baseline: Self.baselineY(of: nameLabel))
+      if label.frame != resolvedFrame {
+        label.frame = resolvedFrame
       }
       if label.isHidden { label.isHidden = false }
       hasPronouns = true
@@ -272,6 +275,40 @@ final class FeedPostHeaderLineView: UIView {
     addSubview(view)
     automationBadgeView = view
     return view
+  }
+
+  /// `frame` moved vertically so `label`'s one line of text has its baseline at `baseline`, and as
+  /// tall as that line. Without a baseline to follow, `frame` is returned unchanged.
+  private func baselineAlignedFrame(for label: UILabel, in frame: CGRect, baseline: CGFloat?) -> CGRect {
+    guard let baseline, let font = Self.firstFont(of: label.attributedText) else { return frame }
+    let textHeight = label.textRect(
+      forBounds: CGRect(x: 0, y: 0, width: frame.width, height: .greatestFiniteMagnitude),
+      limitedToNumberOfLines: 1
+    ).height
+    let scale = max(1, traitCollection.displayScale)
+    let top = ((baseline - font.ascender) * scale).rounded() / scale
+    return CGRect(x: frame.minX, y: top, width: frame.width, height: textHeight)
+  }
+
+  /// The y, in this view, of a one-line label's baseline as `UILabel` draws it: its text rect is
+  /// centered in its frame, and the baseline lies `lineHeight + descender` below the rect's top at a
+  /// constant line height (TextKit's first baseline), or `ascender` below it otherwise.
+  private static func baselineY(of label: UILabel) -> CGFloat? {
+    guard let text = label.attributedText, let font = firstFont(of: text) else { return nil }
+    let frame = label.frame
+    let textHeight = label.textRect(
+      forBounds: CGRect(origin: .zero, size: frame.size), limitedToNumberOfLines: 1
+    ).height
+    let textTop = frame.minY + (frame.height - textHeight) / 2
+    if let line = AppLineHeightPlacement(of: text) {
+      return textTop + line.lineHeight + font.descender
+    }
+    return textTop + font.ascender
+  }
+
+  private static func firstFont(of text: NSAttributedString?) -> UIFont? {
+    guard let text, text.length > 0 else { return nil }
+    return text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
   }
 
   private func ensurePronounsLabel() -> UILabel {

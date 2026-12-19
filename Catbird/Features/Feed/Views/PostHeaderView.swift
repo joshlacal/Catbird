@@ -101,27 +101,31 @@ struct PostHeaderView: View {
             HStack(alignment: .top, spacing: 0) {
                 // DisplayName with potential truncation
                 if hasDisplayName {
-                    HStack(spacing: 4) {
-                        Text(displayName)
-                            .appHeadline()
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    // Pronouns sit on the name's baseline; the badges stay centered on the name.
+                    HStack(alignment: .nameBaseline, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Text(displayName)
+                                .appHeadline()
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .nameBaselineAnchor()
 
-                        if let verificationKind {
-                            VerificationBadgeView(kind: verificationKind)
-                                .font(.caption)
-                                .fixedSize()
-                                .layoutPriority(1)
+                            if let verificationKind {
+                                VerificationBadgeView(kind: verificationKind)
+                                    .font(.caption)
+                                    .fixedSize()
+                                    .layoutPriority(1)
+                            }
+                            if isAutomated {
+                                AutomationBadgeView()
+                                    .layoutPriority(1)
+                            }
                         }
-                        if isAutomated {
-                            AutomationBadgeView()
-                                .layoutPriority(1)
-                        }
-                        
+
                         if let pronouns, !pronouns.isEmpty {
                             PostPronounsText(pronouns: pronouns, color: metaColor)
+                                .nameBaselineAnchor()
                         }
-
                     }
                     .layoutPriority(1)
                 }
