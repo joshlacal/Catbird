@@ -680,23 +680,27 @@ private struct ThreadMainPostHeader: View {
 
   private var authorNameAndHandle: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 4) {
-        Text(authorDisplayName)
-          .lineLimit(1, reservesSpace: true)
-          .truncationMode(.tail)
-          .appHeadline()
-          .themedText(appState.themeManager, style: .primary, appSettings: appState.appSettings)
-          .allowsTightening(true)
-          .transaction { $0.animation = nil }
-          .contentTransition(.identity)
+      // Pronouns sit on the name's baseline; the badges stay centered on the name.
+      HStack(alignment: .nameBaseline, spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
+          Text(authorDisplayName)
+            .lineLimit(1, reservesSpace: true)
+            .truncationMode(.tail)
+            .appHeadline()
+            .themedText(appState.themeManager, style: .primary, appSettings: appState.appSettings)
+            .allowsTightening(true)
+            .transaction { $0.animation = nil }
+            .contentTransition(.identity)
+            .nameBaselineAnchor()
 
-        if let badgeKind = VerificationBadge.kind(for: post.value.author.verification, did: post.value.author.did) {
-          VerificationBadgeView(kind: badgeKind)
-            .font(.caption)
-        }
-        if isSelfDeclaredAutomated {
-          AutomationBadgeView()
-            .layoutPriority(1)
+          if let badgeKind = VerificationBadge.kind(for: post.value.author.verification, did: post.value.author.did) {
+            VerificationBadgeView(kind: badgeKind)
+              .font(.caption)
+          }
+          if isSelfDeclaredAutomated {
+            AutomationBadgeView()
+              .layoutPriority(1)
+          }
         }
 
         if let pronouns = post.value.author.pronouns, !pronouns.isEmpty {
@@ -706,8 +710,8 @@ private struct ThreadMainPostHeader: View {
             .lineLimit(1)
             .opacity(0.9)
             .textScale(.secondary)
+            .nameBaselineAnchor()
         }
-
       }
       .padding(.bottom, 1)
 
