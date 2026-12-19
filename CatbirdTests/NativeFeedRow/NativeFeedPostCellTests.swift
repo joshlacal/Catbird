@@ -733,59 +733,60 @@ struct NativeFeedPostCellTests {
     #expect(threadLine.isHidden)
   }
 
-  @Test(
-    "Pronouns sit on the display name's text baseline at every Dynamic Type size",
-    arguments: [UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityExtraExtraExtraLarge])
-  func pronounsShareNameBaseline(contentSize: UIContentSizeCategory) throws {
-    let recorder = ActionRecorder()
-    let typography = NativeFeedRowTestFactory.typography(contentSize: contentSize)
-    let base = try NativeFeedRowTestFactory.content(text: "hello world", postKey: "pronounbaseline")
-    // Short enough that the handle still fits beside the name and pronouns at the default size.
-    let displayName = "Ana"
-    let handle = "@ana.test"
-    let input = FeedRowLayoutInput(
-      postID: "pronounbaseline", width: NativeFeedRowTestFactory.width, typography: typography,
-      displayName: displayName, handle: handle, timeText: base.timeText,
-      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
-      displayScale: 3, pronounSize: typography.secondary.pronounSize("they/them"))
-    let layout = FeedRowLayoutEngine.layout(input)
-    let content = NativeFeedRowContent(
-      post: base.post, layout: layout, text: base.text, displayName: displayName, handle: handle,
-      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
-      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
-      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL,
-      pronouns: "they/them")
+    @Test(
+      "Pronouns sit on the display name's text baseline at every Dynamic Type size",
+      arguments: [UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityExtraExtraExtraLarge])
+    func pronounsShareNameBaseline(contentSize: UIContentSizeCategory) throws {
+      let recorder = ActionRecorder()
+      let typography = NativeFeedRowTestFactory.typography(contentSize: contentSize)
+      let base = try NativeFeedRowTestFactory.content(text: "hello world", postKey: "pronounbaseline")
+      // Short enough that the handle still fits beside the name and pronouns at the default size.
+      let displayName = "Ana"
+      let handle = "@ana.test"
+      let input = FeedRowLayoutInput(
+        postID: "pronounbaseline", width: NativeFeedRowTestFactory.width, typography: typography,
+        displayName: displayName, handle: handle, timeText: base.timeText,
+        verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+        displayScale: 3, pronounSize: typography.secondary.pronounSize("they/them"))
+      let layout = FeedRowLayoutEngine.layout(input)
+      let content = NativeFeedRowContent(
+        post: base.post, layout: layout, text: base.text, displayName: displayName, handle: handle,
+        timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+        actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+        actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL,
+        pronouns: "they/them")
 
-    let cell = NativeFeedPostCell(frame: .zero)
-    cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
-    layOut(cell, content)
+      let cell = NativeFeedPostCell(frame: .zero)
+      cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
+      layOut(cell, content)
 
-    let header = cell.headerViewForTesting
-    let pronouns = try #require(header.pronounsLabelForTesting as? UILabel)
-    // A one-line label without a fixed line height draws its line centered in its frame, so its
-    // baseline lies half the font's ascender-plus-descender below the frame's middle.
-    func baseline(_ label: UILabel, _ role: String) throws -> CGFloat {
-      let text = try #require(label.attributedText, "\(role) label has no text")
-      let font = try #require(
-        text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil,
-        "\(role) label has no font: \(text.string)")
-      return label.frame.midY + (font.ascender + font.descender) / 2
+      let header = cell.headerViewForTesting
+      let pronouns = try #require(header.pronounsLabelForTesting as? UILabel)
+      // A one-line label without a fixed line height draws its line centered in its frame, so its
+      // baseline lies half the font's ascender-plus-descender below the frame's middle.
+      func baseline(_ label: UILabel, _ role: String) throws -> CGFloat {
+        let text = try #require(label.attributedText, "\(role) label has no text")
+        let font = try #require(
+          text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil,
+          "\(role) label has no font: \(text.string)")
+        return label.frame.midY + (font.ascender + font.descender) / 2
+      }
+      #expect(typography.nameLine == nil)
+      let nameBaseline = try baseline(header.nameLabelForTesting, "name")
+      let pronounsBaseline = try baseline(pronouns, "pronouns")
+      #expect(abs(nameBaseline - pronounsBaseline) <= 0.5, "name \(nameBaseline) vs pronouns \(pronounsBaseline)")
+      // At the largest sizes the layout may drop the handle for room; whenever it shows, it shares the line too.
+      if contentSize == .large {
+        #expect(layout.handleFrame != nil)
+      }
+      if layout.handleFrame != nil {
+        let handleBaseline = try baseline(header.handleLabelForTesting, "handle")
+        #expect(
+          abs(handleBaseline - pronounsBaseline) <= 0.5, "handle \(handleBaseline) vs pronouns \(pronounsBaseline)")
+      }
     }
-    #expect(typography.nameLine == nil)
-    let nameBaseline = try baseline(header.nameLabelForTesting, "name")
-    let pronounsBaseline = try baseline(pronouns, "pronouns")
-    #expect(abs(nameBaseline - pronounsBaseline) <= 0.5, "name \(nameBaseline) vs pronouns \(pronounsBaseline)")
-    // At the largest sizes the layout may drop the handle for room; whenever it shows, it shares the line too.
-    if contentSize == .large {
-      #expect(layout.handleFrame != nil)
-    }
-    if layout.handleFrame != nil {
-      let handleBaseline = try baseline(header.handleLabelForTesting, "handle")
-      #expect(abs(handleBaseline - pronounsBaseline) <= 0.5, "handle \(handleBaseline) vs pronouns \(pronounsBaseline)")
-    }
-  }
 
-  @Test("Pronouns pill, reply indicator, direct shadow push, and lazy action bar labels work cleanly")
+    @Test("Pronouns pill, reply indicator, direct shadow push, and lazy action bar labels work cleanly")
   func pronounsReplyIndicatorAndDirectShadowPush() throws {
     let recorder = ActionRecorder()
     let typography = NativeFeedRowTestFactory.typography(contentSize: .large)

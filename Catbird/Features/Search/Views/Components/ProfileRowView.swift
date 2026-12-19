@@ -126,23 +126,23 @@ struct ProfileRowView: View {
 
     @ViewBuilder
     private var nameLine: some View {
-        // Pronouns sit on the name's baseline; the badges stay centered on the name.
-        HStack(alignment: .nameBaseline, spacing: Space.xs) {
-            HStack(spacing: Space.xs) {
-                Text(primaryName)
-                    .appFont(AppTextRole.headline)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                    .nameBaselineAnchor()
+    // Pronouns sit on the name's baseline; the badges stay centered on the name.
+    HStack(alignment: .nameBaseline, spacing: Space.xs) {
+      HStack(spacing: Space.xs) {
+        Text(primaryName)
+          .appFont(AppTextRole.headline)
+          .fontWeight(.semibold)
+          .lineLimit(1)
+          .nameBaselineAnchor()
 
-                if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
-                    VerificationBadgeView(kind: badgeKind)
-                        .appFont(AppTextRole.subheadline)
-                }
-                if AutomationBadge.isSelfDeclared(labels: labels, authorDID: profile.did) {
-                    AutomationBadgeView()
-                        .layoutPriority(1)
-                }
+        if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
+          VerificationBadgeView(kind: badgeKind)
+            .appFont(AppTextRole.subheadline)
+        }
+        if AutomationBadge.isSelfDeclared(labels: labels, authorDID: profile.did) {
+          AutomationBadgeView()
+            .layoutPriority(1)
+        }
             }
 
             if let pronouns = profile.pronouns, !pronouns.isEmpty {
@@ -151,7 +151,7 @@ struct ProfileRowView: View {
                     .foregroundColor(.secondary)
                     .textScale(.secondary)
                     .lineLimit(1)
-                    .nameBaselineAnchor()
+          .nameBaselineAnchor()
             }
         }
     }

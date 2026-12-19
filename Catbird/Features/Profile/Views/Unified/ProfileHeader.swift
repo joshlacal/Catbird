@@ -713,26 +713,28 @@ struct ProfileHeader: View {
             
             // Display name and handle
             VStack(alignment: .leading, spacing: 6) {
-                // Pronouns sit on the name's first baseline; the badges stay centered on the name.
-                HStack(alignment: .nameBaseline, spacing: Space.sm) {
-                    HStack(spacing: Space.sm) {
-                        Text(profile.displayName.flatMap {
-                            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-                        } ?? profile.handle.description)
-                            .appFont(AppTextRole.profileDisplayName)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .nameBaselineAnchor()
+        // Pronouns sit on the name's first baseline; the badges stay centered on the name.
+        HStack(alignment: .nameBaseline, spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
+            Text(
+              profile.displayName.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+              } ?? profile.handle.description
+            )
+            .appFont(AppTextRole.profileDisplayName)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .nameBaselineAnchor()
 
-                        if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
-                            VerificationBadgeView(kind: badgeKind) {
-                                verificationInfoKind = badgeKind
-                            }
-                            .appFont(AppTextRole.title3)
-                        }
-                        if AutomationBadge.isSelfDeclared(labels: profile.labels, authorDID: profile.did) {
-                            AutomationBadgeView(size: 18, relativeTo: .title2)
-                                .layoutPriority(1)
+            if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
+              VerificationBadgeView(kind: badgeKind) {
+                verificationInfoKind = badgeKind
+              }
+              .appFont(AppTextRole.title3)
+            }
+            if AutomationBadge.isSelfDeclared(labels: profile.labels, authorDID: profile.did) {
+              AutomationBadgeView(size: 18, relativeTo: .title2)
+                .layoutPriority(1)
                         }
                     }
 
@@ -742,7 +744,7 @@ struct ProfileHeader: View {
                             .foregroundStyle(.secondary)
                             .opacity(0.9)
                             .textScale(.secondary)
-                            .nameBaselineAnchor()
+              .nameBaselineAnchor()
                     }
                 }
                 HStack(spacing: 8) {
