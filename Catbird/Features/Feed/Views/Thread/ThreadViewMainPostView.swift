@@ -681,8 +681,8 @@ private struct ThreadMainPostHeader: View {
   private var authorNameAndHandle: some View {
     VStack(alignment: .leading, spacing: 0) {
       // Pronouns sit on the name's baseline; the badges stay centered on the name.
-      HStack(alignment: .nameBaseline, spacing: 4) {
-        HStack(spacing: 4) {
+      HStack(alignment: .nameBaseline, spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
           Text(authorDisplayName)
             .lineLimit(1, reservesSpace: true)
             .truncationMode(.tail)

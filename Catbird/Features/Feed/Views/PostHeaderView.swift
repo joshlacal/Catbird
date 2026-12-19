@@ -102,8 +102,8 @@ struct PostHeaderView: View {
                 // DisplayName with potential truncation
                 if hasDisplayName {
                     // Pronouns sit on the name's baseline; the badges stay centered on the name.
-                    HStack(alignment: .nameBaseline, spacing: 4) {
-                        HStack(spacing: 4) {
+                    HStack(alignment: .nameBaseline, spacing: Space.xs) {
+                        HStack(spacing: Space.xs) {
                             Text(displayName)
                                 .appHeadline()
                                 .lineLimit(1)

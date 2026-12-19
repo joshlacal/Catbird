@@ -714,8 +714,8 @@ struct ProfileHeader: View {
             // Display name and handle
             VStack(alignment: .leading, spacing: 6) {
                 // Pronouns sit on the name's first baseline; the badges stay centered on the name.
-                HStack(alignment: .nameBaseline, spacing: 6) {
-                    HStack(spacing: 6) {
+                HStack(alignment: .nameBaseline, spacing: Space.sm) {
+                    HStack(spacing: Space.sm) {
                         Text(profile.displayName.flatMap {
                             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
                         } ?? profile.handle.description)
