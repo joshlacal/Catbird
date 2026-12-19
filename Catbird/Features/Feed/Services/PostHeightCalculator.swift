@@ -179,7 +179,6 @@ class PostHeightCalculator {
     struct ThreadContext {
         let displayMode: ThreadDisplayMode
         let sliceItems: [ThreadSliceItem]?
-        let hiddenCount: Int
         
         enum ThreadDisplayMode: String {
             case standard
@@ -187,6 +186,7 @@ class PostHeightCalculator {
             case collapsed
         }
         
+      // periphery:ignore - the cached slice post data is kept on the height context for thread estimates.
         struct ThreadSliceItem {
             let post: AppBskyFeedDefs.PostView
             let parentAuthor: AppBskyActorDefs.ProfileViewBasic?
@@ -195,11 +195,9 @@ class PostHeightCalculator {
         init(
             displayMode: ThreadDisplayMode = .standard,
             sliceItems: [ThreadSliceItem]? = nil,
-            hiddenCount: Int = 0
         ) {
             self.displayMode = displayMode
             self.sliceItems = sliceItems
-            self.hiddenCount = hiddenCount
         }
     }
     
@@ -488,6 +486,7 @@ class PostHeightCalculator {
         }
     }
     
+    // periphery:ignore:parameters labels
     private func calculateRecordWithMediaEmbedHeight(for recordWithMediaView: AppBskyEmbedRecordWithMedia.View, labels: [ComAtprotoLabelDefs.Label]?) -> CGFloat {
         // Calculate record embed height
         let recordHeight = calculateRecordEmbedHeight(for: recordWithMediaView.record)
@@ -558,7 +557,6 @@ extension PostHeightCalculator.ThreadContext {
         self.init(
             displayMode: displayMode,
             sliceItems: sliceItems,
-            hiddenCount: cachedPost.threadHiddenCount ?? 0
         )
     }
 }

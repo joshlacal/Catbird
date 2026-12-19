@@ -131,10 +131,6 @@ final class PostComposerViewModel {
   
   var mentionSuggestions: [AppBskyActorDefs.ProfileViewBasic] = []
   
-  /// Cached mention suggestions mapped to MentionSuggestion model
-  var mappedMentionSuggestions: [MentionSuggestion] {
-    mentionSuggestions.map { MentionSuggestion(profile: $0) }
-  }
   var resolvedProfiles: [String: AppBskyActorDefs.ProfileViewBasic] = [:]
   var cursorPosition: Int = 0
   // Cancelable mention search task to avoid stale results flashing after selection
@@ -171,10 +167,6 @@ final class PostComposerViewModel {
   var showThreadgateOptions = false
   var interactionSettings: PostInteractionSettingsState = PostInteractionSettingsState() {
     didSet { interactionSettingsRevision += 1 }
-  }
-  var threadgateSettings: ThreadgateSettings {
-    get { interactionSettings.threadgate }
-    set { interactionSettings.threadgate = newValue }
   }
   // MARK: - Private Properties
   
@@ -337,10 +329,6 @@ final class PostComposerViewModel {
     !mediaItems.isEmpty || videoItem != nil || selectedGif != nil || pendingAudioURL != nil
   }
   
-  var hasVideo: Bool {
-    return videoItem != nil
-  }
-  
   var currentThreadEntry: ThreadEntry {
     get {
       guard threadEntries.indices.contains(currentThreadIndex) else {
@@ -354,18 +342,6 @@ final class PostComposerViewModel {
       }
       threadEntries[currentThreadIndex] = newValue
     }
-  }
-  
-  var canPost: Bool {
-    guard poll == nil else { return false }
-    return !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || 
-           !mediaItems.isEmpty || 
-           videoItem != nil || 
-           selectedGif != nil
-  }
-  
-  var remainingCharacters: Int {
-    return maxCharacterCount - postText.count
   }
   
   var isOverCharacterLimit: Bool {
@@ -783,6 +759,7 @@ final class PostComposerViewModel {
     return true
   }
 
+  // periphery:ignore - fields are read only through the synthesized Equatable conformance.
   /// This comparison has no file writes, unlike the persisted media wrappers.
   struct EditingContent: Equatable {
     struct Media: Equatable {
@@ -1007,17 +984,6 @@ final class PostComposerViewModel {
       replyTo = parentPost
       logger.debug("PostComposerViewModel: Set up reply context")
     }
-  }
-  
-  func enterDraftMode() {
-    logger.debug("PostComposerViewModel: Entering draft mode")
-    isDraftMode = true
-  }
-  
-  func exitDraftMode() {
-    logger.debug("PostComposerViewModel: Exiting draft mode")
-    isDraftMode = false
-    updatePostContent()
   }
   
   func saveDraftState() -> PostComposerDraft {
@@ -1989,6 +1955,7 @@ extension PostComposerViewModel.MediaItem: Hashable {
 
   // MARK: - Media Source Tracking
   
+// periphery:ignore - still referenced by the composer media-source tracking helpers.
   enum MediaSource {
     case photoPicker(String)
     case pastedImage(Data)

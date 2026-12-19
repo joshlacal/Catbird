@@ -79,10 +79,6 @@ struct Post: View, Equatable {
 
     }
     
-    // Typography configuration
-    private var postTextDesign: Font.Design = .default
-    private var postTextWeight: Font.Weight = .regular
-    
     private var sourceLanguages: [Locale.Language] {
         post.langs?.map { $0.lang } ?? []
     }
@@ -277,6 +273,7 @@ struct Post: View, Equatable {
             .joined(separator: ", ")
     }
 
+  // periphery:ignore:parameters key
     private func displayAttributedString(
         base: AttributedString,
         key: PostStyledTextKey
@@ -649,6 +646,7 @@ enum PostLanguageIndicators {
     }
 }
 
+// periphery:ignore - fields are read only through the synthesized Hashable conformance.
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
 /// the output of `facetsAsAttributedString.applyingPostBodyLinkAccent`.
 private struct PostStyledTextKey: Hashable, Sendable {
@@ -668,6 +666,7 @@ private struct PostStyledTextKey: Hashable, Sendable {
     let textWeight: Font.Weight
 }
 
+// periphery:ignore - fields are read only through the synthesized Hashable conformance.
 /// Task identity for Bluemoji enrichment, combining the facet-styled text key
 /// with the user's adult-content policy preference.
 private struct BluemojiTaskKey: Hashable, Sendable {
@@ -735,18 +734,6 @@ private final class PostStyledTextCache: @unchecked Sendable {
             cache.removeAll(keepingCapacity: true)
             keys.removeAll(keepingCapacity: true)
         }
-    }
-}
-
-// MARK: - Typography Configuration
-
-extension Post {
-    /// Sets the typography configuration for the post text
-    func postTypography(design: Font.Design, weight: Font.Weight) -> Self {
-        var view = self
-        view.postTextDesign = design
-        view.postTextWeight = weight
-        return view
     }
 }
 

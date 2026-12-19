@@ -28,12 +28,6 @@ public struct TopicFeedView: View {
         return LocalizedStringResource("Latest", comment: "Topic feed sort segment showing most recent posts")
       }
     }
-    var sortKey: String {
-      switch self {
-      case .top: return "top"
-      case .latest: return SearchSort.latest.searchPostsV2Value
-      }
-    }
   }
 
   @State private var selectedTab: Tab = .top

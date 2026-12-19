@@ -30,7 +30,6 @@ struct NotificationsView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private let hostsNavigationStack: Bool
-  private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
 
   init(appState: AppState, hostsNavigationStack: Bool = true) {
     self.hostsNavigationStack = hostsNavigationStack
@@ -228,14 +227,6 @@ struct NotificationsView: View {
   private var notificationsLeadingPlacement: ToolbarItemPlacement {
     #if os(iOS)
     .topBarLeading
-    #else
-    .automatic
-    #endif
-  }
-
-  private var notificationsTrailingPlacement: ToolbarItemPlacement {
-    #if os(iOS)
-    .topBarTrailing
     #else
     .automatic
     #endif
@@ -1594,7 +1585,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: isGif ? .gif : .image,
-            totalCount: images.images.count
           ))
         }
       }
@@ -1609,7 +1599,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .image,
-            totalCount: galleryImages.count
           ))
         }
       }
@@ -1621,7 +1610,6 @@ struct NotificationCard: View, Equatable {
         thumbnails.append(MediaThumbnailInfo(
           url: thumbURL,
           mediaType: .video,
-          totalCount: 1
         ))
       }
       
@@ -1632,7 +1620,6 @@ struct NotificationCard: View, Equatable {
         thumbnails.append(MediaThumbnailInfo(
           url: thumbURL,
           mediaType: .external,
-          totalCount: 1
         ))
       }
       
@@ -1648,7 +1635,6 @@ struct NotificationCard: View, Equatable {
             thumbnails.append(MediaThumbnailInfo(
               url: thumbURL,
               mediaType: isGif ? .gif : .image,
-              totalCount: images.images.count
             ))
           }
         }
@@ -1662,7 +1648,6 @@ struct NotificationCard: View, Equatable {
             thumbnails.append(MediaThumbnailInfo(
               url: thumbURL,
               mediaType: .image,
-              totalCount: galleryImages.count
             ))
           }
         }
@@ -1673,7 +1658,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .video,
-            totalCount: 1
           ))
         }
         
@@ -1683,7 +1667,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .external,
-            totalCount: 1
           ))
         }
         
@@ -1722,7 +1705,6 @@ struct NotificationIcon: View {
 struct MediaThumbnailInfo {
   let url: URL
   let mediaType: MediaType
-  let totalCount: Int
   
   enum MediaType {
     case image
@@ -1859,7 +1841,6 @@ struct AvatarStack: View {
   }
   let notifications: [AppBskyNotificationListNotifications.Notification]
   var onInspectActors: (() -> Void)? = nil
-  @Environment(AppState.self) private var appState: AppState
   @Environment(\.catbirdTheme) private var theme
 
   var body: some View {

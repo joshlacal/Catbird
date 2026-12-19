@@ -16,6 +16,7 @@ struct ThreadViewMainPostView: View, Equatable {
   }
 
   let post: EquatableBox<AppBskyFeedDefs.PostView>
+  // periphery:ignore - kept so callers share the thread row initializer; the anchor post draws no line.
   let showLine: Bool
   let appState: AppState
   let visibilityContext: PostVisibilityContext
@@ -771,6 +772,7 @@ private struct ThreadMainPostOptionsMenu: View {
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
+  // periphery:ignore - read by the macOS build of this menu.
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
 
@@ -1164,18 +1166,6 @@ private struct ThreadMainPostActions: View {
     )
     .padding(.leading, 15)
     .padding(.trailing, 9)
-  }
-}
-
-/// Truncates the string to a specified maximum length, appending a trailing indicator if needed.
-extension String {
-  func truncated(to length: Int, trailing: String = "...") -> String {
-    // If the string exceeds the max length, return a substring with trailing text
-    if self.count > length {
-      return self.prefix(length) + trailing
-    } else {
-      return self
-    }
   }
 }
 

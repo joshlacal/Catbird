@@ -41,23 +41,10 @@ struct PostHeaderView: View {
 
     private enum Timestamp {
         case date(Date)
-        case formatted(String, String)
-    }
-
-    private var suppliedMetadataColor: Color?
-
-    init(displayName: String, handle: String, timeText: String, accessibleTime: String,
-         verificationKind: VerificationBadgeKind?, metadataColor: Color) {
-        self.displayName = displayName
-        self.handle = handle
-        self.timestamp = .formatted(timeText, accessibleTime)
-        self.verificationKind = verificationKind
-        self.suppliedMetadataColor = metadataColor
     }
 
     private var timeLabels: (String, String) {
         switch timestamp {
-        case .formatted(let short, let accessible): return (short, accessible)
         case .date(let date):
             let short = shortTimeAgoString(from: date)
             return (short, voiceOverEnabled ? formatTimeAgo(from: date, forAccessibility: true) : short)
@@ -79,7 +66,6 @@ struct PostHeaderView: View {
 
     /// Matches the theme-aware secondary text used by "in reply to" and the menu glyph.
     private var metadataColor: Color {
-        if let suppliedMetadataColor { return suppliedMetadataColor }
         guard let appState else { return .secondary }
         return Color.adaptiveText(
             appState: appState, themeManager: appState.themeManager,

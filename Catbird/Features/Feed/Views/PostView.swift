@@ -223,8 +223,6 @@ struct PostView: View, Identifiable {
 
   // Using design tokens for consistent spacing
   fileprivate static let baseUnit: CGFloat = 3
-  private static let avatarSize: CGFloat = AvatarSize.lg  // 48pt
-  private static let avatarContainerWidth: CGFloat = AvatarSize.lg + Space.sm  // 56pt
 
   // MARK: - Initialization
   init(
@@ -557,21 +555,6 @@ struct PostView: View, Identifiable {
     // Observable setters notify even for an unchanged value, which re-renders the row.
     if postState.currentUserDid != appState.userDID {
       postState.currentUserDid = appState.userDID
-    }
-  }
-
-  /// Get the final avatar URL with fallback handling
-  private func getFinalAvatarURL() -> URL? {
-    // Use postState.currentPost
-    return postState.currentPostBox.value.author.finalAvatarURL()
-  }
-
-  /// Prefetch the avatar image for better performance
-  private func prefetchAvatar() async {
-    guard let finalAvatarURL = getFinalAvatarURL(), !postState.isAvatarLoaded else { return }
-    let request = ImageRequestFactory.avatar(finalAvatarURL, pointSize: Self.avatarSize, scale: 2.0)
-    if request != nil {
-      await ImageLoadingManager.shared.startPrefetching(urls: [finalAvatarURL])
     }
   }
 }
@@ -928,6 +911,7 @@ private struct PostContentLayout: View {
   }
   #endif
 
+  // periphery:ignore - shown by the macOS build, which uses the SwiftUI options menu.
   private var swiftUIPostOptionsMenu: some View {
     Menu {
       if visibilityContext == .public, CopilotAvailability.isAvailable {

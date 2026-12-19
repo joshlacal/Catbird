@@ -236,6 +236,7 @@ extension NativeFeedRowSupport {
     ) == nil
   }
 
+    // periphery:ignore:parameters policy
   private static func unsupportedPostReason(
     postView: AppBskyFeedDefs.PostView,
     feedPost: AppBskyFeedPost,

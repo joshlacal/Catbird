@@ -143,6 +143,7 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
       self.isDrawerOpen = isDrawerOpen
     }
 
+      // periphery:ignore:parameters view
     func canRecognizeGesture(in view: UIView) -> Bool {
       return canOpen()
     }
@@ -828,10 +829,6 @@ final class ProgressiveBlurUIView: UIView {
       } ?? UICubicTimingParameters(animationCurve: .easeOut)
     }
   }
-
-enum SideDrawerConstants {
-  static let drawerInnerInset: CGFloat = 12
-}
 #endif
 
 // MARK: - Environment Key
