@@ -37,11 +37,17 @@ final class FeedPostHeaderLineView: UIView {
   private var appliedTimeText: NSAttributedString?
   private var lastTimeAccessibilityLabel: String?
 
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var nameLabelForTesting: UILabel { nameLabel }
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var handleLabelForTesting: UILabel { handleLabel }
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var timeLabelForTesting: UILabel { timeLabel }
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var badgeViewForTesting: UIImageView { badgeView }
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var automationBadgeViewForTesting: UIImageView? { automationBadgeView }
+  // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var pronounsLabelForTesting: UIView? { pronounsLabel }
 
   /// Custom actions VoiceOver offers on the name element, such as the row's "Open post".
@@ -80,6 +86,7 @@ final class FeedPostHeaderLineView: UIView {
   ///     frames; `0` when the view spans the row's content view.
   ///   - hideVerificationBadges: The user's "hide verification badges" preference. The badge
   ///     is also hidden when `verification` or the layout's badge frame is `nil`.
+  // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
   func configure(
     _ layout: FeedRowLayout, displayName: String, handle: String, timeText: String,
     timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
