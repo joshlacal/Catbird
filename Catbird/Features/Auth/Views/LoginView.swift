@@ -197,6 +197,8 @@ struct LoginView: View {
                   emote: loginBirdEmote,
                   attention: loginBirdAttention,
                   greetsOnAppear: !arrivesFromLoadingScreen,
+                  // The launch art already shows him perched. Otherwise he flies in.
+                  arrival: arrivesFromLoadingScreen ? .perched : .fliesIn,
                   onAwake: {
                     signInBirdIsLive = true
                     finishLaunchHandoffIfReady()
