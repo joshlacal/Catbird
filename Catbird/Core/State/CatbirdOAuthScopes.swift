@@ -10,11 +10,10 @@ import Petrel
 /// the wire (Nest owns gateway initial scopes via `CATBIRD__OAUTH__INITIAL_SCOPES`).
 ///
 /// For any direct/non-gateway OAuth flow against `clientID`, `defaultSignInProfile`
-/// stays `.legacy` until `https://catbird.blue/oauth-client-metadata.json` on
-/// netcup publishes the granular scopes below. Once metadata is live, flip
-/// `defaultSignInProfile` to `.granular` (or enable immediately for testing via
-/// `UserDefaults` key `catbird.oauth.useGranularSignInScopes` or env var
-/// `CATBIRD_OAUTH_GRANULAR_SCOPES=1`).
+/// is `.granular`, matching Nest's default. `https://catbird.blue/oauth-client-metadata.json`
+/// must list every scope below (exact strings). Opt back into the legacy catch-all with
+/// `UserDefaults` key `catbird.oauth.useGranularSignInScopes = false` or env var
+/// `CATBIRD_OAUTH_GRANULAR_SCOPES=0`.
 public enum CatbirdOAuthScopes: Sendable {
   /// Selects which base sign-in scope list `makeConfiguration` produces.
   public enum SignInProfile: String, Sendable, Equatable, CaseIterable {
@@ -33,9 +32,9 @@ public enum CatbirdOAuthScopes: Sendable {
   /// Process environment variable (`1` / `true`) to opt into granular scopes at runtime.
   public static let granularScopesEnvironmentKey = "CATBIRD_OAUTH_GRANULAR_SCOPES"
 
-  /// Live-safe default until `https://catbird.blue/oauth-client-metadata.json`
-  /// publishes `granularSignInScopes`.
-  public static let defaultSignInProfile: SignInProfile = .legacy
+  /// Granular permissions by default (2026-12-18); `.legacy` stays available as a
+  /// runtime opt-out and as Nest's fallback for servers without permission sets.
+  public static let defaultSignInProfile: SignInProfile = .granular
 
   /// Legacy sign-in scopes used before granular permission sets are published
   /// in client metadata and as a fallback for older PDS releases.
@@ -46,26 +45,41 @@ public enum CatbirdOAuthScopes: Sendable {
   ]
 
   /// Granular sign-in scopes replacing `transition:generic` and `transition:chat.bsky`
-  /// (`docs/execution-plans/2026-12-01-granular-sign-in-scopes.md`).
+  /// (`docs/execution-plans/2026-12-01-granular-sign-in-scopes.md`). Kept identical to
+  /// Nest's `GRANULAR_INITIAL_SCOPES` (`nest/catbird/src/config/mod.rs`).
   ///
   /// Notes:
-  /// - Video upload RPCs (`app.bsky.video.getUploadLimits`, `app.bsky.video.uploadVideo`)
-  ///   use `aud=*` because ATProto's `rpc:` scope grammar requires `*` or `did#fragment`
-  ///   (`isAtprotoDidRefAbsolute` rejects bare `did:web:video.bsky.app`), and
-  ///   `getServiceAuth` is invoked with bare `aud = "did:web:video.bsky.app"`.
+  /// - Permission sets (`include:`) need a concrete `did#service` audience, so Bluesky's
+  ///   sets cover the Bluesky AppView and chat service only. Calls that go anywhere else
+  ///   get an `rpc:` scope with `aud=*`: feed-generator interactions (`#bsky_fg`), post
+  ///   edit history (not in `app.bsky.authFullApp`), video upload service tokens (bare
+  ///   `did:web:video.bsky.app`), reports and the Moderation Inbox (any labeler).
+  /// - Other AppViews are granted per preset through `GatewayPermission` upgrades.
   /// - Encrypted chat keeps `rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls`
   ///   until the `blue.catbird.chat.authFull` lexicon record is published on
-  ///   `pds.catbird.blue` (the `_lexicon.chat.catbird.blue` TXT record alone does
-  ///   not make `include:blue.catbird.chat.authFull` resolvable).
+  ///   `pds.catbird.blue`.
   public static let granularSignInScopes: [String] = [
     "atproto",
     "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview",
     "include:chat.bsky.authFullChatClient?aud=did:web:api.bsky.chat%23bsky_chat",
     "blob:*/*",
-    "rpc:com.atproto.moderation.createReport?aud=*",
+    "rpc:app.bsky.feed.getPostVersions?aud=*",
+    "rpc:app.bsky.feed.sendInteractions?aud=*",
     "rpc:app.bsky.video.getUploadLimits?aud=*",
     "rpc:app.bsky.video.uploadVideo?aud=*",
     "rpc:com.atproto.repo.uploadBlob?aud=*",
+    "rpc:com.atproto.moderation.createReport?aud=*",
+    "rpc:tools.ozone.inbox.appealActionedSubject?aud=*",
+    "rpc:tools.ozone.inbox.getAccountStatus?aud=*",
+    "rpc:tools.ozone.inbox.getActionedSubject?aud=*",
+    "rpc:tools.ozone.inbox.getNotificationPreferences?aud=*",
+    "rpc:tools.ozone.inbox.getReport?aud=*",
+    "rpc:tools.ozone.inbox.getUnreadCount?aud=*",
+    "rpc:tools.ozone.inbox.listActionedSubjects?aud=*",
+    "rpc:tools.ozone.inbox.listNotifications?aud=*",
+    "rpc:tools.ozone.inbox.listReports?aud=*",
+    "rpc:tools.ozone.inbox.putNotificationPreferences?aud=*",
+    "rpc:tools.ozone.inbox.updateSeen?aud=*",
     "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
     "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
     "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
@@ -170,6 +184,6 @@ public enum CatbirdOAuthScopes: Sendable {
     _ permission: GatewayPermission,
     in grantedScopes: Set<String>
   ) -> Bool {
-    grantedScopes.contains(permission.rawValue)
+    grantedScopes.contains(permission.rawValue) || permission.isGranted(by: grantedScopes)
   }
 }
