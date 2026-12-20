@@ -111,7 +111,7 @@ extension NotificationService {
     content.categoryIdentifier = ""
     content.targetContentIdentifier = nil
     #if os(iOS)
-    content.launchImageName = ""
+      content.launchImageName = ""
     #endif
     var info: [AnyHashable: Any] = [
       copy.reasonKey: true,
