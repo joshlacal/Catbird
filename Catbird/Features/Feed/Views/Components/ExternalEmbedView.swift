@@ -185,8 +185,7 @@ struct ExternalEmbedView: View {
     }
     private var mediaMaximumHeight: CGFloat {
         #if os(iOS)
-        let viewportHeight = containerViewportSize?.height
-            ?? (hostingWindowSize.height > 0 ? hostingWindowSize.height : UIScreen.main.bounds.height)
+      let viewportHeight = containerViewportSize?.height ?? hostingWindowSize.height
         return ContainerLayoutMetrics.externalMediaHeight(viewportHeight: viewportHeight)
         #else
         return min(PlatformScreenInfo.height * 0.6, 500)
@@ -1122,6 +1121,7 @@ extension URL {
     }
 }
 
+#if DEBUG
 #Preview("External Embed") {
   AsyncPreviewContent { appState in
     ExternalEmbedPreviewLoader(appState: appState)
@@ -1150,3 +1150,4 @@ private struct ExternalEmbedPreviewLoader: View {
     }
   }
 }
+#endif

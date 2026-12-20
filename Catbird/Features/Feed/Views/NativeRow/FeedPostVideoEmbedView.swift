@@ -225,7 +225,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     VideoCoordinator.shared.appSettings = appSettings
 
     if let model = videoModel, activePlayer != nil {
-      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
       return
     }
     guard autoplayEnabled || video.isGif else { return }
@@ -280,6 +280,21 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
   /// Releases decoded poster references for an unconfigured reused cell (`clearContent()`).
   func clearImages() {
     if posterImageView.image != nil { posterImageView.image = nil }
+  }
+
+  /// Resolves this video view as the UIKit zoom source when it still hosts `expectedModelID`.
+  func zoomSourceView(expectedModelID: String) -> UIView? {
+    guard !isHidden, window != nil,
+          content?.modelID == expectedModelID else {
+      return nil
+    }
+    return self
+  }
+
+  func makeZoomSource(for modelID: String) -> NativeRowMediaZoomSource {
+    NativeRowMediaZoomSource { [weak self] _ in
+      self?.zoomSourceView(expectedModelID: modelID)
+    }
   }
 
   // MARK: - Layout
@@ -396,7 +411,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       if !VideoCoordinator.shared.isRegistered(model.id) {
         VideoCoordinator.shared.register(model, player: player)
       }
-      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+      VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
       if forcePlay {
         VideoCoordinator.shared.forcePlayVideo(model.id)
       }
@@ -464,7 +479,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     if let appSettingsRef { VideoCoordinator.shared.appSettings = appSettingsRef }
     if model.isMuted { AudioSessionManager.shared.configureForSilentPlayback() }
     VideoCoordinator.shared.register(model, player: player)
-    VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate)
+    VideoCoordinator.shared.updateVisibility(true, for: model.id, postDate: video.postDate, anchor: self)
     if forcePlay {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     }

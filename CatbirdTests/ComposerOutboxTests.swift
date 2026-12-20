@@ -1,0 +1,768 @@
+#if os(iOS)
+import Foundation
+import Petrel
+import Testing
+@testable import Catbird
+
+@Suite("Post composer retry error classification")
+struct PostComposerErrorClassifierTests {
+  @Test("Classifies offline, URLError, timeout, rate-limit, and HTTP 5xx as transient")
+  func transientErrors() {
+    #expect(PostComposerErrorClassifier.classify(URLError(.notConnectedToInternet)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(URLError(.networkConnectionLost)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(URLError(.timedOut)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(URLError(.cannotFindHost)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.timeout) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(500)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(503)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(408)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(429)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(PostComposerUploadError.badResponse(502)) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Petrel.NetworkError.requestFailed) == .transient)
+    #expect(PostComposerErrorClassifier.classify(Petrel.NetworkError.serverError(code: 504, message: "timeout")) == .transient)
+    #expect(PostComposerErrorClassifier.classify(VideoMultipartError.transferTimedOut) == .transient)
+    #expect(PostComposerErrorClassifier.classify(VideoMultipartError.processingTimedOut) == .transient)
+    #expect(PostComposerErrorClassifier.classify(VideoMultipartError.startUncertain) == .transient)
+
+    let genericError = NSError(domain: "UnknownTransport", code: -1)
+    #expect(PostComposerErrorClassifier.classify(genericError, isOffline: true) == .transient)
+  }
+
+  @Test("Classifies auth, validation, age-gate, blob-limit, and Circle rules as terminal")
+  func terminalErrors() {
+    #expect(PostComposerErrorClassifier.classify(PlatformAgeAccess.AccessError.restricted(.generalContent)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(CircleError.invalidParameter("Unsupported in Circles")) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.clientNotInitialized) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.invalidCredentials) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.invalidSession) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(400)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(401)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(403)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.badResponse(404)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(PostComposerUploadError.badResponse(413)) == .terminal)
+    #expect(
+      PostComposerErrorClassifier.classify(
+        VideoMultipartError.processingFailed(code: "pds_upload_unsupported_blob_size", message: "too big")
+      ) == .terminal
+    )
+    #expect(PostComposerErrorClassifier.classify(VideoUploadError.tooLarge) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(VideoUploadError.processingTimeout) == .transient)
+    #expect(PostComposerErrorClassifier.classify(NSError(domain: "PostError", code: 0)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(NSError(domain: "ComposerEditingSession", code: 1)) == .terminal)
+    #expect(PostComposerErrorClassifier.classify(NSError(domain: "ComposerMedia", code: 1)) == .terminal)
+  }
+
+  @Test("Classifies cancellations separately so they neither enqueue nor show errors")
+  func cancelledErrors() {
+    #expect(PostComposerErrorClassifier.classify(CancellationError()) == .cancelled)
+    #expect(PostComposerErrorClassifier.classify(URLError(.cancelled)) == .cancelled)
+    #expect(PostComposerErrorClassifier.classify(Catbird.AuthError.cancelled) == .cancelled)
+  }
+}
+
+@Suite("ComposerOutbox persistence, isolation, draining, and janitor protection")
+@MainActor
+struct ComposerOutboxTests {
+  private func makeTempQueueURL() throws -> (dir: URL, file: URL) {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ComposerOutboxTests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return (dir, dir.appendingPathComponent("composer_outbox.json"))
+  }
+
+  private func sampleDraft(
+    text: String = "Hello from subway tunnel #catbird",
+    parentURI: String? = "at://did:plc:parent/app.bsky.feed.post/3kparent",
+    quotedURI: String? = "at://did:plc:quoted/app.bsky.feed.post/3kquoted",
+    quotedCID: String? = "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+    isThread: Bool = false
+  ) -> PostComposerDraft {
+    let entries: [CodableThreadEntry]
+    if isThread {
+      var first = ThreadEntry()
+      first.text = "\(text) (1/2)"
+      first.hashtags = ["catbird"]
+      first.outlineTags = ["catbird"]
+      first.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
+      first.draftQuotedPostURI = quotedURI
+      first.draftQuotedPostCID = quotedCID
+
+      var second = ThreadEntry()
+      second.text = "\(text) (2/2)"
+      second.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
+
+      entries = [
+        CodableThreadEntry(from: first, parentPost: nil, quotedPost: nil, parentPostURI: parentURI),
+        CodableThreadEntry(from: second, parentPost: nil, quotedPost: nil),
+      ]
+    } else {
+      entries = []
+    }
+
+    return PostComposerDraft(
+      postText: text,
+      mediaItems: [],
+      videoItem: nil,
+      selectedGif: nil,
+      selectedLanguages: [LanguageCodeContainer(languageCode: "en")],
+      selectedLabels: [],
+      outlineTags: ["catbird"],
+      threadEntries: entries,
+      isThreadMode: isThread,
+      currentThreadIndex: 0,
+      parentPostURI: parentURI,
+      quotedPostURI: quotedURI,
+      quotedPostCID: quotedCID,
+      hasDraftInteractionSettings: true
+    )
+  }
+
+    @Test("A write failure does not leave an in-memory post eligible for automatic retry")
+    func failedEnqueueRollsBack() async throws {
+      let (dir, file) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      // A file in the directory path makes the write fail even on a writable simulator.
+      try Data().write(to: file)
+      let outbox = ComposerOutbox(queueURL: file.appendingPathComponent("queue.json"))
+      let account = "did:plc:alice"
+      let item = await outbox.enqueue(draft: sampleDraft(), accountDID: account, recordKeys: ["one"])
+      #expect(item == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(!outbox.hasRetryableItems(for: account))
+    }
+
+    @Test("The public outbox refuses local polls and Circle drafts")
+    func localAndPrivateDraftsCannotBeQueued() throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      let account = "did:plc:alice"
+      var poll = sampleDraft()
+      poll.poll = CatbirdPollDraft()
+      var circle = sampleDraft()
+      let destination = """
+        {"accountDID":"did:plc:alice","spaceURI":"at:space/did:plc:alice/blue.catbird.circle/example",
+         "circleID":"example","name":"Friends","ownerDID":"did:plc:alice"}
+        """
+      circle.circleDestination = try JSONDecoder().decode(CircleDraftDestination.self, from: Data(destination.utf8))
+      let localItem = outbox.enqueuePrepared(draft: poll, accountDID: account, recordKeys: ["one"])
+      let privateItem = outbox.enqueuePrepared(draft: circle, accountDID: account, recordKeys: ["two"])
+      #expect(localItem == nil)
+      #expect(privateItem == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(!FileManager.default.fileExists(atPath: queueURL.path))
+    }
+
+    @Test("Persists full PostComposerDraft snapshots and pre-assigned record keys across reload")
+  func persistenceRoundTrip() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    let draft = sampleDraft(isThread: true)
+    let expectedRecordIDs = ["3loutboxtid0001", "3loutboxtid0002"]
+
+      let enqueuedResult = await outbox.enqueue(
+      draft: draft,
+      accountDID: "did:plc:alice",
+      recordKeys: expectedRecordIDs
+    )
+      let enqueued = try #require(enqueuedResult)
+
+    let reloaded = ComposerOutbox(queueURL: queueURL)
+    let aliceItems = reloaded.items(for: "did:plc:alice")
+    #expect(aliceItems.count == 1)
+    let restored = try #require(aliceItems.first)
+    #expect(restored.id == enqueued.id)
+    #expect(restored.accountDID == "did:plc:alice")
+    #expect(restored.recordKeys == expectedRecordIDs)
+    #expect(restored.draft == draft)
+    #expect(restored.isThread)
+    #expect(restored.status == .pending)
+  }
+
+  @Test("Filters and skips items belonging to other accounts until that account is active")
+  func multiAccountIsolation() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+      let aliceItemResult = await outbox.enqueue(
+      draft: sampleDraft(text: "Alice post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lalice0000001"]
+    )
+      let aliceItem = try #require(aliceItemResult)
+      let bobItemResult = await outbox.enqueue(
+      draft: sampleDraft(text: "Bob post"),
+      accountDID: "did:plc:bob",
+      recordKeys: ["3lbob000000001"]
+    )
+      let bobItem = try #require(bobItemResult)
+
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [aliceItem.id])
+    #expect(outbox.items(for: "did:plc:bob").map(\.id) == [bobItem.id])
+
+    var publishedDIDs: [String] = []
+    await outbox.processAll(
+      accountDID: "did:plc:bob",
+      publish: { item in
+        publishedDIDs.append(item.accountDID)
+      },
+      cleanupMedia: { _ in }
+    )
+
+    #expect(publishedDIDs == ["did:plc:bob"])
+    #expect(outbox.items(for: "did:plc:bob").isEmpty)
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [aliceItem.id])
+  }
+
+  @Test("NetworkMonitor reconnection triggers draining with pre-assigned record keys and feedback")
+  func reconnectDrainingAndIdempotentKeys() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let monitor = NetworkMonitor(startMonitoring: false)
+    monitor.apply(.init(isConnected: false, connectionType: .none))
+    #expect(!monitor.isConnected)
+    #expect(monitor.restorationGeneration == 0)
+
+    var feedbackCount = 0
+    let outbox = ComposerOutbox(
+      queueURL: queueURL,
+      isConnectedProvider: { monitor.isConnected },
+      feedbackHandler: { feedbackCount += 1 }
+    )
+    let expectedTID = "3lidempotent01"
+      let enqueuedResult = await outbox.enqueue(
+      draft: sampleDraft(text: "Queued offline"),
+      accountDID: "did:plc:alice",
+      recordKeys: [expectedTID]
+    )
+      let enqueued = try #require(enqueuedResult)
+
+    var receivedKeys: [[String]] = []
+    // Reconnect network -> restorationGeneration advances -> drain runs.
+    monitor.apply(.init(isConnected: true, connectionType: .wifi))
+    #expect(monitor.restorationGeneration == 1)
+
+    if monitor.isConnected && monitor.restorationGeneration > 0 {
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        publish: { item in
+          receivedKeys.append(item.recordKeys)
+        },
+        cleanupMedia: { _ in }
+      )
+    }
+
+    #expect(receivedKeys == [[expectedTID]])
+    #expect(outbox.items(for: "did:plc:alice").isEmpty)
+    #expect(!outbox.hasPendingItems)
+    #expect(feedbackCount == 1)
+    #expect(enqueued.recordKeys == [expectedTID])
+  }
+
+  @Test("Transient failures schedule exponential backoff and pause after retry cap; terminal failures pause immediately")
+  func backoffRetryCapAndTerminalPause() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    var clock = Date(timeIntervalSince1970: 1_700_000_000)
+    let outbox = ComposerOutbox(
+      queueURL: queueURL,
+      now: { clock },
+      isConnectedProvider: { true },
+      feedbackHandler: {}
+    )
+
+      let transientItemResult = await outbox.enqueue(
+      draft: sampleDraft(text: "Flaky post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lflaky0000001"]
+    )
+      let transientItem = try #require(transientItemResult)
+
+    for attempt in 1...ComposerOutbox.maxRetryAttempts {
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        publish: { _ in throw URLError(.timedOut) },
+        cleanupMedia: { _ in }
+      )
+      let current = try #require(outbox.items.first(where: { $0.id == transientItem.id }))
+      #expect(current.attemptCount == attempt)
+      if attempt < ComposerOutbox.maxRetryAttempts {
+        #expect(current.status == .pending)
+        let expectedDelay = ComposerOutbox.backoffDelay(forAttempt: attempt)
+        #expect(current.nextRetryAt == clock.addingTimeInterval(expectedDelay))
+        // Advance clock past backoff window for next attempt.
+        clock = clock.addingTimeInterval(expectedDelay + 1)
+      } else {
+        #expect(current.status == .paused)
+        #expect(current.nextRetryAt == nil)
+      }
+    }
+
+      let terminalItemResult = await outbox.enqueue(
+      draft: sampleDraft(text: "Blocked post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lblocked00001"]
+    )
+      let terminalItem = try #require(terminalItemResult)
+    await outbox.processAll(
+      accountDID: "did:plc:alice",
+      targetItemID: terminalItem.id,
+      publish: { _ in throw PlatformAgeAccess.AccessError.restricted(.generalContent) },
+      cleanupMedia: { _ in }
+    )
+    let paused = try #require(outbox.items.first(where: { $0.id == terminalItem.id }))
+    #expect(paused.status == .paused)
+    #expect(paused.attemptCount == 0)
+    #expect(paused.lastErrorMessage != nil)
+  }
+
+  @Test("DraftImageFileJanitor keeps photos referenced by pending outbox items and cleans them up after publish or discard")
+  func mediaJanitorProtectionAndCleanup() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let publishedPhoto = try sandbox.managedFile()
+    let discardedPhoto = try sandbox.managedFile()
+    let outbox = ComposerOutbox(
+      queueURL: sandbox.outboxQueue,
+      isConnectedProvider: { true },
+      feedbackHandler: {}
+    )
+
+      let itemToPublishResult = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: publishedPhoto),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lphoto0000001"]
+    )
+      let itemToPublish = try #require(itemToPublishResult)
+      let itemToDiscardResult = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: discardedPhoto),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lphoto0000002"]
+    )
+      let itemToDiscard = try #require(itemToDiscardResult)
+
+    // Both photos are protected in memory (LiveDraftMediaReferences) and on disk (composer_outbox.json).
+    #expect(outbox.heldDraftMediaURLStrings.contains(publishedPhoto.absoluteString))
+    #expect(outbox.heldDraftMediaURLStrings.contains(discardedPhoto.absoluteString))
+    let protectedOutcome = await sandbox.janitor().removeUnreferenced([
+      publishedPhoto.absoluteString,
+      discardedPhoto.absoluteString,
+    ])
+    #expect(protectedOutcome.removed.isEmpty)
+    #expect(DraftPhotoSandbox.exists(publishedPhoto))
+    #expect(DraftPhotoSandbox.exists(discardedPhoto))
+
+    // Publishing itemToPublish removes it from composer_outbox.json and cleans up its photo.
+    var publishedCleanupURLs: Set<String> = []
+    await outbox.processAll(
+      accountDID: "did:plc:alice",
+      targetItemID: itemToPublish.id,
+      publish: { _ in },
+      cleanupMedia: { urls in
+        publishedCleanupURLs.formUnion(urls)
+      }
+    )
+    _ = await sandbox.janitor().removeUnreferenced(publishedCleanupURLs)
+    #expect(!DraftPhotoSandbox.exists(publishedPhoto))
+    #expect(DraftPhotoSandbox.exists(discardedPhoto))
+
+    // Discarding itemToDiscard removes it and cleans up its photo.
+    var discardedCleanupURLs: Set<String> = []
+    outbox.discard(id: itemToDiscard.id) { urls in
+      discardedCleanupURLs.formUnion(urls)
+    }
+    _ = await sandbox.janitor().removeUnreferenced(discardedCleanupURLs)
+    #expect(!DraftPhotoSandbox.exists(discardedPhoto))
+    #expect(outbox.items.isEmpty)
+  }
+
+  @Test("DraftsListView shows Outbox instead of emptyState when pending outbox items exist")
+  func draftsEmptyStateVisibilityAccountsForOutbox() {
+    #expect(
+      DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: true
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 1,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !DraftsListView.shouldShowEmptyState(
+        savedDraftsCount: 0,
+        hasMinimizedDraft: true,
+        hasPendingOutboxItems: false
+      )
+    )
+  }
+
+  @Test("Banner mode and Drafts Retry All threshold switch at two queued items")
+  func bannerModeAndRetryAllThreshold() {
+    #expect(ComposerOutboxBannerMode.mode(for: 0) == .hidden)
+    #expect(ComposerOutboxBannerMode.mode(for: 1) == .singleItem)
+    #expect(ComposerOutboxBannerMode.mode(for: 2) == .multiItem)
+    #expect(ComposerOutboxBannerMode.mode(for: 5) == .multiItem)
+
+    #expect(!OutboxItemPresentation.showsRetryAll(for: 0))
+    #expect(!OutboxItemPresentation.showsRetryAll(for: 1))
+    #expect(OutboxItemPresentation.showsRetryAll(for: 2))
+    #expect(OutboxItemPresentation.showsRetryAll(for: 3))
+  }
+
+  @Test("OutboxItemPresentation maps status badges, paused errors, and sending control disabling")
+  func outboxItemPresentationStates() {
+    let draft = sampleDraft(text: "Offline note", isThread: true)
+
+    let pendingItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lpending00001", "3lpending00002"],
+      status: .pending,
+      lastErrorMessage: "Transient timeout"
+    )
+    let pendingPresentation = OutboxItemPresentation(item: pendingItem)
+    #expect(pendingPresentation.statusTitle == "Waiting to send")
+    #expect(pendingPresentation.statusTone == .info)
+    #expect(!pendingPresentation.areControlsDisabled)
+    #expect(pendingPresentation.pausedErrorMessage == nil)
+
+    let sendingItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lsending00001", "3lsending00002"],
+      status: .sending
+    )
+    let sendingPresentation = OutboxItemPresentation(item: sendingItem)
+    #expect(sendingPresentation.statusTitle == "Sending…")
+    #expect(sendingPresentation.statusTone == .accent)
+    #expect(sendingPresentation.areControlsDisabled)
+    #expect(sendingPresentation.pausedErrorMessage == nil)
+
+    let pausedItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: draft,
+      recordKeys: ["3lpaused000001", "3lpaused000002"],
+      status: .paused,
+      lastErrorMessage: "Upload failed. Check your connection and try again."
+    )
+    let pausedPresentation = OutboxItemPresentation(item: pausedItem)
+    #expect(pausedPresentation.statusTitle == "Paused")
+    #expect(pausedPresentation.statusTone == .warning)
+    #expect(!pausedPresentation.areControlsDisabled)
+    #expect(pausedPresentation.pausedErrorMessage == "Upload failed. Check your connection and try again.")
+  }
+
+  @Test("Confirmed discard copy explains removal of queued post and attached media")
+  func confirmedDiscardCopyExplainsMediaRemoval() throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let textOnly = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: sampleDraft(text: "Text only"),
+      recordKeys: ["3ltext00000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.title == "Discard Queued Post?")
+    #expect(ComposerOutboxDiscardCopy.confirmButtonTitle == "Discard Post")
+    #expect(ComposerOutboxDiscardCopy.message(for: textOnly).contains("attached media"))
+
+    let photo1 = try sandbox.managedFile()
+    let onePhoto = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: DraftPhotoSandbox.draft(naming: photo1),
+      recordKeys: ["3lphoto1000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.message(for: onePhoto).contains("attached photo"))
+
+    let photo2 = try sandbox.managedFile()
+    let twoPhotoDraft = PostComposerDraft(
+      postText: "Ferry sunset",
+      mediaItems: [
+        DraftPhotoSandbox.draft(naming: photo1).mediaItems[0],
+        DraftPhotoSandbox.draft(naming: photo2).mediaItems[0]
+      ],
+      videoItem: nil,
+      selectedGif: nil,
+      selectedLanguages: [],
+      selectedLabels: [],
+      outlineTags: [],
+      threadEntries: [],
+      isThreadMode: false,
+      currentThreadIndex: 0,
+      parentPostURI: nil,
+      quotedPostURI: nil
+    )
+    let twoPhotos = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: twoPhotoDraft,
+      recordKeys: ["3lphoto2000001"]
+    )
+    #expect(ComposerOutboxDiscardCopy.message(for: twoPhotos).contains("2 attached photos"))
+  }
+
+  @Test("Per-item retry, edit, and confirmed discard operate on item 2 without altering items 1 or 3")
+  func perItemIsolationAcrossThreeQueuedPosts() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let photo1 = try sandbox.managedFile()
+    let photo2 = try sandbox.managedFile()
+    let photo3 = try sandbox.managedFile()
+
+    let outbox = ComposerOutbox(
+      queueURL: sandbox.outboxQueue,
+      isConnectedProvider: { true },
+      feedbackHandler: {}
+    )
+
+      let item1Result = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo1),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem10000001"]
+    )
+      let item1 = try #require(item1Result)
+      let item2Result = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo2),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem20000001"]
+    )
+      let item2 = try #require(item2Result)
+      let item3Result = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo3),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem30000001"]
+    )
+      let item3 = try #require(item3Result)
+
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item2.id, item3.id])
+
+    // Retrying only item 2 targets item 2 and leaves items 1 and 3 queued untouched.
+    var publishedIDs: [UUID] = []
+    await outbox.processAll(
+      accountDID: "did:plc:alice",
+      targetItemID: item2.id,
+      forceRetry: true,
+      publish: { item in
+        publishedIDs.append(item.id)
+        throw PlatformAgeAccess.AccessError.restricted(.generalContent)
+      },
+      cleanupMedia: { _ in }
+    )
+    #expect(publishedIDs == [item2.id])
+    let afterRetry = outbox.items(for: "did:plc:alice")
+    #expect(afterRetry.map(\.id) == [item1.id, item2.id, item3.id])
+    #expect(afterRetry[0].status == .pending)
+    #expect(afterRetry[1].status == .paused)
+    #expect(afterRetry[2].status == .pending)
+
+    // Taking item 2 for editing removes only item 2 and preserves its photo on disk.
+    let taken = outbox.takeForEditing(id: item2.id)
+    #expect(taken?.id == item2.id)
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
+    #expect(DraftPhotoSandbox.exists(photo2))
+
+    // Re-enqueue a replacement item 2 to verify confirmed discard removes only that item and its photo.
+      let replacementItem2Result = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: photo2),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3litem20000002"]
+    )
+      let replacementItem2 = try #require(replacementItem2Result)
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id, replacementItem2.id])
+
+    // Confirmed discard removes replacementItem2 and cleans up photo2 while keeping items 1 and 3 intact.
+    var discardedURLs: Set<String> = []
+    outbox.discard(id: replacementItem2.id) { urls in
+      discardedURLs = urls
+    }
+    _ = await sandbox.janitor().removeUnreferenced(discardedURLs)
+    #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
+    #expect(!DraftPhotoSandbox.exists(photo2))
+    #expect(DraftPhotoSandbox.exists(photo1))
+    #expect(DraftPhotoSandbox.exists(photo3))
+  }
+
+  @Test("Persists composer_outbox.json in Application Support with backup exclusion, 0o600 permissions, and protection")
+  func storageProtectionAndLocation() async throws {
+    let defaultURL = ComposerOutbox.queueFileURL
+    #expect(defaultURL.lastPathComponent == "composer_outbox.json")
+    #expect(defaultURL.deletingLastPathComponent().lastPathComponent == "Catbird")
+    #expect(defaultURL.path.contains("Application Support"))
+
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    _ = await outbox.enqueue(
+      draft: sampleDraft(text: "Private queued post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lprotected001"]
+    )
+
+    #expect(FileManager.default.fileExists(atPath: queueURL.path))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(queueURL))
+    let attributes = try FileManager.default.attributesOfItem(atPath: queueURL.path)
+    let permissions = try #require(attributes[.posixPermissions] as? Int)
+    #expect((permissions & 0o777) == 0o600)
+    #if os(iOS)
+        #if targetEnvironment(simulator)
+          // A simulator may have no protection class. If one is reported, check it.
+          guard attributes[.protectionKey] != nil else { return }
+        #endif
+        let protection = try #require(attributes[.protectionKey] as? FileProtectionType)
+        #expect(protection == .completeUntilFirstUserAuthentication)
+    #endif
+  }
+
+  @Test("Migrates legacy Documents outbox file to protected storage and deletes the legacy file")
+  func legacyMigrationDeletesOldFileAndProtectsNewFile() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let legacyURL = dir.appendingPathComponent("legacy_composer_outbox.json")
+    let legacyItem = ComposerOutboxItem(
+      accountDID: "did:plc:alice",
+      draft: sampleDraft(text: "Legacy queued post"),
+      recordKeys: ["3llegacy000001"],
+      status: .sending
+    )
+    let encoded = try JSONEncoder().encode([legacyItem])
+    try encoded.write(to: legacyURL, options: .atomic)
+
+    let migrated = ComposerOutbox(queueURL: queueURL, legacyQueueURL: legacyURL)
+
+    #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+    #expect(FileManager.default.fileExists(atPath: queueURL.path))
+    #expect(LocalCacheFileProtection.isExcludedFromBackup(queueURL))
+    let attributes = try FileManager.default.attributesOfItem(atPath: queueURL.path)
+    let permissions = try #require(attributes[.posixPermissions] as? Int)
+    #expect((permissions & 0o777) == 0o600)
+    let restored = try #require(migrated.items(for: "did:plc:alice").first)
+    #expect(restored.id == legacyItem.id)
+    #expect(restored.status == .pending)
+  }
+
+  @Test("removeAll(accountDID:) purges only the target account, removes empty queue file, and reports removed media")
+  func removeAllIsAccountScoped() async throws {
+    let sandbox = try DraftPhotoSandbox()
+    defer { sandbox.remove() }
+
+    let alicePhoto = try sandbox.managedFile()
+    let bobPhoto = try sandbox.managedFile()
+    let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue)
+
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: alicePhoto),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lalice0000001"]
+    )
+    _ = await outbox.enqueue(
+      draft: DraftPhotoSandbox.draft(naming: bobPhoto),
+      accountDID: "did:plc:bob",
+      recordKeys: ["3lbob000000001"]
+    )
+
+    var cleanedForAlice: Set<String> = []
+    let removedAliceMedia = outbox.removeAll(accountDID: "did:plc:alice") { urls in
+      cleanedForAlice = urls
+      #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
+    }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForAlice)
+
+    #expect(removedAliceMedia == [alicePhoto.absoluteString])
+    #expect(cleanedForAlice == [alicePhoto.absoluteString])
+    #expect(!DraftPhotoSandbox.exists(alicePhoto))
+    #expect(DraftPhotoSandbox.exists(bobPhoto))
+    #expect(outbox.items(for: "did:plc:bob").count == 1)
+    #expect(FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
+
+    // Removing the last remaining account deletes composer_outbox.json from disk.
+    var cleanedForBob: Set<String> = []
+    outbox.removeAll(accountDID: "did:plc:bob") { urls in
+      cleanedForBob = urls
+    }
+    _ = await sandbox.janitor().removeUnreferenced(cleanedForBob)
+    #expect(outbox.items.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
+    #expect(!DraftPhotoSandbox.exists(bobPhoto))
+  }
+
+  @Test("BGTaskSchedulerManager schedules only when the active authenticated account has retryable outbox items")
+  func bgTaskSchedulingIsScopedToActiveAccount() async throws {
+    let (dir, queueURL) = try makeTempQueueURL()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let outbox = ComposerOutbox(queueURL: queueURL)
+    _ = await outbox.enqueue(
+      draft: sampleDraft(text: "Alice retryable post"),
+      accountDID: "did:plc:alice",
+      recordKeys: ["3lalice0000001"]
+    )
+
+    // No active account -> must cancel, never submit.
+    var submitCount = 0
+    var cancelCount = 0
+    let scheduledWhenSignedOut = BGTaskSchedulerManager.schedule(
+      activeAccountDID: nil,
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledWhenSignedOut)
+    #expect(submitCount == 0)
+    #expect(cancelCount == 1)
+
+    // Active account is Bob (no items), only inactive Alice has retryable items -> must cancel.
+    let scheduledForInactiveOwner = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:bob",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledForInactiveOwner)
+    #expect(submitCount == 0)
+    #expect(cancelCount == 2)
+
+    // Active account is Alice with a retryable item -> must submit.
+    let scheduledForActiveOwner = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:alice",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(scheduledForActiveOwner)
+    #expect(submitCount == 1)
+    #expect(cancelCount == 2)
+
+    // After Alice's outbox is purged, scheduling for Alice must cancel.
+    outbox.removeAll(accountDID: "did:plc:alice")
+    let scheduledAfterPurge = BGTaskSchedulerManager.schedule(
+      activeAccountDID: "did:plc:alice",
+      outbox: outbox,
+      submitRequest: { submitCount += 1 },
+      cancelRequest: { cancelCount += 1 }
+    )
+    #expect(!scheduledAfterPurge)
+    #expect(submitCount == 1)
+    #expect(cancelCount == 3)
+  }
+}
+#endif

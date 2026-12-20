@@ -9,12 +9,10 @@ import UIKit
 import Petrel
 #endif
 
-@available(iOS 16.0, *)
 final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIViewController,
   UICollectionViewDelegateFlowLayout,
   UICollectionViewDataSourcePrefetching {
   typealias Message = DataSource.Message
-  private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatCollectionVC")
 
   // MARK: - Types
 
@@ -85,7 +83,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   /// recomputed through Calendar on every update.
   private var dayStartCache = ChatDayStartCache()
 
-  private var navigationPath: Binding<NavigationPath>
+    private var navigationPath: Binding<CatbirdNavigationPath>
   let dataSource: DataSource
   private weak var appState: AppState?
   private var sceneContext: SceneNavigationContext
@@ -103,6 +101,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   /// The lifted bubble's snapshot, reused for the dismissal preview because the
   /// bubble itself is hidden while its menu is open.
   private var menuPreviewSnapshot: (identity: ChatMessageMenuIdentity, view: UIView)?
+    // periphery:ignore - holds the tap handler alive; it is never read back.
   private var backgroundTap: ChatTranscriptBackgroundTap?
   private let swipeToReply = ChatSwipeToReplyController()
   private var lastSnapshotItems: [Item] = []
@@ -175,6 +174,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   /// Mounts the composer or state bar; created with the view.
   private var composerHost: ChatComposerHost?
+  /// Hands the keyboard this chat's recent messages for reply suggestions.
+  private let smartReply = ChatSmartReplyCoordinator()
   /// Top edge of the mounted composer or state bar, for the new-messages pill.
   private var composerTopAnchor: NSLayoutYAxisAnchor?
   private var lastComposerLayoutWidth: CGFloat = 0
@@ -182,6 +183,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private weak var reactionDetailsController: UIViewController?
   private weak var imageViewerController: UIViewController?
   private weak var navigationScrollOwner: UIViewController?
+    private weak var composerEdgeInteractionView: UIView?
   #if DEBUG
   private let fixtureRecordStore = ChatPresentationFixtureRecordStore()
   private(set) var fixtureNativeContextMenuRequestCount = 0
@@ -198,11 +200,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   // MARK: - Initialization
 
   init(
-    dataSource: DataSource,
-    navigationPath: Binding<NavigationPath>,
-    appState: AppState,
-    sceneContext: SceneNavigationContext
-  ) {
+      dataSource: DataSource,
+      navigationPath: Binding<CatbirdNavigationPath>,
+      appState: AppState,
+      sceneContext: SceneNavigationContext
+    ) {
     self.dataSource = dataSource
     self.navigationPath = navigationPath
     self.appState = appState
@@ -227,6 +229,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .clear
+      view.keyboardLayoutGuide.usesBottomSafeArea = true
     setupCollectionView()
     setupDataSource()
     (collectionView.collectionViewLayout as? ChatAnchoredLayout)?.measuredItemKey = { [weak self] indexPath in
@@ -240,15 +243,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
-    updateComposerBottomClearance()
     applyVerticalInsets()
-  }
-
-  override func viewWillLayoutSubviews() {
-    super.viewWillLayoutSubviews()
-    // Refresh the resting bottom clearance before Auto Layout resolves the
-    // composer's frame so `viewDidLayoutSubviews` sees the settled position.
-    updateComposerBottomClearance()
   }
 
   override func viewDidLayoutSubviews() {
@@ -258,6 +253,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // inset follows in the same frames. Read here rather than in
     // viewWillLayoutSubviews, where the frame would still be the previous one.
     applyVerticalInsets()
+      composerHost?.releaseKeyboardFloorIfGuideTracks()
     // A resized window re-wraps the composer's text; re-measure its height.
     guard abs(view.bounds.width - lastComposerLayoutWidth) > 0.5 else { return }
     lastComposerLayoutWidth = view.bounds.width
@@ -281,10 +277,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     isTranscriptOnScreen = true
-    updateComposerBottomClearance()
     applyVerticalInsets()
     transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
-      self?.updateComposerBottomClearance()
       self?.applyVerticalInsets()
     }
     refreshReadState()
@@ -293,6 +287,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     embedPrefetchAdmission.update(
       isVisible: true, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
     )
+      refreshSmartReply()
   }
 
   override func didMove(toParent parent: UIViewController?) {
@@ -314,6 +309,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+      smartReply.detach()
     disconnectNavigationScrolling()
     // Only tear down observation when truly leaving the screen (popped from nav stack),
     // not when a sheet or full-screen cover is presented over this view controller.
@@ -327,6 +323,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   func dismantle() {
+      smartReply.detach()
     disconnectNavigationScrolling()
     dismissMessageMenus()
     observationTask?.cancel()
@@ -355,11 +352,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   private func connectNavigationScrolling() {
     guard let collectionView else { return }
-    setContentScrollView(collectionView, for: [.top, .bottom])
+      setShellContentScrollView(collectionView, for: .all)
 
-    // SwiftUI embeds this controller beneath the UIHostingController that owns
-    // the navigation item. Register the transcript there so the navigation bar
-    // tracks scroll position and renders the iOS 26 soft edge effect smoothly.
+      // Register the transcript on the enclosing navigation child (when wrapped)
+      // so the navigation bar tracks scroll position and renders iOS 26 edge effects smoothly.
     var owner: UIViewController = self
     while let parent = owner.parent, !(parent is UINavigationController) {
       owner = parent
@@ -369,7 +365,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       disconnectNavigationScrolling()
       navigationScrollOwner = owner
     }
-    owner.setContentScrollView(collectionView, for: [.top, .bottom])
+      owner.setContentScrollView(collectionView, for: .all)
   }
 
   private func disconnectNavigationScrolling() {
@@ -425,7 +421,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
 
     view.addSubview(collectionView)
-    setContentScrollView(collectionView, for: [.top, .bottom])
+      setShellContentScrollView(collectionView, for: .all)
 
     let backgroundTap = ChatTranscriptBackgroundTap { [weak self] point, view in
       self?.transcriptTapped(at: point, in: view)
@@ -533,12 +529,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               navigationPath: self.navigationPath,
               onReactionTapped: { emoji in
                 Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: true) }
-              },
-              onAddReaction: { emoji in
-                Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: false) }
-              },
-              onRequestEmojiPicker: { requestedMessageID in
-                self.onRequestEmojiPicker?(requestedMessageID)
               },
               onLongPress: nil,
               onMoreActions: { [weak self] in
@@ -761,6 +751,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   @MainActor
   private func processObservationCycle() async {
+    refreshSmartReply()
     warmNewestEmbeds()
     if !hasPerformedInitialScroll, !dataSource.messages.isEmpty {
       await awaitNewestEmbedWarmup()
@@ -1064,42 +1055,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       : -12
   }
 
-  /// The visible tab bar covering the bottom of this view, in the view's coordinates.
-  private func visibleTabBarFrame() -> CGRect? {
-    guard let tabBar = tabBarController?.tabBar,
-          tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
-    return tabBar.convert(tabBar.bounds, to: view)
-  }
-
-  /// Bottom clearance above a visible bottom tab bar (or home indicator on iPad /
-  /// sheets), correcting any double-counted tab-bar safe area and covering cases
-  /// where the detail column didn't inherit the tab bar inset.
+    /// Bottom safe area clearance from the view's native safe area insets.
   private func effectiveBottomSafeAreaInset() -> CGFloat {
-    let minimumInset = view.window?.safeAreaInsets.bottom ?? 0
-    let tabBarFrame = visibleTabBarFrame()
-    let resolvedSafeBottom: CGFloat
-    if let tabBarFrame,
-       !tabBarFrame.isEmpty, !tabBarFrame.isNull,
-       !view.bounds.isEmpty,
-       tabBarFrame.midY > view.bounds.midY,
-       tabBarFrame.minY < view.bounds.maxY,
-       tabBarFrame.intersects(view.bounds),
-       view.safeAreaInsets.bottom <= minimumInset + 0.5 {
-      resolvedSafeBottom = max(view.bounds.maxY - tabBarFrame.minY, minimumInset)
-    } else {
-      resolvedSafeBottom = view.safeAreaInsets.bottom
-    }
-    return TabBarClearance.bottomInset(
-      viewBounds: view.bounds,
-      safeAreaBottom: resolvedSafeBottom,
-      tabBarFrame: tabBarFrame,
-      minimumInset: minimumInset
-    )
-  }
-
-  private func updateComposerBottomClearance() {
-    guard isViewLoaded else { return }
-    composerHost?.updateRestingBottomInset(effectiveBottomSafeAreaInset())
+      view.safeAreaInsets.bottom
   }
 
   /// Space from the composer's top edge to the bottom of the view: the
@@ -1113,7 +1071,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return max(0, view.bounds.maxY - mounted.frame.minY)
   }
 
-  func updateNavigationBinding(_ binding: Binding<NavigationPath>) {
+    func updateNavigationBinding(_ binding: Binding<CatbirdNavigationPath>) {
     navigationPath = binding
   }
 
@@ -1129,6 +1087,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let didChangeAppState = appState !== newAppState
     if didChangeAppState { cancelEmbedPrefetch() }
     if didChangeAppState || messageMenuAccountID != newAppState.userDID {
+        smartReply.detach()
+        _ = smartReply.update(conversation: nil, textView: nil)
       reactionDetailsController?.dismiss(animated: false)
       dismissMessageMenus()
     }
@@ -1145,18 +1105,27 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     loadViewIfNeeded()
     let host = composerHost ?? makeComposerHost()
     host.update(config: config, fontManager: appState?.fontManager ?? FontManager())
+      updateComposerScrollEdgeInteraction()
+    if smartReply.update(conversation: config?.smartReply, textView: composerView?.textView) {
+      // Read the transcript after this update, outside the SwiftUI pass that called it.
+      Task { @MainActor [weak self] in self?.refreshSmartReply() }
+    }
+  }
+
+  private func refreshSmartReply() {
+    smartReply.refresh(messages: dataSource.messages, textView: composerView?.textView)
   }
 
   /// The mounted composer, if any (state bar and pending requests have none).
   var composerView: ChatComposerView? { composerHost?.composer }
-  /// The mounted state bar, shown when this chat cannot send.
-  var composerStateBar: ChatComposerStateBar? { composerHost?.stateBar }
+    /// The mounted composer or state bar container view.
+    var composerContainerView: UIView? { composerHost?.mountedView }
   /// The composer's delegate, for tests that replay late UIKit callbacks.
   var composerHostForTesting: ChatComposerHost? { composerHost }
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)
-    host.updateRestingBottomInset(effectiveBottomSafeAreaInset())
+    host.themeManager = appState?.themeManager
     host.onLayoutChange = { [weak self] inset, topAnchor in
       self?.composerLayoutDidChange(inset: inset, topAnchor: topAnchor)
     }
@@ -1164,9 +1133,35 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return host
   }
 
+    private func updateComposerScrollEdgeInteraction() {
+      #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          let target = composerHost?.mountedView
+          if let previous = composerEdgeInteractionView, previous !== target {
+            for interaction in previous.interactions where interaction is UIScrollEdgeElementContainerInteraction {
+              previous.removeInteraction(interaction)
+            }
+            composerEdgeInteractionView = nil
+          }
+          guard let target, let collectionView else { return }
+          let hasInteraction = target.interactions.contains {
+            $0 is UIScrollEdgeElementContainerInteraction
+          }
+          if !hasInteraction {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = collectionView
+            interaction.edge = .bottom
+            target.addInteraction(interaction)
+          }
+          composerEdgeInteractionView = target
+        }
+      #endif
+    }
+
   /// One entry point for bottom-chrome height changes. The composer calls it from
   /// inside its own height animation, so the transcript inset moves with it.
   private func composerLayoutDidChange(inset: CGFloat, topAnchor: NSLayoutYAxisAnchor?) {
+      updateComposerScrollEdgeInteraction()
     if composerTopAnchor !== topAnchor {
       composerTopAnchor = topAnchor
       pillBottomConstraint?.isActive = false
@@ -1595,7 +1590,21 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     .environment(sceneContext)
     let host = UIHostingController(rootView: viewer)
     host.modalPresentationStyle = .fullScreen
-    host.modalTransitionStyle = .crossDissolve
+    host.overrideUserInterfaceStyle = .dark
+    if !UIAccessibility.isReduceMotionEnabled,
+       let zoomSource = request.zoomSource,
+       zoomSource.sourceView(forIndex: 0) != nil {
+      let thumbnailSize = request.thumbnail.size
+      let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
+        zoomedViewProvider: { [weak host] in host?.view },
+        mediaSizeProvider: { thumbnailSize.width > 0 && thumbnailSize.height > 0 ? thumbnailSize : nil }
+      )
+      host.preferredTransition = .zoom(options: options) { _ in
+        zoomSource.sourceView(forIndex: 0)
+      }
+    } else {
+      host.modalTransitionStyle = .crossDissolve
+    }
     imageViewerController = host
     present(host, animated: true)
   }
@@ -1663,7 +1672,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       collectionView.contentOffset.y = targetY
     }
 
-    if !animated || UIAccessibility.isReduceMotionEnabled {
+    if !animated || CatbirdUIMotion.isReduceMotionEnabled {
       return
     }
 
@@ -1700,11 +1709,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     if highlight {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
         guard let cell = self?.collectionView.cellForItem(at: indexPath) else { return }
-        UIView.animate(withDuration: 0.2, animations: {
+        CatbirdUIMotion.animate(.instant) {
           cell.contentView.backgroundColor = UIColor.systemFill.withAlphaComponent(0.3)
-        }) { _ in
-          UIView.animate(withDuration: 0.5, delay: 0.5, options: .curveEaseOut) {
-            cell.contentView.backgroundColor = .clear
+        } completion: { [weak cell] in
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard let cell else { return }
+            CatbirdUIMotion.animate(.exit) {
+              cell.contentView.backgroundColor = .clear
+            }
           }
         }
       }
@@ -1758,7 +1770,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       return
     }
     // A new message first shown later (scrolled to, or via the pill).
-    let reduceMotion = UIAccessibility.isReduceMotionEnabled
+    let reduceMotion = CatbirdUIMotion.isReduceMotionEnabled
     let content = cell.contentView
     content.alpha = 0
     content.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: ChatRowMotionPlan.entranceRise)
@@ -1865,45 +1877,31 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     guard newMessagesPillButton.isHidden || newMessagesPillButton.alpha < 1 else { return }
     newMessagesPillButton.isHidden = false
     view.bringSubviewToFront(newMessagesPillButton)
-    if animated {
-      UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-        self.newMessagesPillButton.alpha = 1
-        self.newMessagesPillButton.transform = .identity
-      }
-    } else {
-      newMessagesPillButton.alpha = 1
-      newMessagesPillButton.transform = .identity
+    CatbirdUIMotion.animate(.enter, animated: animated) { [weak self] in
+      self?.newMessagesPillButton.alpha = 1
+      self?.newMessagesPillButton.transform = .identity
     }
   }
 
   @MainActor
   private func hideNewMessagesPill(animated: Bool = true) {
     guard !newMessagesPillButton.isHidden else { return }
-    if animated {
-      UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) {
-        self.newMessagesPillButton.alpha = 0
-        self.newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
-      } completion: { finished in
-        if finished {
-          self.newMessagesPillButton.isHidden = true
-        }
-      }
-    } else {
-      newMessagesPillButton.alpha = 0
-      newMessagesPillButton.isHidden = true
-      newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
+    CatbirdUIMotion.animate(.exit, animated: animated) { [weak self] in
+      self?.newMessagesPillButton.alpha = 0
+      self?.newMessagesPillButton.transform = CGAffineTransform(translationX: 0, y: 10)
+    } completion: { [weak self] in
+      guard let self, self.newMessagesPillButton.alpha == 0 else { return }
+      self.newMessagesPillButton.isHidden = true
     }
   }
 }
 
 #if DEBUG
-@available(iOS 16.0, *)
 extension ChatCollectionViewController: ChatMessageContextMenuFixtureReporting {}
 #endif
 
 // MARK: - Typing Indicator View
 
-@available(iOS 16.0, *)
 private struct TypingIndicatorView: View {
   let avatarURL: URL?
   @Environment(\.displayScale) private var displayScale
@@ -1938,10 +1936,11 @@ private struct TypingIndicatorView: View {
             .frame(width: 8, height: 8)
             .scaleEffect(animate ? 1.0 : 0.6)
             .opacity(animate ? 1 : 0.4)
-            .animation(
+            .catbirdAnimation(
               .easeInOut(duration: 0.6)
                 .repeatForever()
                 .delay(Double(index) * 0.15),
+              reducedFallback: nil,
               value: animate
             )
         }

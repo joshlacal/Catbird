@@ -1,6 +1,5 @@
 import SwiftUI
 import NukeUI
-import CatbirdMLSCore
 
 enum UnifiedMessageGroupPosition: Sendable {
   case single
@@ -67,10 +66,8 @@ enum UnifiedMessageGrouping {
 /// Unified message bubble component with Liquid Glass support for iOS 26+
 struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   let message: Message
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   var onReactionTapped: ((String) -> Void)?
-  var onAddReaction: ((String) -> Void)?
-  var onRequestEmojiPicker: ((String) -> Void)?
   var onLongPress: ((CGRect) -> Void)?
   var onMoreActions: (() -> Void)?
   #if os(iOS)
@@ -292,8 +289,11 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     )
   }
 
+  /// Off for a message with an embed: in a hosted transcript cell the bubble's
+  /// tap wins over a shared post's own button, so tapping the post would only
+  /// toggle the time and never open it. The embed handles its own taps.
   private var bubbleChromeTapEnabled: Bool {
-    !message.isTombstone && (timeReveal != nil || doubleTapReaction != nil)
+    !message.isTombstone && message.embed == nil && (timeReveal != nil || doubleTapReaction != nil)
   }
 
   /// Swipe-to-reply and the VoiceOver Reply action, for messages a reply may name.
@@ -489,7 +489,9 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             mlsConversationID: (message as? MLSMessageAdapter)?.conversationID,
             navigationPath: $navigationPath
           )
-            .frame(maxWidth: maxBubbleWidth)
+          // The message menu owns long presses on the bubble, embeds included.
+          .environment(\.linkCardShowsLinkMenu, false)
+          .frame(maxWidth: maxBubbleWidth)
         }
 
         // Message text
@@ -817,8 +819,6 @@ struct ChatRichTextView: View {
   let attributedText: AttributedString
   let isCurrentUser: Bool
 
-  @Environment(AppState.self) private var appState
-
   var body: some View {
     Text(styledAttributedText)
       .environment(
@@ -852,13 +852,24 @@ struct ChatRichTextView: View {
 /// A horizontal bar of quick reaction emojis that appears on long press
 struct UnifiedQuickReactionBar: View {
   static let defaultQuickReactions = ["❤️", "👍", "😂", "😲", "😢", "🔥"]
+  static let buttonSpacing: CGFloat = Space.xs
+  static let horizontalPadding: CGFloat = Space.sm
+  static let verticalPadding: CGFloat = Space.xs
+
+  /// Total pill width required for `reactionCount` emoji buttons plus the trailing "More" button.
+  static func requiredWidth(reactionCount: Int) -> CGFloat {
+    let totalButtons = max(reactionCount, 0) + 1
+    let buttonsWidth = CGFloat(totalButtons) * ControlHeight.minHitTarget
+    let gapsWidth = CGFloat(max(totalButtons - 1, 0)) * buttonSpacing
+    return buttonsWidth + gapsWidth + (horizontalPadding * 2)
+  }
 
   let quickReactions: [String]
   let onReactionSelected: (String) -> Void
   let onMoreTapped: () -> Void
 
   var body: some View {
-    let content = HStack(spacing: 8) {
+    let content = HStack(spacing: Self.buttonSpacing) {
       ForEach(quickReactions, id: \.self) { emoji in
         Button {
           onReactionSelected(emoji)
@@ -878,32 +889,42 @@ struct UnifiedQuickReactionBar: View {
           .foregroundStyle(.secondary)
       }
       .buttonStyle(ReactionButtonStyle())
+      .accessibilityLabel(CatbirdAccessibilityCopy.moreReactions)
+      .accessibilityIdentifier("chat.quickReaction.more")
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
+    .padding(.horizontal, Self.horizontalPadding)
+    .padding(.vertical, Self.verticalPadding)
 
-    if #available(iOS 26.0, macOS 26.0, *) {
-      content
-        .glassEffect(.regular.interactive())
-        .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-    } else {
-      content
-        .background(
-          Capsule()
-            .fill(.ultraThinMaterial)
-        )
-        .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-    }
+    content
+      .catbirdGlass(.regular, interactive: true)
+      .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
   }
 }
 
 /// Button style for reaction bar items
 private struct ReactionButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .frame(width: 36, height: 36)
-      .scaleEffect(configuration.isPressed ? 1.3 : 1.0)
-      .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+    ReactionButtonBody(configuration: configuration)
+  }
+
+  private struct ReactionButtonBody: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+    let configuration: Configuration
+
+    var body: some View {
+      let reduceMotion = accessibilityPolicy.effectiveReduceMotion(
+        systemReduceMotion: systemReduceMotion
+      )
+      configuration.label
+        .catbirdMinHitTarget()
+        .scaleEffect(configuration.isPressed && !reduceMotion ? 1.3 : 1.0)
+        .catbirdAnimation(
+          .spring(response: 0.2, dampingFraction: 0.6),
+          reducedFallback: nil,
+          value: configuration.isPressed
+        )
+    }
   }
 }
 
@@ -948,6 +969,7 @@ private extension Color {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   struct PreviewMessage: UnifiedChatMessage {
     var id: String = "1"
@@ -965,16 +987,17 @@ private extension Color {
   return VStack(spacing: 16) {
     UnifiedMessageBubble(
       message: PreviewMessage(),
-      navigationPath: .constant(NavigationPath())
+        navigationPath: .constant(CatbirdNavigationPath())
     )
     UnifiedMessageBubble(
       message: PreviewMessage(
         text: "This is my reply!",
         isFromCurrentUser: true
       ),
-      navigationPath: .constant(NavigationPath())
+        navigationPath: .constant(CatbirdNavigationPath())
     )
   }
   .padding()
   .previewWithAuthenticatedState()
 }
+#endif

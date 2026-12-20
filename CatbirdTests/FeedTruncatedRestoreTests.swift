@@ -45,8 +45,9 @@ struct FeedTruncatedRestoreTests {
     await model.loadMore()
 
     // The fixture client cannot reach a server, so the head reload fails; what
-    // matters is that loadMore took the head path, not the append path.
-    #expect(model.loadMoreError == nil)
+    // matters is that loadMore took the head path (not appending page 1) and
+    // surfaced the failure via loadMoreError so the pagination footer can retry.
+    #expect(model.loadMoreError != nil)
     #expect(model.posts.map(\.id) == restored.map(\.id))
     #expect(!model.isLoadingMore)
   }

@@ -7,29 +7,28 @@ import SwiftUI
 
 /// Routes the selected conversation to the appropriate detail view (Bluesky DM or MLS).
 /// Wraps content in a NavigationStack for navigation destinations.
-@available(macOS 13.0, *)
 struct MacOSChatDetailRouter: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   let coordinator: UnifiedChatCoordinator
   let selectedConvoId: String?
   @Binding var selectedTab: Int
+  @Binding var pendingInspectorConvoId: String?
 
-  private var chatNavigationPath: Binding<NavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: 4)
   }
 
   var body: some View {
     NavigationStack(path: chatNavigationPath) {
       detailContent
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(
-            destination,
-            path: chatNavigationPath,
+          .modifier(
+            CatbirdRouteDestinationModifier(
             appState: appState,
+              path: chatNavigationPath,
             selectedTab: $selectedTab
           )
-        }
+          )
     }
   }
 
@@ -43,8 +42,11 @@ struct MacOSChatDetailRouter: View {
           .id(convoId)
       case .mls:
         if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-          MacOSMLSConversationView(conversationId: convoId)
-            .id(convoId)
+          MacOSMLSConversationView(
+            conversationId: convoId,
+            pendingInspectorConvoId: $pendingInspectorConvoId
+          )
+          .id(convoId)
         } else {
           ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
         }
@@ -52,8 +54,11 @@ struct MacOSChatDetailRouter: View {
     } else if let convoId = selectedConvoId {
       if UnifiedConversation.idLooksLikeMLSConversation(convoId) {
         if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-          MacOSMLSConversationView(conversationId: convoId)
-            .id(convoId)
+          MacOSMLSConversationView(
+            conversationId: convoId,
+            pendingInspectorConvoId: $pendingInspectorConvoId
+          )
+          .id(convoId)
         } else {
           ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
         }

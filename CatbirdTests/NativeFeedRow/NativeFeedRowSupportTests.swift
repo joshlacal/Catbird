@@ -298,15 +298,11 @@ struct NativeFeedRowSupportTests {
 
   // MARK: - Row filters
 
-  @Test("Smart Filter collapse and intent rules are hosted")
+  @Test("Smart Filter collapse rules are hosted")
   func rowFiltersHost() throws {
     let collapsed = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"])
     collapsed.smartFilterCollapseRuleID = "rule"
     #expect(classify(collapsed) == .hosted(.rowFilter))
-
-    let intent = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"])
-    intent.intentHiddenRuleText = "no politics"
-    #expect(classify(intent) == .hosted(.rowFilter))
   }
 
   @Test("A post awaiting Smart Filter classification is hosted")
@@ -464,10 +460,16 @@ struct NativeFeedRowSupportTests {
 
   // MARK: - Header and footer extras
 
-  @Test("Posts with tags are hosted")
-  func tagsHost() throws {
+    @Test("Out-of-band tags stay native and author-selected post topics are hosted")
+    func tagsAreNativeAndTopicHosts() throws {
     let tagged = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], tags: ["swift"])
-    #expect(classify(tagged) == .hosted(.tags))
+      #expect(classify(tagged) == .native)
+
+      let withTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "Photography")
+      #expect(classify(withTopic) == .hosted(.topic))
+
+      let blankTopic = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], topic: "   ")
+      #expect(classify(blankTopic) == .native)
   }
 
   @Test("A long post is hosted for its reading time when the setting is on")

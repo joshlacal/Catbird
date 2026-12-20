@@ -19,7 +19,6 @@ final class FeedPostHeaderLineView: UIView {
   private let badgeView = UIImageView()
   private var automationBadgeView: UIImageView?
   private var automationBadgeSide: CGFloat = 0
-  private var pronounsPill: UIView?
   private var pronounsLabel: UILabel?
   private var lastPronounsText: String?
   private var lastPronounsTypographyKey: Int?
@@ -212,10 +211,10 @@ final class FeedPostHeaderLineView: UIView {
 
     let hasPronouns: Bool
     if let pronounsFrame, let pronouns, !pronouns.isEmpty {
-      let (pill, label) = ensurePronounsPill()
-      let resolvedPillFrame = local(pronounsFrame, nil)
-      if pill.frame != resolvedPillFrame {
-        pill.frame = resolvedPillFrame
+      let label = ensurePronounsLabel()
+      let resolvedFrame = local(pronounsFrame, nil)
+      if label.frame != resolvedFrame {
+        label.frame = resolvedFrame
       }
       if lastPronounsText != pronouns
         || lastPronounsTypographyKey != typography.generationKey
@@ -232,23 +231,11 @@ final class FeedPostHeaderLineView: UIView {
           ])
         label.accessibilityLabel = pronouns
       }
-      let padH = FeedRowMetrics.pronounsHorizontalPadding
-      let padTop = FeedRowMetrics.pronounsTopPadding
-      let padBottom = FeedRowMetrics.pronounsBottomPadding
-      let labelFrame = CGRect(
-        x: padH,
-        y: padTop,
-        width: max(0, pill.bounds.width - padH * 2),
-        height: max(0, pill.bounds.height - padTop - padBottom)
-      )
-      if label.frame != labelFrame {
-        label.frame = labelFrame
-      }
-      if pill.isHidden { pill.isHidden = false }
+      if label.isHidden { label.isHidden = false }
       hasPronouns = true
     } else {
-      if let pill = pronounsPill, !pill.isHidden {
-        pill.isHidden = true
+      if let label = pronounsLabel, !label.isHidden {
+        label.isHidden = true
       }
       hasPronouns = false
     }
@@ -287,27 +274,17 @@ final class FeedPostHeaderLineView: UIView {
     return view
   }
 
-  private func ensurePronounsPill() -> (UIView, UILabel) {
-    if let pronounsPill, let pronounsLabel {
-      return (pronounsPill, pronounsLabel)
-    }
-    let pill = UIView()
-    pill.clipsToBounds = true
-    pill.applyCatbirdCornerRadius(.md)
-    pill.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.1)
-    pill.isUserInteractionEnabled = false
-    pill.isHidden = true
-
+  private func ensurePronounsLabel() -> UILabel {
+    if let pronounsLabel { return pronounsLabel }
     let label = UILabel()
     label.numberOfLines = 1
     label.lineBreakMode = .byTruncatingTail
     label.isAccessibilityElement = true
-    pill.addSubview(label)
-    addSubview(pill)
-
-    pronounsPill = pill
+    label.isUserInteractionEnabled = false
+    label.isHidden = true
+    addSubview(label)
     pronounsLabel = label
-    return (pill, label)
+    return label
   }
 
   /// A header label's attributes. At "Tight" (`paragraphStyle`) they carry the constant line height

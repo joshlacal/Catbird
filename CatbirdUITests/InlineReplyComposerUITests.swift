@@ -253,7 +253,9 @@ final class InlineReplyComposerUITests: XCTestCase {
   private func readyEditor(_ app: XCUIApplication, title: String = "Reply") throws -> XCUIElement {
     XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10), app.debugDescription)
     let editor = app.textViews["inline-reply.editor"].firstMatch
-    XCTAssertTrue(editor.waitForExistence(timeout: 8), app.debugDescription)
+    // The editor takes focus as it appears, so on a fresh simulator this wait
+    // covers the first software keyboard load, when one snapshot takes seconds.
+    XCTAssertTrue(editor.waitForExistence(timeout: 30), app.debugDescription)
     _ = try waitProbe(app) { ($0["focused"] as? Bool) == true }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     let quickPath = app.otherElements["UIContinuousPathIntroductionView"]

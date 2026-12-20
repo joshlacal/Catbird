@@ -119,7 +119,14 @@ final class LinkPreviewContextMenu: NSObject, UIContextMenuInteractionDelegate {
 
   // MARK: - Menu
 
-  private func menu(for url: URL, sourceView: UIView?) -> UIMenu {
+  func menu(for url: URL, sourceView: UIView?) -> UIMenu {
+    let isEncryptedInvite: Bool
+    if case .encryptedGroupJoin = ExternalURLIntent.parse(from: url) {
+      isEncryptedInvite = true
+    } else {
+      isEncryptedInvite = false
+    }
+
     var children: [UIMenuElement] = [
       UIAction(
         title: String(localized: "Open Link", comment: "Link context menu action that opens the link"),
@@ -129,7 +136,8 @@ final class LinkPreviewContextMenu: NSObject, UIContextMenuInteractionDelegate {
       }
     ]
     // When links already open in the default browser, "Open Link" covers this.
-    if browser?.opensLinksInApp == true {
+    // Encrypted group invite links carry bearer secrets in their fragment and must not open in a browser.
+    if browser?.opensLinksInApp == true, !isEncryptedInvite {
       children.append(
         UIAction(
           title: String(localized: "Open in Browser", comment: "Link context menu action that opens the link in the default browser"),
@@ -143,7 +151,11 @@ final class LinkPreviewContextMenu: NSObject, UIContextMenuInteractionDelegate {
         title: String(localized: "Copy Link", comment: "Link context menu action that copies the link"),
         image: UIImage(systemName: "doc.on.doc")
       ) { _ in
-        PlatformApplication.copyToClipboard(url)
+        if isEncryptedInvite {
+          PlatformApplication.copySensitiveToClipboard(url)
+        } else {
+          PlatformApplication.copyToClipboard(url)
+        }
       })
     children.append(
       UIAction(

@@ -11,7 +11,7 @@ import Petrel
 struct LikesView: View {
     let postUri: String
     var title: String? = nil
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @State private var likes: [AppBskyFeedGetLikes.Like] = []
 
@@ -38,9 +38,14 @@ struct LikesView: View {
                 ProgressView()
                     .padding()
             } else if let initialError = initialError, likes.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Likes", error: initialError) {
-                    Task { await loadLikes() }
-                }
+        ErrorStateView(
+          error: initialError,
+          title: String(localized: "Couldn’t Load Likes", comment: "Error state title when likes fail to load"),
+          action: String(localized: "load likes", comment: "Action phrase for error message when likes fail to load"),
+          retryAction: {
+            Task { await loadLikes() }
+          }
+        )
             } else if likes.isEmpty, hasLoaded {
                 Text("No likes yet")
                     .padding()
@@ -197,8 +202,9 @@ struct LikesView: View {
     }
 }
 
+#if DEBUG
 #Preview("LikesView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     LikesView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",
@@ -207,3 +213,4 @@ struct LikesView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif

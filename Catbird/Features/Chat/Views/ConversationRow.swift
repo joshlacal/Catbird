@@ -41,6 +41,12 @@ struct ConversationRow: View {
     )
   }
 
+  private var hasFailedSend: Bool {
+    ChatPendingSendStore.shared.hasFailedSend(
+      for: ChatPendingSendKey(accountDID: currentUserDID, conversationID: convo.id)
+    )
+  }
+
   var body: some View {
     ChatConversationRowLayout(
       title: displayLabel,
@@ -49,6 +55,7 @@ struct ConversationRow: View {
       unreadCount: convo.unreadCount,
       date: lastMessageDate(convo.lastMessage),
       draftText: draftText,
+      hasFailedSend: hasFailedSend,
       previewAccessibilityText: previewAccessibilityText
     ) {
       avatarView

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Regenerates the static launch art (Assets.xcassets/LaunchIcon.imageset) from
+# Regenerates the static launch art (LaunchIcon and PerchedLaunch) from
 # the live 3D bird, so the launch screen fades into the BirdSpinner without a
 # jump. Run it again whenever the bird's rest pose, lighting, camera or model
 # changes.
@@ -37,3 +37,8 @@ done
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 
 "$work/matte" "$work/white.png" "$work/black.png" "$points" "$imageset"
+
+# iOS caches the system snapshot separately. SwiftUI uses the catalog.
+for scale in "" "@2x" "@3x"; do
+  cp "$imageset/LaunchIcon$scale.png" "$here/../../Catbird/Resources/Launch/PerchedLaunch$scale.png"
+done

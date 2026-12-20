@@ -54,10 +54,8 @@ final class ChatComposerStateBar: UIView {
     stack.translatesAutoresizingMaskIntoConstraints = false
     glassView.contentView.addSubview(stack)
 
-    NSLayoutConstraint.activate([
+    NSLayoutConstraint.activate(ChatComposerGlass.horizontalConstraints(for: glassView, in: self) + [
       glassView.topAnchor.constraint(equalTo: topAnchor, constant: Space.xs),
-      glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.md),
-      glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.md),
       glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
       glassView.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlHeight.minHitTarget),
       stack.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),

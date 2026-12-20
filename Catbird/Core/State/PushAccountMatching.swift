@@ -1,10 +1,11 @@
+import CatbirdShared
 import CryptoKit
 import Foundation
 
 /// Matches the account hash a push carries (`recipient_account`, the SHA-256 of the account
 /// DID) to an account signed in on this device.
 enum PushAccountMatching {
-  static let appGroupSuiteName = "group.blue.catbird.shared"
+  static let appGroupSuiteName = AppGroupConstants.suiteName
   /// The signed-in account DIDs the app publishes for its extensions.
   static let knownAccountDIDsKey = "knownAccountDIDs"
 

@@ -225,15 +225,21 @@ final class PostContextMenuViewModel {
         }
     }
 
-    func muteUser() async {
+    /// Mutes the post's author. A mute with a length ends on its own.
+    func muteUser(duration: TimedMuteDuration = .indefinite) async {
         do {
-            guard try await appState.graphManager.mute(did: post.author.did.didString()) else {
+            guard try await appState.mute(did: post.author.did.didString(), for: duration) else {
                 await showFailureToast(String(localized: "Couldn’t mute this account. Try again.", comment: "Error toast when muting a user fails"))
                 return
             }
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "User muted", comment: "Toast shown after muting an account"),
+                    message: duration == .indefinite
+                        ? String(localized: "User muted", comment: "Toast shown after muting an account")
+                        : String(
+                            localized: "User muted \(duration.confirmationPhrase)",
+                            comment: "Toast shown after a timed mute. The placeholder is a length such as 'for 24 hours'."
+                        ),
                     icon: "speaker.slash.fill",
                     duration: 2.5
                 )
@@ -246,19 +252,52 @@ final class PostContextMenuViewModel {
         }
     }
 
-    func muteThread() async {
+    /// Whether this post's thread is currently muted.
+    ///
+    /// Checks live in-memory overrides first so muting/unmuting from any post or Moderation Settings
+    /// updates every visible menu sharing the same thread root synchronously with zero network calls.
+    @MainActor
+    var isThreadMuted: Bool {
+        let rootURI = (resolvedRootPostURI ?? post.uri).uriString()
+        if let override = appState.graphManager.threadMuteOverride(for: rootURI) {
+            return override
+        }
+        if appState.timedMuteManager.expiry(for: .thread, subject: rootURI) != nil {
+            return true
+        }
+        if appState.mutedThreadsStore.contains(rootURI) {
+            return true
+        }
+        return post.viewer?.threadMuted == true
+    }
+
+    /// Remaining duration description (e.g. "Unmutes in 6 hours") for a timed thread mute, or `nil`.
+    @MainActor
+    var threadMuteRemainingDescription: String? {
+        guard isThreadMuted else { return nil }
+        let rootURI = (resolvedRootPostURI ?? post.uri).uriString()
+        return appState.timedMuteManager.remainingDescription(for: .thread, subject: rootURI)
+    }
+
+    /// Mutes the post's thread. A mute with a length ends on its own.
+    func muteThread(duration: TimedMuteDuration = .indefinite) async {
         guard case .public = visibilityContext else {
             logger.debug("muteThread skipped: private circle post context")
             return
         }
         do {
-            guard try await appState.graphManager.muteThread(threadRootUri: resolvedRootPostURI ?? post.uri) else {
+            guard try await appState.muteThread(threadRootUri: resolvedRootPostURI ?? post.uri, for: duration) else {
                 await showFailureToast(String(localized: "Couldn’t mute this thread. Try again.", comment: "Error toast when muting a thread fails"))
                 return
             }
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "Thread muted", comment: "Toast shown after muting a thread"),
+                    message: duration == .indefinite
+                        ? String(localized: "Thread muted", comment: "Toast shown after muting a thread")
+                        : String(
+                            localized: "Thread muted \(duration.confirmationPhrase)",
+                            comment: "Toast shown after a timed thread mute. The placeholder is a length such as 'for 24 hours'."
+                        ),
                     icon: "bell.slash.fill",
                     duration: 2.5
                 )
@@ -267,6 +306,34 @@ final class PostContextMenuViewModel {
             logger.error("Error muting thread: \(error)")
             await showFailureToast(
                 UserFacingError.message(for: error, action: "mute this thread")
+            )
+        }
+    }
+
+    /// Unmutes the post's thread to re-enable notifications.
+    func unmuteThread() async {
+        guard case .public = visibilityContext else {
+            logger.debug("unmuteThread skipped: private circle post context")
+            return
+        }
+        do {
+            guard try await appState.unmuteThread(threadRootUri: resolvedRootPostURI ?? post.uri) else {
+                await showFailureToast(String(localized: "Couldn’t unmute this thread. Try again.", comment: "Error toast when unmuting a thread fails"))
+                return
+            }
+            await MainActor.run {
+                appState.toastManager.show(
+                    ToastItem(
+                        message: String(localized: "Thread unmuted", comment: "Toast shown after unmuting a thread"),
+                        icon: "bell.fill",
+                        duration: 2.5
+                    )
+                )
+            }
+        } catch {
+            logger.error("Error unmuting thread: \(error)")
+            await showFailureToast(
+                UserFacingError.message(for: error, action: "unmute this thread")
             )
         }
     }

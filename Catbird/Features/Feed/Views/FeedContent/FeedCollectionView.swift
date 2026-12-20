@@ -17,7 +17,6 @@ import Petrel
 import os
 
 /// SwiftUI wrapper for the feed collection view with automatic controller selection
-@available(iOS 16.0, macOS 13.0, *)
 struct FeedCollectionView: View {
     // MARK: - Properties
     
@@ -25,7 +24,7 @@ struct FeedCollectionView: View {
     @Bindable var stateManager: FeedStateManager
     
     /// Navigation path for SwiftUI navigation
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     /// Optional callback for scroll offset changes
     let onScrollOffsetChanged: ((CGFloat) -> Void)?
@@ -36,11 +35,11 @@ struct FeedCollectionView: View {
     // MARK: - Initialization
     
     init(
-        stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
-        onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
-        headerView: AnyView? = nil
-    ) {
+    stateManager: FeedStateManager,
+    navigationPath: Binding<CatbirdNavigationPath>,
+    onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
+    headerView: AnyView? = nil
+  ) {
         self.stateManager = stateManager
         self._navigationPath = navigationPath
         self.onScrollOffsetChanged = onScrollOffsetChanged
@@ -74,14 +73,13 @@ struct FeedCollectionView: View {
 
 // MARK: - Convenience Initializers
 
-@available(iOS 16.0, macOS 13.0, *)
 extension FeedCollectionView {
     /// Creates a feed collection view with just the essential parameters
     init(
-        stateManager: FeedStateManager,
-        navigationPath: Binding<NavigationPath>,
-        headerView: AnyView? = nil
-    ) {
+    stateManager: FeedStateManager,
+    navigationPath: Binding<CatbirdNavigationPath>,
+    headerView: AnyView? = nil
+  ) {
         self.init(
             stateManager: stateManager,
             navigationPath: navigationPath,
@@ -95,7 +93,6 @@ extension FeedCollectionView {
 
 // MARK: - View Modifiers
 
-@available(iOS 16.0, macOS 13.0, *)
 extension FeedCollectionView {
     /// Adds a scroll offset change handler
     func onScrollOffsetChanged(_ handler: @escaping (CGFloat) -> Void) -> FeedCollectionView {
@@ -110,14 +107,13 @@ extension FeedCollectionView {
 
 // MARK: - Integration Helper
 
-@available(iOS 16.0, macOS 13.0, *)
 extension FeedCollectionView {
     /// Creates a complete feed view with state management and persistence
     static func create(
-        for feedType: FetchType,
-        appState: AppState,
-        navigationPath: Binding<NavigationPath>
-    ) -> some View {
+    for feedType: FetchType,
+    appState: AppState,
+    navigationPath: Binding<CatbirdNavigationPath>
+  ) -> some View {
         // Use a wrapper view that manages the persistence and state
         FeedCollectionWrapper(
             feedType: feedType,
@@ -128,11 +124,10 @@ extension FeedCollectionView {
 }
 
 /// Simple wrapper view that creates fresh state without persistent caching
-@available(iOS 16.0, macOS 13.0, *)
 struct SimpleFeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false
@@ -186,11 +181,10 @@ struct SimpleFeedCollectionWrapper: View {
 }
 
 /// Wrapper view that manages feed state and controller persistence
-@available(iOS 16.0, macOS 13.0, *)
 struct FeedCollectionWrapper: View {
     let feedType: FetchType
     let appState: AppState
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     
     @State private var stateManager: FeedStateManager?
     @State private var isInitialized = false

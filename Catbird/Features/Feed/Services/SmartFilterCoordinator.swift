@@ -1,16 +1,44 @@
 import Foundation
 import Petrel
 
+enum SmartFilterNotificationKey {
+  static let completedCIDs = "completedCIDs"
+}
+
 actor SmartFilterCoordinator {
     static let shared = SmartFilterCoordinator()
 
-    private let ruleStore = SmartFilterRuleStore.shared
-    private let cache = PostSemanticFeatureCache.shared
+  private let ruleStore: SmartFilterRuleStore
+  private let cache: PostSemanticFeatureCache
+  private let notificationCenter: NotificationCenter
+  private let batchWindow: Duration
+  private let classifierFactory: (@Sendable () -> (any PostSemanticClassifying)?)?
+  private var classifier: (any PostSemanticClassifying)?
     private var inFlightCIDs: Set<String> = []
     private var queuedCIDs: Set<String> = []
     private var queuedJobs: [(FeedFilterCandidate, PostSemanticFeatureCache.Key)] = []
     private var queuedHeadIndex: Int = 0
+  private var pendingCompletedCIDs: Set<String> = []
+  private var batchFlushTask: Task<Void, Never>?
     private let modelGeneration = ProcessInfo.processInfo.operatingSystemVersionString
+
+  init(
+    ruleStore: SmartFilterRuleStore = .shared,
+    cache: PostSemanticFeatureCache = .shared,
+    notificationCenter: NotificationCenter = .default,
+    batchWindow: Duration = .milliseconds(150),
+    classifierFactory: (@Sendable () -> (any PostSemanticClassifying)?)? = nil
+  ) {
+    self.ruleStore = ruleStore
+    self.cache = cache
+    self.notificationCenter = notificationCenter
+    self.batchWindow = batchWindow
+    self.classifierFactory = classifierFactory
+  }
+
+  deinit {
+    batchFlushTask?.cancel()
+  }
 
     func decisions(
         for slices: [FeedSlice],
@@ -25,6 +53,94 @@ actor SmartFilterCoordinator {
             scheduleSemanticWork: IntelligenceFeatureFlags.smartFilterSemanticRulesEnabled
         )
     }
+
+  /// Evaluates Smart Filter rules for already-loaded posts whose semantic classifications completed.
+  ///
+  /// Does not schedule new semantic work, and fails open (`.unaffected`) when a completed CID has
+  /// no cached features (e.g. timeout, error, or unavailable model).
+  func incrementalDecisions(
+    for candidates: [(id: String, candidate: FeedFilterCandidate)],
+    accountDID: String
+  ) -> [String: FeedFilterDecision] {
+    guard !candidates.isEmpty else { return [:] }
+    guard IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled else {
+      return Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, .unaffected) })
+    }
+    return evaluateIncrementalDecisions(
+      for: candidates,
+      accountDID: accountDID,
+      ruleStore: ruleStore,
+      featureCache: cache
+    )
+  }
+
+  func evaluateIncrementalDecisions(
+    for candidates: [(id: String, candidate: FeedFilterCandidate)],
+    accountDID: String,
+    ruleStore: SmartFilterRuleStore,
+    featureCache: PostSemanticFeatureCache
+  ) -> [String: FeedFilterDecision] {
+    guard !candidates.isEmpty else { return [:] }
+    let compiled = ruleStore.compiledRules(for: accountDID)
+    guard compiled.hasActiveRules else {
+      return Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, .unaffected) })
+    }
+
+    let rulesByActor = compiled.rulesByActor
+    let homeWideRules = compiled.homeWideRules
+    var decisions: [String: FeedFilterDecision] = [:]
+    decisions.reserveCapacity(candidates.count)
+
+    for (id, candidate) in candidates {
+      let authorRules = rulesByActor[candidate.authorDID]
+      let repostRules = candidate.repostActorDID.flatMap { rulesByActor[$0] }
+      let hasHomeWide = !homeWideRules.isEmpty && candidate.authorDID != accountDID
+      guard authorRules != nil || repostRules != nil || hasHomeWide else {
+        decisions[id] = .unaffected
+        continue
+      }
+
+      var relevantRules: [FeedFilterRule] = []
+      if let aRules = authorRules { relevantRules.append(contentsOf: aRules) }
+      if let rRules = repostRules { relevantRules.append(contentsOf: rRules) }
+      if hasHomeWide { relevantRules.append(contentsOf: homeWideRules) }
+      guard !relevantRules.isEmpty else {
+        decisions[id] = .unaffected
+        continue
+      }
+
+      var needsSemantic = false
+      var maxClassifierVersion = 1
+      for rule in relevantRules {
+        if rule.classifierVersion > maxClassifierVersion {
+          maxClassifierVersion = rule.classifierVersion
+        }
+        if rule.requiresSemanticClassification {
+          needsSemantic = true
+        }
+      }
+
+      let key = PostSemanticFeatureCache.Key(
+        accountDID: accountDID,
+        cid: candidate.cid,
+        classifierVersion: maxClassifierVersion,
+        modelGeneration: modelGeneration
+      )
+      let cachedFeatures = needsSemantic ? featureCache.cachedFeatures(for: key) : nil
+      let evaluated = FeedRuleEngine.evaluate(
+        candidate,
+        rules: relevantRules,
+        semanticFeatures: cachedFeatures
+      )
+      // Fail open: a completed CID with missing features (timeout/error) never stays pending or hides content.
+      if case .pending = evaluated {
+        decisions[id] = .unaffected
+      } else {
+        decisions[id] = evaluated
+      }
+    }
+    return decisions
+  }
 
     func evaluateDecisions(
         for slices: [FeedSlice],
@@ -97,6 +213,25 @@ actor SmartFilterCoordinator {
         return decisions
     }
 
+  private func resolvedClassifier() -> (any PostSemanticClassifying)? {
+    if let classifier {
+      return classifier
+    }
+    if let classifierFactory {
+      let created = classifierFactory()
+      classifier = created
+      return created
+    }
+    #if canImport(FoundationModels)
+      if #available(iOS 26.0, macOS 26.0, *) {
+        let created = SystemPostSemanticClassifier()
+        classifier = created
+        return created
+      }
+    #endif
+    return nil
+  }
+
     private func scheduleClassification(
         _ candidate: FeedFilterCandidate,
         key: PostSemanticFeatureCache.Key
@@ -116,29 +251,24 @@ actor SmartFilterCoordinator {
         key: PostSemanticFeatureCache.Key
     ) {
         inFlightCIDs.insert(candidate.cid)
+    let activeClassifier = resolvedClassifier()
 
         Task { [weak self] in
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *) {
+      if let activeClassifier {
                 do {
-                    let classifier = SystemPostSemanticClassifier()
-                    let features = try await classifier.features(for: candidate)
+          let features = try await activeClassifier.features(for: candidate)
                     await self?.cache.insert(features, for: key)
-                    NotificationCenter.default.post(
-                        name: .smartFilterFeaturesDidChange,
-                        object: candidate.cid
-                    )
                 } catch {
                     // Fail open. A missing or rejected classification never hides content.
                 }
             }
-            #endif
             await self?.finished(candidate.cid)
         }
     }
 
     private func finished(_ cid: String) {
         inFlightCIDs.remove(cid)
+    recordCompletedCID(cid)
         guard queuedHeadIndex < queuedJobs.count else {
             queuedJobs.removeAll(keepingCapacity: true)
             queuedHeadIndex = 0
@@ -154,6 +284,28 @@ actor SmartFilterCoordinator {
         startClassification(next.0, key: next.1)
     }
 
+  private func recordCompletedCID(_ cid: String) {
+    pendingCompletedCIDs.insert(cid)
+    guard batchFlushTask == nil else { return }
+    let window = batchWindow
+    batchFlushTask = Task { [weak self] in
+      try? await Task.sleep(for: window)
+      await self?.flushCompletedCIDs()
+    }
+  }
+
+  private func flushCompletedCIDs() {
+    batchFlushTask = nil
+    guard !pendingCompletedCIDs.isEmpty else { return }
+    let batch = pendingCompletedCIDs
+    pendingCompletedCIDs.removeAll(keepingCapacity: true)
+    notificationCenter.post(
+      name: .smartFilterFeaturesDidChange,
+      object: batch,
+      userInfo: [SmartFilterNotificationKey.completedCIDs: batch]
+    )
+  }
+
     nonisolated static func candidate(from slice: FeedSlice) -> FeedFilterCandidate? {
         guard let item = slice.items.last else { return nil }
         var repostActorDID: String?
@@ -167,18 +319,53 @@ actor SmartFilterCoordinator {
         )
     }
 
+  nonisolated static func candidate(from feedViewPost: AppBskyFeedDefs.FeedViewPost) -> FeedFilterCandidate? {
+    guard let record = feedViewPost.post.record.decoded(AppBskyFeedPost.self) else { return nil }
+    var repostActorDID: String?
+    let isRepost: Bool
+    if case .appBskyFeedDefsReasonRepost(let reason) = feedViewPost.reason {
+      repostActorDID = reason.by.did.didString()
+      isRepost = true
+    } else {
+      isRepost = false
+    }
+    return makeCandidate(
+      post: feedViewPost.post,
+      record: record,
+      isRepost: isRepost,
+      authorDID: feedViewPost.post.author.did.didString(),
+      repostActorDID: repostActorDID
+    )
+  }
+
     nonisolated private static func candidate(
         from slice: FeedSlice,
         authorDID: String,
         repostActorDID: String?
     ) -> FeedFilterCandidate? {
         guard let item = slice.items.last else { return nil }
+    return makeCandidate(
+      post: item.post,
+      record: item.record,
+      isRepost: slice.isRepost,
+      authorDID: authorDID,
+      repostActorDID: repostActorDID
+    )
+  }
+
+  nonisolated private static func makeCandidate(
+    post: AppBskyFeedDefs.PostView,
+    record: AppBskyFeedPost,
+    isRepost: Bool,
+    authorDID: String,
+    repostActorDID: String?
+  ) -> FeedFilterCandidate {
         let kind: FeedFilterPostKind
-        if slice.isRepost {
+    if isRepost {
             kind = .repost
-        } else if item.record.reply != nil {
+    } else if record.reply != nil {
             kind = .reply
-        } else if let embed = item.record.embed {
+    } else if let embed = record.embed {
             switch embed {
             case .appBskyEmbedRecord, .appBskyEmbedRecordWithMedia:
                 kind = .quote
@@ -190,12 +377,12 @@ actor SmartFilterCoordinator {
         }
 
         return FeedFilterCandidate(
-            cid: item.post.cid.string,
+      cid: post.cid.string,
             authorDID: authorDID,
             repostActorDID: repostActorDID,
             kind: kind,
-            text: item.record.text,
-            authoredAltText: authoredAltText(from: item.post.embed)
+      text: record.text,
+      authoredAltText: authoredAltText(from: post.embed)
         )
     }
 

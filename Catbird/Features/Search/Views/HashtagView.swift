@@ -3,7 +3,7 @@ import Petrel
 import SwiftUI
 struct HashtagView: View {
     let tag: String
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.colorScheme) private var colorScheme
@@ -63,6 +63,11 @@ struct HashtagView: View {
 
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+            Button("Copy Tag", systemImage: "doc.on.doc") {
+              PlatformApplication.copyToClipboard(hashtagTitle)
+              appState.toastManager.show(ToastItem(message: String(localized: "Tag copied"), icon: "number"))
+            }
+            .accessibilityIdentifier("hashtag.copy")
                         Button {
                             showSaveSearchSheet = true
                         } label: {
@@ -302,14 +307,10 @@ struct HashtagView: View {
         .accessibilityIdentifier("hashtag.posts")
     }
     
-    private var sortOrder: String {
-        sortByRecent ? "latest" : "top"
+  private var hashtagFilters: SearchFilterState {
+    SearchFilterState(sort: sortByRecent ? .latest : .top, hashtag: tag, language: languageFilter)
     }
-    
-    private var languageCode: LanguageCodeContainer? {
-        languageFilter.map { LanguageCodeContainer(languageCode: $0) }
-    }
-    
+
     /// Removes posts from muted or blocked accounts, muted words and hidden labels.
     private func applyModeration(to posts: [AppBskyFeedDefs.PostView]) async -> [AppBskyFeedDefs.PostView] {
         let settings = await appState.buildFilterSettings()
@@ -337,13 +338,8 @@ struct HashtagView: View {
                 return
             }
             do {
-                let (status, data) = try await client.app.bsky.feed.searchPosts(
-                    input: .init(
-                        q: "#\(tag)",
-                        sort: sortOrder,
-                        lang: languageCode,
-                        limit: 30
-                    )
+        let (status, data) = try await client.app.bsky.feed.searchPostsV2(
+          input: hashtagFilters.toSearchPostsV2Parameters(query: "", limit: 30)
                 )
                 guard generation == loadGeneration else { return }
                 guard (200..<300).contains(status), let data else {
@@ -359,7 +355,7 @@ struct HashtagView: View {
                 cursor = data.cursor
                 isLoading = false
                 
-                let related = Self.relatedTags(from: data.posts, excluding: tag)
+        let related = Self.relatedTags(from: visiblePosts, excluding: tag)
                 relatedTags = related
                 if related.isEmpty {
                     findPopularTagsInDomain()
@@ -385,14 +381,8 @@ struct HashtagView: View {
                 return
             }
             do {
-                let (status, data) = try await client.app.bsky.feed.searchPosts(
-                    input: .init(
-                        q: "#\(tag)",
-                        sort: sortOrder,
-                        lang: languageCode,
-                        limit: 30,
-                        cursor: currentCursor
-                    )
+        let (status, data) = try await client.app.bsky.feed.searchPostsV2(
+          input: hashtagFilters.toSearchPostsV2Parameters(query: "", cursor: currentCursor, limit: 30)
                 )
                 guard generation == loadGeneration else { return }
                 guard (200..<300).contains(status), let data else {
@@ -462,15 +452,12 @@ struct HashtagView: View {
             do {
                 guard let client = appState.atProtoClient else { return }
                 let searchTerm = getTopicFromTag(tag)
-                let (_, data) = try await client.app.bsky.feed.searchPosts(
-                    input: .init(
-                        q: searchTerm,
-                        sort: "top",
-                        limit: 20
-                    )
+        let (code, data) = try await client.app.bsky.feed.searchPostsV2(
+          input: .init(limit: 20, query: searchTerm, sort: "top")
                 )
-                if let posts = data?.posts {
-                    let tags = Self.relatedTags(from: posts, excluding: tag)
+        if (200..<300).contains(code), let data {
+          let visible = await applyModeration(to: data.posts)
+          let tags = Self.relatedTags(from: visible, excluding: tag)
                     if !tags.isEmpty {
                         await MainActor.run {
                             if relatedTags.isEmpty {
@@ -564,11 +551,13 @@ struct HashtagFilterView: View {
     }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
-            HashtagView(tag: "bluesky", path: .constant(NavigationPath()))
+        HashtagView(tag: "bluesky", path: .constant(CatbirdNavigationPath()))
         }
   }
 }
+#endif
 

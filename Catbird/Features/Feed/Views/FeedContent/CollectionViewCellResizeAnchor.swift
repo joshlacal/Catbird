@@ -37,10 +37,11 @@ enum CollectionViewCellResizeAnchor {
   /// `contentOffset.y` so the cell's top edge remains at the exact same
   /// viewport coordinate (`0.0 pt` jump) unless clamped at the scroll bounds.
   static func performTopAnchoredResize(
-    in collectionView: UICollectionView?,
-    for cell: UICollectionViewCell?,
-    additionalCells: [UICollectionViewCell] = [],
-    prepare: (() -> Void)? = nil
+      in collectionView: UICollectionView?,
+      for cell: UICollectionViewCell?,
+      additionalCells: [UICollectionViewCell] = [],
+      anchor: (offset: CGPoint, viewportY: CGFloat)? = nil,
+      prepare: (() -> Void)? = nil
   ) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -58,8 +59,8 @@ enum CollectionViewCellResizeAnchor {
         return
       }
 
-      let oldOffset = collectionView.contentOffset
-      let anchorViewportY = cell.frame.minY - oldOffset.y
+        let oldOffset = anchor?.offset ?? collectionView.contentOffset
+        let anchorViewportY = anchor?.viewportY ?? (cell.frame.minY - oldOffset.y)
       let wasPerformingResize = isPerformingResize
       isPerformingResize = true
       defer { isPerformingResize = wasPerformingResize }

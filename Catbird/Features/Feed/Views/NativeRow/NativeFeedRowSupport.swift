@@ -28,7 +28,7 @@ enum NativeFeedRowSupport: Equatable {
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
       pendingClassification, moderation, avatarConcealment, translationOffered, languageIndicator,
-      readingTime, tags, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
+        readingTime, topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
   /// The inputs the classifier cannot read from the post. The device language is
@@ -91,7 +91,6 @@ extension NativeFeedRowSupport {
     /// so they render natively in `NativeFeedPostCell` with identical geometry to `FeedExpandedThread`.
     let twoPostSliceParentBox: NativeFeedRowPostBox?
     let twoPostSliceChildURI: ATProtocolURI?
-    let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
@@ -107,7 +106,6 @@ extension NativeFeedRowSupport {
         twoPostSliceParentBox = nil
         twoPostSliceChildURI = nil
       }
-      intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
       isSmartFilterPending = cached.isSmartFilterPending
     }
@@ -117,6 +115,7 @@ extension NativeFeedRowSupport {
 // MARK: - Classification
 
 extension NativeFeedRowSupport {
+    // periphery:ignore - the classifier's entry point for tests that build CachedFeedViewPost rows.
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
   /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
   /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
@@ -126,7 +125,7 @@ extension NativeFeedRowSupport {
   /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
   ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated/5+-gallery quotes)
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
-  /// - Smart Filter and intent states: `FeedPostRow`
+  /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
@@ -193,7 +192,7 @@ extension NativeFeedRowSupport {
         return .hosted(.replyContext)
       }
     }
-    if entry.intentHiddenRuleText != nil || entry.smartFilterCollapseRuleID != nil {
+    if entry.smartFilterCollapseRuleID != nil {
       return .hosted(.rowFilter)
     }
     if entry.isSmartFilterPending { return .hosted(.pendingClassification) }
@@ -238,6 +237,7 @@ extension NativeFeedRowSupport {
     ) == nil
   }
 
+    // periphery:ignore:parameters policy
   private static func unsupportedPostReason(
     postView: AppBskyFeedDefs.PostView,
     feedPost: AppBskyFeedPost,
@@ -265,7 +265,7 @@ extension NativeFeedRowSupport {
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
     }
-    if feedPost.tags?.isEmpty == false { return .tags }
+      if feedPost.displayTopicValue != nil { return .topic }
     return nil
   }
 
@@ -284,7 +284,7 @@ extension NativeFeedRowSupport {
 
     case .appBskyEmbedExternalView(let externalView):
       return !moderation.concealsMedia && !moderation.media.filter
-        && supportsExternal(externalView.external, policy: policy)
+          && externalView.data == nil && supportsExternal(externalView.external, policy: policy)
 
     case .appBskyEmbedRecordView(let recordView):
       return supportsQuoteRecord(recordView.record, policy: policy)
@@ -299,7 +299,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-        guard supportsExternal(externalView.external, policy: policy) else { return false }
+          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       default:
         return false
       }
@@ -423,7 +423,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedGalleryView(let galleryView):
         guard supportsGallery(galleryView, maxItems: 4) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-        guard supportsExternal(externalView.external, policy: policy) else { return false }
+          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedRecordWithMediaView(let nestedRWM):
@@ -434,7 +434,9 @@ extension NativeFeedRowSupport {
         case .appBskyEmbedGalleryView(let galleryView):
           guard supportsGallery(galleryView, maxItems: 4) else { return false }
         case .appBskyEmbedExternalView(let externalView):
-          guard supportsExternal(externalView.external, policy: policy) else { return false }
+            guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else {
+              return false
+            }
         case .appBskyEmbedVideoView(let videoView):
           guard supportsVideo(videoView) else { return false }
         default:

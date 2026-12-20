@@ -31,8 +31,12 @@ enum CatbirdFeedback {
     case postPublished
     /// A chat message leaves, or arrives while the conversation is open.
     case messageSent, messageReceived
+    /// A pull to refresh has gone far enough to start refreshing.
+    case refreshArmed
     /// A pull to refresh brought new posts into the timeline.
     case feedRefreshed
+    /// The same, but the posts took long enough that the pull is no longer in mind.
+    case feedRefreshedLate
     /// Tapping the mascot.
     case birdPoke
     /// Completing a Support Catbird tip jar purchase (reuses the warm `follow` nest hello).
@@ -41,6 +45,8 @@ enum CatbirdFeedback {
 
   enum Haptic: Sendable {
     case light, soft, medium, success
+    /// The control that reports the moment already gives its own haptic.
+    case systemProvided
   }
 
   /// Plays the moment's haptic and sound, returning the chosen `BirdVoice.Sound`
@@ -55,9 +61,12 @@ enum CatbirdFeedback {
     case .soft: PlatformHaptics.soft()
     case .medium: PlatformHaptics.medium()
     case .success: PlatformHaptics.success()
+    case .systemProvided: break
     }
     if moment == .birdPoke {
       return BirdVoice.peep(preferring: preferredPeep)
+    } else if let takes = moment.takes {
+      return BirdVoice.play(oneOf: takes)
     } else if let sound = moment.sound {
       BirdVoice.play(sound)
       return sound
@@ -72,13 +81,16 @@ extension CatbirdFeedback.Moment {
     switch self {
     case .like, .repost: return .medium
     case .follow, .postPublished, .supportThanks: return .success
-    case .messageSent: return .soft
+    case .messageSent, .feedRefreshedLate: return .soft
     case .unlike, .unrepost, .messageReceived, .feedRefreshed, .birdPoke: return .light
+    // The refresh control taps once when the pull arms; a second tap would double it.
+    case .refreshArmed: return .systemProvided
     }
   }
 
   /// The sound that goes with the moment. Undoing is silent. `birdPoke`
   /// returns its first take; playback picks among `BirdVoice.Sound.peeps`.
+  /// The refresh moments return their first take too; playback rotates `takes`.
   /// `supportThanks` intentionally reuses `.follow` (zero extra `.wav` files).
   var sound: BirdVoice.Sound? {
     switch self {
@@ -88,9 +100,21 @@ extension CatbirdFeedback.Moment {
     case .postPublished: return .publish
     case .messageSent: return .messageSent
     case .messageReceived: return .messageReceived
-    case .feedRefreshed: return .refresh
+    case .refreshArmed: return .refreshTock1
+    case .feedRefreshed: return .refresh1
+    case .feedRefreshedLate: return .refreshSoft1
     case .birdPoke: return .peep1
     case .unlike, .unrepost: return nil
+    }
+  }
+
+  /// The takes playback rotates between, for the moments heard often enough to need them.
+  var takes: [BirdVoice.Sound]? {
+    switch self {
+    case .refreshArmed: return BirdVoice.Sound.refreshTocks
+    case .feedRefreshed: return BirdVoice.Sound.refreshChips
+    case .feedRefreshedLate: return BirdVoice.Sound.refreshSoftChips
+    default: return nil
     }
   }
 }

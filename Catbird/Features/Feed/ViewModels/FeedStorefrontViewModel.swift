@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import Petrel
 
 /// Drives the App Store-style Feed Discovery Storefront: dynamic shelves
@@ -132,10 +133,18 @@ final class FeedStorefrontViewModel {
         self.startFollowLikedLoad(candidates: self.popularFeeds, generation: capturedGen, account: capturedAccount)
       case .failure(let error):
         if !(error is CancellationError), !Task.isCancelled {
+          Logger(subsystem: "blue.catbird", category: "FeedStorefront")
+            .error("Failed to load popular feeds: \(error.localizedDescription, privacy: .public)")
           if self.popularFeeds.isEmpty {
-            self.initialError = error.localizedDescription
+            self.initialError = UserFacingError.message(
+              for: error,
+              action: String(localized: "load feeds", comment: "Action phrase when loading the feed storefront fails")
+            )
           } else {
-            self.refreshError = error.localizedDescription
+            self.refreshError = UserFacingError.message(
+              for: error,
+              action: String(localized: "refresh feeds", comment: "Action phrase when refreshing the feed storefront fails")
+            )
           }
         }
         self.isInitialLoading = false
@@ -171,7 +180,12 @@ final class FeedStorefrontViewModel {
       } catch {
         guard let self, self.generation == capturedGen, self.accountDID == capturedAccount else { return }
         if !(error is CancellationError), !Task.isCancelled {
-          self.pagingError = error.localizedDescription
+          Logger(subsystem: "blue.catbird", category: "FeedStorefront")
+            .error("Failed to load more popular feeds: \(error.localizedDescription, privacy: .public)")
+          self.pagingError = UserFacingError.message(
+            for: error,
+            action: String(localized: "load more feeds", comment: "Action phrase when loading more popular feeds fails")
+          )
         }
         self.isLoadingMorePopular = false
       }

@@ -1,6 +1,9 @@
-import SwiftUI
+import OSLog
 import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
+
+private let repositoryDetailLogger = Logger(subsystem: "blue.catbird", category: "RepositoryDetail")
 
 // MARK: - Repository Detail View
 
@@ -83,9 +86,13 @@ struct RepositoryDetailView: View {
             defaultFilename: (repository?.userHandle ?? "repository") + "_export.json"
         ) { result in
             if case .failure(let error) = result {
-                errorMessage = String(
-                    localized: "Export failed: \(error.localizedDescription)",
-                    comment: "Error alert when exporting parsed repository data fails."
+        repositoryDetailLogger.error("Repository file export failed: \(error.localizedDescription)")
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "export repository data",
+            comment: "Action phrase for error alert when exporting parsed repository data fails."
+          )
                 )
             }
             exportedFileURL = nil
@@ -161,7 +168,7 @@ struct RepositoryDetailView: View {
 
             Text("Loading Repository...")
                 .appFont(AppTextRole.headline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .frame(maxHeight: .infinity)
     }
@@ -172,7 +179,7 @@ struct RepositoryDetailView: View {
         VStack(spacing: 20) {
             Image(systemName: "exclamationmark.triangle")
                 .appFont(size: 64)
-                .foregroundColor(.orange)
+                .foregroundStyle(.orange)
 
             Text("Repository Not Found")
                 .appFont(AppTextRole.title2)
@@ -180,7 +187,7 @@ struct RepositoryDetailView: View {
 
             Text("The requested repository could not be loaded. It may have been deleted or corrupted.")
                 .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
             Button("Retry") {
                 loadRepository()
@@ -213,9 +220,13 @@ struct RepositoryDetailView: View {
                 )
             }
         } catch {
-            errorMessage = String(
-                localized: "Failed to load repository: \(error.localizedDescription)",
-                comment: "Error shown when loading a repository record fails."
+      repositoryDetailLogger.error("Failed to load repository record: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "load repository",
+          comment: "Action phrase for error shown when loading a repository record fails."
+        )
             )
         }
 
@@ -232,9 +243,13 @@ struct RepositoryDetailView: View {
             do {
                 exportedFileURL = try await vm.exportRepositoryData(repoData, format: .json)
             } catch {
-                errorMessage = String(
-                    localized: "Export failed: \(error.localizedDescription)",
-                    comment: "Error alert when exporting parsed repository data fails."
+        repositoryDetailLogger.error("Repository data export failed: \(error.localizedDescription)")
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "export repository data",
+            comment: "Action phrase for error alert when exporting parsed repository data fails."
+          )
                 )
             }
         }
@@ -279,18 +294,18 @@ private struct RepositoryOverviewView: View {
 
                             Text(verbatim: repository.userDID)
                                 .appFont(AppTextRole.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
 
                         Spacer()
 
-                        StatusBadge(status: repository.parsingStatus)
+                        RepositoryStatusBadge(status: repository.parsingStatus)
                     }
 
                     Text("Parsed \(repository.parsingAgeDescription)", comment: "Relative time label showing when the repository backup was parsed, e.g. 'Parsed 2 hr. ago'.")
                         .appFont(AppTextRole.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                 }
 
                 // Quick stats grid
@@ -359,7 +374,7 @@ private struct RepositoryOverviewView: View {
                             .scaleEffect(0.8)
                         Text("Loading detailed statistics...")
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding()
                 }
@@ -377,7 +392,7 @@ private struct RepositoryOverviewView: View {
                             if let lastModified = repository.repositoryLastModified {
                                 Text("Last Modified: \(lastModified.formatted(date: .abbreviated, time: .omitted))", comment: "Label showing the last modified date of the repository.")
                                     .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         .padding()
@@ -453,17 +468,17 @@ private struct RepositoryDetailHeader: View {
     var body: some View {
         HStack {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.orange)
+                .foregroundStyle(.orange)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("REPOSITORY BROWSER")
                     .appFont(AppTextRole.caption)
                     .fontWeight(.semibold)
-                    .foregroundColor(.orange)
+                    .foregroundStyle(.orange)
 
                 Text("Browsing parsing results. Data accuracy not guaranteed.")
                     .appFont(AppTextRole.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -482,10 +497,10 @@ private struct StatCard: View {
         VStack(spacing: 8) {
             HStack {
                 Image(systemName: icon)
-                    .foregroundColor(color)
+                    .foregroundStyle(color)
                 Text(title)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
             }
 
@@ -493,7 +508,7 @@ private struct StatCard: View {
                 Text(verbatim: value)
                     .appFont(AppTextRole.title2)
                     .fontWeight(.bold)
-                    .foregroundColor(color)
+                    .foregroundStyle(color)
                 Spacer()
             }
         }
@@ -511,7 +526,7 @@ private struct InfoItem: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             Text(verbatim: value)
                 .appFont(AppTextRole.body)
                 .fontWeight(.medium)
@@ -520,14 +535,6 @@ private struct InfoItem: View {
         .padding()
         .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
         .clipShape(Radius.sm.shape)
-    }
-}
-
-private struct StatusBadge: View {
-    let status: RepositoryParsingStatus
-
-    var body: some View {
-        CatbirdBadge(Text(status.displayName), systemImage: status.systemImage, tone: status.badgeTone)
     }
 }
 

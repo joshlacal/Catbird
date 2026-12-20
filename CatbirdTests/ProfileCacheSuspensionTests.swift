@@ -13,7 +13,7 @@ struct ProfileCacheSuspensionTests {
     GRDBSuspensionCoordinator.setLifecycleSuspended(false, reason: "test setup")
     defer { GRDBSuspensionCoordinator.setLifecycleSuspended(false, reason: "test cleanup") }
     let cache = Catbird.ProfileCacheDatabase(databaseURL: directory.appendingPathComponent("profiles.db"))
-    await cache.write(did: "did:plc:test", handle: "before.test", displayName: nil, avatarURL: nil)
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "before.test", displayName: nil, avatarURL: nil)
     let pool = try await cache.getPool()
 
     GRDBSuspensionCoordinator.setLifecycleSuspended(true, reason: "test background")
@@ -25,12 +25,12 @@ struct ProfileCacheSuspensionTests {
     } catch let error as DatabaseError {
       #expect(error.resultCode == .SQLITE_ABORT)
     }
-    await cache.write(did: "did:plc:test", handle: "blocked.test", displayName: nil, avatarURL: nil)
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "blocked.test", displayName: nil, avatarURL: nil)
 
     GRDBSuspensionCoordinator.setLifecycleSuspended(false, reason: "test foreground")
-    #expect(await cache.read(did: "did:plc:test")?.handle == "before.test")
-    await cache.write(did: "did:plc:test", handle: "after.test", displayName: nil, avatarURL: nil)
-    #expect(await cache.read(did: "did:plc:test")?.handle == "after.test")
+    #expect(await cache.read(accountDID: "did:plc:owner", did: "did:plc:test")?.handle == "before.test")
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "after.test", displayName: nil, avatarURL: nil)
+    #expect(await cache.read(accountDID: "did:plc:owner", did: "did:plc:test")?.handle == "after.test")
   }
 
   @Test("A profile cache first used after suspension defers opening until resume")
@@ -42,7 +42,7 @@ struct ProfileCacheSuspensionTests {
     let url = directory.appendingPathComponent("profiles.db")
     let cache = Catbird.ProfileCacheDatabase(databaseURL: url)
 
-    await cache.write(did: "did:plc:test", handle: "blocked.test", displayName: nil, avatarURL: nil)
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "blocked.test", displayName: nil, avatarURL: nil)
     #expect(!FileManager.default.fileExists(atPath: url.path))
     do {
       _ = try await cache.getPool()
@@ -52,9 +52,9 @@ struct ProfileCacheSuspensionTests {
     }
 
     GRDBSuspensionCoordinator.setLifecycleSuspended(false, reason: "test foreground")
-    #expect(await cache.read(did: "did:plc:test") == nil)
-    await cache.write(did: "did:plc:test", handle: "after.test", displayName: nil, avatarURL: nil)
-    #expect(await cache.read(did: "did:plc:test")?.handle == "after.test")
+    #expect(await cache.read(accountDID: "did:plc:owner", did: "did:plc:test") == nil)
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "after.test", displayName: nil, avatarURL: nil)
+    #expect(await cache.read(accountDID: "did:plc:owner", did: "did:plc:test")?.handle == "after.test")
   }
 
   private func makeDirectory() throws -> URL {
@@ -87,7 +87,7 @@ struct ProfileCacheSuspensionTests {
     }
 
     GRDBSuspensionCoordinator.setLifecycleSuspended(true, reason: "test background")
-    await cache.write(did: "did:plc:test", handle: "resumed.test", displayName: nil, avatarURL: nil)
-    #expect(await cache.read(did: "did:plc:test")?.handle == "resumed.test")
+    await cache.write(accountDID: "did:plc:owner", did: "did:plc:test", handle: "resumed.test", displayName: nil, avatarURL: nil)
+    #expect(await cache.read(accountDID: "did:plc:owner", did: "did:plc:test")?.handle == "resumed.test")
   }
 }

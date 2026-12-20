@@ -42,7 +42,9 @@ final class ChatCheckupModel {
     }
     let snapshot = await gather(appState: appState)
     report = ChatCheckup.evaluate(snapshot)
-    logger.info("Chat Checkup finished: \(self.report?.problemCount ?? 0, privacy: .public) problems, \(self.report?.fixedCount ?? 0, privacy: .public) fixed")
+    logger.info(
+      "Chat Checkup finished: \(self.report?.problemCount ?? 0, privacy: .public) problems, \(self.report?.fixedCount ?? 0, privacy: .public) fixed"
+    )
   }
 
   private func gather(appState: AppState) async -> ChatCheckupSnapshot {
@@ -87,10 +89,14 @@ final class ChatCheckupModel {
       snapshot.connection = .deviceNotSetUp
       return snapshot
     }
+    var signedRegistered: [RegisteredDeviceInfo]?
     var signedRows: [OwnDeviceApprovalRow]?
     var signedError: Error?
     do {
-      signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+      let registered = try await coordinator.listDevices()
+      signedRegistered = registered
+      let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+      signedRows = mapped.isEmpty ? nil : mapped
       if appState.mlsDeviceIdentityMismatch {
         appState.mlsDeviceIdentityMismatch = false
       }
@@ -103,7 +109,10 @@ final class ChatCheckupModel {
       switch outcome {
       case .reenrolled:
         do {
-          signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+          let registered = try await coordinator.listDevices()
+          signedRegistered = registered
+          let mapped = registered.compactMap(OwnDeviceApprovalRow.init(registered:))
+          signedRows = mapped.isEmpty ? nil : mapped
           signedError = nil
           if appState.mlsDeviceIdentityMismatch {
             appState.mlsDeviceIdentityMismatch = false
@@ -114,7 +123,9 @@ final class ChatCheckupModel {
           )
         } catch {
           signedError = error
-          logger.error("Chat Checkup: signed device list still failed after re-enrollment: \(String(describing: error), privacy: .public)")
+          logger.error(
+            "Chat Checkup: signed device list still failed after re-enrollment: \(String(describing: error), privacy: .public)"
+          )
         }
       case .revoked:
         snapshot.approval = .revoked
@@ -168,17 +179,19 @@ final class ChatCheckupModel {
     // restore proved this device with a recovery code or passkey.
     currentItem = .approval
     if let state = approval, state.isPending,
-       (try? await coordinator.labyrinthStatus())?.pendingDirectoryEpoch != nil
+      (try? await coordinator.labyrinthStatus())?.pendingDirectoryEpoch != nil
     {
       do {
         _ = try await coordinator.flushLabyrinthQueue()
       } catch {
-        logger.error("Chat Checkup: publishing the queued restore failed: \(error.localizedDescription, privacy: .public)")
+        logger.error(
+          "Chat Checkup: publishing the queued restore failed: \(error.localizedDescription, privacy: .public)")
       }
       devices = await readDevicesAgain(appState: appState, coordinator: coordinator, deviceId: deviceId) ?? devices
       approval = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: devices.rows)
       if let approval, !approval.isPending, approval != .revoked {
-        snapshot.fixes[.approval] = String(localized: "Your restored backup finished approving this device.", comment: "Chat Checkup fix")
+        snapshot.fixes[.approval] = String(
+          localized: "Your restored backup finished approving this device.", comment: "Chat Checkup fix")
       }
     }
     snapshot.approval = approval
@@ -188,13 +201,19 @@ final class ChatCheckupModel {
     }
     if approval == .revoked { return snapshot }
 
-    // Old devices.
+    // Old, unrecognized, PDS-only, and witness-anomaly devices.
     currentItem = .devices
     snapshot.staleDevices = ChatCheckup.staleDevices(
       currentDeviceId: deviceId,
       rows: devices.rows,
       now: Date()
     )
+    if let signedRegistered {
+      let anomalies = Self.securityAnomalyDevices(currentDeviceId: deviceId, registered: signedRegistered)
+      snapshot.witnessAnomalyDevices = anomalies.witnessAnomaly
+      snapshot.pdsOnlyDevices = anomalies.pdsOnly
+      snapshot.unrecognizedDevices = anomalies.unrecognized
+    }
 
     // Backup. A change that hasn't reached the account's server is sent again.
     currentItem = .backup
@@ -204,14 +223,16 @@ final class ChatCheckupModel {
       do {
         _ = try await coordinator.flushLabyrinthQueue()
       } catch {
-        logger.error("Chat Checkup: sending the backup change again failed: \(error.localizedDescription, privacy: .public)")
+        logger.error(
+          "Chat Checkup: sending the backup change again failed: \(error.localizedDescription, privacy: .public)")
       }
       await backup.refreshStatus(appState: appState)
       if backup.status != nil,
-         backup.status?.directoryPublicationStalled != true,
-         backup.status?.pendingDirectoryEpoch == nil
+        backup.status?.directoryPublicationStalled != true,
+        backup.status?.pendingDirectoryEpoch == nil
       {
-        snapshot.fixes[.backup] = String(localized: "Catbird sent your latest backup change to your server.", comment: "Chat Checkup fix")
+        snapshot.fixes[.backup] = String(
+          localized: "Catbird sent your latest backup change to your server.", comment: "Chat Checkup fix")
       }
     }
     snapshot.backup = backup.healthState
@@ -233,13 +254,15 @@ final class ChatCheckupModel {
         logger.error("Chat Checkup: refreshing keys failed: \(error.localizedDescription, privacy: .public)")
       }
       let signedAfter = await signedKeyPackageCount(coordinator: coordinator)
-      let unsignedAfter = signedAfter == nil
+      let unsignedAfter =
+        signedAfter == nil
         ? await readUnsignedDevices(appState: appState, deviceId: deviceId)?.keyPackages
         : nil
       if let after = signedAfter ?? unsignedAfter {
         keyPackages = after
         if after > before {
-          snapshot.fixes[.keyPackages] = String(localized: "Catbird made more keys for new chats. \(after) are ready.", comment: "Chat Checkup fix")
+          snapshot.fixes[.keyPackages] = String(
+            localized: "Catbird made more keys for new chats. \(after) are ready.", comment: "Chat Checkup fix")
         }
       }
     }
@@ -252,15 +275,20 @@ final class ChatCheckupModel {
       await appState.reloadMLSConversations()
       let unsyncedAfter = appState.mlsSyncIncompleteConversationIDs.count
       if unsyncedAfter == 0 {
-        snapshot.fixes[.conversations] = unsyncedBefore == 1
+        snapshot.fixes[.conversations] =
+          unsyncedBefore == 1
           ? String(localized: "Catbird updated the conversation that was behind.", comment: "Chat Checkup fix")
-          : String(localized: "Catbird updated the \(unsyncedBefore) conversations that were behind.", comment: "Chat Checkup fix")
+          : String(
+            localized: "Catbird updated the \(unsyncedBefore) conversations that were behind.",
+            comment: "Chat Checkup fix")
       }
     }
     snapshot.unsyncedConversations = appState.mlsSyncIncompleteConversationIDs.count
     return snapshot
   }
+}
 
+extension ChatCheckupModel {
   private struct OwnDevices {
     let rows: [OwnDeviceApprovalRow]
     /// This device's key count on the chat server, when the list holds this device.
@@ -302,64 +330,48 @@ final class ChatCheckupModel {
     return unsigned
   }
 
+  struct SecurityAnomalies: Sendable {
+    let witnessAnomaly: [DeviceApprovalPeer]
+    let pdsOnly: [DeviceApprovalPeer]
+    let unrecognized: [DeviceApprovalPeer]
+  }
+
+  /// Classifies signed registered sibling devices into witness-anomaly, PDS-only,
+  /// and unrecognized lists without trusting client-supplied `deviceName` strings.
+  nonisolated static func securityAnomalyDevices(
+    currentDeviceId: String,
+    registered: [RegisteredDeviceInfo]
+  ) -> SecurityAnomalies {
+    let currentKey = currentDeviceId.lowercased()
+    let otherRegistered = registered.filter {
+      !$0.isCurrentDevice
+        && $0.deviceId.lowercased() != currentKey
+        && $0.status != "revoked"
+    }
+    func peer(from reg: RegisteredDeviceInfo) -> DeviceApprovalPeer {
+      let row = DeviceSecurityRow(registered: reg)
+      return DeviceApprovalPeer(
+        deviceId: reg.deviceId,
+        displayName: row.displayName,
+        name: reg.deviceName,
+        addedAt: DeviceRowModel.parseISO8601(reg.createdAt),
+        lastActiveAt: DeviceRowModel.parseISO8601(reg.lastActiveAt)
+      )
+    }
+    return SecurityAnomalies(
+      witnessAnomaly: otherRegistered.filter { $0.status == "witness_only" }.map(peer(from:)),
+      pdsOnly: otherRegistered.filter { $0.status == "pds_only" }.map(peer(from:)),
+      unrecognized: otherRegistered.filter { $0.unrecognized && $0.status != "witness_only" }.map(peer(from:))
+    )
+  }
+
   /// The chat server said this device was removed from the account.
   nonisolated static func isRevokedDeviceError(_ error: Error) -> Bool {
     "\(String(describing: error)) \(error.localizedDescription)".contains("DeviceRevoked")
   }
 
-  // MARK: Actions
-
-  /// Turns encrypted chat on, then checks again.
-  func turnOnChat(appState: AppState) async {
-    await act(appState: appState) {
-      try await appState.optInToMLSChat()
-      return nil
-    }
-  }
-
-  /// Asks the account's server for the permissions encrypted chat needs, then checks again.
-  func allowAccess(
-    appState: AppState,
-    present: @escaping @MainActor (URL) async throws -> URL
-  ) async {
-    await act(appState: appState) {
-      await appState.reauthorizeSpacesForMLS(present: present)?.message
-    }
-  }
-
-  /// Approves one of the account's devices from this one, then checks again.
-  func approve(_ peer: DeviceApprovalPeer, appState: AppState) async {
-    await act(appState: appState) {
-      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-        return DeviceApprovalFailure.notReady.message
-      }
-      do {
-        try await coordinator.approveDevice(targetDeviceId: peer.deviceId)
-        return nil
-      } catch {
-        return DeviceApprovalFailure(error: error, deviceName: peer.displayName).message
-      }
-    }
-  }
-
-  /// Resets this device's chat identity after the person confirmed it, then checks again.
-  func resetThisDevice(appState: AppState, discardingUnsavedRecoveryMaterial: Bool) async {
-    await act(appState: appState) {
-      let didReset = await appState.resetLocalChatIdentity(
-        discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
-      )
-      guard didReset else {
-        return String(
-          localized: "Nothing was erased. A recovery code on this device hasn’t been saved yet. Save it in Backup, then try again.",
-          comment: "Chat Checkup: reset refused because of an unsaved recovery code"
-        )
-      }
-      return nil
-    }
-  }
-
   /// Runs `body`, keeps what it says went wrong, then checks again.
-  private func act(appState: AppState, _ body: () async throws -> String?) async {
+  func act(appState: AppState, _ body: () async throws -> String?) async {
     guard !isActing, phase != .running else { return }
     isActing = true
     actionFailure = nil

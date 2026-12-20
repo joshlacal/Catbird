@@ -12,7 +12,8 @@ struct MacOSMainView: View {
   @Environment(\.openWindow) private var openWindow
 
   @State private var selectedItem: SidebarItem? = .feed(.timeline)
-  @State private var navigationPaths: [SidebarItem: NavigationPath] = [:]
+    @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
+  @State private var showingResumableLensTuner = false
   @State private var resolvedFeedTitles: [String: String] = [:]
   @State private var newConversationRecipient: NewConversationRecipient?
   @State private var showingNewConversationSheet = false
@@ -29,8 +30,53 @@ struct MacOSMainView: View {
       .frame(minWidth: 900, minHeight: 600)
       .macOSThemedWindowSurface()
       .onKeyPress(.escape) { handleEscape() }
-      .focusedSceneValue(\.macOSWindowActions, windowActions)
+      .focusedSceneValue(\.macOSWindowActions, isContentConcealedByAppLock ? nil : windowActions)
       .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
+      .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
+        guard let targetDID = note.object as? String, targetDID == appState.userDID else { return }
+        selectedItem = .feed(.feed(EditorialCalmFeedGenerator.defaultURI))
+      }
+      .safeAreaInset(edge: .top, spacing: 0) {
+          VStack(spacing: 0) {
+            if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
+              OnboardingCommitRetryBanner(
+                pendingState: pendingRetry,
+                isRetrying: appState.onboardingManager.isRetryingPendingCommit,
+                onRetry: {
+                  appState.onboardingManager.retryPendingCommit(
+                    for: appState.userDID,
+                    atProtoClient: appState.atProtoClient,
+                    graphManager: appState.graphManager,
+                    feedLibraryActions: appState.feedLibraryActions
+                  )
+                },
+                onDismiss: {
+                  appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
+                }
+              )
+            }
+            if appState.onboardingManager.showResumableLensPill {
+              ResumableLensPill(
+                onOpen: { showingResumableLensTuner = true },
+                onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
+              )
+            }
+          }
+      }
+      .sheet(isPresented: $showingResumableLensTuner) {
+        NavigationStack {
+          SceneIntelligenceOnboardingView(
+            mode: .tuneExistingFeed,
+            onComplete: {
+              appState.onboardingManager.dismissResumableLensPill(for: appState.userDID)
+              showingResumableLensTuner = false
+            },
+            onSkip: { showingResumableLensTuner = false }
+          )
+        }
+        .frame(minWidth: 680, minHeight: 560)
+        .applyAppStateEnvironment(appState)
+      }
       .onAppear {
         registerNavigationCallbacks()
         updateInspectorContextOffer(for: selectedItem)
@@ -61,6 +107,7 @@ struct MacOSMainView: View {
       .sheet(isPresented: $showingAccountSwitcher) {
         AccountSwitcherView()
           .environment(appStateManager)
+          .environment(sceneContext)
       }
   }
 
@@ -97,6 +144,7 @@ struct MacOSMainView: View {
               requestID: request.id,
               context: request.context,
               contextPreview: request.contextPreview,
+              offeredContext: request.offeredContext,
               initialPrompt: request.initialPrompt,
               autoSend: request.autoSend,
               seedTurns: request.seedTurns,
@@ -317,7 +365,7 @@ struct MacOSMainView: View {
     if let tabIndex = sharedTabIndexForPath(of: item) {
       sceneContext.navigationManager.clearPath(for: tabIndex)
     } else {
-      navigationPaths[item] = NavigationPath()
+        navigationPaths[item] = CatbirdNavigationPath()
     }
   }
 
@@ -332,7 +380,12 @@ struct MacOSMainView: View {
     }
   }
 
+  private var isContentConcealedByAppLock: Bool {
+    appStateManager.appLock.shouldConcealContent(for: appStateManager.lifecycle)
+  }
+
   private func handleEscape() -> KeyPress.Result {
+    guard !isContentConcealedByAppLock else { return .ignored }
     if popActiveStack() {
       return .handled
     }

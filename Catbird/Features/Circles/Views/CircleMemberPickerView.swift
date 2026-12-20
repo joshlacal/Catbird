@@ -278,16 +278,10 @@ private struct CircleMemberPickerPlatformModifier: ViewModifier {
       .searchPresentationToolbarBehavior(.avoidHidingContent)
       .textInputAutocapitalization(.never)
     #else
-    if #available(macOS 14.1, *) {
-      content
-        .listStyle(.inset)
-        .searchable(text: $searchText, prompt: "Search by name or handle")
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
-    } else {
-      content
-        .listStyle(.inset)
-        .searchable(text: $searchText, prompt: "Search by name or handle")
-    }
+    content
+      .listStyle(.inset)
+      .searchable(text: $searchText, prompt: "Search by name or handle")
+      .searchPresentationToolbarBehavior(.avoidHidingContent)
     #endif
   }
 }

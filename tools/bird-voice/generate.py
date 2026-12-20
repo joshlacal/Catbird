@@ -13,10 +13,21 @@ syllables they have and which way the pitch moves:
     up      something you did went out     (like, follow, send, publish)
     down    something arrived              (incoming message)
     repeat  something was passed along     (repost)
-    mew     new posts arrived              (pull-to-refresh)
 
-All in-app sounds sit quietly around -17.5 dBFS (message received slightly
-quieter at -19.0 dBFS, refresh mew at -17.0 dBFS) and stay under 0.33 s.
+All of those sit quietly around -17.5 dBFS (message received slightly
+quieter at -19.0 dBFS) and stay under 0.33 s.
+
+Pull-to-refresh is heard far more often than anything else, so its sounds are
+the smallest and driest in the app (REFRESH_SOUNDS): no room cushion, a high
+cut at 3.5 kHz and a dip around 2 kHz.
+
+    tock    the pull armed                 a 20 ms wooden beak tap on B5, -21 dBFS
+    chip    new posts arrived              one 46 ms rising peep that lands on B5, -20 dBFS
+    soft    they arrived late              the chip 6 dB down and darker, -26 dBFS
+
+Each is rendered as three takes, 2.5 % flat, true and 2.5 % sharp. Playback
+rotates between them, because a system sound cannot be re-pitched when it plays
+and the same clip on every pull turns into a tone.
 Pitches come from one D major pentatonic scale in a warm register (A4-B5) so
 overlapping sounds agree and phone speakers never sound shrill.
 
@@ -275,61 +286,86 @@ def chirrup(seconds=0.118, gain=1.0, seed=51):
     return voice
 
 
-def mew(start_hz=E5, top_hz=A5 * 0.96, end_hz=D5, seconds=0.205, gain=1.0, seed=41):
-    """The soft sub-song mew the Gray Catbird is named for: gentle vocal formant + warm glide."""
-    count = int(round(seconds * RATE))
-    rng = random.Random(seed)
-    source = []
-    noise_raw = []
-    phase = 0.0
-    rise = 0.27
-
-    for i in range(count):
-        p = i / max(count - 1, 1)
-        t = i / RATE
-        if p < rise:
-            u = p / rise
-            hz = start_hz * ((top_hz / start_hz) ** (u * u * (3.0 - 2.0 * u)))
-        else:
-            u = (p - rise) / (1.0 - rise)
-            hz = top_hz * ((end_hz / top_hz) ** (u ** 1.35))
-        hz *= 1.0 + 0.006 * math.sin(2.0 * math.pi * 22.0 * t)
-        phase += 2.0 * math.pi * hz / RATE
-
-        richness = 1.0 - 0.45 * p
-        tone = (
-            math.sin(phase)
-            + 0.34 * richness * math.sin(2.0 * phase)
-            + 0.14 * richness * math.sin(3.0 * phase)
-            + 0.04 * richness * math.sin(4.0 * phase)
-        )
-
-        if p < 0.24:
-            env = 0.5 - 0.5 * math.cos(math.pi * (p / 0.24))
-        elif p < 0.46:
-            env = 1.0
-        else:
-            env = (0.5 + 0.5 * math.cos(math.pi * (p - 0.46) / 0.54)) ** 1.25
-
-        source.append(gain * env * tone)
-        noise_raw.append((rng.random() * 2.0 - 1.0) * math.exp(-((p - 0.12) / 0.14) ** 2))
-
-    body = biquad_lowpass(source, 1450.0, q=0.70)
-    formant = biquad_bandpass(source, 1320.0, q=2.6)
-    breath_sig = biquad_bandpass(noise_raw, 1350.0, q=2.8)
-    b_peak = max((abs(x) for x in breath_sig), default=0.0)
-    b_scale = (gain * 0.045) / max(b_peak, 1e-9)
-
-    combined = [body[i] * 0.82 + formant[i] * 0.52 + breath_sig[i] * b_scale for i in range(count)]
-    return biquad_lowpass(combined, 1950.0, q=0.72)
-
-
 def finish(tracks, peak_db=IN_APP_PEAK_DB, lpf_hz=1850.0):
     """Mixes tracks, adds warm micro-cushion, clears DC, rolls off harsh highs, and normalizes."""
     raw = mix_at(tracks)
     cushioned = add_micro_cushion(raw)
     filtered = biquad_lowpass(biquad_highpass(cushioned, 110.0), lpf_hz, q=0.68)
     return normalize_peak_db(soft_fade_edges(filtered, 20.0), peak_db)
+
+
+def biquad_peak(samples, center_hz, gain_db, q=1.1):
+    """Peaking EQ: boosts or cuts a band around center_hz by gain_db."""
+    amp = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * center_hz / RATE
+    cos_w0 = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    a0 = 1.0 + alpha / amp
+    b0 = (1.0 + alpha * amp) / a0
+    b1 = (-2.0 * cos_w0) / a0
+    b2 = (1.0 - alpha * amp) / a0
+    a1 = (-2.0 * cos_w0) / a0
+    a2 = (1.0 - alpha / amp) / a0
+
+    out = []
+    x1 = x2 = y1 = y2 = 0.0
+    for x in samples:
+        y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1 = x1, x
+        y2, y1 = y1, y
+        out.append(y)
+    return out
+
+
+def edge_fades(samples, fade_in_ms, fade_out_ms):
+    """Raised-cosine fades at both ends so a dry clip starts and stops without a click."""
+    n = len(samples)
+    out = list(samples)
+    fade_in = min(int(round(fade_in_ms * 0.001 * RATE)), n)
+    for k in range(fade_in):
+        out[k] *= 0.5 - 0.5 * math.cos(math.pi * k / max(fade_in, 1))
+    fade_out = min(int(round(fade_out_ms * 0.001 * RATE)), n)
+    for k in range(fade_out):
+        out[n - fade_out + k] *= 0.5 + 0.5 * math.cos(math.pi * k / max(fade_out - 1, 1))
+    return out
+
+
+def finish_dry(samples, peak_db, high_cut_hz=3500.0, fade_out_ms=4.0, file_seconds=0.080):
+    """Dry master: clear rumble, dip the 2 kHz band, cut above high_cut_hz, set the peak.
+
+    The file is padded with silence to file_seconds so that very short clips
+    load and play reliably as system sounds.
+    """
+    shaped = biquad_highpass(samples, 180.0)
+    shaped = biquad_peak(shaped, 2000.0, -6.0, q=1.1)
+    shaped = biquad_lowpass(biquad_lowpass(shaped, high_cut_hz), high_cut_hz)
+    shaped = normalize_peak_db(edge_fades(shaped, 0.35, fade_out_ms), peak_db)
+    return shaped + [0.0] * max(int(round(file_seconds * RATE)) - len(shaped), 0)
+
+
+def tock(pitch, seed, seconds=0.024):
+    """A wooden beak tap: a B5 body that settles from slightly sharp, one
+    inharmonic partial above the 2 kHz dip, and a breath of contact noise."""
+    count = int(round(seconds * RATE))
+    out = [0.0] * count
+    for hz, gain, tau in ((B5, 1.0, 0.0045), (B5 * 2.67, 0.22, 0.0016)):
+        phase = 0.0
+        for i in range(count):
+            t = i / RATE
+            phase += 2.0 * math.pi * hz * pitch * (1.0 + 0.08 * math.exp(-t / 0.0015)) / RATE
+            out[i] += gain * math.sin(phase) * math.exp(-t / tau)
+    rng = random.Random(seed)
+    contact = [(rng.random() * 2.0 - 1.0) * math.exp(-(i / RATE) / 0.0006) for i in range(count)]
+    contact = biquad_lowpass(contact, 3000.0)
+    peak = max(abs(v) for v in contact)
+    return [out[i] + contact[i] * 0.25 / peak for i in range(count)]
+
+
+def chip(pitch, seed):
+    """The peep cut to a single 46 ms rising syllable, F#5 to B5."""
+    return syllable(
+        FS5 * pitch, B5 * pitch, 0.046, gain=1.0, peak_pos=0.22, breath=0.04, h2=0.14, tail_settle=0.99, seed=seed
+    )
 
 
 def carried(samples, peak_db=NOTIFICATION_PEAK_DB):
@@ -398,13 +434,24 @@ SOUNDS = {
         peak_db=-19.0,
         lpf_hz=1800.0,
     ),
-    # Pull-to-refresh brought in new posts: a quiet Gray Catbird sub-song mew.
-    "bird-refresh": finish(
-        [(0.0, mew(E5, A5 * 0.96, D5, seconds=0.205, gain=1.0, seed=41))],
-        peak_db=-17.0,
-        lpf_hz=1900.0,
-    ),
 }
+
+# Pull-to-refresh. Take number -> pitch ratio; playback never repeats a take back to back.
+REFRESH_TAKES = {1: 0.975, 2: 1.0, 3: 1.025}
+REFRESH_TOCK_PEAK_DB = -21.0
+REFRESH_PEAK_DB = -20.0
+REFRESH_SOFT_PEAK_DB = -26.0
+
+REFRESH_SOUNDS = {}
+for _take, _pitch in REFRESH_TAKES.items():
+    _chip = chip(_pitch, seed=130 + _take)
+    # The pull armed: one dry tock, in step with the haptic the refresh control gives.
+    REFRESH_SOUNDS[f"bird-refresh-tock-{_take}"] = finish_dry(
+        tock(_pitch, seed=100 + _take), REFRESH_TOCK_PEAK_DB, fade_out_ms=3.0
+    )
+    # New posts landed: the chip. Landed late: the same chip, quieter and darker.
+    REFRESH_SOUNDS[f"bird-refresh-{_take}"] = finish_dry(_chip, REFRESH_PEAK_DB)
+    REFRESH_SOUNDS[f"bird-refresh-soft-{_take}"] = finish_dry(_chip, REFRESH_SOFT_PEAK_DB, high_cut_hz=1900.0)
 
 # Push notifications. What someone did to you sounds like what you do in the app:
 # their like is the like sound coming back.
@@ -450,7 +497,7 @@ def main():
     default_out = os.path.join(here, "..", "..", "Catbird", "Resources", "Sounds")
     out_dir = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else default_out)
     os.makedirs(out_dir, exist_ok=True)
-    for name, samples in sorted({**SOUNDS, **NOTIFICATION_SOUNDS}.items()):
+    for name, samples in sorted({**SOUNDS, **REFRESH_SOUNDS, **NOTIFICATION_SOUNDS}.items()):
         write(os.path.join(out_dir, name + ".wav"), samples)
         peak = max(abs(s) for s in samples)
         print(f"{name}.wav  {len(samples) / RATE * 1000:4.0f} ms  peak {20 * math.log10(peak):6.1f} dBFS")

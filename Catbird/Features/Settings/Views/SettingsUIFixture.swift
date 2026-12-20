@@ -92,9 +92,26 @@ struct SettingsUIFixture: View {
   private func destination(supportStore: SupportTipStore) -> some View {
     switch screen {
     // Retain direct historical screens; new tests use canonical typed targets.
+      #if os(iOS)
+        case "timelines":
+          if let appState {
+            List {
+              NavigationLink("Feeds") { FeedsDiscoverySettingsView() }
+                .accessibilityIdentifier("timelineFixture.feeds")
+              NavigationLink("Notification Settings") { NotificationSettingsView() }
+                .accessibilityIdentifier("timelineFixture.settings")
+              NavigationLink("Notifications") { NotificationsView(appState: appState, hostsNavigationStack: false) }
+                .accessibilityIdentifier("timelineFixture.inbox")
+              NavigationLink("Atmosphere") { AtmosphereView() }
+                .accessibilityIdentifier("timelineFixture.atmosphere")
+            }
+            .navigationTitle("Timelines")
+          }
+      #endif
     case "content": ContentMediaSettingsView()
     case "about": AboutSettingsView(supportStore: supportStore)
-    case SettingsScreenID.helpAbout.rawValue: HelpAboutSettingsView(supportStore: supportStore)
+    case SettingsScreenID.helpAbout.rawValue: HelpAboutSettingsView()
+    case SettingsScreenID.supportCatbird.rawValue: SupportCatbirdSettingsView(supportStore: supportStore)
     default:
       if let target = SettingsScreenID(rawValue: screen), target != .about {
         SettingsDestinationView(target: SettingsTarget(screen: target))
@@ -171,8 +188,12 @@ struct SettingsUIFixture: View {
       print("SETTINGS_FIXTURE_CATEGORY \(UIApplication.shared.preferredContentSizeCategory.rawValue)")
       #endif
     } catch {
+      logger.error("[SettingsFixture] setup failed: \(error.localizedDescription, privacy: .public)")
       SettingsFixtureRefusalProtocol.uninstall()
-      failure = error.localizedDescription
+      failure = UserFacingError.message(
+        for: error,
+        action: String(localized: "prepare settings preview", comment: "Action phrase when settings fixture setup fails")
+      ) ?? String(localized: "Couldn’t prepare settings preview. Try again.", comment: "Fallback error when settings fixture setup fails")
     }
   }
 

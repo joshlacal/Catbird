@@ -1,5 +1,8 @@
-import SwiftUI
+import OSLog
 import Petrel
+import SwiftUI
+
+private let liveEventBannerLogger = Logger(subsystem: "blue.catbird", category: "LiveEventBanner")
 
 /// Service-owned slot that renders either the active live event banner or the 5-second Undo card
 /// so hiding an event never destroys the Undo affordance when the event leaves `activeEvents`.
@@ -92,11 +95,21 @@ struct LiveEventUndoBanner: View {
                 )
             )
         } catch {
-            errorMessage = error.localizedDescription
+      liveEventBannerLogger.error("Failed to undo live event hide: \(error.localizedDescription, privacy: .public)")
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "restore this live event", comment: "Action phrase when undoing live event hide fails")
+        )
+        ?? String(
+          localized: "Couldn’t restore this live event. Try again.",
+          comment: "Fallback error when undoing live event hide fails")
+      errorMessage = message
             showErrorAlert = true
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "Failed to undo: \(error.localizedDescription)", comment: "Toast shown when undoing live event hide fails"),
+          message: message,
                     icon: "exclamationmark.triangle.fill"
                 )
             )
@@ -251,11 +264,21 @@ struct LiveEventBanner: View {
         do {
             try await appState.liveEventService.hideEvent(id: event.id)
         } catch {
-            errorMessage = error.localizedDescription
+      liveEventBannerLogger.error(
+        "Failed to hide live event \(event.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "hide this live event", comment: "Action phrase when hiding a live event fails")
+        )
+        ?? String(
+          localized: "Couldn’t hide this live event. Try again.",
+          comment: "Fallback error when hiding a live event fails")
+      errorMessage = message
             showErrorAlert = true
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "Failed to hide live event: \(error.localizedDescription)", comment: "Toast shown when hiding a live event fails"),
+          message: message,
                     icon: "exclamationmark.triangle.fill"
                 )
             )
@@ -268,11 +291,20 @@ struct LiveEventBanner: View {
         do {
             try await appState.liveEventService.hideAllEvents()
         } catch {
-            errorMessage = error.localizedDescription
+      liveEventBannerLogger.error("Failed to hide all live events: \(error.localizedDescription, privacy: .public)")
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "hide live events", comment: "Action phrase when hiding all live events fails")
+        )
+        ?? String(
+          localized: "Couldn’t hide live events. Try again.",
+          comment: "Fallback error when hiding all live events fails")
+      errorMessage = message
             showErrorAlert = true
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "Failed to hide live events: \(error.localizedDescription)", comment: "Toast shown when hiding all live events fails"),
+          message: message,
                     icon: "exclamationmark.triangle.fill"
                 )
             )

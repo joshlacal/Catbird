@@ -1,3 +1,4 @@
+import CatbirdShared
 import CryptoKit
 import Foundation
 import ImageIO
@@ -235,7 +236,7 @@ struct ComposerMediaPerformanceTests {
     #expect(!loaded.isLoading)
     #expect(loaded.rawImageURL == nil)
     let container = try #require(FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+      forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
     ))
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     let expected = container.appendingPathComponent("SharedDrafts/draft_image_\(digest).jpg")

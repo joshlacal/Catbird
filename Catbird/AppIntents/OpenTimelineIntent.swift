@@ -1,6 +1,5 @@
 import AppIntents
 
-@available(iOS 18.0, *)
 struct OpenTimelineIntent: AppIntent {
   static var title: LocalizedStringResource = LocalizedStringResource(
     "Open Timeline",

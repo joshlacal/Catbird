@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import Petrel
 
 @MainActor
@@ -130,9 +131,24 @@ final class FeedDiscoveryViewModel {
         guard let self, self.generation == capturedGeneration,
               self.accountDID == capturedAccount else { return }
         if !(error is CancellationError), !Task.isCancelled {
-          if requestedCursor != nil { self.pagingError = error.localizedDescription }
-          else if self.items.isEmpty { self.initialError = error.localizedDescription }
-          else { self.refreshError = error.localizedDescription }
+          Logger(subsystem: "blue.catbird", category: "FeedDiscovery")
+            .error("Failed to fetch discovery feeds: \(error.localizedDescription, privacy: .public)")
+          if requestedCursor != nil {
+            self.pagingError = UserFacingError.message(
+              for: error,
+              action: String(localized: "load more feeds", comment: "Action phrase when loading more discovery feeds fails")
+            )
+          } else if self.items.isEmpty {
+            self.initialError = UserFacingError.message(
+              for: error,
+              action: String(localized: "load feeds", comment: "Action phrase when initial feed discovery load fails")
+            )
+          } else {
+            self.refreshError = UserFacingError.message(
+              for: error,
+              action: String(localized: "refresh feeds", comment: "Action phrase when refreshing discovery feeds fails")
+            )
+          }
         }
         self.finish()
       }

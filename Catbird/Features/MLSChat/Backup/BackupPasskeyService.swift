@@ -18,6 +18,27 @@ enum LabyrinthPasskeyPolicy {
     SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
   }
 
+  /// Stable WebAuthn user handle for an account's backup passkey.
+  ///
+  /// Apple Passwords keeps one passkey per relying party and user handle, so creating the
+  /// backup passkey again for the same account replaces the old entry instead of adding
+  /// another one. Only used when the backup has no usable passkey, so a replaced entry
+  /// can never be the one that still unlocks the backup.
+  static func userHandle(forAccountDid accountDid: String) -> Data {
+    Data(
+      SHA256.hash(
+        data: Data("catbird.labyrinth.passkey-user.v1:\(accountDid)".utf8)
+      )
+    )
+  }
+
+  /// User handle for a new backup passkey. The account-bound handle replaces stale entries
+  /// when no passkey is linked; an additional passkey gets a fresh handle so it can never
+  /// overwrite the passkey that is already linked.
+  static func registrationUserHandle(accountDid: String, alreadyLinked: Bool) -> Data {
+    alreadyLinked ? newUserHandle() : userHandle(forAccountDid: accountDid)
+  }
+
   /// Whether the backup's recovery methods include a passkey that has not been revoked.
   static func hasUsablePasskey(_ methods: [(mechanism: String, revoked: Bool)]) -> Bool {
     methods.contains { $0.mechanism == "passkey" && !$0.revoked }
@@ -80,7 +101,7 @@ enum LabyrinthPasskeyPolicy {
 
 // MARK: - Plain-English Passkey Errors
 
-enum BackupPasskeyError: LocalizedError, Equatable, Sendable {
+enum BackupPasskeyError: UserFacingLocalizedError, Equatable, Sendable {
   case invalidCredential
   case backupIneligible
   case missingPresentationAnchor
@@ -150,6 +171,7 @@ protocol BackupPasskeyAuthDriver {
   func register(
     accountDid: String,
     displayName: String,
+    userHandle: Data,
     salt: Data
   ) async throws -> BackupPasskeyRegistrationOutput
 
@@ -164,7 +186,29 @@ protocol BackupPasskeyArchiveClient: Sendable {
   func prepareLabyrinthArchive() async throws -> LabyrinthBackupStatus?
   func listRecoveryMethods() async throws -> [LabyrinthRecoveryMethodInfo]
   func registerPasskeyPrf(credentialId: Data, prfOutput32: Data) async throws -> LabyrinthBackupStatus
+  func registerPasskeyPrf(
+    credentialId: Data,
+    prfOutput32: Data,
+    rpId: String?
+  ) async throws -> LabyrinthBackupStatus
+  func listPasskeyBundles(forRpId rpId: String) async throws -> [PasskeyBundleView]
   func restoreWithPasskeyPrf(credentialId: Data, prfOutput32: Data) async throws -> LabyrinthBackupStatus
+}
+
+extension BackupPasskeyArchiveClient {
+  func registerPasskeyPrf(
+    credentialId: Data,
+    prfOutput32: Data,
+    rpId: String?
+  ) async throws -> LabyrinthBackupStatus {
+    _ = rpId
+    return try await registerPasskeyPrf(credentialId: credentialId, prfOutput32: prfOutput32)
+  }
+
+  func listPasskeyBundles(forRpId rpId: String) async throws -> [PasskeyBundleView] {
+    _ = rpId
+    return []
+  }
 }
 
 extension MLSClientCoordinator: BackupPasskeyArchiveClient {}
@@ -231,6 +275,10 @@ struct BackupPasskeyCoordinator {
     let registration = try await authDriver.register(
       accountDid: accountDid,
       displayName: formattedName,
+      userHandle: LabyrinthPasskeyPolicy.registrationUserHandle(
+        accountDid: accountDid,
+        alreadyLinked: alreadyLinked
+      ),
       salt: salt
     )
 
@@ -276,20 +324,35 @@ struct BackupPasskeyCoordinator {
       secret32 = assertedOutput
     }
 
-    // 4. Register on backup server.
+    // 4. Register on backup server with this app's WebAuthn RP ID (`passkey.catbird.blue`).
     let updatedStatus = try await archiveClient.registerPasskeyPrf(
       credentialId: registration.credentialID,
-      prfOutput32: secret32
+      prfOutput32: secret32,
+      rpId: LabyrinthPasskeyPolicy.relyingParty
     )
     return .registered(updatedStatus)
   }
 
-  func restoreWithPasskey(accountDid: String) async throws -> LabyrinthBackupStatus {
+  func restoreWithPasskey(
+    accountDid: String,
+    allowedCredentialIDs: [Data]? = nil
+  ) async throws -> LabyrinthBackupStatus {
+    let resolvedAllowedIDs: [Data]?
+    if let allowedCredentialIDs {
+      resolvedAllowedIDs = allowedCredentialIDs.isEmpty ? nil : allowedCredentialIDs
+    } else if let bundles = try? await archiveClient.listPasskeyBundles(
+      forRpId: LabyrinthPasskeyPolicy.relyingParty
+    ) {
+      let matching = bundles.map(\.credentialId).filter { !$0.isEmpty }
+      resolvedAllowedIDs = matching.isEmpty ? nil : matching
+    } else {
+      resolvedAllowedIDs = nil
+    }
     let salt = LabyrinthPasskeyPolicy.prfSalt(forAccountDid: accountDid)
     let assertion = try await authDriver.assert(
       accountDid: accountDid,
       salt: salt,
-      allowedCredentialIDs: nil
+      allowedCredentialIDs: resolvedAllowedIDs
     )
     guard !assertion.credentialID.isEmpty else {
       throw BackupPasskeyError.invalidCredential
@@ -329,7 +392,6 @@ func backupPasskeyPresentationAnchor() -> ASPresentationAnchor? {
   #endif
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class SystemBackupPasskeyAuthDriver: BackupPasskeyAuthDriver {
   private let anchor: ASPresentationAnchor
@@ -341,10 +403,11 @@ final class SystemBackupPasskeyAuthDriver: BackupPasskeyAuthDriver {
   func register(
     accountDid: String,
     displayName: String,
+    userHandle: Data,
     salt: Data
   ) async throws -> BackupPasskeyRegistrationOutput {
     let registrar = LabyrinthPasskeyRegistrar(anchor: anchor)
-    return try await registrar.register(displayName: displayName, salt: salt)
+    return try await registrar.register(displayName: displayName, userHandle: userHandle, salt: salt)
   }
 
   func assert(
@@ -357,7 +420,6 @@ final class SystemBackupPasskeyAuthDriver: BackupPasskeyAuthDriver {
   }
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class LabyrinthPasskeyRegistrar: NSObject,
   ASAuthorizationControllerDelegate,
@@ -372,17 +434,20 @@ final class LabyrinthPasskeyRegistrar: NSObject,
     super.init()
   }
 
-  func register(displayName: String, salt: Data) async throws -> BackupPasskeyRegistrationOutput {
+  func register(
+    displayName: String,
+    userHandle: Data,
+    salt: Data
+  ) async throws -> BackupPasskeyRegistrationOutput {
     let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(
       relyingPartyIdentifier: LabyrinthPasskeyPolicy.relyingParty
     )
     let challengeKey = SymmetricKey(size: .bits256)
     let challenge = challengeKey.withUnsafeBytes { Data($0) }
-    let userID = LabyrinthPasskeyPolicy.newUserHandle()
     let request = provider.createCredentialRegistrationRequest(
       challenge: challenge,
       name: displayName,
-      userID: userID
+      userID: userHandle
     )
     request.userVerificationPreference = .required
     request.prf = .inputValues(.init(saltInput1: salt))
@@ -447,7 +512,6 @@ final class LabyrinthPasskeyRegistrar: NSObject,
   }
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class LabyrinthPasskeyAsserter: NSObject,
   ASAuthorizationControllerDelegate,

@@ -65,8 +65,8 @@ struct FAB: View {
   let revertDraftAction: (() -> Void)?
   let clearDraftAction: (() -> Void)?
   let askCatbirdAction: (() -> Void)?
-  let askCatbirdFeedAction: (name: String, action: () -> Void)?
   let matchedSourceID: String
+  let embedsInUIKitHost: Bool
 
   @Environment(\.colorScheme) var colorScheme
   @Environment(\.catbirdTheme) private var theme
@@ -92,8 +92,8 @@ struct FAB: View {
     revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil,
     askCatbirdAction: (() -> Void)? = nil,
-    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil,
-    matchedSourceID: String = "compose"
+    matchedSourceID: String = "compose",
+    embedsInUIKitHost: Bool = false
   ) {
     self.composeAction = composeAction
     self.feedsAction = feedsAction
@@ -107,8 +107,8 @@ struct FAB: View {
     self.revertDraftAction = revertDraftAction
     self.clearDraftAction = clearDraftAction
     self.askCatbirdAction = askCatbirdAction
-    self.askCatbirdFeedAction = askCatbirdFeedAction
     self.matchedSourceID = matchedSourceID
+    self.embedsInUIKitHost = embedsInUIKitHost
   }
 
   static func allowsAskCatbird(
@@ -120,36 +120,25 @@ struct FAB: View {
   }
 
   var body: some View {
-    VStack {
-      Spacer()
-      HStack(spacing: Space.md) {
-        if showFeedsButton {
-          feedsButton
-            .accessibilityLabel("Feeds")
-            .accessibilityHint("Browse and switch feeds")
+    Group {
+      if embedsInUIKitHost {
+        composeMenuControl
+      } else {
+        VStack {
+          Spacer()
+          HStack(spacing: Space.md) {
+            if showFeedsButton {
+              feedsButton
+                .accessibilityLabel("Feeds")
+                .accessibilityHint("Browse and switch feeds")
+            }
+            Spacer()
+            composeMenuControl
+          }
+          .padding(buttonInsets)
         }
-        Spacer()
-        Menu {
-          composeMenuItems
-        } label: {
-          // The zoom source must sit on the rendered label, not on the Menu wrapper,
-          // so the composer sheet performs the Liquid Glass zoom transition.
-          composeButtonLabel
-            .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
-        } primaryAction: {
-          Self.triggerTapHaptic()
-          self.composeAction()
-        }
-        .clipShape(Circle())
-        .catbirdGlass(.clear, in: Circle(), interactive: true, tinted: true)
-        .catbirdElevation(.floating)
-        .accessibilityLabel(composeAccessibilityLabel)
-        .accessibilityHint(composeAccessibilityHint)
-        .accessibilityIdentifier("compose.fab")
       }
-      .padding(buttonInsets)
     }
-    .modifier(FABRestOnTabBarModifier())
     .task {
       FABCameraCapabilityCache.shared.scheduleProbeIfNeeded()
     }
@@ -175,6 +164,26 @@ struct FAB: View {
     } message: {
       Text(clearDraftConfirmationMessage)
     }
+  }
+
+  private var composeMenuControl: some View {
+    Menu {
+      composeMenuItems
+    } label: {
+      // The zoom source must sit on the rendered label, not on the Menu wrapper,
+      // so the composer sheet performs the Liquid Glass zoom transition.
+      composeButtonLabel
+        .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
+    } primaryAction: {
+      Self.triggerTapHaptic()
+      self.composeAction()
+    }
+    .clipShape(Circle())
+    .catbirdGlass(.clear, in: Circle(), interactive: true, tinted: true)
+    .catbirdElevation(.floating)
+    .accessibilityLabel(composeAccessibilityLabel)
+    .accessibilityHint(composeAccessibilityHint)
+    .accessibilityIdentifier("compose.fab")
   }
 
   /// Shared with Messages: spacing inside the native tab-content boundary.
@@ -225,27 +234,12 @@ struct FAB: View {
       }
     }
 
-    if askCatbirdAction != nil || askCatbirdFeedAction != nil {
+    if let askCatbirdAction {
       Divider()
-      if let askCatbirdAction {
-        Button {
-          askCatbirdAction()
-        } label: {
-          Label("Ask Catbird", systemImage: "sparkles")
-        }
-      }
-      if let feedAction = askCatbirdFeedAction {
-        Button {
-          feedAction.action()
-        } label: {
-          Label(
-            String(
-              localized: "Ask about \(feedAction.name)",
-              comment: "Compose FAB long-press menu item to open Ask Catbird for the active custom feed or list."
-            ),
-            systemImage: "sparkles"
-          )
-        }
+      Button {
+        askCatbirdAction()
+      } label: {
+        Label("Ask Catbird", systemImage: "sparkles")
       }
     }
 
@@ -431,18 +425,6 @@ private final class FABCameraCapabilityCache {
         }
       }
     }
-    #endif
-  }
-}
-
-private struct FABRestOnTabBarModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    // The button layer spans the tab content down to its bottom safe-area edge,
-    // which can settle a tab bar's height too high; rest it on the bar itself.
-    content.restsOnTabBar()
-    #else
-    content
     #endif
   }
 }

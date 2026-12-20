@@ -62,12 +62,15 @@ struct InlineComposerConfig {
   /// `onHintShown` lets the owner clear it.
   var hintMessage: String?
   var onHintShown: (() -> Void)?
+
+  /// The chat the keyboard may read to suggest replies (Smart Reply); nil
+  /// gives the keyboard nothing.
+  var smartReply: ChatSmartReplyConversation?
 }
 
-@available(iOS 16.0, *)
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   let dataSource: DataSource
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   var onMessageLongPress: ((DataSource.Message) -> Void)?
   var onRequestEmojiPicker: ((String) -> Void)?
   var onRetryMessage: ((String) -> Void)?
@@ -106,7 +109,6 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   }
 }
 
-@available(iOS 16.0, *)
 private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource>: UIViewControllerRepresentable {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
@@ -119,7 +121,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
   #endif
 
   let dataSource: DataSource
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   var onMessageLongPress: ((DataSource.Message) -> Void)?
   var onRequestEmojiPicker: ((String) -> Void)?
   var onRetryMessage: ((String) -> Void)?

@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct PostEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Post"
     static var defaultQuery = PostEntityQuery()
@@ -73,7 +72,6 @@ struct PostEntity: AppEntity {
 
 }
 
-@available(iOS 18.0, *)
 struct PostEntityQuery: EntityQuery, EntityStringQuery {
     @IntentParameterDependency<UnlikePostIntent>(\.$account)
     private var unlikeIntent
@@ -138,5 +136,4 @@ extension PostEntity: SyncableEntity {}
 
 
 
-@available(iOS 18.0, *)
 extension PostEntity: IndexedEntity {}

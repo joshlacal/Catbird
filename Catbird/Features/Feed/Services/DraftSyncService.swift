@@ -8,6 +8,7 @@
 //  Sync is opt-in and never blocks a local save.
 //
 
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -28,12 +29,13 @@ enum DraftSyncTranslator {
   static let maxDeviceNameLength = 100
 
   /// Whether a local draft can be represented by the remote schema.
-  /// Replies, GIF-provider state and outline tags have no lossless upstream
+  /// Replies, polls, GIF-provider state and outline tags have no lossless upstream
   /// representation. Quotes require their strong reference (URI and CID).
   /// Reject oversized content instead of silently truncating an upload.
   /// Circle drafts are private and never leave this device.
   static func isSyncable(_ draft: PostComposerDraft) -> Bool {
     guard draft.circleDestination == nil,
+      draft.poll == nil,
           draft.parentPostURI == nil,
           draft.pendingAudioURLString == nil,
           draft.quotedPostURI == nil || (draft.quotedPostCID.flatMap { try? CID.parse($0) } != nil),
@@ -131,6 +133,7 @@ enum DraftSyncTranslator {
           videoItem: entry.videoItem,
           externalURL: entry.selectedEmbedURL,
           labels: labelsUnion,
+          topic: entry.topic,
           quoteURI: entry.quotedPostURI,
           quoteCID: entry.quotedPostCID
         )
@@ -143,6 +146,7 @@ enum DraftSyncTranslator {
           videoItem: draft.videoItem,
           externalURL: draft.threadEntries.first?.selectedEmbedURL,
           labels: labelsUnion,
+          topic: draft.threadEntries.first?.topic,
           quoteURI: draft.quotedPostURI,
           quoteCID: draft.quotedPostCID
         )
@@ -203,6 +207,7 @@ enum DraftSyncTranslator {
     videoItem: CodableMediaItem?,
     externalURL: String?,
     labels: AppBskyDraftDefs.DraftPostLabelsUnion?,
+    topic: AppBskyFeedPost.Topic?,
     quoteURI: String?,
     quoteCID: String?
   ) -> AppBskyDraftDefs.DraftPost {
@@ -252,6 +257,7 @@ enum DraftSyncTranslator {
     return AppBskyDraftDefs.DraftPost(
       text: String(text.prefix(Self.maxTextLength)),
       labels: labels,
+      topic: topic,
       embedImages: nil,
       embedGallery: gallery,
       embedVideos: videos.isEmpty ? nil : videos,
@@ -322,7 +328,8 @@ enum DraftSyncTranslator {
       parentPostURI: nil,
       quotedPostURI: post.embedRecords?.first?.record.uri.uriString(),
       quotedPostCID: post.embedRecords?.first?.record.cid.string,
-      draftEntryID: UUID()
+      draftEntryID: UUID(),
+      topic: post.topic
     )
   }
 }
@@ -343,7 +350,8 @@ extension CodableThreadEntry {
     parentPostURI: String?,
     quotedPostURI: String?,
     quotedPostCID: String? = nil,
-    draftEntryID: UUID? = nil
+    draftEntryID: UUID? = nil,
+    topic: AppBskyFeedPost.Topic? = nil
   ) {
     self.text = text
     self.mediaItems = mediaItems
@@ -358,6 +366,7 @@ extension CodableThreadEntry {
     self.quotedPostURI = quotedPostURI
     self.quotedPostCID = quotedPostCID
     self.draftEntryID = draftEntryID
+    self.topic = topic
   }
 }
 
@@ -515,7 +524,7 @@ enum DraftWireEnvelope {
   }
 }
 
-enum DraftSyncFailure: LocalizedError, Equatable {
+enum DraftSyncFailure: UserFacingLocalizedError, Equatable {
   case accountChanged, incompleteListing, draftLimitReached, http(Int), malformedResponse
   var errorDescription: String? {
     switch self {
@@ -713,7 +722,13 @@ final class DraftSyncService {
       do {
         try await self.persistence.updateDraft(id: draftId, draft: draft, accountDID: accountDID)
         await self.syncDrafts(accountDID: accountDID)
-      } catch { self.lastIssue = error.localizedDescription }
+      } catch {
+        Self.logger.warning("Scheduled working draft push failed: \(String(describing: error), privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "sync your draft", comment: "Action phrase when pushing a working draft fails")
+        )
+      }
     }
   }
 
@@ -868,7 +883,12 @@ final class DraftSyncService {
       // Local content and durable operations remain available for the next run.
     } catch {
       Self.logger.warning("Draft sync failed: \(String(describing: error), privacy: .public)")
-      if accountProvider() == accountDID { lastIssue = error.localizedDescription }
+      if accountProvider() == accountDID {
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "sync your drafts", comment: "Action phrase when syncing drafts with Bluesky fails")
+        )
+      }
     }
   }
 
@@ -912,7 +932,7 @@ final class DraftSyncService {
   private func create(_ local: DraftPost, state initial: DraftSyncState, transport: any DraftSyncTransport, account: String, knownRemoteIDs: Set<String>) async throws -> String? {
     var draft = try local.decodeDraft()
     var state = initial
-    // Local-only drafts (Circles, replies, GIFs, audio, outline tags, etc.)
+    // Local-only drafts (Circles, polls, replies, GIFs, audio, outline tags, etc.)
     // stay on this device by design and are indicated quietly in the UI rather
     // than stamped with a sync error banner.
     guard draft.circleDestination == nil, DraftSyncTranslator.isSyncable(draft) else {
@@ -961,7 +981,7 @@ final class DraftSyncService {
       state.pendingCreate = nil
       state.pendingCreateExcludedIDs = nil
       state.createRejectedAtRemoteCount = knownRemoteIDs.count
-      state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
+      state.issue = UserFacingError.message(for: DraftSyncFailure.draftLimitReached)
       try persistence.saveSyncState(state, for: local)
       return nil
     } catch {
@@ -1006,8 +1026,8 @@ final class DraftSyncService {
       }
       return
     }
-    // A synced draft moved into a Circle keeps its edits here; the remote copy is not updated.
-    guard draft.circleDestination == nil else { return }
+    // Keep local-only edits to a synced draft here without updating its remote copy.
+    guard draft.circleDestination == nil, draft.poll == nil else { return }
     guard DraftSyncTranslator.isSyncable(draft), let baseline = state.baselineLocal else {
       state.issue = String(
         localized: "Changes are saved on this device. This draft contains content that cannot be synced safely.",
@@ -1100,7 +1120,7 @@ final class DraftSyncService {
   /// Even our own install ID requires managed media paths that still exist.
   static func canRestoreMedia(_ draft: AppBskyDraftDefs.Draft) -> Bool {
     guard draft.deviceId == Self.deviceId else { return false }
-    let sharedDirectory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared")?
+    let sharedDirectory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName)?
       .appendingPathComponent("SharedDrafts", isDirectory: true)
     let roots = [sharedDirectory, FileManager.default.temporaryDirectory].compactMap { $0?.resolvingSymlinksInPath().standardizedFileURL.path }
     let extensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "mov", "mp4", "m4v"]

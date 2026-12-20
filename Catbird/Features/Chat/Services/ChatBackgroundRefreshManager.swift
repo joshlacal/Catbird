@@ -4,7 +4,6 @@ import OSLog
 #if os(iOS)
 import BackgroundTasks
 import UIKit
-@available(iOS 13.0, *)
 enum ChatBackgroundRefreshManager {
   private static let taskIdentifier = "blue.catbird.chat.refresh"
   private static let logger = Logger(subsystem: "blue.catbird", category: "ChatBackgroundRefresh")

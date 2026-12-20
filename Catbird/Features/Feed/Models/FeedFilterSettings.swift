@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Observation
 import Petrel
@@ -82,6 +83,17 @@ struct FeedFilter: Identifiable, Hashable {
   // Per-author "Originals Only" repost tamer (hides reposts by specific high-repost accounts while keeping their originals)
   private(set) var mutedRepostAuthorDIDs: Set<String> = []
 
+  /// Accounts kept out of Following, feeds and lists. Their posts still show in threads,
+  /// notifications, search and on their profile. Saved on this device only.
+  private(set) var timelineHiddenAuthorDIDs: Set<String> = []
+
+  /// Accounts slowed down to a few posts a day in Following, feeds and lists (DID → daily limit).
+  /// Saved on this device only.
+  private(set) var timelineSlowedAuthors: [String: Int] = [:]
+
+  /// Remembers which posts from slowed-down accounts were shown today.
+  let timelinePacingLedger: TimelinePacingLedger
+
   /// Hide feed posts (except the signed-in user's own) that quote or embed a blocked account.
   /// Stored under its own scoped key so existing accounts receive the `true` default without
   /// rewriting legacy `FeedFilterActiveFilters`.
@@ -139,15 +151,20 @@ struct FeedFilter: Identifiable, Hashable {
     return nil
   }
 
-  init(accountDID: String = "", defaults: UserDefaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard) {
+  init(accountDID: String = "", defaults: UserDefaults = UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard) {
     self.accountDID = accountDID
     self.defaults = defaults
+    self.timelinePacingLedger = TimelinePacingLedger(
+      storageKey: accountDID.isEmpty ? nil : AppSettingsModel.scopedKey("TimelinePacingLedger", accountDID: accountDID),
+      defaults: accountDID.isEmpty ? nil : defaults
+    )
     // Initialize with standard filters but disabled by default
     setupDefaultFilters()
     activeFilterIds = Set(filters.filter(\.isEnabled).map(\.id))
     loadSavedSettings()
     loadMuteWords()
     loadMutedRepostAuthors()
+    loadTimelineAuthorChoices()
     loadLanguageFilter()
     isLoadingStoredSettings = false
   }
@@ -536,6 +553,8 @@ struct FeedFilter: Identifiable, Hashable {
     defaults.set(sortMode.rawValue, forKey: key("FeedSortMode"))
     if !accountDID.isEmpty {
       defaults.set(Array(mutedRepostAuthorDIDs).sorted(), forKey: key("MutedRepostAuthorDIDs"))
+      defaults.set(Array(timelineHiddenAuthorDIDs).sorted(), forKey: key("TimelineHiddenAuthorDIDs"))
+      defaults.set(timelineSlowedAuthors, forKey: key("TimelineSlowedAuthors"))
     }
     NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: self,
       userInfo: ["accountDID": accountDID])
@@ -592,6 +611,57 @@ struct FeedFilter: Identifiable, Hashable {
     saveSettings()
   }
 
+  // MARK: - Hide From Timeline / Slow Down
+
+  private func loadTimelineAuthorChoices() {
+    guard !accountDID.isEmpty else { return }
+    let hidden = defaults.stringArray(forKey: key("TimelineHiddenAuthorDIDs")) ?? []
+    timelineHiddenAuthorDIDs = Set(hidden.filter { !$0.isEmpty })
+    let stored = defaults.dictionary(forKey: key("TimelineSlowedAuthors")) as? [String: Int] ?? [:]
+    timelineSlowedAuthors = stored.filter { !$0.key.isEmpty && !timelineHiddenAuthorDIDs.contains($0.key) }
+      .mapValues { TimelinePace(storedLimit: $0).rawValue }
+    timelinePacingLedger.setLimits(timelineSlowedAuthors)
+    timelinePacingLedger.prune()
+  }
+
+  func isHiddenFromTimeline(_ authorDID: String) -> Bool {
+    timelineHiddenAuthorDIDs.contains(authorDID)
+  }
+
+  /// The account's daily limit, or `nil` when it isn't slowed down.
+  func timelinePace(for authorDID: String) -> TimelinePace? {
+    timelineSlowedAuthors[authorDID].map(TimelinePace.init(storedLimit:))
+  }
+
+  /// Hiding replaces any slow-down for the same account.
+  func setHiddenFromTimeline(_ hidden: Bool, for authorDID: String) {
+    guard !accountDID.isEmpty, !authorDID.isEmpty else { return }
+    if hidden {
+      timelineHiddenAuthorDIDs.insert(authorDID)
+      if timelineSlowedAuthors.removeValue(forKey: authorDID) != nil {
+        timelinePacingLedger.setLimits(timelineSlowedAuthors)
+        timelinePacingLedger.forget(did: authorDID)
+      }
+    } else {
+      timelineHiddenAuthorDIDs.remove(authorDID)
+    }
+    saveSettings()
+  }
+
+  /// Passing `nil` stops slowing the account down. Slowing down replaces hiding.
+  func setTimelinePace(_ pace: TimelinePace?, for authorDID: String) {
+    guard !accountDID.isEmpty, !authorDID.isEmpty else { return }
+    if let pace {
+      timelineSlowedAuthors[authorDID] = pace.rawValue
+      timelineHiddenAuthorDIDs.remove(authorDID)
+    } else {
+      timelineSlowedAuthors.removeValue(forKey: authorDID)
+      timelinePacingLedger.forget(did: authorDID)
+    }
+    timelinePacingLedger.setLimits(timelineSlowedAuthors)
+    saveSettings()
+  }
+
   // Update the mute word processor
   func updateMuteWordProcessor(_ processor: MuteWordProcessor) {
     // Remove existing mute word processor if present
@@ -618,6 +688,8 @@ struct FeedFilter: Identifiable, Hashable {
     var processors: [ObjectIdentifier] = []
     var hideBlockedEmbeds: Bool = true
     var hideReplyGatedPosts: Bool = false
+    var timelineHiddenAuthorDIDs: Set<String> = []
+    var timelineSlowedAuthors: [String: Int] = [:]
   }
 
   var activeFilterSignature: ActiveFilterSignature {
@@ -625,7 +697,9 @@ struct FeedFilter: Identifiable, Hashable {
       filterIDs: filters.filter(\.isEnabled).map(\.id),
       processors: contentProcessors.map { ObjectIdentifier($0 as AnyObject) },
       hideBlockedEmbeds: hideBlockedEmbeds,
-      hideReplyGatedPosts: hideReplyGatedPosts
+      hideReplyGatedPosts: hideReplyGatedPosts,
+      timelineHiddenAuthorDIDs: timelineHiddenAuthorDIDs,
+      timelineSlowedAuthors: timelineSlowedAuthors
     )
   }
 

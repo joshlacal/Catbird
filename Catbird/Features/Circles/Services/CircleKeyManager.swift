@@ -4,7 +4,7 @@ import OSLog
 import Petrel
 import PetrelCatbird
 
-/// Multi-device sync bridge for encrypted `blue.catbird.labyrinth.circleOwnerState`
+/// Multi-device sync bridge for encrypted `blue.catbird.partridge.circleOwnerState`
 /// records stored inside the owner's personal Labyrinth mailbox Space.
 protocol CircleOwnerStateSyncing: Sendable {
   func getOwnerState(circleId: String) async throws -> CircleOwnerStateDto?
@@ -23,30 +23,36 @@ final class CoordinatorCircleOwnerStateSync: CircleOwnerStateSyncing, @unchecked
   }
 
   func getOwnerState(circleId: String) async throws -> CircleOwnerStateDto? {
-    guard let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
-      guard let c = self.coordinator, !c.isHandleClosed else { return nil }
-      return c
-    }) else {
+    guard
+      let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
+        guard let c = self.coordinator, !c.isHandleClosed else { return nil }
+        return c
+      })
+    else {
       return nil
     }
     return try await coordinator.getCircleOwnerState(circleId: circleId)
   }
 
   func mergeOwnerState(_ update: CircleOwnerStateDto) async throws -> CircleOwnerStateDto? {
-    guard let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
-      guard let c = self.coordinator, !c.isHandleClosed else { return nil }
-      return c
-    }) else {
+    guard
+      let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
+        guard let c = self.coordinator, !c.isHandleClosed else { return nil }
+        return c
+      })
+    else {
       return nil
     }
     return try await coordinator.mergeCircleOwnerState(update: update)
   }
 
   func clearAclTombstone(circleId: String, memberDid: String) async throws -> CircleOwnerStateDto? {
-    guard let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
-      guard let c = self.coordinator, !c.isHandleClosed else { return nil }
-      return c
-    }) else {
+    guard
+      let coordinator = await MainActor.run(body: { () -> MLSClientCoordinator? in
+        guard let c = self.coordinator, !c.isHandleClosed else { return nil }
+        return c
+      })
+    else {
       return nil
     }
     return try await coordinator.clearCircleAclTombstone(circleId: circleId, memberDid: memberDid)
@@ -135,7 +141,8 @@ actor CircleKeyManager {
     try await serialized {
       let remoteLatest = try await self.syncRemote(circle: circle, full: false)
       let roster = try await self.currentRoster(circle)
-      return try await self.rotateUnlocked(circle: circle, memberDIDs: roster, reason: reason, remoteLatest: remoteLatest)
+      return try await self.rotateUnlocked(
+        circle: circle, memberDIDs: roster, reason: reason, remoteLatest: remoteLatest)
     }
   }
 
@@ -226,7 +233,7 @@ actor CircleKeyManager {
   func currentKey(circle: CircleSummary) async throws -> (version: UInt64, key: Data)? {
     let space = circle.uri.uriString()
     guard let version = try await store.latestVersion(spaceURI: space),
-          let key = try await store.key(spaceURI: space, keyVersion: version)
+      let key = try await store.key(spaceURI: space, keyVersion: version)
     else { return nil }
     return (version: version, key: key)
   }
@@ -235,6 +242,12 @@ actor CircleKeyManager {
   /// A read: not serialized behind key writes (like `currentKey`).
   func key(circle: CircleSummary, version: UInt64) async throws -> Data? {
     try await store.key(spaceURI: circle.uri.uriString(), keyVersion: version)
+  }
+
+  /// Looks up `version` for `circle`, returning either the stored key or the
+  /// local earliest/latest version bounds in a single store call.
+  func lookupKey(circle: CircleSummary, version: UInt64) async throws -> CircleKeyLookup {
+    try await store.lookupKey(spaceURI: circle.uri.uriString(), keyVersion: version)
   }
 
   /// The newest version stored on this device, or nil when none.
@@ -269,7 +282,8 @@ actor CircleKeyManager {
   /// Persists the upgrade plan of `new`: the DIDs `v1` is wrapped to and the
   /// next unfinished step. Written with the marker, before `v1` is wrapped.
   func setMigrationPlan(circle new: CircleSummary, eligible: [DID], step: Int) async throws {
-    try await store.setMigrationPlan(spaceURI: new.uri.uriString(), eligible: eligible.map { $0.didString() }, step: step)
+    try await store.setMigrationPlan(
+      spaceURI: new.uri.uriString(), eligible: eligible.map { $0.didString() }, step: step)
   }
 
   func migrationPlan(circle new: CircleSummary) async throws -> (eligible: [DID], step: Int)? {
@@ -440,30 +454,36 @@ actor CircleKeyManager {
 
   private func removeMemberUnlocked(circle: CircleSummary, did: DID) async throws {
     let space = circle.uri.uriString()
-    let entry = Self.aclRemovePrefix + did.didString()
+    let memberDID = did.didString()
+    let entry = Self.aclRemovePrefix + memberDID
     let existing = try await store.pendingRewraps(spaceURI: space).first { $0.did == entry }?.reason
     if existing != Self.aclRemoveRotatedReason {
       // From here on `did` is excluded from every wrap (effectiveRoster).
-      try await store.setPendingRewrap(spaceURI: space, did: entry, reason: Self.aclRemoveReason)
-      try await store.clearPendingRewrap(spaceURI: space, did: Self.aclAddPrefix + did.didString())
-      try await store.clearPendingRewrap(spaceURI: space, did: did.didString())
+      try await store.update(spaceURI: space) { batch in
+        batch.setPendingRewrap(did: entry, reason: Self.aclRemoveReason)
+        batch.clearPendingRewrap(did: Self.aclAddPrefix + memberDID)
+        batch.clearPendingRewrap(did: memberDID)
+      }
       await pushOwnerStateIfAvailable(circle: circle)
       let remoteLatest = try await syncRemote(circle: circle, full: false)
       let remaining = try await currentRoster(circle).filter { $0 != did }
-      _ = try await rotateUnlocked(circle: circle, memberDIDs: remaining, reason: "memberRemoved", remoteLatest: remoteLatest)
+      _ = try await rotateUnlocked(
+        circle: circle, memberDIDs: remaining, reason: "memberRemoved", remoteLatest: remoteLatest)
       try await store.setPendingRewrap(spaceURI: space, did: entry, reason: Self.aclRemoveRotatedReason)
       await pushOwnerStateIfAvailable(circle: circle)
     }
     try await transport.removeMember(space: circle.uri, did: did)
-    await clearQuietly(space: space, entry: entry)
     _ = try? await ownerStateSync?.clearAclTombstone(
       circleId: circle.circleId.description,
-      memberDid: did.didString()
+      memberDid: memberDID
     )
     do {
-      try await store.setJoinedAtVersion(spaceURI: space, did: did.didString(), version: 0)
+      try await store.update(spaceURI: space) { batch in
+        batch.clearPendingRewrap(did: entry)
+        batch.setJoinedAtVersion(did: memberDID, version: 0)
+      }
     } catch {
-      logger.error("Circles: could not clear a removed member's history policy: \(error.localizedDescription)")
+      logger.error("Circles: could not clear removed member state: \(error.localizedDescription)")
     }
     await pushOwnerStateIfAvailable(circle: circle)
   }
@@ -503,9 +523,12 @@ actor CircleKeyManager {
     // Collision guard: the record at this version must be the one just written.
     let cid = try await readBack(circle: circle, version: version, outcome: outcome)
     // Only now does the version become current (D14).
-    try await store.store(spaceURI: space, keyVersion: version, circleKey: key, createdAt: createdAt, reason: reason)
-    if let cid { try await store.setRecordCID(spaceURI: space, keyVersion: version, cid: cid) }
-    try await recordOutcome(circle: circle, version: version, roster: roster, outcome: outcome, history: false)
+    try await store.update(spaceURI: space) { batch in
+      batch.store(keyVersion: version, circleKey: key, createdAt: createdAt, reason: reason)
+      if let cid { batch.setRecordCID(keyVersion: version, cid: cid) }
+      Self.applyOutcome(to: &batch, version: version, roster: roster, outcome: outcome, history: false)
+    }
+    await pushOwnerStateIfAvailable(circle: circle)
     return outcome
   }
 
@@ -538,12 +561,16 @@ actor CircleKeyManager {
     // Every bounded version succeeded: only now is a history need satisfied.
     // (A throw above leaves history-pending entries in place for the retry.)
     for entry in try await store.pendingRewraps(spaceURI: space)
-    where entry.reason.hasPrefix(Self.historyPendingPrefix) && wrapped.contains(entry.did) && !excludedAny.contains(entry.did) {
+    where entry.reason.hasPrefix(Self.historyPendingPrefix) && wrapped.contains(entry.did)
+      && !excludedAny.contains(entry.did)
+    {
       try await store.clearPendingRewrap(spaceURI: space, did: entry.did)
     }
   }
 
-  private func retryPendingUnlocked(circle: CircleSummary, aclOps: Bool = true, rewrapMembers: Bool = true) async throws {
+  private func retryPendingUnlocked(
+    circle: CircleSummary, aclOps: Bool = true, rewrapMembers: Bool = true
+  ) async throws {
     let space = circle.uri.uriString()
     for entry in try await store.pendingRewraps(spaceURI: space) where aclOps {
       if entry.did.hasPrefix(Self.aclRemovePrefix) {
@@ -604,8 +631,9 @@ actor CircleKeyManager {
     let memberDIDs = try await currentRoster(circle)
     var rewrote = false
     if let version = try await store.latestVersion(spaceURI: space),
-       let key = try await store.key(spaceURI: space, keyVersion: version),
-       let meta = try await store.versionMeta(spaceURI: space, keyVersion: version) {
+      let key = try await store.key(spaceURI: space, keyVersion: version),
+      let meta = try await store.versionMeta(spaceURI: space, keyVersion: version)
+    {
       if let storedHead = try await store.senderEpochHead(spaceURI: space, keyVersion: version) {
         let (fresh, roster) = try await wrap(
           circle: circle, requested: memberDIDs, version: version, key: key,
@@ -613,10 +641,11 @@ actor CircleKeyManager {
         )
         if let freshHead = Self.senderEpochHead(fromRecordJSON: fresh.recordJSON), freshHead != storedHead {
           try await put(circle: circle, version: version, outcome: fresh)
-          try await store.store(
-            spaceURI: space, keyVersion: version, circleKey: key, createdAt: meta.createdAt, reason: "ownerEpochRotated"
-          )
-          try await recordOutcome(circle: circle, version: version, roster: roster, outcome: fresh, history: false)
+          try await store.update(spaceURI: space) { batch in
+            batch.store(keyVersion: version, circleKey: key, createdAt: meta.createdAt, reason: "ownerEpochRotated")
+            Self.applyOutcome(to: &batch, version: version, roster: roster, outcome: fresh, history: false)
+          }
+          await pushOwnerStateIfAvailable(circle: circle)
           rewrote = true
         }
       } else {
@@ -641,15 +670,18 @@ actor CircleKeyManager {
   private func rewrapCurrent(circle: CircleSummary, memberDIDs: [DID], reason: String) async throws {
     let space = circle.uri.uriString()
     guard let version = try await store.latestVersion(spaceURI: space),
-          let key = try await store.key(spaceURI: space, keyVersion: version),
-          let meta = try await store.versionMeta(spaceURI: space, keyVersion: version)
+      let key = try await store.key(spaceURI: space, keyVersion: version),
+      let meta = try await store.versionMeta(spaceURI: space, keyVersion: version)
     else { return }
     let (outcome, roster) = try await wrap(
       circle: circle, requested: memberDIDs, version: version, key: key, createdAt: meta.createdAt, reason: reason
     )
     try await put(circle: circle, version: version, outcome: outcome)
-    try await store.store(spaceURI: space, keyVersion: version, circleKey: key, createdAt: meta.createdAt, reason: reason)
-    try await recordOutcome(circle: circle, version: version, roster: roster, outcome: outcome, history: false)
+    try await store.update(spaceURI: space) { batch in
+      batch.store(keyVersion: version, circleKey: key, createdAt: meta.createdAt, reason: reason)
+      Self.applyOutcome(to: &batch, version: version, roster: roster, outcome: outcome, history: false)
+    }
+    await pushOwnerStateIfAvailable(circle: circle)
   }
 
   private struct PendingSets {
@@ -733,6 +765,31 @@ actor CircleKeyManager {
     return entry.cid.string
   }
 
+  private static func applyOutcome(
+    to batch: inout CircleSpaceUpdate,
+    version: UInt64,
+    roster: [DID],
+    outcome: CircleKeyWrapOutcome,
+    history: Bool
+  ) {
+    if let head = Self.senderEpochHead(fromRecordJSON: outcome.recordJSON) {
+      batch.setSenderEpochHead(keyVersion: version, head: head)
+    }
+    let isCurrent = batch.latestVersion == version
+    let excluded = Dictionary(outcome.excluded.map { ($0.did, $0.reason) }, uniquingKeysWith: { first, _ in first })
+    let existing = batch.pendingRewraps
+    for member in roster.map({ $0.didString() }) {
+      if let reason = excluded[member] {
+        let queued = (isCurrent && !history) ? reason : Self.historyPendingPrefix + reason
+        batch.setPendingRewrap(did: member, reason: queued)
+      } else if isCurrent, let current = existing[member], !current.hasPrefix(Self.historyPendingPrefix) {
+        // History needs are cleared only after a complete history pass.
+        batch.clearPendingRewrap(did: member)
+      }
+    }
+    if isCurrent { batch.setLastRewrapAt(Date()) }
+  }
+
   /// Persists the record's owner epoch head and updates the pending list.
   /// Excluded members are queued (D15). A pending entry is cleared only by a
   /// successful wrap of the CURRENT version; during a history pass an older
@@ -741,31 +798,16 @@ actor CircleKeyManager {
     circle: CircleSummary, version: UInt64, roster: [DID], outcome: CircleKeyWrapOutcome, history: Bool
   ) async throws {
     let space = circle.uri.uriString()
-    if let head = Self.senderEpochHead(fromRecordJSON: outcome.recordJSON) {
-      try await store.setSenderEpochHead(spaceURI: space, keyVersion: version, head: head)
+    try await store.update(spaceURI: space) { batch in
+      Self.applyOutcome(to: &batch, version: version, roster: roster, outcome: outcome, history: history)
     }
-    let isCurrent = try await store.latestVersion(spaceURI: space) == version
-    let excluded = Dictionary(outcome.excluded.map { ($0.did, $0.reason) }, uniquingKeysWith: { first, _ in first })
-    let existing = Dictionary(
-      try await store.pendingRewraps(spaceURI: space).map { ($0.did, $0.reason) }, uniquingKeysWith: { first, _ in first }
-    )
-    for member in roster.map({ $0.didString() }) {
-      if let reason = excluded[member] {
-        let queued = (isCurrent && !history) ? reason : Self.historyPendingPrefix + reason
-        try await store.setPendingRewrap(spaceURI: space, did: member, reason: queued)
-      } else if isCurrent, let current = existing[member], !current.hasPrefix(Self.historyPendingPrefix) {
-        // History needs are cleared only after a complete history pass.
-        try await store.clearPendingRewrap(spaceURI: space, did: member)
-      }
-    }
-    if isCurrent { try await store.setLastRewrapAt(spaceURI: space, date: Date()) }
     await pushOwnerStateIfAvailable(circle: circle)
   }
 
   private func pullOwnerStateIfAvailable(circle: CircleSummary) async -> Int {
     guard let ownerStateSync,
-          let owner = try? Self.trustedOwner(circle),
-          owner == ownerDID
+      let owner = try? Self.trustedOwner(circle),
+      owner == ownerDID
     else {
       return 0
     }
@@ -774,7 +816,7 @@ actor CircleKeyManager {
     }
     let space = circle.uri.uriString()
     if let data = dto.joinedAtVersionJson.data(using: .utf8),
-       let remoteJoined = try? JSONDecoder().decode([String: UInt64].self, from: data)
+      let remoteJoined = try? JSONDecoder().decode([String: UInt64].self, from: data)
     {
       let localJoined = (try? await store.joinedAtVersions(spaceURI: space)) ?? [:]
       for (did, remoteVersion) in remoteJoined where remoteVersion > localJoined[did, default: 0] {
@@ -782,7 +824,7 @@ actor CircleKeyManager {
       }
     }
     if let data = dto.pendingOpsJson.data(using: .utf8),
-       let remotePending = try? JSONDecoder().decode([String: String].self, from: data)
+      let remotePending = try? JSONDecoder().decode([String: String].self, from: data)
     {
       let localPending = Dictionary(
         ((try? await store.pendingRewraps(spaceURI: space)) ?? []).map { ($0.did, $0.reason) },
@@ -801,8 +843,8 @@ actor CircleKeyManager {
 
   private func pushOwnerStateIfAvailable(circle: CircleSummary) async {
     guard let ownerStateSync,
-          let owner = try? Self.trustedOwner(circle),
-          owner == ownerDID
+      let owner = try? Self.trustedOwner(circle),
+      owner == ownerDID
     else {
       return
     }
@@ -815,9 +857,9 @@ actor CircleKeyManager {
       uniquingKeysWith: { _, last in last }
     )
     guard let joinedData = try? JSONEncoder().encode(joined),
-          let joinedJSON = String(data: joinedData, encoding: .utf8),
-          let pendingData = try? JSONEncoder().encode(pendingMap),
-          let pendingJSON = String(data: pendingData, encoding: .utf8)
+      let joinedJSON = String(data: joinedData, encoding: .utf8),
+      let pendingData = try? JSONEncoder().encode(pendingMap),
+      let pendingJSON = String(data: pendingData, encoding: .utf8)
     else {
       return
     }
@@ -890,7 +932,7 @@ actor CircleKeyManager {
       entries.append(contentsOf: page.entries)
       let floor = since ?? 0
       guard let last = page.entries.map(\.keyVersion).max(),
-            page.latestKeyVersion > last, last > floor
+        page.latestKeyVersion > last, last > floor
       else {
         reachedEnd = true
         break
@@ -917,6 +959,7 @@ actor CircleKeyManager {
     let space = circle.uri.uriString()
     let local = try await store.latestVersion(spaceURI: space)
     let fetched = try await fetchKeyRecords(circle: circle, sinceVersion: full ? nil : local.map { Int($0) })
+    var openedEntries: [SyncedKeyEntry] = []
     var trustFailures = 0
     for entry in fetched.entries where entry.keyVersion > 0 {
       let version = UInt64(entry.keyVersion)
@@ -929,9 +972,11 @@ actor CircleKeyManager {
       let json = entry.recordJSON
       let opened: OpenedCircleKey
       do {
-        guard let result = try await crypto.openCircleKey(
-          recordJSON: json, spaceURI: space, ownerDID: owner.didString()
-        ) else { continue }
+        guard
+          let result = try await crypto.openCircleKey(
+            recordJSON: json, spaceURI: space, ownerDID: owner.didString()
+          )
+        else { continue }
         opened = result
       } catch {
         // I3: one bad record is skipped; a transient failure aborts the sync
@@ -941,7 +986,9 @@ actor CircleKeyManager {
         case .ownerMismatch:
           throw CircleError.ownerMismatch
         case .transient:
-          logger.notice("Circles: key sync stopped by a transient failure (\(String(describing: type(of: error)), privacy: .public))")
+          logger.notice(
+            "Circles: key sync stopped by a transient failure (\(String(describing: type(of: error)), privacy: .public))"
+          )
           throw error
         case .untrusted:
           trustFailures += 1
@@ -949,7 +996,8 @@ actor CircleKeyManager {
           continue
         case .rejected:
           trustFailures += 1
-          logger.notice("Circles: a key record failed to open (\(String(describing: type(of: error)), privacy: .public))")
+          logger.notice(
+            "Circles: a key record failed to open (\(String(describing: type(of: error)), privacy: .public))")
           continue
         }
       }
@@ -960,18 +1008,18 @@ actor CircleKeyManager {
         logger.error("Circles: a key record's authenticated version or Circle differs from its label; skipped")
         continue
       }
-      let key = opened.circleKey
-      if key != held {
-        try await store.store(
-          spaceURI: space, keyVersion: version, circleKey: key,
-          createdAt: entry.record.createdAt.date, reason: entry.record.reason
+      openedEntries.append(
+        SyncedKeyEntry(
+          version: version,
+          key: opened.circleKey,
+          createdAt: entry.record.createdAt.date,
+          reason: entry.record.reason,
+          cid: entry.cid.string,
+          head: Self.senderEpochHead(fromRecordJSON: json)
         )
-      }
-      try await store.setRecordCID(spaceURI: space, keyVersion: version, cid: entry.cid.string)
-      if let head = Self.senderEpochHead(fromRecordJSON: json) {
-        try await store.setSenderEpochHead(spaceURI: space, keyVersion: version, head: head)
-      }
+      )
     }
+    try await persistSyncedEntries(openedEntries, space: space)
     if trustFailures > 0 {
       logger.notice("Circles: key sync skipped \(trustFailures, privacy: .public) record(s)")
     }
@@ -979,6 +1027,33 @@ actor CircleKeyManager {
       logger.notice("Circles: key sync incomplete (skipped rows or page cap); retried on the next sync")
     }
     return max(fetched.latest, remoteOwnerVersion)
+  }
+
+  private struct SyncedKeyEntry: Sendable {
+    let version: UInt64
+    let key: Data
+    let createdAt: Date
+    let reason: String
+    let cid: String
+    let head: Data?
+  }
+
+  private func persistSyncedEntries(_ entries: [SyncedKeyEntry], space: String) async throws {
+    guard !entries.isEmpty else { return }
+    try await store.update(spaceURI: space) { batch in
+      for item in entries {
+        if batch.key(forVersion: item.version) != item.key {
+          batch.store(
+            keyVersion: item.version, circleKey: item.key,
+            createdAt: item.createdAt, reason: item.reason
+          )
+        }
+        batch.setRecordCID(keyVersion: item.version, cid: item.cid)
+        if let head = item.head {
+          batch.setSenderEpochHead(keyVersion: item.version, head: head)
+        }
+      }
+    }
   }
 
   private func fetchRemoteMeta(circle: CircleSummary) async throws -> [UInt64: (createdAt: Date, reason: String)] {

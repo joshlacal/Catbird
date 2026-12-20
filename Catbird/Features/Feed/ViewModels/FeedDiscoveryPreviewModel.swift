@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import Petrel
 
 struct FeedDiscoveryPreviewSession: Hashable, Sendable {
@@ -63,7 +64,10 @@ final class FeedDiscoveryPreviewModel {
     let session = currentSession()
     guard session.accountDID == accountDID, session.clientIdentity == clientIdentity,
           clientIdentity != nil else {
-      state = .failed(FeedPreviewError.clientNotAvailable.localizedDescription)
+      state = .failed(String(
+        localized: "Sign in to preview this feed.",
+        comment: "Error shown in feed preview when the network client is unavailable"
+      ))
       return
     }
     state = .loading
@@ -93,7 +97,16 @@ final class FeedDiscoveryPreviewModel {
         if error is CancellationError || Task.isCancelled {
           state = .idle
         } else {
-          state = .failed(FeedPreviewError.fetchFailed(0).localizedDescription)
+          Logger(subsystem: "blue.catbird", category: "FeedDiscoveryPreview")
+            .error("Failed to load feed preview: \(error.localizedDescription, privacy: .public)")
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "load this feed preview", comment: "Action phrase when loading a feed preview fails")
+          ) {
+            state = .failed(message)
+          } else {
+            state = .idle
+          }
         }
       }
     } onCancel: {

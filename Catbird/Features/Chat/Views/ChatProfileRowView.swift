@@ -211,6 +211,7 @@ struct ChatProfileRowView: View {
 }
 
 // MARK: - Preview
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     VStack {
@@ -220,3 +221,4 @@ struct ChatProfileRowView: View {
         }
   }
 }
+#endif

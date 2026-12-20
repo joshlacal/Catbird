@@ -9,6 +9,7 @@
 //
 
 import AppIntents
+import CatbirdShared
 import Foundation
 import Petrel
 import Testing
@@ -128,7 +129,7 @@ struct AppIntentSecurityTests {
 
     // Seed secondary accounts without an active account.
     let secondaryAccounts = [
-      IntentWidgetAccount(
+      WidgetAccount(
         did: "did:plc:secondary1111111111111111",
         handle: "other.bsky.social",
         displayName: "Other",
@@ -146,5 +147,42 @@ struct AppIntentSecurityTests {
       store.set("did:plc:active0000000000000000000", forKey: IntentAccountResolver.activeAccountDIDKey)
       #expect(BskyConversationQuery.candidateAccountDIDs() == ["did:plc:active0000000000000000000"])
     }
+  }
+
+  @Test("AppLockIntentGuard blocks DM access when App Lock is enabled and authentication fails")
+  func appLockIntentGuardBlocksUnauthorizedDMIntents() async throws {
+    let suiteName = "test.app-intents.app-lock.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let store = AppLockPreferenceStore(
+      keychain: FakeAppLockKeychain(),
+      accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: defaults
+    )
+    store.setEnabled(true)
+
+    await #expect(throws: IntentError.self) {
+      try await AppLockIntentGuard.requireUnlockedForDirectMessages(
+        preferenceStore: store,
+        isCoordinatorUnlocked: { false },
+        authenticate: { false }
+      )
+    }
+
+    // Succeeds once device-owner authentication succeeds.
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages(
+      preferenceStore: store,
+      isCoordinatorUnlocked: { false },
+      authenticate: { true }
+    )
+
+    // Succeeds without prompting when App Lock is disabled.
+    store.setEnabled(false)
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages(
+      preferenceStore: store,
+      isCoordinatorUnlocked: { false },
+      authenticate: { false }
+    )
   }
 }

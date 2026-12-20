@@ -965,16 +965,8 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// Apply trait collection override to a specific window
     private func applyTraitCollectionOverride(to window: UIWindow, with traitCollection: UITraitCollection) {
         // Create a custom trait collection that combines existing traits with our content size override
-        let combinedTraitCollection: UITraitCollection
-        if #available(iOS 17.0, *) {
-            combinedTraitCollection = window.traitCollection.modifyingTraits { mutableTraits in
-                mutableTraits.preferredContentSizeCategory = traitCollection.preferredContentSizeCategory
-            }
-        } else {
-            combinedTraitCollection = UITraitCollection(traitsFrom: [
-                window.traitCollection,
-                traitCollection
-            ])
+        let combinedTraitCollection = window.traitCollection.modifyingTraits { mutableTraits in
+            mutableTraits.preferredContentSizeCategory = traitCollection.preferredContentSizeCategory
         }
         
         // Apply the override using a custom trait collection implementation

@@ -1,6 +1,9 @@
 import Foundation
 import Petrel
 import Testing
+#if os(iOS)
+  import UIKit
+#endif
 @testable import Catbird
 
 /// ChatTabView's selection, not ConversationView's appearance, keeps a conversation open.
@@ -142,6 +145,137 @@ struct ChatTabConversationTests {
     #expect(confirmedAdapter.sendState == .sent)
     #expect(source.message(for: pendingID)?.id == realID)
     #expect(source.message(for: realID)?.diffableID == pendingID)
+  }
+
+  // MARK: - Indexed lookup, adapter reuse, reactions, pagination, and system groups
+
+  @Test("Indexed lookup resolves by id and diffableID across live arrivals, reaction updates, and pagination backfills")
+  func indexedLookupHandlesLiveArrivalsReactionsAndPaginationBackfill() async throws {
+    let pages = MessagePagesStub()
+    let manager = await makeManager(pages)
+    defer { manager.stopAllPolling() }
+
+    let source = BlueskyConversationDataSource(
+      chatManager: manager, convoID: "open", currentUserDID: "did:plc:alice"
+    )
+
+    // 1. Initial page with a cursor so pagination backfill is enabled.
+    let msg2 = try messageView(
+      id: "3lmsg2", text: "Second", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 2_000)
+    )
+    pages.cursor = "page-2"
+    pages.messages = [.chatBskyConvoDefsMessageView(msg2)]
+    await source.loadMessages()
+    await settle { source.messages.count == 1 }
+
+    #expect(source.hasMoreMessages)
+    #expect(source.message(for: "3lmsg2")?.text == "Second")
+    #expect(source.message(for: "missing-id") == nil)
+    let originalSignature = try #require(source.message(for: "3lmsg2")).renderSignature
+
+    // 2. Tail-only live arrival appends directly and stays indexed.
+    let msg3 = try messageView(
+      id: "3lmsg3", text: "Third", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 3_000)
+    )
+    pages.cursor = "page-2"
+    pages.messages = [.chatBskyConvoDefsMessageView(msg3)]
+    await source.loadMessages()
+    await settle { source.messages.count == 2 }
+
+    #expect(source.messages.map(\.id) == ["3lmsg2", "3lmsg3"])
+    #expect(source.message(for: "3lmsg2")?.text == "Second")
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+    #expect(source.message(for: "3lmsg2")?.renderSignature == originalSignature)
+
+    // 3. Reaction update refreshes the modified message's adapter and signature without breaking lookup.
+    let reactionJSON = Data(#"{"createdAt":"2026-07-19T09:47:23.393Z","value":"👍","sender":{"did":"did:plc:alice"}}"#.utf8)
+    let reaction = try JSONDecoder().decode(ChatBskyConvoDefs.ReactionView.self, from: reactionJSON)
+    let msg2Reacted = ChatBskyConvoDefs.MessageView(
+      id: "3lmsg2",
+      rev: "rev-3lmsg2-reacted",
+      text: "Second",
+      facets: nil,
+      embed: nil,
+      reactions: [reaction],
+      replyTo: nil,
+      sender: ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:bob")),
+      sentAt: ATProtocolDate(date: Date(timeIntervalSince1970: 2_000))
+    )
+    pages.messages = [.chatBskyConvoDefsMessageView(msg2Reacted)]
+    await source.loadMessages()
+    await settle { source.message(for: "3lmsg2")?.reactions.count == 1 }
+
+    let reactedRow = try #require(source.message(for: "3lmsg2"))
+    #expect(reactedRow.reactions.count == 1)
+    #expect(reactedRow.reactions.first?.emoji == "👍")
+    #expect(reactedRow.reactions.first?.isFromCurrentUser == true)
+    #expect(reactedRow.renderSignature != originalSignature)
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+
+    // 4. Pagination backfill prepends an older message and updates indices for all rows.
+    let msg1 = try messageView(
+      id: "3lmsg1", text: "First", senderDID: "did:plc:bob", sentAt: Date(timeIntervalSince1970: 1_000)
+    )
+    pages.cursor = nil
+    pages.messages = [.chatBskyConvoDefsMessageView(msg1)]
+    await source.loadMoreMessages()
+    await settle { source.messages.count == 3 }
+
+    #expect(source.messages.map(\.id) == ["3lmsg1", "3lmsg2", "3lmsg3"])
+    #expect(source.message(for: "3lmsg1")?.text == "First")
+    #expect(source.message(for: "3lmsg2")?.reactions.count == 1)
+    #expect(source.message(for: "3lmsg3")?.text == "Third")
+  }
+
+  @Test("System-group toggle expands and collapses grouped events while keeping lookup indices consistent")
+  func systemGroupToggleUpdatesRowsAndLookupIndex() async throws {
+    let pages = MessagePagesStub()
+    let manager = await makeManager(pages)
+    defer { manager.stopAllPolling() }
+
+    let source = BlueskyConversationDataSource(
+      chatManager: manager, convoID: "open", currentUserDID: "did:plc:alice"
+    )
+
+    let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+    let aliceDID = try DID(didString: "did:plc:alice")
+    let systemViews = (0..<4).map { offset in
+      ChatBskyConvoDefs.SystemMessageView(
+        id: "sys-\(offset)",
+        rev: "rev-\(offset)",
+        sentAt: ATProtocolDate(date: baseDate.addingTimeInterval(TimeInterval(offset * 10))),
+        data: .chatBskyConvoDefsSystemMessageDataMemberJoin(
+          ChatBskyConvoDefs.SystemMessageDataMemberJoin(
+            member: ChatBskyConvoDefs.SystemMessageReferredUser(did: aliceDID),
+            role: ChatBskyActorDefs.MemberRole(rawValue: "member"),
+            approvedBy: nil
+          )
+        )
+      )
+    }
+
+    pages.messages = systemViews.map { .chatBskyConvoDefsSystemMessageView($0) }
+    await source.loadMessages()
+    await settle { source.messages.count == 1 }
+
+    let groupID = "sysgroup_sys-0"
+    let collapsedHeader = try #require(source.message(for: groupID))
+    #expect(collapsedHeader.isSystemGroup)
+    #expect(!collapsedHeader.isExpanded)
+    #expect(source.message(for: "sys-0") == nil)
+
+    source.toggleSystemGroup(groupID: groupID)
+    #expect(source.messages.count == 5)
+    let expandedHeader = try #require(source.message(for: groupID))
+    #expect(expandedHeader.isExpanded)
+    #expect(expandedHeader.renderSignature != collapsedHeader.renderSignature)
+    #expect(source.message(for: "sys-0")?.id == "sys-0")
+    #expect(source.message(for: "sys-3")?.id == "sys-3")
+
+    source.toggleSystemGroup(groupID: groupID)
+    #expect(source.messages.count == 1)
+    #expect(source.message(for: groupID)?.isExpanded == false)
+    #expect(source.message(for: "sys-0") == nil)
   }
 
   // MARK: - Optimistic send queue
@@ -469,11 +603,244 @@ struct ChatTabConversationTests {
   }
 }
 
+#if os(iOS)
+  @Suite("ChatListHostViewController", .serialized)
+  @MainActor
+  struct ChatListHostViewControllerTests {
+    private struct HostFixture {
+      let appState: AppState
+      let sceneContext: SceneNavigationContext
+      let split: CatbirdAdaptiveSplitController
+      let listHost: ChatListHostViewController
+    }
+
+    private func makeHost(
+      isMLS: @escaping @MainActor (String) -> Bool = { $0.contains("-") && $0.count == 36 }
+    ) async -> HostFixture {
+      let client = await ATProtoClient(baseURL: URL(string: "https://chat-host-test.invalid")!)
+      let appState = AppState(userDID: "did:plc:chathosttest", client: client)
+      await appState.ageAccess.refreshRequirements()
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      let env = CatbirdShellEnvironment()
+
+      let listHost = ChatListHostViewController(
+        appState: appState,
+        appStateManager: .shared,
+        sceneContext: sceneContext,
+        shellEnvironment: env,
+        makeConversationController: { selectionID, _, _ in
+          let viewController = UIViewController()
+          viewController.title = selectionID
+          viewController.hidesBottomBarWhenPushed = true
+          return viewController
+        }
+      )
+      let split = self.makeSplitController(
+        appState: appState,
+        sceneContext: sceneContext,
+        env: env,
+        listHost: listHost
+      )
+      listHost.splitController = split
+      _ = isMLS
+      return HostFixture(appState: appState, sceneContext: sceneContext, split: split, listHost: listHost)
+    }
+
+    private func makeSplitController(
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      env: CatbirdShellEnvironment,
+      listHost: ChatListHostViewController
+    ) -> CatbirdAdaptiveSplitController {
+      let protectedRoot = AgeProtectedContainerViewController(
+        operation: .directMessaging,
+        appState: appState,
+        appStateManager: .shared,
+        sceneContext: sceneContext,
+        shellEnvironment: env,
+        contentController: listHost
+      )
+      let placeholder = EmptyConversationViewController(
+        appState: appState,
+        appStateManager: .shared,
+        sceneContext: sceneContext,
+        shellEnvironment: env
+      )
+      return CatbirdAdaptiveSplitController(
+        policy: .regularSplit(),
+        primaryRootViewController: protectedRoot,
+        detailPlaceholderViewController: placeholder,
+        shellEnvironment: env,
+        makeViewController: { route in
+          if let prebuilt = listHost.controllerForCompactRoute(route) {
+            return prebuilt
+          }
+          let viewController = UIViewController()
+          if case .destination(.conversation) = route { viewController.hidesBottomBarWhenPushed = true }
+          if case .destination(.mlsConversation) = route { viewController.hidesBottomBarWhenPushed = true }
+          return viewController
+        },
+        onRoutesChanged: { updated in
+          listHost.handleSplitRoutesChanged(updated)
+        }
+      )
+    }
+
+    private func settle(_ condition: () -> Bool) async {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+      while !condition(), ContinuousClock.now < deadline {
+        await Task.yield()
+      }
+    }
+
+    @Test(
+      "Selecting a conversation pushes with hidesBottomBarWhenPushed on compact and sets detail root on regular split"
+    )
+    func selectingConversationCompactAndRegularSplit() async {
+      let fixture = await makeHost()
+      let (appState, split, listHost) = (fixture.appState, fixture.split, fixture.listHost)
+      defer { appState.chatManager.stopAllPolling() }
+
+      split.traitOverrides.horizontalSizeClass = .compact
+      split.updateTraitsIfNeeded()
+      split.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+      #expect(!split.isSplitActive)
+
+      listHost.selectConversation("convo-1", animated: false)
+      #expect(split.primaryNavigationController.viewControllers.count == 2)
+      let pushed = split.primaryNavigationController.viewControllers[1]
+      #expect(pushed.hidesBottomBarWhenPushed)
+
+      // Transitioning live to regular split transfers the conversation controller to detail root without recreation.
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.updateTraitsIfNeeded()
+      split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+      #expect(split.isSplitActive)
+      #expect(split.detailNavigationController?.viewControllers.count == 1)
+      #expect(split.detailNavigationController?.viewControllers.first === pushed)
+
+      // Selecting another conversation on regular split replaces the detail root.
+      listHost.selectConversation("convo-2", animated: false)
+      #expect(split.detailNavigationController?.viewControllers.count == 1)
+      #expect(split.detailNavigationController?.viewControllers.first !== pushed)
+      #expect(split.detailNavigationController?.viewControllers.first?.title == "convo-2")
+    }
+
+    @Test(
+      "requestChatRoot clears selection and resets to EmptyConversationViewController on regular or pops on compact"
+    )
+    func requestChatRootClearsSelection() async {
+      let fixture = await makeHost()
+      let (appState, sceneContext, split, listHost) = (
+        fixture.appState, fixture.sceneContext, fixture.split, fixture.listHost
+      )
+      defer { appState.chatManager.stopAllPolling() }
+
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.updateTraitsIfNeeded()
+      split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+
+      listHost.selectConversation("convo-1", animated: false)
+      #expect(listHost.session.selectedConvoId == "convo-1")
+      #expect(!(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController))
+
+      sceneContext.navigationManager.requestChatRoot()
+      listHost.consumeNavigationRequests()
+      #expect(listHost.session.selectedConvoId == nil)
+      #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+
+      // Also verify compact pop-to-root.
+      split.traitOverrides.horizontalSizeClass = .compact
+      split.updateTraitsIfNeeded()
+      split.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+
+      listHost.selectConversation("convo-2", animated: false)
+      #expect(split.primaryNavigationController.viewControllers.count == 2)
+      sceneContext.navigationManager.requestChatRoot()
+      listHost.consumeNavigationRequests()
+      #expect(listHost.session.selectedConvoId == nil)
+      #expect(split.primaryNavigationController.viewControllers.count == 1)
+    }
+
+    @Test("MLSConversationLeft and MLSConversationDeleted clear the open conversation")
+    func mlsLeftAndDeletedNotificationsClearOpenConversation() async {
+      let fixture = await makeHost()
+      let (appState, split, listHost) = (fixture.appState, fixture.split, fixture.listHost)
+      defer { appState.chatManager.stopAllPolling() }
+
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+
+      let mlsID1 = "11111111-2222-4333-8444-555555555555"
+      listHost.selectConversation(mlsID1, animated: false)
+      #expect(listHost.session.selectedConvoId == mlsID1)
+
+      NotificationCenter.default.post(name: Notification.Name("MLSConversationLeft"), object: mlsID1)
+      await settle { listHost.session.selectedConvoId == nil }
+      #expect(listHost.session.selectedConvoId == nil)
+      #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+
+      let mlsID2 = "22222222-2222-4333-8444-555555555555"
+      listHost.selectConversation(mlsID2, animated: false)
+      #expect(listHost.session.selectedConvoId == mlsID2)
+
+      NotificationCenter.default.post(
+        name: Notification.Name("MLSConversationDeleted"),
+        object: mlsID2,
+        userInfo: ["userDID": appState.userDID]
+      )
+      await settle { listHost.session.selectedConvoId == nil }
+      #expect(listHost.session.selectedConvoId == nil)
+      #expect(split.detailNavigationController?.viewControllers.first is EmptyConversationViewController)
+    }
+
+    @Test(
+      "ChatManager.setChatTabConversation tracks only the visible Bluesky conversation when no nested destination is pushed"
+    )
+    func tracksOnlyVisibleBlueskyConversation() async {
+      let fixture = await makeHost()
+      let (appState, sceneContext, split, listHost) = (
+        fixture.appState, fixture.sceneContext, fixture.split, fixture.listHost
+      )
+      defer { appState.chatManager.stopAllPolling() }
+
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.updateTraitsIfNeeded()
+      split.view.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+      split.view.layoutIfNeeded()
+      listHost.view.layoutIfNeeded()
+
+      listHost.session.isTabVisible = true
+      listHost.selectConversation("bsky-open", animated: false)
+      #expect(appState.chatManager.chatTabConversationId == "bsky-open")
+
+      sceneContext.navigationManager.navigate(to: .profile("did:plc:peer"), in: AppNavigationManager.chatTabIndex)
+      await settle { appState.chatManager.chatTabConversationId == nil }
+      #expect(appState.chatManager.chatTabConversationId == nil)
+
+      sceneContext.navigationManager.setRoutes([], for: AppNavigationManager.chatTabIndex)
+      await settle { appState.chatManager.chatTabConversationId == "bsky-open" }
+      #expect(appState.chatManager.chatTabConversationId == "bsky-open")
+    }
+  }
+#endif
+
 /// Answers every message page with an empty successful response, optionally pausing one.
 @MainActor
 private final class MessagePagesStub {
   private(set) var requestCount = 0
   var pauseNextRequest = false
+  var cursor: String?
   var messages: [ChatBskyConvoGetMessages.OutputMessagesUnion] = []
   private var pausedRequest: CheckedContinuation<Void, Never>?
   private var startWaiter: CheckedContinuation<Void, Never>?
@@ -488,7 +855,7 @@ private final class MessagePagesStub {
         startWaiter = nil
       }
     }
-    return (200, .init(messages: messages))
+    return (200, .init(cursor: cursor, messages: messages))
   }
 
   func waitForPausedRequest() async {

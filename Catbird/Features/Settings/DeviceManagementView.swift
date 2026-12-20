@@ -4,7 +4,6 @@ import PetrelCatbird
 import OSLog
 import CatbirdMLSCore
 
-@available(iOS 18.0, macOS 13.0, *)
 struct DeviceManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -12,12 +11,82 @@ struct DeviceManagementView: View {
     var showsModalDoneButton: Bool = false
     @State private var viewModel = DeviceManagementViewModel()
     @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
+    @State private var startFreshPrompt: StartFreshBackupPrompt?
+    @State private var isShowingRestoreBackupSheet = false
     /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
     /// that goes away for any reason cannot take the replacement recovery code with it.
     @State private var isShowingRevocationReport = false
 
     var body: some View {
         List {
+      if !viewModel.witnessAnomalyDevices.isEmpty {
+        Section {
+          CatbirdNotice(
+            tone: .danger,
+            title: "Firehose Witness Split-View Warning",
+            message:
+              "The public firehose witness saw an active device on your account that your account server did not return. Review the flagged device below and remove any device you do not recognize immediately."
+          )
+          .accessibilityIdentifier("device-management-witness-anomaly-banner")
+        }
+      } else if !viewModel.unrecognizedOrUnverifiedDevices.isEmpty {
+        Section {
+          CatbirdNotice(
+            tone: .danger,
+            title: "Unrecognized Device Detected",
+            message:
+              "One or more devices listed on your account are unrecognized or unverified. Remove any device you do not recognize to re-secure your encrypted chats and backup."
+          )
+          .accessibilityIdentifier("device-management-unrecognized-devices-banner")
+        }
+      }
+            if viewModel.currentDeviceIsPendingApproval && !(viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch) {
+                Section {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Label {
+                            Text("This Device Is Waiting for Approval")
+                                .appFont(AppTextRole.headline)
+                                .foregroundStyle(catbirdTheme.text(.primary))
+                        } icon: {
+                            Image(systemName: "lock.shield")
+                                .foregroundStyle(catbirdTheme.semantic(.warning))
+                        }
+
+                        Text("Restore your backup with your passkey or recovery code, approve this device from another signed-in device, or start fresh if you no longer have your previous device or backup.")
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
+
+                        if let startFreshFeedback = viewModel.startFreshFeedback {
+                            CatbirdNotice(tone: .success, message: Text(startFreshFeedback))
+                        }
+
+                        HStack(spacing: Space.sm) {
+                            Button("Restore Backup") {
+                                isShowingRestoreBackupSheet = true
+                            }
+                            .buttonStyle(.catbird(.primary, size: .sm))
+                            .disabled(viewModel.isStartingFresh)
+                            .accessibilityIdentifier("device-management-restore-backup")
+
+                            Button("Start Fresh") {
+                                Task { @MainActor in
+                                    let approvalState = await appState.loadDeviceApprovalState()
+                                    startFreshPrompt = StartFreshBackupPrompt(
+                                        isPendingDeviceApproval: true,
+                                        approvalState: approvalState
+                                    )
+                                }
+                            }
+                            .buttonStyle(.catbird(.outline, size: .sm, isLoading: viewModel.isStartingFresh))
+                            .disabled(viewModel.isStartingFresh)
+                            .accessibilityIdentifier("device-management-start-fresh")
+                        }
+                    }
+                    .padding(.vertical, Space.xs)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("device-management-pending-approval-banner")
+                }
+            }
             if viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch {
                 Section {
                     CatbirdNotice(
@@ -86,7 +155,12 @@ struct DeviceManagementView: View {
                         Text("Error Loading Devices")
                             .appFont(AppTextRole.headline)
                             .foregroundStyle(catbirdTheme.semantic(.danger))
-                        Text(error.localizedDescription)
+                        Text(
+                            UserFacingError.message(
+                                for: error,
+                                action: String(localized: "load your devices", comment: "Action phrase when loading MLS devices fails")
+                            ) ?? String(localized: "Couldn’t load your devices. Try again.", comment: "Fallback error when loading MLS devices fails")
+                        )
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(catbirdTheme.text(.secondary))
                         Button("Try Again") {
@@ -178,11 +252,37 @@ struct DeviceManagementView: View {
                 Task { await viewModel.refreshRecoveryMaterial() }
             }
         }
+    .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+      Task { await viewModel.loadDevices() }
+    }
         .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
             await viewModel.resetLocalIdentity(
                 appState: appState,
                 discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
             )
+        }
+        .startFreshBackupConfirmation($startFreshPrompt) {
+            await viewModel.startFreshBackup(appState: appState)
+        }
+        .sheet(isPresented: $isShowingRestoreBackupSheet, onDismiss: {
+            Task { await viewModel.loadDevices() }
+        }) {
+            NavigationStack {
+                LabyrinthSettingsAndRestoreView(
+                    coordinator: appState.mlsCoordinator,
+                    currentDeviceId: appState.resolvedMLSDeviceID(),
+                    initialPresentation: .restore
+                )
+                .id(appState.mlsCoordinator?.accountDidHash)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") {
+                            isShowingRestoreBackupSheet = false
+                        }
+                    }
+                }
+            }
+            .environment(appState)
         }
         .alert("Remove Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
@@ -211,7 +311,12 @@ struct DeviceManagementView: View {
             }
         } message: {
             if let error = viewModel.deleteError {
-                Text(error.localizedDescription)
+                Text(
+                    UserFacingError.message(
+                        for: error,
+                        action: String(localized: "update your devices", comment: "Action phrase when removing or updating an MLS device fails")
+                    ) ?? String(localized: "Couldn’t update your devices. Try again.", comment: "Fallback error when updating MLS devices fails")
+                )
             }
         }
         .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
@@ -262,33 +367,12 @@ struct DeviceRevocationReceiptSheet: View {
     var removedDeviceCount = 0
     let acknowledge: @MainActor () async -> Bool
 
+    @Environment(AppState.self) private var appState: AppState?
     @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.dismiss) private var dismiss
     @State private var confirmedLostDeviceRemoved = false
     @State private var acknowledgementError = false
     @State private var isAcknowledging = false
-    @State private var copiedReplacementCode = false
-
-    private static func formatRecoveryCode10x4(_ raw: String) -> String {
-        let cleaned = raw
-            .uppercased()
-            .filter { !$0.isWhitespace && $0 != "-" }
-        guard !cleaned.isEmpty else { return raw }
-        var groups: [Substring] = []
-        var idx = cleaned.startIndex
-        while idx < cleaned.endIndex {
-            let next = cleaned.index(idx, offsetBy: 4, limitedBy: cleaned.endIndex) ?? cleaned.endIndex
-            groups.append(cleaned[idx..<next])
-            idx = next
-        }
-        return groups.joined(separator: " ")
-    }
-
-    /// The replacement recovery code goes through the same local-only, expiring copy as
-    /// every other recovery code.
-    private func copyToPasteboard(_ text: String) {
-        BackupClipboard.copy(text)
-    }
 
     private var headline: String {
         guard receipt.dsRevoked else {
@@ -305,6 +389,37 @@ struct DeviceRevocationReceiptSheet: View {
 
     private var requiresPasskeyRemovalConfirmation: Bool {
         receipt.dsRevoked && receipt.rekeyedPasskeyCount > 0
+    }
+
+    private var accountHandle: String {
+        guard let handle = appState?.currentUserProfile?.handle.description, !handle.isEmpty else {
+            return ""
+        }
+        return handle.hasPrefix("@") ? handle : "@\(handle)"
+    }
+
+    private var accountDid: String {
+        appState?.userDID ?? ""
+    }
+
+    private var acknowledgementErrorText: String? {
+        guard acknowledgementError else { return nil }
+        return String(
+            localized: "Catbird couldn’t save your acknowledgement. The securely stored report remains available; try again."
+        )
+    }
+
+    @MainActor
+    private func performAcknowledgement() async {
+        guard !isAcknowledging else { return }
+        acknowledgementError = false
+        isAcknowledging = true
+        defer { isAcknowledging = false }
+        if await acknowledge() {
+            dismiss()
+        } else {
+            acknowledgementError = true
+        }
     }
 
     var body: some View {
@@ -337,86 +452,81 @@ struct DeviceRevocationReceiptSheet: View {
                 }
 
                 if let code = receipt.replacementRecoveryCode {
-                    let formatted = Self.formatRecoveryCode10x4(code)
                     Section {
-                        VStack(alignment: .leading, spacing: Space.md) {
-                            Text(verbatim: formatted)
-                                .appFont(AppTextRole.body.monospaced())
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(Space.md)
-                                .catbirdCard(.panel, radius: .md)
-                                .accessibilityIdentifier("device-revocation-replacement-recovery-code")
-
-                            Button {
-                                copyToPasteboard(formatted)
-                                copiedReplacementCode = true
-                            } label: {
-                                Label(
-                                    copiedReplacementCode ? "Copied" : "Copy Code",
-                                    systemImage: copiedReplacementCode ? "checkmark" : "doc.on.doc"
-                                )
+                        RecoveryCodeAcknowledgementView(
+                            code: code,
+                            receiptIdentity: "\(receipt.targetDeviceId):\(receipt.recoveryGeneration ?? 0):\(code)",
+                            accountHandle: accountHandle,
+                            accountDid: accountDid,
+                            presentationStyle: .inline,
+                            warningTitle: String(localized: "Save this replacement recovery code"),
+                            warningMessage: String(
+                                localized: "Your previous recovery code no longer works. Store this replacement in your password manager or printed copy."
+                            ),
+                            errorMessage: acknowledgementErrorText,
+                            requiresDeviceSafetyConfirmation: requiresPasskeyRemovalConfirmation,
+                            deviceSafetyToggleTitle: String(
+                                localized: "I removed or secured the removed device in my Apple or Google account"
+                            ),
+                            deviceSafetyToggleFooter: String(
+                                localized: "Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device."
+                            ),
+                            deviceSafetyToggleAccessibilityIdentifier: "device-revocation-confirm-account-device-removed",
+                            isDeviceSafetyConfirmed: $confirmedLostDeviceRemoved,
+                            isWorking: isAcknowledging,
+                            acknowledgeButtonTitle: String(localized: "I Saved This Code"),
+                            codeGridAccessibilityIdentifier: "device-revocation-replacement-recovery-code",
+                            acknowledgeAccessibilityIdentifier: "device-revocation-acknowledge-report",
+                            onAcknowledge: {
+                                await performAcknowledgement()
                             }
-                            .buttonStyle(.catbird(.tonal, size: .sm))
-                        }
+                        )
                         .padding(.vertical, Space.xs)
                     } header: {
                         Text("Replacement Recovery Code")
-                    } footer: {
-                        Text("Your previous recovery code no longer works. Store this replacement in your password manager.")
                     }
-                }
-
-                if requiresPasskeyRemovalConfirmation {
-                    Section {
-                        Toggle(
-                            "I removed or secured the removed device in my Apple or Google account",
-                            isOn: $confirmedLostDeviceRemoved
-                        )
-                        .accessibilityIdentifier("device-revocation-confirm-account-device-removed")
-                    } header: {
-                        Text("Before Adding Another Passkey")
-                    } footer: {
-                        Text("Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
-                    }
-                }
-
-                if acknowledgementError {
-                    Section {
-                        Label(
-                            "Catbird couldn’t save your acknowledgement. The securely stored report remains available; try again.",
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .foregroundStyle(catbirdTheme.semantic(.danger))
-                    }
-                }
-
-                Section {
-                    Button(receipt.replacementRecoveryCode == nil ? "Acknowledge Report" : "I Saved This Code") {
-                        guard !isAcknowledging else { return }
-                        isAcknowledging = true
-                        Task { @MainActor in
-                            defer { isAcknowledging = false }
-                            if await acknowledge() {
-                                dismiss()
-                            } else {
-                                acknowledgementError = true
-                            }
+                } else {
+                    if requiresPasskeyRemovalConfirmation {
+                        Section {
+                            Toggle(
+                                "I removed or secured the removed device in my Apple or Google account",
+                                isOn: $confirmedLostDeviceRemoved
+                            )
+                            .accessibilityIdentifier("device-revocation-confirm-account-device-removed")
+                        } header: {
+                            Text("Before Adding Another Passkey")
+                        } footer: {
+                            Text("Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
                         }
                     }
-                    .buttonStyle(.catbird(.primary, size: .md))
-                    .frame(maxWidth: .infinity)
-                    .disabled(
-                        isAcknowledging
-                            || (requiresPasskeyRemovalConfirmation && !confirmedLostDeviceRemoved)
-                    )
-                    .accessibilityIdentifier("device-revocation-acknowledge-report")
+
+                    if let acknowledgementErrorText {
+                        Section {
+                            Label(
+                                acknowledgementErrorText,
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(catbirdTheme.semantic(.danger))
+                        }
+                    }
+
+                    Section {
+                        Button("Acknowledge Report") {
+                            Task { @MainActor in
+                                await performAcknowledgement()
+                            }
+                        }
+                        .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: isAcknowledging))
+                        .disabled(
+                            isAcknowledging
+                                || (requiresPasskeyRemovalConfirmation && !confirmedLostDeviceRemoved)
+                        )
+                        .accessibilityIdentifier("device-revocation-acknowledge-report")
+                    }
                 }
             }
             .navigationTitle("Device Revocation Report")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .modifier(BackupInlineTitleModifier())
         }
         .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         .interactiveDismissDisabled()
@@ -428,53 +538,87 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
     case dormant
     case pendingApproval = "pending_approval"
     case revoked
-    /// A device listed only by its record on the account's PDS, with no chat server entry:
-    /// usually left over from an earlier install. It can't receive messages.
+  /// A device listed only by its record on the account's PDS, with no chat server entry.
+  /// Treated as an explicit warning state until reviewed or removed.
     case leftoverRecord = "pds_only"
+  /// A device observed on the public firehose witness that the PDS omitted (split-view anomaly).
+  case witnessOnly = "witness_only"
     /// Listed from the PDS while the chat server couldn't be asked, so its status is unknown.
     case unconfirmed = "ds_unavailable"
 
     /// Matches the 48-hour dormant threshold for multi-device ack-driven pruning.
     static let dormancyThresholdSeconds: TimeInterval = 48 * 3600
 
-    var badgeTitle: String {
-        switch self {
-        case .active: String(localized: "Active", comment: "Device status badge.")
-        case .dormant: String(localized: "Inactive 2+ days", comment: "Device status badge for a device not seen for two or more days.")
-        case .pendingApproval: String(localized: "Pending Approval", comment: "Device status badge.")
-        case .revoked: String(localized: "Removed", comment: "Device status badge.")
-        case .leftoverRecord: String(localized: "Old Record", comment: "Device status badge for a device that exists only as a leftover account record and can't receive messages.")
-        case .unconfirmed: String(localized: "Not Checked", comment: "Device status badge when the chat server couldn't be reached to check the device.")
-        }
+  var badgeTitle: String {
+    switch self {
+    case .active: String(localized: "Active", comment: "Device status badge.")
+    case .dormant:
+      String(
+        localized: "Inactive 2+ days",
+        comment: "Device status badge for a device not seen for two or more days."
+      )
+    case .pendingApproval: String(localized: "Pending Approval", comment: "Device status badge.")
+    case .revoked: String(localized: "Removed", comment: "Device status badge.")
+    case .leftoverRecord:
+      String(
+        localized: "Unverified PDS Record",
+        comment:
+          "Warning badge for a device that exists only on the account's PDS without a matching chat server entry."
+      )
+    case .witnessOnly:
+      String(
+        localized: "Witness Anomaly",
+        comment: "Danger badge for a device observed on the firehose witness but hidden by the account's PDS."
+      )
+    case .unconfirmed:
+      String(
+        localized: "Not Checked",
+        comment: "Device status badge when the chat server couldn't be reached to check the device."
+      )
     }
+  }
 
-    var badgeTone: CatbirdBadgeTone {
-        switch self {
-        case .active: .success
-        case .dormant, .pendingApproval, .unconfirmed: .warning
-        case .revoked, .leftoverRecord: .neutral
-        }
+  var badgeTone: CatbirdBadgeTone {
+    switch self {
+    case .active: .success
+    case .dormant, .pendingApproval, .unconfirmed, .leftoverRecord: .warning
+    case .witnessOnly: .danger
+    case .revoked: .neutral
     }
+  }
 
-    /// True when the chat server reported this device, so its last-seen time means something.
-    var hasServerActivity: Bool {
-        switch self {
-        case .leftoverRecord, .unconfirmed: false
-        case .active, .dormant, .pendingApproval, .revoked: true
-        }
+  /// True when the chat server reported this device, so its last-seen time means something.
+  var hasServerActivity: Bool {
+    switch self {
+    case .leftoverRecord, .witnessOnly, .unconfirmed: false
+    case .active, .dormant, .pendingApproval, .revoked: true
     }
+  }
 
-    /// Caption shown in place of a last-seen time when the chat server has no activity for it.
-    var unknownActivityCaption: String? {
-        switch self {
-        case .leftoverRecord:
-            String(localized: "Not on the chat server. It can’t get messages, and Remove clears it.", comment: "Caption for a leftover device record.")
-        case .unconfirmed:
-            String(localized: "Couldn’t reach the chat server to check this device.", comment: "Caption for a device whose status couldn't be checked.")
-        case .active, .dormant, .pendingApproval, .revoked:
-            nil
-        }
+  /// Caption shown in place of a last-seen time when the chat server has no activity for it.
+  var unknownActivityCaption: String? {
+    switch self {
+    case .leftoverRecord:
+      String(
+        localized:
+          "Listed on your account server without a matching chat server entry. Remove it if you don’t recognize it.",
+        comment: "Warning caption for a PDS-only device record."
+      )
+    case .witnessOnly:
+      String(
+        localized:
+          "Observed on the public firehose witness, but hidden by your account server. Remove immediately if unrecognized.",
+        comment: "Danger caption for a firehose witness split-view anomaly."
+      )
+    case .unconfirmed:
+      String(
+        localized: "Couldn’t reach the chat server to check this device.",
+        comment: "Caption for a device whose status couldn't be checked."
+      )
+    case .active, .dormant, .pendingApproval, .revoked:
+      nil
     }
+  }
 }
 
 private struct ForwardCompatibleDeviceMetadata: Decodable {
@@ -494,6 +638,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
     let lastSeenAt: Date
     let keyPackageCount: Int
     let activityState: MLSDeviceActivityState
+  let unrecognized: Bool
 
     var id: String { deviceId }
 
@@ -517,16 +662,17 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         return ATProtocolDate(iso8601String: trimmed)?.date
     }
 
-    init(
-        deviceId: String,
-        deviceName: String? = nil,
-        deviceUUID: String? = nil,
-        lastSeenAt: Date = Date(),
-        keyPackageCount: Int = 0,
-        activityState: MLSDeviceActivityState? = nil,
-        currentDeviceId: String? = nil,
-        now: Date = Date()
-    ) {
+  init(
+    deviceId: String,
+    deviceName: String? = nil,
+    deviceUUID: String? = nil,
+    lastSeenAt: Date = Date(),
+    keyPackageCount: Int = 0,
+    activityState: MLSDeviceActivityState? = nil,
+    unrecognized: Bool = false,
+    currentDeviceId: String? = nil,
+    now: Date = Date()
+  ) {
         let normalizedId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
         let isCurrent = Self.matchesDeviceID(normalizedId, currentDeviceId)
         self.deviceId = normalizedId
@@ -541,6 +687,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         self.deviceUUID = deviceUUID
         self.lastSeenAt = lastSeenAt
         self.keyPackageCount = keyPackageCount
+    self.unrecognized = isCurrent ? false : unrecognized
         if let activityState {
             self.activityState = activityState
         } else if isCurrent {
@@ -637,6 +784,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         let parsedCreated = Self.parseISO8601(registered.createdAt) ?? now
         let parsedDormantAt = Self.parseISO8601(registered.dormantAt)
         let serverListed = registered.status != MLSDeviceActivityState.leftoverRecord.rawValue
+      && registered.status != MLSDeviceActivityState.witnessOnly.rawValue
             && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
         // A row the chat server didn't report has no activity time. Sort it last instead of
         // showing it as "Last seen just now".
@@ -644,31 +792,33 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             ? (parsedLastActive ?? parsedCreated)
             : Date.distantPast
 
-        let resolvedState: MLSDeviceActivityState
-        switch registered.status {
-        case _ where isCurrent && !serverListed:
-            resolvedState = .active
-        case "pds_only":
-            resolvedState = .leftoverRecord
-        case "ds_unavailable":
-            resolvedState = .unconfirmed
-        case "revoked":
-            resolvedState = .revoked
-        case "pending_approval":
-            resolvedState = .pendingApproval
-        case "dormant":
-            resolvedState = isCurrent ? .active : .dormant
-        default:
-            if isCurrent {
-                resolvedState = .active
-            } else if parsedDormantAt != nil
-                || now.timeIntervalSince(effectiveLastSeen) >= MLSDeviceActivityState.dormancyThresholdSeconds
-            {
-                resolvedState = .dormant
-            } else {
-                resolvedState = .active
-            }
-        }
+    let resolvedState: MLSDeviceActivityState
+    switch registered.status {
+    case _ where isCurrent && !serverListed:
+      resolvedState = .active
+    case "pds_only":
+      resolvedState = .leftoverRecord
+    case "witness_only":
+      resolvedState = .witnessOnly
+    case "ds_unavailable":
+      resolvedState = .unconfirmed
+    case "revoked":
+      resolvedState = .revoked
+    case "pending_approval":
+      resolvedState = .pendingApproval
+    case "dormant":
+      resolvedState = isCurrent ? .active : .dormant
+    default:
+      if isCurrent {
+        resolvedState = .active
+      } else if parsedDormantAt != nil
+        || now.timeIntervalSince(effectiveLastSeen) >= MLSDeviceActivityState.dormancyThresholdSeconds
+      {
+        resolvedState = .dormant
+      } else {
+        resolvedState = .active
+      }
+    }
 
         self.init(
             deviceId: registered.deviceId,
@@ -677,6 +827,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             lastSeenAt: effectiveLastSeen,
             keyPackageCount: keyPackageCount,
             activityState: resolvedState,
+      unrecognized: registered.unrecognized,
             currentDeviceId: isCurrent ? registered.deviceId : currentDeviceId,
             now: now
         )
@@ -722,6 +873,15 @@ struct DeviceRow: View {
                         }
                         CatbirdBadge(Text(device.activityState.badgeTitle), tone: device.activityState.badgeTone)
                             .accessibilityIdentifier("device-status-badge-\(device.activityState.rawValue)")
+            if device.unrecognized && !isCurrentDevice
+              && device.activityState != .witnessOnly
+            {
+              CatbirdBadge(
+                Text(String(localized: "Unrecognized", comment: "Danger badge for an unrecognized sibling device.")),
+                tone: .danger
+              )
+              .accessibilityIdentifier("device-unrecognized-badge")
+            }
                     }
 
                     Text(verbatim: device.activityState.unknownActivityCaption ?? formatDate(device.lastSeenAt))
@@ -858,7 +1018,6 @@ struct DeviceRow: View {
     }
 }
 
-@available(iOS 18.0, macOS 13.0, *)
 @Observable
 final class DeviceManagementViewModel {
     private let logger = Logger(subsystem: "blue.catbird", category: "DeviceManagement")
@@ -874,6 +1033,7 @@ final class DeviceManagementViewModel {
     enum DeviceAction {
         case approve
         case revoke
+        case startFresh
         /// The device WAS removed; only a follow-up step (saving the report) failed.
         case removedWithWarning
 
@@ -881,6 +1041,7 @@ final class DeviceManagementViewModel {
             switch self {
             case .approve: "Couldn’t Approve Device"
             case .revoke: "Couldn’t Remove Device"
+            case .startFresh: "Couldn’t Start Fresh"
             case .removedWithWarning: "Device Removed"
             }
         }
@@ -898,7 +1059,31 @@ final class DeviceManagementViewModel {
     var recoveryNeedsAttention = false
     var hasCurrentRecoveryCode = false
     var identityMismatchDetected = false
+    var isStartingFresh = false
+    var startFreshFeedback: String?
     var currentDeviceId: String?
+
+    var currentDeviceIsPendingApproval: Bool {
+        devices.contains {
+            $0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .pendingApproval
+        }
+    }
+
+  var witnessAnomalyDevices: [DeviceRowModel] {
+    devices.filter {
+      !$0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .witnessOnly
+    }
+  }
+
+  var unrecognizedOrUnverifiedDevices: [DeviceRowModel] {
+    devices.filter {
+      !$0.isCurrentDevice(currentDeviceId: currentDeviceId)
+        && $0.activityState != .revoked
+        && ($0.unrecognized
+          || $0.activityState == .leftoverRecord
+          || $0.activityState == .witnessOnly)
+    }
+  }
     @ObservationIgnored private var latestRecoveryGeneration: UInt64 = 0
     @ObservationIgnored private var statusRefreshRevision: UInt64 = 0
     @ObservationIgnored private var accountDID: String?
@@ -941,11 +1126,49 @@ final class DeviceManagementViewModel {
     }
 
     @MainActor
+    func startFreshBackup(appState: AppState) async {
+        guard !isStartingFresh else { return }
+        initialize(appState: appState)
+        isStartingFresh = true
+        startFreshFeedback = nil
+        defer { isStartingFresh = false }
+
+        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+            failedAction = .startFresh
+            deleteError = NSError(
+                domain: "DeviceManagement",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: Self.coordinatorUnavailableMessage]
+            )
+            return
+        }
+
+        do {
+            _ = try await coordinator.startFreshLabyrinthBackup()
+            appState.clearPendingMLSRecoveryReceipts()
+            startFreshFeedback = String(
+                localized: "Started a fresh encrypted backup. Add a passkey or recovery code to protect it."
+            )
+            await loadDevices()
+        } catch {
+            let approvalState = await appState.loadDeviceApprovalState()
+            let mapped = BackupHubViewModel.startFreshErrorMessage(for: error, approvalState: approvalState)
+            failedAction = .startFresh
+            deleteError = NSError(
+                domain: "DeviceManagement",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: mapped]
+            )
+        }
+    }
+
+    @MainActor
     private func clearRecoveryState() {
         latestRecoveryGeneration = 0
         recoveryNeedsAttention = false
         hasCurrentRecoveryCode = false
         revocationReceipt = nil
+        startFreshFeedback = nil
     }
 
     @MainActor
@@ -1202,7 +1425,7 @@ final class DeviceManagementViewModel {
     static let incompleteRevocationMessage =
         "The removal didn’t fully finish, so the device is still listed. Try again."
     static let pendingDeviceCannotRemoveMessage =
-        "This device is still waiting for approval, so it can’t remove an approved device yet. Approve this device from one of your other devices, or remove the other device from a device that’s already approved."
+        "This device is still waiting for approval, so it can’t remove an approved device yet. Restore your backup, start fresh, or approve this device from one of your other devices."
     static let receiptNotSavedMessage =
         "The device was removed, but Catbird couldn’t save the removal report on this device. Review the report on screen now; it can’t be shown again later."
 
@@ -1343,9 +1566,11 @@ struct DeviceVerificationError: LocalizedError {
     }
 }
 
+#if DEBUG
 #Preview("DeviceManagementView") {
   NavigationStack {
     DeviceManagementView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

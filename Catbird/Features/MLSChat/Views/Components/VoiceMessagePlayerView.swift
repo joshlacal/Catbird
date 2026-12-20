@@ -158,6 +158,10 @@ struct VoiceMessagePlayerView: View {
         conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
       )
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
       guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {
         voicePlayerLogger.error("[play] blob fetch failed: HTTP \(fetchResult.responseCode)")
         loadError = String(localized: "Couldn’t load audio (HTTP \(fetchResult.responseCode))", comment: "Error when fetching an encrypted voice message fails. %lld is the HTTP status code.")
@@ -166,26 +170,52 @@ struct VoiceMessagePlayerView: View {
       }
       encryptedData = data
       voicePlayerLogger.info("[play] blob fetched: \(encryptedData.count) bytes")
+    } catch is CancellationError {
+      isLoading = false
+      return
     } catch {
-      loadError = String(localized: "Couldn’t load audio: \(error.localizedDescription)", comment: "Error when downloading an encrypted voice message fails. %@ is the error description.")
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
+      voicePlayerLogger.error("[play] blob fetch failed: \(error.localizedDescription, privacy: .public)")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this voice message", comment: "Action phrase when downloading an encrypted voice message fails")
+      )
       isLoading = false
       return
     }
 
-    // Step 2: Decrypt blob
+    guard !Task.isCancelled else {
+      isLoading = false
+      return
+    }
+
+    // Step 2: Decrypt blob off @MainActor
     voicePlayerLogger.info("[play] decrypt: key=\(audioData.key.count)B iv=\(audioData.iv.count)B sha256=\(audioData.sha256.prefix(16))...")
     let decrypted: Data
     do {
-      decrypted = try BlobCrypto.decrypt(
+      decrypted = try await BlobCrypto.decryptAsync(
         ciphertext: encryptedData,
         key: audioData.key,
         iv: audioData.iv,
         expectedSHA256: audioData.sha256
       )
+      guard !Task.isCancelled else {
+        isLoading = false
+        return
+      }
       voicePlayerLogger.info("[play] decrypted: \(decrypted.count) bytes")
+    } catch is CancellationError {
+      isLoading = false
+      return
     } catch {
       voicePlayerLogger.error("[play] decrypt failed: \(error)")
-      loadError = String(localized: "Couldn’t verify audio: \(error.localizedDescription)", comment: "Error when decrypting a voice message fails. %@ is the error description.")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "verify this voice message", comment: "Action phrase when decrypting a voice message fails")
+      )
       isLoading = false
       return
     }
@@ -231,8 +261,11 @@ struct VoiceMessagePlayerView: View {
       startProgressTimer()
     } catch {
       isLoading = false
-      loadError = String(localized: "Couldn’t play audio: \(error.localizedDescription)", comment: "Error when initializing the audio player fails. %@ is the error description.")
       voicePlayerLogger.error("[play] AVAudioPlayer init failed: \(error)")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "play this voice message", comment: "Action phrase when playing a voice message fails")
+      )
     }
   }
 

@@ -1,3 +1,4 @@
+import Nuke
 import NukeUI
 import Petrel
 import SwiftUI
@@ -115,16 +116,38 @@ extension AppBskyGraphDefs.ListPurpose {
 /// A list's avatar, or a purpose-tinted placeholder when it has none.
 struct ListAvatarView: View {
   let list: AppBskyGraphDefs.ListView
-  var size: CGFloat = 48
+  var size: CGFloat = AvatarSize.lg
+
+  @Environment(\.displayScale) private var displayScale
 
   private var cornerRadius: CGFloat { size * 0.24 }
 
   var body: some View {
-    LazyImage(url: list.finalAvatarURL()) { state in
-      if let image = state.image {
-        image
-          .resizable()
-          .scaledToFill()
+    let request = CatbirdAvatar.resizedRequest(
+      for: list.finalAvatarURL(),
+      sizeInPoints: size,
+      displayScale: displayScale
+    )
+
+    Group {
+      if let request {
+        if let cached = ImageLoadingManager.cachedImage(for: request) {
+          Image(platformImage: cached)
+            .resizable()
+            .scaledToFill()
+        } else {
+          LazyImage(request: request) { state in
+            if let image = state.image {
+              image
+                .resizable()
+                .scaledToFill()
+            } else {
+              placeholder
+            }
+          }
+          .pipeline(ImageLoadingManager.shared.pipeline)
+          .priority(.high)
+        }
       } else {
         placeholder
       }
@@ -268,6 +291,7 @@ private func previewList(
 }
 
 #if os(iOS)
+#if DEBUG
 #Preview("List rows") {
   let lists = [
     previewList(name: "Science Writers", purpose: .appbskygraphdefscuratelist, description: "Journalists and researchers who write about space, climate, and biology.", count: 42),
@@ -296,4 +320,5 @@ private func previewList(
   .listStyle(.insetGrouped)
   .previewWithMockEnvironment()
 }
+#endif
 #endif

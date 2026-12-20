@@ -95,7 +95,7 @@ actor OCRTextDetector {
 }
 
 /// Errors that can occur during OCR processing
-enum OCRError: LocalizedError {
+enum OCRError: UserFacingLocalizedError {
   case invalidImageData
   case visionProcessingFailed(Error)
   case noTextDetected
@@ -104,8 +104,8 @@ enum OCRError: LocalizedError {
     switch self {
     case .invalidImageData:
       return String(localized: "Unable to process image data", comment: "Error when image data cannot be decoded for text recognition")
-    case .visionProcessingFailed(let error):
-      return String(localized: "Text detection failed: \(error.localizedDescription)", comment: "Error when Vision OCR fails; variable is underlying error description")
+    case .visionProcessingFailed:
+      return String(localized: "Couldn’t detect text in this image. Please try again.", comment: "Error when Vision OCR fails")
     case .noTextDetected:
       return String(localized: "No text detected in image", comment: "Error when OCR finds no text in an image")
     }

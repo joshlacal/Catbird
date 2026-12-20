@@ -20,7 +20,7 @@ enum AskCatbirdToolPostFormatter {
   arguments and citation links like [@alice](p3), never visible text.
   """
 
-  struct Quoted: Encodable, Equatable {
+  struct Quoted: Codable, Equatable {
     /// Lets the model fetch the quoted post or its thread.
     var id: String?
     var author: String?
@@ -31,7 +31,7 @@ enum AskCatbirdToolPostFormatter {
     var status: String?
   }
 
-  struct Post: Encodable, Equatable {
+  struct Post: Codable, Equatable {
     let id: String
     var author: String?
     var authorName: String?
@@ -51,9 +51,64 @@ enum AskCatbirdToolPostFormatter {
     var contentStatus: String?
   }
 
+  /// Posts an evidence selection left out of a result, stated so the model does
+  /// not mistake a narrowed result for the whole conversation.
+  struct Omitted: Encodable, Equatable {
+    let count: Int
+    let replies: Int
+    let note: String
+
+    init(count: Int, replies: Int) {
+      self.count = count
+      self.replies = replies
+      self.note = Self.note(count: count)
+    }
+
+    static func note(count: Int) -> String {
+      "Only widely shared posts and posts with links are shown for this topic; "
+        + "\(count) lower-engagement \(count == 1 ? "post was" : "posts were") left out."
+    }
+  }
+
   struct List: Encodable {
     let posts: [Post]
     let coverage: String
+    /// Encoded only when posts were left out, so ordinary results keep their shape.
+    var omitted: Omitted?
+  }
+
+  // MARK: - Shared post inspection
+
+  /// Likes, reposts and quotes. Replies are conversation, not endorsement.
+  static func engagement(_ view: AppBskyFeedDefs.PostView) -> Int {
+    max(0, view.likeCount ?? 0) + max(0, view.repostCount ?? 0) + max(0, view.quoteCount ?? 0)
+  }
+
+  /// Whether the post carries an external link preview, alone or beside media.
+  static func hasLinkCard(_ view: AppBskyFeedDefs.PostView) -> Bool {
+    switch view.embed {
+    case .appBskyEmbedExternalView:
+      return true
+    case .appBskyEmbedRecordWithMediaView(let embed):
+      if case .appBskyEmbedExternalView = embed.media { return true }
+      return false
+    default:
+      return false
+    }
+  }
+
+  /// Whether the post quotes another record.
+  static func quotesRecord(_ view: AppBskyFeedDefs.PostView) -> Bool {
+    switch view.embed {
+    case .appBskyEmbedRecordView, .appBskyEmbedRecordWithMediaView:
+      return true
+    default:
+      return false
+    }
+  }
+
+  static func isReply(_ view: AppBskyFeedDefs.PostView) -> Bool {
+    view.record.decoded(AppBskyFeedPost.self)?.reply != nil
   }
 
   /// Per-post coverage the builder adds for every post; it is stated once per result.
@@ -67,12 +122,13 @@ enum AskCatbirdToolPostFormatter {
     _ posts: [AppBskyFeedDefs.PostView],
     refs: AskCatbirdPostRefs? = nil,
     now: Date = Date(),
-    sanitizeSensitiveLanguage: Bool = false
+    sanitizeSensitiveLanguage: Bool = false,
+    omitted: Omitted? = nil
   ) -> String {
     let items = posts.map {
       post($0, refs: refs, now: now, sanitizeSensitiveLanguage: sanitizeSensitiveLanguage)
     }
-    return CopilotPrompt.sourceJSON(List(posts: items, coverage: coverage))
+    return CopilotPrompt.sourceJSON(List(posts: items, coverage: coverage, omitted: omitted))
   }
 
   static func post(

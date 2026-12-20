@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 11/2/24.
 //
 
+import CatbirdShared
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -52,17 +53,19 @@ class DrawerPanGestureRecognizer: UIPanGestureRecognizer {
     super.touchesMoved(touches, with: event)
 
     guard let view = self.view else { return }
-    let translation = self.translation(in: view)
+      let rawTranslationX = self.translation(in: view).x
+      let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      let directionalX = isRTL ? -rawTranslationX : rawTranslationX
 
     if let coordinator = coordinator, !coordinator.isDrawerOpen() {
-      if translation.x < -10 {
+        if directionalX < -10 {
         self.state = .cancelled
         return
       }
     }
 
     if let coordinator = coordinator, coordinator.isDrawerOpen() {
-      if translation.x > 10 {
+        if directionalX > 10 {
         self.state = .cancelled
         return
       }
@@ -75,6 +78,7 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   let isOpenState: Bool
   let onChanged: (CGFloat) -> Void
   let onEnded: (CGFloat, CGFloat) -> Void
+  var onCancelled: () -> Void = {}
   let canOpen: () -> Bool
   let isDrawerOpen: () -> Bool
 
@@ -83,7 +87,13 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   }
 
   func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-    Coordinator(onChanged: onChanged, onEnded: onEnded, canOpen: canOpen, isDrawerOpen: isDrawerOpen)
+    Coordinator(
+      onChanged: onChanged,
+      onEnded: onEnded,
+      onCancelled: onCancelled,
+      canOpen: canOpen,
+      isDrawerOpen: isDrawerOpen
+    )
   }
 
   func makeUIGestureRecognizer(context: Context) -> DrawerPanGestureRecognizer {
@@ -103,6 +113,7 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     gestureRecognizer.coordinator = coordinator
     coordinator.onChanged = onChanged
     coordinator.onEnded = onEnded
+    coordinator.onCancelled = onCancelled
     coordinator.canOpen = canOpen
     coordinator.isDrawerOpen = isDrawerOpen
     let shouldEnable = Self.shouldEnableRecognizer(canRecognize: canRecognize, isOpenState: isOpenState)
@@ -114,40 +125,89 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   class Coordinator: NSObject {
     var onChanged: (CGFloat) -> Void
     var onEnded: (CGFloat, CGFloat) -> Void
+    var onCancelled: () -> Void
     var canOpen: () -> Bool
     var isDrawerOpen: () -> Bool
 
     init(
       onChanged: @escaping (CGFloat) -> Void,
       onEnded: @escaping (CGFloat, CGFloat) -> Void,
+      onCancelled: @escaping () -> Void = {},
       canOpen: @escaping () -> Bool,
       isDrawerOpen: @escaping () -> Bool
     ) {
       self.onChanged = onChanged
       self.onEnded = onEnded
+      self.onCancelled = onCancelled
       self.canOpen = canOpen
       self.isDrawerOpen = isDrawerOpen
     }
 
+      // periphery:ignore:parameters view
     func canRecognizeGesture(in view: UIView) -> Bool {
       return canOpen()
     }
 
     @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+        let rawTranslationX = gesture.translation(in: gesture.view).x
+        let rawVelocityX = gesture.velocity(in: gesture.view).x
+        let isRTL = gesture.view?.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let translation = isRTL ? -rawTranslationX : rawTranslationX
+        let velocity = isRTL ? -rawVelocityX : rawVelocityX
+      handle(
+        state: gesture.state,
+          translation: translation,
+          velocity: velocity
+      )
+    }
+
+    /// Routes a pan phase to the drawer callbacks. Cancelled and failed pans
+    /// always reach `onCancelled`, even when `canOpen()` turned false mid-drag
+    /// (tab switch, navigation push): otherwise the live drag offset stays
+    /// applied and the scrim keeps blocking the screen.
+    func handle(state: UIGestureRecognizer.State, translation: CGFloat, velocity: CGFloat) {
+      switch state {
+      case .cancelled, .failed:
+        onCancelled()
+        return
+      default:
+        break
+      }
+
       guard canOpen() else { return }
 
-      switch gesture.state {
+      switch state {
       case .changed:
-        let translation = gesture.translation(in: gesture.view).x
         onChanged(translation)
       case .ended:
-        let translation = gesture.translation(in: gesture.view).x
-        let velocity = gesture.velocity(in: gesture.view).x
         onEnded(translation, velocity)
       default:
         break
       }
     }
+  }
+}
+
+/// Live drag state for `SideDrawer`. Kept as a value type so the
+/// track / settle transitions are unit-testable without hosting the view.
+struct SideDrawerDragState: Equatable, Sendable {
+  /// Live drag translation. Positive values move the drawer toward open from
+  /// whatever its current resting state is.
+  var dragOffset: CGFloat = 0
+  var isDragging = false
+
+  /// Applies a live pan translation, clamped toward the closing direction when
+  /// the drawer is open and toward the opening direction when it is closed.
+  mutating func track(translation: CGFloat, isDrawerOpen: Bool) {
+    isDragging = true
+    dragOffset = isDrawerOpen ? min(0, translation) : max(0, translation)
+  }
+
+  /// Returns to rest. Called when a pan ends, is cancelled or fails, and when
+  /// the drawer is dismissed or disabled, so no partial offset survives.
+  mutating func settle() {
+    isDragging = false
+    dragOffset = 0
   }
 }
 
@@ -164,12 +224,15 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   @Binding private var isDrawerOpen: Bool
   @Binding private var isRootView: Bool
 
-  // Live drag translation while the user is dragging. Positive values move the
-  // drawer toward open from whatever its current resting state is.
-  @State private var dragOffset: CGFloat = 0
-  @State private var isDragging: Bool = false
+  @State private var drag = SideDrawerDragState()
   @State private var hasEverOpened: Bool = false
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
   // A wide drawer travels farther, so it commits at a smaller fraction of its width.
   private var dragThreshold: CGFloat { horizontalSizeClass == .regular ? 0.2 : 0.3 }
@@ -213,11 +276,11 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   private func drawerProgress(width: CGFloat) -> CGFloat {
     guard isEnabled, width > 0 else { return 0 }
     let base: CGFloat = isOpen ? width : 0
-    let raw = base + dragOffset
+    let raw = base + drag.dragOffset
     return min(max(raw / width, 0), 1)
   }
   private func shouldMountDrawer(progress: CGFloat) -> Bool {
-    isEnabled && (hasEverOpened || isOpen || isDragging || progress > 0)
+    isEnabled && (hasEverOpened || isOpen || drag.isDragging || progress > 0)
   }
 
   var body: some View {
@@ -239,9 +302,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
             progress: progress,
             metrics: ConcentricDrawerBackdropMetrics()
           ) {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-              isDrawerOpen = false
-            }
+            dismissDrawer()
           }
           .accessibilityHidden(progress == 0)
         }
@@ -262,9 +323,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
             // Off-screen while closed; keep VoiceOver from reaching the hidden menu.
             .accessibilityHidden(progress == 0)
             .accessibilityAction(named: "Close Feeds Menu") {
-              withAnimation {
-                isDrawerOpen = false
-              }
+              dismissDrawer()
             }
             .accessibilityAddTraits(isOpen ? .isModal : [])
         }
@@ -272,11 +331,14 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       .accessibilityAction(named: "Open Feeds Menu") {
         guard !isOpen, canOpen else { return }
         hasEverOpened = true
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
           isDrawerOpen = true
         }
       }
-      .animation(isDragging ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: isOpen)
+      .animation(
+        drag.isDragging ? nil : Motion.resolved(Motion.enter, reduceMotion: reduceMotion),
+        value: isOpen
+      )
       .gesture(
         DrawerPanGesture(
           canRecognize: canOpen,
@@ -292,12 +354,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
                 hasEverOpened = true
               }
             }
-            isDragging = true
-            if isDrawerOpen {
-              dragOffset = min(0, translation)
-            } else {
-              dragOffset = max(0, translation)
-            }
+            drag.track(translation: translation, isDrawerOpen: isDrawerOpen)
           },
           onEnded: { translation, velocity in
             let shouldOpen: Bool
@@ -312,10 +369,18 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
                   || velocity > velocityThreshold)
             }
 
-            isDragging = false
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            drag.isDragging = false
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
               isDrawerOpen = shouldOpen
-              dragOffset = 0
+              drag.settle()
+            }
+          },
+          onCancelled: {
+            // Revert to the resting state without committing a partial
+            // open or close.
+            drag.isDragging = false
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+              drag.settle()
             }
           },
           canOpen: { canOpen },
@@ -324,7 +389,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       )
       .onChange(of: isOpen) { _, newValue in
         if !newValue {
-          dragOffset = 0
+          drag.settle()
         } else {
           if !hasEverOpened { hasEverOpened = true }
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -332,7 +397,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
           }
         }
 
-        let defaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? UserDefaults.standard
+        let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName) ?? UserDefaults.standard
         defaults.set(newValue, forKey: "drawer_was_open")
       }
       .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, _ in
@@ -346,8 +411,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     .ignoresSafeArea()
       .onChange(of: isEnabled) { _, enabled in
         if !enabled {
-          dragOffset = 0
-          isDragging = false
+          drag.settle()
           if isDrawerOpen {
             isDrawerOpen = false
           }
@@ -355,13 +419,21 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       }
       .onChange(of: isHomeSelected) { _, homeSelected in
         if !homeSelected {
-          dragOffset = 0
-          isDragging = false
+          drag.settle()
           if isDrawerOpen {
             isDrawerOpen = false
           }
         }
       }
+  }
+
+  /// Closes the drawer and clears any in-flight drag, so a dismissal can never
+  /// leave a partial offset (and the scrim's hit-testing) behind.
+  private func dismissDrawer() {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      drag.settle()
+      isDrawerOpen = false
+    }
   }
 }
 
@@ -374,6 +446,8 @@ private struct DrawerDismissBackdrop: View, Animatable {
   let metrics: ConcentricDrawerBackdropMetrics
   let close: () -> Void
 
+    @Environment(\.themeManager) private var themeManager
+
   var animatableData: CGFloat {
     get { progress }
     set { progress = newValue }
@@ -381,7 +455,10 @@ private struct DrawerDismissBackdrop: View, Animatable {
 
   var body: some View {
     ZStack {
-      ProgressiveBlurView(fraction: metrics.blurFraction(for: progress))
+        ProgressiveBlurView(
+          fraction: metrics.blurFraction(for: progress),
+          themeManager: themeManager
+        )
 
       Color.black
         .opacity(metrics.scrimOpacity(for: progress))
@@ -396,7 +473,7 @@ private struct DrawerDismissBackdrop: View, Animatable {
 }
 
 /// Tuning for the drawer's dismiss backdrop. The blur is expressed as a
-/// fraction of a full `UIBlurEffect` (0–1) scrubbed via a paused
+  /// fraction of a full blur (0–1) scrubbed via a paused
 /// `UIViewPropertyAnimator` — the same technique Control Center uses — so the
 /// root content never re-renders while the drawer animates.
 struct ConcentricDrawerBackdropMetrics: Equatable, Sendable {
@@ -413,17 +490,18 @@ struct ConcentricDrawerBackdropMetrics: Equatable, Sendable {
 }
 
 /// Hosts a `UIVisualEffectView` whose blur is scrubbed by pausing a
-/// `UIViewPropertyAnimator` mid-flight. The effect view samples layers already
-/// composited behind it, so varying the blur costs one backdrop pass on the
-/// GPU — no SwiftUI re-render of the content beneath.
+  /// `UIViewPropertyAnimator` mid-flight in standard mode, or animates an opaque
+  /// themed surface fill when Reduce Transparency or True Black is enabled.
 private struct ProgressiveBlurView: UIViewRepresentable {
   var fraction: CGFloat
+    var themeManager: ThemeManager?
 
   func makeUIView(context: Context) -> ProgressiveBlurUIView {
-    ProgressiveBlurUIView()
+      ProgressiveBlurUIView(themeManager: themeManager)
   }
 
   func updateUIView(_ uiView: ProgressiveBlurUIView, context: Context) {
+      uiView.themeManager = themeManager
     uiView.fraction = fraction
   }
 }
@@ -431,16 +509,33 @@ private struct ProgressiveBlurView: UIViewRepresentable {
 final class ProgressiveBlurUIView: UIView {
   private let effectView = UIVisualEffectView(effect: nil)
   private var animator: UIViewPropertyAnimator?
+    // periphery:ignore - held only to keep the backdrop observation alive.
+    private var backdropObserver: CatbirdUIKitBackdropObserver?
+    private var settleGeneration: UInt64 = 0
+    private var isSettlingFraction = false
 
   /// The drawer backdrop blur, shared by the static open state and the
-  /// scrubbing animator. UIBlurEffect is immutable, so one instance serves both.
-  private static let drawerBlur = UIBlurEffect(style: .regular)
+    /// scrubbing animator.
+    private static let drawerBlur = CatbirdUIKitBackdrop.blurEffect(style: .regular)
+
+    weak var themeManager: ThemeManager? {
+      didSet {
+        if oldValue !== themeManager {
+          applyFraction()
+      }
+    }
+    }
 
   var fraction: CGFloat = 0 {
-    didSet { applyFraction() }
+      didSet {
+        guard !isSettlingFraction else { return }
+        settleGeneration &+= 1
+        applyFraction()
+      }
   }
 
-  override init(frame: CGRect) {
+    init(themeManager: ThemeManager? = nil, frame: CGRect = .zero) {
+      self.themeManager = themeManager
     super.init(frame: frame)
     // Touches must fall through to the SwiftUI tap-to-dismiss gesture behind
     // this view.
@@ -449,6 +544,10 @@ final class ProgressiveBlurUIView: UIView {
     effectView.frame = bounds
     effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(effectView)
+
+      backdropObserver = CatbirdUIKitBackdropObserver { [weak self] in
+        self?.applyFraction()
+      }
 
     // Stop a paused animator before background scene teardown. Waiting until
     // the view detaches is too late when UIKit destroys the entire
@@ -500,15 +599,100 @@ final class ProgressiveBlurUIView: UIView {
   }
 
   private func teardownAnimator() {
+      settleGeneration &+= 1
     animator?.stopAnimation(true)
     animator = nil
     effectView.effect = nil
   }
 
+    /// Interrupts any active settle transition without clearing the currently rendered blur,
+    /// preserving its current `fractionComplete` for smooth interactive re-grab.
+    func pauseForInteractiveScrub() {
+      settleGeneration &+= 1
+      guard let animator, animator.state == .active else { return }
+      if animator.isRunning {
+        animator.pauseAnimation()
+      }
+      if animator.isReversed {
+        let current = 1 - animator.fractionComplete
+        animator.isReversed = false
+        animator.fractionComplete = current
+      }
+    }
+
+    /// Smoothly animates the blur from its current scrubbed progress (or resting state)
+    /// to `target` (0 or 1), avoiding `teardownAnimator()`'s synchronous `effect = nil` flash.
+    func animateSettle(
+      to target: CGFloat,
+      intent: MotionIntent,
+      animated: Bool,
+      completion: (@MainActor () -> Void)? = nil
+    ) {
+      let clampedTarget: CGFloat = target >= 0.5 ? 1 : 0
+      isSettlingFraction = true
+      fraction = clampedTarget
+      isSettlingFraction = false
+
+      guard window != nil else {
+        completion?()
+        return
+      }
+
+      let timing = CatbirdUIMotion.timing(intent, reduceMotion: CatbirdUIMotion.isReduceMotionEnabled)
+
+      if CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
+        themeManager: themeManager,
+        traitCollection: traitCollection
+      ) {
+        settleOpaqueSurface(to: clampedTarget, intent: intent, animated: animated, completion: completion)
+        return
+      }
+
+      if !animated || timing.duration <= 0 {
+        if let animator, animator.state == .active {
+          animator.stopAnimation(true)
+        }
+        self.animator = nil
+        effectView.effect = clampedTarget >= 1 ? Self.drawerBlur : nil
+        completion?()
+        return
+      }
+
+      settleGeneration &+= 1
+      let generation = settleGeneration
+
+      if let animator, animator.state == .active {
+        continueActiveSettle(
+          animator, to: clampedTarget, timing: timing, generation: generation, completion: completion)
+        return
+      }
+
+      startSettle(to: clampedTarget, timing: timing, generation: generation, completion: completion)
+    }
+
   private func applyFraction() {
     guard window != nil else { return }
 
     let clamped = min(max(fraction, 0), 1)
+
+      if CatbirdUIKitBackdrop.shouldUseOpaqueSurface(
+        themeManager: themeManager,
+        traitCollection: traitCollection
+      ) {
+        if animator != nil || effectView.effect != nil {
+          teardownAnimator()
+        }
+        effectView.contentView.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+          themeManager: themeManager,
+          traitCollection: traitCollection,
+          surface: .canvas
+        )
+        effectView.alpha = clamped
+        return
+      }
+
+      effectView.contentView.backgroundColor = nil
+      effectView.alpha = 1
 
     // Keep the animator alive only while the drawer is actually revealing —
     // an idle paused animator at fraction 0 still pins UIKit animation state
@@ -528,24 +712,123 @@ final class ProgressiveBlurUIView: UIView {
       return
     }
 
-    if animator == nil {
-      // Scrub from no effect, including when leaving the static open state.
+      if let animator, animator.state == .active {
+        if animator.isRunning {
+          animator.pauseAnimation()
+        }
+        if animator.isReversed {
+          animator.isReversed = false
+        }
+        animator.fractionComplete = clamped
+        return
+      }
+
+      // Scrub from no effect without leaving stale state before setting fractionComplete.
       effectView.effect = nil
       let blur = Self.drawerBlur
-      let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [effectView] in
+      let newAnimator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [effectView] in
         effectView.effect = blur
       }
-      animator.pausesOnCompletion = true
-      self.animator = animator
+      newAnimator.pausesOnCompletion = true
+      self.animator = newAnimator
+      newAnimator.fractionComplete = clamped
+    }
+  }
+
+  extension ProgressiveBlurUIView {
+    private func startSettle(
+      to clampedTarget: CGFloat,
+      timing: CatbirdUIMotion.Timing,
+      generation: UInt64,
+      completion: (@MainActor () -> Void)?
+    ) {
+      self.animator = nil
+      let targetEffect: UIVisualEffect? = clampedTarget >= 1 ? Self.drawerBlur : nil
+      if (clampedTarget >= 1 && effectView.effect != nil) || (clampedTarget < 0.5 && effectView.effect == nil) {
+        completion?()
+        return
+      }
+      let timingParameters = Self.settleTimingParameters(timing)
+      let settleAnimator = UIViewPropertyAnimator(
+        duration: timing.duration,
+        timingParameters: timingParameters
+      )
+      settleAnimator.addAnimations { [effectView] in
+        effectView.effect = targetEffect
+      }
+      settleAnimator.addCompletion { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, self.settleGeneration == generation else { return }
+          self.animator = nil
+          self.effectView.effect = targetEffect
+          completion?()
+        }
+      }
+      self.animator = settleAnimator
+      settleAnimator.startAnimation()
     }
 
-    animator?.fractionComplete = clamped
-  }
-}
+    private func settleOpaqueSurface(
+      to clampedTarget: CGFloat,
+      intent: MotionIntent,
+      animated: Bool,
+      completion: (@MainActor () -> Void)?
+    ) {
+      if animator != nil || effectView.effect != nil {
+        teardownAnimator()
+      }
+      effectView.contentView.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+        themeManager: themeManager,
+        traitCollection: traitCollection,
+        surface: .canvas
+      )
+      CatbirdUIMotion.animate(
+        intent,
+        animated: animated,
+        changes: {
+          self.effectView.alpha = clampedTarget
+        },
+        completion: completion
+      )
+    }
 
-enum SideDrawerConstants {
-  static let drawerInnerInset: CGFloat = 12
-}
+    private func continueActiveSettle(
+      _ animator: UIViewPropertyAnimator,
+      to clampedTarget: CGFloat,
+      timing: CatbirdUIMotion.Timing,
+      generation: UInt64,
+      completion: (@MainActor () -> Void)?
+    ) {
+      if animator.isRunning {
+        animator.pauseAnimation()
+      }
+      let currentProgress = animator.isReversed ? (1 - animator.fractionComplete) : animator.fractionComplete
+      let shouldReverse = clampedTarget < 0.5
+      if animator.isReversed != shouldReverse {
+        animator.isReversed = shouldReverse
+      }
+      let remaining = shouldReverse ? max(0.08, currentProgress) : max(0.08, 1 - currentProgress)
+      let timingParameters = Self.settleTimingParameters(timing)
+      animator.addCompletion { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, self.settleGeneration == generation else { return }
+          self.animator = nil
+          self.effectView.effect = clampedTarget >= 1 ? Self.drawerBlur : nil
+          completion?()
+        }
+      }
+      animator.continueAnimation(
+        withTimingParameters: timingParameters,
+        durationFactor: max(0.05, remaining * CGFloat(timing.duration))
+      )
+    }
+
+    private static func settleTimingParameters(_ timing: CatbirdUIMotion.Timing) -> UITimingCurveProvider {
+      timing.dampingRatio.map {
+        UISpringTimingParameters(dampingRatio: $0)
+      } ?? UICubicTimingParameters(animationCurve: .easeOut)
+    }
+  }
 #endif
 
 // MARK: - Environment Key
@@ -585,7 +868,7 @@ extension EnvironmentValues {
           .padding(.horizontal)
 
         Button(isDrawerOpen ? "Close Drawer" : "Open Drawer") {
-          withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: false) {
             isDrawerOpen.toggle()
           }
         }

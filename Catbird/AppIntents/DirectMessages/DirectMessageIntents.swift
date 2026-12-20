@@ -10,10 +10,10 @@
 //
 
 import AppIntents
+import CatbirdSharedIntents
 import Foundation
 import Petrel
 
-@available(iOS 18.0, *)
 struct SendDirectMessageIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Send Direct Message",
@@ -72,6 +72,8 @@ struct SendDirectMessageIntent: AppIntent {
   init() {}
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
+
     let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else {
       throw IntentError.invalidParameter(
@@ -130,7 +132,6 @@ struct SendDirectMessageIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct GetConversationsIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Get Conversations",
@@ -170,6 +171,8 @@ struct GetConversationsIntent: AppIntent {
   init() {}
 
   func perform() async throws -> some IntentResult & ReturnsValue<[BskyConversationEntity]> & ProvidesDialog {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
+
     let did = account?.id ?? IntentAccountResolver.activeDID()
     let conversations = try await BskyConversationQuery.recentConversations(
       limit: limit ?? 25, accountDID: did)
@@ -194,7 +197,6 @@ struct GetConversationsIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct GetUnreadDMCountIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Unread Message Count",
@@ -225,6 +227,8 @@ struct GetUnreadDMCountIntent: AppIntent {
   init() {}
 
   func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
+
     let did = account?.id ?? IntentAccountResolver.activeDID()
     let client = try await IntentClientProvider.shared.client(for: did)
 
@@ -243,7 +247,6 @@ struct GetUnreadDMCountIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct MarkConversationReadIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Mark Conversation Read",
@@ -282,6 +285,8 @@ struct MarkConversationReadIntent: AppIntent {
   init() {}
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
+
     let did = account?.id ?? IntentAccountResolver.activeDID()
     let client = try await IntentClientProvider.shared.client(for: did)
 

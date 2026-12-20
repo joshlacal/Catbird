@@ -490,7 +490,7 @@ struct MLSGroupInviteSettingsSection: View {
 
   @MainActor
   private func copyLinkURL(_ url: String, scopedLinkID: String? = nil) {
-    PlatformApplication.copyToClipboard(url)
+    PlatformApplication.copySensitiveToClipboard(url)
     if let scopedLinkID {
       copiedScopedLinkID = scopedLinkID
     } else {
@@ -855,7 +855,7 @@ struct MLSSoloGroupInviteHeroBanner: View {
 
       HStack(spacing: Space.sm) {
         Button {
-          PlatformApplication.copyToClipboard(inviteURLString)
+          PlatformApplication.copySensitiveToClipboard(inviteURLString)
           didCopy = true
           onCopyFeedback?()
           copyResetTask?.cancel()

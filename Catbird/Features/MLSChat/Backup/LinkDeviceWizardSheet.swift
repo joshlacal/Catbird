@@ -96,10 +96,7 @@ enum BackupQRScannerSupport {
   @MainActor
   static var isCameraScanningAvailable: Bool {
     #if os(iOS) && canImport(VisionKit)
-    if #available(iOS 16.0, *) {
-      return AVCaptureDevice.default(for: .video) != nil && DataScannerViewController.isSupported
-    }
-    return false
+    return AVCaptureDevice.default(for: .video) != nil && DataScannerViewController.isSupported
     #else
     return false
     #endif
@@ -108,18 +105,18 @@ enum BackupQRScannerSupport {
 
 struct BackupQRScannerSheetModifier: ViewModifier {
   @Binding var isPresented: Bool
-  var onScannedPayload: (PairingQRPayload) -> Void
+  var onScannedQR: (ScannedPairingQR) -> Void
 
   func body(content: Content) -> some View {
     content.sheet(isPresented: $isPresented) {
-      PairingQRScannerSheet(onScannedPayload: onScannedPayload)
+      PairingQRScannerSheet(onScannedQR: onScannedQR)
     }
   }
 }
 
 @MainActor
 struct PairingQRScannerSheet: View {
-  var onScannedPayload: (PairingQRPayload) -> Void
+  var onScannedQR: (ScannedPairingQR) -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
@@ -135,7 +132,15 @@ struct PairingQRScannerSheet: View {
   @State private var cameraAccessState: CameraAccessState
 
   init(onScannedPayload: @escaping (PairingQRPayload) -> Void) {
-    self.onScannedPayload = onScannedPayload
+    self.init(onScannedQR: { scanned in
+      if case .ownerMailboxOtc(let payload) = scanned {
+        onScannedPayload(payload)
+      }
+    })
+  }
+
+  init(onScannedQR: @escaping (ScannedPairingQR) -> Void) {
+    self.onScannedQR = onScannedQR
     #if os(iOS)
     switch AVCaptureDevice.authorizationStatus(for: .video) {
     case .authorized:
@@ -196,7 +201,7 @@ struct PairingQRScannerSheet: View {
   @ViewBuilder
   private var scannerContent: some View {
     #if os(iOS) && canImport(VisionKit)
-    if #available(iOS 16.0, *), DataScannerViewController.isSupported {
+    if DataScannerViewController.isSupported {
       switch cameraAccessState {
       case .authorized:
         DataScannerRepresentable(session: scanSession) { raw in
@@ -264,12 +269,12 @@ struct PairingQRScannerSheet: View {
   }
 
   private func handleScannedRaw(_ raw: String) {
-    // Strictly parse catbird-pair://v1 without logging raw payload or 6-digit code.
-    guard let payload = PairingQRPayload.parse(raw) else {
+    // Strictly parse catbird-pair://v1 OR P2 rendezvous JSON without logging raw secrets.
+    guard let scanned = ScannedPairingQR.parse(raw) else {
       invalidNotice = String(localized: "That isn't a Catbird device pairing QR code.")
       return
     }
-    onScannedPayload(payload)
+    onScannedQR(scanned)
     dismiss()
   }
 }
@@ -635,7 +640,10 @@ struct LinkNewDeviceStepView: View {
     } catch {
       guard !Task.isCancelled, pairingGeneration == generation else { return }
       logger.error("Failed to start device pairing session: \(error.localizedDescription, privacy: .public)")
-      localError = error.localizedDescription
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "start device pairing", comment: "Action phrase when starting device pairing fails")
+      )
     }
   }
 
@@ -710,7 +718,11 @@ struct LinkNewDeviceStepView: View {
       }
       // Non-destructive poll: preserve initiator state across transient failures.
       if manual {
-        localError = error.localizedDescription
+        logger.error("Manual device pairing poll failed: \(error.localizedDescription, privacy: .public)")
+        localError = UserFacingError.message(
+          for: error,
+          action: String(localized: "check pairing status", comment: "Action phrase when checking device pairing status fails")
+        )
       }
     }
   }
@@ -762,7 +774,15 @@ private struct LinkAuthorizedDeviceStepView: View {
   @State private var showingScanner = false
   @State private var scannedPayloadBanner: String?
   @State private var showManualSessionInput = false
+  @State private var pastedPayloadInput: String = ""
+  @State private var activeP2Rendezvous: PendingP2RendezvousScan?
   @State private var localError: String?
+
+  private struct PendingP2RendezvousScan: Identifiable {
+    let id = UUID()
+    let payload: QrRendezvousQrPayload
+    let rawJSON: String
+  }
 
   private var cleanedSixDigits: String {
     RecoveryCodeFormatting.asciiDigitsOnly(codeInput, maxLength: 6)
@@ -804,6 +824,14 @@ private struct LinkAuthorizedDeviceStepView: View {
           Label(String(localized: "Scan QR Code"), systemImage: "qrcode.viewfinder")
         }
         .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+      } else {
+        Button {
+          handlePastedQRFromClipboard()
+        } label: {
+          Label(String(localized: "Paste Pairing QR Payload"), systemImage: "doc.on.clipboard")
+        }
+        .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+        .accessibilityIdentifier("partridge-paste-qr-payload-button")
       }
 
       // Waiting Devices Auto-Discovery
@@ -907,6 +935,28 @@ private struct LinkAuthorizedDeviceStepView: View {
             isDisabled: isApproving
           )
           .accessibilityIdentifier("labyrinth-respond-otc-session-input")
+
+          Text("Or paste a QR pairing payload from a new device without using a camera:")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, Space.xs)
+
+          BackupCodeTextField(
+            text: $pastedPayloadInput,
+            prompt: String(localized: "Paste catbird-pair:// or QR JSON payload"),
+            label: String(localized: "QR Pairing Payload"),
+            isDisabled: isApproving
+          )
+          .accessibilityIdentifier("partridge-manual-qr-payload-input")
+
+          Button {
+            applyScannedRawInput(pastedPayloadInput)
+          } label: {
+            Label(String(localized: "Use Pasted Payload"), systemImage: "arrow.right.circle")
+          }
+          .buttonStyle(.catbird(.outline, size: .sm))
+          .disabled(isApproving || pastedPayloadInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.top, Space.sm)
       }
@@ -914,18 +964,55 @@ private struct LinkAuthorizedDeviceStepView: View {
       .foregroundStyle(catbirdTheme.text(.secondary))
     }
     .modifier(
-      BackupQRScannerSheetModifier(isPresented: $showingScanner) { payload in
-        // Populate fields & require explicit 1-tap Approve confirmation — never auto-approve!
-        selectedSessionId = payload.sessionIdHex
-        codeInput = RecoveryCodeFormatting.format6Digit(payload.code)
-        localError = nil
-        scannedPayloadBanner = String(
-          localized: "QR code scanned. Confirm the 6-digit code matches your new device, then tap Approve Device."
-        )
+      BackupQRScannerSheetModifier(isPresented: $showingScanner) { scanned in
+        handleScannedQR(scanned)
       }
     )
+    .sheet(item: $activeP2Rendezvous) { scan in
+      P2RendezvousApproveSheet(
+        payload: scan.payload,
+        rawJSON: scan.rawJSON,
+        accountDID: appState?.userDID ?? viewModel.coordinator?.accountDid ?? "",
+        onCompleted: { message in
+          viewModel.statusBanner = message
+          onApproved(message)
+        }
+      )
+    }
     .task {
       await prepareAndLoadSessions()
+    }
+  }
+
+  private func handlePastedQRFromClipboard() {
+    guard let raw = BackupClipboard.readString(), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      localError = String(localized: "Your clipboard doesn’t contain a pairing QR payload.")
+      return
+    }
+    applyScannedRawInput(raw)
+  }
+
+  private func applyScannedRawInput(_ raw: String) {
+    guard let scanned = ScannedPairingQR.parse(raw) else {
+      localError = String(localized: "That isn’t a valid Catbird pairing QR payload.")
+      return
+    }
+    pastedPayloadInput = ""
+    handleScannedQR(scanned)
+  }
+
+  private func handleScannedQR(_ scanned: ScannedPairingQR) {
+    localError = nil
+    switch scanned {
+    case .ownerMailboxOtc(let payload):
+      // Populate fields & require explicit 1-tap Approve confirmation — never auto-approve!
+      selectedSessionId = payload.sessionIdHex
+      codeInput = RecoveryCodeFormatting.format6Digit(payload.code)
+      scannedPayloadBanner = String(
+        localized: "QR code scanned. Confirm the 6-digit code matches your new device, then tap Approve Device."
+      )
+    case .p2Rendezvous(let payload, let rawJSON):
+      activeP2Rendezvous = PendingP2RendezvousScan(payload: payload, rawJSON: rawJSON)
     }
   }
 
@@ -999,7 +1086,12 @@ private struct LinkAuthorizedDeviceStepView: View {
         scannedPayloadBanner = nil
       }
     } catch {
-      localError = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "LinkDeviceWizard")
+        .error("Failed to load pending device pairing sessions: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load waiting devices", comment: "Action phrase when loading waiting device pairing sessions fails")
+      )
     }
   }
 
@@ -1025,7 +1117,217 @@ private struct LinkAuthorizedDeviceStepView: View {
       viewModel.statusBanner = message
       onApproved(message)
     } catch {
-      localError = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "LinkDeviceWizard")
+        .error("Failed to approve device pairing session: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "approve this device", comment: "Action phrase when approving a linked device fails")
+      )
+    }
+  }
+}
+
+// MARK: - P2 Hybrid-PQ QR Rendezvous Approval Sheet (2-Digit Check Code + OS Biometrics)
+
+@MainActor
+private struct P2RendezvousApproveSheet: View {
+  let payload: QrRendezvousQrPayload
+  let rawJSON: String
+  let accountDID: String
+  var onCompleted: (String) -> Void
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.dismiss) private var dismiss
+
+  @State private var approver = QRDeviceRendezvousApprover()
+
+  private var normalizedCheckCode: String? {
+    QRDeviceRendezvousConfig.normalizedTwoDigitCheckCode(approver.checkCodeInput)
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: Space.lg) {
+          switch approver.phase {
+          case .idle, .loadingOffer:
+            loadingView(String(localized: "Connecting securely to your new device…"))
+          case .awaitingConfirmation(let deviceLabel):
+            confirmationView(deviceLabel: deviceLabel)
+          case .approving:
+            loadingView(String(localized: "Verifying and approving device…"))
+          case .completed(let message):
+            completedView(message: message)
+          case .failed(let message):
+            failedView(message: message)
+          }
+        }
+        .padding(Space.screenMargin)
+      }
+      .navigationTitle(String(localized: "Approve Device"))
+      .modifier(BackupInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(String(localized: "Cancel"), role: .cancel) {
+            Task { @MainActor in
+              await approver.cancelAndDeleteChannel()
+              dismiss()
+            }
+          }
+        }
+      }
+    }
+    .catbirdSheetChrome(detents: [.large])
+    .task {
+      await approver.beginResponding(
+        rawQRJSON: rawJSON,
+        payload: payload
+      )
+    }
+    .onDisappear {
+      Task { @MainActor in
+        await approver.cancelAndDeleteChannel()
+      }
+    }
+  }
+
+  private func loadingView(_ text: String) -> some View {
+    VStack(spacing: Space.md) {
+      ProgressView()
+      Text(text)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .multilineTextAlignment(.center)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(Space.xxl)
+    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private func confirmationView(deviceLabel: String) -> some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      confirmationDeviceCard(deviceLabel: deviceLabel)
+      confirmationCheckCodeSection
+
+      Button {
+        guard let code = normalizedCheckCode else { return }
+        Task { @MainActor in
+          await approve(code: code)
+        }
+      } label: {
+        Label(String(localized: "Approve Device"), systemImage: "faceid")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+      .disabled(normalizedCheckCode == nil || accountDID.isEmpty)
+      .accessibilityIdentifier("p2-rendezvous-approve-button")
+    }
+  }
+
+  private func confirmationDeviceCard(deviceLabel: String) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "laptopcomputer.and.iphone")
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+
+        Text(deviceLabel)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(catbirdTheme.text(.primary))
+      }
+
+      Text(
+        String(
+          localized:
+            "After approving, your new device will finish signing in with encrypted chat permissions bundled upfront."
+        )
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private var confirmationCheckCodeSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text("2-Digit Check Code Shown on New Device")
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.secondary))
+
+      BackupCodeTextField(
+        text: Binding(
+          get: { approver.checkCodeInput },
+          set: { approver.checkCodeInput = RecoveryCodeFormatting.asciiDigitsOnly($0, maxLength: 2) }
+        ),
+        prompt: String(localized: "42"),
+        label: String(localized: "2-digit check code"),
+        leadingSystemImage: "number",
+        isNumeric: true,
+        submitLabel: .done,
+        onSubmit: {
+          if let code = normalizedCheckCode {
+            Task { @MainActor in
+              await approve(code: code)
+            }
+          }
+        }
+      )
+      .accessibilityIdentifier("p2-rendezvous-check-code-input")
+
+      Text("You’ll confirm with Face ID, Touch ID, or your device passcode before anything is sent.")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.tertiary))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private func approve(code: String) async {
+    await approver.confirmAndSeal(
+      enteredCheckCode: code,
+      accountDID: accountDID
+    )
+    if case .completed(let message) = approver.phase {
+      onCompleted(message)
+      dismiss()
+    }
+  }
+
+  private func completedView(message: String) -> some View {
+    VStack(spacing: Space.lg) {
+      CatbirdNotice(
+        tone: .success,
+        title: Text(String(localized: "Device Approved")),
+        message: Text(message)
+      )
+      Button {
+        onCompleted(message)
+        dismiss()
+      } label: {
+        Text("Done")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+    }
+  }
+
+  private func failedView(message: String) -> some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      CatbirdNotice(
+        tone: .danger,
+        title: Text(String(localized: "Couldn’t Approve Device")),
+        message: Text(message)
+      )
+      Button {
+        Task { @MainActor in
+          await approver.cancelAndDeleteChannel()
+          dismiss()
+        }
+      } label: {
+        Text("Close")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
     }
   }
 }

@@ -20,4 +20,12 @@ struct ComposerCounterDisplayTests {
     #expect(ComposerCounterDisplay.showsNumeral(currentCount: 0, maxCount: 40))
     #expect(!ComposerCounterDisplay.showsNumeral(currentCount: 0, maxCount: 51))
   }
+
+  @Test func scaledRingSizeClampsToAccessibleBounds() {
+    #expect(ComposerCounterDisplay.scaledRingSize(for: 24) == ComposerCounterDisplay.baseRingSize)
+    #expect(ComposerCounterDisplay.scaledRingSize(for: 32) == 32)
+    #expect(ComposerCounterDisplay.scaledRingSize(for: 38) == 38)
+    #expect(ComposerCounterDisplay.scaledRingSize(for: 44) == ComposerCounterDisplay.maxRingSize)
+    #expect(ComposerCounterDisplay.scaledRingSize(for: 72) == ComposerCounterDisplay.maxRingSize)
+  }
 }

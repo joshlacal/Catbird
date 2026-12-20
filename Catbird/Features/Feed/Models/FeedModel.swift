@@ -11,6 +11,8 @@ enum FeedLoadStrategy {
   case fullRefresh
   /// Background refresh - loads new data but preserves UI state until complete
   case backgroundRefresh
+  /// A pull requests the newer range and leaves the reader's rows in place.
+  case keepPlace
   /// Only load if necessary (e.g., empty feed)
   case loadIfNeeded
 }
@@ -29,6 +31,9 @@ final class FeedModel: StateInvalidationSubscriber {
   @ObservationIgnored @MainActor private var settingsRefreshGate: SettingsFeedRefreshGate?
   @ObservationIgnored @MainActor private var readingFilterSignature: ReadingLanguageFilterSignature
   @ObservationIgnored private var settingsObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private var smartFilterObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private let smartFilterCoordinator: SmartFilterCoordinator
+  @ObservationIgnored private let smartFilterNotificationCenter: NotificationCenter
   @ObservationIgnored private let prepareSlices: @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice]
   @ObservationIgnored private let settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)?
   @ObservationIgnored private let settingsReloadOverride: (@MainActor () async -> Void)?
@@ -65,6 +70,22 @@ final class FeedModel: StateInvalidationSubscriber {
   /// restore). Paginating from here would fetch page 1 and append the newest
   /// posts below older ones, so the next head load replaces these rows instead.
   @MainActor private(set) var restoredRowsLackCursor = false
+  @ObservationIgnored @MainActor private(set) var retainedHeadID: String?
+  /// Only valid for the exact head that supplied it, never for a different account or a cached page.
+  private struct RefreshBoundary {
+    let feedKey: String
+    let firstID: String
+    let cursor: String
+  }
+  @ObservationIgnored @MainActor private var refreshBoundary: RefreshBoundary?
+  @MainActor var followingBoundary: String? {
+    guard lastFeedType == .timeline, !restoredRowsLackCursor, let refreshBoundary,
+      refreshBoundary.feedKey == cacheKey(for: lastFeedType.identifier),
+      refreshBoundary.firstID == posts.first?.id
+    else { return nil }
+    return refreshBoundary.cursor
+  }
+
   /// Posts a background refresh could not yet connect to the retained rows.
   @MainActor private(set) var headGaps: [FeedHeadGap] = []
   @MainActor private var isFillingHeadGap = false
@@ -95,6 +116,23 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Persistence and shadow hydration for the most recently published first page.
   @ObservationIgnored @MainActor private var postPublicationWork: Task<Void, Never>?
 
+  /// Background fetch for the current custom feed's generator interaction metadata.
+  @ObservationIgnored private var generatorInfoTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterRefreshTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterPatchTask: Task<Void, Never>?
+  @ObservationIgnored private var smartFilterPacingReconcileTask: Task<Void, Never>?
+  @ObservationIgnored @MainActor private var pendingSmartFilterPatchCIDs: Set<String> = []
+  @ObservationIgnored @MainActor private(set) var smartFilterPatchRevision: UInt64 = 0
+  @ObservationIgnored @MainActor private(set) var lastSmartFilterChangedPostIDs: Set<String> = []
+  /// Timeline posts a Smart Filter hid, kept so they return if the rule is edited or removed.
+  @ObservationIgnored private var smartFilterHeldPosts: [CachedFeedViewPost] = []
+  @ObservationIgnored private var smartFilterHeldGeneration: UInt64 = 0
+  private static let smartFilterHeldLimit = 300
+
+  @MainActor var smartFilterHeldPostsForTesting: [CachedFeedViewPost] {
+    smartFilterHeldPosts
+  }
+
   @MainActor
   @inline(__always)
   private static func samePostInstances(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
@@ -113,7 +151,17 @@ final class FeedModel: StateInvalidationSubscriber {
 
   @MainActor
   private func beginFeedGeneration() {
+    retainedHeadID = nil
     publicationGeneration &+= 1
+    generatorInfoTask?.cancel()
+    generatorInfoTask = nil
+    smartFilterRefreshTask?.cancel()
+    smartFilterRefreshTask = nil
+    smartFilterPatchTask?.cancel()
+    smartFilterPatchTask = nil
+    smartFilterPacingReconcileTask?.cancel()
+    smartFilterPacingReconcileTask = nil
+    pendingSmartFilterPatchCIDs.removeAll(keepingCapacity: true)
     isLoading = false
     isLoadingMore = false
     isBackgroundRefreshing = false
@@ -143,13 +191,44 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Serialization runs on the concurrent executor; SwiftData models are
   /// created only after returning to the main actor and checking ownership.
   @MainActor
+  /// Every load, page, cache restore and re-filter publishes through here, so Smart Filters
+  /// (Home only) apply on all of them. Hidden slices are dropped; collapsed and pending ones are flagged.
   private func prepareCachedPosts(
     _ slices: [FeedSlice],
     publication: PublicationIdentity,
-    smartFilterDecisions: [String: FeedFilterDecision] = [:]
+    smartFilterDecisions suppliedDecisions: [String: FeedFilterDecision]? = nil
   ) async throws -> [CachedFeedViewPost] {
     try checkPublication(publication)
-    let prepared = try await prepareSlices(slices)
+    let smartFilterDecisions: [String: FeedFilterDecision]
+    if let suppliedDecisions {
+      smartFilterDecisions = suppliedDecisions
+    } else if publication.fetchIdentifier == FetchType.timeline.identifier {
+      smartFilterDecisions = await smartFilterCoordinator.decisions(for: slices, accountDID: appState.userDID)
+    } else {
+      smartFilterDecisions = [:]
+    }
+    var visibleSlices: [FeedSlice] = []
+    var hiddenSlices: [FeedSlice] = []
+    for slice in slices {
+      if case .hidden = smartFilterDecisions[slice.id] {
+        hiddenSlices.append(slice)
+      } else {
+        visibleSlices.append(slice)
+      }
+    }
+    if !hiddenSlices.isEmpty {
+      let held = try await prepareSlices(hiddenSlices)
+      try checkPublication(publication)
+      holdSmartFilterHidden(
+        held.map { CachedFeedViewPost(prepared: $0, feedType: publication.feedKey) },
+        generation: publication.generation
+      )
+    }
+    // Slow Down counts only what is left after every other filter, Smart Filters included.
+    if let pacing = timelinePacing(for: publication) {
+      visibleSlices = pacing.pace(visibleSlices, viewerDID: appState.userDID)
+    }
+    let prepared = try await prepareSlices(visibleSlices)
     try checkPublication(publication)
     let cachedPosts = prepared.map { preparedSlice in
       let cached = CachedFeedViewPost(prepared: preparedSlice, feedType: publication.feedKey)
@@ -165,6 +244,56 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     return cachedPosts
   }
+
+  /// The Slow Down ledger when it applies to this publication (Following, feeds and lists).
+  @MainActor
+  private func timelinePacing(for publication: PublicationIdentity) -> TimelinePacingLedger? {
+    guard lastFeedType.identifier == publication.fetchIdentifier, lastFeedType.appliesTimelineAuthorChoices
+    else { return nil }
+    let ledger = appState.feedFilterSettings.timelinePacingLedger
+    return ledger.isEmpty ? nil : ledger
+  }
+
+  @MainActor
+  private func holdSmartFilterHidden(_ hidden: [CachedFeedViewPost], generation: UInt64) {
+    if smartFilterHeldGeneration != generation {
+      smartFilterHeldGeneration = generation
+      smartFilterHeldPosts = []
+    }
+    let newIDs = Set(hidden.map(\.id))
+    smartFilterHeldPosts.removeAll { newIDs.contains($0.id) }
+    smartFilterHeldPosts.append(contentsOf: hidden)
+    if smartFilterHeldPosts.count > Self.smartFilterHeldLimit {
+      smartFilterHeldPosts.removeFirst(smartFilterHeldPosts.count - Self.smartFilterHeldLimit)
+    }
+  }
+
+  /// The loaded timeline plus posts Smart Filters held back, newest first, for a full re-filter.
+  @MainActor
+  private func feedViewPostsForRefilter(generation: UInt64) -> [AppBskyFeedDefs.FeedViewPost] {
+    let loaded = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+    guard smartFilterHeldGeneration == generation, !smartFilterHeldPosts.isEmpty else { return loaded }
+    let loadedIDs = Set(posts.map(\.id))
+    let held = smartFilterHeldPosts
+      .filter { !loadedIDs.contains($0.id) }
+      .compactMap { (try? $0.feedViewPostBox)?.value }
+      .sorted { TimelineItemOwner($0).date > TimelineItemOwner($1).date }
+    guard !held.isEmpty else { return loaded }
+    var merged: [AppBskyFeedDefs.FeedViewPost] = []
+    merged.reserveCapacity(loaded.count + held.count)
+    var heldIndex = held.startIndex
+    for item in loaded {
+      let date = TimelineItemOwner(item).date
+      while heldIndex < held.endIndex, TimelineItemOwner(held[heldIndex]).date > date {
+        merged.append(held[heldIndex])
+        heldIndex += 1
+      }
+      merged.append(item)
+    }
+    // Held posts older than everything loaded wait for paging to reach them.
+    return merged
+  }
+
   // Navigation state
   @MainActor var isReturningFromNavigation = false
 
@@ -178,11 +307,15 @@ final class FeedModel: StateInvalidationSubscriber {
     appState: AppState,
     prepareSlices: @escaping @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice] = PreparedFeedSlice.prepare,
     settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)? = nil,
-    settingsReloadOverride: (@MainActor () async -> Void)? = nil
+    settingsReloadOverride: (@MainActor () async -> Void)? = nil,
+    smartFilterCoordinator: SmartFilterCoordinator = .shared,
+    smartFilterNotificationCenter: NotificationCenter = .default
   ) {
     self.prepareSlices = prepareSlices
     self.settingsAccountContextProvider = settingsAccountContextProvider
     self.settingsReloadOverride = settingsReloadOverride
+    self.smartFilterCoordinator = smartFilterCoordinator
+    self.smartFilterNotificationCenter = smartFilterNotificationCenter
     self.feedManager = feedManager
     self.appState = appState
     self.lastFeedType = feedManager.fetchType
@@ -237,6 +370,14 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated { self?.handleModerationPolicyChange(originDID: originDID) }
     })
 
+    settingsObservers.append(
+      NotificationCenter.default.addObserver(
+        forName: .confirmedPostEdit, object: nil, queue: .main
+      ) { [weak self] notification in
+        guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
+        MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
+      })
+
     // Subscribe to post visibility changes (hide/unhide) to re-filter immediately (P0)
     let visibilityToken = NotificationCenter.default.addObserver(
       forName: Notification.Name.feedPostVisibilityChanged,
@@ -250,35 +391,56 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
     settingsObservers.append(visibilityToken)
-    
-    // Subscribe to intent rule changes
-    let rulesToken = NotificationCenter.default.addObserver(
-      forName: .intentRulesDidChange,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in
-        await self?.handleSocialGraphChange()
-      }
-    }
-    settingsObservers.append(rulesToken)
 
-    // Subscribe to intent control feature flag changes
-    let flagToken = NotificationCenter.default.addObserver(
-      forName: .intentControlsFeatureFlagDidChange,
+    // Smart Filter rule edits re-run Home's full refilter (restoring eligible held posts and pacing).
+    let rulesObserver = smartFilterNotificationCenter.addObserver(
+      forName: .smartFiltersDidChange,
       object: nil,
       queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor in
-        await self?.handleSocialGraphChange()
+    ) { [weak self] notification in
+      let originDID = notification.object as? String
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        guard originDID == nil || originDID == self.appState.userDID else { return }
+        self.scheduleSmartFilterRefresh()
       }
     }
-    settingsObservers.append(flagToken)
+    smartFilterObservers.append(rulesObserver)
+
+    // Finished on-device classifications incrementally patch only matching loaded Home posts.
+    let featuresObserver = smartFilterNotificationCenter.addObserver(
+      forName: .smartFilterFeaturesDidChange,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      let completedCIDs: Set<String>
+      if let batch = notification.object as? Set<String> {
+        completedCIDs = batch
+      } else if let batch = notification.userInfo?[SmartFilterNotificationKey.completedCIDs] as? Set<String> {
+        completedCIDs = batch
+      } else if let single = notification.object as? String {
+        completedCIDs = [single]
+      } else {
+        return
+      }
+      guard !completedCIDs.isEmpty else { return }
+      MainActor.assumeIsolated {
+        self?.handleSmartFilterFeaturesDidChange(completedCIDs: completedCIDs)
+      }
+    }
+    smartFilterObservers.append(featuresObserver)
   }
   
   deinit {
+    generatorInfoTask?.cancel()
+    smartFilterRefreshTask?.cancel()
+    smartFilterPatchTask?.cancel()
+    smartFilterPacingReconcileTask?.cancel()
     // Remove all block-based NotificationCenter observers
     settingsObservers.forEach(NotificationCenter.default.removeObserver)
+    for observer in smartFilterObservers {
+      smartFilterNotificationCenter.removeObserver(observer)
+    }
     NotificationCenter.default.removeObserver(self)
   }
   // MARK: - Feed Generator Info
@@ -292,8 +454,10 @@ final class FeedModel: StateInvalidationSubscriber {
     
     // Retry logic for fetching generator info
     for attempt in 1...3 {
+      guard !Task.isCancelled else { return nil }
       do {
         let result = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: feedURI))
+        guard !Task.isCancelled else { return nil }
         
         if result.responseCode == 200, let data = result.data {
           logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(data.view.displayName ?? "Unknown")")
@@ -302,12 +466,19 @@ final class FeedModel: StateInvalidationSubscriber {
           logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(result.responseCode)")
         }
       } catch {
+        if error.isCancellation || Task.isCancelled {
+          return nil
+        }
         logger.error("Error fetching feed generator info for \(feedURI.uriString()) (attempt \(attempt)): \(error.localizedDescription)")
       }
       
       // Wait before retrying
       if attempt < 3 {
-        try? await Task.sleep(nanoseconds: 500_000_000) // 500ms
+        do {
+          try await Task.sleep(nanoseconds: 500_000_000) // 500ms
+        } catch {
+          return nil
+        }
       }
     }
     
@@ -323,24 +494,36 @@ final class FeedModel: StateInvalidationSubscriber {
       return
     }
     
-    self.posts = posts
+    let settings = appState.makeFilterSettings(
+      snapshot: retainedFilterPreferenceSnapshot(),
+      localFilters: appState.feedFilterSettings,
+      feedType: lastFeedType
+    )
+    let visiblePosts = filterCachedPosts(
+      posts,
+      settings: settings,
+      hideDuplicateParents: appState.feedFilterSettings.isFilterEnabled(name: "Hide Duplicate Posts")
+    )
+    self.posts = visiblePosts
     markPersisted()
     // Without a cursor, loadMore reloads the head instead of appending page 1.
     self.hasMore = cursor != nil || !posts.isEmpty
     self.cursor = cursor
     self.restoredRowsLackCursor = cursor == nil && !posts.isEmpty
     
-    logger.debug("Restored \(posts.count) persisted posts to FeedModel")
+    logger.debug("Restored \(visiblePosts.count) persisted posts to FeedModel (from \(posts.count) cached)")
 
     // Refresh shadows for restored posts
-    let feedViewPosts = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+    let feedViewPosts = visiblePosts.compactMap { (try? $0.feedViewPostBox)?.value }
     await refreshPostShadows(feedViewPosts, authoritative: false)
   }
   
   /// Applies pre-warmed feed data from account switching for smooth transition
   @MainActor
   private func applyPrewarmedData(
-    _ prewarmData: [AppBskyFeedDefs.FeedViewPost], publication: PublicationIdentity
+    _ prewarmData: [AppBskyFeedDefs.FeedViewPost],
+    publication: PublicationIdentity,
+    isBackgroundOperation: Bool
   ) async {
     let filterSettings = await getFilterSettings()
     let tunedPosts = await feedTuner.tune(prewarmData, filterSettings: filterSettings)
@@ -349,7 +532,9 @@ final class FeedModel: StateInvalidationSubscriber {
       cachedPosts = try await prepareCachedPosts(tunedPosts, publication: publication)
     } catch {
       guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
-      if posts.isEmpty || error.shouldShowToUser { self.error = error }
+      if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
+        self.error = error
+      }
       return
     }
 
@@ -400,7 +585,7 @@ final class FeedModel: StateInvalidationSubscriber {
         guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
         logger.error("Failed to fetch additional posts after prewarming: \(error)")
         self.isLoading = false
-        if posts.isEmpty || error.shouldShowToUser {
+        if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
           self.error = error
         }
         // The accepted prewarmed page remains visible on failure.
@@ -415,9 +600,12 @@ final class FeedModel: StateInvalidationSubscriber {
   func loadFeed(
     fetch: FetchType,
     forceRefresh: Bool = true,
-    strategy: FeedLoadStrategy = .fullRefresh
+    strategy: FeedLoadStrategy = .fullRefresh,
+    isUserInitiated: Bool = false,
+    followingV2: Bool = false
   ) async {
     guard !Task.isCancelled else { return }
+    let isBackgroundOperation = (strategy == .backgroundRefresh) && !isUserInitiated
     if lastFeedType != fetch {
       beginFeedGeneration()
       successfulResponseFeedKey = nil
@@ -445,17 +633,29 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     error = nil
 
+    let anchoredFollowing = followingV2 && fetch == .timeline
+    let keepPlace =
+      (strategy == .keepPlace && fetch.supportsReadingPosition)
+      || (anchoredFollowing && strategy == .backgroundRefresh)
     // Check for pre-warmed data from account switch
-    if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh {
+    if case .timeline = fetch, let prewarmData = appState.prewarmingFeedData, forceRefresh,
+      !keepPlace || posts.isEmpty
+    {
+      refreshBoundary = nil
       logger.info("Using pre-warmed feed data for smooth account transition")
-      await applyPrewarmedData(prewarmData, publication: publication)
+      await applyPrewarmedData(
+        prewarmData,
+        publication: publication,
+        isBackgroundOperation: isBackgroundOperation
+      )
       guard (try? checkPublication(publication)) != nil else { return }
       appState.prewarmingFeedData = nil  // Clear after use
       return
     }
 
     // Resolve whether a custom feed's generator accepts feedback. A fresh cached
-    // answer applies immediately; otherwise it stays unknown until the network answers.
+    // answer applies immediately; on a cache miss, fetch concurrently so posts
+    // load without waiting on metadata and cells reconfigure reactively on arrival.
     // Gateway-routed localized cluster trend feeds (`did:web:intel.catbird.blue/app.bsky.feed.generator/trend-*`)
     // are not public Bluesky feed generators, so skip `getFeedGenerator`.
     if case .feed(let generatorUri) = fetch {
@@ -467,13 +667,24 @@ final class FeedModel: StateInvalidationSubscriber {
           generatorInteractionInfo = cached
         }
       } else {
-        let generatorInfo = await fetchFeedGeneratorInfo(for: generatorUri)
-        guard (try? checkPublication(publication)) != nil else { return }
-        if let generatorInfo {
-          generatorInteractionInfo = appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
-        } else if generatorInteractionInfo?.feedURI != feedURI {
-          logger.warning("No feed generator info for \(feedURI); feedback stays off")
+        if generatorInteractionInfo?.feedURI != feedURI {
           generatorInteractionInfo = nil
+        }
+        if appState.atProtoClient != nil {
+          generatorInfoTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri)
+            guard (try? self.checkPublication(publication)) != nil else { return }
+            if let generatorInfo {
+              let stored = self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
+              if self.generatorInteractionInfo != stored {
+                self.generatorInteractionInfo = stored
+              }
+            } else if self.generatorInteractionInfo?.feedURI != feedURI {
+              self.logger.warning("No feed generator info for \(feedURI); feedback stays off")
+              self.generatorInteractionInfo = nil
+            }
+          }
         }
       }
     } else if generatorInteractionInfo != nil {
@@ -492,16 +703,27 @@ final class FeedModel: StateInvalidationSubscriber {
     }
 
     do {
-      // Flush any queued seen/feedback events before fetching a refreshed custom feed
-      // so the feed generator immediately excludes just-seen posts.
-      if forceRefresh, case .feed = fetch {
-        await appState.feedFeedbackManager.flushInteractions()
+      // Flush any queued seen/feedback events for this feed before fetching a refreshed
+      // custom feed so the feed generator immediately excludes just-seen posts.
+      if forceRefresh, case .feed(let generatorUri) = fetch {
+        await appState.feedFeedbackManager.flushInteractions(forFeedURI: generatorUri.uriString())
         try checkPublication(publication)
       }
-      let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: nil)
+      let since =
+        keepPlace
+          && !restoredRowsLackCursor && refreshBoundary?.feedKey == publication.feedKey
+          && refreshBoundary?.firstID == posts.first?.id ? refreshBoundary?.cursor : nil
+      let page = try await feedManager.fetchPage(
+        fetchType: fetch, cursor: nil, since: since,
+        limit: anchoredFollowing && since != nil ? FollowingRefreshPolicy.prependLimit : 50
+      )
+      let (fetchedPosts, newCursor) = (page.posts, page.continuation(since: since))
       try checkPublication(publication)
 
-      await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      // A delta is not a complete first page for a subsequent launch.
+      if since == nil {
+        await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      }
 
       // Process posts using FeedTuner (following React Native pattern)
       logger.debug("🔍 About to call feedTuner.tune() with \(fetchedPosts.count) posts")
@@ -516,24 +738,27 @@ final class FeedModel: StateInvalidationSubscriber {
 
       var didReplacePosts = true
       var publishedFetchedPosts = fetchedPosts
-      if strategy == .backgroundRefresh && !posts.isEmpty {
-        if restoredRowsLackCursor {
-          // Cursorless restored rows cannot paginate, so the fresh head replaces them.
-          self.posts = newPosts
-          self.headGaps = []
-          self.cursor = newCursor
-          self.hasMore = newCursor != nil
-          self.restoredRowsLackCursor = false
-        } else if forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
-          // The reader may be anywhere in the loaded rows; keep them and the tail cursor.
+      if !posts.isEmpty && (keepPlace || (strategy == .backgroundRefresh && !restoredRowsLackCursor)) {
+        if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
+          let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
-            newPosts, cursor: newCursor, fetch: fetch, publication: publication)
+            newPosts, cursor: newCursor, since: since,
+            tracksGaps: tracksGaps && !(anchoredFollowing && since != nil && !newPosts.isEmpty),
+            publication: publication)
           publishedFetchedPosts += head.fetchedPosts
           let merge = FeedHeadMerge.merge(
             fresh: head.posts, freshCursor: head.cursor, above: posts,
-            gaps: headGaps, tracksGaps: fetch.isChronological)
-          self.posts = merge.posts
-          self.headGaps = merge.gaps
+            gaps: headGaps, tracksGaps: tracksGaps, since: since)
+          // A truncated cache or prewarmed page has no usable tail cursor.
+          // Continue from the overlapping server page and let pagination deduplicate.
+          if cursor == nil && hasMore {
+            cursor = head.cursor
+            hasMore = head.cursor != nil
+            restoredRowsLackCursor = false
+          }
+          retainedHeadID = posts.first?.id
+          posts = merge.posts
+          headGaps = merge.gaps
         } else {
           didReplacePosts = false
         }
@@ -545,6 +770,14 @@ final class FeedModel: StateInvalidationSubscriber {
         self.restoredRowsLackCursor = false
       }
 
+      if didReplacePosts {
+        if fetch.supportsReadingPosition, let start = page.startCursor, let firstID = posts.first?.id {
+          refreshBoundary = RefreshBoundary(feedKey: publication.feedKey, firstID: firstID, cursor: start)
+        } else if since == nil || !fetchedPosts.isEmpty {
+          refreshBoundary = nil
+        }
+      }
+
       logger.debug("🔍 loadFeed completed - loaded \(self.posts.count) posts, cursor: \(newCursor ?? "nil"), hasMore: \(self.hasMore)")
 
       // The filtered page is published above; persistence, shadow hydration and
@@ -553,7 +786,7 @@ final class FeedModel: StateInvalidationSubscriber {
         postsToPersist: didReplacePosts ? self.posts : nil,
         cursor: self.cursor,
         fetchedPosts: publishedFetchedPosts,
-        widgetPosts: newPosts,
+        widgetPosts: since == nil ? newPosts : Array(posts.prefix(50)),
         fetch: fetch,
         publication: publication
       )
@@ -563,7 +796,7 @@ final class FeedModel: StateInvalidationSubscriber {
       
       // An empty feed must expose a failed first page, including transient errors.
       if (try? checkPublication(publication)) != nil, !error.isCancellation,
-         posts.isEmpty || error.shouldShowToUser {
+         posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
         self.error = error
       }
     }
@@ -608,6 +841,7 @@ final class FeedModel: StateInvalidationSubscriber {
   func setCachedFeed(_ cachedPosts: [AppBskyFeedDefs.FeedViewPost], cursor: String?) async {
     guard !Task.isCancelled else { return }
     beginFeedGeneration()
+    refreshBoundary = nil
     let publication = publicationIdentity(for: lastFeedType)
     let filterSettings = await getFilterSettings()
     let slices = await feedTuner.tune(cachedPosts, filterSettings: filterSettings)
@@ -628,7 +862,16 @@ final class FeedModel: StateInvalidationSubscriber {
     }
     if restoredRowsLackCursor {
       // A nil cursor would fetch page 1 and append it below older restored rows.
-      await loadFeed(fetch: lastFeedType, forceRefresh: true, strategy: .backgroundRefresh)
+      loadMoreError = nil
+      await loadFeed(
+        fetch: lastFeedType,
+        forceRefresh: true,
+        strategy: .backgroundRefresh,
+        isUserInitiated: true
+      )
+      if !Task.isCancelled, let error = self.error {
+        self.loadMoreError = error
+      }
       return
     }
 
@@ -684,7 +927,7 @@ final class FeedModel: StateInvalidationSubscriber {
       error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
       
       // Only show errors to user if they're not cancellations
-      if publication.generation == publicationGeneration && error.shouldShowToUser {
+      if publication.generation == publicationGeneration && error.shouldShowToUser(isBackgroundOperation: false) {
         self.error = error
         self.loadMoreError = error
       }
@@ -700,16 +943,19 @@ final class FeedModel: StateInvalidationSubscriber {
   /// `FeedHeadMerge.maxConnectingPages`; the rest stays a gap.
   @MainActor
   private func connectRefreshedHead(
-    _ fresh: [CachedFeedViewPost], cursor freshCursor: String?, fetch: FetchType,
-    publication: PublicationIdentity
+    _ fresh: [CachedFeedViewPost], cursor freshCursor: String?, since: String?,
+    tracksGaps: Bool, publication: PublicationIdentity
   ) async throws -> (posts: [CachedFeedViewPost], cursor: String?, fetchedPosts: [AppBskyFeedDefs.FeedViewPost]) {
+    let fetch = lastFeedType
     var head = fresh
     var headCursor = freshCursor
     var fetched: [AppBskyFeedDefs.FeedViewPost] = []
-    guard fetch.isChronological else { return (head, headCursor, fetched) }
+    guard tracksGaps else { return (head, headCursor, fetched) }
     for _ in 0..<FeedHeadMerge.maxConnectingPages {
       guard let cursor = headCursor, !FeedHeadMerge.overlaps(head, posts) else { break }
-      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: cursor)
+      let response = try await feedManager.fetchPage(fetchType: fetch, cursor: cursor, since: since)
+      let pagePosts = response.posts
+      let pageCursor = response.continuation(since: since)
       try checkPublication(publication)
       let filterSettings = await getFilterSettings(for: fetch)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
@@ -749,7 +995,10 @@ final class FeedModel: StateInvalidationSubscriber {
     defer { isFillingHeadGap = false }
 
     do {
-      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetchType, cursor: gap.cursor)
+      let response = try await feedManager.fetchPage(
+        fetchType: fetchType, cursor: gap.cursor, since: gap.since)
+      let pagePosts = response.posts
+      let pageCursor = response.continuation(since: gap.since)
       try checkPublication(publication)
       let filterSettings = await getFilterSettings(for: fetchType)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
@@ -986,15 +1235,49 @@ final class FeedModel: StateInvalidationSubscriber {
     return result
   }
 
+  /// Keep the feed generator context and ordering while replacing the old CID.
+  @MainActor
+  private func applyConfirmedEdit(_ updated: AppBskyFeedDefs.PostView) {
+    guard updated.author.did.didString() == appState.userDID else { return }
+    let uri = updated.uri.uriString()
+    var refreshed = posts
+    var changed = false
+    for (index, cached) in posts.enumerated() where cached.postURIString == uri {
+      guard let old = try? cached.feedViewPost, old.post.cid != updated.cid else { continue }
+      let entry = AppBskyFeedDefs.FeedViewPost(
+        post: updated, reply: old.reply, opThreadPostIndex: old.opThreadPostIndex,
+        opThreadPostCount: old.opThreadPostCount, reason: old.reason,
+        feedContext: old.feedContext, reqId: old.reqId, extraFields: old.extraFields)
+      guard
+        let replacement = CachedFeedViewPost(
+          from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
+        )
+      else { continue }
+      refreshed[index] = replacement
+      changed = true
+    }
+    if changed {
+      posts = applyFilters(withSettings: appState.feedFilterSettings, candidates: refreshed)
+    }
+  }
+
   // Filter the current posts and return filtered posts, applying deduplication if active
   @MainActor
   func applyFilters(withSettings filterSettings: FeedFilterSettings) -> [CachedFeedViewPost] {
+    applyFilters(withSettings: filterSettings, candidates: posts)
+  }
+
+  @MainActor
+  private func applyFilters(withSettings filterSettings: FeedFilterSettings, candidates: [CachedFeedViewPost])
+    -> [CachedFeedViewPost]
+  {
     let settings = appState.makeFilterSettings(
       snapshot: retainedFilterPreferenceSnapshot(),
       localFilters: filterSettings,
       feedType: lastFeedType
     )
-    return filterCachedPosts(posts, settings: settings,
+    return filterCachedPosts(
+      candidates, settings: settings,
       hideDuplicateParents: filterSettings.isFilterEnabled(name: "Hide Duplicate Posts"))
   }
 
@@ -1029,34 +1312,9 @@ final class FeedModel: StateInvalidationSubscriber {
     let slices = await feedTuner.tune(fetchedPosts, filterSettings: tunerSettings)
     logger.debug("🔍 processAndFilterPosts: FeedTuner returned \(slices.count) slices")
 
-    // Smart Filters are intentionally scoped to Home in v0. Non-candidates pay
-    // only the DID-index lookup; semantic misses remain visible while classified.
-    let smartFilterDecisions: [String: FeedFilterDecision]
-    if feedType == .timeline {
-      smartFilterDecisions = await SmartFilterCoordinator.shared.decisions(
-        for: slices,
-        accountDID: appState.userDID
-      )
-    } else {
-      smartFilterDecisions = [:]
-    }
-    let visibleSlices = slices.filter { slice in
-      if case .hidden = smartFilterDecisions[slice.id] { return false }
-      return true
-    }
-    
-    let newCachedPosts = try await prepareCachedPosts(
-      visibleSlices, publication: publication, smartFilterDecisions: smartFilterDecisions
-    )
+    // Smart Filters (Home only) are applied inside prepareCachedPosts.
+    let newCachedPosts = try await prepareCachedPosts(slices, publication: publication)
 
-    if feedType == .timeline {
-      let result = await IntentControlCoordinator.shared.applyIntentControls(
-        to: newCachedPosts,
-        accountDID: appState.userDID
-      )
-      try checkPublication(publication)
-      return result
-    }
     return newCachedPosts
   }
 
@@ -1363,6 +1621,136 @@ final class FeedModel: StateInvalidationSubscriber {
     }
   }
   
+  /// Rule edits coalesce into a full re-filter so held posts and pacing recompute cleanly.
+  @MainActor
+  private func scheduleSmartFilterRefresh() {
+    guard lastFeedType == .timeline, smartFilterRefreshTask == nil else { return }
+    smartFilterRefreshTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(400))
+      guard let self else { return }
+      self.smartFilterRefreshTask = nil
+      guard !Task.isCancelled else { return }
+      await self.handleSocialGraphChange()
+    }
+  }
+
+  /// Queues completed classification CIDs for incremental patching on Home without full refiltering.
+  @MainActor
+  private func handleSmartFilterFeaturesDidChange(completedCIDs: Set<String>) {
+    guard lastFeedType == .timeline, !completedCIDs.isEmpty else { return }
+    pendingSmartFilterPatchCIDs.formUnion(completedCIDs)
+    guard smartFilterPatchTask == nil else { return }
+    smartFilterPatchTask = Task { @MainActor [weak self] in
+      await self?.drainSmartFilterPatchQueue()
+    }
+  }
+
+  @MainActor
+  private func drainSmartFilterPatchQueue() async {
+    defer { smartFilterPatchTask = nil }
+    while !Task.isCancelled, !pendingSmartFilterPatchCIDs.isEmpty {
+      let batch = pendingSmartFilterPatchCIDs
+      pendingSmartFilterPatchCIDs.removeAll(keepingCapacity: true)
+      await applyIncrementalSmartFilterPatch(completedCIDs: batch)
+    }
+  }
+
+  /// Incrementally evaluates and patches only loaded Home posts whose CID is in `completedCIDs`.
+  ///
+  /// Untouched `CachedFeedViewPost` instances and their `serializedPost` CoW buffers are reused verbatim.
+  @MainActor
+  func applyIncrementalSmartFilterPatch(completedCIDs: Set<String>) async {
+    guard lastFeedType == .timeline, !posts.isEmpty, !completedCIDs.isEmpty else { return }
+    let publication = publicationIdentity(for: lastFeedType)
+
+    var candidates: [(id: String, candidate: FeedFilterCandidate)] = []
+    for post in posts {
+      guard let cid = post.postCIDString, completedCIDs.contains(cid) else { continue }
+      guard let fvp = (try? post.feedViewPostBox)?.value,
+        let candidate = SmartFilterCoordinator.candidate(from: fvp)
+      else { continue }
+      candidates.append((id: post.id, candidate: candidate))
+    }
+    guard !candidates.isEmpty else { return }
+
+    let decisions = await smartFilterCoordinator.incrementalDecisions(
+      for: candidates,
+      accountDID: appState.userDID
+    )
+    guard lastFeedType == .timeline, (try? checkPublication(publication)) != nil else { return }
+    guard !decisions.isEmpty else { return }
+
+    var updatedPosts: [CachedFeedViewPost] = []
+    updatedPosts.reserveCapacity(posts.count)
+    var newlyHidden: [CachedFeedViewPost] = []
+    var changedPostIDs: Set<String> = []
+
+    for post in posts {
+      guard let decision = decisions[post.id] else {
+        updatedPosts.append(post)
+        continue
+      }
+      switch decision {
+      case .unaffected:
+        if post.isSmartFilterPending || post.smartFilterCollapseRuleID != nil {
+          post.isSmartFilterPending = false
+          post.smartFilterCollapseRuleID = nil
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      case .collapsed(let ruleID):
+        let ruleIDString = ruleID.uuidString
+        if post.smartFilterCollapseRuleID != ruleIDString || post.isSmartFilterPending {
+          post.smartFilterCollapseRuleID = ruleIDString
+          post.isSmartFilterPending = false
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      case .hidden:
+        post.isSmartFilterPending = false
+        post.smartFilterCollapseRuleID = nil
+        newlyHidden.append(post)
+        changedPostIDs.insert(post.id)
+      case .pending:
+        // Fail open if a completed CID ever returned pending.
+        if post.isSmartFilterPending || post.smartFilterCollapseRuleID != nil {
+          post.isSmartFilterPending = false
+          post.smartFilterCollapseRuleID = nil
+          changedPostIDs.insert(post.id)
+        }
+        updatedPosts.append(post)
+      }
+    }
+
+    guard !changedPostIDs.isEmpty else { return }
+    if !newlyHidden.isEmpty {
+      holdSmartFilterHidden(newlyHidden, generation: publication.generation)
+    }
+    lastSmartFilterChangedPostIDs = changedPostIDs
+    smartFilterPatchRevision &+= 1
+    posts = updatedPosts
+
+    if !newlyHidden.isEmpty, timelinePacing(for: publication) != nil {
+      scheduleDeferredPacingReconciliation(for: publication)
+    }
+  }
+
+  /// Coalesces incremental hides into a single deferred pacing reconciliation when Slow Down is active.
+  @MainActor
+  private func scheduleDeferredPacingReconciliation(for publication: PublicationIdentity) {
+    guard smartFilterPacingReconcileTask == nil else { return }
+    smartFilterPacingReconcileTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(350))
+      guard let self else { return }
+      self.smartFilterPacingReconcileTask = nil
+      guard !Task.isCancelled,
+        self.lastFeedType == .timeline,
+        (try? self.checkPublication(publication)) != nil
+      else { return }
+      await self.handleSocialGraphChange()
+    }
+  }
+
   /// Handle social graph changes (mute/block/follow state changes)
   @MainActor
   func handleSocialGraphChange() async {
@@ -1373,32 +1761,27 @@ final class FeedModel: StateInvalidationSubscriber {
     while !Task.isCancelled {
       guard (try? checkPublication(publication)) != nil, !posts.isEmpty else { return }
       let revision = contentRevision
-      let validFeedViewPosts = posts.compactMap { (try? $0.feedViewPostBox)?.value }
+      let validFeedViewPosts = feedViewPostsForRefilter(generation: publication.generation)
       guard !validFeedViewPosts.isEmpty else { return }
 
       let tunedSlices = await feedTuner.tune(validFeedViewPosts, filterSettings: filterSettings)
       guard let reprocessedPosts = try? await prepareCachedPosts(tunedSlices, publication: publication) else { return }
 
-      var finalReprocessed = reprocessedPosts
-      if lastFeedType == .timeline {
-        finalReprocessed = await IntentControlCoordinator.shared.applyIntentControls(
-          to: reprocessedPosts,
-          accountDID: appState.userDID
-        )
-      }
       guard (try? checkPublication(publication)) != nil else { return }
       // Pagination and optimistic insertions keep the generation. Retry from
       // the latest posts if either changed the content while filtering awaited.
       guard revision == contentRevision else { continue }
 
       let currentIds = posts.map { $0.id }
-      let newIds = finalReprocessed.map { $0.id }
-      let currentHidden = posts.map { $0.intentHiddenRuleText }
-      let newHidden = finalReprocessed.map { $0.intentHiddenRuleText }
-      if currentIds != newIds || currentHidden != newHidden {
-        posts = finalReprocessed
-        logger.debug("Feed content updated after social graph/intent change: \(currentIds.count) -> \(newIds.count) posts")
+      let newIds = reprocessedPosts.map { $0.id }
+      let currentSmart = posts.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
+      let newSmart = reprocessedPosts.map { "\($0.smartFilterCollapseRuleID ?? "")|\($0.isSmartFilterPending)" }
+      if currentIds != newIds || currentSmart != newSmart {
+        posts = reprocessedPosts
+        logger.debug("Feed content updated after social graph change: \(currentIds.count) -> \(newIds.count) posts")
       }
+      let shownIDs = Set(newIds)
+      smartFilterHeldPosts.removeAll { shownIDs.contains($0.id) }
       return
     }
   }

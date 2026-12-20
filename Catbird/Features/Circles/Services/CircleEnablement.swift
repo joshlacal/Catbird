@@ -22,6 +22,37 @@ enum CircleEnablement {
     case superseded
   }
 
+  /// An encrypted Circle needs both its Space and the owner's chat mailbox.
+  /// Only explicit user actions may open the browser.
+  static func ensurePermission(
+    encrypted: Bool,
+    accountDID: String,
+    appState: AppState,
+    manager: AppStateManager,
+    using session: WebAuthenticationSession
+  ) async throws {
+    func checkAccount() throws {
+      try Task.checkCancellation()
+      guard !accountDID.isEmpty, manager.lifecycle.appState === appState,
+        appState.userDID == accountDID, manager.lifecycle.userDID == accountDID
+      else {
+        throw GatewayPermissionError.stateChanged
+      }
+    }
+    try checkAccount()
+    let present: @MainActor (URL) async throws -> URL = { authURL in
+      try await session.authenticateCatbird(
+        using: authURL, callbackRoute: .permissionCallback, preferredBrowserSession: .shared
+      )
+    }
+    if encrypted {
+      try await manager.authentication.ensureEncryptedCirclePermissions(present: present)
+    } else {
+      try await manager.authentication.ensureGatewayPermission(.circleSpaces, present: present)
+    }
+    try checkAccount()
+  }
+
   /// Requests the permission (skipped when already granted) and re-runs the capability probe.
   /// Throws only failures the user should see; cancellation and account changes are outcomes.
   static func enable(
@@ -33,20 +64,11 @@ enum CircleEnablement {
     let accountDID = appState.userDID
     do {
       try await manager.authentication.ensureGatewayPermission(.circleSpaces) { authURL in
-        if #available(iOS 17.4, macOS 14.4, *) {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-            preferredBrowserSession: .shared,
-            additionalHeaderFields: [:]
-          )
-        } else {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callbackURLScheme: "catbird",
-            preferredBrowserSession: .shared
-          )
-        }
+        try await webAuthenticationSession.authenticateCatbird(
+          using: authURL,
+          callbackRoute: .permissionCallback,
+          preferredBrowserSession: .shared
+        )
       }
     } catch is CancellationError {
       return .cancelled

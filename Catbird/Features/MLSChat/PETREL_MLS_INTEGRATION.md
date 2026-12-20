@@ -1,5 +1,7 @@
 # Petrel-MLS Models Integration Guide
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](MLS_README.md).
+
 ## Overview
 This guide documents the integration of auto-generated Petrel models from the `blue.catbird.mls.*` lexicons into the Catbird MLS Chat feature.
 

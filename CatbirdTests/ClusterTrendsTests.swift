@@ -1,4 +1,9 @@
 import Foundation
+@testable import Petrel
+#if os(iOS)
+import SwiftData
+import UIKit
+#endif
 import Testing
 @testable import Catbird
 
@@ -186,37 +191,37 @@ struct ClusterTrendsTests {
   @Test("Deduplicates by trendId and dedupKey while filtering active muted words")
   func deduplicatesAndFiltersMutedWords() {
     let now = Date(timeIntervalSince1970: 1_765_000_000)
-    let first = makeTrend(
+    let first = makeClusterTrendFixture(
       id: "t1",
       dedupKey: "tok:sonic4",
       displayName: "Sonic 4 Trailer Reaction",
       communityLabel: "Indie Game Dev"
     )
-    let duplicateID = makeTrend(
+    let duplicateID = makeClusterTrendFixture(
       id: "t1",
       dedupKey: "tok:other",
       displayName: "Duplicate ID",
       communityLabel: "Indie Game Dev"
     )
-    let duplicateKey = makeTrend(
+    let duplicateKey = makeClusterTrendFixture(
       id: "t2",
       dedupKey: "TOK:SONIC4",
       displayName: "Sonic 4 (Duplicate Key)",
       communityLabel: "Film & Animation"
     )
-    let mutedByTitle = makeTrend(
+    let mutedByTitle = makeClusterTrendFixture(
       id: "t3",
       dedupKey: "tok:cafe",
       displayName: "Café Espresso Debate",
       communityLabel: "Specialty Coffee"
     )
-    let mutedByCommunity = makeTrend(
+    let mutedByCommunity = makeClusterTrendFixture(
       id: "t4",
       dedupKey: "tok:matchday",
       displayName: "Weekend Matchday Thread",
       communityLabel: "Premier League Tactics"
     )
-    let expiredMuteSurvivor = makeTrend(
+    let expiredMuteSurvivor = makeClusterTrendFixture(
       id: "t5",
       dedupKey: "tok:homelab",
       displayName: "Proxmox Homelab Migration",
@@ -240,7 +245,7 @@ struct ClusterTrendsTests {
 
   @Test("Falls back to global trends when cluster trends are unavailable or empty")
   func safeFallbackBehavior() {
-    let sample = [makeTrend(id: "t1", dedupKey: "tok:a", displayName: "Topic A", communityLabel: "Rust")]
+    let sample = [makeClusterTrendFixture(id: "t1", dedupKey: "tok:a", displayName: "Topic A", communityLabel: "Rust")]
 
     #expect(
       ClusterTrendFilter.effectiveSource(
@@ -291,6 +296,20 @@ struct ClusterTrendsTests {
     #expect(ClusterTrendVelocityFormatter.compactCount(2_300_000) == "2.3M")
     #expect(ClusterTrendVelocityFormatter.liftBadgeText(lift: 1.8, locale: enUS) == nil)
     #expect(ClusterTrendVelocityFormatter.liftBadgeText(lift: 3.45, locale: enUS) == "3.5× usual")
+    #expect(
+      ClusterTrendVelocityFormatter.postsLabel(count: 3)
+        != ClusterTrendVelocityFormatter.postsLabel(count: 51)
+    )
+    let anchorMetrics = ClusterTrendMetrics(
+      authors6h: 3,
+      posts6h: 3,
+      engagers6h: 60,
+      likes6h: 12,
+      reposts6h: 48,
+      quoteAuthors6h: 1,
+      replyAuthors6h: 1
+    )
+    #expect(ClusterTrendVelocityFormatter.postsLabel(count: anchorMetrics.posts6h) == "3 posts")
   }
 
   @Test("Parses scoped cluster trend feed URIs and rejects ordinary feed URIs")
@@ -351,23 +370,23 @@ struct ClusterTrendsTests {
 
     #expect(assembled.map { $0.post.uri.uriString() } == [uriB, uriA])
   }
+}
 
-  private func makeTrend(
-    id: String,
-    dedupKey: String,
-    displayName: String,
-    communityLabel: String,
-    description: String? = nil
-  ) -> ClusterTrendItem {
-    ClusterTrendItem(
-      trendId: id,
-      dedupKey: dedupKey,
-      communityId: 100,
-      communityLabel: communityLabel,
-      displayName: displayName,
-      description: description,
-      label: displayName,
-      metrics: ClusterTrendMetrics(authors6h: 24, posts6h: 64, burstZ: 3.2, lift: 2.8)
-    )
-  }
+func makeClusterTrendFixture(
+  id: String,
+  dedupKey: String,
+  displayName: String,
+  communityLabel: String,
+  description: String? = nil
+) -> ClusterTrendItem {
+  ClusterTrendItem(
+    trendId: id,
+    dedupKey: dedupKey,
+    communityId: 100,
+    communityLabel: communityLabel,
+    displayName: displayName,
+    description: description,
+    label: displayName,
+    metrics: ClusterTrendMetrics(authors6h: 24, posts6h: 64, burstZ: 3.2, lift: 2.8)
+  )
 }

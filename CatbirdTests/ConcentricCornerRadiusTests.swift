@@ -203,7 +203,7 @@ struct ConcentricCornerRadiusTests {
         VStack(alignment: .leading, spacing: Space.lg) {
           RecordEmbedView(
             record: .appBskyEmbedRecordViewRecord(quoteWithExternal),
-            path: .constant(NavigationPath())
+              path: .constant(CatbirdNavigationPath())
           )
           .environment(\.postID, "snapshot-quote-external")
         }
@@ -241,13 +241,13 @@ struct ConcentricCornerRadiusTests {
         VStack(alignment: .leading, spacing: Space.lg) {
           RecordEmbedView(
             record: .appBskyEmbedRecordViewRecord(quoteWithSingleImage),
-            path: .constant(NavigationPath())
+              path: .constant(CatbirdNavigationPath())
           )
           .environment(\.postID, "snapshot-quote-image-1")
 
           RecordEmbedView(
             record: .appBskyEmbedRecordViewRecord(quoteWithTwoImages),
-            path: .constant(NavigationPath())
+              path: .constant(CatbirdNavigationPath())
           )
           .environment(\.postID, "snapshot-quote-image-2")
         }

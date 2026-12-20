@@ -309,8 +309,8 @@ final class MLSTwoHomeRuntimeTests: XCTestCase {
         HostedProviderProbe.deletionCallbacks.withLock { $0 = 0 }
         do {
           try await AccountDeletionCoordinator.performHostedAccountDeletion(
-            forDID: account.did, password: "synthetic-authentication", confirmationToken: "synthetic-code",
-            remoteErasureConsent: .explicitlyConfirmed, pdsURL: URL(string: "https://provider-probe.invalid")!,
+            forDID: account.did, password: "synthetic-authentication", confirmationToken: "SYNTH-12345",
+            pdsURL: URL(string: "https://provider-probe.invalid")!,
             appStateOverride: state, clientOverride: sessionClient,
             localErasureOverride: { _ in XCTFail("The provider probe never deletes an account") },
             directClient: PDSDirectDeletionClient(session: provider)

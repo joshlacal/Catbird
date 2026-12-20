@@ -1,3 +1,4 @@
+import CatbirdShared
 import Combine
 import Foundation
 import NukeUI
@@ -15,7 +16,7 @@ struct ProfileHeader: View {
     let viewModel: ProfileViewModel
     let appState: AppState
     @Binding var isEditingProfile: Bool
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     let screenWidth: CGFloat
     let hideAvatar: Bool
     var requestUnblock: (@MainActor () -> Void)? = nil
@@ -39,6 +40,18 @@ struct ProfileHeader: View {
     @State private var isActivitySubscriptionLoading = false
     @State private var activitySubscriptionError: String?
     @State private var isShowingProfileImageViewer = false
+    #if os(iOS)
+    @Environment(MediaZoomCoordinator.self) private var environmentMediaZoom: MediaZoomCoordinator?
+    @State private var avatarZoomScopeID = UUID().uuidString
+
+    private var resolvedMediaZoom: MediaZoomCoordinator {
+        environmentMediaZoom ?? .shared
+    }
+
+    private var avatarZoomID: String {
+        MediaViewerItem.itemID(scopeID: avatarZoomScopeID, index: 0)
+    }
+    #endif
     @State private var verificationInfoKind: VerificationBadgeKind?
     @State private var showUnfollowConfirmation = false
     @State private var showingAccountLabels = false
@@ -48,7 +61,9 @@ struct ProfileHeader: View {
     @State private var chatOpenError: String?
     @State private var chatOperationID: UUID?
     @Environment(SceneNavigationContext.self) private var sceneContext
+    #if os(macOS)
     @Namespace private var imageTransition
+    #endif
     private let verticalSpacing: CGFloat = 12
     private let avatarSize: CGFloat = 80
     
@@ -67,29 +82,21 @@ struct ProfileHeader: View {
                     .offset(y: -avatarSize / 2)
             }
         }
-#if os(iOS)
-        .fullScreenCover(isPresented: $isShowingProfileImageViewer) {
-            if let profile = viewModel.profile, !isAvatarConcealed {
-                ProfileImageViewerView(avatar: profile.avatar, isPresented: $isShowingProfileImageViewer, namespace: imageTransition)
-                    .navigationTransition(.zoom(sourceID: profile.avatar?.uriString() ?? "", in: imageTransition))
-            }
-        }
-        .presentationBackground(.black)
-#elseif os(macOS)
-        .sheet(isPresented: $isShowingProfileImageViewer) {
-            if let profile = viewModel.profile, !isAvatarConcealed {
-                ProfileImageViewerView(avatar: profile.avatar, isPresented: $isShowingProfileImageViewer, namespace: imageTransition)
-            }
-        }
-#endif
+        .modifier(macOSProfileAvatarSheetModifier)
         .onChange(of: isAvatarConcealed) { _, isConcealed in
-            if isConcealed { isShowingProfileImageViewer = false }
+            if isConcealed {
+                isShowingProfileImageViewer = false
+                #if os(iOS)
+                resolvedMediaZoom.dismissIfPresenting(mediaID: avatarZoomID)
+                #endif
+            }
         }
         .sheet(item: $verificationInfoKind) { kind in
             VerificationInfoSheet(
                 kind: kind,
                 displayName: profile.displayName ?? profile.handle.description,
                 verifications: profile.verification?.verifications ?? [],
+        verificationAction: ProfileVerificationAction.available(for: profile, in: appState),
                 onSelectProfile: { did in
                     path.append(NavigationDestination.profile(did))
                 }
@@ -401,7 +408,14 @@ struct ProfileHeader: View {
             do {
                 success = try await appState.follow(did: did)
             } catch {
-                logger.debug("Error following: \(error.localizedDescription)")
+                logger.error("Error following \(did): \(error.localizedDescription)")
+                appState.toastManager.showError(
+                    error,
+                    action: String(
+                        localized: "follow this account",
+                        comment: "Action phrase when following an account fails."
+                    )
+                )
                 success = false
             }
             writes.end(success: success)
@@ -435,12 +449,20 @@ struct ProfileHeader: View {
             let success: Bool
             do {
                 if let followURI {
-                    success = try await appState.graphManager.unfollowByUri(followingUri: followURI)
+                    try await appState.graphManager.unfollowByUri(followingUri: followURI)
+                    success = true
                 } else {
                     success = try await appState.unfollow(did: did)
                 }
             } catch {
-                logger.debug("Error unfollowing: \(error.localizedDescription)")
+                logger.error("Error unfollowing \(did): \(error.localizedDescription)")
+                appState.toastManager.showError(
+                    error,
+                    action: String(
+                        localized: "unfollow this account",
+                        comment: "Action phrase when unfollowing an account fails."
+                    )
+                )
                 success = false
             }
             writes.end(success: success)
@@ -495,6 +517,64 @@ struct ProfileHeader: View {
         moderationPolicy.concealsAvatar(did: profile.did.didString(), labels: profile.labels)
     }
 
+    private var macOSProfileAvatarSheetModifier: some ViewModifier {
+        #if os(macOS)
+        MacOSProfileAvatarSheetModifier(
+            isPresented: $isShowingProfileImageViewer,
+            avatar: isAvatarConcealed ? nil : viewModel.profile?.avatar,
+            namespace: imageTransition
+        )
+        #else
+        EmptyModifier.identity
+        #endif
+    }
+
+    private func avatarZoomSourceModifier(isLabeler: Bool) -> some ViewModifier {
+        #if os(iOS)
+        ProfileAvatarZoomSourceModifier(
+            id: avatarZoomID,
+            clipShape: isLabeler ? .radius(.md) : .capsule,
+            coordinator: resolvedMediaZoom
+        )
+        #else
+        EmptyModifier.identity
+        #endif
+    }
+
+    private func openAvatarViewer() {
+        #if os(iOS)
+        guard !isAvatarConcealed,
+              let avatarURI = viewModel.profile?.avatar ?? profile.avatar,
+              let avatarURL = URL(string: avatarURI.uriString()) else {
+            return
+        }
+        let item = MediaViewerItem(
+            id: avatarZoomID,
+            fullURL: avatarURL,
+            thumbnailURL: avatarURL,
+            aspectRatio: CGSize(width: 1, height: 1),
+            altText: nil
+        )
+        var placeholders: [String: UIImage] = [:]
+        let avatarRequest = ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)
+        if let cached = ImageLoadingManager.cachedImage(for: avatarRequest) {
+            placeholders[item.id] = cached
+        }
+        let viewerTheme = MediaZoomCoordinator.defaultDarkViewerTheme(
+            accent: appState.themeManager.currentAccentColor
+        )
+        resolvedMediaZoom.presentViewer(
+            items: [item],
+            initialIndex: 0,
+            placeholderImages: placeholders,
+            fontManager: appState.fontManager,
+            theme: viewerTheme
+        )
+        #elseif os(macOS)
+        isShowingProfileImageViewer = true
+        #endif
+    }
+
     private var avatarView: some View {
         let isConcealed = isAvatarConcealed
         let canOpenAvatarViewer = !isConcealed && profile.avatar != nil
@@ -523,12 +603,12 @@ struct ProfileHeader: View {
                                 RoundedRectangle(cornerRadius: Radius.md.value, style: .continuous).fill(Color.secondary.opacity(0.3))
                             }
                         }
-                        .matchedTransitionSource(id: profile.avatar?.uriString() ?? "", in: imageTransition)
+                        .modifier(avatarZoomSourceModifier(isLabeler: true))
                     }
                 }
                 .onTapGesture {
                     if canOpenAvatarViewer {
-                        isShowingProfileImageViewer = true
+                        openAvatarViewer()
                     }
                 }
                 .modifier(AvatarViewerAccessibility(isEnabled: canOpenAvatarViewer))
@@ -563,12 +643,12 @@ struct ProfileHeader: View {
                                 Circle().fill(Color.secondary.opacity(0.3))
                             }
                         }
-                        .matchedTransitionSource(id: profile.avatar?.uriString() ?? "", in: imageTransition)
+                        .modifier(avatarZoomSourceModifier(isLabeler: false))
                     }
                 }
                 .onTapGesture {
                     if canOpenAvatarViewer {
-                        isShowingProfileImageViewer = true
+                        openAvatarViewer()
                     }
                 }
                 .modifier(AvatarViewerAccessibility(isEnabled: canOpenAvatarViewer))
@@ -658,20 +738,12 @@ struct ProfileHeader: View {
                             .foregroundStyle(.secondary)
                             .opacity(0.9)
                             .textScale(.secondary)
-                            .padding(1)
-                            .padding(.horizontal, 4)
-                            .padding(.bottom, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: Radius.md.value, style: .continuous)
-                                    .fill(Color.secondary.opacity(0.1))
-                            )
-
                     }
 
                 }
                 HStack(spacing: 8) {
                     Text(verbatim: "@\(profile.handle)")
-                        .enhancedAppSubheadline()
+                        .appFont(AppTextRole.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     
@@ -731,19 +803,31 @@ struct ProfileHeader: View {
                 }
             }
 
+      if !activeProfileSpamCalloutLabels.isEmpty {
+        ProfileAutomatedFunnelCallout(
+          labelValues: activeProfileSpamCalloutLabels,
+          onViewDetails: {
+            selectedAccountLabelID = nil
+            showingAccountLabels = true
+          }
+        )
+        .padding(.top, Space.xs)
+      }
+
             // Bio
             if let attributedBio = bioAttributedString(for: profile) {
                 TappableTextView(attributedString: attributedBio)
                     .padding(.top, 2)
             } else if let description = profile.description, !description.isEmpty {
                 Text(description)
-                    .enhancedAppBody()
+                    .appFont(AppTextRole.body)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Website
-            if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
+      if let links = profile.links, !links.isEmpty {
+        ProfileLinksView(profile: profile).environment(appState)
+      } else if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
                 let urlString = websiteURL.absoluteString
                 Button {
                     switch sceneContext.urlHandler.outcome(for: websiteURL) {
@@ -836,6 +920,22 @@ struct ProfileHeader: View {
             .foregroundStyle(.secondary)
     }
 
+  private var effectiveIsFollowing: Bool {
+    _ = localIsFollowing
+    _ = viewModel.followWrites.revision
+    return viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
+  }
+
+  private var activeProfileSpamCalloutLabels: [String] {
+    AutomatedFunnelLabelPolicy.activeProfileCalloutSpamLabels(
+      profile: profile,
+      policy: moderationPolicy,
+      viewerDID: appState.userDID,
+      isCurrentUser: viewModel.isCurrentUser,
+      isFollowedByViewer: effectiveIsFollowing
+    )
+  }
+
     private var isActiveProfileViewer: Bool {
         viewModel.currentUserDID == appState.userDID
             && AppStateManager.shared.lifecycle.appState === appState
@@ -852,10 +952,13 @@ struct ProfileHeader: View {
         return visibleAccountLabels.filter { $0.id == selectedAccountLabelID }
     }
 
-    private var subscribedLabelerDIDs: [String] {
-        let preferences = try? appState.preferencesManager.getLocalPreferences()
-        return ((preferences?.labelers.map { $0.did.didString() } ?? []) + [ReportingService.officialBlueskyDID]).sorted()
-    }
+  private var subscribedLabelerDIDs: [String] {
+    let preferences = try? appState.preferencesManager.getLocalPreferences()
+    let subscribed = preferences?.labelers.map { $0.did.didString() } ?? []
+    let combined = Set(subscribed + [ReportingService.officialBlueskyDID])
+      .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
+    return combined.sorted()
+  }
 
     private var canOfferChat: Bool {
         guard isActiveProfileViewer, !sceneContext.isInvalidated,
@@ -1185,10 +1288,11 @@ struct ProfileHeader: View {
                         try await viewModel.unsubscribeFromLabeler()
                     } catch {
                         logger.error("Error unsubscribing from labeler: \(error.localizedDescription)")
-                        appState.toastManager.show(
-                            ToastItem(
-                                message: String(localized: "Couldn’t unsubscribe. Try again.", comment: "Toast shown when unsubscribing from a moderation labeler fails."),
-                                icon: "exclamationmark.triangle.fill"
+                        appState.toastManager.showError(
+                            error,
+                            action: String(
+                                localized: "unsubscribe",
+                                comment: "Action phrase when unsubscribing from a moderation labeler fails."
                             )
                         )
                     }
@@ -1210,10 +1314,11 @@ struct ProfileHeader: View {
                         try await viewModel.subscribeToLabeler()
                     } catch {
                         logger.error("Error subscribing to labeler: \(error.localizedDescription)")
-                        appState.toastManager.show(
-                            ToastItem(
-                                message: String(localized: "Couldn’t subscribe. Try again.", comment: "Toast shown when subscribing to a moderation labeler fails."),
-                                icon: "exclamationmark.triangle.fill"
+                        appState.toastManager.showError(
+                            error,
+                            action: String(
+                                localized: "subscribe",
+                                comment: "Action phrase when subscribing to a moderation labeler fails."
                             )
                         )
                     }
@@ -1292,3 +1397,29 @@ private struct AvatarViewerAccessibility: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+private struct ProfileAvatarZoomSourceModifier: ViewModifier {
+    let id: String
+    let clipShape: MediaZoomSourceClipShape
+    let coordinator: MediaZoomCoordinator
+
+    func body(content: Content) -> some View {
+        content.mediaZoomSource(id: id, clipShape: clipShape, coordinator: coordinator)
+    }
+}
+#elseif os(macOS)
+private struct MacOSProfileAvatarSheetModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let avatar: URI?
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            if let avatar {
+                ProfileImageViewerView(avatar: avatar, isPresented: $isPresented, namespace: namespace)
+            }
+        }
+    }
+}
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import Petrel
 import PetrelOzone
@@ -173,3 +174,4 @@ struct FixtureModerationInboxClient: ModerationInboxClient {
 private extension Date {
   var asATDate: ATProtocolDate { ATProtocolDate(date: self) }
 }
+#endif

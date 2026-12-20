@@ -2,9 +2,9 @@
 // Source: app.bsky.graph.unmuteActor
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnmuteActorIntent: AppIntent {
     static let title: LocalizedStringResource = "Unmute Profile"
     static let description = IntentDescription("Unmute a Bluesky account.")

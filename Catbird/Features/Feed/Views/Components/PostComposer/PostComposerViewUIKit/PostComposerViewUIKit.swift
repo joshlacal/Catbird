@@ -7,20 +7,20 @@
 //  PostComposerViewModel and infrastructure.
 //
 
-import SwiftUI
-import PhotosUI
-import os
-import Petrel
 import AVFoundation
+import Petrel
+import PhotosUI
+import SwiftUI
 import UniformTypeIdentifiers
+import os
 #if os(iOS)
-import UIKit
+  import UIKit
 #endif
 
 private let pcUIKitLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerUIKit")
 
 struct PostComposerViewUIKit: View {
-  static let composerAvatarSize = DesignTokens.Size.avatarXL
+  static let composerAvatarSize = AvatarSize.xl
   static let composerScrollCoordinateSpace = "reply-composer-scroll-space"
 
   @Environment(\.dismiss) var dismiss
@@ -37,6 +37,21 @@ struct PostComposerViewUIKit: View {
   private let initialEditingClaim: ComposerDraftClaim?
   
   @State var viewModel: PostComposerViewModel?
+  @State var revision: ComposerRevision?
+
+  init(
+    editing post: AppBskyFeedDefs.PostView, appState: AppState, editingSession: SceneComposerEditingSession,
+    onSaved: @escaping (AppBskyFeedDefs.PostView) -> Void
+  ) {
+    self.init(appState: appState, editingSession: editingSession)
+    _revision = State(initialValue: ComposerRevision(post: post, onSaved: onSaved))
+  }
+
+  private var hasRevisionChanges: Bool {
+    guard let revision, let viewModel else { return false }
+    return revision.hasChanges(in: viewModel)
+  }
+
   private let initialParentPost: AppBskyFeedDefs.PostView?
   private let initialQuotedPost: AppBskyFeedDefs.PostView?
   private let initialDestination: CircleDestination
@@ -60,6 +75,7 @@ struct PostComposerViewUIKit: View {
   @State var photoPickerItems: [PhotosPickerItem] = []
   @State var videoPickerItems: [PhotosPickerItem] = []
   @State var pendingPasteCount = 0
+  @State var isImageDropTargeted = false
   @State var showingEmojiPicker = false
   @State var showingAudioRecorder = false
   @State var showingAudioVisualizerPreview = false
@@ -90,7 +106,7 @@ struct PostComposerViewUIKit: View {
   @State private var scrollVisibleMinY: CGFloat = 0
   @State private var scrollVisibleMaxY: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
-  @State private var replySourcePath = NavigationPath()
+  @State private var replySourcePath = CatbirdNavigationPath()
   @State private var replySourceSelectedTab = 0
   @State var mentionOverlayCooldownUntil: Date = .distantPast
   @State private var attachmentScrollRevision = 0
@@ -156,6 +172,9 @@ struct PostComposerViewUIKit: View {
             .onAppear {
               pcUIKitLogger.info("PostComposerViewUIKit: View appeared")
             }
+            .onChange(of: vm.poll) {
+              vm.saveDraftIfNeeded()
+            }
             // A restored Circle draft's checks wait until Circles are known for this account.
             .task(id: vm.appState.circleCapability) {
               vm.circleAvailabilityChanged()
@@ -183,8 +202,14 @@ struct PostComposerViewUIKit: View {
     }
     // Identity belongs to the injected origin scene.
     .id(editingSession.sceneID)
-    .interactiveDismissDisabled(hasPendingMediaIntent || isSubmitting)
+    .interactiveDismissDisabled(hasPendingMediaIntent || isSubmitting || hasRevisionChanges)
     .task {
+      if let revision {
+        guard viewModel == nil else { return }
+        viewModel = revision.makeEditor(appState: appState)
+        activeEditorFocusID = UUID()
+        return
+      }
       appState.composerDraftManager.ensureDraftsLoaded()
       guard viewModel == nil else { 
         pcUIKitLogger.debug("PostComposerViewUIKit: Task skipped, viewModel already exists")
@@ -203,7 +228,11 @@ struct PostComposerViewUIKit: View {
       do {
         try vm.startEditing(restoring: restoringDraftParam, claim: initialEditingClaim)
       } catch {
-        initializationError = error.localizedDescription
+        pcUIKitLogger.error("Failed to start composer editing session: \(error.localizedDescription, privacy: .public)")
+        initializationError = UserFacingError.message(
+          for: error,
+          action: String(localized: "open the composer", comment: "Action phrase when initializing the post composer fails")
+        )
         return
       }
       #if DEBUG
@@ -245,6 +274,7 @@ struct PostComposerViewUIKit: View {
     .onDisappear {
       pcUIKitLogger.info("PostComposerViewUIKit: View disappearing - reason: \(String(describing: dismissReason))")
       autoSaveTask?.cancel()
+      guard revision == nil else { return }
       if let vm = viewModel,
          dismissReason != .submit && dismissReason != .discard,
          !suppressAutoSaveOnDismiss, vm.ownsEditingDraft {
@@ -260,7 +290,7 @@ struct PostComposerViewUIKit: View {
   }
   
   private var shouldShowDraftsButton: Bool {
-    !appState.composerDraftManager.savedDrafts.isEmpty || editingSession.hasMinimizedDraft
+    revision == nil && (!appState.composerDraftManager.savedDrafts.isEmpty || editingSession.hasMinimizedDraft)
   }
 
   private var isEditingSavedDraft: Bool {
@@ -268,12 +298,14 @@ struct PostComposerViewUIKit: View {
   }
 
   private var dismissDialogTitle: LocalizedStringResource {
-    isEditingSavedDraft
+    if revision != nil { return "Discard changes?" }
+    return isEditingSavedDraft
       ? LocalizedStringResource("Close Saved Draft?", comment: "Confirmation dialog title when closing an open saved draft")
       : LocalizedStringResource("Discard Post?", comment: "Confirmation dialog title when discarding an unsaved post")
   }
 
   private var dismissDialogMessage: LocalizedStringResource {
+    if revision != nil { return "The published post will stay as it is." }
     if isEditingSavedDraft {
       if appState.composerDraftManager.isDraftSyncEnabled {
         return LocalizedStringResource(
@@ -294,7 +326,13 @@ struct PostComposerViewUIKit: View {
 
   @ViewBuilder
   private func dismissDialogActions(vm: PostComposerViewModel) -> some View {
-    if isEditingSavedDraft {
+    if revision != nil {
+      Button("Discard Changes", role: .destructive) {
+        dismissReason = .discard
+        dismiss()
+      }
+      Button("Keep Editing", role: .cancel) {}
+    } else if isEditingSavedDraft {
       Button("Save Changes") {
         saveDraftAndDismiss(vm: vm)
       }
@@ -373,20 +411,16 @@ struct PostComposerViewUIKit: View {
 
           // Trailing: Post button with glass effect
           ToolbarItem(placement: .primaryAction) {
-            ComposerPostToolbarButton(
-              vm: vm,
-              isSubmitting: isSubmitting,
-              hasPendingMediaIntent: hasPendingMediaIntent,
-              action: {
-                submitAction(vm: vm)
-              }
-            )
+              composerSubmitButton(vm: vm)
           }
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: $replySourcePath,
-                                               appState: appState, selectedTab: $replySourceSelectedTab)
-        }
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
+          )
     }
     #else
     NavigationStack(path: $replySourcePath) {
@@ -421,23 +455,22 @@ struct PostComposerViewUIKit: View {
             }
           }
           ToolbarItem(placement: .primaryAction) {
-            ComposerPostToolbarButton(
-              vm: vm,
-              isSubmitting: isSubmitting,
-              hasPendingMediaIntent: hasPendingMediaIntent,
-              action: { submitAction(vm: vm) }
-            )
+              composerSubmitButton(vm: vm)
           }
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: $replySourcePath,
-                                               appState: appState, selectedTab: $replySourceSelectedTab)
-        }
+          .modifier(
+            CatbirdRouteDestinationModifier(
+              appState: appState,
+              path: $replySourcePath,
+              selectedTab: $replySourceSelectedTab
+            )
+          )
     }
     #endif
   }
   
   private func getNavigationTitle(vm: PostComposerViewModel) -> LocalizedStringResource {
+    if revision != nil { return "Edit post" }
     if vm.isReply {
       return LocalizedStringResource("Reply", comment: "Navigation bar title when composing a reply to a post")
     } else if vm.isThreadMode {
@@ -458,7 +491,7 @@ struct PostComposerViewUIKit: View {
             VStack(spacing: 0) {
               if let parent = vm.parentPost {
                 let avatarSize = compactReply && !vm.isThreadMode
-                  ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+                  ? AvatarSize.md : Self.composerAvatarSize
                 ReplySourcePostView(post: parent, avatarSize: avatarSize, path: $replySourcePath)
                   .padding(.horizontal, 16)
                   .padding(.bottom, 16)
@@ -481,8 +514,16 @@ struct PostComposerViewUIKit: View {
               }
 
               VStack(spacing: 16) {
-                if !vm.isThreadMode {
-                  if appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil {
+                if let revision {
+                  composerEditorSection(vm: vm)
+                    .id("reply-editor")
+                    .disabled(!revision.readable || revision.unconfirmed)
+                  revisionDetails(revision)
+                    .disabled(!revision.readable || revision.unconfirmed)
+                } else if !vm.isThreadMode {
+                  if vm.poll == nil && vm.selectedTopic == nil
+                    && (appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil)
+                  {
                     CircleAudiencePicker(
                       selectedDestination: Binding(
                         get: { vm.destination },
@@ -496,18 +537,19 @@ struct PostComposerViewUIKit: View {
                       refresh: { await vm.refreshEncryptedKeys(circle: $0) }
                     )
                     .padding(.horizontal, 16)
-                  } else if appState.circleSetupOffered {
+                  } else if vm.poll == nil && vm.selectedTopic == nil && appState.circleSetupOffered {
                     EnableCirclesButton()
                       .padding(.horizontal, Space.lg)
                   }
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
+                  if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
                   mediaAttachmentsSection(vm: vm)
                     .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
                   metadataSection(vm: vm)
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
-                      .font(.footnote)
+                      .appFont(AppTextRole.footnote)
                       .foregroundStyle(.secondary)
                       .frame(maxWidth: .infinity, alignment: .leading)
                       .padding(.horizontal, 16)
@@ -518,7 +560,7 @@ struct PostComposerViewUIKit: View {
                   composerOverflowWritingChips(vm: vm)
                     .padding(.horizontal, Space.lg)
                 }
-                threadEntriesSection(vm: vm)
+                if revision == nil { threadEntriesSection(vm: vm) }
               }
               .frame(minHeight: vm.isReply ? replyMinimumHeight(fallback: geometry.size.height) : nil,
                      alignment: .top)
@@ -527,6 +569,7 @@ struct PostComposerViewUIKit: View {
           }
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
+          .scrollDismissesKeyboard(vm.isEditingPollPost ? .interactively : .automatic)
           .onScrollGeometryChange(for: ComposerScrollViewportMetrics.self) { scrollGeometry in
             let top = scrollGeometry.contentInsets.top
             let bottom = scrollGeometry.containerSize.height - scrollGeometry.contentInsets.bottom
@@ -569,31 +612,55 @@ struct PostComposerViewUIKit: View {
             }
           }
           .task(id: pendingAttachmentScroll) {
-            guard let request = pendingAttachmentScroll else { return }
-            // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
-            // above the software keyboard and composer accessory bar.
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
-            let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
-              targetMinY: attachmentContainerFrame.minY,
-              targetMaxY: attachmentContainerFrame.maxY,
-              visibleMinY: scrollVisibleMinY,
-              visibleMaxY: scrollVisibleMaxY
-            )
-            guard let reveal else { return }
-            let anchor: UnitPoint = reveal == .top ? .top : .bottom
-            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-              proxy.scrollTo(request.verticalAnchor, anchor: anchor)
-            }
+            await scrollToAttachmentIfNeeded(proxy)
           }
         }
       }
       .background(Color.systemBackground)
+      .overlay {
+        if isImageDropTargeted {
+          ComposerImageDropOverlay(
+            canAddMoreMedia: vm.canAddMoreMedia,
+            remainingSlots: max(0, vm.maxImagesAllowed - vm.mediaItems.count),
+            maxImagesAllowed: vm.maxImagesAllowed,
+            disabledReason: vm.photosDisabledReason
+          )
+        }
+      }
+      .catbirdAnimation(Motion.enter, value: isImageDropTargeted)
       .safeAreaInset(edge: .bottom) {
         composerAccessoryStack(vm: vm)
+          .background {
+            if vm.isEditingPollPost { catbirdTheme.surface(.elevated) }
+          }
+      }
+      .onDrop(
+        of: revision == nil && !vm.isEditingPollPost ? [UTType.image, UTType.fileURL] : [],
+        isTargeted: $isImageDropTargeted
+      ) { providers in
+        handleDroppedImageProviders(providers, to: vm)
       }
     )
+  }
+
+  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+    guard let request = pendingAttachmentScroll else { return }
+    // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
+    // above the software keyboard and composer accessory bar.
+    await Task.yield()
+    try? await Task.sleep(for: .milliseconds(60))
+    guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
+    let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
+      targetMinY: attachmentContainerFrame.minY,
+      targetMaxY: attachmentContainerFrame.maxY,
+      visibleMinY: scrollVisibleMinY,
+      visibleMaxY: scrollVisibleMaxY
+    )
+    guard let reveal else { return }
+    let anchor: UnitPoint = reveal == .top ? .top : .bottom
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+    }
   }
 
   private func usesCompactReplyLayout(vm: PostComposerViewModel) -> Bool {
@@ -622,7 +689,7 @@ struct PostComposerViewUIKit: View {
 
   func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
     ComposerAttachmentScrollPolicy.editorMinHeight(
-      hasAttachments: hasActiveAttachments(vm: vm),
+      hasAttachments: vm.isEditingPollPost || hasActiveAttachments(vm: vm),
       isCompactReply: usesCompactReplyLayout(vm: vm)
     )
   }
@@ -647,8 +714,13 @@ struct PostComposerViewUIKit: View {
   /// however long the text is or wherever the editor has scrolled.
   private func composerAccessoryStack(vm: PostComposerViewModel) -> some View {
     VStack(spacing: 0) {
-      mentionSuggestionsSection(vm: vm)
-      composerAccessoryControls(vm: vm)
+      if let revision {
+        revisionAccessory(revision, vm: vm)
+          .disabled(!revision.readable || revision.unconfirmed)
+      } else {
+        mentionSuggestionsSection(vm: vm)
+        composerAccessoryControls(vm: vm)
+      }
     }
   }
 
@@ -682,6 +754,7 @@ struct PostComposerViewUIKit: View {
         vm: vm,
         allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
         isAddToThreadDisabled: hasPendingMediaIntent,
+        isCompact: compactReply,
         languageValue: languageSummary(vm: vm),
         writingToolsEnabled: writingToolsEnabled(for: vm),
         onWritingTools: { mode in presentWritingTools(mode, vm: vm) },
@@ -689,6 +762,7 @@ struct PostComposerViewUIKit: View {
           onPhotos: { presentPhotoPicker(vm: vm) },
           onTakePhoto: isCameraAvailable ? { presentCameraCapture(.photo, vm: vm) } : nil,
           onRecordVideo: isCameraAvailable ? { presentCameraCapture(.video, vm: vm) } : nil,
+          onCamera: isCameraAvailable ? { mode in presentCameraCapture(mode, vm: vm) } : nil,
           onVideo: { requestSingleMediaAction(.video, vm: vm) },
           onGif: { requestSingleMediaAction(.gif, vm: vm) },
           onAudio: { requestSingleMediaAction(.audio, vm: vm) },
@@ -699,7 +773,7 @@ struct PostComposerViewUIKit: View {
           onLabels: { showingLabelSelector = true },
           onAddToThread: {
             guard vm.allowsThreads else { return }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
               if vm.isThreadMode {
                 vm.addNewThreadEntry()
               } else {
@@ -741,7 +815,7 @@ struct PostComposerViewUIKit: View {
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
     ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
-      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools,
+      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,
       accountDID: appState.userDID,
       isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
@@ -786,31 +860,16 @@ struct PostComposerViewUIKit: View {
       showingAccountSwitcher = accountSwitchSnapshot != nil
     }) {
       ZStack(alignment: .bottomTrailing) {
-        #if os(iOS)
-        UIKitAvatarView(
-          did: appState.userDID,
-          client: appState.atProtoClient,
+        CatbirdAvatar(
+          url: appState.currentUserProfile?.finalAvatarURL(),
+          displayName: appState.currentUserProfile?.displayName,
+          handle: appState.currentUserProfile?.handle.description,
           size: size,
-          avatarURL: appState.currentUserProfile?.finalAvatarURL()
+          shape: .circle,
+          did: appState.userDID,
+          labels: appState.currentUserProfile?.labels
         )
-        .frame(width: size, height: size)
         .contentShape(Circle())
-        .clipShape(Circle())
-        .clipped()
-        #else
-        if let profile = appState.currentUserProfile, let avatarURL = profile.avatar {
-          AsyncImage(url: URL(string: avatarURL.description)) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-          } placeholder: {
-            Circle().fill(catbirdTheme.surface(.elevated))
-          }
-          .frame(width: size, height: size)
-          .clipShape(Circle())
-        } else {
-          Circle().fill(catbirdTheme.surface(.elevated))
-            .frame(width: size, height: size)
-        }
-        #endif
 
         Image(systemName: "arrow.up.arrow.down.circle.fill")
           .symbolRenderingMode(.palette)
@@ -830,10 +889,17 @@ struct PostComposerViewUIKit: View {
 
   @ViewBuilder
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
-    let avatarSize = usesCompactReplyLayout(vm: vm) ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+    let avatarSize = usesCompactReplyLayout(vm: vm) ? AvatarSize.md : Self.composerAvatarSize
     let minHeight = editorMinHeight(vm: vm)
     HStack(alignment: .top, spacing: 12) {
-      composerAvatarButton(vm: vm, size: avatarSize)
+      if let revision {
+        CatbirdAvatar(
+          url: revision.post.author.finalAvatarURL(), displayName: revision.post.author.displayName,
+          handle: revision.post.author.handle.description, size: avatarSize, shape: .circle,
+          did: appState.userDID, labels: revision.post.author.labels)
+      } else {
+        composerAvatarButton(vm: vm, size: avatarSize)
+      }
       
       RichEditorContainer(
         attributedText: Binding(
@@ -848,11 +914,15 @@ struct PostComposerViewUIKit: View {
         placeholder: vm.isReply
           ? String(localized: "Write your reply…", comment: "Placeholder text when composing a reply")
           : String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
-        onMediaPasted: { attachPastedImages($0, to: vm) },
+        onMediaPasted: { if revision == nil { attachPastedImages($0, to: vm) } },
         onGenmojiDetected: { emojis in
           pcUIKitLogger.info("PostComposerViewUIKit: Detected genmoji: \(emojis)")
         },
         onTextChanged: { attrString, cursorPos in
+          if let revision {
+            revision.updateText(attrString, in: vm)
+            return
+          }
           vm.updateFromAttributedText(attrString, cursorPosition: cursorPos)
           vm.updateManualLinkFacets(from: vm.activeLinkFacets)
         },
@@ -862,7 +932,7 @@ struct PostComposerViewUIKit: View {
         },
         // Avoid auto-focus on every attach to prevent keyboard reloads.
         focusOnAppear: false,
-        focusActivationID: activeEditorFocusID,
+        focusActivationID: vm.isEditingPollPost ? nil : activeEditorFocusID,
         onPhotosAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Photos action triggered")
           presentPhotoPicker(vm: vm)
@@ -895,7 +965,7 @@ struct PostComposerViewUIKit: View {
           guard !hasPendingMediaIntent else { return }
           pcUIKitLogger.info("PostComposerViewUIKit: Thread action triggered - isThreadMode: \(viewModel?.isThreadMode ?? false)")
           guard let vm = viewModel, vm.allowsThreads else { return }
-          withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
             // Properly enter thread mode and add a new entry,
             // mirroring the legacy behavior.
             if vm.isThreadMode {
@@ -917,6 +987,7 @@ struct PostComposerViewUIKit: View {
           presentLinkCreation(vm: vm)
         },
         		allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
+        textOnly: revision != nil,
         minEditorHeight: minHeight,
         onTextViewCreated: { textView in
           pcUIKitLogger.debug("PostComposerViewUIKit: Text view created")
@@ -961,7 +1032,7 @@ private struct ComposerScrollViewportMetrics: Equatable {
   let visibleHeight: CGFloat
 }
 
-private struct ComposerPostToolbarButton: View {
+struct ComposerPostToolbarButton: View {
   let vm: PostComposerViewModel
   let isSubmitting: Bool
   let hasPendingMediaIntent: Bool
@@ -1093,6 +1164,7 @@ private struct ComposerAccessoryBarLeaf: View {
   let vm: PostComposerViewModel
   let allowTenor: Bool
   let isAddToThreadDisabled: Bool
+  let isCompact: Bool
   let languageValue: String
   let writingToolsEnabled: Bool
   let onWritingTools: (ComposerWritingMode) -> Void
@@ -1109,6 +1181,12 @@ private struct ComposerAccessoryBarLeaf: View {
 
   private var resolvedActions: ComposerBarActions {
     var enriched = actions
+    if vm.canAttachPoll && !isAddToThreadDisabled {
+      enriched.onPoll = {
+        guard vm.canAttachPoll, !isAddToThreadDisabled else { return }
+        vm.poll = CatbirdPollDraft()
+      }
+    }
     guard writingToolsEnabled else { return enriched }
     let count = vm.postText.count
     if ComposerWritingToolsEligibility.canTighten(characterCount: count) {
@@ -1138,6 +1216,7 @@ private struct ComposerAccessoryBarLeaf: View {
       showsThreadgate: true,
       isThreadMode: vm.isThreadMode,
       isReply: vm.isReply,
+      isCompact: isCompact,
       photosDisabledReason: vm.photosDisabledReason,
       videoDisabledReason: vm.incompatibleSingleMediaReason(
         for: String(localized: "video", comment: "Media noun used in disabled composer menu reason")

@@ -348,13 +348,15 @@ final class NativeFeedRowCoordinator {
 
   // MARK: - State
 
-  private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
   private var appState: AppState
   private var sceneContext: SceneNavigationContext
   private var feedInteractionTarget: FeedInteractionTarget?
 
   let layoutStore: FeedRowLayoutStore
   private let presentationModel = NativeRowPresentationModel()
+  private let mediaZoomPresenter = NativeRowMediaZoomPresenter()
+  private weak var presentingController: UIViewController?
   private var presentationHost: UIHostingController<AnyView>?
 
   private var settings: Settings?
@@ -423,17 +425,30 @@ final class NativeFeedRowCoordinator {
   private lazy var sharedOpenProfile: (String) -> Void = { [weak self] did in
     self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did))
   }
+    private lazy var sharedOpenLikes: (String) -> Void = { [weak self] uri in
+      self?.navigationPath.wrappedValue.append(NavigationDestination.postLikes(uri))
+    }
   private lazy var sharedOpenLink: (URL) -> Void = { [weak self] url in
     self?.openLink(url)
   }
   private lazy var sharedOpenImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void = { [weak self] images, index in
-    self?.presentationModel.presentImages(images, initialIndex: index)
+    self?.presentImages(images, initialIndex: index, zoomSource: nil, placeholderImages: [:])
+  }
+  private lazy var sharedOpenImagesWithZoom: (
+    [AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]
+  ) -> Void = { [weak self] images, index, zoomSource, placeholders in
+    self?.presentImages(images, initialIndex: index, zoomSource: zoomSource, placeholderImages: placeholders)
   }
   private lazy var sharedShowAltText: (String) -> Void = { [weak self] altText in
     self?.presentationModel.presentAltText(altText)
   }
   private lazy var sharedOpenFullscreenVideo: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
-    self?.presentationModel.presentFullscreenVideo(player: player, model: model)
+    self?.presentFullscreenVideo(player: player, model: model, zoomSource: nil)
+  }
+  private lazy var sharedOpenFullscreenVideoWithZoom: (
+    AVPlayer, VideoModel, NativeRowMediaZoomSource?
+  ) -> Void = { [weak self] player, model, zoomSource in
+    self?.presentFullscreenVideo(player: player, model: model, zoomSource: zoomSource)
   }
   private lazy var sharedActionBarForRow: (AppBskyFeedDefs.PostView, String) -> FeedActionBarActions = { [weak self] post, postID in
     self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
@@ -459,9 +474,11 @@ final class NativeFeedRowCoordinator {
 
   /// `prepareBatch` prepares each batch of rows; the default runs on a background thread.
   init(
-    navigationPath: Binding<NavigationPath>, appState: AppState, sceneContext: SceneNavigationContext,
-    prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
-  ) {
+      navigationPath: Binding<CatbirdNavigationPath>,
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
+    ) {
     self.navigationPath = navigationPath
     self.appState = appState
     self.sceneContext = sceneContext
@@ -873,10 +890,11 @@ final class NativeFeedRowCoordinator {
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
   /// otherwise.
   private func currentTime(for row: Row) -> NativeFeedRowPreparation.RowTime {
-    if let known = rowTimes[row.postID], known.isStillValid(for: row.createdAt) {
+      let edited = row.postBox.post.editedAt != nil
+      if let known = rowTimes[row.postID], known.edited == edited, known.isStillValid(for: row.createdAt) {
       return known
     }
-    let time = NativeFeedRowPreparation.RowTime(createdAt: row.createdAt)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: row.createdAt, edited: edited)
     rowTimes[row.postID] = time
     return time
   }
@@ -941,7 +959,7 @@ final class NativeFeedRowCoordinator {
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
       displayScale: settings.displayScale, pronounSize: row.pronounSize,
       hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
-      embed: embedInput, parentPost: parentInput)
+        embed: embedInput, parentPost: parentInput, hasKnownLikers: row.postBox.knownLikers != nil)
   }
 
   private nonisolated static func externalLayoutInput(
@@ -1112,10 +1130,13 @@ final class NativeFeedRowCoordinator {
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
       openProfile: sharedOpenProfile,
+        openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
+      openImagesWithZoom: sharedOpenImagesWithZoom,
       showAltText: sharedShowAltText,
       openFullscreenVideo: sharedOpenFullscreenVideo,
+      openFullscreenVideoWithZoom: sharedOpenFullscreenVideoWithZoom,
       actionBar: { _ in Self.inertActionBarActions },
       optionsMenu: { _ in [] },
       layoutWidthChanged: { _, _ in },
@@ -1134,10 +1155,13 @@ final class NativeFeedRowCoordinator {
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
       openProfile: sharedOpenProfile,
+        openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
+      openImagesWithZoom: sharedOpenImagesWithZoom,
       showAltText: sharedShowAltText,
       openFullscreenVideo: sharedOpenFullscreenVideo,
+      openFullscreenVideoWithZoom: sharedOpenFullscreenVideoWithZoom,
       actionBar: { [weak self] post in
         self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
       },
@@ -1164,81 +1188,109 @@ final class NativeFeedRowCoordinator {
     !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
   }
 
-  /// The handlers `ActionButtonsView.actionBarActions` builds for the hosted row.
-  private func actionBarActions(for post: AppBskyFeedDefs.PostView, postID: String) -> FeedActionBarActions {
-    let uri = post.uri.uriString()
-    return FeedActionBarActions(
-      reply: { [weak self] in
-        guard let self, self.isValidShareOrigin else { return }
-        let displayed = self.displayedPost(uri: uri, fallback: post)
-        self.appState.feedFeedbackManager.trackReply(postURI: displayed.uri, target: self.feedInteractionTarget)
-        self.sceneContext.presentPostComposer(initialText: nil, parentPost: displayed, quotedPost: nil)
-      },
-      toggleRepost: { [weak self] in
-        guard let self else { return }
-        let models = self.postModels(for: post, postID: postID)
-        CatbirdFeedback.play(models.postViewModel.isReposted ? .unrepost : .repost)
-        let target = self.feedInteractionTarget
-        Task { [weak self] in
-          await models.reconciled()
-          let wasReposted = models.postViewModel.isReposted
-          do {
-            try await models.actionViewModel.toggleRepost(feedInteractionTarget: target)
-          } catch {
-            coordinatorLogger.error("Error toggling repost: \(error.localizedDescription, privacy: .public)")
-            self?.showFailureToast(
-              for: error,
-              action: wasReposted
-                ? String(localized: "remove your repost", comment: "Action phrase for error message when undoing a repost fails")
-                : String(localized: "repost this post", comment: "Action phrase for error message when reposting fails")
-            )
+    /// The handlers `ActionButtonsView.actionBarActions` builds for the hosted row.
+    private func actionBarActions(for post: AppBskyFeedDefs.PostView, postID: String) -> FeedActionBarActions {
+      let uri = post.uri.uriString()
+      return FeedActionBarActions(
+        reply: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return }
+          let displayed = self.displayedPost(uri: uri, fallback: post)
+          self.appState.feedFeedbackManager.trackReply(postURI: displayed.uri, target: self.feedInteractionTarget)
+          self.sceneContext.presentPostComposer(initialText: nil, parentPost: displayed, quotedPost: nil)
+        },
+        toggleRepost: { [weak self] in
+          self?.toggleRepost(for: post, postID: postID)
+        },
+        quote: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return }
+          let displayed = self.displayedPost(uri: uri, fallback: post)
+          self.appState.feedFeedbackManager.trackQuote(postURI: displayed.uri, target: self.feedInteractionTarget)
+          self.sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: displayed)
+        },
+        toggleLike: { [weak self] in
+          self?.toggleLike(for: post, postID: postID)
+        },
+        shortcuts: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return nil }
+          let displayed = self.displayedPost(uri: uri, fallback: post)
+          return PostShareShortcuts(post: displayed, appState: self.appState, scene: self.sceneContext) { [weak self] in
+            guard let self, self.isValidShareOrigin else { return }
+            self.presentationModel.share(
+              displayed, destination: PostShareDestination(kind: .messages, sceneContext: self.sceneContext))
           }
+        },
+        sendViaChat: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return }
+          self.presentationModel.share(
+            self.displayedPost(uri: uri, fallback: post),
+            destination: PostShareDestination(kind: .chat, sceneContext: self.sceneContext))
+        },
+        copyLink: { [weak self] in
+          guard let self, self.isValidShareOrigin, let url = ActionButtonViewModel.shareURL(for: post) else { return }
+          PostShareDestination.copyLink(url, appState: self.appState)
+        },
+        canShareImage: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return false }
+          return PostImagePolicy.canShare(self.displayedPost(uri: uri, fallback: post), appState: self.appState)
+        },
+        shareImage: { [weak self] format in
+          guard let self, self.isValidShareOrigin else { return }
+          self.presentationModel.share(
+            self.displayedPost(uri: uri, fallback: post),
+            destination: PostShareDestination(kind: format == .story ? .story : .image, sceneContext: self.sceneContext)
+          )
+        },
+        moreSharing: { [weak self] in
+          guard let self, self.isValidShareOrigin else { return }
+          self.presentationModel.share(
+            self.displayedPost(uri: uri, fallback: post),
+            destination: PostShareDestination(kind: .native, sceneContext: self.sceneContext))
+        })
+    }
+
+    private func toggleLike(for post: AppBskyFeedDefs.PostView, postID: String) {
+      let models = self.postModels(for: post, postID: postID)
+      CatbirdFeedback.play(models.postViewModel.isLiked ? .unlike : .like)
+      let target = self.feedInteractionTarget
+      Task { [weak self] in
+        await models.reconciled()
+        let wasLiked = models.postViewModel.isLiked
+        do {
+          try await models.actionViewModel.toggleLike(feedInteractionTarget: target)
+        } catch {
+          coordinatorLogger.error("Error toggling like: \(error.localizedDescription, privacy: .public)")
+          self?.showFailureToast(
+            for: error,
+            action: wasLiked
+              ? String(
+                localized: "remove your like", comment: "Action phrase for error message when unliking a post fails")
+              : String(localized: "like this post", comment: "Action phrase for error message when liking a post fails")
+          )
         }
-      },
-      quote: { [weak self] in
-        guard let self, self.isValidShareOrigin else { return }
-        let displayed = self.displayedPost(uri: uri, fallback: post)
-        self.appState.feedFeedbackManager.trackQuote(postURI: displayed.uri, target: self.feedInteractionTarget)
-        self.sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: displayed)
-      },
-      toggleLike: { [weak self] in
-        guard let self else { return }
-        let models = self.postModels(for: post, postID: postID)
-        CatbirdFeedback.play(models.postViewModel.isLiked ? .unlike : .like)
-        let target = self.feedInteractionTarget
-        Task { [weak self] in
-          await models.reconciled()
-          let wasLiked = models.postViewModel.isLiked
-          do {
-            try await models.actionViewModel.toggleLike(feedInteractionTarget: target)
-          } catch {
-            coordinatorLogger.error("Error toggling like: \(error.localizedDescription, privacy: .public)")
-            self?.showFailureToast(
-              for: error,
-              action: wasLiked
-                ? String(localized: "remove your like", comment: "Action phrase for error message when unliking a post fails")
-                : String(localized: "like this post", comment: "Action phrase for error message when liking a post fails")
-            )
-          }
+      }
+    }
+
+    private func toggleRepost(for post: AppBskyFeedDefs.PostView, postID: String) {
+      let models = self.postModels(for: post, postID: postID)
+      CatbirdFeedback.play(models.postViewModel.isReposted ? .unrepost : .repost)
+      let target = self.feedInteractionTarget
+      Task { [weak self] in
+        await models.reconciled()
+        let wasReposted = models.postViewModel.isReposted
+        do {
+          try await models.actionViewModel.toggleRepost(feedInteractionTarget: target)
+        } catch {
+          coordinatorLogger.error("Error toggling repost: \(error.localizedDescription, privacy: .public)")
+          self?.showFailureToast(
+            for: error,
+            action: wasReposted
+              ? String(
+                localized: "remove your repost", comment: "Action phrase for error message when undoing a repost fails")
+              : String(localized: "repost this post", comment: "Action phrase for error message when reposting fails")
+          )
         }
-      },
-      sendViaChat: { [weak self] in
-        guard let self, self.isValidShareOrigin else { return }
-        self.presentationModel.share(
-          self.displayedPost(uri: uri, fallback: post),
-          destination: PostShareDestination(kind: .chat, sceneContext: self.sceneContext))
-      },
-      copyLink: { [weak self] in
-        guard let self, self.isValidShareOrigin, let url = ActionButtonViewModel.shareURL(for: post) else { return }
-        PostShareDestination.copyLink(url, appState: self.appState)
-      },
-      moreSharing: { [weak self] in
-        guard let self, self.isValidShareOrigin else { return }
-        self.presentationModel.share(
-          self.displayedPost(uri: uri, fallback: post),
-          destination: PostShareDestination(kind: .native, sceneContext: self.sceneContext))
-      })
-  }
+      }
+    }
 
   private static let inertActionBarActions = FeedActionBarActions(
     reply: {}, toggleRepost: {}, quote: {}, toggleLike: {}, sendViaChat: {}, copyLink: {}, moreSharing: {})
@@ -1474,8 +1526,10 @@ final class NativeFeedRowCoordinator {
 
   // MARK: - Presentation Host
 
-  /// Adds the invisible view that presents native rows' sheets and alerts to `controller`.
+  /// Adds the invisible view that presents native rows' sheets and alerts to `controller`, and
+  /// retains a weak reference to `controller` for direct UIKit zoom media presentation.
   func installPresentationHost(in controller: UIViewController) {
+    presentingController = controller
     guard presentationHost == nil else { return }
     let host = UIHostingController(rootView: presentationRootView())
     host.view.backgroundColor = .clear
@@ -1488,6 +1542,51 @@ final class NativeFeedRowCoordinator {
     controller.view.insertSubview(host.view, at: 0)
     host.didMove(toParent: controller)
     presentationHost = host
+  }
+
+  /// Exposed for unit tests inspecting active UIKit zoom media presentations.
+  var activeMediaViewerControllerForTesting: UIViewController? {
+    mediaZoomPresenter.activeViewerController
+  }
+
+  private func presentImages(
+    _ images: [AppBskyEmbedImages.ViewImage],
+    initialIndex: Int,
+    zoomSource: NativeRowMediaZoomSource?,
+    placeholderImages: [String: UIImage]
+  ) {
+    if let controller = presentingController,
+       mediaZoomPresenter.presentImages(
+         images,
+         initialIndex: initialIndex,
+         zoomSource: zoomSource,
+         placeholderImages: placeholderImages,
+         from: controller,
+         appState: appState,
+         sceneContext: sceneContext
+       ) {
+      return
+    }
+    presentationModel.presentImages(images, initialIndex: initialIndex)
+  }
+
+  private func presentFullscreenVideo(
+    player: AVPlayer,
+    model: VideoModel,
+    zoomSource: NativeRowMediaZoomSource?
+  ) {
+    if let controller = presentingController,
+       mediaZoomPresenter.presentFullscreenVideo(
+         player: player,
+         model: model,
+         zoomSource: zoomSource,
+         from: controller,
+         appState: appState,
+         sceneContext: sceneContext
+       ) {
+      return
+    }
+    presentationModel.presentFullscreenVideo(player: player, model: model)
   }
 
   private func refreshPresentationHost() {
@@ -1597,7 +1696,8 @@ final class NativeFeedRowCoordinator {
       repostedParentAuthor = nil
     }
     let mainPrepared = preparePost(
-      item.post, postID: postID, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
+        item.post, postID: postID, feedPost: feedPost, replyTarget: repostedParentAuthor,
+        knownLikers: PostKnownLikers(item.post.viewer?.knownLikers, policy: settings.policy), settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
     if entry.threadDisplayMode == "expanded",
@@ -1670,13 +1770,14 @@ final class NativeFeedRowCoordinator {
       parentPost: preparedParent))
   }
 
-  private nonisolated static func preparePost(
-    _ post: AppBskyFeedDefs.PostView,
-    postID: String,
-    feedPost: AppBskyFeedPost,
-    replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
-    settings: Settings
-  ) -> Row.PreparedParentPost {
+    private nonisolated static func preparePost(
+      _ post: AppBskyFeedDefs.PostView,
+      postID: String,
+      feedPost: AppBskyFeedPost,
+      replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
+      knownLikers: PostKnownLikers? = nil,
+      settings: Settings
+    ) -> Row.PreparedParentPost {
     let author = post.author
     let handleBase = author.handle.description
     let handle = "@\(handleBase)"
@@ -1708,7 +1809,7 @@ final class NativeFeedRowCoordinator {
     let avatarRequest = ImageRequestFactory.avatar(
       avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
     return Row.PreparedParentPost(
-      post: post,
+        postBox: NativeFeedRowPostBox(post, knownLikers: knownLikers),
       postURIString: postURIString,
       authorDIDString: authorDIDString,
       contentAccessibilityIdentifier: "post.\(postURIString)",

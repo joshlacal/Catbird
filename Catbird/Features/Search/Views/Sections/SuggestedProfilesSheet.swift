@@ -12,9 +12,12 @@ import OSLog
 /// A sheet displaying suggested profiles for the user to follow
 struct SuggestedProfilesSheet: View {
     let profiles: [AppBskyActorDefs.ProfileView]
-    let isLoading: Bool
+  let category: String?
+  @State private var expanded: [AppBskyActorDefs.ProfileView]?
+  @State private var refreshID = 0
+  @State private var isLoading = true
+  @State private var viewer = ""
     let onSelect: (AppBskyActorDefs.ProfileView) -> Void
-    let onRefresh: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
@@ -22,13 +25,22 @@ struct SuggestedProfilesSheet: View {
     
     private let logger = Logger(subsystem: "blue.catbird", category: "SuggestedProfilesSheet")
     
-    var body: some View {
+  private var visibleProfiles: [AppBskyActorDefs.ProfileView] {
+    guard viewer == appState.userDID, !appState.isAccountSwitchSuspended else { return [] }
+    return DiscoverySuggestions.visiblePeople(
+      expanded ?? profiles, account: viewer, policy: appState.moderationPolicy
+    )
+  }
+
+  private func onRefresh() { refreshID += 1 }
+
+  var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    if isLoading && profiles.isEmpty {
+          if isLoading && visibleProfiles.isEmpty {
                         loadingView
-                    } else if profiles.isEmpty {
+          } else if visibleProfiles.isEmpty {
                         emptyStateView
                     } else {
                         profilesListView
@@ -59,9 +71,26 @@ struct SuggestedProfilesSheet: View {
                 }
             }
         }
+    .task(id: refreshID) {
+      let account = appState.userDID
+      guard !account.isEmpty, !appState.isAccountSwitchSuspended, let client = appState.atProtoClient else {
+        isLoading = false
+        return
+      }
+      viewer = account
+      isLoading = true
+      defer { if !Task.isCancelled { isLoading = false } }
+      guard
+        let result = try? await DiscoverySuggestions.people(
+          client: client, surface: .init(category: category, expanded: true)
+        ), !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == account,
+        appState.atProtoClient === client
+      else { return }
+      expanded = result
+    }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.thinMaterial)
+    .catbirdPresentationBackground()
     }
     
     private var loadingView: some View {
@@ -76,7 +105,7 @@ struct SuggestedProfilesSheet: View {
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity)
         .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-        .cornerRadius(12)
+    .catbirdClip(.md)
         .mainContentFrame()
         .padding(.horizontal, 16)
     }
@@ -97,7 +126,7 @@ struct SuggestedProfilesSheet: View {
     
     private var profilesListView: some View {
         VStack(spacing: 12) {
-            ForEach(profiles, id: \.did) { profile in
+      ForEach(visibleProfiles, id: \.did) { profile in
                 profileCard(profile: profile)
             }
         }
@@ -195,10 +224,10 @@ struct SuggestedProfilesSheet: View {
             Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+      Radius.md.shape
                 .stroke(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme).opacity(0.3), lineWidth: 0.5)
         )
-        .cornerRadius(14)
+    .catbirdClip(.md)
     }
     
     private func formatJoinDate(_ date: ATProtocolDate) -> String {
@@ -210,15 +239,16 @@ struct SuggestedProfilesSheet: View {
     }
 }
 
+#if DEBUG
 #Preview("Suggested Profiles Sheet") {
   AsyncPreviewDataContent { appState in
     await PreviewData.suggestedProfiles(from: appState)
   } content: { _, profiles in
     SuggestedProfilesSheet(
       profiles: profiles,
-      isLoading: false,
-      onSelect: { _ in },
-      onRefresh: {}
+        category: nil,
+        onSelect: { _ in }
     )
   }
 }
+#endif

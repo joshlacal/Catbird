@@ -12,7 +12,7 @@ import PetrelCatbird
 ///
 /// Backed exclusively by memory caching (`CircleFeedCache`). Never routes
 /// through public feed persistence (`FeedModel`, `CachedFeedViewPost`, or
-/// `DatabaseModelActor`). Access state transitions (.expired, .removed,
+/// `PersistentFeedStateManager`). Access state transitions (.expired, .removed,
 /// .unsupported) are modeled explicitly.
 ///
 /// Encrypted Circles (spec §4.5, §6 rule 9, Review Focus 5): `items` keep the
@@ -246,6 +246,7 @@ final class CircleFeedModel {
       self.error = typedError
       switch typedError {
       case .accessExpired:
+        _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .expired
       case .accessRemoved:
         self.accessState = .removed
@@ -310,6 +311,7 @@ final class CircleFeedModel {
       let typedError = circleError(from: error)
       switch typedError {
       case .accessExpired:
+        _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .expired
       case .accessRemoved:
         self.accessState = .removed
@@ -361,15 +363,28 @@ final class CircleFeedModel {
     for item in pendingItems where ownerHandles[item.circle.owner.didString()] == nil {
       owners[item.circle.owner.didString()] = item.circle.owner
     }
+    var unresolved: [String: DID] = [:]
     for (key, did) in owners {
       // An item the owner wrote already carries their hydrated profile.
       if let handle = items.lazy.compactMap({ Self.author(of: $0) }).first(where: { $0.did == did })?.handle {
         ownerHandles[key] = handle.description
-      } else if let handle = await ownerHandleResolver?(did) {
-        guard !isInvalidated else { return }
-        ownerHandles[key] = handle
+      } else {
+        unresolved[key] = did
       }
     }
+    guard let resolver = ownerHandleResolver, !unresolved.isEmpty else { return }
+    let resolved = await withTaskGroup(of: (String, String?).self) { group in
+      for (key, did) in unresolved {
+        group.addTask { (key, await resolver(did)) }
+      }
+      var handles: [String: String] = [:]
+      for await (key, handle) in group {
+        if let handle { handles[key] = handle }
+      }
+      return handles
+    }
+    guard !isInvalidated else { return }
+    ownerHandles.merge(resolved) { _, new in new }
   }
 
   private static func author(of item: BlueCatbirdCircleDefs.FeedItem) -> AppBskyActorDefs.ProfileViewBasic? {

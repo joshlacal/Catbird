@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # GitHub-hosted image label used by the Xcode workflows (not in actionlint's built-in list).
+  labels:
+    - xcode-27

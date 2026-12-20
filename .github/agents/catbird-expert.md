@@ -38,7 +38,7 @@ You are a Catbird codebase expert. When working on this project:
 │   ├── Extensions/       # Cross-platform utilities
 │   ├── Models/          # Data models
 │   ├── Navigation/      # Navigation system
-│   ├── Services/        # Core services (ABTestingFramework)
+│   ├── Services/        # Core services
 │   ├── State/           # AppState and managers
 │   └── UI/              # Reusable components
 └── Features/            # Feature modules

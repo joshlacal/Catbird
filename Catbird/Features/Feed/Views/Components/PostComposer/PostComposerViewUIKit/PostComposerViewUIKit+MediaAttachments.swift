@@ -3,15 +3,55 @@
 //  Catbird
 //
 
-import SwiftUI
-import Petrel
 import AVFoundation
+import Petrel
+import SwiftUI
 import os
 
 private let pcMediaLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerMedia")
 
 extension PostComposerViewUIKit {
-  
+  func attachPastedImages(_ providers: [NSItemProvider], to editor: PostComposerViewModel) {
+    guard revision == nil, !editor.isEditingPollPost, !providers.isEmpty, !isSubmitting else { return }
+    pendingPasteCount += 1
+    Task { @MainActor in
+      defer { pendingPasteCount -= 1 }
+      await editor.handleMediaPaste(providers)
+    }
+  }
+
+  func handleDroppedImageProviders(_ providers: [NSItemProvider], to editor: PostComposerViewModel) -> Bool {
+    guard revision == nil, !isSubmitting, editor.canAddMoreMedia else { return false }
+    let accepted = providers.filter(ComposerImageInput.canAcceptDrop)
+    guard !accepted.isEmpty else { return false }
+    attachPastedImages(accepted, to: editor)
+    return true
+  }
+
+  enum PendingMediaReplacement: Equatable {
+    case video
+    case gif
+    case audio
+    case recordVideo
+
+    var replacementTitle: LocalizedStringResource {
+      switch self {
+      case .video, .recordVideo:
+        return LocalizedStringResource(
+          "Replace Existing Media with Video?",
+          comment: "Confirmation title when attaching video would replace existing media")
+      case .gif:
+        return LocalizedStringResource(
+          "Replace Existing Media with GIF?",
+          comment: "Confirmation title when attaching a GIF would replace existing media")
+      case .audio:
+        return LocalizedStringResource(
+          "Replace Existing Media with Audio?",
+          comment: "Confirmation title when recording audio would replace existing media")
+      }
+    }
+  }
+
   @ViewBuilder
   func mediaAttachmentsSection(vm: PostComposerViewModel) -> some View {
     let hasMedia = hasActiveAttachments(vm: vm)
@@ -71,46 +111,6 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   func unifiedMediaGalleryView(vm: PostComposerViewModel) -> some View {
-    #if os(iOS)
-    MediaGalleryView(
-      mediaItems: Binding(
-        get: { vm.mediaItems },
-        set: { vm.mediaItems = $0 }
-      ),
-      currentEditingMediaId: Binding(
-        get: { vm.currentEditingMediaId },
-        set: { vm.currentEditingMediaId = $0 }
-      ),
-      isAltTextEditorPresented: Binding(
-        get: { vm.isAltTextEditorPresented },
-        set: { vm.isAltTextEditorPresented = $0 }
-      ),
-      maxImagesAllowed: vm.maxImagesAllowed,
-      onAddMore: { presentPhotoPicker(vm: vm) },
-      onRetry: { id in Task { await vm.retryMediaLoading(withId: id) } },
-      onEditImage: { id in
-        guard let index = vm.mediaItems.firstIndex(where: { $0.id == id }) else { return }
-        pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(id) at index \(index)")
-        vm.beginEditingImage(for: id, at: index)
-      },
-      onRemove: { id in
-        pcMediaLogger.info("PostComposerMedia: Removing image \(id)")
-        vm.removeMediaItem(withId: id)
-      },
-      onMoveLeft: { id in vm.moveMediaItemLeft(id: id) },
-      onMoveRight: { id in vm.moveMediaItemRight(id: id) },
-      onPaste: nil,
-      hasClipboardMedia: false,
-      onReorder: { from, to in vm.moveMediaItem(from: from, to: to) },
-      onExternalImageDrop: { datas in
-        let providers: [NSItemProvider] = datas.compactMap { data in
-          if let image = UIImage(data: data) { return NSItemProvider(object: image) }
-          return nil
-        }
-        attachPastedImages(providers, to: vm)
-      }
-    )
-    #else
     MediaGalleryView(
       mediaItems: Binding(
         get: { vm.mediaItems },
@@ -142,7 +142,6 @@ extension PostComposerViewUIKit {
       hasClipboardMedia: false,
       onReorder: { from, to in vm.moveMediaItem(from: from, to: to) }
     )
-    #endif
   }
   
   @ViewBuilder

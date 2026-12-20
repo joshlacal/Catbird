@@ -24,7 +24,7 @@ struct FeedPostRow: View, Identifiable {
     // MARK: - Properties
     
     var viewModel: FeedPostViewModel
-    @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
     var feedTypeIdentifier: String
     var tracksVisibilityForFeedback: Bool = true
     var visibilityContext: PostVisibilityContext = .public
@@ -32,21 +32,21 @@ struct FeedPostRow: View, Identifiable {
     @Environment(AppState.self) private var appState
     @Environment(\.feedInteractionTarget) private var feedInteractionTarget
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
+  @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
     @State private var isSmartFilterRevealed = false
-    @State private var isIntentRevealed = false
 
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
     }
 
     init(
-        viewModel: FeedPostViewModel,
-        navigationPath: Binding<NavigationPath>,
-        feedTypeIdentifier: String,
-        tracksVisibilityForFeedback: Bool = true,
-        visibilityContext: PostVisibilityContext = .public,
-        onHeightInvalidated: (() -> Void)? = nil
-    ) {
+    viewModel: FeedPostViewModel,
+    navigationPath: Binding<CatbirdNavigationPath>,
+    feedTypeIdentifier: String,
+    tracksVisibilityForFeedback: Bool = true,
+    visibilityContext: PostVisibilityContext = .public,
+    onHeightInvalidated: (() -> Void)? = nil
+  ) {
         self.viewModel = viewModel
         self._navigationPath = navigationPath
         self.feedTypeIdentifier = feedTypeIdentifier
@@ -58,31 +58,7 @@ struct FeedPostRow: View, Identifiable {
     
     var body: some View {
         VStack(spacing: 0) {
-            if let ruleText = viewModel.post.intentHiddenRuleText, !isIntentRevealed {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hidden by your rule: \(ruleText)")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
-                        Text("Filtered on-device by intent controls.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        withoutRevealAnimation {
-                            isIntentRevealed = true
-                        }
-                        effectiveInvalidateHeight?()
-                    } label: {
-                        Text("Show", comment: "Button to reveal a post hidden by an on-device intent rule")
-                    }
-                    .buttonStyle(.catbird(.muted, size: .sm))
-                }
-                .padding()
-                .accessibilityElement(children: .combine)
-            } else if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
+            if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
                 HStack(spacing: 12) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .foregroundStyle(.secondary)
@@ -112,8 +88,10 @@ struct FeedPostRow: View, Identifiable {
                     path: $navigationPath
                 )
                 .environment(\.invalidateFeedRowHeight, effectiveInvalidateHeight)
-                .contentShape(Rectangle())
-                .onTapGesture {
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openPost,
+          isEnabled: !isReadOnlyPreview
+        ) {
                     if let fvp = try? viewModel.post.feedViewPost {
                         ThreadManager.storePrefillPost(fvp.post, userDID: appState.userDID)
                     }
@@ -204,7 +182,6 @@ struct FeedPostRow: View, Identifiable {
         #endif
         .onChange(of: viewModel.post.id) { _, _ in
             isSmartFilterRevealed = false
-            isIntentRevealed = false
         }
     }
 }

@@ -6,46 +6,48 @@
 //
 
 import Foundation
-import SwiftUI
-import Petrel
 import OSLog
+import Petrel
+import SwiftUI
 
 struct BookmarksView: View {
   // MARK: - Properties
+
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Binding var path: NavigationPath
-  
-  // State
-  @State private var bookmarks: [AppBskyBookmarkDefs.BookmarkView] = []
-  @State private var isLoading = false
-  @State private var hasLoaded = false
-  @State private var loadError: String?
-  @State private var cursor: String?
-  @State private var hasMoreContent = true
-  
-  // Performance
-  private let logger = Logger(subsystem: "blue.catbird", category: "BookmarksView")
-  
-  private static let baseUnit: CGFloat = 3
+  @Binding var path: CatbirdNavigationPath
+
+  @State private var viewModel = BookmarksViewModel()
 
   // MARK: - Body
+
   var body: some View {
     Group {
-      if !bookmarks.isEmpty {
+      if !viewModel.bookmarks.isEmpty {
         bookmarksListView
-      } else if let loadError, !isLoading {
-        ContentUnavailableStateView(
+      } else if let loadError = viewModel.lastLoadError, !viewModel.isLoading {
+        ErrorStateView(
+          error: loadError,
           title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
-          description: loadError,
-          systemImage: "bookmark.slash",
-          actionTitle: String(localized: "Try Again", comment: "Retry button title")
-        ) {
-          Task { await loadInitialBookmarks() }
-        }
-      } else if hasLoaded && !isLoading {
+          action: String(
+            localized: "load your bookmarks", comment: "Action phrase for error message when loading bookmarks fails"),
+          retryAction: {
+            Task { await viewModel.loadInitialBookmarks(appState: appState) }
+          }
+        )
+      } else if let loadErrorMessage = viewModel.loadError, !viewModel.isLoading {
+        ErrorStateView(
+          message: loadErrorMessage,
+          title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
+          style: .fullScreen,
+          retryAction: {
+            Task { await viewModel.loadInitialBookmarks(appState: appState) }
+          }
+        )
+      } else if viewModel.hasLoaded && !viewModel.isLoading {
         emptyStateView
       } else {
         ProgressView()
@@ -56,18 +58,23 @@ struct BookmarksView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.large)
     #endif
+    .searchable(
+      text: $viewModel.searchText,
+      prompt: Text("Search bookmarks", comment: "Search bar placeholder for saved bookmarks")
+    )
     .toolbar {
-      if !bookmarks.isEmpty,
+      if !viewModel.bookmarks.isEmpty,
          CopilotAvailability.isAvailable,
          !appState.userDID.isEmpty,
-         appState.ageAccess.allows(.generalContent) {
+         appState.ageAccess.allows(.generalContent)
+      {
         ToolbarItem(placement: .primaryAction) {
           Button {
             sceneContext?.presentCopilot(
               context: .bookmarks,
               contextPreview: AskCatbirdContextPreview(
                 countLabel: String(
-                  localized: "\(bookmarks.count) saved",
+                  localized: "\(viewModel.bookmarks.count) saved",
                   comment: "Bookmark count shown in Ask Catbird context header."
                 )
               )
@@ -80,54 +87,211 @@ struct BookmarksView: View {
         }
       }
     }
-    .task {
-      // `.task` restarts each time the screen reappears, such as on the way back
-      // from a bookmarked post; keep the loaded pages and scroll position,
-      // while pruning any posts unbookmarked elsewhere. Pull to refresh reloads.
-      pruneRemovedBookmarks()
-      guard !hasLoaded, bookmarks.isEmpty else { return }
-      await loadInitialBookmarks()
+    .onChange(of: appState.userDID) { _, newDID in
+      viewModel.reset(for: newDID)
+    }
+    .task(id: appState.userDID) {
+      // `.task(id:)` restarts when the account changes or the screen reappears
+      // (e.g., returning from a bookmarked post). Reset immediately on DID change;
+      // otherwise keep loaded pages, search query, and scroll position while pruning
+      // posts unbookmarked elsewhere.
+      if viewModel.activeAccountDID != appState.userDID {
+        viewModel.reset(for: appState.userDID)
+      }
+      Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+        _ = viewModel.pruneRemovedBookmarks(using: appState.postShadowManager)
+      }
+      guard !viewModel.hasLoaded, viewModel.bookmarks.isEmpty, !appState.userDID.isEmpty else {
+        return
+      }
+      await viewModel.loadInitialBookmarks(appState: appState)
     }
     .task(id: appState.userDID) {
       for await (uri, shadow) in await appState.postShadowManager.allShadowUpdates() {
         guard !Task.isCancelled else { break }
         if shadow?.bookmarked == false {
-          removeUnbookmarkedItem(uri: uri)
+          Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+            _ = viewModel.removeUnbookmarkedItem(uri: uri)
+          }
         }
       }
     }
     .refreshable {
-      await refreshBookmarks()
+      await viewModel.refreshBookmarks(appState: appState)
     }
     .background(Color.primaryBackground(themeManager: appState.themeManager, currentScheme: colorScheme))
   }
-  
+
   // MARK: - Empty State
+
   private var emptyStateView: some View {
     CatbirdEmptyState(
       "Nothing Saved Yet",
       message: "Tap the bookmark on any post and it will be kept here for later."
     )
   }
-  
+
+  // MARK: - Filter Bar
+
+  private var filterBarView: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: Space.sm) {
+        ForEach(BookmarksFilter.allCases) { filter in
+          CatbirdChip(
+            title: Text(filter.title),
+            isSelected: viewModel.selectedFilter == filter
+          ) {
+            viewModel.selectedFilter = filter
+          }
+          .accessibilityIdentifier(filter.accessibilityIdentifier)
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.xs)
+    }
+    .catbirdMeasure(.feed)
+    .accessibilityIdentifier("bookmarks.filterBar")
+  }
+
+  // MARK: - Search & Filter Empty State
+
+  private var searchEmptyStateView: some View {
+    VStack(spacing: Space.md) {
+      if !viewModel.trimmedSearchText.isEmpty {
+        ContentUnavailableView.search(text: viewModel.trimmedSearchText)
+      } else {
+        ContentUnavailableView(
+          String(
+            localized: "No Matching Bookmarks",
+            comment: "Empty state title when no loaded bookmarks match the selected filter"
+          ),
+          systemImage: viewModel.selectedFilter.systemImage,
+          description: Text(
+            filterEmptyDescription(
+              noun: viewModel.selectedFilter.emptyDescriptionNoun,
+              loadedCount: viewModel.bookmarks.count
+            )
+          )
+        )
+      }
+
+      if viewModel.hasMoreContent {
+        Button {
+          Task { await viewModel.loadMoreBookmarks(appState: appState) }
+        } label: {
+          if viewModel.isLoadingMore {
+            ProgressView()
+              .controlSize(.small)
+          } else {
+            Text(
+              "Load Older Bookmarks",
+              comment: "Button title to fetch older bookmark pages when search or filter has no matches"
+            )
+          }
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+        .disabled(viewModel.isLoadingMore)
+        .accessibilityIdentifier("bookmarks.emptySearch.loadOlder")
+      }
+    }
+    .padding(.vertical, Space.xxl)
+    .padding(.horizontal, Space.screenMargin)
+    .frame(maxWidth: .infinity)
+  }
+
+  // MARK: - Inline Filtered Footer
+
+  private var filteredFooterView: some View {
+    HStack(spacing: Space.md) {
+      Text(
+        filteredFooterSummaryText(
+          matchCount: viewModel.filteredBookmarks.count,
+          loadedCount: viewModel.bookmarks.count
+        )
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(theme.text(.secondary))
+
+      Spacer(minLength: Space.sm)
+
+      Button {
+        Task { await viewModel.loadMoreBookmarks(appState: appState) }
+      } label: {
+        if viewModel.isLoadingMore {
+          ProgressView()
+            .controlSize(.small)
+        } else {
+          Text(
+            "Load Older Bookmarks",
+            comment: "Inline footer action to load older bookmark pages while searching or filtering"
+          )
+        }
+      }
+      .buttonStyle(.catbird(.quiet, size: .sm))
+      .disabled(viewModel.isLoadingMore)
+      .accessibilityIdentifier("bookmarks.filteredFooter.loadOlder")
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.md)
+    .catbirdCard(.panel, radius: .md)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
+    .catbirdMeasure(.feed)
+    .accessibilityIdentifier("bookmarks.filteredFooter")
+  }
+
+  private func filterEmptyDescription(noun: String, loadedCount: Int) -> String {
+    String(
+      localized: "No \(noun) found in \(loadedCount) loaded bookmarks.",
+      comment: "Empty state description when a bookmark filter has no matches in loaded bookmarks"
+    )
+  }
+
+  private func filteredFooterSummaryText(matchCount: Int, loadedCount: Int) -> String {
+    if matchCount == 1 {
+      return String(
+        localized: "Showing 1 match in \(loadedCount) loaded",
+        comment: "Inline footer count when 1 bookmark matches active search or filter"
+      )
+    }
+    return String(
+      localized: "Showing \(matchCount) matches in \(loadedCount) loaded",
+      comment: "Inline footer count when multiple bookmarks match active search or filter"
+    )
+  }
+
   // MARK: - Bookmarks List
+
   private var bookmarksListView: some View {
-    PostListCollectionView(
-      bookmarks: bookmarks,
-      hasMore: hasMoreContent,
-      isLoadingMore: isLoading,
-      footerState: hasMoreContent ? (isLoading ? .loading : .hidden) : .hidden,
-      onLoadMore: { await loadMoreBookmarks() },
-      onRefresh: { await refreshBookmarks() },
-      onRemoveBookmark: removeBookmark,
+    let isFiltering = viewModel.isFiltering
+    let showInlineFooter = isFiltering
+      && viewModel.hasMoreContent
+      && !viewModel.filteredBookmarks.isEmpty
+
+    return PostListCollectionView(
+      bookmarks: viewModel.filteredBookmarks,
+      pinnedHeaderView: AnyView(filterBarView),
+      emptyView: viewModel.hasNoSearchResults ? AnyView(searchEmptyStateView) : nil,
+      footerView: showInlineFooter ? AnyView(filteredFooterView) : nil,
+      hasMore: isFiltering ? false : viewModel.hasMoreContent,
+      isLoadingMore: viewModel.isLoadingMore,
+      footerState: isFiltering
+        ? .hidden
+        : (viewModel.hasMoreContent ? (viewModel.isLoadingMore ? .loading : .hidden) : .hidden),
+      onLoadMore: { await viewModel.loadMoreBookmarks(appState: appState) },
+      onRefresh: { await viewModel.refreshBookmarks(appState: appState) },
+      onRemoveBookmark: { bookmark in
+        await viewModel.removeBookmark(bookmark, appState: appState)
+      },
       appState: appState,
       accessibilityIdentifier: "bookmarks.posts"
     ) { bookmarkView in
       bookmarkRowView(bookmarkView)
     }
   }
-  
+
   // MARK: - Bookmark Row
+
   /// Matches the main feed: the same post component, spacing, and full-width hairline divider.
   @ViewBuilder
   private func bookmarkRowView(_ bookmarkView: AppBskyBookmarkDefs.BookmarkView) -> some View {
@@ -147,8 +311,8 @@ struct BookmarksView: View {
           variant: .feed,
           path: $path
         )
-        .padding(.vertical, BookmarksView.baseUnit * 3)
-        .padding(.horizontal, BookmarksView.baseUnit * 4)
+        .padding(.vertical, Space.md)
+        .padding(.horizontal, Space.lg)
         .catbirdMeasure(.feed)
 
       case .appBskyFeedDefsNotFoundPost:
@@ -165,10 +329,10 @@ struct BookmarksView: View {
   }
 
   private var unavailablePostRow: some View {
-    HStack(spacing: BookmarksView.baseUnit * 3) {
+    HStack(spacing: Space.md) {
       Image(systemName: "exclamationmark.triangle")
         .foregroundStyle(.secondary)
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text("Post unavailable")
           .appFont(AppTextRole.subheadline.weight(.semibold))
         Text("It may have been deleted. Swipe to remove this bookmark.")
@@ -177,179 +341,19 @@ struct BookmarksView: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.vertical, BookmarksView.baseUnit * 4)
-    .padding(.horizontal, BookmarksView.baseUnit * 5)
+    .padding(.vertical, Space.md)
+    .padding(.horizontal, Space.lg)
     .catbirdMeasure(.feed)
     .accessibilityElement(children: .combine)
   }
-  
-  // MARK: - Data Loading
-  
-  /// Loads initial bookmarks
-  private func loadInitialBookmarks() async {
-    guard !isLoading else { return }
-    guard let client = appState.atProtoClient else {
-      loadError = String(
-        localized: "Couldn’t load your bookmarks. Sign in again and try again.",
-        comment: "Error message when bookmarks cannot be loaded due to missing session"
-      )
-      return
-    }
-    
-    isLoading = true
-    loadError = nil
-    
-    do {
-      let (fetchedBookmarks, nextCursor) = try await appState.bookmarksManager.fetchBookmarks(
-        client: client,
-        limit: 50,
-        cursor: nil
-      )
-      
-      await MainActor.run {
-        self.bookmarks = fetchedBookmarks
-        self.cursor = nextCursor
-        // If we got no bookmarks OR no cursor, there's no more content
-        self.hasMoreContent = nextCursor != nil && !fetchedBookmarks.isEmpty
-        self.hasLoaded = true
-        self.isLoading = false
-      }
-      
-      logger.info("Loaded \(fetchedBookmarks.count) initial bookmarks")
-      
-    } catch {
-      await MainActor.run {
-        // A load cancelled by leaving the screen isn't an error; it reruns on return.
-        if !Task.isCancelled {
-          self.loadError = UserFacingError.message(for: error, action: "load your bookmarks")
-        }
-        self.isLoading = false
-      }
-      logger.error("Failed to load initial bookmarks: \(error)")
-    }
-  }
-  
-  /// Refreshes bookmarks from the beginning
-  private func refreshBookmarks() async {
-    guard let client = appState.atProtoClient else { return }
-    
-    do {
-      let (fetchedBookmarks, nextCursor) = try await appState.bookmarksManager.fetchBookmarks(
-        client: client,
-        limit: 50,
-        cursor: nil
-      )
-      
-      await MainActor.run {
-        self.bookmarks = fetchedBookmarks
-        self.cursor = nextCursor
-        // If we got no bookmarks OR no cursor, there's no more content
-        self.hasMoreContent = nextCursor != nil && !fetchedBookmarks.isEmpty
-        self.hasLoaded = true
-        self.loadError = nil
-      }
-      
-      logger.info("Refreshed bookmarks: \(fetchedBookmarks.count) items")
-      
-    } catch {
-      showFailureToast(for: error, action: "refresh your bookmarks")
-      logger.error("Failed to refresh bookmarks: \(error)")
-    }
-  }
-  
-  /// Loads more bookmarks for pagination
-  private func loadMoreBookmarks() async {
-    guard hasMoreContent, !isLoading else { return }
-    guard let client = appState.atProtoClient else { return }
-    isLoading = true
-    defer { isLoading = false }
-    
-    do {
-      let (moreBookmarks, nextCursor) = try await appState.bookmarksManager.fetchBookmarks(
-        client: client,
-        limit: 50,
-        cursor: cursor
-      )
-      
-      await MainActor.run {
-        self.bookmarks.append(contentsOf: moreBookmarks)
-        self.cursor = nextCursor
-        // If we got no bookmarks OR no cursor, there's no more content
-        self.hasMoreContent = nextCursor != nil && !moreBookmarks.isEmpty
-      }
-      
-      logger.info("Loaded \(moreBookmarks.count) more bookmarks")
-      
-    } catch {
-      await MainActor.run {
-        // Stop the footer from retrying in a loop; pull to refresh starts over.
-        self.hasMoreContent = false
-      }
-      showFailureToast(for: error, action: "load more bookmarks")
-      logger.error("Failed to load more bookmarks: \(error)")
-    }
-  }
-
-  /// Removes a bookmark optimistically, restoring the row if the request fails.
-  private func removeBookmark(_ bookmarkView: AppBskyBookmarkDefs.BookmarkView) async -> Bool {
-    guard let client = appState.atProtoClient,
-          let index = bookmarks.firstIndex(where: { $0.subject.uri == bookmarkView.subject.uri })
-    else { return false }
-
-    let postUri = bookmarkView.subject.uri
-    let postUriString = postUri.uriString()
-    withAnimation { _ = bookmarks.remove(at: index) }
-    await appState.postShadowManager.setBookmarked(postUri: postUriString, isBookmarked: false)
-
-    do {
-      try await appState.bookmarksManager.deleteBookmark(postUri: postUri, client: client)
-      appState.toastManager.show(
-        ToastItem(
-          message: String(localized: "Bookmark removed", comment: "Toast shown when a post is removed from bookmarks"),
-          icon: "bookmark"
-        )
-      )
-      return true
-    } catch {
-      withAnimation { bookmarks.insert(bookmarkView, at: min(index, bookmarks.count)) }
-      await appState.postShadowManager.setBookmarked(postUri: postUriString, isBookmarked: true)
-      showFailureToast(for: error, action: "remove this bookmark")
-      logger.error("Failed to remove bookmark: \(error)")
-      return false
-    }
-  }
-
-  private func pruneRemovedBookmarks() {
-    guard !bookmarks.isEmpty else { return }
-    let removedURIs = Set(
-      bookmarks.compactMap { bookmark -> String? in
-        let uri = bookmark.subject.uri.uriString()
-        return appState.postShadowManager.getShadow(forUri: uri)?.bookmarked == false ? uri : nil
-      }
-    )
-    guard !removedURIs.isEmpty else { return }
-    Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
-      bookmarks.removeAll { removedURIs.contains($0.subject.uri.uriString()) }
-    }
-  }
-
-  private func removeUnbookmarkedItem(uri: String) {
-    guard bookmarks.contains(where: { $0.subject.uri.uriString() == uri }) else { return }
-    Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
-      bookmarks.removeAll { $0.subject.uri.uriString() == uri }
-    }
-  }
-
-  private func showFailureToast(for error: Error, action: String) {
-    guard let message = UserFacingError.message(for: error, action: action) else { return }
-    appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
-  }
 }
 
+#if DEBUG
 #Preview("BookmarksView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     BookmarksView(path: $path)
   }
   .previewWithAuthenticatedState()
 }
+#endif

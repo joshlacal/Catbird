@@ -75,8 +75,22 @@ final class TrendingTopicCardView: TrendingCardControl {
   var startedImageRequestCountForTesting: Int {
     (fanSlots + participantSlots).reduce(0) { $0 + $1.startedRequestCountForTesting }
   }
+  private struct AppliedSignature: Equatable {
+    let trendLink: String
+    let topicLayout: TrendingInterstitialLayoutInput.Topic
+    let cardLayout: TrendingTopicCardLayout
+    let size: CGSize
+    let typographyKey: Int
+    let isRightToLeft: Bool
+    let reduceMotion: Bool
+    let symbol: String
+    let tint: TrendingTopicCategoryStyle.Tint
+    let mediaCount: Int
+  }
+
   private(set) var trendLink: String?
   private(set) var appliedAllowsImageLoading: Bool?
+  private var appliedSignature: AppliedSignature?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -119,13 +133,27 @@ final class TrendingTopicCardView: TrendingCardControl {
     reduceMotion: Bool,
     images: TrendingTopicImages
   ) {
-    if let applied = trendLink, applied == topic.trend.link, bounds.size == size {
+    let signature = AppliedSignature(
+      trendLink: topic.item.previewKey,
+      topicLayout: topic.layout,
+      cardLayout: layout,
+      size: size,
+      typographyKey: t.generationKey,
+      isRightToLeft: rtl,
+      reduceMotion: reduceMotion,
+      symbol: topic.symbol,
+      tint: topic.tint,
+      mediaCount: topic.media.count
+    )
+    if appliedSignature == signature {
       updateImageLoading(for: topic, images: images)
       return
     }
-    trendLink = topic.trend.link
+    appliedSignature = signature
+    trendLink = topic.item.previewKey
     appliedAllowsImageLoading = images.allowsImageLoading
     accessibilityLabel = topic.accessibilityLabel
+    accessibilityHint = topic.item.accessibilityHintText
     func place(_ view: UIView, _ frame: CGRect) {
       let frame = rtl ? CGRect(x: size.width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height) : frame
       // Labels draw lines with a constant line height ("Tight") lower, where SwiftUI's `Text` does.

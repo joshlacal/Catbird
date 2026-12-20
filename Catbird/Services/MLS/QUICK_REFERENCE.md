@@ -1,5 +1,7 @@
 # MLS API Client - Quick Reference
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Initialization
 
 ```swift

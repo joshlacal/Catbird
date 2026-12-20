@@ -249,17 +249,9 @@ public extension PlatformColor {
     /// System mint color (cross-platform)
     static var platformSystemMint: PlatformColor {
         #if os(iOS)
-        if #available(iOS 15.0, *) {
-            return UIColor.systemMint
-        } else {
-            return UIColor.systemTeal
-        }
+        return UIColor.systemMint
         #elseif os(macOS)
-        if #available(macOS 12.0, *) {
-            return NSColor.systemMint
-        } else {
-            return NSColor.systemTeal
-        }
+        return NSColor.systemMint
         #endif
     }
     
@@ -736,54 +728,6 @@ public extension PlatformColor {
         return dynamicColor(light: lightBase, dark: darkBase)
         #endif
     }
-}
-
-// MARK: - Platform Color Constants
-
-@available(*, deprecated, message: "Use CatbirdTheme / Brand.color")
-public struct PlatformColorConstants {
-    
-    // MARK: - Catbird Brand Colors
-    
-    /// Catbird primary blue color
-    public static let catbirdBlue = PlatformColor(platformRed: 29, green: 161, blue: 242)
-    
-    /// Catbird secondary blue color (darker)
-    public static let catbirdBlueDark = PlatformColor(platformRed: 26, green: 140, blue: 216)
-    
-    /// Catbird accent color
-    public static let catbirdAccent = PlatformColor(platformRed: 255, green: 122, blue: 0)
-    
-    /// Catbird error color
-    public static let catbirdError = PlatformColor(platformRed: 244, green: 67, blue: 54)
-    
-    /// Catbird success color
-    public static let catbirdSuccess = PlatformColor(platformRed: 76, green: 175, blue: 80)
-    
-    /// Catbird warning color
-    public static let catbirdWarning = PlatformColor(platformRed: 255, green: 193, blue: 7)
-    
-    // MARK: - Social Media Colors
-    
-    /// Bluesky brand color
-    public static let blueskyBlue = PlatformColor(platformRed: 0, green: 133, blue: 255)
-    
-    /// Twitter/X brand color (legacy)
-    public static let twitterBlue = PlatformColor(platformRed: 29, green: 161, blue: 242)
-    
-    /// Mastodon brand color
-    public static let mastodonPurple = PlatformColor(platformRed: 99, green: 100, blue: 255)
-    
-    // MARK: - Accessibility Colors
-    
-    /// High contrast text color
-    public static let highContrastText = PlatformColor.black
-    
-    /// High contrast background color
-    public static let highContrastBackground = PlatformColor.white
-    
-    /// Reduced transparency background
-    public static let reducedTransparencyBackground = PlatformColor.platformSystemBackground
 }
 
 // MARK: - Color Theme Support

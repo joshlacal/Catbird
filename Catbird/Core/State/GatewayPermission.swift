@@ -26,9 +26,51 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
   /// Scope for publishing Web Tiles (`ing.dasl.masl` records) via progressive upgrade.
   case webTiles = "repo:ing.dasl.masl?action=create"
 
+  /// Bluesky app permissions for the Blacksky AppView preset. Sign-in grants the
+  /// Bluesky AppView only, because a permission set names one service audience.
+  case blackskyAppView = "include:app.bsky.authFullApp?aud=did:web:api.blacksky.community%23bsky_appview"
+
+  /// Bluesky app permissions for the Eurosky AppView preset.
+  case euroskyAppView = "include:app.bsky.authFullApp?aud=did:web:api.eurosky.network%23bsky_appview"
+
   /// The raw OAuth scope string requested from the authorization server.
   public var scopeString: String {
     rawValue
+  }
+
+  /// The permission an AppView service DID needs on a granular session, or nil when sign-in
+  /// already covers it (the Bluesky AppView) or no upgrade can grant it (a custom DID).
+  public static func appViewPermission(forServiceDID did: String) -> GatewayPermission? {
+    switch did {
+    case "did:web:api.blacksky.community#bsky_appview": .blackskyAppView
+    case "did:web:api.eurosky.network#bsky_appview": .euroskyAppView
+    default: nil
+    }
+  }
+
+  /// Whether `grantedScopes` covers this permission beyond an exact match. A
+  /// pre-permissions `transition:generic` session already reaches every AppView, and a
+  /// server may return a permission set expanded into concrete `rpc:` scopes for its
+  /// audience instead of the `include:` string that was requested.
+  public func isGranted(by grantedScopes: Set<String>) -> Bool {
+    if grantedScopes.contains(rawValue) { return true }
+    guard let audience = appViewAudience else { return false }
+    if grantedScopes.contains("transition:generic") { return true }
+    let encodedAudience = "aud=" + audience.replacingOccurrences(of: "#", with: "%23")
+    return grantedScopes.contains { scope in
+      scope.hasPrefix("rpc")
+        && scope.split(separator: "&").contains { $0.hasSuffix(encodedAudience) || $0.hasSuffix("aud=" + audience) }
+        && scope.contains("lxm=app.bsky.")
+    }
+  }
+
+  /// The AppView service DID an `include:app.bsky.authFullApp` permission is for.
+  private var appViewAudience: String? {
+    switch self {
+    case .blackskyAppView: "did:web:api.blacksky.community#bsky_appview"
+    case .euroskyAppView: "did:web:api.eurosky.network#bsky_appview"
+    default: nil
+    }
   }
 
   /// The fixed callback URL redirected by the Nest gateway on completion of scope upgrade.
@@ -88,3 +130,36 @@ public enum GatewayPermissionError: LocalizedError, Equatable, Sendable {
   }
 }
 
+/// An encrypted Circle keeps its keys in the encrypted-chat mailbox. Ask for both
+/// capabilities together so approving the Circle never replaces chat access.
+enum EncryptedSpacePermissions {
+  static let chat = Set(CatbirdOAuthScopes.requiredSpacesScopes).subtracting(["atproto"])
+  static let encryptedCircle = chat.union([GatewayPermission.circleEncryptedSpaces.rawValue])
+
+  /// A rejected session cannot rely on offline grants. Rate limits and network
+  /// failures tell us nothing about the credential and leave its last answer intact.
+  static func sessionRejected(_ error: Error) -> Bool {
+    switch GatewaySignInFailure(error) {
+    case .httpStatus(401), .sessionUnusable: return true
+    default: return false
+    }
+  }
+
+  static func missing(_ required: Set<String>, in granted: Set<String>, for did: String) -> Set<String> {
+    required.filter { !GatewayScopeGrantMatching.grants(granted, cover: $0, accountDID: did) }
+  }
+
+  /// Include only the direct successors of grants held by this account.
+  static func replacements(in granted: Set<String>, for did: String) -> Set<String> {
+    Set(
+      CatbirdGatewayConfiguration.retiredChatGrants.compactMap { old, successor in
+        GatewayScopeGrantMatching.grants(granted, cover: old, accountDID: did) ? successor : nil
+      })
+  }
+
+  /// The gateway retires the old mailbox and conversation scopes together. Request all
+  /// their replacements in the same chat consent, even if only one was reported missing.
+  static func chatUpgrade(_ requested: Set<String>, granted: Set<String>, for did: String) -> Set<String> {
+    replacements(in: granted, for: did).isEmpty ? requested : requested.union(chat)
+  }
+}

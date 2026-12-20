@@ -23,7 +23,7 @@ struct StarterPackView: View {
     @State private var starterPack: AppBskyGraphDefs.StarterPackView?
     @State private var isLoading = true
     @State private var error: Error?
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
     @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
@@ -163,7 +163,9 @@ struct StarterPackView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will create a new independent curated list containing all the members in this starter pack. You can edit the list name and description before saving.")
+      Text(
+        "This will create a new independent curated list containing the visible members of this starter pack. You can edit the list name and description before saving."
+      )
         }
         .confirmationDialog(
             "Delete this starter pack?",
@@ -417,6 +419,21 @@ struct StarterPackView: View {
             statsView(pack)
             
             followAllButton(pack)
+
+      if let list = pack.list,
+        let target = ReferenceListOptOutTarget(
+          viewer: appState.userDID, creator: pack.creator.did.didString(),
+          list: list.uri, purpose: list.purpose, indexedRecord: list.viewer?.referenceListOptOut
+        )
+      {
+        ReferenceListOptOutButton(target: target) {
+          if let client = appState.atProtoClient {
+            await loadProfileList(client: client, listUri: list.uri, cursor: nil)
+          }
+        }
+        .id(target.list.uriString() + target.viewer)
+        .padding(.horizontal, Space.screenMargin)
+      }
             
             if let error = followAllError {
                 CatbirdNotice(
@@ -526,7 +543,7 @@ struct StarterPackView: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
         .background(Color.systemGray6)
-        .cornerRadius(12)
+    .catbirdClip(.md)
         .padding(.horizontal)
     }
     
@@ -551,6 +568,7 @@ struct StarterPackView: View {
     
     /// Whether Follow All would follow this member, taking follows changed on this screen into account.
     private func isEligibleForFollowAll(_ item: AppBskyGraphDefs.ListItemView, currentDID: String) -> Bool {
+    guard item.subjectOptedOut != true else { return false }
         let subject = item.subject
         let did = subject.did.didString()
         if did == currentDID || isFollowed(subject) { return false }
@@ -748,6 +766,9 @@ struct StarterPackView: View {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                             
+              if item.subjectOptedOut == true {
+                CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+              }
                             if let description = subject.description, !description.isEmpty {
                                 Text(description)
                                     .appFont(AppTextRole.caption)
@@ -761,7 +782,7 @@ struct StarterPackView: View {
                 
                 Spacer()
                 
-                if !isSelf {
+        if !isSelf && item.subjectOptedOut != true {
                     FollowButton(state: isFollowing ? .following : .notFollowing, size: .compact) {
                         Task {
                             await toggleMemberFollow(did: didString, isFollowing: isFollowing)
@@ -799,6 +820,18 @@ struct StarterPackView: View {
             }
         } catch {
             logger.error("Error toggling follow for \(did): \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: isFollowing
+                    ? String(
+                        localized: "unfollow this account",
+                        comment: "Action phrase when unfollowing an account fails."
+                    )
+                    : String(
+                        localized: "follow this account",
+                        comment: "Action phrase when following an account fails."
+                    )
+            )
         }
     }
     
@@ -1051,8 +1084,9 @@ private struct StarterPackInlineTitleModifier: ViewModifier {
     }
 }
 
+#if DEBUG
 #Preview("StarterPackView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     StarterPackView(
       uri: #atURI("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.graph.starterpack/example"),
@@ -1061,3 +1095,4 @@ private struct StarterPackInlineTitleModifier: ViewModifier {
   }
   .previewWithAuthenticatedState()
 }
+#endif

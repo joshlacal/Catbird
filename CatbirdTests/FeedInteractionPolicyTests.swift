@@ -3,6 +3,7 @@
 //  CatbirdTests
 //
 
+import CoreFoundation
 import Foundation
 import Petrel
 import Testing
@@ -221,5 +222,289 @@ struct FeedInteractionPolicyTests {
     now = now.addingTimeInterval(FeedGeneratorInfoCache.timeToLive + 1)
     cache.updateLikeState(forFeedURI: Self.thirdPartyURI, likeURI: likeURI, likeCount: 12)
     #expect(cache.generator(for: Self.thirdPartyURI) == nil)
+  }
+}
+
+@Suite("Custom feed metadata loading", .serialized)
+@MainActor
+struct CustomFeedMetadataLoadingTests {
+  private static let feedAURI = "at://did:plc:creator123/app.bsky.feed.generator/cats"
+  private static let feedBURI = "at://did:plc:creator123/app.bsky.feed.generator/dogs"
+
+  @Test("Custom feed load publishes posts before slow generator metadata finishes")
+  func customFeedPublishesPostsBeforeSlowMetadata() async throws {
+    let server = CustomFeedMetadataStubProtocol.makeServer()
+    defer {
+      server.releaseHeldGeneratorRequests()
+      CustomFeedMetadataStubProtocol.release(server)
+    }
+    server.configureGenerator(uri: Self.feedAURI, status: 200, acceptsInteractions: true, isHeld: true)
+
+    let (appState, model) = try await makeModel(server: server, did: "did:plc:customfeedslowmeta")
+    defer { appState.cleanup() }
+
+    let uriA = try ATProtocolURI(uriString: Self.feedAURI)
+    await model.loadFeed(fetch: .feed(uriA), forceRefresh: true)
+
+    // Posts are published immediately even while getFeedGenerator is still held.
+    #expect(model.posts.count == 1)
+    #expect(model.hasLoadedInitialResponse)
+    #expect(model.error == nil)
+    #expect(model.generatorInteractionInfo == nil)
+    #expect(FeedInteractionPolicy.target(for: .feed(uriA), info: model.generatorInteractionInfo) == nil)
+
+    try await Self.waitUntil("getFeedGenerator to reach the stub server") {
+      server.heldGeneratorRequestCount == 1
+    }
+    server.releaseHeldGeneratorRequests()
+
+    try await Self.waitUntil("generatorInteractionInfo to resolve") {
+      model.generatorInteractionInfo != nil
+    }
+    #expect(model.generatorInteractionInfo?.feedURI == Self.feedAURI)
+    #expect(model.generatorInteractionInfo?.acceptsInteractions == true)
+    #expect(appState.feedGeneratorInfoCache.info(for: Self.feedAURI) == model.generatorInteractionInfo)
+    #expect(FeedInteractionPolicy.target(for: .feed(uriA), info: model.generatorInteractionInfo) != nil)
+  }
+
+  @Test("Custom feed load publishes posts when generator metadata fails")
+  func customFeedPublishesPostsWhenMetadataFails() async throws {
+    let server = CustomFeedMetadataStubProtocol.makeServer()
+    defer {
+      server.releaseHeldGeneratorRequests()
+      CustomFeedMetadataStubProtocol.release(server)
+    }
+    server.configureGenerator(uri: Self.feedAURI, status: 500, acceptsInteractions: true, isHeld: false)
+
+    let (appState, model) = try await makeModel(server: server, did: "did:plc:customfeedfailedmeta")
+    defer { appState.cleanup() }
+
+    let uriA = try ATProtocolURI(uriString: Self.feedAURI)
+    await model.loadFeed(fetch: .feed(uriA), forceRefresh: true)
+
+    #expect(model.posts.count == 1)
+    #expect(model.hasLoadedInitialResponse)
+    #expect(model.error == nil)
+    #expect(model.generatorInteractionInfo == nil)
+    #expect(FeedInteractionPolicy.target(for: .feed(uriA), info: model.generatorInteractionInfo) == nil)
+  }
+
+  @Test("Switching feeds ignores a late generator metadata response from the previous feed")
+  func feedSwitchIgnoresLateGeneratorMetadata() async throws {
+    let server = CustomFeedMetadataStubProtocol.makeServer()
+    defer {
+      server.releaseHeldGeneratorRequests()
+      CustomFeedMetadataStubProtocol.release(server)
+    }
+    server.configureGenerator(uri: Self.feedAURI, status: 200, acceptsInteractions: true, isHeld: true)
+    server.configureGenerator(uri: Self.feedBURI, status: 200, acceptsInteractions: false, isHeld: false)
+
+    let (appState, model) = try await makeModel(server: server, did: "did:plc:customfeedswitchmeta")
+    defer { appState.cleanup() }
+
+    let uriA = try ATProtocolURI(uriString: Self.feedAURI)
+    let uriB = try ATProtocolURI(uriString: Self.feedBURI)
+
+    await model.loadFeed(fetch: .feed(uriA), forceRefresh: true)
+    try await Self.waitUntil("feed A getFeedGenerator to reach the stub server") {
+      server.heldGeneratorRequestCount == 1
+    }
+
+    await model.loadFeed(fetch: .feed(uriB), forceRefresh: true)
+    server.releaseHeldGeneratorRequests()
+
+    try await Self.waitUntil("feed B generatorInteractionInfo to resolve") {
+      model.generatorInteractionInfo?.feedURI == Self.feedBURI
+    }
+    #expect(model.generatorInteractionInfo?.acceptsInteractions == false)
+    #expect(FeedInteractionPolicy.target(for: .feed(uriB), info: model.generatorInteractionInfo) == nil)
+    #expect(appState.feedGeneratorInfoCache.info(for: Self.feedAURI) == nil)
+  }
+
+  // MARK: - Helpers
+
+  private func makeModel(
+    server: CustomFeedMetadataStubServer,
+    did: String
+  ) async throws -> (AppState, FeedModel) {
+    let client = try await ModerationStateNetworkHook.withProtocol(CustomFeedMetadataStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let appState = AppState(
+      userDID: did,
+      client: client,
+      regulatoryChecker: PreviewOfflineAgeChecker()
+    )
+    let model = FeedModel(
+      feedManager: FeedManager(client: client, fetchType: .timeline),
+      appState: appState
+    )
+    return (appState, model)
+  }
+
+  private struct TimedOut: Error {}
+
+  private static func waitUntil(
+    _ what: String,
+    timeout: Duration = .seconds(5),
+    _ condition: () -> Bool
+  ) async throws {
+    for _ in 0..<Int(timeout / .milliseconds(10)) {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("Timed out waiting for \(what)")
+    throw TimedOut()
+  }
+}
+
+private final class CustomFeedMetadataStubServer: @unchecked Sendable {
+  struct GeneratorConfig {
+    let status: Int
+    let acceptsInteractions: Bool
+    let isHeld: Bool
+  }
+
+  struct Reply {
+    let status: Int
+    let body: Data
+    let isHeld: Bool
+  }
+
+  private static let cid = "bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm"
+  private static let indexedAt = "2026-10-15T00:00:00.000Z"
+  private static let creator = #"{"did":"did:plc:creator123","handle":"creator.example.com"}"#
+
+  let port: Int
+  private let lock = NSLock()
+  private var generatorConfigs: [String: GeneratorConfig] = [:]
+  private var heldReplies: [@Sendable () -> Void] = []
+  private var heldGeneratorRequests = 0
+
+  init(port: Int) { self.port = port }
+
+  var baseURL: URL { URL(string: "https://127.0.0.1:\(port)")! }
+  var heldGeneratorRequestCount: Int { lock.withLock { heldGeneratorRequests } }
+
+  func configureGenerator(uri: String, status: Int, acceptsInteractions: Bool, isHeld: Bool) {
+    lock.withLock {
+      generatorConfigs[uri] = GeneratorConfig(
+        status: status,
+        acceptsInteractions: acceptsInteractions,
+        isHeld: isHeld
+      )
+    }
+  }
+
+  func reply(for url: URL) -> Reply {
+    switch url.path {
+    case "/xrpc/app.bsky.actor.getPreferences":
+      return Reply(status: 200, body: Data(#"{"preferences":[]}"#.utf8), isHeld: false)
+    case "/xrpc/app.bsky.feed.getFeed":
+      let body = #"{"feed":[{"post":{"uri":"at://did:plc:creator123/app.bsky.feed.post/p1","cid":"\#(Self.cid)","author":\#(Self.creator),"record":{"$type":"app.bsky.feed.post","text":"Custom feed post","createdAt":"\#(Self.indexedAt)"},"indexedAt":"\#(Self.indexedAt)"}}]}"#
+      return Reply(status: 200, body: Data(body.utf8), isHeld: false)
+    case "/xrpc/app.bsky.feed.getFeedGenerator":
+      let feedURI = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+        .queryItems?.first(where: { $0.name == "feed" })?.value ?? ""
+      let config = lock.withLock {
+        generatorConfigs[feedURI] ?? GeneratorConfig(status: 200, acceptsInteractions: true, isHeld: false)
+      }
+      guard config.status == 200 else {
+        return Reply(
+          status: config.status,
+          body: Data(#"{"error":"InternalServerError","message":"stub failure"}"#.utf8),
+          isHeld: config.isHeld
+        )
+      }
+      let accepts = config.acceptsInteractions ? "true" : "false"
+      let body = #"{"view":{"uri":"\#(feedURI)","cid":"\#(Self.cid)","did":"did:web:feeds.example.com","creator":\#(Self.creator),"displayName":"Stub Feed","acceptsInteractions":\#(accepts),"indexedAt":"\#(Self.indexedAt)"},"isOnline":true,"isValid":true}"#
+      return Reply(status: 200, body: Data(body.utf8), isHeld: config.isHeld)
+    default:
+      return Reply(status: 404, body: Data(#"{"error":"NotFound"}"#.utf8), isHeld: false)
+    }
+  }
+
+  func hold(_ answer: @escaping @Sendable () -> Void) {
+    lock.withLock {
+      heldGeneratorRequests += 1
+      heldReplies.append(answer)
+    }
+  }
+
+  func releaseHeldGeneratorRequests() {
+    let replies = lock.withLock {
+      defer { heldReplies.removeAll() }
+      return heldReplies
+    }
+    replies.forEach { $0() }
+  }
+}
+
+private final class CustomFeedMetadataStubProtocol: URLProtocol, @unchecked Sendable {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var servers: [Int: CustomFeedMetadataStubServer] = [:]
+  nonisolated(unsafe) private static var nextPort = 48_000
+
+  static func makeServer() -> CustomFeedMetadataStubServer {
+    lock.withLock {
+      nextPort += 1
+      let server = CustomFeedMetadataStubServer(port: nextPort)
+      servers[nextPort] = server
+      return server
+    }
+  }
+
+  static func release(_ server: CustomFeedMetadataStubServer) {
+    lock.withLock { _ = servers.removeValue(forKey: server.port) }
+  }
+
+  override static func canInit(with request: URLRequest) -> Bool {
+    ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
+  }
+
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  private let stateLock = NSLock()
+  private var isStopped = false
+
+  override func startLoading() {
+    guard let url = request.url, url.host == "127.0.0.1", let port = url.port,
+          let server = Self.lock.withLock({ Self.servers[port] })
+    else {
+      client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+      return
+    }
+    let reply = server.reply(for: url)
+    guard reply.isHeld else {
+      answer(url: url, status: reply.status, body: reply.body)
+      return
+    }
+    nonisolated(unsafe) let runLoop = CFRunLoopGetCurrent()
+    server.hold { [self] in
+      CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+        guard !self.stateLock.withLock({ self.isStopped }) else { return }
+        self.answer(url: url, status: reply.status, body: reply.body)
+      }
+      CFRunLoopWakeUp(runLoop)
+    }
+  }
+
+  override func stopLoading() {
+    stateLock.withLock { isStopped = true }
+  }
+
+  private func answer(url: URL, status: Int, body: Data) {
+    guard let response = HTTPURLResponse(
+      url: url,
+      statusCode: status,
+      httpVersion: nil,
+      headerFields: ["Content-Type": "application/json"]
+    ) else {
+      client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+      return
+    }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: body)
+    client?.urlProtocolDidFinishLoading(self)
   }
 }

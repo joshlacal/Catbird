@@ -32,10 +32,13 @@ import SwiftUI
   /// loaded. Not observed for the same reason as `isAvatarLoaded`.
   @ObservationIgnored var initialLoadComplete = false
   var postError: PostViewError?  // Error state tracking
+  var revisionSheet: PostRevisionSheet?
   var showDeleteConfirmation = false
   var showBlockConfirmation = false
   var showMuteUserConfirmation = false
   var showMuteThreadConfirmation = false
+  /// The length of the mute waiting on the user's confirmation.
+  var pendingMuteDuration: TimedMuteDuration = .indefinite
   var isShowingCopilot = false
   var copilotContextToPresent: CopilotContext?
   var pendingDedicatedProposal: CopilotProposal?
@@ -60,17 +63,55 @@ import SwiftUI
     self.currentPostBox = newBox
     self.isAvatarLoaded = false
     self.initialLoadComplete = false
+    self.revisionSheet = nil
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
     self.revealedMutedPreview = nil
     self.revealedModerationFilter = nil
+    self.pendingMuteDuration = .indefinite
+  }
+
+  /// Mutes the author for `duration`, first asking when `confirm` is true.
+  @MainActor
+  func requestMuteUser(
+    _ duration: TimedMuteDuration, confirm: Bool, using contextMenuViewModel: PostContextMenuViewModel
+  ) {
+    if confirm {
+      pendingMuteDuration = duration
+      showMuteUserConfirmation = true
+    } else {
+      Task { await contextMenuViewModel.muteUser(duration: duration) }
+    }
+  }
+
+  /// Mutes the thread for `duration`, first asking when `confirm` is true.
+  @MainActor
+  func requestMuteThread(
+    _ duration: TimedMuteDuration, confirm: Bool, using contextMenuViewModel: PostContextMenuViewModel
+  ) {
+    if confirm {
+      pendingMuteDuration = duration
+      showMuteThreadConfirmation = true
+    } else {
+      Task { await contextMenuViewModel.muteThread(duration: duration) }
+    }
+  }
+
+  /// The question asked before muting the author for `pendingMuteDuration`.
+  func muteUserConfirmationMessage(handle: String) -> String {
+    pendingMuteDuration.accountMuteConfirmation(handle: handle)
+  }
+
+  /// The question asked before muting the thread for `pendingMuteDuration`.
+  var muteThreadConfirmationMessage: String {
+    pendingMuteDuration.threadMuteConfirmation
   }
 
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    showingReportView || showingAddToListSheet
+    revisionSheet != nil || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
       || showMuteThreadConfirmation
@@ -160,7 +201,7 @@ struct PostView: View, Identifiable {
   let isReplyHiddenByThreadgate: Bool
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(\.feedPostID) private var feedPostID
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
   // MARK: - State
@@ -182,8 +223,6 @@ struct PostView: View, Identifiable {
 
   // Using design tokens for consistent spacing
   fileprivate static let baseUnit: CGFloat = 3
-  private static let avatarSize: CGFloat = DesignTokens.Size.avatarLG  // 48pt (16 * 3)
-  private static let avatarContainerWidth: CGFloat = DesignTokens.Spacing.custom(18)  // 54pt (18 * 3)
 
   // MARK: - Initialization
   init(
@@ -191,7 +230,7 @@ struct PostView: View, Identifiable {
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
     isParentPost: Bool,
     isSelectable: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isToYou: Bool = false,
     hasVisibleThreadContext: Bool = false,
@@ -236,7 +275,7 @@ struct PostView: View, Identifiable {
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
     isParentPost: Bool,
     isSelectable: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isToYou: Bool = false,
     hasVisibleThreadContext: Bool = false,
@@ -435,7 +474,7 @@ struct PostView: View, Identifiable {
     // notifications, quotes), not only feeds and threads. Deferred until after
     // the refresh cycle so cells flying past during a fast scroll do not spawn
     // unstructured background tasks.
-    if #available(iOS 18.0, *), visibilityContext == .public {
+    if visibilityContext == .public {
       let seed = SpotlightDonationModeration.rowSeed(post, policy: appState.moderationPolicy)
       if seed.storesPost || seed.storesAuthor {
         Task(priority: .utility) {
@@ -518,21 +557,6 @@ struct PostView: View, Identifiable {
       postState.currentUserDid = appState.userDID
     }
   }
-
-  /// Get the final avatar URL with fallback handling
-  private func getFinalAvatarURL() -> URL? {
-    // Use postState.currentPost
-    return postState.currentPostBox.value.author.finalAvatarURL()
-  }
-
-  /// Prefetch the avatar image for better performance
-  private func prefetchAvatar() async {
-    guard let finalAvatarURL = getFinalAvatarURL(), !postState.isAvatarLoaded else { return }
-    let request = ImageRequestFactory.avatar(finalAvatarURL, pointSize: Self.avatarSize, scale: 2.0)
-    if request != nil {
-      await ImageLoadingManager.shared.startPrefetching(urls: [finalAvatarURL])
-    }
-  }
 }
 
 // MARK: - PostContentLayout
@@ -564,8 +588,9 @@ private struct PostContentLayout: View {
   @Bindable var postState: PostState
   let contextMenuViewModel: PostContextMenuViewModel
   let viewModel: PostViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
+  @Environment(\.feedPostID) private var feedPostID
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.moderationListFilterExemptDID) private var listFilterExemptDID
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -615,7 +640,7 @@ private struct PostContentLayout: View {
           .padding(.horizontal, PostView.baseUnit)
           .padding(.top, PostView.baseUnit)
         }
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.xs) {
+        HStack(alignment: .top, spacing: Space.xs) {
           postAvatar(concealed: moderation.concealsAvatar)
           postContentColumn(moderation)
         }
@@ -635,7 +660,7 @@ private struct PostContentLayout: View {
   }
 
   private func postContentColumn(_ moderation: PostModerationPresentation) -> some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       if let error = displayError {
         // Show error content
         errorContentView(for: error)
@@ -678,6 +703,7 @@ private struct PostContentLayout: View {
           ?? displayed.value.author.handle.description,
         handle: displayed.value.author.handle.description,
         timeAgo: feedPost.createdAt.date,
+        edited: displayed.value.editedAt != nil,
         pronouns: displayed.value.author.pronouns,
         verificationKind: VerificationBadge.kind(
           for: displayed.value.author.verification,
@@ -722,6 +748,18 @@ private struct PostContentLayout: View {
     if let feedPost = displayed.value.record.decoded(AppBskyFeedPost.self) {
       VStack(alignment: .leading, spacing: 0) {
         postHeader(for: feedPost)
+
+        if visibilityContext == .public, let topicValue = feedPost.displayTopicValue {
+          PostTopicBreadcrumb(
+            topic: topicValue,
+            isInteractive: !isReadOnlyPreview
+          ) {
+            guard !isReadOnlyPreview else { return }
+            path.append(NavigationDestination.topic(topicValue))
+          }
+          .padding(.horizontal, PostView.baseUnit)
+          .padding(.top, Space.hairline)
+        }
 
         if case .circle(let circle) = visibilityContext {
           Button {
@@ -799,6 +837,12 @@ private struct PostContentLayout: View {
         path: $path
       )
       .padding(.bottom, PostView.baseUnit)
+      if feedPostID != nil, !isParentPost, visibilityContext == .public,
+        !moderation.concealsBody,
+        let likers = PostKnownLikers(displayed.value.viewer?.knownLikers, policy: moderationPolicy)
+      {
+        PostKnownLikersView(likers: likers, postURI: displayed.value.uri.uriString(), path: $path)
+      }
     }
   }
 
@@ -867,6 +911,7 @@ private struct PostContentLayout: View {
   }
   #endif
 
+  // periphery:ignore - shown by the macOS build, which uses the SwiftUI options menu.
   private var swiftUIPostOptionsMenu: some View {
     Menu {
       if visibilityContext == .public, CopilotAvailability.isAvailable {
@@ -880,8 +925,8 @@ private struct PostContentLayout: View {
         Divider()
       }
 
-      // Only show "Add to List" for other users' posts
-      if !postState.isOwnPost {
+      // Only show "Add to List" for public posts by other users
+      if visibilityContext == .public, !postState.isOwnPost {
         Button(action: {
           contextMenuViewModel.addAuthorToList()
         }) {
@@ -917,14 +962,15 @@ private struct PostContentLayout: View {
       }
 #endif
 
-      // Bookmark button - available for all posts
-      Button(action: {
-        contextMenuViewModel.toggleBookmark()
-      }) {
-        Label(
-          viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
-          systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-        )
+      if visibilityContext == .public {
+        Button(action: {
+          contextMenuViewModel.toggleBookmark()
+        }) {
+          Label(
+            viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
+            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+          )
+        }
       }
       
       // Show More / Show Less options, only inside a feed that accepts feedback
@@ -948,15 +994,30 @@ private struct PostContentLayout: View {
       
       // Only show mute/block for other users' posts
       if !postState.isOwnPost {
-        Button(action: {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteUserConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteUser() }
+        if visibilityContext == .public {
+          TimelineAuthorChoiceMenuItems(
+            did: displayed.value.author.did.didString(),
+            handle: displayed.value.author.handle.description
+          )
+
+          Divider()
+        }
+
+        Menu {
+          ForEach(TimedMuteDuration.allCases) { duration in
+            Button {
+              postState.requestMuteUser(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(
+                  isEnabled: appState.appSettings.confirmBeforeActions
+                ),
+                using: contextMenuViewModel
+              )
+            } label: {
+              Label(duration.menuTitle, systemImage: duration.systemImage)
+            }
           }
-        }) {
+        } label: {
           Label("Mute User", systemImage: "speaker.slash")
         }
 
@@ -968,35 +1029,53 @@ private struct PostContentLayout: View {
       }
 
       if case .public = visibilityContext {
-        Button(action: {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteThreadConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteThread() }
+        if contextMenuViewModel.isThreadMuted {
+          Button {
+            Task { await contextMenuViewModel.unmuteThread() }
+          } label: {
+            Label("Unmute Thread", systemImage: "bell")
+            if let remaining = contextMenuViewModel.threadMuteRemainingDescription {
+              Text(remaining)
+            }
           }
-        }) {
-          Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+        } else {
+          Menu {
+            ForEach(TimedMuteDuration.allCases) { duration in
+              Button {
+                postState.requestMuteThread(
+                  duration,
+                  confirm: DestructiveActionConfirmation.shouldConfirm(
+                    isEnabled: appState.appSettings.confirmBeforeActions
+                  ),
+                  using: contextMenuViewModel
+                )
+              } label: {
+                Label(duration.menuTitle, systemImage: duration.systemImage)
+              }
+            }
+          } label: {
+            Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
+          }
         }
       }
       
       // Only show hide/report for other users' posts
       if !postState.isOwnPost {
-        // Hide/Unhide post option
-        Button(action: {
-          Task {
-            if contextMenuViewModel.isPostHidden {
-              await contextMenuViewModel.unhidePost()
-            } else {
-              await contextMenuViewModel.hidePost()
+        if visibilityContext == .public {
+          Button(action: {
+            Task {
+              if contextMenuViewModel.isPostHidden {
+                await contextMenuViewModel.unhidePost()
+              } else {
+                await contextMenuViewModel.hidePost()
+              }
             }
+          }) {
+            Label(
+              contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
+              systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
+            )
           }
-        }) {
-          Label(
-            contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
-            systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
-          )
         }
 
         Button(action: {
@@ -1005,64 +1084,68 @@ private struct PostContentLayout: View {
           Label("Report Post", systemImage: "flag")
         }
 
-        // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
-        if contextMenuViewModel.isRootAuthor {
-          Button(action: {
-            Task {
-              if contextMenuViewModel.isReplyHiddenByThreadgate {
-                await contextMenuViewModel.unhideReplyForEveryone()
-              } else {
-                await contextMenuViewModel.hideReplyForEveryone()
+        if visibilityContext == .public {
+          // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
+          if contextMenuViewModel.isRootAuthor {
+            Button(action: {
+              Task {
+                if contextMenuViewModel.isReplyHiddenByThreadgate {
+                  await contextMenuViewModel.unhideReplyForEveryone()
+                } else {
+                  await contextMenuViewModel.hideReplyForEveryone()
+                }
               }
+            }) {
+              Label(
+                contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
+                systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
+              )
             }
-          }) {
-            Label(
-              contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
-              systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
-            )
           }
-        }
 
-        // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
-        if contextMenuViewModel.quotedPostURI != nil {
-          Button(action: {
-            Task {
-              if contextMenuViewModel.isQuoteDetached {
-                await contextMenuViewModel.reattachQuote()
-              } else {
-                await contextMenuViewModel.detachQuote()
+          // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
+          if contextMenuViewModel.quotedPostURI != nil {
+            Button(action: {
+              Task {
+                if contextMenuViewModel.isQuoteDetached {
+                  await contextMenuViewModel.reattachQuote()
+                } else {
+                  await contextMenuViewModel.detachQuote()
+                }
               }
+            }) {
+              Label(
+                contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
+                systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
+              )
             }
-          }) {
-            Label(
-              contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
-              systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
-            )
           }
         }
       }
 
       if postState.isOwnPost {
-        Button(action: {
-          Task { await contextMenuViewModel.togglePin() }
-        }) {
-          if contextMenuViewModel.isPinned {
-            Label("Unpin from Profile", systemImage: "pin.slash")
-          } else {
-            Label("Pin to Profile", systemImage: "pin")
+        if visibilityContext == .public {
+          Button(action: {
+            Task { await contextMenuViewModel.togglePin() }
+          }) {
+            if contextMenuViewModel.isPinned {
+              Label("Unpin from Profile", systemImage: "pin.slash")
+            } else {
+              Label("Pin to Profile", systemImage: "pin")
+            }
           }
-        }
 
-        Button(action: {
-          postState.showingInteractionSettings = true
-        }) {
-          Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
-        }
+          Button(action: {
+            postState.showingInteractionSettings = true
+          }) {
+            Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
+          }
 
-        Button(action: {
-          postState.showingLabelsOnPost = true
-        }) {
-          Label("View Labels", systemImage: "tag")
+          Button(action: {
+            postState.showingLabelsOnPost = true
+          }) {
+            Label("View Labels", systemImage: "tag")
+          }
         }
         Button(role: .destructive, action: {
           postState.showDeleteConfirmation = true
@@ -1168,7 +1251,7 @@ private struct PostModeratedBody: View {
   let isSelectable: Bool
   let visibilityContext: PostVisibilityContext
   let postID: String
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   var body: some View {
@@ -1235,7 +1318,7 @@ struct PostAvatarAuthor: Equatable {
 private struct PostRecordText: View {
   let record: EquatableBox<AppBskyFeedPost>
   let isSelectable: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   var body: some View {
     Post(post: record.value, isSelectable: isSelectable, path: $path)
@@ -1267,7 +1350,7 @@ struct AuthorAvatarColumn: View {
   let author: PostAvatarAuthor
   let isParentPost: Bool
   @Binding var isAvatarLoaded: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   var avatarScale: PostAvatarScale = .regular
   /// The author's `avatar` decision blurs: show the neutral placeholder and
   /// never request the image.
@@ -1457,7 +1540,7 @@ extension PostView {
   static func circleRow(
     item: BlueCatbirdCircleDefs.FeedItem,
     opened: CircleOpenedItem? = nil,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     isParentPost: Bool = false,
     isSelectable: Bool = true,
@@ -1480,7 +1563,7 @@ extension PostView {
   public static func circleDetail(
     post: AppBskyFeedDefs.PostView,
     circle: CircleSummary,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     grandparentAuthor: AppBskyActorDefs.ProfileViewBasic? = nil,
     isParentPost: Bool = false,
@@ -1501,6 +1584,7 @@ extension PostView {
     )
   }
 }
+#if DEBUG
 #Preview("PostView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -1511,12 +1595,13 @@ extension PostView {
         grandparentAuthor: nil,
         isParentPost: false,
         isSelectable: true,
-        path: .constant(NavigationPath()),
+          path: .constant(CatbirdNavigationPath()),
         appState: appState
       )
     }
   }
 }
+#endif
 
 /// Placeholder authors for blocked and deleted posts, built without `try!` so a
 /// stricter identifier validator can never crash feed rendering.

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Only application state is replaced. FontManager, Typography and DesignTokens
+// Only application state is replaced. FontManager and Typography
 // compile directly from the production sources listed in build.sh.
 @Observable final class AppSettingsModel {
   var fontStyle = "system"

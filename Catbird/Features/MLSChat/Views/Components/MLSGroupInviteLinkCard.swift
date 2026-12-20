@@ -194,7 +194,7 @@ struct MLSGroupInviteLinkCard: View {
     .catbirdCard(.embed)
     .contextMenu {
       Button {
-        PlatformApplication.copyToClipboard(urlString)
+        PlatformApplication.copySensitiveToClipboard(urlString)
       } label: {
         Label("Copy Invite Link", systemImage: "doc.on.doc")
       }

@@ -58,6 +58,7 @@ struct ValidatingTextField: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     VStack(spacing: Space.md) {
@@ -88,3 +89,4 @@ struct ValidatingTextField: View {
     .padding(Space.screenMargin)
   }
 }
+#endif

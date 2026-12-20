@@ -14,6 +14,10 @@ enum MessageRequestAcceptance: Hashable, Sendable {
 @MainActor
 protocol MessageRequestsStore: AnyObject, Observable {
   var blueskyRequests: [MessageRequestItem] { get }
+  var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] { get }
+  var hasUnreadBlueskyRequests: Bool { get }
+  func withdrawJoinRequest(convoID: String) async
+  func markBlueskyRequestsRead() async
   var encryptedRequests: [MessageRequestItem] { get }
   var groupInvitationNotes: [MLSGroupInvitationNotes] { get }
   var savedInvitationNotes: [MLSDirectComposeDraft] { get }
@@ -45,7 +49,7 @@ extension MessageRequestsStore {
   }
 
   var isEmpty: Bool {
-    blueskyRequests.isEmpty && encryptedRequests.isEmpty
+    blueskyRequests.isEmpty && encryptedRequests.isEmpty && outgoingJoinRequests.isEmpty
       && groupInvitationNotes.isEmpty && savedInvitationNotes.isEmpty
   }
 }
@@ -97,6 +101,30 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     return mapped
   }
 
+  var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] {
+    appState.userDID == accountDID ? appState.chatManager.outgoingJoinRequests : []
+  }
+
+  var hasUnreadBlueskyRequests: Bool {
+    appState.userDID == accountDID && appState.chatManager.unreadMessageRequestsCount > 0
+  }
+
+  func withdrawJoinRequest(convoID: String) async {
+    let generation = self.generation
+    guard outgoingJoinRequests.contains(where: { $0.convoId == convoID }) else { return }
+    let success = await appState.chatManager.withdrawBlueskyJoinRequest(convoId: convoID)
+    guard isCurrentAccount(generation: generation), !success else { return }
+    errorMessage = String(localized: "Couldn’t withdraw this request. Refresh and try again.")
+  }
+
+  func markBlueskyRequestsRead() async {
+    let generation = self.generation
+    guard hasUnreadBlueskyRequests else { return }
+    let success = await appState.chatManager.markBlueskyRequestsRead()
+    guard isCurrentAccount(generation: generation), !success else { return }
+    errorMessage = String(localized: "Couldn’t update Bluesky requests. Refresh and try again.")
+  }
+
   func invalidate() {
     generation = UUID()
     isLoadingEncrypted = false
@@ -106,12 +134,16 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   // MARK: Loading
 
   func refresh() async {
-    guard appState.userDID == accountDID else { return }
+    guard appState.userDID == accountDID, !isLoading else { return }
+    let generation = self.generation
     isLoading = true
-    async let bluesky: Void = appState.chatManager.loadMessageRequests(refresh: true)
+    async let bluesky = appState.chatManager.loadMessageRequests()
     async let encrypted: Void = loadEncrypted()
-    _ = await (bluesky, encrypted)
-    guard appState.userDID == accountDID else { return }
+    let (loaded, _) = await (bluesky, encrypted)
+    guard isCurrentAccount(generation: generation) else { return }
+    if !loaded && !Task.isCancelled && errorMessage == nil {
+      errorMessage = String(localized: "Couldn’t load Bluesky requests. Refresh to try again.")
+    }
     isLoading = false
     hasLoaded = true
   }

@@ -148,6 +148,160 @@ struct ModerationInboxModelTests {
       _ = try await model.savePreferences(reports: false, account: true, labels: false)
     }
   }
+
+  // MARK: AppState scoping and resets
+
+  @Test func appStateLazilyCreatesAndSharesModerationInboxModelPerAccount() async {
+    let clientA = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let clientB = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appStateA = AppState(userDID: "did:plc:alice", client: clientA)
+    let appStateB = AppState(userDID: "did:plc:bob", client: clientB)
+
+    let firstA = appStateA.moderationInboxModel
+    let secondA = appStateA.moderationInboxModel
+    let modelB = appStateB.moderationInboxModel
+
+    #expect(firstA != nil)
+    #expect(firstA === secondA)
+    #expect(modelB != nil)
+    #expect(firstA !== modelB)
+  }
+
+  @Test func sharedModelMarkSeenUpdatesUnreadCountsAcrossObservers() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:alice", client: client)
+    let statefulClient = StatefulModerationInboxClient(reports: 1, subjects: 1, accountStatus: 1)
+    appState.moderationInboxModel = ModerationInboxModel(client: statefulClient)
+
+    let badgeModel = appState.moderationInboxModel
+    let inboxModel = appState.moderationInboxModel
+    #expect(badgeModel != nil)
+    #expect(badgeModel === inboxModel)
+
+    await badgeModel?.refreshSummary()
+    #expect(badgeModel?.availability == .available)
+    #expect(badgeModel?.unreadTotal == 3)
+    #expect(inboxModel?.unreadTotal == 3)
+
+    await inboxModel?.markSeen(.yourReports)
+    #expect(badgeModel?.unreadTotal == 2)
+    #expect(appState.moderationInboxModel?.unreadTotal == 2)
+
+    await inboxModel?.markSeen(.activity)
+    #expect(badgeModel?.unreadTotal == 0)
+    #expect(appState.moderationInboxModel?.unreadTotal == 0)
+  }
+
+  @Test func updateClientResetsModerationInboxModelAndAdvancesGeneration() async {
+    let initialClient = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let replacementClient = await ATProtoClient(baseURL: URL(string: "https://replacement.example")!)
+    let appState = AppState(userDID: "did:plc:alice", client: initialClient)
+
+    let initialModel = appState.moderationInboxModel
+    let initialGeneration = appState.moderationInboxGeneration
+    #expect(initialModel != nil)
+
+    appState.updateClient(replacementClient)
+
+    #expect(appState.moderationInboxGeneration > initialGeneration)
+    let replacementModel = appState.moderationInboxModel
+    #expect(replacementModel != nil)
+    #expect(replacementModel !== initialModel)
+  }
+
+  @Test func cleanupResetsModerationInboxModelAndAdvancesGeneration() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:alice", client: client)
+
+    let initialModel = appState.moderationInboxModel
+    let initialGeneration = appState.moderationInboxGeneration
+    #expect(initialModel != nil)
+
+    appState.cleanup()
+
+    #expect(appState.moderationInboxGeneration > initialGeneration)
+    let freshModel = appState.moderationInboxModel
+    #expect(freshModel != nil)
+    #expect(freshModel !== initialModel)
+  }
+}
+
+private actor StatefulModerationInboxClient: ModerationInboxClient {
+  private let base = FixtureModerationInboxClient()
+  private var reportsUnread: Int
+  private var subjectsUnread: Int
+  private var accountStatusUnread: Int
+
+  init(reports: Int = 1, subjects: Int = 1, accountStatus: Int = 1) {
+    self.reportsUnread = reports
+    self.subjectsUnread = subjects
+    self.accountStatusUnread = accountStatus
+  }
+
+  func accountStatus() async throws -> ToolsOzoneInboxGetAccountStatus.Output {
+    try await base.accountStatus()
+  }
+
+  func unreadCount(section: String?) async throws -> ToolsOzoneInboxGetUnreadCount.Output {
+    let total = reportsUnread + subjectsUnread + accountStatusUnread
+    return ToolsOzoneInboxGetUnreadCount.Output(
+      unreadCounts: .init(
+        total: total,
+        reports: reportsUnread,
+        subjects: subjectsUnread,
+        accountStatus: accountStatusUnread))
+  }
+
+  func listNotifications(section: String?, unreadOnly: Bool, limit: Int, cursor: String?)
+    async throws -> ToolsOzoneInboxListNotifications.Output
+  {
+    try await base.listNotifications(section: section, unreadOnly: unreadOnly, limit: limit, cursor: cursor)
+  }
+
+  func updateSeen(sections: [String]) async throws -> ToolsOzoneInboxUpdateSeen.Output {
+    if sections.contains("reports") { reportsUnread = 0 }
+    if sections.contains("subjects") { subjectsUnread = 0 }
+    if sections.contains("accountStatus") { accountStatusUnread = 0 }
+    return try await base.updateSeen(sections: sections)
+  }
+
+  func notificationPreferences() async throws -> ToolsOzoneInboxGetNotificationPreferences.Output {
+    try await base.notificationPreferences()
+  }
+
+  func putNotificationPreferences(reports: Bool?, account: Bool?, labels: Bool?) async throws
+    -> ToolsOzoneInboxPutNotificationPreferences.Output
+  {
+    try await base.putNotificationPreferences(reports: reports, account: account, labels: labels)
+  }
+
+  func actionedSubject(subject: URI, cursor: String?) async throws
+    -> ToolsOzoneInboxDefs.SubjectViewDetail
+  {
+    try await base.actionedSubject(subject: subject, cursor: cursor)
+  }
+
+  func listActionedSubjects(limit: Int, cursor: String?) async throws
+    -> ToolsOzoneInboxListActionedSubjects.Output
+  {
+    try await base.listActionedSubjects(limit: limit, cursor: cursor)
+  }
+
+  func listReports(limit: Int, cursor: String?) async throws -> ToolsOzoneInboxListReports.Output {
+    try await base.listReports(limit: limit, cursor: cursor)
+  }
+
+  func report(id: Int) async throws -> ToolsOzoneInboxGetReport.Output {
+    try await base.report(id: id)
+  }
+
+  func appeal(
+    action: ToolsOzoneInboxAppealActionedSubject.InputActionUnion?,
+    subject: ToolsOzoneInboxAppealActionedSubject.InputSubjectUnion,
+    reason: String?
+  ) async throws -> ToolsOzoneInboxDefs.SubjectView {
+    try await base.appeal(action: action, subject: subject, reason: reason)
+  }
 }
 
 struct ModerationInboxErrorClassificationTests {

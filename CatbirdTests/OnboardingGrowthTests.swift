@@ -167,4 +167,240 @@ struct OnboardingGrowthTests {
         #expect(onboardingManager.signupQueueState == nil)
         #expect(onboardingManager.showWelcomeSheet == false)
     }
+
+    // MARK: - Starter Pack Login Intent & Join Status
+
+    @Test("StarterPackPendingContext decodes missing entryIntent as signup and round-trips existingAccountLogin")
+    func starterPackPendingContextBackwardCompatibleDecoding() throws {
+        let legacyJSON = """
+        {
+          "uri": "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vlegacy",
+          "cid": "bafyreih3legacycid",
+          "name": "Legacy Pack"
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(
+            StarterPackPendingContext.self,
+            from: Data(legacyJSON.utf8)
+        )
+        #expect(decodedLegacy.entryIntent == .signup)
+        #expect(decodedLegacy.name == "Legacy Pack")
+        #expect(decodedLegacy.displayTitle == "Legacy Pack")
+
+        let existingContext = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vexisting",
+            cid: "bafyreih3existingcid",
+            name: "Returning Users Pack",
+            entryIntent: .existingAccountLogin
+        )
+        let encoded = try JSONEncoder().encode(existingContext)
+        let decodedExisting = try JSONDecoder().decode(StarterPackPendingContext.self, from: encoded)
+        #expect(decodedExisting == existingContext)
+        #expect(decodedExisting.entryIntent == .existingAccountLogin)
+    }
+
+    @Test("StartupPresentationCoordinator gates WelcomeOnboardingView by signup intent")
+    func startupCoordinatorIntentGating() {
+        let signupContext = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vsignup",
+            cid: "bafyreih3signupcid",
+            name: "Signup Pack",
+            entryIntent: .signup
+        )
+        let existingLoginContext = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vlogin",
+            cid: "bafyreih3logincid",
+            name: "Login Pack",
+            entryIntent: .existingAccountLogin
+        )
+
+        #expect(StartupPresentationCoordinator.shouldPresentWelcomeOnboarding(
+            isPendingReplay: false,
+            isNewAccount: false,
+            pendingContext: existingLoginContext
+        ) == false)
+
+        #expect(StartupPresentationCoordinator.shouldPresentWelcomeOnboarding(
+            isPendingReplay: false,
+            isNewAccount: false,
+            pendingContext: signupContext
+        ) == true)
+
+        #expect(StartupPresentationCoordinator.shouldPresentWelcomeOnboarding(
+            isPendingReplay: false,
+            isNewAccount: true,
+            pendingContext: existingLoginContext
+        ) == true)
+
+        #expect(StartupPresentationCoordinator.shouldPresentWelcomeOnboarding(
+            isPendingReplay: true,
+            isNewAccount: false,
+            pendingContext: existingLoginContext
+        ) == true)
+
+        #expect(StartupPresentationCoordinator.shouldPresentWelcomeOnboarding(
+            isPendingReplay: false,
+            isNewAccount: false,
+            pendingContext: nil
+        ) == false)
+    }
+
+    @Test("joinedViaStarterPack profile attribution requires signup intent and new profile")
+    func joinedViaStarterPackAttributionGuard() {
+        let now = Date()
+        let recentProfileDate = now.addingTimeInterval(-60)
+        let oldProfileDate = now.addingTimeInterval(-48 * 60 * 60)
+
+        #expect(StarterPackOnboardingManager.shouldStampJoinedViaStarterPack(
+            entryIntent: .existingAccountLogin,
+            existingJoinedViaStarterPack: nil,
+            profileCreatedAt: recentProfileDate,
+            now: now
+        ) == false)
+
+        #expect(StarterPackOnboardingManager.shouldStampJoinedViaStarterPack(
+            entryIntent: .signup,
+            existingJoinedViaStarterPack: nil,
+            profileCreatedAt: recentProfileDate,
+            now: now
+        ) == true)
+
+        #expect(StarterPackOnboardingManager.shouldStampJoinedViaStarterPack(
+            entryIntent: .signup,
+            existingJoinedViaStarterPack: nil,
+            profileCreatedAt: oldProfileDate,
+            now: now
+        ) == false)
+    }
+
+    @Test("StarterPackOnboardingManager transitions through finalizing, succeeded, failed, retry, dismiss, and account switch")
+    func starterPackManagerStatusTransitions() async throws {
+        let suiteName = "blue.catbird.test.starterpack.status.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+        let didA = "did:plc:alice123"
+        let didB = "did:plc:bob456"
+        let context = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vstatus",
+            cid: "bafyreih3statuscid",
+            name: "Swift Community",
+            entryIntent: .existingAccountLogin
+        )
+
+        #expect(manager.status == .idle)
+        manager.setPendingContext(context)
+
+        // 1. Failure preserves pendingContext and exposes retryContext
+        let offlineError = URLError(.notConnectedToInternet)
+        do {
+            _ = try await manager.finalize(
+                context: context,
+                accountDID: didA,
+                operation: {
+                    #expect(manager.status == .finalizing(
+                        flowID: context.flowID,
+                        accountDID: didA,
+                        packTitle: "Swift Community"
+                    ))
+                    throw offlineError
+                }
+            )
+            Issue.record("Expected finalize to throw offlineError")
+        } catch {
+            // Expected
+        }
+
+        guard case .failed(let failedFlowID, let failedDID, let failedTitle, let message, let retryContext) = manager.status else {
+            Issue.record("Expected failed status after error, got \(manager.status)")
+            return
+        }
+        #expect(failedFlowID == context.flowID)
+        #expect(failedDID == didA)
+        #expect(failedTitle == "Swift Community")
+        #expect(!message.isEmpty)
+        #expect(retryContext == context)
+        #expect(manager.pendingContext == context)
+
+        // 2. Retry succeeds, clears pendingContext, updates status, and invokes toast callback
+        var toastNotified = false
+        let expectedResult = StarterPackFinalizationResult(
+            followedCount: 12,
+            pinnedFeedsCount: 2,
+            updatedProfile: false
+        )
+        let result = try await manager.finalize(
+            context: retryContext,
+            accountDID: didA,
+            operation: {
+                #expect(manager.status == .finalizing(
+                    flowID: context.flowID,
+                    accountDID: didA,
+                    packTitle: "Swift Community"
+                ))
+                return expectedResult
+            },
+            onSuccess: { finishedResult, packTitle in
+                toastNotified = (finishedResult == expectedResult && packTitle == "Swift Community")
+            }
+        )
+        #expect(result == expectedResult)
+        #expect(toastNotified == true)
+        #expect(manager.pendingContext == nil)
+        #expect(manager.status == .succeeded(
+            flowID: context.flowID,
+            accountDID: didA,
+            packTitle: "Swift Community",
+            result: expectedResult
+        ))
+
+        // 3. Explicit dismissal clears failure status and matching pendingContext
+        let dismissContext = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vdismiss",
+            cid: "bafyreih3dismisscid",
+            name: "Dismissible Pack",
+            entryIntent: .existingAccountLogin
+        )
+        manager.setPendingContext(dismissContext)
+        _ = try? await manager.finalize(
+            context: dismissContext,
+            accountDID: didA,
+            operation: { throw URLError(.timedOut) }
+        )
+        #expect(manager.status.matches(flowID: dismissContext.flowID, accountDID: didA))
+        manager.dismissStatus(for: dismissContext.flowID)
+        #expect(manager.status == .idle)
+        #expect(manager.pendingContext == nil)
+
+        // 4. Account switch cancels in-flight finalization and clears status
+        let switchContext = StarterPackPendingContext(
+            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vswitch",
+            cid: "bafyreih3switchcid",
+            name: "In-Flight Pack",
+            entryIntent: .existingAccountLogin
+        )
+        manager.setPendingContext(switchContext)
+        let inFlight = Task { @MainActor in
+            try await manager.finalize(
+                context: switchContext,
+                accountDID: didA,
+                operation: {
+                    try await Task.sleep(for: .seconds(5))
+                    return StarterPackFinalizationResult(followedCount: 1, pinnedFeedsCount: 0, updatedProfile: false)
+                }
+            )
+        }
+        await Task.yield()
+        #expect(manager.status == .finalizing(
+            flowID: switchContext.flowID,
+            accountDID: didA,
+            packTitle: "In-Flight Pack"
+        ))
+        manager.handleAccountSwitch(to: didB)
+        #expect(manager.status == .idle)
+        #expect(manager.activeFinalizationTask == nil)
+        _ = try? await inFlight.value
+        #expect(manager.status == .idle)
+    }
 }

@@ -14,6 +14,7 @@ struct PostAttributedText: View {
   @Environment(\.fontResolutionContext) private var fontResolutionContext
   @Environment(\.fontManager) private var fontManager
   @Environment(\.openURL) private var openURL
+  @State private var pendingWarning: PostLinkWarning?
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
 
   init(_ attributedString: AttributedString, textColor: Color = .primary) {
@@ -24,7 +25,7 @@ struct PostAttributedText: View {
   var body: some View {
     #if os(iOS)
     if #available(iOS 27.0, *) {
-      Text(attributedString)
+        linkedText
     } else if #available(iOS 26.0, *), let factor = fontManager.lineHeightFactor,
       Self.containsLinks(attributedString) {
       let _ = (colorScheme, theme)
@@ -37,11 +38,50 @@ struct PostAttributedText: View {
         onOpenLink: { url in openURL(url) },
         linkPreviewBrowser: sceneContext?.urlHandler)
     } else {
-      Text(attributedString)
+        linkedText
     }
     #else
-    Text(attributedString)
+      linkedText
     #endif
+  }
+
+  /// The iOS 26 tight-line-height branch uses FeedPostTextView's own confirmation.
+  /// Intercept SwiftUI's Text links here before forwarding to the enclosing scene.
+  @ViewBuilder private var linkedText: some View {
+    if Self.containsLinks(attributedString) {
+      guardedLinkText
+    } else {
+      Text(attributedString)
+    }
+  }
+
+  private var guardedLinkText: some View {
+    Text(attributedString)
+      .environment(
+        \.openURL,
+        OpenURLAction { url in
+          if URLSchemePolicy.isWeb(url), !URLSchemePolicy.isValidatedWebURL(url) { return .discarded }
+          if let warning = PostLinkWarning.warning(for: url, in: self.attributedString) {
+            self.pendingWarning = warning
+          } else {
+            self.openURL(url)
+          }
+          return .handled
+        }
+      )
+      .alert(
+        pendingWarning?.title ?? "",
+        isPresented: Binding(
+          get: { self.pendingWarning != nil },
+          set: { if !$0 { self.pendingWarning = nil } }
+        ),
+        presenting: pendingWarning
+      ) { warning in
+        Button("Cancel", role: .cancel) {}
+        Button("Open Link") { self.openURL(warning.url) }
+      } message: { warning in
+        Text(verbatim: warning.message)
+      }
   }
 
   @inline(__always)

@@ -1,52 +1,71 @@
 # Contributing to Catbird
 
-Thank you for your interest in contributing to Catbird! We welcome contributions from the community.
+Start by building the **Catbird** scheme with its three sibling Swift packages (`Petrel`, `PetrelCatbird` and `CatbirdMLSCore`). The repository README lists the sibling checkout layout, deployment targets and Xcode 27.1 toolchain used in CI. [Build the Apple app](README.md#build-the-apple-app)
 
-## Getting Started
+## Local Lint & Hooks Setup
 
-1. Fork the repository
-2. Clone your fork: `git clone https://github.com/your-username/Catbird.git`
-3. Create a new branch: `git checkout -b feature/your-feature-name`
-4. Make your changes
-5. Commit your changes: `git commit -m "Add your feature"`
-6. Push to your fork: `git push origin feature/your-feature-name`
-7. Create a Pull Request
+1. Install local lint and hook tooling:
 
-## Development Setup
+   ```sh
+   brew install lefthook swiftlint
+   ```
 
-1. Ensure you have Xcode 16+ installed
-2. Clone the repository
-3. Open `Catbird.xcodeproj` in Xcode
-4. Build and run the project
+2. Install git hooks (`jj` users: Jujutsu does not invoke git hooks automatically, so run `lefthook run pre-commit` before pushing):
 
-## Code Style
+   ```sh
+   lefthook install
+   ```
 
-- Follow Swift API Design Guidelines
-- Use SwiftLint (configuration included in the project)
-- Use 2 spaces for indentation
-- Add MARK comments to organize code sections
-- Write clear, self-documenting code with minimal comments
+## Check a change
 
-## Pull Request Guidelines
+1. Verify your sibling checkouts match `.github/ci/ios-dependencies.json`:
 
-- Ensure your code compiles without warnings
-- Add tests for new functionality
-- Update documentation as needed
-- Keep commits focused and atomic
-- Write clear commit messages
+   ```sh
+   python3 scripts/verify_ios_ci_dependencies.py manifest
+   ```
 
-## Reporting Issues
+2. Choose an available simulator in Xcode. To find its device identifier from a terminal, run `xcrun simctl list devices available`.
+3. From the `Catbird` directory, run the affected tests. Substitute the simulator identifier for `SIMULATOR_UDID`. Append `-only-testing:CatbirdTests/SuiteName` to target a specific suite.
 
-- Use the GitHub issue tracker
-- Check if the issue already exists
-- Provide clear reproduction steps
-- Include system information (iOS version, device type)
-- Add screenshots if applicable
+   ```sh
+   CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild test \
+     -project Catbird.xcodeproj -scheme Catbird \
+     -destination 'platform=iOS Simulator,id=SIMULATOR_UDID'
+   ```
 
-## Code of Conduct
+4. For interface changes, enforce the design-system linter and monotonic `.design-lint-budget.json` ratchet, format touched files with two-space Swift indentation (`.swift-format`), and run the visual QA catalog check when modifying shared components or screen layouts. [Design system contract](AGENTS.md#design-system-contract-mandatory-for-all-ui-work)
 
-Please be respectful and constructive in all interactions. We aim to maintain a welcoming and inclusive community.
+   ```sh
+   # Design-system lint (full repo or diff-scoped against main)
+   ./scripts/design_lint.sh --diff
+   ./scripts/design_lint.sh
 
-## Questions?
+   # If your change lowers violation counts in an existing file, lock in the reduction
+   ./scripts/design_lint.sh --write-budget
 
-Feel free to open an issue for any questions about contributing.
+   # Visual QA screen wall (Tier-2 catalog + CatbirdDesignInspector + accessibility audit)
+   ./scripts/visual-qa/screen-wall.sh
+
+   # Check or apply Swift formatting
+   xcrun swift format lint --strict --configuration .swift-format <file.swift>
+   xcrun swift format --in-place --configuration .swift-format <file.swift>
+
+   # General SwiftLint against the zero-growth baseline
+   swiftlint lint --strict --baseline .swiftlint-baseline.json
+   python3 scripts/check_swiftlint_baseline.py
+   ```
+
+5. When touching SwiftPM dependencies, entitlements, Xcode project targets or GitHub Actions workflows, run the matching guardrail checks locally. All Xcode targets enforce `ENABLE_USER_SCRIPT_SANDBOXING = YES`, so any Run Script build phase must declare explicit input and output paths.
+
+   ```sh
+   python3 scripts/check_branch_pins.py
+   python3 scripts/generate_open_source_licenses.py --check-metadata
+   ./scripts/audit_entitlements.sh
+   python3 scripts/check_workflow_guardrails.py
+   ```
+
+## Open a pull request
+
+Use a feature branch or bookmark. Describe what users will see, which tests and lint checks you ran, and any device or OS requirements. Include screenshots for visible changes and update the affected living guide when behavior changes. Any increase to `.design-lint-budget.json` ceilings will fail CI unless explicitly approved with `DESIGN_DEBT_APPROVED` and documented in `docs/DECISIONS.md`.
+
+To report an issue, search existing issues, then share the app version, device, OS version and the shortest steps that reproduce it. Use the private vulnerability reporting channels for security issues. [Security policy](SECURITY.md)

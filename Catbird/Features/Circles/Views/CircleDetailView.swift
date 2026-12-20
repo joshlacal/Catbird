@@ -3,18 +3,20 @@
 //  Catbird
 //
 
-import SwiftUI
+import OSLog
 import Petrel
 import PetrelCatbird
+import SwiftUI
 
 /// View displaying the feed and details for a single specific Circle Space.
 struct CircleDetailView: View {
   let circle: CircleSummary
   @Environment(AppState.self) private var appState
+  @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @State private var model: CircleFeedModel?
   @State private var ownerHandle: String?
   @State private var errorMessage: String?
@@ -22,16 +24,17 @@ struct CircleDetailView: View {
   @State private var isPreparingEncryptedGroup = false
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
+  @State private var accessRecovery = CircleAccessRecoveryHelper()
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
-  init(circle: CircleSummary, path: Binding<NavigationPath>) {
+  init(circle: CircleSummary, path: Binding<CatbirdNavigationPath>) {
     self.circle = circle
     self._path = path
   }
 
   var body: some View {
     Group {
-      if let model {
+      if let model, model.accountDID == appState.userDID && !model.isInvalidated {
         switch model.accessState {
         case .active:
           feedContent(model: model)
@@ -52,7 +55,9 @@ struct CircleDetailView: View {
     .navigationTitle(circle.name)
     .modifier(CircleDetailInlineTitleModifier())
     .toolbar {
-      if model?.accessState == .active {
+      if let model, model.accountDID == appState.userDID && !model.isInvalidated,
+        model.accessState == .active
+      {
         ToolbarItem(placement: .primaryAction) {
           Button {
             sceneContext.presentPostComposer(destination: .circle(circle))
@@ -62,29 +67,29 @@ struct CircleDetailView: View {
           .accessibilityLabel("New Post in \(circle.name)")
           .accessibilityHint("Composes a private post for this Circle")
         }
-      }
 
-      ToolbarItem(placement: .primaryAction) {
-        Menu {
-          if circle.owner.didString() == appState.userDID {
-            Button {
-              Task { await prepareEncryptedGroupFromCircle() }
-            } label: {
-              Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+        ToolbarItem(placement: .primaryAction) {
+          Menu {
+            if circle.owner.didString() == appState.userDID {
+              Button {
+                Task { await prepareEncryptedGroupFromCircle() }
+              } label: {
+                Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+              }
+              .disabled(isPreparingEncryptedGroup)
             }
-            .disabled(isPreparingEncryptedGroup)
-          }
 
-          Button {
-            showingManagementSheet = true
+            Button {
+              showingManagementSheet = true
+            } label: {
+              Label("Circle Settings & Members", systemImage: "gearshape")
+            }
           } label: {
-            Label("Circle Settings & Members", systemImage: "gearshape")
+            Image(systemName: "ellipsis.circle")
           }
-        } label: {
-          Image(systemName: "ellipsis.circle")
+          .accessibilityLabel("Circle actions and settings")
+          .accessibilityHint("Start an encrypted group or open Circle settings and member controls")
         }
-        .accessibilityLabel("Circle actions and settings")
-        .accessibilityHint("Start an encrypted group or open Circle settings and member controls")
       }
     }
     .sheet(isPresented: $showingManagementSheet) {
@@ -119,37 +124,35 @@ struct CircleDetailView: View {
         )
       }
     }
-    .task {
-      if model == nil {
-        let currentDID = appState.userDID
-        let newModel = CircleFeedModel(
-          service: appState.circleService,
-          space: circle.uri,
-          accountDID: currentDID,
-          activeDIDProvider: { AppStateManager.shared.lifecycle.userDID },
-          openerProvider: { [weak appState] in appState?.circlePostOpener() },
-          ownerHandleResolver: appState.circleOwnerHandleResolver
-        )
-        self.model = newModel
-        do {
-          try await newModel.load()
-        } catch {
-          let typed = error as? CircleError
-          if newModel.accessState == .needsAuthorization {
-            if (typed == .authRequired || typed == .notAuthorized),
-               !currentDID.isEmpty,
-               !authCoordinator.needsAuthorization(for: currentDID) {
-              self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
-            } else {
-              self.errorMessage = nil
-            }
-          } else {
-            self.errorMessage = error.localizedDescription
-          }
-        }
+    .task(id: appState.userDID) {
+      let currentDID = appState.userDID
+      guard !currentDID.isEmpty else {
+        model = nil
+        ownerHandle = nil
+        errorMessage = nil
+        return
       }
+
+      if model?.accountDID != currentDID || model?.isInvalidated == true {
+        model = nil
+        ownerHandle = nil
+        errorMessage = nil
+      }
+
+      guard model == nil else { return }
+
+      let newModel = CircleFeedModel(
+        service: appState.circleService,
+        space: circle.uri,
+        accountDID: currentDID,
+        activeDIDProvider: { AppStateManager.shared.lifecycle.userDID },
+        openerProvider: { [weak appState] in appState?.circlePostOpener() },
+        ownerHandleResolver: appState.circleOwnerHandleResolver
+      )
+      self.model = newModel
+      await loadCircleFeed(model: newModel)
     }
-    .task(id: circle.owner.didString()) {
+    .task(id: "\(appState.userDID):\(circle.owner.didString())") {
       await resolveOwnerHandle()
     }
   }
@@ -167,13 +170,16 @@ struct CircleDetailView: View {
 
         if let error = model.error {
           errorBanner(error: error, model: model)
+        } else if let errorMessage {
+          errorBanner(message: errorMessage, model: model)
         }
 
         if model.items.isEmpty && !model.isLoading {
           emptyStateView
             .padding(.top, 40)
         } else {
-          ForEach(Array(model.items.enumerated()), id: \.element.post.postURI) { index, item in
+          // A post variant this build cannot read has no URI; key it by position.
+          ForEach(Array(model.items.enumerated()), id: \.element.post.feedRowKey) { index, item in
             let opened = item.post.postURI.flatMap { model.opened[$0] }
             CircleFeedItemRow(
               item: item,
@@ -202,7 +208,39 @@ struct CircleDetailView: View {
       }
     }
     .refreshable {
-      try? await model.load()
+      await loadCircleFeed(model: model)
+    }
+  }
+
+  @MainActor
+  private func loadCircleFeed(model: CircleFeedModel) async {
+    errorMessage = nil
+    do {
+      try await model.load()
+    } catch {
+      guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
+      let typed = error as? CircleError
+      if model.accessState == .needsAuthorization || model.accessState == .expired {
+        if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
+          !model.accountDID.isEmpty,
+          !authCoordinator.needsAuthorization(for: model.accountDID)
+        {
+          self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
+        } else {
+          self.errorMessage = nil
+        }
+      } else {
+        Logger(subsystem: "blue.catbird", category: "CircleDetail")
+          .error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
+        self.errorMessage =
+          typed?.userFacingMessage(
+            action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+          )
+          ?? UserFacingError.message(
+            for: error,
+            action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle feed fails")
+          )
+      }
     }
   }
 
@@ -216,7 +254,8 @@ struct CircleDetailView: View {
       return modelHandle
     }
     if circle.owner.didString() == appState.userDID,
-       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty
+    {
       return handle
     }
     return nil
@@ -231,7 +270,8 @@ struct CircleDetailView: View {
           comment: "Circle header subtitle when the signed-in user owns the Circle — %1$@ is their handle."
         )
       }
-      return String(localized: "Owned by you", comment: "Circle header subtitle when the signed-in user owns the Circle.")
+      return String(
+        localized: "Owned by you", comment: "Circle header subtitle when the signed-in user owns the Circle.")
     }
     if let handle = resolvedOwnerHandle {
       return String(
@@ -239,13 +279,15 @@ struct CircleDetailView: View {
         comment: "Circle owner metadata label — %1$@ is the owner's handle, shown after an @."
       )
     }
-    return String(localized: "Private Circle", comment: "Fallback subtitle while the Circle owner's handle is resolving.")
+    return String(
+      localized: "Private Circle", comment: "Fallback subtitle while the Circle owner's handle is resolving.")
   }
 
   @MainActor
   private func resolveOwnerHandle() async {
     if circle.owner.didString() == appState.userDID,
-       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty
+    {
       ownerHandle = handle
       return
     }
@@ -304,11 +346,18 @@ struct CircleDetailView: View {
     ContentUnavailableView {
       Label("Access Expired", systemImage: "lock.badge.clock")
     } description: {
-      Text("Your access to \(circle.name) has expired. Reauthorize to continue.")
+      if let errorMessage {
+        Text(errorMessage)
+      } else if case .failed(let message) = authCoordinator.state {
+        Text(message)
+      } else {
+        Text("Your access to \(circle.name) has expired. Reauthorize to continue.")
+      }
     } actions: {
       Button("Reauthorize") {
         Task {
-          try? await model.load()
+          errorMessage = nil
+          await recoverAccess(model: model)
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
@@ -320,6 +369,24 @@ struct CircleDetailView: View {
       Label("Circle Unavailable", systemImage: "person.crop.circle.badge.xmark")
     } description: {
       Text("Your access to \(circle.name) was removed or the Circle was deleted.")
+    }
+  }
+
+  @MainActor
+  private func recoverAccess(model: CircleFeedModel) async {
+    let outcome = await accessRecovery.recover(
+      model: model,
+      appState: appState,
+      appStateManager: appStateManager,
+      webAuthenticationSession: webAuthenticationSession
+    )
+    switch outcome {
+    case .recovered:
+      errorMessage = nil
+    case .failed(let message):
+      errorMessage = message
+    case .cancelled, .stale:
+      break
     }
   }
 
@@ -341,30 +408,10 @@ struct CircleDetailView: View {
       Button("Authorize") {
         Task {
           errorMessage = nil
-          let currentDID = appState.userDID
-          guard !currentDID.isEmpty, let did = try? DID(didString: currentDID) else { return }
-          if authCoordinator.needsAuthorization(for: currentDID) {
-            await authCoordinator.authorize(did: did, using: webAuthenticationSession)
-          }
-          guard !authCoordinator.needsAuthorization(for: currentDID) else { return }
-          do {
-            try await model.load()
-            if model.accessState == .active {
-              errorMessage = nil
-            }
-          } catch {
-            let typed = error as? CircleError
-            if (typed == .authRequired || typed == .notAuthorized),
-               !authCoordinator.needsAuthorization(for: currentDID) {
-              errorMessage = CircleManagementCopy.feedConsentNotAccepted
-            } else {
-              errorMessage = error.localizedDescription
-            }
-          }
+          await recoverAccess(model: model)
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
       .accessibilityIdentifier("circles.authorizeAppView")
     }
   }
@@ -379,18 +426,23 @@ struct CircleDetailView: View {
 
   @ViewBuilder
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
+    errorBanner(message: error.userFacingMessage(), model: model)
+  }
+
+  @ViewBuilder
+  private func errorBanner(message: String, model: CircleFeedModel) -> some View {
     CatbirdNotice(
       tone: .warning,
-      message: Text(error.localizedDescription),
+      message: Text(message),
       actionTitle: Text("Retry"),
       action: {
         Task {
-          try? await model.load()
+          await loadCircleFeed(model: model)
         }
       }
     )
-    .padding(.horizontal)
-    .padding(.top, 8)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.top, Space.sm)
   }
 
   @MainActor
@@ -401,7 +453,8 @@ struct CircleDetailView: View {
 
     do {
       let memberPermissions = try await appState.circleService.listMembers(space: circle.uri)
-      let nonSelfDIDs = memberPermissions
+      let nonSelfDIDs =
+        memberPermissions
         .map { $0.did.didString() }
         .filter { $0 != appState.userDID }
 
@@ -409,13 +462,14 @@ struct CircleDetailView: View {
       if let client = appState.atProtoClient {
         let lookupDIDs = Array(nonSelfDIDs.prefix(MLSGroupSmartSplit.maxGroupParticipants))
         for start in stride(from: 0, to: lookupDIDs.count, by: 25) {
-          let chunk = Array(lookupDIDs[start ..< min(start + 25, lookupDIDs.count)])
+          let chunk = Array(lookupDIDs[start..<min(start + 25, lookupDIDs.count)])
           if let actors = try? chunk.map({ try ATIdentifier(string: $0) }),
-             let (code, response) = try? await client.app.bsky.actor.getProfiles(
-               input: AppBskyActorGetProfiles.Parameters(actors: actors)
-             ),
-             (200 ..< 300).contains(code),
-             let profiles = response?.profiles {
+            let (code, response) = try? await client.app.bsky.actor.getProfiles(
+              input: AppBskyActorGetProfiles.Parameters(actors: actors)
+            ),
+            (200..<300).contains(code),
+            let profiles = response?.profiles
+          {
             for profile in profiles {
               profileByDID[profile.did.didString()] = profile
             }
@@ -442,7 +496,20 @@ struct CircleDetailView: View {
         encryptedGroupPrefill = prefill
       }
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "CircleDetail")
+        .error("Failed to prepare encrypted group from Circle: \(error.localizedDescription, privacy: .public)")
+      errorMessage =
+        (error as? CircleError)?.userFacingMessage(
+          action: String(
+            localized: "prepare an encrypted group",
+            comment: "Action phrase when preparing an encrypted group from a Circle fails")
+        )
+        ?? UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "prepare an encrypted group",
+            comment: "Action phrase when preparing an encrypted group from a Circle fails")
+        )
     }
   }
 }
@@ -450,9 +517,9 @@ struct CircleDetailView: View {
 private struct CircleDetailInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

@@ -29,6 +29,7 @@ final class ListDetailViewModel {
   // Core data
   var listDetails: AppBskyGraphDefs.ListView?
   var members: [AppBskyActorDefs.ProfileView] = []
+  private(set) var optedOutDIDs: Set<DID> = []
   private var memberItemURIs: [String: ATProtocolURI] = [:]
   
   // State
@@ -80,8 +81,13 @@ final class ListDetailViewModel {
       logger.info("Loaded list data: \(self.listDetails?.name ?? "unknown")")
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this list", comment: "Action phrase when loading list details fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
     
     isLoading = false
@@ -99,15 +105,22 @@ final class ListDetailViewModel {
       let page = try await appState.listManager.getListMembersPage(listURI.description, cursor: nil, limit: 50)
       members = page.members
       memberItemURIs.removeAll()
+      optedOutDIDs.removeAll()
       for item in page.items {
         memberItemURIs[item.subject.did.didString()] = item.uri
+        if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
       }
       membersCursor = page.cursor
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
     } catch {
       logger.error("Failed to load initial members: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load list members", comment: "Action phrase when loading initial list members fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -128,6 +141,7 @@ final class ListDetailViewModel {
       members.append(contentsOf: newMembers)
       for item in page.items {
         memberItemURIs[item.subject.did.didString()] = item.uri
+        if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
       }
       membersCursor = page.cursor
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
@@ -155,8 +169,13 @@ final class ListDetailViewModel {
       logger.info("Refreshed list data")
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh this list", comment: "Action phrase when refreshing list details fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   // MARK: - Member Actions
@@ -304,11 +323,11 @@ struct ListDetailView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   @State private var starterPackSourceList: AppBskyGraphDefs.ListView?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   
   let listURIString: String
   
-  init(listURIString: String, path: Binding<NavigationPath>) {
+  init(listURIString: String, path: Binding<CatbirdNavigationPath>) {
     self.listURIString = listURIString
     self._path = path
   }
@@ -773,6 +792,15 @@ struct ListDetailView: View {
 
       if viewModel.isOwnList {
         ownerActions(viewModel: viewModel)
+      } else if let target = ReferenceListOptOutTarget(
+        viewer: appState.userDID, creator: listDetails.creator.did.didString(),
+        list: listDetails.uri, purpose: listDetails.purpose,
+        indexedRecord: listDetails.viewer?.referenceListOptOut
+      ) {
+        ReferenceListOptOutButton(target: target) {
+          await viewModel.refreshData()
+        }
+        .id(target.list.uriString() + target.viewer)
       }
     }
     .padding(.horizontal, Space.screenMargin)
@@ -906,6 +934,10 @@ struct ListDetailView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(1)
 
+        if vm?.optedOutDIDs.contains(member.did) == true {
+          CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+        }
+
         if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
           Text(bio)
             .appFont(AppTextRole.footnote)
@@ -964,7 +996,8 @@ struct ListDetailView: View {
           cursor: cursor,
           limit: 50
         )
-        for member in page.members {
+        for item in page.items where item.subjectOptedOut != true {
+          let member = item.subject
           let did = member.did.didString()
           guard did != appState.userDID, seenDIDs.insert(did).inserted else { continue }
           collected.append(member)
@@ -993,14 +1026,22 @@ struct ListDetailView: View {
         encryptedGroupPrefill = prefill
       }
     } catch {
-      viewModel.errorMessage = error.localizedDescription
-      viewModel.showingError = true
+      Logger(subsystem: "blue.catbird", category: "ListDetailView")
+        .error("Failed to prepare encrypted group from list: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "start a group chat from this list", comment: "Action phrase when loading list members to start an encrypted group chat fails")
+      ) {
+        viewModel.errorMessage = message
+        viewModel.showingError = true
+      }
     }
   }
 }
 
+#if DEBUG
 #Preview("ListDetailView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ListDetailView(
       listURIString: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.graph.list/example",
@@ -1009,6 +1050,7 @@ struct ListDetailView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif
 
 // MARK: - Starter Pack Source
 

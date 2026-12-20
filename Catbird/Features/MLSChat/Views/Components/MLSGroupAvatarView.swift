@@ -253,6 +253,7 @@ struct MLSGroupAvatarView: View {
 
 // MARK: - Preview
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     VStack(spacing: 20) {
@@ -357,4 +358,5 @@ struct MLSGroupAvatarView: View {
     .padding()
   }
 }
+#endif
 

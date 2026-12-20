@@ -25,8 +25,14 @@ EXPECTED_IN_APP = {
     "bird-publish.wav",
     "bird-message-sent.wav",
     "bird-message-received.wav",
-    "bird-refresh.wav",
 }
+
+# Pull-to-refresh: three pitch takes each of the tock, the chip and the soft chip.
+REFRESH_TAKES = ("1", "2", "3")
+EXPECTED_REFRESH_TOCKS = {f"bird-refresh-tock-{t}.wav" for t in REFRESH_TAKES}
+EXPECTED_REFRESH_CHIPS = {f"bird-refresh-{t}.wav" for t in REFRESH_TAKES}
+EXPECTED_REFRESH_SOFT = {f"bird-refresh-soft-{t}.wav" for t in REFRESH_TAKES}
+EXPECTED_REFRESH = EXPECTED_REFRESH_TOCKS | EXPECTED_REFRESH_CHIPS | EXPECTED_REFRESH_SOFT
 
 EXPECTED_NOTIFY = {
     "bird-notify-like.wav",
@@ -37,7 +43,7 @@ EXPECTED_NOTIFY = {
     "bird-notify-message.wav",
 }
 
-EXPECTED_ALL = EXPECTED_IN_APP | EXPECTED_NOTIFY
+EXPECTED_ALL = EXPECTED_IN_APP | EXPECTED_REFRESH | EXPECTED_NOTIFY
 
 
 def run_generator(out_dir):
@@ -56,6 +62,20 @@ def read_wav(path):
         raw = wf.readframes(params.nframes)
     samples = [v / 32767.0 for (v,) in struct.iter_unpack("<h", raw)]
     return params, samples
+
+
+def sounding_ms(samples, sample_rate, floor_db=-40.0):
+    """How long a clip stays above floor_db relative to its own peak."""
+    peak = max(abs(s) for s in samples)
+    floor = peak * (10.0 ** (floor_db / 20.0))
+    loud = [i for i, s in enumerate(samples) if abs(s) > floor]
+    return (loud[-1] - loud[0]) / sample_rate * 1000.0
+
+
+def rising_crossing_hz(samples, sample_rate):
+    """Mean pitch from upward zero crossings."""
+    rising = [i for i in range(len(samples) - 1) if samples[i] < 0.0 <= samples[i + 1]]
+    return sample_rate * (len(rising) - 1) / (rising[-1] - rising[0])
 
 
 def goertzel_power(samples, sample_rate, target_hz):
@@ -133,6 +153,12 @@ class BirdVoiceGeneratorTests(unittest.TestCase):
                 if name in EXPECTED_IN_APP:
                     self.assertGreaterEqual(peak_db, -20.0, f"{name} too quiet: {peak_db:.2f} dBFS")
                     self.assertLessEqual(peak_db, -16.5, f"{name} too hot: {peak_db:.2f} dBFS")
+                elif name in EXPECTED_REFRESH_TOCKS:
+                    self.assertAlmostEqual(peak_db, -21.0, delta=0.1)
+                elif name in EXPECTED_REFRESH_CHIPS:
+                    self.assertAlmostEqual(peak_db, -20.0, delta=0.1)
+                elif name in EXPECTED_REFRESH_SOFT:
+                    self.assertAlmostEqual(peak_db, -26.0, delta=0.1)
                 else:
                     self.assertGreaterEqual(peak_db, -11.5, f"{name} notify too quiet: {peak_db:.2f} dBFS")
                     self.assertLessEqual(peak_db, -10.5, f"{name} notify too hot: {peak_db:.2f} dBFS")
@@ -141,6 +167,36 @@ class BirdVoiceGeneratorTests(unittest.TestCase):
             peaks_db["bird-message-sent.wav"],
             "message-received must remain quieter than message-sent",
         )
+
+    def test_refresh_sounds_are_small(self):
+        """The tock is a tap, the chip is well under a tenth of a second, and nothing rings above 3.5 kHz."""
+        freqs = list(range(100, 8050, 50))
+        for name in sorted(EXPECTED_REFRESH):
+            params, samples = self.clips[name]
+            with self.subTest(name=name):
+                length = sounding_ms(samples, params.framerate)
+                if name in EXPECTED_REFRESH_TOCKS:
+                    self.assertLessEqual(length, 25.0, f"{name} rings for {length:.0f} ms")
+                else:
+                    self.assertLessEqual(length, 50.0, f"{name} lasts {length:.0f} ms")
+                    self.assertGreaterEqual(length, 30.0)
+                power = [goertzel_power(samples, params.framerate, hz) for hz in freqs]
+                total = sum(power)
+                above = sum(p for hz, p in zip(freqs, power) if hz >= 3500) / total
+                scoop = sum(p for hz, p in zip(freqs, power) if 1600 <= hz < 2500) / total
+                self.assertLess(above, 0.01, f"{name}: {above * 100:.1f}% above 3.5 kHz")
+                self.assertLess(scoop, 0.02, f"{name}: {scoop * 100:.1f}% in 1.6-2.5 kHz")
+
+    def test_refresh_takes_are_pitch_shifted(self):
+        """Take 1 is about 2.5 % flat of take 2 and take 3 about 2.5 % sharp."""
+        rate = 44_100
+        window = slice(int(0.008 * rate), int(0.040 * rate))
+        hz = {t: rising_crossing_hz(self.clips[f"bird-refresh-{t}.wav"][1][window], rate) for t in REFRESH_TAKES}
+        self.assertAlmostEqual(hz["1"] / hz["2"], 0.975, delta=0.012)
+        self.assertAlmostEqual(hz["3"] / hz["2"], 1.025, delta=0.012)
+        for group in (EXPECTED_REFRESH_TOCKS, EXPECTED_REFRESH_CHIPS, EXPECTED_REFRESH_SOFT):
+            takes = [self.clips[name][1] for name in sorted(group)]
+            self.assertEqual(len({tuple(take) for take in takes}), 3)
 
     def test_no_dc_offset_or_boundary_clicks(self):
         for name, (_, samples) in self.clips.items():

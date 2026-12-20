@@ -150,26 +150,29 @@ struct HostedAccountDeletionCirclesTests {
     var events: [String] = []
     try await HostedAccountDeletionSequence.run(
       password: "password",
-      confirmationToken: "email-code",
-      remoteErasureConsent: .explicitlyConfirmed,
+      confirmationToken: "AB123-CD456",
       authenticateHostedAccount: {
         events.append("authenticate")
         return "jwt"
       },
+      prepareRemoteErasure: {
+        events.append("prepare-remote")
+        return "cap"
+      },
       eraseCircles: {
         events.append("erase-circles")
       },
-      eraseRemoteEncryptedData: {
-        events.append("erase-remote")
-      },
       deleteHostedAccount: { (_: String, _: String) in
         events.append("delete-account")
+      },
+      eraseRemoteEncryptedData: { _ in
+        events.append("erase-remote")
       },
       eraseRemainingLocalData: {
         events.append("erase-local")
       }
     )
-    #expect(events == ["authenticate", "erase-circles", "erase-remote", "delete-account", "erase-local"])
+    #expect(events == ["authenticate", "prepare-remote", "erase-circles", "delete-account", "erase-remote", "erase-local"])
   }
 
   @Test("Failed authentication never touches Circles")
@@ -178,16 +181,16 @@ struct HostedAccountDeletionCirclesTests {
     do {
       try await HostedAccountDeletionSequence.run(
         password: "password",
-        confirmationToken: "email-code",
-        remoteErasureConsent: .explicitlyConfirmed,
+        confirmationToken: "AB123-CD456",
         authenticateHostedAccount: { () async throws -> String in
           throw PDSDirectDeletionError.missingPassword
         },
+        prepareRemoteErasure: { "cap" },
         eraseCircles: {
           events.append("erase-circles")
         },
-        eraseRemoteEncryptedData: {},
         deleteHostedAccount: { (_: String, _: String) in },
+        eraseRemoteEncryptedData: { _ in },
         eraseRemainingLocalData: {}
       )
       Issue.record("Expected authentication to fail")

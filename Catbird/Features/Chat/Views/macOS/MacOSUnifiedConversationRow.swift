@@ -7,7 +7,6 @@ import SwiftUI
 
 /// Displays a single conversation row in the macOS sidebar, handling both Bluesky DM
 /// and MLS encrypted conversation types with Mac-native density and CatbirdTheme tokens.
-@available(macOS 13.0, *)
 struct MacOSUnifiedConversationRow: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
@@ -77,7 +76,11 @@ struct MacOSUnifiedConversationRow: View {
         }
 
         HStack(spacing: Space.sm) {
-          if let lastMessage = convo.lastMessage {
+          if ChatPendingSendStore.shared.hasFailedSend(
+            for: ChatPendingSendKey(accountDID: currentUserDID, conversationID: convo.id)
+          ) {
+            notDeliveredLabel
+          } else if let lastMessage = convo.lastMessage {
             Text(lastMessageText(lastMessage))
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.text(.secondary))
@@ -149,7 +152,11 @@ struct MacOSUnifiedConversationRow: View {
         }
 
         HStack(spacing: Space.sm) {
-          if let memberChange {
+          if ChatPendingSendStore.shared.hasFailedSend(
+            for: ChatPendingSendKey(accountDID: currentUserDID, conversationID: convo.conversationID)
+          ) {
+            notDeliveredLabel
+          } else if let memberChange {
             Text(memberChange.text)
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.semantic(.warning))
@@ -178,6 +185,22 @@ struct MacOSUnifiedConversationRow: View {
     }
     .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
+  }
+
+  // MARK: - Not Delivered Label
+
+  private var notDeliveredLabel: some View {
+    HStack(spacing: Space.xs) {
+      Image(systemName: "exclamationmark.circle.fill")
+        .accessibilityHidden(true)
+      Text(
+        "Not Delivered",
+        comment: "Conversation row alert when one or more outgoing messages failed to send"
+      )
+    }
+    .appFont(AppTextRole.subheadline)
+    .foregroundStyle(theme.semantic(.danger))
+    .lineLimit(1)
   }
 
   // MARK: - Unread Pill
@@ -227,13 +250,12 @@ struct MacOSUnifiedConversationRow: View {
   }
 
   private func groupName(_ convo: MLSConversationModel, participants: [MLSParticipantViewModel]) -> String {
-    if let title = convo.title.macOSNonEmpty { return title }
-    let otherParticipants = participants.filter { $0.id != currentUserDID }
-    if otherParticipants.isEmpty {
-      return String(localized: "Group", comment: "Fallback title for an unnamed group conversation")
-    }
-    let names = Array(otherParticipants.prefix(3).map { $0.displayName.macOSNonEmpty ?? $0.handle })
-    return names.joined(separator: ", ")
+    // One-on-one chats follow the other person's current profile; groups keep their title.
+    MLSConversationDisplayTitle.resolve(
+      storedTitle: convo.title,
+      participants: participants,
+      currentUserDID: currentUserDID
+    ) ?? String(localized: "Group", comment: "Fallback title for an unnamed group conversation")
   }
 
   @ViewBuilder

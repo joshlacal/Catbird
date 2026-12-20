@@ -16,7 +16,7 @@ struct FeedView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.modelContext) private var modelContext
   @Environment(\.scenePhase) private var scenePhase
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   let fetch: FetchType
   var onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
@@ -38,7 +38,7 @@ struct FeedView: View {
   
   init(
     fetch: FetchType,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
   ) {
     self.fetch = fetch
@@ -48,7 +48,7 @@ struct FeedView: View {
 
   init(
     fetch: FetchType,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     selectedTab: Binding<Int>,
     onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
   ) {

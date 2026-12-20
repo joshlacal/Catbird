@@ -19,14 +19,18 @@ struct FeedDropDelegate: DropDelegate {
 
   func dropEntered(info: DropInfo) {
     guard draggedItem != nil, draggedItem != item else { return }
-    MotionManager.withSpringAnimation(for: appSettings, duration: 0.3) {
+    Motion.withAnimation(Motion.enter, reduceMotion: appSettings.effectiveReduceMotion) {
       dropTargetItem = item
     }
     PlatformHaptics.customImpact(intensity: 0.7)
   }
 
   func performDrop(info: DropInfo) -> Bool {
-    defer { MotionManager.withSpringAnimation(for: appSettings, duration: 0.3) { resetDragState() } }
+    defer {
+      Motion.withAnimation(Motion.enter, reduceMotion: appSettings.effectiveReduceMotion) {
+        resetDragState()
+      }
+    }
     guard let currentDraggedItem = draggedItem,
           let currentDraggedCategory = draggedItemCategory
     else {
@@ -59,7 +63,7 @@ struct FeedDropDelegate: DropDelegate {
 
   func dropExited(info: DropInfo) {
     if dropTargetItem == item {
-      withAnimation(.spring(duration: 0.3)) {
+      Motion.withAnimation(Motion.enter, reduceMotion: appSettings.effectiveReduceMotion) {
         dropTargetItem = nil
       }
     }

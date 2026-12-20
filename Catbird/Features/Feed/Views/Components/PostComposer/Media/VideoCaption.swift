@@ -34,7 +34,7 @@ public struct VideoCaption: Codable, Hashable, Sendable, Identifiable {
   }
 
   /// Caption validation errors.
-  public enum ValidationError: LocalizedError, Equatable {
+  public enum ValidationError: UserFacingLocalizedError, Equatable {
     case emptyContent
     case invalidEncoding
     case invalidHeader

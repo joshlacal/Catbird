@@ -25,10 +25,9 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
   /// Options ellipsis glyph: `appFont(AppTextRole.subheadline)`.
   let optionsGlyph: UIFont
 
-  /// `lineSpacing` the SwiftUI modifiers apply: role fonts the body size's scaled by the line-spacing
-  /// multiplier (`AppFontModifier`), `appFont(Font)` the body size's alone (`DirectFontModifier`,
-  /// the section heading and topic title), `appFont(size:)` its own size's.
-  let roleLineSpacing: CGFloat
+    let roleLineSpacing: CGFloat
+    /// Match the description's `appFont(.subheadline)` spacing at every size and line spacing setting.
+    let topicDescriptionLineSpacing: CGFloat
   let headingLineSpacing: CGFloat
   let videosButtonLineSpacing: CGFloat
   let videoAuthorLineSpacing: CGFloat
@@ -97,7 +96,6 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
     let diameter = metrics(.title3, 28)
     let authorLine = (fontManager.dynamicTypeEnabled ? metrics(.caption1, 18) : 18) * fontManager.sizeScale
     let authorLineSpacing = fontManager.getLineSpacing(for: Typography.Size.caption)
-    let bodyLineSpacing = fontManager.getLineSpacing(for: Typography.Size.body)
     let videosButton = role(Typography.Size.subheadline, .medium, .subheadline)
     let disclosure = UIImage(systemName: "chevron.forward",
       withConfiguration: UIImage.SymbolConfiguration(font: videosButton, scale: .small))
@@ -112,7 +110,8 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
       videoAuthor: role(Typography.Size.caption, .medium, .caption1),
       optionsGlyph: role(Typography.Size.subheadline, .medium, .subheadline),
       roleLineSpacing: fontManager.roleLineSpacing,
-      headingLineSpacing: bodyLineSpacing,
+        topicDescriptionLineSpacing: fontManager.lineSpacing(for: .subheadline),
+        headingLineSpacing: fontManager.getLineSpacing(for: Typography.Size.body),
       videosButtonLineSpacing: fontManager.getLineSpacing(for: Typography.Size.subheadline),
       videoAuthorLineSpacing: authorLineSpacing,
       kerning: fontManager.letterSpacingValue,

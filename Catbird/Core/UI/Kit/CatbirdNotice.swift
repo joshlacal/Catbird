@@ -14,27 +14,30 @@ struct CatbirdNotice: View {
   let message: Text
   let actionTitle: Text?
   var action: (() -> Void)?
+  var onDismiss: (() -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
 
   init(
     tone: CatbirdTone = .info, title: LocalizedStringKey? = nil, message: LocalizedStringKey,
-    actionTitle: LocalizedStringKey? = nil, action: (() -> Void)? = nil
+    actionTitle: LocalizedStringKey? = nil, action: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
   ) {
     self.init(
       tone: tone, title: title.map { Text($0) }, message: Text(message),
-      actionTitle: actionTitle.map { Text($0) }, action: action)
+      actionTitle: actionTitle.map { Text($0) }, action: action, onDismiss: onDismiss)
   }
 
   init(
     tone: CatbirdTone = .info, title: Text? = nil, message: Text, actionTitle: Text? = nil,
-    action: (() -> Void)? = nil
+    action: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil
   ) {
     self.tone = tone
     self.title = title
     self.message = message
     self.actionTitle = actionTitle
     self.action = action
+    self.onDismiss = onDismiss
   }
 
   var body: some View {
@@ -62,6 +65,16 @@ struct CatbirdNotice: View {
         }
       }
       Spacer(minLength: 0)
+      if let onDismiss {
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: Text("Dismiss", comment: "Dismisses a notice banner."),
+          size: .sm,
+          style: .quiet,
+          action: onDismiss
+        )
+        .accessibilityIdentifier("catbird.notice.dismiss")
+      }
     }
     .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)

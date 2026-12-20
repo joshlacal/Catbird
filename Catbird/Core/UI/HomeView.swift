@@ -12,16 +12,19 @@ struct HomeView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.mainComposeOverlayActions) private var composeOverlayActions
 
   // Navigation and state bindings
   @Binding var selectedFeed: FetchType
   @Binding var currentFeedName: String
   @Binding var isDrawerOpen: Bool
   @Binding var isRootView: Bool
+    var hostsNavigationStack: Bool = true
 
   // Local state
   @State private var showsAdjacentDetail = false
   @State private var showingQuickFilter = false
+  @State private var showingResumableLensTuner = false
   @State private var feedContext = HomeFeedContextModel()
   @State private var catchUpState: HomeCatchUpState?
   @State private var catchUpDateCache = HomeCatchUpPostDateCache()
@@ -43,6 +46,32 @@ struct HomeView: View {
             .applyAppStateEnvironment(capturedAppState)
             .environment(sceneContext)
             .environment(capturedAppState)
+        }
+        .sheet(isPresented: $showingResumableLensTuner) {
+          NavigationStack {
+            SceneIntelligenceOnboardingView(
+              mode: .tuneExistingFeed,
+              onComplete: {
+                capturedAppState.onboardingManager.dismissResumableLensPill(for: capturedAppState.userDID)
+                showingResumableLensTuner = false
+              },
+              onSkip: {
+                showingResumableLensTuner = false
+              }
+            )
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Close") { showingResumableLensTuner = false }
+              }
+            }
+          }
+          .applyAppStateEnvironment(capturedAppState)
+          .environment(sceneContext)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
+          guard let targetDID = note.object as? String, targetDID == capturedAppState.userDID else { return }
+          selectedFeed = .feed(EditorialCalmFeedGenerator.defaultURI)
+          currentFeedName = EditorialCalmFeedGenerator.displayName
         }
         .modifier(HomeFeedContextSheetsModifier(
           fetchType: selectedFeed,
@@ -94,7 +123,7 @@ struct HomeView: View {
         catchUpState = nil
       }
     }
-    .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway) { _, enabled in
+      .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID)) { _, enabled in
       if !enabled {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
         if catchUpState != nil {
@@ -105,61 +134,69 @@ struct HomeView: View {
       }
     }
     .onChange(of: CopilotAvailability.isAvailable) { _, _ in
-      if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway {
+        if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway(for: appState.userDID) {
         refreshCatchUpStateFromCache()
       }
     }
   }
 
   @ViewBuilder
-  private func mainNavigationView(navigationPath: Binding<NavigationPath>) -> some View {
-    AdaptiveDetailNavigationStack(path: navigationPath, onDetailVisibilityChange: { isVisible in
-      showsAdjacentDetail = isVisible
-      isRootView = navigationPath.wrappedValue.isEmpty || isVisible
-    }) { listPath in
-      feedContentView(navigationPath: listPath)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-        .platformIgnoresSafeArea()
-        // Let the navigation content own bar clearance from the first layout.
-        .overlay(alignment: .bottomTrailing) {
-          HomeComposeOverlayHost(
-            isRootView: $isRootView,
-            selectedFeed: selectedFeed,
-            currentFeedName: currentFeedName
+    private func mainNavigationView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+      if hostsNavigationStack {
+        AdaptiveDetailNavigationStack(
+          path: navigationPath,
+          onDetailVisibilityChange: { isVisible in
+            showsAdjacentDetail = isVisible
+            isRootView = navigationPath.wrappedValue.isEmpty || isVisible
+          },
+          root: { listPath in
+            homeRootContent(navigationPath: listPath)
+          },
+          destination: { destination, detailPath in
+            NavigationHandler.viewForDestination(
+              destination,
+              path: detailPath,
+              appState: appState
           )
         }
-        .navigationTitle(currentFeedName)
-        .ensureNavigationFonts()
-        .modifier(HomeLargeToolbarTitleModifier())
-        .modifier(HomeNavigationToolbarModifier(
-          showsLeadingDrawerButton: horizontalSizeClass != .regular,
-          isRootView: isRootView,
-          selectedFeed: selectedFeed,
-          currentFeedName: currentFeedName,
-          feedContext: feedContext,
-          navigationPath: listPath,
-          onOpenDrawer: { isDrawerOpen = true },
-          onOpenQuickFilter: { showingQuickFilter = true },
-          onOpenSettings: { sceneContext.presentSettings(.home) }
-        ))
-    } destination: { destination, detailPath in
-      NavigationHandler.viewForDestination(
-        destination,
-        path: detailPath,
-        appState: appState
       )
-      .ensureDeepNavigationFonts()
+      } else {
+        homeRootContent(navigationPath: navigationPath)
     }
   }
 
   @ViewBuilder
-  private func feedContentView(navigationPath: Binding<NavigationPath>) -> some View {
-    nativeFeedView(navigationPath: navigationPath)
+    private func feedContentView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+    VStack(spacing: 0) {
+        if let pendingRetry = appState.onboardingManager.pendingCommitRetry, !pendingRetry.isEmpty {
+          OnboardingCommitRetryBanner(
+            pendingState: pendingRetry,
+            isRetrying: appState.onboardingManager.isRetryingPendingCommit,
+            onRetry: {
+              appState.onboardingManager.retryPendingCommit(
+                for: appState.userDID,
+                atProtoClient: appState.atProtoClient,
+                graphManager: appState.graphManager,
+                feedLibraryActions: appState.feedLibraryActions
+              )
+            },
+            onDismiss: {
+              appState.onboardingManager.clearPendingCommitRetry(for: appState.userDID)
+            }
+          )
+        }
+      if appState.onboardingManager.showResumableLensPill {
+        ResumableLensPill(
+          onOpen: { showingResumableLensTuner = true },
+          onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
+        )
+      }
+      nativeFeedView(navigationPath: navigationPath)
+    }
   }
 
   @ViewBuilder
-  private func nativeFeedView(navigationPath: Binding<NavigationPath>) -> some View {
+    private func nativeFeedView(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     FeedView(
       fetch: selectedFeed,
       path: navigationPath,
@@ -181,7 +218,7 @@ struct HomeView: View {
 
   private func handlePostsUpdated(_ posts: [CachedFeedViewPost]) {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
@@ -217,7 +254,7 @@ struct HomeView: View {
 
   private func refreshCatchUpStateFromCache() {
     let settings = AskCatbirdSettings.shared
-    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      guard settings.offerCatchUpAfterTimeAway(for: appState.userDID), isPublicCatchUpFeed else {
       if !catchUpDateCache.dates.isEmpty {
         catchUpDateCache.dates.removeAll(keepingCapacity: false)
       }
@@ -341,6 +378,41 @@ struct HomeView: View {
   }
 }
 
+  extension HomeView {
+    @ViewBuilder
+    fileprivate func homeRootContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
+      feedContentView(navigationPath: navigationPath)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+        .platformIgnoresSafeArea()
+        .safeAreaInset(edge: .top, spacing: 0) {
+          if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+            ComposerOutboxBanner(onReviewQueue: composeOverlayActions?.showDrafts)
+              .padding(.horizontal, Space.screenMargin)
+              .padding(.vertical, Space.sm)
+          }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          HomeComposeOverlayHost(
+            isRootView: $isRootView,
+            selectedFeed: selectedFeed,
+            currentFeedName: currentFeedName
+          )
+        }
+        .navigationTitle(currentFeedName)
+        .modifier(HomeLargeToolbarTitleModifier())
+        .modifier(HomeFeedTitleMenuModifier(fetchType: selectedFeed, model: feedContext))
+        .modifier(
+          HomeNavigationToolbarModifier(
+            showsLeadingDrawerButton: horizontalSizeClass != .regular,
+            isRootView: isRootView,
+            onOpenDrawer: { isDrawerOpen = true },
+            onOpenQuickFilter: { showingQuickFilter = true },
+            onOpenSettings: { sceneContext.presentSettings(.home) }
+          ))
+    }
+  }
+
 // MARK: - Catch-Up State
 
 private struct HomeCatchUpState: Equatable {
@@ -368,22 +440,9 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
 
   let showsLeadingDrawerButton: Bool
   let isRootView: Bool
-  let selectedFeed: FetchType
-  let currentFeedName: String
-  let feedContext: HomeFeedContextModel
-  let navigationPath: Binding<NavigationPath>
   let onOpenDrawer: () -> Void
   let onOpenQuickFilter: () -> Void
   let onOpenSettings: () -> Void
-
-  private var showsContextualFeedMenu: Bool {
-    switch selectedFeed {
-    case .feed, .list:
-      return true
-    default:
-      return false
-    }
-  }
 
   func body(content: Content) -> some View {
     #if targetEnvironment(macCatalyst)
@@ -402,22 +461,12 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
         }
       }
 
-      if showsContextualFeedMenu {
-        ToolbarItem(placement: .primaryAction) {
-          HomeFeedContextMenuButton(
-            fetchType: selectedFeed,
-            feedTitle: currentFeedName,
-            model: feedContext,
-            navigationPath: navigationPath,
-            onOpenQuickFilters: onOpenQuickFilter
-          )
-        }
+      ToolbarItem(placement: .primaryAction) {
+        HomeQuickFilterToolbarButton(action: onOpenQuickFilter)
       }
 
       ToolbarItem(placement: .primaryAction) {
         SettingsAvatarToolbarButton(
-          onOpenFeeds: showsLeadingDrawerButton ? onOpenDrawer : nil,
-          onOpenQuickFilters: onOpenQuickFilter,
           action: onOpenSettings
         )
       }
@@ -441,6 +490,14 @@ final class HomeFeedContextModel {
   var showingCopilot = false
   var showingReportSheet = false
   var pendingDedicatedProposal: CopilotProposal?
+  var pendingInfoFollowUp: InfoFollowUp?
+
+  /// A sheet that Feed Info asks for. Feed Info closes first and the follow-up sheet opens
+  /// once it is gone, because one view cannot present two sheets at the same time.
+  enum InfoFollowUp {
+    case askCatbird
+    case report
+  }
 
   private var baseLikeCount = 0
   private var loadedIdentifier: String?
@@ -522,6 +579,22 @@ final class HomeFeedContextModel {
     }
   }
 
+  func requestFromInfo(_ followUp: InfoFollowUp) {
+    pendingInfoFollowUp = followUp
+    showingFeedInfo = false
+  }
+
+  func presentPendingInfoFollowUp() {
+    guard let followUp = pendingInfoFollowUp else { return }
+    pendingInfoFollowUp = nil
+    switch followUp {
+    case .askCatbird:
+      showingCopilot = true
+    case .report:
+      showingReportSheet = true
+    }
+  }
+
   func isDefaultFeed(_ uri: ATProtocolURI, appState: AppState) -> Bool {
     appState.feedLibraryActions.pinnedFeeds.first == uri.uriString()
   }
@@ -540,10 +613,18 @@ final class HomeFeedContextModel {
         icon: isPinned ? "pin.slash" : "pin.fill"
       ))
     } catch {
-      appState.toastManager.show(ToastItem(
-        message: error.localizedDescription,
-        icon: "exclamationmark.triangle.fill"
-      ))
+        logger.error("Toggle pin failed for uri=\(uri.uriString()): \(error.localizedDescription, privacy: .public)")
+        let action =
+          isPinned
+          ? String(localized: "unpin this feed", comment: "Action phrase when unpinning a feed fails")
+          : String(localized: "pin this feed", comment: "Action phrase when pinning a feed fails")
+        if let message = UserFacingError.message(for: error, action: action) {
+          appState.toastManager.show(
+            ToastItem(
+              message: message,
+              icon: "exclamationmark.triangle.fill"
+            ))
+        }
     }
   }
 
@@ -564,10 +645,19 @@ final class HomeFeedContextModel {
         icon: "star.fill"
       ))
     } catch {
-      appState.toastManager.show(ToastItem(
-        message: error.localizedDescription,
-        icon: "exclamationmark.triangle.fill"
-      ))
+        logger.error(
+          "Set default feed failed for uri=\(uri.uriString()): \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "set this as your default feed", comment: "Action phrase when setting a default feed fails")
+        ) {
+          appState.toastManager.show(
+            ToastItem(
+              message: message,
+              icon: "exclamationmark.triangle.fill"
+            ))
+        }
     }
   }
 
@@ -651,164 +741,36 @@ final class HomeFeedContextModel {
   }
 }
 
-struct HomeFeedContextMenuButton: View {
-  @Environment(AppState.self) private var appState
-
+/// Makes a custom feed's or list's navigation title tappable. The title's menu opens the
+/// Feed Info sheet, which holds the feed's details and every management action, so the
+/// browsing toolbar carries no feed-specific buttons.
+struct HomeFeedTitleMenuModifier: ViewModifier {
   let fetchType: FetchType
-  let feedTitle: String
-  @Bindable var model: HomeFeedContextModel
-  let navigationPath: Binding<NavigationPath>
-  var onOpenQuickFilters: (() -> Void)? = nil
+  let model: HomeFeedContextModel
 
-  var body: some View {
-    Menu {
-      menuItems
-      if let onOpenQuickFilters {
-        Divider()
-        let activeCount = QuickFilterSheet.activeFilterCount(in: appState)
-        Button(action: onOpenQuickFilters) {
-          Label(
-            "Quick Filters",
-            systemImage: activeCount > 0
-              ? "line.3.horizontal.decrease.circle.fill"
-              : "line.3.horizontal.decrease.circle"
-          )
-          if activeCount > 0 {
-            Text(
-              "\(activeCount) active",
-              comment: "Subtitle in feed options menu showing how many feed quick filters are active."
-            )
-          }
-        }
-      }
-    } label: {
-      Image(systemName: "ellipsis.circle")
-    }
-    .accessibilityLabel("Feed Options")
-    .accessibilityIdentifier("home.feedOptions")
-  }
-
-  @ViewBuilder
-  private var menuItems: some View {
+  func body(content: Content) -> some View {
     switch fetchType {
-    case .feed(let uri):
-      let isPinned = appState.feedLibraryActions.membership(for: uri) == .pinned
-      let isDefault = model.isDefaultFeed(uri, appState: appState)
-
-      Button {
-        model.showingFeedInfo = true
-      } label: {
-        Label("Feed Info", systemImage: "info.circle")
-      }
-
-      Button {
-        Task { await model.togglePin(uri: uri, appState: appState) }
-      } label: {
-        Label(isPinned ? "Unpin Feed" : "Pin Feed", systemImage: isPinned ? "pin.slash" : "pin")
-      }
-      .disabled(model.isUpdatingMembership)
-
-      Button {
-        Task { await model.makeDefault(uri: uri, appState: appState) }
-      } label: {
-        Label(isDefault ? "Default Feed" : "Make Default", systemImage: isDefault ? "star.fill" : "star")
-      }
-      .disabled(isDefault || model.isUpdatingMembership)
-
-      if model.generator != nil {
+    case .feed:
+      content.toolbarTitleMenu {
         Button {
-          Task { await model.toggleLike(uri: uri, appState: appState) }
+          model.showingFeedInfo = true
         } label: {
-          Label(likeMenuTitle, systemImage: model.isLiked ? "heart.fill" : "heart")
+          Label("Feed Info", systemImage: "info.circle")
         }
-        .disabled(model.isLiking)
+        .accessibilityIdentifier("home.feedInfo")
       }
-
-      if let shareURL = model.shareURL(for: fetchType) {
-        ShareLink(item: shareURL) {
-          Label("Share Feed", systemImage: "square.and.arrow.up")
-        }
-      }
-
-      if CopilotAvailability.isAvailable {
+    case .list:
+      content.toolbarTitleMenu {
         Button {
-          model.showingCopilot = true
+          model.showingFeedInfo = true
         } label: {
-          Label("Ask Catbird", systemImage: "sparkles")
+          Label("List Info", systemImage: "info.circle")
         }
+        .accessibilityIdentifier("home.feedInfo")
       }
-
-      if model.generator != nil {
-        Divider()
-        Button(role: .destructive) {
-          PlatformHaptics.light()
-          model.showingReportSheet = true
-        } label: {
-          Label("Report Feed", systemImage: "exclamationmark.circle")
-        }
-      }
-
-    case .list(let uri):
-      let isPinned = appState.feedLibraryActions.membership(for: uri) == .pinned
-      let isDefault = model.isDefaultFeed(uri, appState: appState)
-
-      Button {
-        model.showingFeedInfo = true
-      } label: {
-        Label("Feed Info", systemImage: "info.circle")
-      }
-
-      Button {
-        navigationPath.wrappedValue.append(NavigationDestination.listMembers(uri))
-      } label: {
-        Label("View List Members", systemImage: "person.2")
-      }
-
-      Button {
-        Task { await model.togglePin(uri: uri, appState: appState) }
-      } label: {
-        Label(isPinned ? "Unpin Feed" : "Pin Feed", systemImage: isPinned ? "pin.slash" : "pin")
-      }
-      .disabled(model.isUpdatingMembership)
-
-      Button {
-        Task { await model.makeDefault(uri: uri, appState: appState) }
-      } label: {
-        Label(isDefault ? "Default Feed" : "Make Default", systemImage: isDefault ? "star.fill" : "star")
-      }
-      .disabled(isDefault || model.isUpdatingMembership)
-
-      if let shareURL = model.shareURL(for: fetchType) {
-        ShareLink(item: shareURL) {
-          Label("Share List", systemImage: "square.and.arrow.up")
-        }
-      }
-
-      if model.listDetails != nil {
-        Divider()
-        Button(role: .destructive) {
-          PlatformHaptics.light()
-          model.showingReportSheet = true
-        } label: {
-          Label("Report List", systemImage: "exclamationmark.circle")
-        }
-      }
-
     default:
-      EmptyView()
+      content
     }
-  }
-
-  private var likeMenuTitle: String {
-    if model.displayedLikeCount > 0 {
-      let formatted = FeedCountFormatter.compact(model.displayedLikeCount)
-      return model.isLiked
-        ? String(localized: "Unlike Feed (\(formatted))", comment: "Menu action to unlike a custom feed showing its compact like count.")
-        : String(localized: "Like Feed (\(formatted))", comment: "Menu action to like a custom feed showing its compact like count.")
-    }
-    return model.isLiked
-      ? String(localized: "Unlike Feed", comment: "Menu action to remove a like from a custom feed.")
-      : String(localized: "Like Feed", comment: "Menu action to like a custom feed.")
   }
 }
 
@@ -819,11 +781,11 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
   let fetchType: FetchType
   let feedTitle: String
   @Bindable var model: HomeFeedContextModel
-  let navigationPath: Binding<NavigationPath>
+    let navigationPath: Binding<CatbirdNavigationPath>
 
   func body(content: Content) -> some View {
     content
-      .sheet(isPresented: $model.showingFeedInfo) {
+      .sheet(isPresented: $model.showingFeedInfo, onDismiss: { model.presentPendingInfoFollowUp() }) {
         HomeFeedInfoSheet(
           fetchType: fetchType,
           feedTitle: feedTitle,
@@ -908,9 +870,11 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
   }
 }
 
-private struct HomeFeedInfoSheet: View {
+  struct HomeFeedInfoSheet: View {
+  @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   let fetchType: FetchType
   let feedTitle: String
@@ -938,6 +902,8 @@ private struct HomeFeedInfoSheet: View {
           }
 
           actionButtons
+
+          manageSection
         }
         .padding(Space.screenMargin)
       }
@@ -1064,6 +1030,110 @@ private struct HomeFeedInfoSheet: View {
       }
     }
   }
+
+  // MARK: - Manage
+
+  private var manageColumns: [GridItem] {
+    let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+    return Array(repeating: GridItem(.flexible(), spacing: Space.sm), count: count)
+  }
+
+  @ViewBuilder
+  private var manageSection: some View {
+    switch fetchType {
+    case .feed(let uri), .list(let uri):
+      VStack(alignment: .leading, spacing: Space.sm) {
+        CatbirdSectionHeader(isList ? "Manage List" : "Manage Feed")
+
+        LazyVGrid(columns: manageColumns, spacing: Space.sm) {
+          pinButton(uri: uri)
+          defaultButton(uri: uri)
+          if !isList, model.generator != nil {
+            likeButton(uri: uri)
+          }
+          if let shareURL = model.shareURL(for: fetchType) {
+            ShareLink(item: shareURL) {
+              Label(isList ? "Share List" : "Share Feed", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+          }
+        }
+
+        if !isList, CopilotAvailability.isAvailable {
+          Button {
+            model.requestFromInfo(.askCatbird)
+          } label: {
+            Label("Ask Catbird", systemImage: "sparkles")
+          }
+          .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+          .accessibilityIdentifier("feedInfo.askCatbird")
+        }
+
+        if canReport {
+          Button(role: .destructive) {
+            PlatformHaptics.light()
+            model.requestFromInfo(.report)
+          } label: {
+            Label(isList ? "Report List" : "Report Feed", systemImage: "exclamationmark.circle")
+          }
+          .buttonStyle(.catbird(.destructive, size: .lg, fullWidth: true))
+          .accessibilityIdentifier("feedInfo.report")
+        }
+      }
+
+    default:
+      EmptyView()
+    }
+  }
+
+  private var canReport: Bool {
+    isList ? model.listDetails != nil : model.generator != nil
+  }
+
+  private func pinButton(uri: ATProtocolURI) -> some View {
+    let isPinned = appState.feedLibraryActions.membership(for: uri) == .pinned
+    return Button {
+      Task { await model.togglePin(uri: uri, appState: appState) }
+    } label: {
+      Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+    }
+    .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+    .disabled(model.isUpdatingMembership)
+    .accessibilityIdentifier("feedInfo.pin")
+  }
+
+  private func defaultButton(uri: ATProtocolURI) -> some View {
+    let isDefault = model.isDefaultFeed(uri, appState: appState)
+    return Button {
+      Task { await model.makeDefault(uri: uri, appState: appState) }
+    } label: {
+      Label(isDefault ? "Default" : "Make Default", systemImage: isDefault ? "star.fill" : "star")
+    }
+    .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+    .disabled(isDefault || model.isUpdatingMembership)
+    .accessibilityIdentifier("feedInfo.makeDefault")
+  }
+
+  private func likeButton(uri: ATProtocolURI) -> some View {
+    Button {
+      Task { await model.toggleLike(uri: uri, appState: appState) }
+    } label: {
+      Label(
+        model.isLiked
+          ? String(localized: "Liked", comment: "Feed Info button title when the viewer already likes the custom feed.")
+          : String(localized: "Like", comment: "Feed Info button title to like a custom feed."),
+        systemImage: model.isLiked ? "heart.fill" : "heart"
+      )
+    }
+    .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true))
+    .disabled(model.isLiking)
+    .accessibilityLabel(
+      model.isLiked
+        ? String(localized: "Unlike feed", comment: "Accessibility label for the Feed Info button that removes the viewer's like from a custom feed.")
+        : String(localized: "Like feed", comment: "Accessibility label for the Feed Info button that likes a custom feed.")
+    )
+    .accessibilityIdentifier("feedInfo.like")
+  }
 }
 
 private struct HomeComposeOverlayHost: View {
@@ -1084,6 +1154,7 @@ private struct HomeComposeOverlayHost: View {
   }
 }
 
+#if DEBUG
 #Preview("Home View") {
   HomeView(
     selectedFeed: .constant(.timeline),
@@ -1093,4 +1164,5 @@ private struct HomeComposeOverlayHost: View {
   )
   .previewWithAuthenticatedState()
 }
+#endif
 #endif

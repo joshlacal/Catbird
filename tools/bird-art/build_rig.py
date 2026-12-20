@@ -1,7 +1,7 @@
 """
 Catbird 3D Mascot v5 Rig Generator & Clean USDZ Exporter (Blender 5.x).
 
-Builds the production articulated 3D Catbird rig from the read-only reference
+Builds the original articulated facial rig from the read-only reference
 `Catbird-realtime.blend` and exports a lean, RealityKit-ready USDZ (~934 KB):
   - Exact 21-prim hierarchy under `/Root/Catbird` (pure pivoted Xforms; no UsdSkel)
   - 8 materials: CatbirdHead, CatbirdEye, CatbirdGlint, CatbirdBeak,
@@ -16,7 +16,9 @@ Builds the production articulated 3D Catbird rig from the read-only reference
 
 Usage:
   /opt/homebrew/bin/blender --background --python tools/bird-art/build_rig.py -- \\
-      --output Catbird/Resources/Models/Catbird.usdz
+      --output Face.usdz
+
+Use write_songbird.py to combine this input with the body. See README.md.
 """
 
 from __future__ import annotations
@@ -1461,13 +1463,10 @@ def verify_usdz(usdz_path: str) -> None:
 
 def parse_args() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    default_out = os.path.normpath(
-        os.path.join(script_dir, "..", "..", "Catbird", "Resources", "Models", "Catbird.usdz")
-    )
+    default_out = os.path.abspath("Face.usdz")
     parser = argparse.ArgumentParser(description="Build v5 rigged Catbird USDZ.")
     parser.add_argument("--source", default=DEFAULT_SOURCE_BLEND, help="Path to read-only Catbird-realtime.blend")
-    parser.add_argument("--output", default=default_out, help="Destination Catbird.usdz path")
+    parser.add_argument("--output", default=default_out, help="Destination facial rig path")
     parser.add_argument("--save-blend", default=None, help="Optional path to save rigged .blend")
     parser.add_argument("--no-optimize", action="store_true", help="Keep unoptimized high-poly Head & Glints")
     return parser.parse_args(argv)

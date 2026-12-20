@@ -50,6 +50,29 @@ enum CommunityStandards {
     guard version >= agreementVersion, acceptedAt > 0 else { return false }
     return Date().timeIntervalSince1970 - acceptedAt < pendingAcceptanceValidity
   }
+
+  /// Whether this device has already accepted the current agreement version.
+  static func hasDeviceAcceptedCurrentVersion(defaults: UserDefaults = .standard) -> Bool {
+    defaults.integer(forKey: acceptedAgreementVersionKey) >= agreementVersion
+  }
+
+  /// Consumes a pending pre-sign-in acceptance and records it for `accountDID` when the
+  /// account has not yet accepted the current version, without consuming tokens meant for
+  /// an incoming account when `accountDID` is already accepted.
+  @discardableResult
+  static func applyPendingAcceptanceIfNeeded(
+    for accountDID: String,
+    defaults: UserDefaults = .standard
+  ) -> Bool {
+    guard !hasAcceptedCurrentVersion(for: accountDID, defaults: defaults) else {
+      return true
+    }
+    if consumeAcceptanceBeforeSignIn(defaults: defaults) {
+      recordAcceptance(for: accountDID, defaults: defaults)
+      return true
+    }
+    return false
+  }
 }
 
 /// Asks for explicit agreement to the Terms of Service and Community Guidelines,
@@ -143,10 +166,8 @@ struct CommunityStandardsGate: ViewModifier {
   func body(content: Content) -> some View {
     content
       .task(id: accountDID) {
-        if CommunityStandards.consumeAcceptanceBeforeSignIn() {
-          CommunityStandards.recordAcceptance(for: accountDID)
-        }
-        isPresented = !CommunityStandards.hasAcceptedCurrentVersion(for: accountDID)
+        let accepted = CommunityStandards.applyPendingAcceptanceIfNeeded(for: accountDID)
+        isPresented = !accepted
       }
       .sheet(isPresented: $isPresented) {
         CommunityStandardsAgreementView(

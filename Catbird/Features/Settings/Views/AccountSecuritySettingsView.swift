@@ -4,7 +4,7 @@ import Petrel
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct CARFileDocument: FileDocument {
+struct CARFileDocument: FileDocument {
     static var readableContentTypes: [UTType] {
         if let carType = UTType(filenameExtension: "car") {
             return [carType, .data]
@@ -68,6 +68,8 @@ struct AccountSecuritySettingsView: View {
     @State private var changingAppLock = false
     @State private var signOutPreflight = SignOutPreflightCoordinator()
     @State private var accountDeletionTarget: AccountDeletionTarget?
+    @State private var confirmingDeactivation = false
+    @State private var isDeactivatingAccount = false
 
     // Alerts
     @State private var alert: AccountAlert?
@@ -87,6 +89,7 @@ struct AccountSecuritySettingsView: View {
             SettingsScopeSection()
             SettingsPersistenceStatusSection(settings: appState.appSettings)
             profileSection
+      providerSignInSection
             exportSection
             circlesSection
             draftsSection
@@ -123,11 +126,20 @@ struct AccountSecuritySettingsView: View {
             mountedAccountDID = appState.userDID
             mountedAccountRevision = AppStateManager.shared.settingsAccountContextRevision
             draftSyncOn = ExperimentalSettings.shared.draftSyncEnabled
+            await appState.probeCircleCapabilitiesIfNeeded()
             await signOutPreflight.refreshApprovalState(using: appState)
             await loadAccountDetails()
         }
         .signOutPreflight(coordinator: signOutPreflight) {
             dismiss()
+        }
+        .confirmationDialog("Deactivate Account?", isPresented: $confirmingDeactivation, titleVisibility: .visible) {
+            Button("Deactivate Account", role: .destructive) {
+                deactivateAccount()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your profile, posts, and feeds will be temporarily hidden. Your handle, social graph, and encrypted chat backups stay intact, and you can reactivate anytime by signing back in.")
         }
         .alert(
             alert?.title ?? "",
@@ -138,7 +150,7 @@ struct AccountSecuritySettingsView: View {
         } message: { item in
             Text(item.message)
         }
-        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData)
+        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData || isDeactivatingAccount)
         .onChange(of: appStateManager.lifecycle.userDID) { _, _ in
             cancelCircleSetup()
         }
@@ -179,7 +191,35 @@ struct AccountSecuritySettingsView: View {
         }
     }
 
-    // MARK: - Export
+  private var providerSignInSection: some View {
+    Section {
+      Button {
+        showProviderPage(.appPasswords)
+      } label: {
+        Label("App Passwords", systemImage: "key")
+      }
+      .settingsControl(.init(rawValue: "account.appPasswords"))
+      Button {
+        showProviderPage(.email)
+      } label: {
+        Label("Account Email", systemImage: "envelope")
+      }
+      .settingsControl(.init(rawValue: "account.email"))
+      Button {
+        showProviderPage(.recovery)
+      } label: {
+        Label("Reset Password", systemImage: "lock.open")
+      }
+      .settingsControl(.init(rawValue: "account.recovery"))
+    } header: {
+      Text("Sign-In & Recovery")
+    } footer: {
+      Text("Your hosting provider manages these settings. You can review where each link goes before opening it.")
+    }
+    .disabled(appState.userDID.isEmpty || isExportingData)
+  }
+
+  // MARK: - Export
 
     private var exportSection: some View {
         Section {
@@ -259,48 +299,50 @@ struct AccountSecuritySettingsView: View {
 
     private var securitySection: some View {
         Section {
-            if AppStateManager.shared.authentication.biometricType != .none {
+            // Shown whenever the lock is on, so it can be turned off after Face ID or
+            // Touch ID is removed from the device.
+            if AppStateManager.shared.appLock.showsPreferenceToggle(
+                deviceHasBiometrics: AppStateManager.shared.authentication.biometricType != .none
+            ) {
                 Toggle("Require App Unlock", isOn: Binding(
-                    get: { AppStateManager.shared.authentication.biometricAuthEnabled },
+                    get: { AppStateManager.shared.appLock.isEnabled },
                     set: { requested in changeAppLock(requested) }
                 ))
                 .disabled(changingAppLock)
                 .settingsControl(.init(rawValue: "account.appLock"))
                 if changingAppLock { ProgressView("Updating app unlock…") }
             }
-            if #available(iOS 18.0, macOS 13.0, *) {
-                let localDeviceId = appState.resolvedMLSDeviceID()
-                HStack(spacing: Space.xs) {
-                    Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
-                        .appFont(AppTextRole.subheadline.weight(.medium))
-                    CatbirdBadge("This Device", tone: .accent)
-                    if signOutPreflight.approvalState?.isPending == true {
-                        CatbirdBadge("Waiting for Approval", tone: .warning)
-                    }
-                    Spacer()
+            let localDeviceId = appState.resolvedMLSDeviceID()
+            HStack(spacing: Space.xs) {
+                Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
+                    .appFont(AppTextRole.subheadline.weight(.medium))
+                CatbirdBadge("This Device", tone: .accent)
+                if signOutPreflight.approvalState?.isPending == true {
+                    CatbirdBadge("Waiting for Approval", tone: .warning)
                 }
-                .contextMenu {
-                    Button("Copy Device ID", systemImage: "doc.on.doc") {
-                        PlatformApplication.copyToClipboard(localDeviceId)
-                    }
-                }
-                NavigationLink(destination: DeviceManagementView()) {
-                    Label("Devices", systemImage: "ipad.landscape.and.iphone")
-                }
-                .settingsControl(.init(rawValue: "account.mlsDevices"))
-
-                NavigationLink(
-                    destination: LabyrinthSettingsAndRestoreView(
-                        coordinator: appState.mlsCoordinator,
-                        currentDeviceId: localDeviceId
-                    )
-                    .id(appState.mlsCoordinator?.accountDidHash)
-                ) {
-                    Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
-                }
-                .accessibilityIdentifier("settings.encryptedChatBackups")
-                .settingsControl(.init(rawValue: "account.labyrinthBackup"))
+                Spacer()
             }
+            .contextMenu {
+                Button("Copy Device ID", systemImage: "doc.on.doc") {
+                    PlatformApplication.copyToClipboard(localDeviceId)
+                }
+            }
+            NavigationLink(destination: DeviceManagementView()) {
+                Label("Devices", systemImage: "ipad.landscape.and.iphone")
+            }
+            .settingsControl(.init(rawValue: "account.mlsDevices"))
+
+            NavigationLink(
+                destination: LabyrinthSettingsAndRestoreView(
+                    coordinator: appState.mlsCoordinator,
+                    currentDeviceId: localDeviceId
+                )
+                .id(appState.mlsCoordinator?.accountDidHash)
+            ) {
+                Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
+            }
+            .accessibilityIdentifier("settings.encryptedChatBackups")
+            .settingsControl(.init(rawValue: "account.labyrinthBackup"))
         } header: {
             Text("Security")
         } footer: {
@@ -324,17 +366,27 @@ struct AccountSecuritySettingsView: View {
             Button("Erase Catbird Data", role: .destructive) {
                 showAccountSheet(purpose: .eraseCatbirdData)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
             .settingsControl(.init(rawValue: "account.erase"))
+
+            Button("Deactivate Account") {
+                confirmingDeactivation = true
+            }
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
+            .accessibilityIdentifier("AccountSettings.Deactivate")
+            .settingsControl(.init(rawValue: "account.deactivate"))
+            if isDeactivatingAccount {
+                ProgressView("Deactivating account…")
+            }
 
             Button("Delete Account", role: .destructive) {
                 showAccountSheet(purpose: .deletionOptions)
             }
-            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || isDeactivatingAccount || appState.userDID.isEmpty)
             .accessibilityIdentifier("AccountDeletion.Delete")
             .settingsControl(.init(rawValue: "account.delete"))
         } footer: {
-            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Your Bluesky account and posts stay. Delete Account permanently deletes your Bluesky account.")
+            Text("Erase Catbird Data removes what Catbird keeps for this account on Catbird’s servers and this device, including Circle keys. Deactivate Account temporarily hides your profile and posts until you sign back in. Delete Account permanently deletes your Bluesky account.")
         }
     }
 
@@ -351,13 +403,20 @@ struct AccountSecuritySettingsView: View {
         guard !changingAppLock else { return }
         changingAppLock = true
         Task { @MainActor in
-            let auth = AppStateManager.shared.authentication
-            await auth.setBiometricAuthEnabled(enabled)
+            // Turning App Lock on or off asks for Face ID, Touch ID or the device passcode;
+            // a cancelled or failed check leaves the setting as it was.
+            let appLock = AppStateManager.shared.appLock
+            let changed = await appLock.setEnabled(enabled)
             changingAppLock = false
-            if auth.biometricAuthEnabled != enabled {
+            if !changed, appLock.lastFailure == .notConfigured {
                 alert = AccountAlert(
                     title: "App Unlock",
-                    message: auth.lastBiometricError?.localizedDescription ?? "App unlock couldn’t be updated. Try again."
+                    message: "Set a passcode for this device first. App unlock uses it to confirm it’s you."
+                )
+            } else if !changed, appLock.lastFailure != .cancelled {
+                alert = AccountAlert(
+                    title: "App Unlock",
+                    message: "App unlock couldn’t be updated because your identity wasn’t confirmed. Try again."
                 )
             }
         }
@@ -382,11 +441,14 @@ struct AccountSecuritySettingsView: View {
 
     // MARK: - Hosting provider, erase, delete
 
-    private func showProviderPage() {
-        showAccountSheet(purpose: .manageAccount)
+  private func showProviderPage(_ action: AccountManagementPageResolver.Action = .general) {
+    showAccountSheet(purpose: .manageAccount, managementAction: action)
     }
 
-    private func showAccountSheet(purpose: AccountDeletionTarget.Purpose) {
+  private func showAccountSheet(
+    purpose: AccountDeletionTarget.Purpose,
+    managementAction: AccountManagementPageResolver.Action = .general
+  ) {
         let did = appState.userDID
         guard !did.isEmpty else { return }
         let revision = AppStateManager.shared.settingsAccountContextRevision
@@ -396,8 +458,51 @@ struct AccountSecuritySettingsView: View {
             did: did,
             handle: handle,
             accountRevision: revision,
-            purpose: purpose
+      purpose: purpose,
+      managementAction: managementAction
         )
+    }
+
+    @MainActor
+    private func deactivateAccount() {
+        guard !isDeactivatingAccount,
+              mountedAccountDID == appState.userDID,
+              mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true,
+              !appState.userDID.isEmpty else { return }
+
+        let targetDID = appState.userDID
+        let targetRevision = AppStateManager.shared.settingsAccountContextRevision
+        let originatingAppState = appState
+        isDeactivatingAccount = true
+
+        Task { @MainActor in
+            defer { isDeactivatingAccount = false }
+            do {
+                try await ensurePermission(.accountStatusManage)
+                guard !Task.isCancelled,
+                      originatingAppState.userDID == targetDID,
+                      SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision),
+                      let client = originatingAppState.atProtoClient else {
+                    return
+                }
+                try await AccountDeletionCoordinator.deactivateHostedAccount(
+                    forDID: targetDID,
+                    accountRevision: targetRevision,
+                    client: client,
+                    appState: originatingAppState
+                )
+                guard SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision) else { return }
+                await appStateManager.logout(isManual: true)
+                dismiss()
+            } catch is CancellationError {
+                return
+            } catch GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
+                return
+            } catch {
+                guard SettingsAccountBoundary.isCurrent(targetDID, revision: targetRevision) else { return }
+                handleAPIError(error, operation: "deactivate your account")
+            }
+        }
     }
 
     // MARK: - Progressive permission and errors
@@ -407,20 +512,11 @@ struct AccountSecuritySettingsView: View {
         let expectedDID = appState.userDID
         let expectedRevision = AppStateManager.shared.settingsAccountContextRevision
         try await appStateManager.authentication.ensureGatewayPermission(permission) { authURL in
-            if #available(iOS 17.4, macOS 14.4, *) {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-                    preferredBrowserSession: .shared,
-                    additionalHeaderFields: [:]
-                )
-            } else {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callbackURLScheme: "catbird",
-                    preferredBrowserSession: .shared
-                )
-            }
+            try await webAuthenticationSession.authenticateCatbird(
+                using: authURL,
+                callbackRoute: .permissionCallback,
+                preferredBrowserSession: .shared
+            )
         }
         guard appState.userDID == expectedDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else {
             throw GatewayPermissionError.stateChanged

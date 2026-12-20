@@ -53,6 +53,7 @@ final class FeedLibraryActions {
   @ObservationIgnored private let persist: @MainActor (Preferences) async throws -> FeedLibraryPersistence
   @ObservationIgnored private let invalidate: @MainActor () async -> Void
   @ObservationIgnored private var operations: [String: Task<FeedLibraryMembership, Error>] = [:]
+  @ObservationIgnored private var activeBatchKeyCounts: [String: Int] = [:]
   @ObservationIgnored private var tail: Task<FeedLibraryMembership, Error>?
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
@@ -125,6 +126,146 @@ final class FeedLibraryActions {
   func add(_ uri: ATProtocolURI, to destination: FeedLibraryDestination = .saved) async throws
     -> FeedLibraryMembership {
     try await perform(uri, destination: destination)
+  }
+
+  /// Applies a single destination to multiple URIs atomically in one read, persist, and invalidation.
+  func add(_ uris: [ATProtocolURI], to destination: FeedLibraryDestination = .saved) async throws -> Int {
+    var seen = Set<String>()
+    let keys = uris.map { $0.uriString() }.filter { seen.insert($0).inserted }
+    guard !keys.isEmpty else { return 0 }
+
+    var needsSyncKeys = Set<String>()
+    for key in keys {
+      intents[key] = .add(destination)
+      if case .pendingSync = states[key] {
+        needsSyncKeys.insert(key)
+      }
+      states[key] = .saving
+      activeBatchKeyCounts[key, default: 0] += 1
+    }
+
+    let predecessor = tail
+    let immutableNeedsSyncKeys = needsSyncKeys
+    let batchTask = Task { @MainActor () throws -> Int in
+      defer {
+        for key in keys {
+          let remaining = (self.activeBatchKeyCounts[key] ?? 1) - 1
+          if remaining <= 0 {
+            self.activeBatchKeyCounts.removeValue(forKey: key)
+          } else {
+            self.activeBatchKeyCounts[key] = remaining
+          }
+        }
+      }
+      if let predecessor { _ = try? await predecessor.value }
+      do {
+        let preferences = try await self.read()
+        try self.checkAccount(preferences)
+        let oldSaved = preferences.savedFeeds
+        let oldPinned = preferences.pinnedFeeds
+        var changedKeys: [String] = []
+        changedKeys.reserveCapacity(keys.count)
+
+        for key in keys {
+          let beforeSaved = preferences.savedFeeds
+          let beforePinned = preferences.pinnedFeeds
+          switch destination {
+          case .saved:
+            if !preferences.pinnedFeeds.contains(key) && !preferences.savedFeeds.contains(key) {
+              preferences.savedFeeds.append(key)
+            }
+          case .unpinned:
+            preferences.pinnedFeeds.removeAll { $0 == key }
+            if !preferences.savedFeeds.contains(key) { preferences.savedFeeds.append(key) }
+          case .pinned:
+            preferences.savedFeeds.removeAll { $0 == key }
+            if !preferences.pinnedFeeds.contains(key) { preferences.pinnedFeeds.append(key) }
+          }
+          if beforeSaved != preferences.savedFeeds
+              || beforePinned != preferences.pinnedFeeds
+              || immutableNeedsSyncKeys.contains(key) {
+            changedKeys.append(key)
+          }
+        }
+
+        if !changedKeys.isEmpty {
+          let changedSet = Set(changedKeys)
+          let previousEntries = (self.pendingStore?.entries(accountDID: self.accountDID) ?? [])
+            .filter { changedSet.contains($0.uri) }
+          let durableIntent: FeedLibraryPendingStore.Intent = switch destination {
+          case .saved: .saved
+          case .pinned: .pinned
+          case .unpinned: .unpinned
+          }
+          let recorded = self.pendingStore?.recordBatch(
+            changedKeys,
+            intent: durableIntent,
+            accountDID: self.accountDID
+          ) ?? []
+          let outcome: FeedLibraryPersistence
+          do {
+            outcome = try await self.persist(preferences)
+          } catch {
+            if !recorded.isEmpty {
+              self.pendingStore?.completeBatch(
+                recorded,
+                accountDID: self.accountDID,
+                restoring: previousEntries
+              )
+            }
+            // Only these two fields belong to this operation. Do not restore a whole snapshot.
+            preferences.savedFeeds = oldSaved
+            preferences.pinnedFeeds = oldPinned
+            self.snapshot(preferences)
+            throw error
+          }
+          self.snapshot(preferences)
+          // Invalidation publishes the durable local library, not a server confirmation.
+          await self.invalidate()
+          switch outcome {
+          case .synced:
+            if !recorded.isEmpty {
+              self.pendingStore?.completeBatch(recorded, accountDID: self.accountDID)
+            }
+          case .pendingSync(let message):
+            self.logger.error("Feed library batch change kept locally pending sync: \(message)")
+            for key in changedKeys {
+              self.states[key] = .pendingSync(Self.pendingSyncMessage)
+            }
+            for key in keys where !changedSet.contains(key) {
+              self.states[key] = .success(self.membership(for: key))
+            }
+            throw FeedLibraryActionError.pendingSync(message)
+          }
+        } else {
+          self.snapshot(preferences)
+        }
+
+        for key in keys {
+          self.states[key] = .success(self.membership(for: key))
+        }
+        return keys.count
+      } catch {
+        if case FeedLibraryActionError.pendingSync = error {
+          throw error
+        }
+        self.logger.error("Saving feed library batch change failed: \(error.localizedDescription)")
+        let message = Self.failureMessage(for: error)
+        for key in keys {
+          self.states[key] = .failed(message)
+        }
+        throw error
+      }
+    }
+
+    tail = Task { @MainActor in
+      _ = try await batchTask.value
+      return switch destination {
+      case .pinned: FeedLibraryMembership.pinned
+      case .saved, .unpinned: FeedLibraryMembership.saved
+      }
+    }
+    return try await batchTask.value
   }
 
   /// Call only from an explicit Remove action in a manage menu.
@@ -332,14 +473,16 @@ final class FeedLibraryActions {
     }
     let pendingURIs = Set(pendingStore?.entries(accountDID: accountDID).map(\.uri) ?? [])
     if pendingStore != nil {
-      for (uri, state) in states where operations[uri] == nil && !pendingURIs.contains(uri) {
+      for (uri, state) in states
+      where operations[uri] == nil && activeBatchKeyCounts[uri] == nil && !pendingURIs.contains(uri) {
         if case .pendingSync = state {
           states[uri] = .idle
           intents[uri] = nil
         }
       }
     }
-    for entry in pendingStore?.entries(accountDID: accountDID) ?? [] where operations[entry.uri] == nil {
+    for entry in pendingStore?.entries(accountDID: accountDID) ?? []
+    where operations[entry.uri] == nil && activeBatchKeyCounts[entry.uri] == nil {
       switch entry.intent {
       case .saved: intents[entry.uri] = .add(.saved)
       case .unpinned: intents[entry.uri] = .add(.unpinned)

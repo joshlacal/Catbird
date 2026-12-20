@@ -208,6 +208,13 @@ actor DefaultTileRecordFetcher: TileRecordFetching {
   private var clientAccessOrder: [String] = []
 
   func fetchRecord(did: String, rkey: String, pdsURL: URL) async throws -> FetchedTileRecord {
+    // The PDS host comes from the author's DID document; refuse one that resolves to this
+    // device or a private network before any request is made to it.
+    do {
+      try await WebFetchURLPolicy.validateResolvedAddresses(of: pdsURL)
+    } catch {
+      throw TileResolveError.unsafePDSURL
+    }
     let pdsClient = await client(for: pdsURL)
     guard let repo = try? ATIdentifier(string: did),
           let collection = try? NSID(nsidString: TileReference.collection),
@@ -319,13 +326,41 @@ actor TileRecordResolver {
     bypassWarning: Bool = false
   ) async throws -> ResolvedTile {
     let authorDID = try await resolveAuthorDID(reference.authority, client: client)
-    try await enforceModerationPreflight(
-      authorDID: authorDID, enclosingAuthorDID: enclosingAuthorDID,
-      client: client, moderationPolicy: moderationPolicy, bypassWarning: bypassWarning
-    )
     let cacheKey = "at://\(authorDID)/\(TileReference.collection)/\(reference.rkey)"
-    if let cached = cachedTile(forKey: cacheKey, reference: reference) { return cached }
-    let pdsURL = try await identityResolver.resolveDIDToPDSURL(did: authorDID, client: client)
+    let needsModeration = enclosingAuthorDID == nil || authorDID != enclosingAuthorDID
+
+    // Overlap moderation preflight with did:plc PDS lookup on cache misses.
+    // Keep did:web sequential so blocked/warned did:web author domains are never contacted.
+    let pdsTask: Task<URL, Error>? = (needsModeration && authorDID.hasPrefix("did:plc:") && !hasValidCacheEntry(forKey: cacheKey))
+      ? Self.startPDSResolution(did: authorDID, client: client, using: identityResolver)
+      : nil
+    defer { pdsTask?.cancel() }
+
+    try await withTaskCancellationHandler {
+      try await enforceModerationPreflight(
+        authorDID: authorDID, enclosingAuthorDID: enclosingAuthorDID,
+        client: client, moderationPolicy: moderationPolicy, bypassWarning: bypassWarning
+      )
+    } onCancel: {
+      pdsTask?.cancel()
+    }
+
+    if let cached = cachedTile(forKey: cacheKey, reference: reference) {
+      pdsTask?.cancel()
+      return cached
+    }
+
+    let pdsURL: URL
+    if let pdsTask {
+      pdsURL = try await withTaskCancellationHandler {
+        try await pdsTask.value
+      } onCancel: {
+        pdsTask.cancel()
+      }
+    } else {
+      pdsURL = try await identityResolver.resolveDIDToPDSURL(did: authorDID, client: client)
+    }
+
     guard Self.isSafePDSURL(pdsURL) else { throw TileResolveError.unsafePDSURL }
     let fetched = try await recordFetcher.fetchRecord(did: authorDID, rkey: reference.rkey, pdsURL: pdsURL)
     guard fetched.record.tile.resources["/"] != nil else { throw TileResolveError.missingRootResource }
@@ -335,6 +370,21 @@ actor TileRecordResolver {
   }
 
   func clearCache() { cache.removeAll(); cacheOrder.removeAll() }
+
+  private nonisolated static func startPDSResolution(
+    did: String,
+    client: ATProtoClient?,
+    using identityResolver: any TileIdentityResolving
+  ) -> Task<URL, Error> {
+    Task {
+      try await identityResolver.resolveDIDToPDSURL(did: did, client: client)
+    }
+  }
+
+  private func hasValidCacheEntry(forKey key: String) -> Bool {
+    guard let entry = cache[key] else { return false }
+    return now().timeIntervalSince(entry.cachedAt) < cacheTTL
+  }
 
   private func resolveAuthorDID(_ authority: TileAuthority, client: ATProtoClient?) async throws -> String {
     let candidate: String
@@ -378,11 +428,14 @@ actor TileRecordResolver {
     return ResolvedTile(reference: reference, uri: entry.uri, authorDID: entry.authorDID, pdsURL: entry.pdsURL, recordCID: entry.recordCID, record: entry.record)
   }
 
-  private static func isSafePDSURL(_ url: URL) -> Bool {
+  /// HTTPS on the default port to a host that does not name this device or a private
+  /// network. `DefaultTileRecordFetcher` also checks every resolved address before fetching.
+  static func isSafePDSURL(_ url: URL) -> Bool {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.scheme?.lowercased() == "https",
           let host = components.host, !host.isEmpty,
-          components.user == nil, components.password == nil
+          components.user == nil, components.password == nil,
+          (try? WebFetchURLPolicy.validate(url)) != nil
     else { return false }
     return true
   }

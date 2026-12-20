@@ -121,7 +121,7 @@ struct ContactSearchList: View {
 
   @ViewBuilder
   private var selectedChipsView: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       HStack {
         Label {
           Text(
@@ -131,7 +131,7 @@ struct ContactSearchList: View {
         } icon: {
           Image(systemName: "person.fill.checkmark")
         }
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .foregroundColor(.secondary)
         Spacer()
         Button("Clear") {
@@ -141,12 +141,12 @@ struct ContactSearchList: View {
             selectedProfiles.removeAll()
           }
         }
-        .designCaption()
+        .appFont(AppTextRole.caption)
       }
       .padding(.horizontal)
 
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: DesignTokens.Spacing.sm) {
+        HStack(spacing: Space.sm) {
           ForEach(selectionOrder, id: \.self) { did in
             if let profile = selectedProfiles[did] {
               ParticipantChip(participant: profile) {
@@ -335,17 +335,17 @@ struct ContactSearchList: View {
     Button {
       retryMLSAvailabilityCheck(for: participant.id)
     } label: {
-      HStack(spacing: DesignTokens.Spacing.base) {
-        AsyncProfileImage(url: participant.avatarURL, size: DesignTokens.Size.avatarMD)
+      HStack(spacing: Space.md) {
+        AsyncProfileImage(url: participant.avatarURL, size: AvatarSize.md)
         VStack(alignment: .leading, spacing: 4) {
           if let displayName = participant.displayName {
             Text(verbatim: displayName)
-              .designCallout()
+              .appFont(AppTextRole.callout)
               .foregroundColor(.primary)
               .lineLimit(1)
           }
           Text(verbatim: "@\(participant.handle)")
-            .designCaption()
+            .appFont(AppTextRole.caption)
             .foregroundColor(.secondary)
             .lineLimit(1)
           Group {
@@ -355,7 +355,7 @@ struct ContactSearchList: View {
               Text("Couldn’t check encrypted chat")
             }
           }
-          .designCaption()
+          .appFont(AppTextRole.caption)
           .foregroundColor(.secondary)
         }
         Spacer()
@@ -363,7 +363,7 @@ struct ContactSearchList: View {
           ProgressView()
         } else {
           Label("Retry", systemImage: "arrow.clockwise")
-            .designCaption()
+            .appFont(AppTextRole.caption)
         }
       }
       .contentShape(Rectangle())

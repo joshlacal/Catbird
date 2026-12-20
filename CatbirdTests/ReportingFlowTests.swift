@@ -381,5 +381,89 @@ struct ReportingFlowTests {
         #expect(!bExecuted)
         #expect(cExecuted)
     }
+
+  @Test("CatbirdModeration routes private Circle and MLS chat reports to first-party Nest moderation service")
+  func testCatbirdModerationFirstPartyRouting() async throws {
+    let configuredDID = try #require(CatbirdModeration.serviceDID)
+    #expect(configuredDID == "did:web:api.catbird.blue#atproto_labeler")
+    #expect(ReportingService.labelerServiceDID(configuredDID) == "did:web:api.catbird.blue#atproto_labeler")
+    #expect(configuredDID != ReportingService.officialBlueskyDID)
+    #expect(
+      ReportingService.labelerServiceDID(configuredDID)
+        != ReportingService.labelerServiceDID(ReportingService.officialBlueskyDID)
+    )
+
+    actor RecordedReports {
+      var items: [(ComAtprotoModerationCreateReport.Input, String)] = []
+      func append(_ input: ComAtprotoModerationCreateReport.Input, destination: String) {
+        items.append((input, destination))
+      }
+    }
+
+    let recorded = RecordedReports()
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let service = ReportingService(
+      client: client,
+      reportTransport: { input, destination in
+        await recorded.append(input, destination: destination)
+        return true
+      }
+    )
+
+    // 1. Circle post report routes to did:web:api.catbird.blue#atproto_labeler with IDs + Space URI only
+    let circlePostURI = try ATProtocolURI(
+      uriString:
+        "at:space/did:plc:alice1234567890abcdef/blue.catbird.circle/3abc/did:plc:bob1234567890abcdefgh/app.bsky.feed.post/post123"
+    )
+    let circlePostCID = CIDString(try CID.parse("bafyreihyrnm3tmsrqwuk74vffv4s6gq52l7q3b2uyd4zfv3i6v6a5z3z4u"))
+    let spaceURI = "at:space/did:plc:alice1234567890abcdef/blue.catbird.circle/3abc"
+    let circleSent = try await service.submitReport(
+      subject: CatbirdModeration.circlePostSubject(uri: circlePostURI, cid: circlePostCID),
+      reasonType: CatbirdModeration.reasonType(for: .abuse),
+      reason: CatbirdModeration.circleReason(space: spaceURI),
+      labelerDid: configuredDID
+    )
+    #expect(circleSent)
+
+    // 2. MLS encrypted chat message report routes to did:web:api.catbird.blue#atproto_labeler with IDs only
+    let chatMsgSubject = try CatbirdModeration.chatSubject(
+      senderDID: "did:plc:bob1234567890abcdefgh",
+      conversationID: "convo-mls-123",
+      messageID: "msg-mls-456"
+    )
+    let chatMsgSent = try await service.submitReport(
+      subject: chatMsgSubject,
+      reasonType: .comatprotomoderationdefsreasonspam,
+      reason: CatbirdModeration.chatReason,
+      labelerDid: configuredDID
+    )
+    #expect(chatMsgSent)
+
+    // 3. MLS encrypted chat conversation-level report
+    let chatConvoSubject = try CatbirdModeration.chatSubject(
+      senderDID: "did:plc:bob1234567890abcdefgh",
+      conversationID: "convo-mls-123",
+      messageID: nil
+    )
+    let chatConvoSent = try await service.submitReport(
+      subject: chatConvoSubject,
+      reasonType: .comatprotomoderationdefsreasonother,
+      reason: CatbirdModeration.chatReason,
+      labelerDid: configuredDID
+    )
+    #expect(chatConvoSent)
+
+    let items = await recorded.items
+    #expect(items.count == 3)
+    for (input, destination) in items {
+      #expect(destination == "did:web:api.catbird.blue#atproto_labeler")
+      let encoded = String(data: try JSONEncoder().encode(input), encoding: .utf8) ?? ""
+      #expect(!encoded.contains(ReportingService.officialBlueskyDID))
+    }
+    #expect(items[0].0.reason == "Catbird Circle report. Circle: \(spaceURI)")
+    #expect(items[0].0.reasonType == .comatprotomoderationdefsreasonrude)
+    #expect(items[1].0.reason == CatbirdModeration.chatReason)
+    #expect(items[2].0.reason == CatbirdModeration.chatReason)
+  }
 }
 

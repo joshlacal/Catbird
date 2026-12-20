@@ -200,12 +200,7 @@ extension PlatformImage {
         return UIImage(systemName: systemName)
         #elseif os(macOS)
         // macOS uses SF Symbols through NSImage(systemSymbolName:)
-        if #available(macOS 11.0, *) {
-            return NSImage(systemSymbolName: systemName, accessibilityDescription: nil)
-        } else {
-            // Fallback for older macOS versions
-            return NSImage(named: systemName)
-        }
+        return NSImage(systemSymbolName: systemName, accessibilityDescription: nil)
         #endif
     }
 }

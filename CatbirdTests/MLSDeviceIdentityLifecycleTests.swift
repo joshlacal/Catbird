@@ -10,6 +10,7 @@ private final class LifecycleTestKeychainBackend: KeychainBackend, @unchecked Se
   private struct Key: Hashable {
     let service: String
     let account: String
+    let dataProtection: Bool
   }
 
   private let lock = NSLock()
@@ -33,7 +34,8 @@ private final class LifecycleTestKeychainBackend: KeychainBackend, @unchecked Se
     guard let service = dict[kSecAttrService as String] as? String,
           let account = dict[kSecAttrAccount as String] as? String
     else { return nil }
-    return Key(service: service, account: account)
+    let dataProtection = (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+    return Key(service: service, account: account, dataProtection: dataProtection)
   }
 
   func add(_ attributes: [String: Any]) -> OSStatus {

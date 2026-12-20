@@ -21,6 +21,7 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let privacyAndSecurity = SettingsRoute(target: .init(screen: .privacyInteractions))
     public static let contentAndMedia = SettingsRoute(target: .init(screen: .mediaLinks))
     public static let about = SettingsRoute(target: .init(screen: .helpAbout))
+    public static let support = SettingsRoute(target: .init(screen: .supportCatbird))
     public static let notifications = SettingsRoute(target: .init(screen: .notifications))
     public static let moderation = SettingsRoute(target: .init(screen: .moderation))
     public static let moderationInbox = SettingsRoute(target: .init(screen: .moderationInbox))
@@ -28,31 +29,33 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let savedFeeds = SettingsRoute(target: .init(screen: .feedLibrary))
     public static let interests = SettingsRoute(target: .init(screen: .interests))
     public static let appIcon = SettingsRoute(target: .init(screen: .appIcon))
-    // Legacy unsupported URLs return safely to Settings, never advertise an editor.
-    public static let appPasswords = home
-    public static let intentControls = home
+  public static let appPasswords = SettingsRoute(
+    target: .init(screen: .accountSecurity, control: .init(rawValue: "account.appPasswords"))
+  )
 
     public init?(routePath: String) {
-        let clean = routePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        switch clean {
-        case "", "app-passwords", "intent-controls", "intent": self = .home
-        case "privacy-and-security/activity": self.init(target: .init(screen: .activityPrivacy))
-        case "notifications/activity": self.init(target: .init(screen: .activitySubscriptions))
-        case "privacy-and-security", "privacy": self = .privacyAndSecurity
-        case "content-and-media", "content": self = .contentAndMedia
-        case "notifications/settings": self = .notifications
-        case "following-feed": self = .followingFeed
-        case "saved-feeds": self = .savedFeeds
-        case "app-icon": self = .appIcon
-        case "external-embeds": self.init(target: .init(screen: .externalMedia))
-        case "automation-label": self.init(target: .init(screen: .automationLabel))
-        case "account": self = .account
-        case "about", "help": self = .about
-        case "moderation/inbox", "moderation-inbox": self = .moderationInbox
-        case "troubleshooting": self.init(target: .init(screen: .troubleshooting))
-        default:
-            guard let route = SettingsRoute(rawValue: clean) else { return nil }
-            self = route
-        }
+    let clean = routePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    switch clean {
+    case "", "intent-controls", "intent": self = .home
+    case "app-passwords": self = .appPasswords
+    case "privacy-and-security/activity": self.init(target: .init(screen: .activityPrivacy))
+    case "notifications/activity": self.init(target: .init(screen: .activitySubscriptions))
+    case "privacy-and-security", "privacy": self = .privacyAndSecurity
+    case "content-and-media", "content": self = .contentAndMedia
+    case "notifications/settings": self = .notifications
+    case "following-feed": self = .followingFeed
+    case "saved-feeds": self = .savedFeeds
+    case "app-icon": self = .appIcon
+    case "external-embeds": self.init(target: .init(screen: .externalMedia))
+    case "automation-label": self.init(target: .init(screen: .automationLabel))
+    case "account": self = .account
+    case "about", "help": self = .about
+    case "support", "tip-jar", "tips": self = .support
+    case "moderation/inbox", "moderation-inbox": self = .moderationInbox
+    case "troubleshooting": self.init(target: .init(screen: .troubleshooting))
+    default:
+      guard let route = SettingsRoute(rawValue: clean) else { return nil }
+      self = route
     }
+  }
 }

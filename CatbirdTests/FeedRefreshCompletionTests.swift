@@ -102,19 +102,22 @@ struct FeedRefreshCompletionTests {
     let window: UIWindow
     private weak var previousKeyWindow: UIWindow?
 
-    init(initialScenePhase: ScenePhase = .active) async throws {
+      init(
+        initialScenePhase: ScenePhase = .active, position: FeedReadingPosition? = nil,
+        fetch: FeedManager? = nil
+      ) async throws {
       let client = await ATProtoClient(baseURL: URL(string: "https://feed-refresh-completion.invalid")!)
       appState = AppState(userDID: "did:plc:feedrefreshfixture", client: client,
         regulatoryChecker: NoAgePrompt())
       sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-      let model = FeedModel(feedManager: FeedManager(client: nil, fetchType: .timeline), appState: appState)
-      model.posts = try Self.makePosts(prefix: "original", count: 1)
+        let model = FeedModel(feedManager: fetch ?? FeedManager(client: nil, fetchType: .timeline), appState: appState)
+        model.posts = try Self.makePosts(prefix: "original", count: fetch == nil ? 1 : 20)
       state = FeedStateManager(appState: appState, feedModel: model, feedType: .timeline,
         initialScenePhase: initialScenePhase)
       state.hasReachedEnd = true
       controller = FeedCollectionViewControllerIntegrated(stateManager: state,
-        viewportState: FeedViewportState(), sceneContext: sceneContext,
-        navigationPath: .constant(NavigationPath()))
+          viewportState: FeedViewportState(readingPosition: position), sceneContext: sceneContext,
+          navigationPath: .constant(CatbirdNavigationPath()))
       let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
       previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
       window = UIWindow(windowScene: scene)
@@ -155,11 +158,11 @@ struct FeedRefreshCompletionTests {
       return manager
     }
 
-    func recordRenderedContent(named name: String) throws {
+      func recordRenderedContent(named name: String, item: Int = 0) throws {
       window.layoutIfNeeded()
       controller.view.layoutIfNeeded()
       controller.collectionView.layoutIfNeeded()
-      let cell = try #require(controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)))
+        let cell = try #require(controller.collectionView.cellForItem(at: IndexPath(item: item, section: 0)))
       #expect(cell.window === window)
       // A post row is a native cell showing its post, or hosted SwiftUI content.
       #expect(cell.contentConfiguration != nil || (cell as? NativeFeedPostCell)?.postURI != nil)
@@ -183,7 +186,7 @@ struct FeedRefreshCompletionTests {
       if becameKey { previousKeyWindow?.makeKey() }
     }
 
-    private static func makePosts(prefix: String, count: Int) throws -> [CachedFeedViewPost] {
+      static func makePosts(prefix: String, count: Int) throws -> [CachedFeedViewPost] {
       try (0..<count).map { index in
         let timestamp = ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000))
         let author = AppBskyActorDefs.ProfileViewBasic(
@@ -207,4 +210,152 @@ struct FeedRefreshCompletionTests {
     }
   }
 }
+
+  // MARK: - Keep My Place
+
+  extension FeedRefreshCompletionTests {
+    @Test("Pull joins a head load, keeps the old first row visible and offers the new rows above it")
+    func pullKeepsPlace() async throws {
+      let name = UUID().uuidString
+      let defaults = try #require(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      defaults.set(true, forKey: FeedReadingPosition.preferenceKey)
+      let position = FeedReadingPosition(account: "reader", window: nil, defaults: defaults)
+      let fresh = try Fixture.makePosts(prefix: "new", count: 3).map { try $0.feedViewPostBox.value }
+      let fetch = FeedManager(
+        client: nil,
+        fetchOverride: { _, _, _ in
+          try await Task.sleep(for: .milliseconds(150))
+          return FeedManager.Page(posts: fresh, cursor: nil)
+        })
+      let fixture = try await Fixture(position: position, fetch: fetch)
+      defer { fixture.close() }
+      let state = fixture.state
+      let originalIDs = state.posts.map(\.id)
+      let collection = try #require(fixture.controller.collectionView)
+      let load = Task { await state.feedModel.loadFeed(fetch: .timeline, strategy: .backgroundRefresh) }
+      try await Self.waitUntil { state.feedModel.isBackgroundRefreshing }
+      let control = try await fixture.startRefresh()
+      await load.value
+      try await Self.waitUntil { !control.isRefreshing && fixture.refreshIsOwned == false }
+      try await Task.sleep(for: .milliseconds(400))
+      collection.layoutIfNeeded()
+      #expect(Array(state.posts.dropFirst(3).map(\.id)) == originalIDs)
+      #expect(state.newPostsCount == 3)
+      #expect(position.load()?.postID == originalIDs.first)
+      let row = try #require(collection.layoutAttributesForItem(at: IndexPath(item: 3, section: 0)))
+      #expect(abs(row.frame.minY - collection.contentOffset.y - collection.adjustedContentInset.top) < 2)
+      try fixture.recordRenderedContent(named: "following-after-pull", item: 3)
+    }
+
+    @Test("A short inserted post keeps its jump button until the reader reaches the top")
+    func shortInsert() async throws {
+      let fixture = try await Fixture()
+      defer { fixture.close() }
+      let state = fixture.state
+      state.showInsertedPosts(count: 1)
+      state.updateScrollPosition(distanceFromTop: 64)
+      state.headPeekProvider = { _, _ in [] }
+      await state.performHeadPeekIfEligible()
+      #expect(state.isScrolledAwayFromTop && state.hasNewPosts)
+      #expect(state.insertedPostsAreVisible)
+      state.updateScrollPosition(distanceFromTop: 0)
+      #expect(!state.hasNewPosts)
+      #expect(!state.insertedPostsAreVisible)
+    }
+
+    @Test("A fresh controller restores the saved post and crop below newer posts")
+    func reopenAtSavedPost() async throws {
+      let name = UUID().uuidString
+      let defaults = try #require(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      defaults.set(true, forKey: FeedReadingPosition.preferenceKey)
+      let position = FeedReadingPosition(account: "reader", window: nil, defaults: defaults)
+      let id = try Fixture.makePosts(prefix: "original", count: 8)[7].id
+      position.save(
+        .init(
+          postID: id, offsetFromTop: -40, timestamp: Date(timeIntervalSinceNow: -600),
+          capturedTopInset: 64))
+      let fixture = try await Fixture(position: position, fetch: FeedManager(client: nil))
+      defer { fixture.close() }
+      let collection = try #require(fixture.controller.collectionView)
+      try await Self.waitUntil {
+        guard let row = collection.layoutAttributesForItem(at: IndexPath(item: 7, section: 0)) else { return false }
+        return abs(row.frame.minY - collection.contentOffset.y - collection.adjustedContentInset.top + 24) < 2
+      }
+      try fixture.recordRenderedContent(named: "following-reopened", item: 7)
+    }
+
+    @Test("Following checks one row, prepends a bounded page, and fills a gap up to its original boundary")
+    func followingAutomaticPrepend() async throws {
+      let initial = try Fixture.makePosts(prefix: "first", count: 10).map { try $0.feedViewPostBox.value }
+      let added = try Fixture.makePosts(prefix: "inserted", count: 16).map { try $0.feedViewPostBox.value }
+      let bridge = try Fixture.makePosts(prefix: "bridge", count: 2).map { try $0.feedViewPostBox.value }
+      let fetch = FeedManager(client: nil) { _, cursor, since in
+        if since == nil {
+          return FeedManager.Page(posts: initial, cursor: "tail", startCursor: "head")
+        }
+        #expect(since == "head")
+        if cursor == nil {
+          return FeedManager.Page(posts: added, cursor: "middle", startCursor: "next")
+        }
+        #expect(cursor == "middle")
+        return FeedManager.Page(posts: bridge, cursor: "head")
+      }
+      let fixture = try await Fixture(fetch: fetch)
+      defer { fixture.close() }
+      let state = fixture.state
+      let model = state.feedModel
+      await model.loadFeed(fetch: .timeline)
+      let old = model.posts.map(\.id)
+      #expect(state.usesFollowingV2)
+      #expect(model.followingBoundary == "head")
+      state.headPeekProvider = { _, limit in
+        #expect(limit == 1)
+        return Array(added.prefix(1))
+      }
+      await state.performHeadPeekIfEligible(now: Date(timeIntervalSinceNow: 300))
+      #expect(state.insertedPostsAreVisible)
+      #expect(state.newPostsCount == 16)
+      #expect(model.followingBoundary == "next")
+      #expect(Array(state.posts.dropFirst(16).map(\.id)) == old)
+      let gap = try #require(model.headGaps.first)
+      #expect(gap.since == "head")
+      await model.fillHeadGap(near: gap.beforePostID)
+      #expect(model.headGaps.isEmpty)
+      #expect(model.cursor == "tail")
+      #expect(Array(model.posts.dropFirst(18).map(\.id)) == old)
+      state.updateScrollPosition(distanceFromTop: 6)
+      #expect(state.hasNewPosts)
+      state.updateScrollPosition(distanceFromTop: 5)
+      #expect(!state.hasNewPosts)
+    }
+
+    @Test("Following uses the newest server cursor for deltas and preserves the older-page cursor")
+    func boundedRefresh() async throws {
+      let initial = try Fixture.makePosts(prefix: "first", count: 10).map { try $0.feedViewPostBox.value }
+      let added = try Fixture.makePosts(prefix: "inserted", count: 2).map { try $0.feedViewPostBox.value }
+      let fetch = FeedManager(
+        client: nil,
+        fetchOverride: { _, cursor, since in
+          #expect(cursor == nil)
+          if since == nil {
+            return FeedManager.Page(posts: initial, cursor: "tail", startCursor: "head")
+          }
+          #expect(since == "head")
+          return FeedManager.Page(posts: added, cursor: since, startCursor: "next")
+        })
+      let fixture = try await Fixture(fetch: fetch)
+      defer { fixture.close() }
+      let model = fixture.state.feedModel
+      await model.loadFeed(fetch: .timeline)
+      let old = model.posts.map(\.id)
+      #expect(old.count == 10)
+      await model.loadFeed(fetch: .timeline, strategy: .keepPlace, isUserInitiated: true)
+      #expect(Array(model.posts.dropFirst(2).map(\.id)) == old)
+      #expect(model.cursor == "tail")
+      #expect(model.headGaps.isEmpty)
+      #expect(model.error == nil)
+    }
+  }
 #endif

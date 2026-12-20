@@ -1,0 +1,82 @@
+name: Workflow Lint
+
+# Fast Linux validation for GitHub Actions workflows and release scripts:
+#   1. actionlint with .github/actionlint.yaml (syntax, expressions, shellcheck).
+#   2. scripts/check_workflow_guardrails.py (40-char SHA pins, concurrency,
+#      permissions, timeout-minutes, and persist-credentials: false).
+#   3. scripts/tests/ and scripts/ci/ (release pipeline and CI script unit tests).
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/**"
+      - ".github/workflows/**"
+      - ".github/actionlint.yaml"
+      - "scripts/**"
+      - "ci_scripts/**"
+      - "Catbird.xcodeproj/project.pbxproj"
+  push:
+    branches: [main, staging]
+    paths:
+      - ".github/actions/**"
+      - ".github/workflows/**"
+      - ".github/actionlint.yaml"
+      - "scripts/**"
+      - "ci_scripts/**"
+      - "Catbird.xcodeproj/project.pbxproj"
+  workflow_dispatch:
+
+concurrency:
+  group: workflow-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/actionlint-$ACTIONLINT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $dir/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/actionlint.tar.gz" -C "$dir" actionlint
+          "$dir/actionlint" -config-file .github/actionlint.yaml
+
+      - name: Check workflow security guardrails
+        run: python3 scripts/check_workflow_guardrails.py
+
+      - name: Run release pipeline and CI script unit tests
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v 2>&1 | tee "$RUNNER_TEMP/release-pipeline-tests.log"
+          test_count="$(
+            sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/release-pipeline-tests.log" | tail -n 1
+          )"
+          if [[ -z "$test_count" || "$test_count" -lt 60 ]] || ! grep -Eq "^OK$" "$RUNNER_TEMP/release-pipeline-tests.log"; then
+            echo "Release pipeline tests expected at least 60 passing tests (got '${test_count:-0}')" >&2
+            exit 1
+          fi
+
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/ci -v 2>&1 | tee "$RUNNER_TEMP/ci-script-tests.log"
+          ci_test_count="$(
+            sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ci-script-tests.log" | tail -n 1
+          )"
+          if [[ -z "$ci_test_count" || "$ci_test_count" -lt 5 ]] || ! grep -Eq "^OK$" "$RUNNER_TEMP/ci-script-tests.log"; then
+            echo "CI script tests expected at least 5 passing tests (got '${ci_test_count:-0}')" >&2
+            exit 1
+          fi

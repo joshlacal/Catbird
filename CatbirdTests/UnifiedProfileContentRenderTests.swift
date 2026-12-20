@@ -49,7 +49,7 @@ struct UnifiedProfileContentRenderTests {
       hasAttemptedLoadReplies: false,
       hasAttemptedLoadMedia: false,
       isEditingProfile: .constant(false),
-      navigationPath: .constant(NavigationPath()),
+      navigationPath: .constant(CatbirdNavigationPath()),
       refreshAllContent: {},
       onTabChange: { _ in },
       requestUnblock: {}
@@ -60,6 +60,55 @@ struct UnifiedProfileContentRenderTests {
     controller.view.layoutIfNeeded()
 
     #expect(controller.view.bounds.size == CGSize(width: 402, height: 874))
+  }
+
+  @Test("Loaded profile content mounted in a live CatbirdHostingController window settles without hanging")
+  func loadedProfileContentSettlesInLiveWindow() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:profile-window-test", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    defer {
+      sceneContext.invalidate()
+      appState.cleanup()
+    }
+    let viewModel = ProfileViewModel(client: client, userDID: appState.userDID, currentUserDID: appState.userDID)
+    let profile = try Self.makeProfile(
+      did: appState.userDID, handle: "profile-window.test",
+      displayName: "Profile Window", description: "Verifying profile list settles cleanly in a live window."
+    )
+    let content = UnifiedProfileContentView(
+      profile: profile, viewModel: viewModel, appState: appState, contentMaxWidth: 402,
+      hasAttemptedLoadPosts: true, hasAttemptedLoadReplies: false, hasAttemptedLoadMedia: false,
+      isEditingProfile: .constant(false), navigationPath: .constant(CatbirdNavigationPath()),
+      refreshAllContent: {}, onTabChange: { _ in }, requestUnblock: {}
+    )
+    let hosting = CatbirdHostingController(
+      appState: appState, appStateManager: AppStateManager.isolatedForTesting(),
+      sceneContext: sceneContext, shellEnvironment: CatbirdShellEnvironment(), rootView: content
+    )
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    window.rootViewController = hosting
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    window.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(250))
+    window.layoutIfNeeded()
+    #expect(hosting.view.bounds.size == CGSize(width: 402, height: 874))
+  }
+
+  private static func makeProfile(
+    did: String, handle: String, displayName: String, description: String?
+  ) throws -> AppBskyActorDefs.ProfileViewDetailed {
+    try AppBskyActorDefs.ProfileViewDetailed(
+      did: DID(didString: did), handle: Handle(handleString: handle),
+      displayName: displayName, description: description, pronouns: nil, website: nil,
+      avatar: nil, banner: nil, followersCount: 12, followsCount: 8, postsCount: 3,
+      associated: nil, joinedViaStarterPack: nil, indexedAt: nil, createdAt: nil,
+      viewer: nil, labels: nil, pinnedPost: nil, verification: nil, status: nil, debug: nil
+    )
   }
 
   @Test("Inline similar profiles bio and title normalization collapses blank lines and whitespace")
@@ -117,7 +166,7 @@ struct UnifiedProfileContentRenderTests {
     let card = InlineSuggestedFollowsCard(
       actorHandle: "eriskii.net",
       suggestions: suggestions,
-      path: .constant(NavigationPath()),
+      path: .constant(CatbirdNavigationPath()),
       onSeeAll: {},
       onDismiss: {}
     )

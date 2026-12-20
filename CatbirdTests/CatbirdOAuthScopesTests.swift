@@ -29,10 +29,23 @@ struct CatbirdOAuthScopesTests {
         "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview",
         "include:chat.bsky.authFullChatClient?aud=did:web:api.bsky.chat%23bsky_chat",
         "blob:*/*",
-        "rpc:com.atproto.moderation.createReport?aud=*",
+        "rpc:app.bsky.feed.getPostVersions?aud=*",
+        "rpc:app.bsky.feed.sendInteractions?aud=*",
         "rpc:app.bsky.video.getUploadLimits?aud=*",
         "rpc:app.bsky.video.uploadVideo?aud=*",
         "rpc:com.atproto.repo.uploadBlob?aud=*",
+        "rpc:com.atproto.moderation.createReport?aud=*",
+        "rpc:tools.ozone.inbox.appealActionedSubject?aud=*",
+        "rpc:tools.ozone.inbox.getAccountStatus?aud=*",
+        "rpc:tools.ozone.inbox.getActionedSubject?aud=*",
+        "rpc:tools.ozone.inbox.getNotificationPreferences?aud=*",
+        "rpc:tools.ozone.inbox.getReport?aud=*",
+        "rpc:tools.ozone.inbox.getUnreadCount?aud=*",
+        "rpc:tools.ozone.inbox.listActionedSubjects?aud=*",
+        "rpc:tools.ozone.inbox.listNotifications?aud=*",
+        "rpc:tools.ozone.inbox.listReports?aud=*",
+        "rpc:tools.ozone.inbox.putNotificationPreferences?aud=*",
+        "rpc:tools.ozone.inbox.updateSeen?aud=*",
         "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
         "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
         "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
@@ -83,21 +96,25 @@ struct CatbirdOAuthScopesTests {
     #expect(Set(legacyWithSpaces).isSuperset(of: Set(MLSAppGroupStorage.requiredSpacesScopes)))
   }
 
-  @Test("Spaces mailbox scope includes blue.catbird.labyrinth.inviteLinkSecret with exact CatbirdMLSCore parity (3a)")
+  @Test("Spaces mailbox scope includes blue.catbird.partridge.inviteLinkSecret with exact CatbirdMLSCore parity (3a)")
   func inviteLinkSecretScopeParity() {
-    #expect(CatbirdOAuthScopes.labyrinthMailboxScope.contains("collection=blue.catbird.labyrinth.inviteLinkSecret"))
+    #expect(CatbirdOAuthScopes.partridgeMailboxScope.contains("collection=blue.catbird.partridge.inviteLinkSecret"))
+    #expect(CatbirdOAuthScopes.requiredSpacesScopes.contains("repo:blue.catbird.partridge.mailboxKeys"))
     #expect(CatbirdOAuthScopes.requiredSpacesScopes == MLSAppGroupStorage.requiredSpacesScopes)
     let combined = CatbirdOAuthScopes.signInScopes(for: .granular, includeSpaces: true)
-    #expect(combined.contains(CatbirdOAuthScopes.labyrinthMailboxScope))
+    #expect(combined.contains(CatbirdOAuthScopes.partridgeMailboxScope))
   }
 
-  @Test("Default sign-in profile stays legacy for live safety until client metadata updates")
+  @Test("Default sign-in profile is granular; legacy stays a runtime opt-out")
   func activeProfileDefaultsAndOverrides() throws {
     let suiteName = "test-catbird-oauth-scopes-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
-    #expect(CatbirdOAuthScopes.defaultSignInProfile == .legacy)
+    #expect(CatbirdOAuthScopes.defaultSignInProfile == .granular)
+    #expect(CatbirdOAuthScopes.activeSignInProfile(defaults: defaults, environment: [:]) == .granular)
+
+    defaults.set(false, forKey: CatbirdOAuthScopes.granularScopesOverrideDefaultsKey)
     #expect(CatbirdOAuthScopes.activeSignInProfile(defaults: defaults, environment: [:]) == .legacy)
 
     defaults.set(true, forKey: CatbirdOAuthScopes.granularScopesOverrideDefaultsKey)
@@ -210,5 +227,40 @@ struct CatbirdOAuthScopesTests {
       #expect(tokens.isDisjoint(with: spacesOnlyScopes))
       #expect(!tokens.contains(where: { $0.hasPrefix("space:") }))
     }
+  }
+
+  @Test("AppView presets map to upgrade permissions; Bluesky and custom AppViews do not")
+  func appViewPresetPermissions() {
+    #expect(GatewayPermission.appViewPermission(forServiceDID: "did:web:api.bsky.app#bsky_appview") == nil)
+    #expect(
+      GatewayPermission.appViewPermission(forServiceDID: "did:web:api.blacksky.community#bsky_appview")
+        == .blackskyAppView
+    )
+    #expect(
+      GatewayPermission.appViewPermission(forServiceDID: "did:web:api.eurosky.network#bsky_appview")
+        == .euroskyAppView
+    )
+    #expect(GatewayPermission.appViewPermission(forServiceDID: "did:web:example.com#bsky_appview") == nil)
+  }
+
+  @Test("AppView permission is covered verbatim, by transition:generic, or by an expanded set")
+  func appViewPermissionCoverage() {
+    let permission = GatewayPermission.blackskyAppView
+    #expect(permission.isGranted(by: [permission.rawValue]))
+    #expect(permission.isGranted(by: ["atproto", "transition:generic"]))
+    #expect(
+      permission.isGranted(by: [
+        "atproto",
+        "rpc?aud=did:web:api.blacksky.community%23bsky_appview&lxm=app.bsky.feed.getTimeline",
+      ])
+    )
+    #expect(
+      !permission.isGranted(by: [
+        "atproto",
+        "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview",
+        "rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.feed.getTimeline",
+      ])
+    )
+    #expect(!GatewayPermission.webTiles.isGranted(by: ["transition:generic"]))
   }
 }

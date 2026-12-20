@@ -56,6 +56,16 @@ final class FeedStateManager: StateInvalidationSubscriber {
     }
     @ObservationIgnored private var postIndexByID: [String: Int]?
     @ObservationIgnored private var lastSyncedModelRevision: UInt64?
+  @ObservationIgnored private var lastSyncedSmartFilterPatchRevision: UInt64 = 0
+  @ObservationIgnored private var pendingSmartFilterChangedPostIDs: Set<String> = []
+
+  /// Consumes post IDs whose Smart Filter state changed incrementally since the last snapshot.
+  func consumeSmartFilterChangedPostIDs() -> Set<String> {
+    guard !pendingSmartFilterChangedPostIDs.isEmpty else { return [] }
+    let ids = pendingSmartFilterChangedPostIDs
+    pendingSmartFilterChangedPostIDs.removeAll(keepingCapacity: true)
+    return ids
+  }
 
     @inline(__always)
     private static func samePosts(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
@@ -130,10 +140,30 @@ final class FeedStateManager: StateInvalidationSubscriber {
     }
     
     /// New posts tracking for indicator
+    static let minScrollOffsetForNewPosts: CGFloat = 160
+    static let scrollDismissNewPostsThreshold: CGFloat = 80
+    static let headPeekLimit: Int = 15
+
     private(set) var newPostsCount: Int = 0
     private(set) var newPostsAuthorAvatars: [String] = []
     private(set) var hasNewPosts: Bool = false
+  private(set) var insertedPostsAreVisible = false
+    private(set) var isScrolledAwayFromTop: Bool = false
     private var newPostsDetectedTime: Date?
+    @ObservationIgnored private var latestNewPostURI: String?
+    @ObservationIgnored private var dismissedTopPostURI: String?
+    @ObservationIgnored private var lastIndicatorDismissDate: Date = .distantPast
+    @ObservationIgnored var newPostsCooldownInterval: TimeInterval = 3.0
+    @ObservationIgnored var headPeekInterval: TimeInterval = FeedConstants.newPostsCheckInterval
+    @ObservationIgnored var headPeekProvider: (@Sendable (FetchType, Int) async throws -> [AppBskyFeedDefs.FeedViewPost])?
+    @ObservationIgnored private var headPeekTask: Task<Void, Never>?
+  @ObservationIgnored private var followingLastCheck: (boundary: String, date: Date)?
+  @ObservationIgnored private var followingCheckInFlight = false
+
+    var isHeadPeekMonitoringActive: Bool {
+        guard let headPeekTask else { return false }
+        return !headPeekTask.isCancelled
+    }
     
     /// Whether any loading operation is in progress
     var isLoading: Bool {
@@ -238,13 +268,26 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Initialize with current feed data
         self.posts = feedModel.posts
         self.lastSyncedModelRevision = feedModel.currentContentRevision
+    self.lastSyncedSmartFilterPatchRevision = feedModel.smartFilterPatchRevision
         feedModel.onPostsChanged = { [weak self] in
             guard let self, !self.isCleanedUp else { return }
             let modelRev = self.feedModel.currentContentRevision
-            guard self.lastSyncedModelRevision != modelRev else { return }
+      let patchRev = self.feedModel.smartFilterPatchRevision
+      let smartFilterPatched = self.lastSyncedSmartFilterPatchRevision != patchRev
+      guard self.lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
             let modelPosts = self.feedModel.posts
             self.lastSyncedModelRevision = modelRev
-            if !Self.samePosts(self.posts, modelPosts) {
+      self.lastSyncedSmartFilterPatchRevision = patchRev
+      if smartFilterPatched {
+        let changedIDs = self.feedModel.lastSmartFilterChangedPostIDs
+        self.pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
+        for post in modelPosts where changedIDs.contains(post.id) {
+          if let existing = self.viewModelCache[post.id] {
+            existing.updatePost(post)
+          }
+        }
+      }
+      if smartFilterPatched || !Self.samePosts(self.posts, modelPosts) {
                 self.posts = modelPosts
                 self.cleanupViewModels()
             }
@@ -260,15 +303,32 @@ final class FeedStateManager: StateInvalidationSubscriber {
             self?.handleSharedTrendingCacheUpdate(for: accountDID)
         }
         
-        // Start automatic refresh monitoring
+        // Start automatic refresh and lightweight head peek monitoring
         startAutomaticRefreshMonitoring()
+        startHeadPeekMonitoring()
         logger.debug("FeedStateManager initialized for feed type: \(feedType.identifier)")
     }
 
     // MARK: - Setup
     
     private func setupObservers() {
-        let deleteToken = NotificationCenter.default.addObserver(
+    let experienceToken = NotificationCenter.default.addObserver(
+      forName: .followingExperienceDidChange, object: nil, queue: .main
+    ) { [weak self] notification in
+      guard let account = notification.object as? String else { return }
+      Task { @MainActor in
+        guard let self, self.appState.userDID == account, self.feedType == .timeline,
+          !self.isCleanedUp
+        else { return }
+        self.stopHeadPeekMonitoring()
+        self.followingLastCheck = nil
+        self.clearNewPostsIndicator()
+        self.startHeadPeekMonitoring(trigger: .focus)
+      }
+    }
+    notificationTokens.append(experienceToken)
+
+    let deleteToken = NotificationCenter.default.addObserver(
             forName: Notification.Name.feedPostDeleted,
             object: nil,
             queue: .main
@@ -368,13 +428,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             && sig.isIncompleteThread == post.isIncompleteThread
             && sig.isRepost == post.isRepost
             && sig.isSmartFilterPending == post.isSmartFilterPending
-            && sig.isIntentDemoted == post.isIntentDemoted
             && sig.threadPostCount == post.threadPostCount
             && sig.threadHiddenCount == post.threadHiddenCount
             && sig.repostIndexedAt == post.repostIndexedAt
             && sig.threadDisplayMode == post.threadDisplayMode
             && sig.smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
-            && sig.intentHiddenRuleText == post.intentHiddenRuleText
             && sharesDataStorage(sig.serializedPost, post.serializedPost)
             && sharesOptionalDataStorage(sig.serializedSliceItems, post.serializedSliceItems)
     }
@@ -448,14 +506,38 @@ final class FeedStateManager: StateInvalidationSubscriber {
         return await client.hasValidSession()
     }
     
+  private var readingPosition: FeedReadingPosition {
+    FeedReadingPosition(account: appState.userDID, window: nil, feed: feedType.identifier)
+  }
+
+  var usesFollowingV2: Bool { readingPosition.usesFollowingV2 }
+
+  // Cached rows can arrive while the first request is suspended. Decide before
+  // starting the request so its eventual publication also keeps those rows.
+  private var keepsReadingPosition: Bool {
+    #if os(iOS)
+      feedType.supportsReadingPosition && readingPosition.isEnabled
+    #else
+      false
+    #endif
+  }
+
     /// Requests the first page and waits until it settles, asking once more when the
     /// request ends with no rows, no error and no response (a superseded or dropped load).
     private func loadFirstPage() async -> Bool {
         for _ in 0..<2 {
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true)
+      await feedModel.loadFeed(
+        fetch: feedType,
+        forceRefresh: true,
+        strategy: keepsReadingPosition ? .keepPlace : .fullRefresh,
+        followingV2: usesFollowingV2
+      )
             await waitForModelLoad()
             guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended else { return false }
-            if firstPageHasOutcome { return true }
+      if firstPageHasOutcome {
+        offerRestoredFollowingPosts()
+        return true
+      }
         }
         return true
     }
@@ -499,6 +581,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Restored or previously loaded rows stay on screen while the head refreshes behind them.
         // A manager that has never reached the network always refreshes its restored rows.
         if !posts.isEmpty && !isUserInitiatedAction {
+      // A replacement controller may attach while its scene is already suspended.
+      guard !isAppInBackground else { return }
             if feedModel.lastRefreshTime != Date.distantPast {
                 let shouldRefresh = await PersistentFeedStateManager.shared.shouldRefreshFeed(
                     feedIdentifier: feedCacheIdentifier,
@@ -516,9 +600,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             await feedModel.loadFeed(
                 fetch: feedType,
                 forceRefresh: false,
-                strategy: .backgroundRefresh
+        strategy: keepsReadingPosition ? .keepPlace : .backgroundRefresh,
+        followingV2: usesFollowingV2
             )
             await updatePostsFromModel()
+      offerRestoredFollowingPosts()
             loadingState = .idle
             return
         }
@@ -549,7 +635,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("Initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -605,7 +694,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("System initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when system initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -625,7 +717,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     /// Refreshes the feed data (user-initiated via pull-to-refresh or button).
     @MainActor
-    func refreshUserInitiated(displayScale: CGFloat) async {
+  func refreshUserInitiated(displayScale: CGFloat, keepPlace: Bool = false) async {
         logger.debug("🔄 User-initiated refresh")
 
         // A pull that lands during another load must not be dropped: wait for that
@@ -653,7 +745,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
             await trackNewPostsAfterRefresh()
         } else {
-            await refresh()
+      await refresh(keepPlace: keepPlace)
         }
 
         // Pull-to-refresh is the explicit "show me something new" gesture, so it
@@ -688,7 +780,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     /// Refreshes the feed data (user-initiated)
     @MainActor
-    func refresh() async {
+  func refresh(keepPlace: Bool = false) async {
         guard !isLoadingInitialData, !isLoading,
               !feedModel.isLoading, !feedModel.isBackgroundRefreshing else { return }
         // Don't start new tasks if app is in background
@@ -743,7 +835,14 @@ final class FeedStateManager: StateInvalidationSubscriber {
             rawFetchedCount = 0
             hasReachedEnd = false
 
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true)
+      let merge = keepPlace && feedType.supportsReadingPosition && !posts.isEmpty
+      await feedModel.loadFeed(
+        fetch: feedType,
+        forceRefresh: true,
+        strategy: merge ? .keepPlace : .fullRefresh,
+        isUserInitiated: true,
+        followingV2: usesFollowingV2
+      )
 
             guard !Task.isCancelled && !isAppInBackground else { return }
 
@@ -754,7 +853,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             // Check if feed load encountered an error
             if let error = feedModel.error {
                 logger.error("Feed refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "refresh this feed", comment: "Action phrase when refreshing a feed fails")
+                )
                 loadingState = .error(error)
                 return
             }
@@ -890,7 +992,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 if self.reconnectRetryToken == token {
                     // Cancellation preserves the failed state and its manual retry action.
                     if self.loadingState == .loading || self.loadingState == .refreshing {
-                        self.errorMessage = originalError.localizedDescription
+                        self.errorMessage = UserFacingError.message(
+                            for: originalError,
+                            action: String(localized: "load this feed", comment: "Action phrase when restoring a failed feed load after cancelled reconnect retry")
+                        )
                         self.loadingState = .error(originalError)
                     }
                     self.reconnectRetryToken = nil
@@ -914,7 +1019,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 self.cleanupViewModels()
             }
             if let error = self.feedModel.error {
-                self.errorMessage = error.localizedDescription
+                self.logger.error("Reconnect retry feed load failed: \(error.localizedDescription)")
+                self.errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "load this feed", comment: "Action phrase when retrying feed load after reconnect fails")
+                )
                 self.loadingState = .error(error)
                 return
             }
@@ -958,11 +1067,20 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// hosting view: that view's state is lost whenever the collection view is
     /// rebuilt (theme/font change, cell reuse), and `thevids` returns a different
     /// set on every request, so refetching on reappear visibly reshuffles videos.
-    private var trendingContent = TrendingFeedContent()
+    static let trendingContentDidChangeNotification = Notification.Name("FeedStateManager.trendingContentDidChange")
+
+    private var trendingContent = TrendingFeedContent() {
+        didSet {
+            guard oldValue != trendingContent else { return }
+            NotificationCenter.default.post(name: Self.trendingContentDidChangeNotification, object: self)
+        }
+    }
     private var trendingRequestID: String?
     private var trendingLoadedAt: Date?
     private var trendingTrendsVersion: UInt64?
     private var trendingTrendsFetchedAt: Date?
+    private var trendingClusterTrendsVersion: UInt64?
+    private var trendingClusterTrendsFetchedAt: Date?
     private var trendingVideosVersion: UInt64?
     private var trendingVideosFetchedAt: Date?
     private var trendingStoreInvalidationVersion: UInt64?
@@ -982,6 +1100,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingInvalidated = false
     private var activeTrendingLoads = 0
     private var trendingRefreshTask: Task<Void, Never>?
+    private var lastTrendingDisplayScale: CGFloat?
     @ObservationIgnored private var inFlightTrendingLoad: InFlightTrendingLoad?
     @ObservationIgnored private var trendingCacheObserverID: UUID?
 
@@ -997,6 +1116,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// `force` (pull to refresh) fetches new lists even when Search or an earlier load fetched some within
     /// `TrendingTopicListCache.freshAge`. A pull whose load was cancelled still forces the next appear.
     func loadTrendingIfNeeded(requestID: String, displayScale: CGFloat, force: Bool = false) async {
+        lastTrendingDisplayScale = displayScale
         guard await isTrendingEligibleFeed() else {
             guard !Task.isCancelled else { return }
             appState.cancelTopicPreviewPrefetch(owner: .timeline)
@@ -1012,14 +1132,19 @@ final class FeedStateManager: StateInvalidationSubscriber {
             adoptCachedTrending(for: requestID, displayScale: displayScale, now: now)
         }
         guard force || shouldReloadTrending(for: requestID, now: now) else {
-            appState.prefetchTrendingFeedGenerators(for: trendingContent.trends)
-            appState.prefetchTopicPreviews(trends: trendingContent.trends, displayScale: displayScale, owner: .timeline)
+            prefetchActiveTimelinePreviews(for: trendingContent, displayScale: displayScale)
+            TrendingFeedContent.refreshClusterTrendsInBackgroundIfNeeded(
+                appState: appState, displayScale: displayScale, force: false
+            )
             return
         }
 
         let seededTrends = (!force && trendingRequestID == requestID) ? trendingContent.trends : []
         let seededTrendsVersion = (!force && trendingRequestID == requestID) ? trendingTrendsVersion : nil
         let seededTrendsFetchedAt = (!force && trendingRequestID == requestID) ? trendingTrendsFetchedAt : nil
+        let seededClusterTrends = (!force && trendingRequestID == requestID) ? trendingContent.clusterTrends : []
+        let seededClusterTrendsVersion = (!force && trendingRequestID == requestID) ? trendingClusterTrendsVersion : nil
+        let seededClusterTrendsFetchedAt = (!force && trendingRequestID == requestID) ? trendingClusterTrendsFetchedAt : nil
         let seededVideos = (!force && trendingRequestID == requestID) ? trendingContent.videos : []
         let seededVideosVersion = (!force && trendingRequestID == requestID) ? trendingVideosVersion : nil
         let seededVideosFetchedAt = (!force && trendingRequestID == requestID) ? trendingVideosFetchedAt : nil
@@ -1036,6 +1161,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 seededTrends: seededTrends,
                 seededTrendsVersion: seededTrendsVersion,
                 seededTrendsFetchedAt: seededTrendsFetchedAt,
+                seededClusterTrends: seededClusterTrends,
+                seededClusterTrendsVersion: seededClusterTrendsVersion,
+                seededClusterTrendsFetchedAt: seededClusterTrendsFetchedAt,
                 seededVideos: seededVideos,
                 seededVideosVersion: seededVideosVersion,
                 seededVideosFetchedAt: seededVideosFetchedAt
@@ -1074,6 +1202,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 seededTrends: seededTrends,
                 seededTrendsVersion: seededTrendsVersion,
                 seededTrendsFetchedAt: seededTrendsFetchedAt,
+                seededClusterTrends: seededClusterTrends,
+                seededClusterTrendsVersion: seededClusterTrendsVersion,
+                seededClusterTrendsFetchedAt: seededClusterTrendsFetchedAt,
                 seededVideos: seededVideos,
                 seededVideosVersion: seededVideosVersion,
                 seededVideosFetchedAt: seededVideosFetchedAt
@@ -1108,6 +1239,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         seededTrends: [AppBskyUnspeccedDefs.TrendView],
         seededTrendsVersion: UInt64?,
         seededTrendsFetchedAt: Date?,
+        seededClusterTrends: [ClusterTrendItem],
+        seededClusterTrendsVersion: UInt64?,
+        seededClusterTrendsFetchedAt: Date?,
         seededVideos: [AppBskyFeedDefs.FeedViewPost],
         seededVideosVersion: UInt64?,
         seededVideosFetchedAt: Date?
@@ -1122,7 +1256,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             seededTrends: seededTrends,
             seededTrendsVersion: seededTrendsVersion,
             seededTrendsFetchedAt: seededTrendsFetchedAt,
-            seededVideos: seededVideos,
+                seededClusterTrends: seededClusterTrends,
+                seededClusterTrendsVersion: seededClusterTrendsVersion,
+                seededClusterTrendsFetchedAt: seededClusterTrendsFetchedAt,
+                seededVideos: seededVideos,
             seededVideosVersion: seededVideosVersion,
             seededVideosFetchedAt: seededVideosFetchedAt
         )
@@ -1136,6 +1273,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         seededTrends: [AppBskyUnspeccedDefs.TrendView],
         seededTrendsVersion: UInt64?,
         seededTrendsFetchedAt: Date?,
+        seededClusterTrends: [ClusterTrendItem],
+        seededClusterTrendsVersion: UInt64?,
+        seededClusterTrendsFetchedAt: Date?,
         seededVideos: [AppBskyFeedDefs.FeedViewPost],
         seededVideosVersion: UInt64?,
         seededVideosFetchedAt: Date?
@@ -1154,6 +1294,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendingLoadedAt = nil
             trendingTrendsVersion = nil
             trendingTrendsFetchedAt = nil
+            trendingClusterTrendsVersion = nil
+            trendingClusterTrendsFetchedAt = nil
             trendingVideosVersion = nil
             trendingVideosFetchedAt = nil
             trendingStoreInvalidationVersion = nil
@@ -1161,6 +1303,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             return
         }
         let cachedTrends = appState.isAccountSwitchSuspended ? nil : store.cachedTrends(for: viewerDID)
+        let cachedClusterTrends = appState.isAccountSwitchSuspended ? nil : store.cachedClusterTrends(for: viewerDID)
         let cachedVideos = appState.isAccountSwitchSuspended ? nil : store.cachedVideos(for: viewerDID)
 
         var resolved = outcome.content
@@ -1185,6 +1328,27 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendsVersion = seededTrendsVersion ?? cachedTrends.version
             trendsFetchedAt = seededTrendsFetchedAt ?? cachedTrends.fetchedAt
             trendsSucceeded = false
+        }
+
+        var clusterTrendsVersion: UInt64?
+        var clusterTrendsFetchedAt: Date?
+        if appState.appSettings.showTrendingTopics {
+            if let cachedClusterTrends {
+                let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+                let prepared = ClusterTrendFilter.prepare(cachedClusterTrends.trends, mutedWords: mutedWords)
+                resolved.clusterTrends = prepared
+                clusterTrendsVersion = cachedClusterTrends.version
+                clusterTrendsFetchedAt = cachedClusterTrends.fetchedAt
+                if !prepared.isEmpty {
+                    store.registerClusterTrends(prepared)
+                }
+            } else if !force, !seededClusterTrends.isEmpty {
+                resolved.clusterTrends = seededClusterTrends
+                clusterTrendsVersion = seededClusterTrendsVersion
+                clusterTrendsFetchedAt = seededClusterTrendsFetchedAt
+            }
+        } else {
+            resolved.clusterTrends = []
         }
 
         var videosVersion: UInt64?
@@ -1212,12 +1376,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingRequestID = requestID
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
+        trendingClusterTrendsVersion = clusterTrendsVersion
+        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
         trendingStoreInvalidationVersion = store.lists.invalidationVersion
         trendingStoreHardInvalidationVersion = store.lists.hardInvalidationVersion
         trendingLoadedAt = (trendsSucceeded && videosSucceeded) ? Date() : nil
         trendingInvalidated = false
+        prefetchActiveTimelinePreviews(for: resolved, displayScale: displayScale)
     }
 
     private func handleSharedTrendingCacheUpdate(for accountDID: String) {
@@ -1229,7 +1396,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
               let requestID = trendingRequestID else {
             return
         }
-        adoptCachedTrending(for: requestID, displayScale: nil, now: Date())
+        adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
     }
 
     private func adoptCachedTrending(for requestID: String, displayScale: CGFloat?, now: Date) {
@@ -1249,6 +1416,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var updated = (isSameRequest && !wasHardInvalidated) ? trendingContent : TrendingFeedContent()
         var trendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingTrendsVersion : nil
         var trendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingTrendsFetchedAt : nil
+        var clusterTrendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsVersion : nil
+        var clusterTrendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsFetchedAt : nil
         var videosVersion = (isSameRequest && !wasHardInvalidated) ? trendingVideosVersion : nil
         var videosFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingVideosFetchedAt : nil
         var trendsAreFresh = false
@@ -1269,11 +1438,31 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 }
                 trendsAreFresh = cached.isFresh
             }
+            if let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
+                let wouldDowngrade = !cachedCluster.isFresh
+                    && (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt < $0 } ?? false)
+                let isNewer = (clusterTrendsVersion != cachedCluster.version)
+                    || (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt > $0 } ?? false)
+                if !wouldDowngrade && isNewer {
+                    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+                    let prepared = ClusterTrendFilter.prepare(cachedCluster.trends, mutedWords: mutedWords)
+                    updated.clusterTrends = prepared
+                    clusterTrendsVersion = cachedCluster.version
+                    clusterTrendsFetchedAt = cachedCluster.fetchedAt
+                    if !prepared.isEmpty {
+                        appState.trendingTopicMediaStore.registerClusterTrends(prepared)
+                    }
+                    changed = true
+                }
+            }
         } else {
-            if !updated.trends.isEmpty { changed = true }
+            if !updated.trends.isEmpty || !updated.clusterTrends.isEmpty { changed = true }
             updated.trends = []
+            updated.clusterTrends = []
             trendsVersion = nil
             trendsFetchedAt = nil
+            clusterTrendsVersion = nil
+            clusterTrendsFetchedAt = nil
             trendsAreFresh = true
         }
 
@@ -1307,6 +1496,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingRequestID = requestID
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
+        trendingClusterTrendsVersion = clusterTrendsVersion
+        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
 
@@ -1323,10 +1514,28 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
         }
 
-        if !updated.trends.isEmpty {
-            appState.prefetchTrendingFeedGenerators(for: updated.trends)
-            if let displayScale {
-                appState.prefetchTopicPreviews(trends: updated.trends, displayScale: displayScale, owner: .timeline)
+        prefetchActiveTimelinePreviews(for: updated, displayScale: displayScale)
+    }
+
+    private func prefetchActiveTimelinePreviews(for content: TrendingFeedContent, displayScale: CGFloat?) {
+        if !content.trends.isEmpty {
+            appState.prefetchTrendingFeedGenerators(for: content.trends)
+        }
+        if !content.clusterTrends.isEmpty {
+            appState.trendingTopicMediaStore.registerClusterTrends(content.clusterTrends)
+        }
+        guard let displayScale else { return }
+        let effectiveSource = ClusterTrendFilter.effectiveSource(
+            requested: appState.appSettings.resolvedTrendingTopicsSource,
+            clusterTrends: content.clusterTrends,
+            isClusterTrendsAvailable: !content.clusterTrends.isEmpty
+        )
+        switch effectiveSource {
+        case .communities where !content.clusterTrends.isEmpty:
+            appState.prefetchTopicPreviews(clusterTrends: content.clusterTrends, displayScale: displayScale, owner: .timeline)
+        case .communities, .global:
+            if !content.trends.isEmpty {
+                appState.prefetchTopicPreviews(trends: content.trends, displayScale: displayScale, owner: .timeline)
             }
         }
     }
@@ -1339,6 +1548,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingLoadedAt = nil
         trendingTrendsVersion = nil
         trendingTrendsFetchedAt = nil
+        trendingClusterTrendsVersion = nil
+        trendingClusterTrendsFetchedAt = nil
         trendingVideosVersion = nil
         trendingVideosFetchedAt = nil
         trendingStoreInvalidationVersion = nil
@@ -1368,11 +1579,23 @@ final class FeedStateManager: StateInvalidationSubscriber {
     @MainActor
     private func syncPostsFromModelNow() {
         let modelRev = feedModel.currentContentRevision
-        guard lastSyncedModelRevision != modelRev else { return }
+    let patchRev = feedModel.smartFilterPatchRevision
+    let smartFilterPatched = lastSyncedSmartFilterPatchRevision != patchRev
+    guard lastSyncedModelRevision != modelRev || smartFilterPatched else { return }
         let modelPosts = feedModel.posts
         lastSyncedModelRevision = modelRev
+    lastSyncedSmartFilterPatchRevision = patchRev
         refreshRawFetchedCount()
-        guard !Self.samePosts(posts, modelPosts) else { return }
+    if smartFilterPatched {
+      let changedIDs = feedModel.lastSmartFilterChangedPostIDs
+      pendingSmartFilterChangedPostIDs.formUnion(changedIDs)
+      for post in modelPosts where changedIDs.contains(post.id) {
+        if let existing = viewModelCache[post.id] {
+          existing.updatePost(post)
+        }
+      }
+    }
+    guard smartFilterPatched || !Self.samePosts(posts, modelPosts) else { return }
         let oldCount = posts.count
         posts = modelPosts
         cleanupViewModels()
@@ -1386,7 +1609,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         updateTask = nil
 
         // Fast O(1) exit when `onPostsChanged` already published the current model revision
-        if lastSyncedModelRevision == feedModel.currentContentRevision {
+    if lastSyncedModelRevision == feedModel.currentContentRevision
+      && lastSyncedSmartFilterPatchRevision == feedModel.smartFilterPatchRevision
+    {
             return
         }
 
@@ -1436,6 +1661,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
     func reapplyFilters() async {
         logger.debug("Reapplying filters to \(self.feedModel.posts.count) posts")
 
+    // The old offer may contain an avatar or count the new policy hides.
+    if usesFollowingV2, insertedPostsAreVisible { clearNewPostsIndicator() }
         // Trigger FeedModel to re-process its posts with current filter settings
         let filteredPosts = feedModel.applyFilters(withSettings: appState.feedFilterSettings)
         refreshRawFetchedCount()
@@ -1506,70 +1733,91 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     // MARK: - iOS 18+ Smart Refresh Methods
     
-    /// Smart refresh that preserves scroll position and UI state
-    @MainActor
-    func smartRefresh() async {
-        // Don't start new tasks if app is in background
-        guard !isAppInBackground, !isLoadingInitialData, !isLoading else {
-            logger.debug("Skipping smart refresh - app is backgrounded or already loading")
-            return
-        }
-        
-        guard await beginFeedRequest(), !isLoadingInitialData, !isLoading,
-              !feedModel.isLoading, !feedModel.isBackgroundRefreshing else { return }
-
-        // Cancel any existing tasks
-        refreshTask?.cancel()
-        
-        refreshTask = Task {
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            // Use background refresh strategy to preserve UI continuity
-            loadingState = .refreshing
-            errorMessage = nil
-            hasReachedEnd = false
-
-            logger.debug("Starting smart refresh for feed: \(self.feedType.identifier)")
-
-            // Load fresh data using the feed model
-            await feedModel.loadFeed(fetch: feedType, forceRefresh: true, strategy: .backgroundRefresh)
-
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            if posts != feedModel.posts {
-                posts = feedModel.posts
-                cleanupViewModels()
-            }
-            // Check if feed load encountered an error
-            if let error = feedModel.error {
-                logger.error("Smart refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
-                loadingState = .error(error)
-                return
-            }
-
-            // Update posts from the model
-            await updatePostsFromModel()
-            guard !Task.isCancelled && !isAppInBackground else { return }
-
-            // Reset pagination state if needed
-            if !feedModel.hasMore {
-                hasReachedEnd = true
-            }
-
-            logger.debug("Smart refresh completed successfully for feed: \(self.feedType.identifier)")
-
-            if !Task.isCancelled {
-                loadingState = .idle
-            }
-        }
-        
-        try? await refreshTask?.value
+  /// Smart refresh that preserves scroll position and UI state
+  @MainActor
+  func smartRefresh() async {
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.returned, now: Date())
+      return
     }
-    
+    // Don't start new tasks if app is in background
+    guard !isAppInBackground, !isLoadingInitialData, !isLoading else {
+      logger.debug("Skipping smart refresh - app is backgrounded or already loading")
+      return
+    }
+
+    guard await beginFeedRequest(), !isLoadingInitialData, !isLoading,
+      !feedModel.isLoading, !feedModel.isBackgroundRefreshing
+    else { return }
+
+    // Cancel any existing tasks
+    refreshTask?.cancel()
+
+    // Snapshot current posts before refresh to detect genuinely new posts
+    postsBeforeRefresh = posts
+    isTrackingNewPosts = false
+
+    refreshTask = Task { await performSmartRefresh() }
+    try? await refreshTask?.value
+  }
+
+  @MainActor
+  private func performSmartRefresh() async {
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    // Use background refresh strategy to preserve UI continuity
+    loadingState = .refreshing
+    errorMessage = nil
+    hasReachedEnd = false
+
+    logger.debug("Starting smart refresh for feed: \(self.feedType.identifier)")
+
+    // Load fresh data using the feed model
+    await feedModel.loadFeed(fetch: feedType, forceRefresh: true, strategy: .backgroundRefresh)
+
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    if posts != feedModel.posts {
+      posts = feedModel.posts
+      cleanupViewModels()
+    }
+    // Check if feed load encountered an error
+    if let error = feedModel.error {
+      logger.error("Smart refresh failed: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh this feed", comment: "Action phrase when smart feed refresh fails")
+      )
+      loadingState = .error(error)
+      return
+    }
+
+    // Update posts from the model
+    await updatePostsFromModel()
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    await trackNewPostsAfterRefresh()
+    guard !Task.isCancelled && !isAppInBackground else { return }
+
+    // Reset pagination state if needed
+    if !feedModel.hasMore {
+      hasReachedEnd = true
+    }
+
+    logger.debug("Smart refresh completed successfully for feed: \(self.feedType.identifier)")
+
+    if !Task.isCancelled {
+      loadingState = .idle
+    }
+  }
+
     /// Background refresh that doesn't disrupt the current UI state
     @MainActor
     func backgroundRefresh() async {
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.returned, now: Date())
+      return
+    }
         // Don't start if already refreshing or app is in background
         guard !isAppInBackground, !isLoadingInitialData,
               loadingState != .refreshing,
@@ -1582,6 +1830,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // Don't change UI loading state for background refresh
         let originalLoadingState = loadingState
+        postsBeforeRefresh = posts
+        isTrackingNewPosts = false
         
         // Use the feed model's background refresh capability
         await feedModel.loadFeed(fetch: feedType, forceRefresh: false, strategy: .backgroundRefresh)
@@ -1591,6 +1841,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // Update posts from the model (this will only update if there are significant changes)
         await updatePostsFromModel()
+        guard !Task.isCancelled && !isAppInBackground else { return }
+
+        await trackNewPostsAfterRefresh()
         
         logger.debug("Background refresh completed for feed: \(self.feedType.identifier)")
         
@@ -1644,95 +1897,88 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
         
         isTrackingNewPosts = true
-        
-        // FIXED: Instead of comparing IDs, compare timestamps to find genuinely newer posts
-        // Get the timestamp of the most recent post before refresh
-        // Note: indexedAt is never nil - it's an ATProtocolDate, not optional
-        let mostRecentTimestampBefore: Date = (try? postsBeforeRefresh.first?.feedViewPostBox)?.value.post.indexedAt.date ?? Date.distantPast
-
-        // If we couldn't find any timestamps, fallback to ID comparison
-        if mostRecentTimestampBefore == Date.distantPast {
-            logger.debug("🔍 NEW_POSTS_DEBUG: No valid timestamps in previous posts, using ID comparison fallback")
-            let oldPostIds = Set(postsBeforeRefresh.map { $0.id })
-            let topPosts = Array(posts.prefix(20))
-            let newPosts = topPosts.filter { !oldPostIds.contains($0.id) }
-
-            if !newPosts.isEmpty && newPosts.count < 10 {
-                newPostsCount = newPosts.count
-                hasNewPosts = true
-                newPostsDetectedTime = Date()
-
-                var authorAvatars: [String] = []
-                var seenAuthors: Set<String> = []
-                for post in newPosts.prefix(10) {
-                    guard let box = try? post.feedViewPostBox else { continue }
-                    let authorDid = box.value.post.author.did.didString()
-                    if seenAuthors.insert(authorDid).inserted {
-                        if let avatarURL = box.value.post.author.avatar?.uriString() {
-                            authorAvatars.append(avatarURL)
-                        }
-                        if authorAvatars.count >= 3 { break }
-                    }
-                }
-                newPostsAuthorAvatars = authorAvatars
-
-                logger.debug("🔍 NEW_POSTS_DEBUG: (Fallback) Found \(newPosts.count) new posts by ID comparison with \(authorAvatars.count) avatars")
-            } else {
-                clearNewPostsIndicator()
-            }
+        defer {
             postsBeforeRefresh.removeAll()
             isTrackingNewPosts = false
-            return
         }
 
-        logger.debug("🔍 NEW_POSTS_DEBUG: Most recent post before refresh was at: \(mostRecentTimestampBefore)")
+    if usesFollowingV2, let previous = postsBeforeRefresh.first {
+      offerFollowingPosts(above: previous.id)
+      return
+    }
 
-        let topPosts = Array(posts.prefix(20))
-        let newPosts = topPosts.filter { post in
-            guard let box = try? post.feedViewPostBox else { return false }
-            return box.value.post.indexedAt.date > mostRecentTimestampBefore
-        }
+    let topFeedPosts = posts.prefix(20).compactMap { (try? $0.feedViewPostBox)?.value }
+        let diff = FeedHeadPeekDiff.compute(
+            peekedPosts: topFeedPosts,
+            against: postsBeforeRefresh,
+            maxAvatars: 3
+        )
 
-        logger.debug("🔍 NEW_POSTS_DEBUG: Found \(newPosts.count) posts newer than \(mostRecentTimestampBefore)")
-        logger.debug("🔍 NEW_POSTS_DEBUG: Current feed has \(self.posts.count) total posts")
-
-        if !newPosts.isEmpty && newPosts.count < 15 {
-            newPostsCount = newPosts.count
-            hasNewPosts = true
-            newPostsDetectedTime = Date()
-
-            var authorAvatars: [String] = []
-            var seenAuthors: Set<String> = []
-
-            for post in newPosts.prefix(10) {
-                guard let box = try? post.feedViewPostBox else { continue }
-                let authorDid = box.value.post.author.did.didString()
-                if seenAuthors.insert(authorDid).inserted {
-                    if let avatarURL = box.value.post.author.avatar?.uriString() {
-                        authorAvatars.append(avatarURL)
-                    }
-                    if authorAvatars.count >= 3 {
-                        break
-                    }
-                }
-            }
-
-            newPostsAuthorAvatars = authorAvatars
-            
-            logger.debug("✅ NEW_POSTS_DEBUG: Successfully tracked \(self.newPostsCount) new posts with \(authorAvatars.count) unique author avatars - hasNewPosts=\(self.hasNewPosts)")
+        if diff.newPostsCount > 0 && diff.newPostsCount < 15 {
+            applyHeadPeekDiff(diff, now: Date())
+            logger.debug("✅ NEW_POSTS_DEBUG: Tracked \(self.newPostsCount) new posts with \(self.newPostsAuthorAvatars.count) unique author avatars - hasNewPosts=\(self.hasNewPosts)")
         } else {
-            // No new posts or too many (entire feed changed)
-            if newPosts.count >= 15 {
-                logger.debug("🔍 NEW_POSTS_DEBUG: Too many new posts (\(newPosts.count)) - likely entire feed changed, not showing indicator")
+            if diff.newPostsCount >= 15 {
+                logger.debug("🔍 NEW_POSTS_DEBUG: Too many new posts (\(diff.newPostsCount)) - likely entire feed changed, not showing indicator")
             } else {
                 logger.debug("🔍 NEW_POSTS_DEBUG: No new posts found - clearing indicator")
             }
             clearNewPostsIndicator()
         }
-        
-        // Clear the before-refresh snapshot and reset tracking flag
-        postsBeforeRefresh.removeAll()
-        isTrackingNewPosts = false
+    }
+
+  private func offerRestoredFollowingPosts() {
+    guard usesFollowingV2, !isCleanedUp, !isAppInBackground, !Task.isCancelled,
+      !appState.isAccountSwitchSuspended, feedModel.error == nil,
+      let previous = feedModel.retainedHeadID
+    else { return }
+    offerFollowingPosts(above: previous)
+  }
+
+  func offerFollowingPosts(above previousHead: String) {
+    let diff = FollowingRefreshPolicy.offer(
+      above: previousHead, posts: posts, policy: appState.moderationPolicy, accountDID: appState.userDID)
+    guard diff.newPostsCount > 0 else { return }
+    newPostsAuthorAvatars = diff.authorAvatars
+    latestNewPostURI = diff.newestPostURI
+    showInsertedPosts(count: diff.newPostsCount)
+  }
+
+  /// Unlike a speculative head peek, the full inserted range is already on screen.
+  func showInsertedPosts(count: Int) {
+    guard count > 0 else { return }
+    // Even a single short post above the reader deserves a way to jump up.
+    insertedPostsAreVisible = true
+    isScrolledAwayFromTop = true
+    newPostsCount = count
+    hasNewPosts = true
+    newPostsDetectedTime = Date()
+  }
+
+    /// Updates scroll-position awareness for lightweight head peek polling and auto-dismissal near the top.
+    @MainActor
+    func updateScrollPosition(distanceFromTop: CGFloat) {
+        let clamped = max(0, distanceFromTop)
+        if clamped >= Self.minScrollOffsetForNewPosts {
+            if !isScrolledAwayFromTop {
+                isScrolledAwayFromTop = true
+            }
+    } else if clamped <= newPostsDismissDistance {
+            if isScrolledAwayFromTop {
+                isScrolledAwayFromTop = false
+            }
+            if hasNewPosts {
+                clearNewPostsIndicator()
+            }
+        }
+    }
+
+    /// Explicitly dismisses the indicator (for example via long-press) and starts the reappear cooldown.
+    @MainActor
+    func dismissNewPostsIndicator(now: Date = Date()) {
+        lastIndicatorDismissDate = now
+        dismissedTopPostURI = latestNewPostURI
+        clearNewPostsIndicator()
     }
     
     /// Clears the new posts indicator
@@ -1740,24 +1986,52 @@ final class FeedStateManager: StateInvalidationSubscriber {
     func clearNewPostsIndicator() {
         logger.debug("🔍 NEW_POSTS_DEBUG: clearNewPostsIndicator called - was hasNewPosts=\(self.hasNewPosts)")
         hasNewPosts = false
+    insertedPostsAreVisible = false
         newPostsCount = 0
         newPostsAuthorAvatars.removeAll()
         newPostsDetectedTime = nil
+        latestNewPostURI = nil
     }
     
-    /// Checks if the new posts indicator should be dismissed based on scroll position
+  private var newPostsDismissDistance: CGFloat {
+    guard insertedPostsAreVisible else { return Self.scrollDismissNewPostsThreshold }
+    return usesFollowingV2 ? FollowingRefreshPolicy.settledDistance : 1
+  }
+
+    /// Checks if the new posts indicator should be dismissed based on distance from the top.
     @MainActor
-    func shouldDismissNewPostsIndicator(for scrollOffset: CGFloat) -> Bool {
-        // Don't dismiss immediately after detecting new posts (give it 2 seconds to show)
+    func shouldDismissNewPostsIndicator(for distanceFromTop: CGFloat) -> Bool {
         if let detectedTime = newPostsDetectedTime {
             let timeSinceDetection = Date().timeIntervalSince(detectedTime)
             if timeSinceDetection < 2.0 {
                 return false
             }
         }
-        
-        // Only dismiss when scrolled to very top
-        return hasNewPosts && scrollOffset <= -50 // More negative = higher up (past the top)
+    return hasNewPosts && distanceFromTop <= newPostsDismissDistance
+    }
+
+    /// Applies a computed head peek diff while respecting dismissal cooldown.
+    @MainActor
+    private func applyHeadPeekDiff(_ diff: FeedHeadPeekDiffResult, now: Date) {
+        guard diff.newPostsCount > 0 else {
+            clearNewPostsIndicator()
+            return
+        }
+
+        if let dismissedTopPostURI,
+           let newestPostURI = diff.newestPostURI,
+           newestPostURI == dismissedTopPostURI,
+           now.timeIntervalSince(lastIndicatorDismissDate) < newPostsCooldownInterval {
+            logger.debug("⏸️ Skipping new posts alert during dismissal cooldown for \(newestPostURI)")
+            return
+        }
+
+    insertedPostsAreVisible = false
+        newPostsCount = diff.newPostsCount
+        newPostsAuthorAvatars = diff.authorAvatars
+        hasNewPosts = true
+        newPostsDetectedTime = now
+        latestNewPostURI = diff.newestPostURI
     }
     
     /// DEBUG: Manually trigger new posts indicator for testing
@@ -1835,12 +2109,16 @@ final class FeedStateManager: StateInvalidationSubscriber {
             loadMoreTask?.cancel()
             loadMoreTask = nil
             stopAutomaticRefreshMonitoring()
+            stopHeadPeekMonitoring()
+      // A staged range still belongs to this account when it becomes active again.
+      if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
             logger.debug("Aggregate background suspended manager-owned feed work")
             return false
         case .active:
             let resumed = isAppInBackground
             isAppInBackground = false
             startAutomaticRefreshMonitoring()
+      startHeadPeekMonitoring(trigger: resumed ? .returned : nil)
             // Never clear caller-owned loading state merely because a scene activated.
             return resumed
         case .inactive:
@@ -1888,10 +2166,143 @@ final class FeedStateManager: StateInvalidationSubscriber {
         isAutoRefreshEligible = eligible
         if eligible {
             startAutomaticRefreshMonitoring()
+      startHeadPeekMonitoring(trigger: .focus)
         } else {
             cancelReconnectRetry()
             stopAutomaticRefreshMonitoring()
+            stopHeadPeekMonitoring()
+      // A staged range still belongs to this account when it becomes active again.
+      if !insertedPostsAreVisible || !usesFollowingV2 { clearNewPostsIndicator() }
         }
+    }
+
+    /// Starts at most one lightweight head-peek polling loop for active chronological feeds.
+  private func startHeadPeekMonitoring(trigger: FollowingRefreshPolicy.Trigger? = nil) {
+        guard headPeekTask == nil,
+              isAutoRefreshEligible,
+              !isAppInBackground,
+              !isCleanedUp,
+              currentFeedType.isChronological else { return }
+
+        logger.debug("Starting lightweight head peek monitoring for \(self.feedType.identifier)")
+
+        headPeekTask = Task { @MainActor [weak self] in
+      if let trigger { await self?.checkFollowing(trigger, now: Date()) }
+            while !Task.isCancelled {
+                guard let self else { return }
+                let interval = max(0.05, self.headPeekInterval)
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                await self.performHeadPeekIfEligible()
+            }
+        }
+    }
+
+    private func stopHeadPeekMonitoring() {
+        headPeekTask?.cancel()
+        headPeekTask = nil
+    }
+
+  private var canCheckFollowing: Bool {
+    !Task.isCancelled && !isAppInBackground && !isCleanedUp && isAutoRefreshEligible
+      && !appState.isAccountSwitchSuspended && !hasInFlightLoad && !feedModel.isLoadingMore
+      && !insertedPostsAreVisible && usesFollowingV2
+  }
+
+  /// Only commit an offer for the same account and top page that initiated the check.
+  private func checkFollowing(_ trigger: FollowingRefreshPolicy.Trigger, now: Date) async {
+    guard canCheckFollowing, !followingCheckInFlight, let boundary = feedModel.followingBoundary,
+      let head = posts.first, let current = (try? head.feedViewPostBox)?.value,
+      FollowingRefreshPolicy.due(
+        trigger, now: now, fetchedAt: feedModel.lastRefreshTime,
+        lastCheck: followingLastCheck?.boundary == boundary ? followingLastCheck?.date : nil,
+        interval: headPeekInterval)
+    else { return }
+
+    followingCheckInFlight = true
+    defer { followingCheckInFlight = false }
+    let latest: AppBskyFeedDefs.FeedViewPost?
+    do {
+      if let headPeekProvider {
+        latest = try await headPeekProvider(.timeline, 1).first
+      } else {
+        latest = try await feedModel.feedManager.peekFeedHead(fetchType: .timeline, limit: 1).first
+      }
+    } catch {
+      // A failed peek must not advance the freshness clock.
+      return
+    }
+    guard canCheckFollowing, feedModel.followingBoundary == boundary, posts.first?.id == head.id
+    else { return }
+    guard let latest, latest.post.uri != current.post.uri || latest.reason != current.reason else {
+      followingLastCheck = (boundary, now)
+      return
+    }
+    await feedModel.loadFeed(
+      fetch: .timeline, forceRefresh: false, strategy: .backgroundRefresh, followingV2: true)
+    guard canCheckFollowing, feedModel.error == nil else { return }
+    await updatePostsFromModel(immediate: true)
+    offerFollowingPosts(above: head.id)
+  }
+
+  /// Older servers without a start cursor can still use the Classic lightweight peek.
+    @MainActor
+    func performHeadPeekIfEligible(now: Date = Date()) async {
+    if usesFollowingV2, feedModel.followingBoundary != nil {
+      await checkFollowing(.interval, now: now)
+      return
+    }
+        guard !isAppInBackground,
+              !isCleanedUp,
+              isAutoRefreshEligible,
+              currentFeedType.isChronological,
+      !insertedPostsAreVisible,
+              !appState.isAccountSwitchSuspended,
+              !hasInFlightLoad,
+              !posts.isEmpty,
+              isScrolledAwayFromTop else {
+            return
+        }
+
+        let requestedFeedType = feedType
+        let peekedPosts: [AppBskyFeedDefs.FeedViewPost]
+        do {
+            if let headPeekProvider {
+                peekedPosts = try await headPeekProvider(requestedFeedType, Self.headPeekLimit)
+            } else {
+                peekedPosts = try await feedModel.feedManager.peekFeedHead(
+                    fetchType: requestedFeedType,
+                    limit: Self.headPeekLimit
+                )
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            logger.debug("Lightweight head peek failed for \(requestedFeedType.identifier): \(error.localizedDescription)")
+            return
+        }
+
+        guard !Task.isCancelled,
+              !isAppInBackground,
+              !isCleanedUp,
+              isAutoRefreshEligible,
+              !appState.isAccountSwitchSuspended,
+              feedType == requestedFeedType,
+      !insertedPostsAreVisible,
+              isScrolledAwayFromTop else {
+            return
+        }
+
+        let diff = FeedHeadPeekDiff.compute(
+            peekedPosts: peekedPosts,
+            against: posts,
+            maxAvatars: 3
+        )
+        applyHeadPeekDiff(diff, now: now)
     }
 
     /// Starts at most one monitor, including repeated active/inactive callbacks.
@@ -1919,6 +2330,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     /// Checks conditions and performs automatic refresh if appropriate
     private func checkAndPerformAutomaticRefresh() async {
+    if usesFollowingV2, feedModel.followingBoundary != nil { return }
         // Don't refresh if app is in background
         guard !isAppInBackground else {
             logger.debug("⏸️ Skipping auto-refresh: app in background")
@@ -1946,6 +2358,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // All conditions met - perform background refresh
         logger.info("✅ Performing automatic background refresh (idle for \(Int(timeSinceLastUserAction))s)")
+        postsBeforeRefresh = posts
+        isTrackingNewPosts = false
         
         // Use refreshIfNeeded which returns true if refresh was performed
         let didRefresh = await feedModel.refreshIfNeeded(
@@ -1958,6 +2372,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
                   !appState.isAccountSwitchSuspended else { return }
             // Publish whatever the background load accepted into the model.
             await updatePostsFromModel()
+            guard !Task.isCancelled, !isCleanedUp, !isAppInBackground,
+                  !appState.isAccountSwitchSuspended else { return }
+            await trackNewPostsAfterRefresh()
             logger.info("🔄 Automatic refresh completed successfully")
         }
     }
@@ -1977,6 +2394,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         updateTask?.cancel()
         trendingRefreshTask?.cancel()
         stopAutomaticRefreshMonitoring()
+        stopHeadPeekMonitoring()
+        clearNewPostsIndicator()
 
         // Clear references
         refreshTask = nil
@@ -2034,12 +2453,19 @@ final class FeedStateManager: StateInvalidationSubscriber {
         refreshTask?.cancel()
         loadMoreTask?.cancel()
         updateTask?.cancel()
+        stopHeadPeekMonitoring()
+        clearNewPostsIndicator()
+        dismissedTopPostURI = nil
+        lastIndicatorDismissDate = .distantPast
+        isScrolledAwayFromTop = false
         
         cancelReconnectRetry()
 
         // Update the feed type
         self.feedType = newFetchType
+    followingLastCheck = nil
         resetTrendingState()
+        startHeadPeekMonitoring()
         
         // Update the feed model's fetch type via its manager
         feedModel.feedManager.updateFetchType(newFetchType)
@@ -2149,6 +2575,77 @@ extension FeedStateManager {
         default:
             return false
         }
+    }
+}
+
+// MARK: - Head Peek Diffing
+
+/// Result of comparing freshly peeked or refreshed head posts against the current timeline head.
+struct FeedHeadPeekDiffResult: Equatable, Sendable {
+    let newPostsCount: Int
+    let authorAvatars: [String]
+    let newestPostURI: String?
+
+    static let empty = FeedHeadPeekDiffResult(newPostsCount: 0, authorAvatars: [], newestPostURI: nil)
+}
+
+/// Pure head-diffing and author-avatar deduplication shared by head peek polling and refresh tracking.
+enum FeedHeadPeekDiff {
+    @MainActor
+    static func compute(
+        peekedPosts: [AppBskyFeedDefs.FeedViewPost],
+        against currentPosts: [CachedFeedViewPost],
+        maxAvatars: Int = 3
+    ) -> FeedHeadPeekDiffResult {
+        guard !currentPosts.isEmpty, !peekedPosts.isEmpty else { return .empty }
+
+        let existingURIs = Set(
+            currentPosts.prefix(50).compactMap { (try? $0.feedViewPostBox)?.value.post.uri.uriString() }
+        )
+        let mostRecentTimestampBefore: Date =
+            (try? currentPosts.first?.feedViewPostBox)?.value.post.indexedAt.date ?? .distantPast
+
+        let newPosts: [AppBskyFeedDefs.FeedViewPost]
+        if mostRecentTimestampBefore != .distantPast {
+            newPosts = peekedPosts.filter { candidate in
+                let uri = candidate.post.uri.uriString()
+                guard !existingURIs.contains(uri) else { return false }
+                return candidate.post.indexedAt.date > mostRecentTimestampBefore
+            }
+        } else {
+            let existingIDs = Set(currentPosts.prefix(50).map(\.id))
+            var collected: [AppBskyFeedDefs.FeedViewPost] = []
+            for candidate in peekedPosts {
+                let uri = candidate.post.uri.uriString()
+                if existingURIs.contains(uri) || existingIDs.contains(uri) {
+                    break
+                }
+                collected.append(candidate)
+            }
+            newPosts = collected
+        }
+
+        guard !newPosts.isEmpty else { return .empty }
+
+        var authorAvatars: [String] = []
+        var seenAuthors: Set<String> = []
+        for post in newPosts {
+            let authorDid = post.post.author.did.didString()
+            if seenAuthors.insert(authorDid).inserted {
+                if let avatarURL = post.post.author.avatar?.uriString(), !avatarURL.isEmpty {
+                    authorAvatars.append(avatarURL)
+                }
+                if authorAvatars.count >= maxAvatars {
+                    break
+                }
+            }
+        }
+
+        return FeedHeadPeekDiffResult(
+            newPostsCount: newPosts.count,
+            authorAvatars: authorAvatars,
+            newestPostURI: newPosts.first?.post.uri.uriString()
+        )
     }
 }
 

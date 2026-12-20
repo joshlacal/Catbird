@@ -32,6 +32,7 @@ final class PostComposerViewModel {
   var richAttributedText: NSAttributedString = NSAttributedString()
   var attributedPostText: AttributedString = AttributedString()
   var selectedLanguages: [LanguageCodeContainer] = []
+  var poll: CatbirdPollDraft?
   var suggestedLanguage: LanguageCodeContainer?
   var selectedLabels: Set<ComAtprotoLabelDefs.LabelValue> = []
   var outlineTags: [String] = []
@@ -130,10 +131,6 @@ final class PostComposerViewModel {
   
   var mentionSuggestions: [AppBskyActorDefs.ProfileViewBasic] = []
   
-  /// Cached mention suggestions mapped to MentionSuggestion model
-  var mappedMentionSuggestions: [MentionSuggestion] {
-    mentionSuggestions.map { MentionSuggestion(profile: $0) }
-  }
   var resolvedProfiles: [String: AppBskyActorDefs.ProfileViewBasic] = [:]
   var cursorPosition: Int = 0
   // Cancelable mention search task to avoid stale results flashing after selection
@@ -171,10 +168,6 @@ final class PostComposerViewModel {
   var interactionSettings: PostInteractionSettingsState = PostInteractionSettingsState() {
     didSet { interactionSettingsRevision += 1 }
   }
-  var threadgateSettings: ThreadgateSettings {
-    get { interactionSettings.threadgate }
-    set { interactionSettings.threadgate = newValue }
-  }
   // MARK: - Private Properties
   
   let appState: AppState
@@ -186,7 +179,7 @@ final class PostComposerViewModel {
   private var submissionRecoveryDraft: PostComposerDraft?
 
   private var draftRestorationGeneration = UUID()
-  private var pendingParentPostURI: String?
+  var pendingParentPostURI: String?
   /// True when a restored reply's original post couldn't be loaded.
   private(set) var parentRestoreFailed = false
   private var parentRestorationTask: Task<Void, Never>?
@@ -243,6 +236,18 @@ final class PostComposerViewModel {
   #if DEBUG
   @ObservationIgnored
   var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
+  @ObservationIgnored
+  var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
+  @ObservationIgnored
+  var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
+  @ObservationIgnored
+  var threadSubmitForTesting: (
+    @Sendable (
+      _ posts: [String],
+      _ facets: [[AppBskyRichtextFacet]],
+      _ embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]
+    ) async throws -> Void
+  )?
   #endif
 
   // MARK: - Constants
@@ -257,13 +262,30 @@ final class PostComposerViewModel {
   
   // MARK: - Computed Properties
   
+  /// Rollout gate for attaching new poll drafts in the composer.
+  var isPollFeatureEnabled: Bool = CatbirdPollDraft.isFeatureEnabled
+
+  /// Polls belong to the first post. Later thread entries can still include media.
+  var isEditingPollPost: Bool { poll != nil && currentThreadIndex == 0 }
+
+  var canAttachPoll: Bool {
+    guard isPollFeatureEnabled else { return false }
+    return poll == nil && currentThreadIndex == 0 && destination == .public
+      && unresolvedCircleAudience == nil && !isReply && !isPosting && !isSubmissionActive
+      && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
+      && threadEntries.first?.draftQuotedPostURI == nil && selectedEmbedURL == nil
+      && urlsKeptForEmbed.isEmpty
+  }
+
   var canAddMoreMedia: Bool {
+    guard !isEditingPollPost else { return false }
     if case .circle = destination, !appState.circleSupportsImages { return false }
     return videoItem == nil && selectedGif == nil && pendingAudioURL == nil && mediaItems.count < maxImagesAllowed
   }
 
   /// Human-readable reason why photos cannot currently be added, or nil if photos can be added.
   var photosDisabledReason: String? {
+    if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if case .circle = destination, !appState.circleSupportsImages {
       return String(localized: "Unavailable in this Circle", comment: "Disabled reason for photos when the selected Circle does not support images")
     }
@@ -284,6 +306,7 @@ final class PostComposerViewModel {
 
   /// Human-readable reason why video/GIF/audio cannot currently be added, or nil if available.
   func incompatibleSingleMediaReason(for targetName: String) -> String? {
+    if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if destination != .public {
       return String(localized: "Unavailable in Circles", comment: "Disabled reason for video, GIF, or audio when posting to a Circle")
     }
@@ -306,10 +329,6 @@ final class PostComposerViewModel {
     !mediaItems.isEmpty || videoItem != nil || selectedGif != nil || pendingAudioURL != nil
   }
   
-  var hasVideo: Bool {
-    return videoItem != nil
-  }
-  
   var currentThreadEntry: ThreadEntry {
     get {
       guard threadEntries.indices.contains(currentThreadIndex) else {
@@ -323,17 +342,6 @@ final class PostComposerViewModel {
       }
       threadEntries[currentThreadIndex] = newValue
     }
-  }
-  
-  var canPost: Bool {
-    return !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || 
-           !mediaItems.isEmpty || 
-           videoItem != nil || 
-           selectedGif != nil
-  }
-  
-  var remainingCharacters: Int {
-    return maxCharacterCount - postText.count
   }
   
   var isOverCharacterLimit: Bool {
@@ -366,6 +374,7 @@ final class PostComposerViewModel {
   var allowsThreads: Bool { destination == .public && unresolvedCircleAudience == nil }
 
   var canChangeDestination: Bool {
+    guard poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
     guard activeSubmission == nil else { return false }
     guard !isReplyLockedToCircle else { return false }
     return true
@@ -627,6 +636,7 @@ final class PostComposerViewModel {
           ) else { throw editingOwnershipError() }
   }
 
+  // periphery:ignore - called by DraftImageFileCleanupTests and PostComposerSceneEditingTests.
   @discardableResult
   func unregisterLiveDraftProvider() -> Bool {
     guard let editingSession, let editingClaim else { return false }
@@ -641,6 +651,7 @@ final class PostComposerViewModel {
   }
 
   var hasMeaningfulDraftContent: Bool {
+    if poll != nil { return true }
     // SwiftUI reads this during layout. Inspect live state without serializing
     // media or writing the active thread entry back into observable state.
     if !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -650,7 +661,7 @@ final class PostComposerViewModel {
       return true
     }
     return threadEntries.enumerated().contains { index, entry in
-      if entry.draftQuotedPostURI != nil { return true }
+      if entry.topic != nil || entry.draftQuotedPostURI != nil { return true }
       guard isThreadMode, index != currentThreadIndex else { return false }
       return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
@@ -752,16 +763,27 @@ final class PostComposerViewModel {
   /// This comparison has no file writes, unlike the persisted media wrappers.
   struct EditingContent: Equatable {
     struct Media: Equatable {
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let id: UUID
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let data: Data?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let videoData: Data?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let videoURL: URL?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let imageURL: URL?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let altText: String
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let aspectRatio: CGSize?
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isLoading: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isAudioVisualizerVideo: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let isGifConversion: Bool
+      // periphery:ignore - read only through the synthesized Equatable conformance.
       let caption: VideoCaption?
 
       init(_ item: MediaItem) {
@@ -779,35 +801,61 @@ final class PostComposerViewModel {
       }
     }
 
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let text: String
+    // periphery:ignore - read only through the synthesized Equatable conformance.
+    let poll: CatbirdPollDraft?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let media: [Media]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let video: Media?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let gif: TenorGif?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let languages: [LanguageCodeContainer]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let tags: [String]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let activeLinkFacets: [RichTextFacetUtils.LinkFacet]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadEntries: [ThreadEntry]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadMedia: [[Media]]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let threadVideos: [Media?]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let isThreadMode: Bool
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let currentThreadIndex: Int
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let parentURI: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let quotedURI: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let interactionSettings: PostInteractionSettingsState
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let pendingAudioURL: URL?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let pendingAudioThreadEntryID: UUID?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let detectedURLs: [String]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let urlCards: [String: URLCardResponse]
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let selectedEmbedURL: String?
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let urlsKeptForEmbed: Set<String>
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let destination: CircleDestination
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let unresolvedCircleAudience: UnresolvedCircleAudience?
   }
 
   func editingContent() -> EditingContent {
     EditingContent(
-      text: postText, media: mediaItems.map(EditingContent.Media.init),
+      text: postText, poll: poll, media: mediaItems.map(EditingContent.Media.init),
       video: videoItem.map(EditingContent.Media.init), gif: selectedGif,
       languages: selectedLanguages, labels: selectedLabels, tags: outlineTags,
       activeLinkFacets: activeLinkFacets,
@@ -859,7 +907,7 @@ final class PostComposerViewModel {
   }
 
   func ownsMediaLoad(_ context: MediaLoadContext) -> Bool {
-    ownsMediaLoadDraft(context)
+    !isEditingPollPost && ownsMediaLoadDraft(context)
       && context.entryID == (threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil)
   }
 
@@ -974,17 +1022,6 @@ final class PostComposerViewModel {
     }
   }
   
-  func enterDraftMode() {
-    logger.debug("PostComposerViewModel: Entering draft mode")
-    isDraftMode = true
-  }
-  
-  func exitDraftMode() {
-    logger.debug("PostComposerViewModel: Exiting draft mode")
-    isDraftMode = false
-    updatePostContent()
-  }
-  
   func saveDraftState() -> PostComposerDraft {
     updateCurrentThreadEntry()
     let rootQuote = isThreadMode && currentThreadIndex != 0 ? threadEntries.first?.quotedPost : quotedPost
@@ -1019,7 +1056,8 @@ final class PostComposerViewModel {
       hasDraftInteractionSettings: true,
       pendingAudioURLString: pendingAudioURL?.absoluteString,
       pendingAudioThreadEntryID: pendingAudioThreadEntryID,
-      circleDestination: savedCircleDestination()
+      circleDestination: savedCircleDestination(),
+      poll: poll
     )
   }
 
@@ -1052,6 +1090,7 @@ final class PostComposerViewModel {
   /// composition the write was started for; a file the write created becomes one of its files.
   func rememberDraftImageFile(_ file: DraftImageWrite, for id: UUID, data: Data, claim: ComposerDraftClaim?) {
     draftImageFiles[id] = DraftImageFile(data: data, urlString: file.urlString)
+    LiveDraftMediaReferences.recordMutation()
     noteCreatedDraftImageFile(file, claim: claim)
   }
 
@@ -1148,6 +1187,7 @@ final class PostComposerViewModel {
     }
     restoredInteractionSnapshot = nil
     
+    poll = nil
     postText = ""
     richAttributedText = NSAttributedString()
     attributedPostText = AttributedString()
@@ -1174,7 +1214,7 @@ final class PostComposerViewModel {
     logger.debug("PostComposerViewModel: All state cleared")
   }
   
-  func restoreDraftState(_ draft: PostComposerDraft) {
+  func restoreDraftState(_ draft: PostComposerDraft, hydrateRemoteReferences: Bool = true) {
     logger.info("PostComposerViewModel: Restoring draft state - text length: \(draft.postText.count), media: \(draft.mediaItems.count), video: \(draft.videoItem != nil), gif: \(draft.selectedGif != nil)")
     isUpdatingText = true
     isDraftMode = true
@@ -1186,6 +1226,7 @@ final class PostComposerViewModel {
       logger.debug("PostComposerViewModel: Draft restoration complete")
     }
 
+    poll = draft.poll
     postText = draft.postText
     mediaItems = draft.mediaItems.map { $0.toMediaItem() }
     videoItem = draft.videoItem?.toMediaItem()
@@ -1272,12 +1313,14 @@ final class PostComposerViewModel {
     updatePostContent()
 
     // Retain strong refs before fetching display metadata, so autosave is lossless.
-    if let parentURI = pendingParentPostURI {
-      startParentRestoration(parentURI)
-    }
-    for entry in threadEntries {
-      if let quotedURI = entry.draftQuotedPostURI {
-        quoteRestorationTasks[entry.id] = restorePostFromURI(quotedURI, entryID: entry.id)
+    if hydrateRemoteReferences {
+      if let parentURI = pendingParentPostURI {
+        startParentRestoration(parentURI)
+      }
+      for entry in threadEntries {
+        if let quotedURI = entry.draftQuotedPostURI {
+          quoteRestorationTasks[entry.id] = restorePostFromURI(quotedURI, entryID: entry.id)
+        }
       }
     }
 
@@ -1948,6 +1991,7 @@ extension PostComposerViewModel.MediaItem: Hashable {
 
   // MARK: - Media Source Tracking
   
+// periphery:ignore - still referenced by the composer media-source tracking helpers.
   enum MediaSource {
     case photoPicker(String)
     case pastedImage(Data)

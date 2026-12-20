@@ -238,7 +238,6 @@ final class NativeRowPresentationModel {
 struct NativeRowPresentationHost: View {
   @Environment(AppState.self) private var appState
   @Bindable var model: NativeRowPresentationModel
-  @Namespace private var imageViewerNamespace
 
   var body: some View {
     ZStack {
@@ -254,32 +253,26 @@ struct NativeRowPresentationHost: View {
           .postShareSheet(destination: $model.shareDestination, post: sharePost, appState: appState)
       }
     }
-    .fullScreenCover(item: $model.imageViewer) { request in
-      let initialID = request.images.indices.contains(request.currentIndex)
-        ? request.images[request.currentIndex].id
-        : (request.images.first?.id ?? "")
-      NavigationStack {
-        EnhancedImageViewer(
-          images: request.images,
-          initialImageId: initialID,
-          currentIndex: Binding(
-            get: { model.imageViewer?.currentIndex ?? request.currentIndex },
-            set: { newIndex in model.imageViewer?.currentIndex = newIndex }
-          ),
-          isPresented: Binding(
-            get: { model.imageViewer != nil },
-            set: { newValue in
-              if !newValue {
-                DispatchQueue.main.async {
-                  model.imageViewer = nil
-                }
-              }
-            }
-          ),
-          namespace: imageViewerNamespace
-        )
+    .onChange(of: model.imageViewer?.id) { _, _ in
+      guard let request = model.imageViewer else { return }
+      let items = MediaViewerItem.makeItems(from: request.images, scopeID: "fallback-\(request.id.uuidString)")
+      let viewerTheme = MediaZoomCoordinator.defaultDarkViewerTheme(
+        accent: appState.themeManager.currentAccentColor
+      )
+      let presented = appState.mediaZoomCoordinator.presentViewer(
+        items: items,
+        initialIndex: request.currentIndex,
+        fontManager: appState.fontManager,
+        theme: viewerTheme,
+        onDidDismiss: {
+          if model.imageViewer?.id == request.id {
+            model.imageViewer = nil
+          }
+        }
+      )
+      if presented == nil {
+        model.imageViewer = nil
       }
-      .ignoresSafeArea()
     }
     .sheet(item: $model.altTextItem) { item in
       AltTextPreviewView(altText: item.altText)

@@ -2,9 +2,9 @@
 // Source: app.bsky.feed.getTimeline
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct GetTimelineIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Timeline"
     static let description = IntentDescription("Get the signed-in account's home timeline.")

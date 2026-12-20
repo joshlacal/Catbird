@@ -1,5 +1,6 @@
 import AppIntents
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -30,7 +31,7 @@ struct UnifiedProfileView: View {
     viewModelSlot.builtViewModel?.profile
   }
   private let isProfileTabRoot: Bool
-  @Binding private var navigationPath: NavigationPath
+  @Binding private var navigationPath: CatbirdNavigationPath
   @State private var isShowingReportSheet = false
   private struct PendingGermHandoff {
     let action: GermProfileAction
@@ -46,8 +47,12 @@ struct UnifiedProfileView: View {
   @State private var isShowingLiveStatusEditor = false
   @State private var isShowingLabelsOnMe = false
   @State private var isShowingMuteConfirmation = false
+  /// The length of the mute waiting on the user's confirmation.
+  @State private var pendingMuteDuration: TimedMuteDuration = .indefinite
   @State private var signOutPreflight = SignOutPreflightCoordinator()
   @State private var isShowingAddToListSheet = false
+  @State private var isShowingStarterPackMembership = false
+  @State private var pendingVerification: ProfileVerificationAction?
   @State private var isShowingCopilot = false
   @State private var pendingDedicatedProposal: CopilotProposal?
   @State private var isBlocking = false
@@ -76,7 +81,7 @@ struct UnifiedProfileView: View {
   // MARK: - Initialization
   init(
     appState: AppState,
-    path: Binding<NavigationPath>
+    path: Binding<CatbirdNavigationPath>
   ) {
     let viewModelSlot = ProfileViewModelSlot(
       client: appState.atProtoClient,
@@ -90,7 +95,7 @@ struct UnifiedProfileView: View {
     self._viewModelSlot = State(initialValue: viewModelSlot)
   }
 
-  init(did: String, appState: AppState, path: Binding<NavigationPath>) {
+  init(did: String, appState: AppState, path: Binding<CatbirdNavigationPath>) {
     // Labelers open on Labeler Info, chosen before the first load reads the tab.
     let viewModelSlot = ProfileViewModelSlot(
       client: appState.atProtoClient,
@@ -546,7 +551,8 @@ struct UnifiedProfileView: View {
     }
   }
 
-  private func toggleMute() {
+  /// Mutes or unmutes the profile. A mute with a length ends on its own.
+  private func toggleMute(duration: TimedMuteDuration = .indefinite) {
     guard let profile = viewModel.profile, !viewModel.isCurrentUser else { return }
 
     let did = profile.did.didString()
@@ -563,7 +569,7 @@ struct UnifiedProfileView: View {
           success = try await appState.unmute(did: did)
         } else {
           // Mute
-          success = try await appState.mute(did: did)
+          success = try await appState.mute(did: did, for: duration)
         }
 
         if success {
@@ -586,14 +592,21 @@ struct UnifiedProfileView: View {
     }
   }
 
-  private func requestMuteToggle() {
-    if !isMuting && DestructiveActionConfirmation.shouldConfirm(
+  private func requestMute(_ duration: TimedMuteDuration) {
+    if DestructiveActionConfirmation.shouldConfirm(
       isEnabled: appState.appSettings.confirmBeforeActions
     ) {
+      pendingMuteDuration = duration
       isShowingMuteConfirmation = true
     } else {
-      toggleMute()
+      toggleMute(duration: duration)
     }
+  }
+
+  /// "Unmutes in 3 hours" when the profile's mute has an end date.
+  private var muteRemainingDescription: String? {
+    guard let did = viewModel.profile?.did.didString() else { return nil }
+    return appState.timedMuteManager.remainingDescription(for: .account, subject: did)
   }
 
 
@@ -685,7 +698,6 @@ struct UnifiedProfileView: View {
     }
     .id(viewModelSlot.userDID) // Use stable userDID instead of profile?.did
     .navigationTitle("")
-    .ensureDeepNavigationFonts()
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     .toolbarBackground(.hidden, for: .navigationBar)
@@ -715,6 +727,14 @@ struct UnifiedProfileView: View {
       .sheet(isPresented: $isShowingAccountSwitcher) {
         AccountSwitcherView()
           .environment(AppStateManager.shared)
+      }
+      .sheet(item: $pendingVerification) { action in
+        ProfileVerificationSheet(action: action)
+      }
+      .sheet(isPresented: $isShowingStarterPackMembership) {
+        if let profile = loadedProfile {
+          StarterPackMembershipSheet(profile: profile)
+        }
       }
       .sheet(isPresented: $isShowingAddToListSheet) {
         if let profile = profileForAddToList {
@@ -791,10 +811,15 @@ struct UnifiedProfileView: View {
         if let profile = viewModel.profile,
            let client = appState.atProtoClient {
           let reportingService = ReportingService(client: client)
+          let localLabelers =
+            (try? appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? []
+          let trustedIssuers = Set(localLabelers + [ReportingService.officialBlueskyDID])
+            .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
           LabelsOnMeView(
             labels: AccountLabelPresentation.accountLabels(
-              profile.labels ?? [], subjectDID: profile.did.didString(),
-              subscribedIssuers: Set(((try? appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? []) + [ReportingService.officialBlueskyDID])
+              profile.labels ?? [],
+              subjectDID: profile.did.didString(),
+              subscribedIssuers: trustedIssuers
             ),
             targetDescription: String(
               localized: "Account @\(profile.handle.description)",
@@ -881,15 +906,12 @@ struct UnifiedProfileView: View {
       }
       .alert("Mute User", isPresented: $isShowingMuteConfirmation) {
         Button("Cancel", role: .cancel) { }
-        Button(role: .destructive) { toggleMute() } label: {
+        Button(role: .destructive) { toggleMute(duration: pendingMuteDuration) } label: {
           Text("Mute", comment: "Destructive confirmation button verb to mute a user.")
         }
       } message: {
         if let profile = loadedProfile {
-          Text(
-            "Mute @\(profile.handle)? You won’t see their posts and replies in your feeds.",
-            comment: "Confirmation alert message when muting a user — %1$@ is the user's handle (without @)."
-          )
+          Text(pendingMuteDuration.accountMuteConfirmation(handle: profile.handle.description))
         }
       }
       .signOutPreflight(coordinator: signOutPreflight)
@@ -986,18 +1008,39 @@ struct UnifiedProfileView: View {
 
         Divider()
 
+        if let action = ProfileVerificationAction.available(for: profile, in: appState) {
+          Button(role: action.isRemoval ? .destructive : nil) {
+            pendingVerification = action
+          } label: {
+            Label(action.title, systemImage: action.symbol)
+          }
+        }
+
         // Labeler-specific subscription option (retain Search, Mute, Block below)
         if viewModel.isLabeler {
           Button {
+            let wasSubscribed = viewModel.isSubscribedToLabeler
             Task {
               do {
-                if viewModel.isSubscribedToLabeler {
+                if wasSubscribed {
                   try await viewModel.unsubscribeFromLabeler()
                 } else {
                   try await viewModel.subscribeToLabeler()
                 }
               } catch {
                 logger.error("Error toggling labeler subscription: \(error.localizedDescription)")
+                appState.toastManager.showError(
+                  error,
+                  action: wasSubscribed
+                    ? String(
+                      localized: "unsubscribe",
+                      comment: "Action phrase when unsubscribing from a moderation labeler fails."
+                    )
+                    : String(
+                      localized: "subscribe",
+                      comment: "Action phrase when subscribing to a moderation labeler fails."
+                    )
+                )
               }
             }
           } label: {
@@ -1024,6 +1067,11 @@ struct UnifiedProfileView: View {
             showAddToListSheet(profile)
           } label: {
             Label("Add to List", systemImage: "list.bullet.rectangle")
+          }
+          Button {
+            isShowingStarterPackMembership = true
+          } label: {
+            Label("Add to Starter Packs", systemImage: "person.3")
           }
         }
 
@@ -1060,6 +1108,8 @@ struct UnifiedProfileView: View {
           }
         }
 
+        TimelineAuthorChoiceMenuItems(did: targetDID, handle: profile.handle.description)
+
         Divider()
 
         Button {
@@ -1072,12 +1122,25 @@ struct UnifiedProfileView: View {
           }
         }
 
-        Button {
-          requestMuteToggle()
-        } label: {
-          if isMuting {
+        if isMuting {
+          Button {
+            toggleMute()
+          } label: {
             Label("Unmute User", systemImage: "speaker.wave.2")
-          } else {
+            if let remaining = muteRemainingDescription {
+              Text(remaining)
+            }
+          }
+        } else {
+          Menu {
+            ForEach(TimedMuteDuration.allCases) { duration in
+              Button {
+                requestMute(duration)
+              } label: {
+                Label(duration.menuTitle, systemImage: duration.systemImage)
+              }
+            }
+          } label: {
             Label("Mute User", systemImage: "speaker.slash")
           }
         }
@@ -1207,13 +1270,15 @@ private extension View {
 
     
 
+#if DEBUG
 #Preview {
     AsyncPreviewContent { appState in
         NavigationStack {
             UnifiedProfileView(
                 appState: appState,
-                path: .constant(NavigationPath())
+          path: .constant(CatbirdNavigationPath())
             )
         }
     }
 }
+#endif

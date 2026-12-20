@@ -24,7 +24,7 @@ struct Post: View, Equatable {
     let post: AppBskyFeedPost
     let isSelectable: Bool
     let useUIKitSelectableText: Bool
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @State private var showTranslation = false
     @State private var translatedText: String?
     @State private var translationConfig: Any? // Use Any instead of specific type for cross-platform compatibility
@@ -39,6 +39,7 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
     @State private var showLanguageSelection = false
@@ -51,24 +52,18 @@ struct Post: View, Equatable {
     private let letterSpacing: CGFloat
 
     // public initalizer
-    public init(post: AppBskyFeedPost, isSelectable: Bool, path: Binding<NavigationPath>,
-//                textSize: CGFloat = 17,
-//                textStyle: Font.TextStyle = .body,
-//                textDesign: Font.Design = .default,
-//                textWeight: Font.Weight = .regular,
-//                fontWidth: CGFloat = 100,
-//                lineSpacing: CGFloat = 1.5,
-//                letterSpacing: CGFloat = 0
-                
-                textSize: CGFloat? = nil,
-                textStyle: Font.TextStyle = .body,
-                textDesign: Font.Design = .default,
-                textWeight: Font.Weight = .regular,
-                fontWidth: CGFloat? = nil,
-                lineSpacing: CGFloat = 1.2,
-                letterSpacing: CGFloat = 0.2,
-                useUIKitSelectableText: Bool = false
-
+  init(
+    post: AppBskyFeedPost,
+    isSelectable: Bool,
+    path: Binding<CatbirdNavigationPath>,
+    textSize: CGFloat? = nil,
+    textStyle: Font.TextStyle = .body,
+    textDesign: Font.Design = .default,
+    textWeight: Font.Weight = .regular,
+    fontWidth: CGFloat? = nil,
+    lineSpacing: CGFloat = 1.2,
+    letterSpacing: CGFloat = 0.2,
+    useUIKitSelectableText: Bool = false
     ) {
         self.post = post
         self.isSelectable = isSelectable
@@ -84,10 +79,6 @@ struct Post: View, Equatable {
 
     }
     
-    // Typography configuration
-    private var postTextDesign: Font.Design = .default
-    private var postTextWeight: Font.Weight = .regular
-    
     private var sourceLanguages: [Locale.Language] {
         post.langs?.map { $0.lang } ?? []
     }
@@ -96,13 +87,27 @@ struct Post: View, Equatable {
         locale.language
     }
     
-    private var shouldShowTranslationButton: Bool {
-        guard !post.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
+    private var userReadableLanguageCodes: Set<String> {
+        var codes = Set(appState.appSettings.contentLanguages.map { $0.lowercased() })
         let targetBase = targetLanguage.baseLanguageCode?.lowercased() ?? "en"
-        // Show the button if any source language's base code differs from the target
-        return sourceLanguages.contains { ($0.baseLanguageCode?.lowercased() ?? "") != targetBase }
+        codes.insert(targetBase)
+        return codes
+    }
+
+    private var resolvedTranslationSourceCode: String? {
+        PostTranslationGate.translatableSourceLanguage(
+            text: post.text,
+            declaredLangs: sourceLanguages.compactMap { $0.baseLanguageCode?.lowercased() },
+            userReadableLangs: userReadableLanguageCodes
+        )
+    }
+
+    private var resolvedTranslationSourceLanguage: Locale.Language? {
+        resolvedTranslationSourceCode.map { Locale.Language(identifier: $0) }
+    }
+
+    private var shouldShowTranslationButton: Bool {
+        resolvedTranslationSourceCode != nil
     }
 
     private var indicatorLanguage: Locale.Language? {
@@ -131,16 +136,6 @@ struct Post: View, Equatable {
         let displayString = displayAttributedString(base: baseForBody, key: key)
 
         VStack(alignment: .leading, spacing: 6) {
-            // Translation action and language metadata
-            if shouldShowTranslationButton || indicatorLanguage != nil {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                    if shouldShowTranslationButton {
-                        translationButton
-                    }
-                    languageMetadata
-                }
-            }
-            
             // Main post content with translation inline
             if !post.text.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -201,10 +196,18 @@ struct Post: View, Equatable {
                     // Show original text below when translated
                     if showTranslation, let _ = translatedText {
                         Text(post.text)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .appFont(AppTextRole.caption2)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                             .fixedSize(horizontal: false, vertical: true)
                             .postRevealFade(isEnabled: true)
+                    }
+
+                    if shouldShowTranslationButton {
+                        inlineTranslationRow
+                    } else if let indicatorLanguage {
+                        Text(languageName(for: indicatorLanguage))
+                            .appFont(AppTextRole.caption2)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                     }
                 }
             }
@@ -229,8 +232,7 @@ struct Post: View, Equatable {
             if enriched != base { bluemojiEnriched = enriched }
         }
         .modifier(TranslationTaskModifier(config: translationConfig) { session in
-            if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *),
-               let translationSession = session as? TranslationSession {
+            if let translationSession = session as? TranslationSession {
                 await performTranslation(session: translationSession)
             }
         })
@@ -254,37 +256,15 @@ struct Post: View, Equatable {
             // Translation error with enhanced styling
             if let error = translationError {
                 Text(error)
-                    .captionStyle(color: .red)
+                    .appFont(AppTextRole.caption)
+                    .foregroundStyle(catbirdTheme.semantic(.danger))
                     .padding(8)
                     .background(
                         RoundedRectangle(cornerRadius: 8)
                             .fill(Color.red.opacity(0.1))
                     )
             }
-            
-            // Tags with enhanced styling
-            if let tags = post.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text(verbatim: "#\(tag)")
-                                .customScaledFont(size: 13, weight: .medium, relativeTo: .footnote, design: .rounded)
-                                .foregroundColor(Color.accentColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.accentColor.opacity(0.1))
-                                )
-                                .onTapGesture {
-                                    path.append(NavigationDestination.hashtag(tag))
-                                }
-                                .accessibilityAddTraits(.isButton)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
+    // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
     
     private var sourceLanguageNames: String {
@@ -293,6 +273,7 @@ struct Post: View, Equatable {
             .joined(separator: ", ")
     }
 
+  // periphery:ignore:parameters key
     private func displayAttributedString(
         base: AttributedString,
         key: PostStyledTextKey
@@ -351,35 +332,42 @@ struct Post: View, Equatable {
         return localized ?? (identifier.isEmpty ? String(localized: "Unknown", comment: "Fallback label when a post language code is unknown") : identifier)
     }
 
-    private var languageMetadata: some View {
-        Group {
-            if shouldShowTranslationButton {
-                Text(
-                    "From \(sourceLanguageNames) to \(languageName(for: targetLanguage))",
-                    comment: "Post translation language pair — first variable is source language(s), second is target language"
-                )
-            } else if let indicatorLanguage {
-                Text(languageName(for: indicatorLanguage))
-            }
+    private var resolvedSourceLanguageName: String {
+        if let resolved = resolvedTranslationSourceLanguage {
+            return languageName(for: resolved)
         }
-        .appCaption2()
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return sourceLanguageNames
     }
 
-    private var translationButton: some View {
-        Button(action: toggleTranslation) {
-            HStack(spacing: Space.xs) {
-                Image(systemName: showTranslation ? "globe.americas.fill" : "globe.americas")
-                    .imageScale(.small)
-                Text(showTranslation ? "Hide Translation" : "Translate")
+    private var inlineTranslationRow: some View {
+        HStack(spacing: Space.xs) {
+            Image(systemName: "globe")
+                .imageScale(.small)
+                .foregroundStyle(showTranslation ? catbirdTheme.text(.secondary) : catbirdTheme.accentText)
+            if isTranslating {
+                Text("Translating…")
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+            } else if showTranslation {
+                Text("Translated from \(resolvedSourceLanguageName)")
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+                Text("·")
+                    .foregroundStyle(catbirdTheme.text(.tertiary))
+                Button("Show original", action: toggleTranslation)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(catbirdTheme.accentText)
+            } else {
+                Button("Translate from \(resolvedSourceLanguageName)", action: toggleTranslation)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(catbirdTheme.accentText)
             }
         }
-        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isTranslating))
-        .accessibilityLabel(isTranslating ? Text("Translating…") : Text(showTranslation ? "Hide Translation" : "Translate"))
-        .accessibilityHint(showTranslation ? Text("Show the original post") : Text("Translate into \(languageName(for: targetLanguage))"))
+        .appFont(AppTextRole.footnote)
+        .padding(.top, Space.xs)
+        .accessibilityLabel(
+            isTranslating
+                ? Text("Translating…")
+                : (showTranslation ? Text("Show original") : Text("Translate from \(resolvedSourceLanguageName)"))
+        )
     }
 
     private func toggleTranslation() {
@@ -416,7 +404,9 @@ struct Post: View, Equatable {
         } else {
             // Check language situation and handle accordingly
             Task {
-                if sourceLanguages.count == 1 {
+                if let resolved = resolvedTranslationSourceLanguage {
+                    await setupTranslation(sourceLanguage: resolved)
+                } else if sourceLanguages.count == 1 {
                     // Case 1: Only one language - use it directly
                     await setupTranslation(sourceLanguage: sourceLanguages[0])
                 } else if sourceLanguages.count > 1 {
@@ -466,90 +456,75 @@ struct Post: View, Equatable {
     }
 
     private func setupTranslation(sourceLanguage: Locale.Language) async {
-        if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *) {
-            let normalizedSourceLanguage = normalizedTranslationLanguage(sourceLanguage)
-            let normalizedTargetLanguage = normalizedTranslationLanguage(targetLanguage)
-            let availability = LanguageAvailability()
-            let status = await availability.status(from: normalizedSourceLanguage, to: normalizedTargetLanguage)
-            
-            Self.logger.debug("Translation status: \(String(describing: status)) for \(String(describing: normalizedSourceLanguage)) -> \(String(describing: normalizedTargetLanguage))")
-            
-            #if compiler(>=6.2)
-            if case .installed = status, #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *) {
-                // Models already downloaded — translate directly without triggering
-                // the .translationTask() modifier (which shows the system download UI).
-                Self.logger.debug("Models installed; translating directly via TranslationSession")
-                let session = TranslationSession(installedSource: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                await performTranslation(session: session)
-                return
-            }
-            #endif
+        let normalizedSourceLanguage = normalizedTranslationLanguage(sourceLanguage)
+        let normalizedTargetLanguage = normalizedTranslationLanguage(targetLanguage)
+        let availability = LanguageAvailability()
+        let status = await availability.status(from: normalizedSourceLanguage, to: normalizedTargetLanguage)
+        
+        Self.logger.debug("Translation status: \(String(describing: status)) for \(String(describing: normalizedSourceLanguage)) -> \(String(describing: normalizedTargetLanguage))")
+        
+        #if compiler(>=6.2)
+        if case .installed = status, #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *) {
+            // Models already downloaded — translate directly without triggering
+            // the .translationTask() modifier (which shows the system download UI).
+            Self.logger.debug("Models installed; translating directly via TranslationSession")
+            let session = TranslationSession(installedSource: normalizedSourceLanguage, target: normalizedTargetLanguage)
+            await performTranslation(session: session)
+            return
+        }
+        #endif
 
-            await MainActor.run {
-                switch status {
-                case .installed:
-                    // iOS 18–25 fallback: use .translationTask() modifier.
-                    let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                    let hadError = translationError != nil
-                    withoutRevealAnimation {
-                        translationConfig = config
-                        shouldPrepareTranslation = false
-                        translationError = nil
-                    }
-                    if hadError { invalidateFeedRowHeight?() }
-                    Self.logger.debug("Translation configuration set for installed languages (pre-iOS 26 path)")
-                case .supported:
-                    let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
-                    let hadError = translationError != nil
-                    withoutRevealAnimation {
-                        translationConfig = config
-                        shouldPrepareTranslation = true
-                        translationError = nil
-                    }
-                    if hadError { invalidateFeedRowHeight?() }
-                    Self.logger.debug("Translation configuration set for supported languages requiring preparation")
-                case .unsupported:
-                    // Handle unsupported language pairing
-                    withoutRevealAnimation {
-                        shouldPrepareTranslation = false
-                        translationConfig = nil
-                        translationError = String(
-                            localized: "Translation not supported for this language pair.",
-                            comment: "Error shown when Apple Translation does not support the source and target language pair"
-                        )
-                    }
-                    invalidateFeedRowHeight?()
-                    Self.logger.debug("Translation unsupported for language pair")
-                @unknown default:
-                    withoutRevealAnimation {
-                        shouldPrepareTranslation = false
-                        translationConfig = nil
-                        translationError = String(
-                            localized: "Translation not supported for this language pair.",
-                            comment: "Error shown when Apple Translation does not support the source and target language pair"
-                        )
-                    }
-                    invalidateFeedRowHeight?()
-                    Self.logger.debug("Translation status unknown")
-                }
-            }
-        } else {
-            await MainActor.run {
+        await MainActor.run {
+            switch status {
+            case .installed:
+                // iOS 18–25 fallback: use .translationTask() modifier.
+                let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
+                let hadError = translationError != nil
                 withoutRevealAnimation {
-                    translationConfig = nil
+                    translationConfig = config
                     shouldPrepareTranslation = false
+                    translationError = nil
+                }
+                if hadError { invalidateFeedRowHeight?() }
+                Self.logger.debug("Translation configuration set for installed languages (pre-iOS 26 path)")
+            case .supported:
+                let config = TranslationSession.Configuration(source: normalizedSourceLanguage, target: normalizedTargetLanguage)
+                let hadError = translationError != nil
+                withoutRevealAnimation {
+                    translationConfig = config
+                    shouldPrepareTranslation = true
+                    translationError = nil
+                }
+                if hadError { invalidateFeedRowHeight?() }
+                Self.logger.debug("Translation configuration set for supported languages requiring preparation")
+            case .unsupported:
+                // Handle unsupported language pairing
+                withoutRevealAnimation {
+                    shouldPrepareTranslation = false
+                    translationConfig = nil
                     translationError = String(
-                        localized: "Translation requires iOS 18.0 or later.",
-                        comment: "Error shown when on-device post translation is unavailable on older OS versions"
+                        localized: "Translation not supported for this language pair.",
+                        comment: "Error shown when Apple Translation does not support the source and target language pair"
                     )
                 }
                 invalidateFeedRowHeight?()
-                Self.logger.debug("Translation not available - iOS version too old")
+                Self.logger.debug("Translation unsupported for language pair")
+            @unknown default:
+                withoutRevealAnimation {
+                    shouldPrepareTranslation = false
+                    translationConfig = nil
+                    translationError = String(
+                        localized: "Translation not supported for this language pair.",
+                        comment: "Error shown when Apple Translation does not support the source and target language pair"
+                    )
+                }
+                invalidateFeedRowHeight?()
+                Self.logger.debug("Translation status unknown")
             }
         }
     }
     
-    @MainActor @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+    @MainActor
     private func performTranslation(session: TranslationSession) async {
         Self.logger.debug("Starting translation...")
         let hadError = translationError != nil
@@ -613,10 +588,10 @@ struct Post: View, Equatable {
                         comment: "Error shown when on-device translation language models need to be downloaded"
                     )
                 } else {
-                    let errorMessage = error.localizedDescription
+                    let rawDescription = error.localizedDescription
                     let nsError = error as NSError
                     let failureReason = nsError.localizedFailureReason ?? ""
-                    let fullErrorText = "\(errorMessage) \(failureReason)"
+                    let fullErrorText = "\(rawDescription) \(failureReason)"
 
                     if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                         translationError = String(
@@ -636,10 +611,10 @@ struct Post: View, Equatable {
                     }
                 }
                 #else
-                let errorMessage = error.localizedDescription
+                let rawDescription = error.localizedDescription
                 let nsError = error as NSError
                 let failureReason = nsError.localizedFailureReason ?? ""
-                let fullErrorText = "\(errorMessage) \(failureReason)"
+                let fullErrorText = "\(rawDescription) \(failureReason)"
 
                 if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                     translationError = String(
@@ -674,27 +649,38 @@ enum PostLanguageIndicators {
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
 /// the output of `facetsAsAttributedString.applyingPostBodyLinkAccent`.
 private struct PostStyledTextKey: Hashable, Sendable {
-    let text: String
-    let facets: [AppBskyRichtextFacet]?
-    let highlightLinks: Bool
-    let linkStyle: String
-    let fontGeneration: Int
-    let dynamicTypeSize: DynamicTypeSize
-    let colorScheme: ColorScheme
-    let darkThemeMode: String
-    let accentColor: String
-    let isBoldText: Bool
-    let textSize: CGFloat?
-    let textStyle: Font.TextStyle
-    let textDesign: Font.Design
-    let textWeight: Font.Weight
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let text: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let facets: [AppBskyRichtextFacet]?
+  let highlightLinks: Bool
+  let linkStyle: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let fontGeneration: Int
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let dynamicTypeSize: DynamicTypeSize
+  let colorScheme: ColorScheme
+  let darkThemeMode: String
+  let accentColor: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let isBoldText: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textSize: CGFloat?
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textStyle: Font.TextStyle
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textDesign: Font.Design
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textWeight: Font.Weight
 }
 
 /// Task identity for Bluemoji enrichment, combining the facet-styled text key
 /// with the user's adult-content policy preference.
 private struct BluemojiTaskKey: Hashable, Sendable {
-    let styledTextKey: PostStyledTextKey
-    let adultContentEnabled: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let styledTextKey: PostStyledTextKey
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let adultContentEnabled: Bool
 }
 /// Thread-safe in-memory cache for facet-styled post text (P074 / P278).
 private final class PostStyledTextCache: @unchecked Sendable {
@@ -760,18 +746,6 @@ private final class PostStyledTextCache: @unchecked Sendable {
     }
 }
 
-// MARK: - Typography Configuration
-
-extension Post {
-    /// Sets the typography configuration for the post text
-    func postTypography(design: Font.Design, weight: Font.Weight) -> Self {
-        var view = self
-        view.postTextDesign = design
-        view.postTextWeight = weight
-        return view
-    }
-}
-
 // MARK: - Modifiers
 
 struct TranslationTaskModifier: ViewModifier {
@@ -779,13 +753,9 @@ struct TranslationTaskModifier: ViewModifier {
     let action: (Any) async -> Void
     
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *) {
-            if let config = config as? TranslationSession.Configuration {
-                content.translationTask(config) { session in
-                    await action(session)
-                }
-            } else {
-                content
+        if let config = config as? TranslationSession.Configuration {
+            content.translationTask(config) { session in
+                await action(session)
             }
         } else {
             content
@@ -802,13 +772,9 @@ private struct TranslationPresentationIfAvailable: ViewModifier {
         #if targetEnvironment(macCatalyst)
         content
         #else
-        if #available(iOS 17.4, *) {
-            // Anchored to a background sharing the text's frame, installed only while shown.
-            content.deferredPresentations(when: isPresented) { anchor in
-                anchor.translationPresentation(isPresented: $isPresented, text: text)
-            }
-        } else {
-            content
+        // Anchored to a background sharing the text's frame, installed only while shown.
+        content.deferredPresentations(when: isPresented) { anchor in
+            anchor.translationPresentation(isPresented: $isPresented, text: text)
         }
         #endif
     }
@@ -867,3 +833,74 @@ extension Locale.Language {
 //    }
 //    .background(Color(.systemGroupedBackground))
 // }
+
+enum PostTranslationGate {
+    /// Scripts that shouldn't appear as pure ASCII/Latin unless the author forgot to switch `post.langs`.
+    private static let nonLatinLangs: Set<String> = [
+        "ru", "uk", "bg", "sr", "be", "mk",
+        "ja", "zh", "ko", "ar", "fa", "he",
+        "el", "th", "hi", "bn", "ta", "hy", "ka"
+    ]
+
+    /// Returns the resolved source language code (e.g. "ru") if translate UI should show, or `nil` to hide it.
+    static func translatableSourceLanguage(
+        text: String,
+        declaredLangs: [String]?,
+        userReadableLangs: Set<String> = [Locale.current.language.languageCode?.identifier ?? "en"]
+    ) -> String? {
+        let cleaned = stripNoise(from: text)
+        let letterCount = cleaned.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        guard letterCount >= 4 else { return nil }
+
+        let declaredPrimary = declaredLangs?
+            .compactMap { Locale(identifier: $0).language.languageCode?.identifier.lowercased() }
+            .first
+
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(cleaned)
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
+
+        let readableScore = hypotheses.reduce(0.0) { best, pair in
+            let code = pair.key.rawValue.components(separatedBy: "-").first?.lowercased() ?? pair.key.rawValue
+            return userReadableLangs.contains(code) ? max(best, pair.value) : best
+        }
+
+        let isPureLatinOrASCII = cleaned.unicodeScalars.allSatisfy {
+            !$0.properties.isAlphabetic || $0.isASCII || ($0.value >= 0x00C0 && $0.value <= 0x024F)
+        }
+        let declaredExpectsNonLatin = declaredPrimary.map { nonLatinLangs.contains($0) } ?? false
+
+        // Lower threshold when declared tag is Cyrillic/CJK/etc. but actual characters are Latin.
+        let suppressionThreshold = (declaredExpectsNonLatin && isPureLatinOrASCII) ? 0.45 : 0.72
+        if readableScore >= suppressionThreshold {
+            return nil
+        }
+
+        if let (topLang, topConfidence) = hypotheses.max(by: { $0.value < $1.value }) {
+            let detectedCode = topLang.rawValue.components(separatedBy: "-").first?.lowercased() ?? topLang.rawValue
+            if userReadableLangs.contains(detectedCode) && topConfidence >= 0.55 {
+                return nil
+            }
+            if topConfidence >= 0.85 && detectedCode != "und" {
+                return detectedCode
+            }
+        }
+
+        if let declared = declaredPrimary, !userReadableLangs.contains(declared) {
+            if declaredExpectsNonLatin && isPureLatinOrASCII {
+                return nil
+            }
+            return declared
+        }
+
+        return nil
+    }
+
+    private static func stripNoise(from text: String) -> String {
+        text
+            .replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"@[A-Za-z0-9._-]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"#\S+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

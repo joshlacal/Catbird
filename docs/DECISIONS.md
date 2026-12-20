@@ -125,3 +125,61 @@ Chose to close active-state admission before cancelling preview work and reopen 
 
 ## iOS performance integration · Pin the reviewed SDK and preserve the existing MLS binary
 Chose: combine the verified round-one performance tree at `71f31e5a` with current main, pin merged Petrel #116 and the PetrelCatbird #20 overlay expected by that tree, and use a manifest-only CatbirdMLSCore revision with the original FFI v1.5.25 URL and checksum unchanged. Because: the immutable manifest drives GitHub CI and Xcode Cloud; the test build must include the new SDK without adding a separate native MLS migration or unfinished performance round. Keep both parents' per-file design-lint changes without raising existing ceilings. Reversible until merge; after merge revert the integration and its pins together if needed. Evidence: [Petrel #116](https://github.com/joshlacal/Petrel/pull/116), [PetrelCatbird #20](https://github.com/joshlacal/PetrelCatbird/pull/20). The original performance report does not qualify the combined tree or claim app-wide 120 Hz.
+
+## 2026-11-09 · Two-Pillar Onboarding ("The Perch") · Portable `@handle` probing, On-Device `vDSP` Lens calibration, and JIT Shielded Rooms
+
+Chose: replace the 4-step mandatory `WelcomeOnboardingView` wizard and "Atmosphere" / "Highly Experimental" copy with a Two-Pillar post-auth flow (`OnboardingSpatialPrimerView` -> `UnifiedFocusPreviewBeatView`), debounced 300 ms custom-domain handle probing (`LiveHandleDomainProber`) + `Server & Key Routing` disclosure on `LoginView`, `<500 ms` Warm-Start Orbit extraction (`getGraphNeighborhoodBundle` + `Accelerate.vDSP` `vDSP_mmul` cosine affinity across 256-d vectors when `followsCount >= 10`), a persistent 5-second `"Skip to Timeline"` routing zero-follow cold-start skippers to `EditorialCalmFeedGenerator` (`for-science`), `OnboardingManager`-owned detached `com.atproto.repo.applyWrites` follow chunks of `<= 25` with synchronous `PreferencesManager.originalsOnlyDIDs` + `SmartFilterRuleStore` persistence, and strict MLS/Labyrinth dormancy during onboarding (`ctl #2`) deferring `#34C759` Shielded Rooms opt-in and post-3rd-message `LabyrinthBackupJITSheet` (Keychain/Passwords + 6-digit OTC) to `ChatTabView` (provisional, overridable-before-merge).
+
+Because: `WelcomeOnboardingView`'s `.interactiveDismissDisabled(true)` and duplicate `BlueskyInterests` picker trapped skippers and re-quizzed migrating Bluesky accounts; view-scoped follow loops (`P302`/`P308`) and unpersisted `originalsOnly` flags risked dropped writes or placebo previews; and eager MLS/Labyrinth setup on fresh sign-in violated `ctl #2` dormancy.
+
+Reversible until: Clean-Slate + Composable Agent v4 (`omp/composable-agent-v4-20261109`) integration merge. Override by: adjusting `warmStartFollowThreshold` (`10`), `maxTasteDuels` (`3`), `EditorialCalmFeedGenerator.defaultURIString`, or `LabyrinthBackupJITCoordinator.minimumEncryptedMessagesForJIT` (`3`), while keeping `OnboardingTwoPillarTests` and `OnboardingIntelligenceTests` green.
+
+## 2026-12-11 · Catbird · Restore The Perch onto current main as one revertable change
+Chose: port 17387d3f onto main as a single change so it can be cut by reverting its PR. Main wins wherever main moved for other reasons. Dropped: the EphemeralFeedStore orbit recipe (main has no agent platform), the network graph-neighborhood warm start (its lexicon exists only on the unmerged PetrelCatbird agent-v4 bookmark; warm-start orbits now come from the onboarding catalog), the Perch login rework beyond advisory custom-domain probing (main's sign-in parser, provider picker and OAuth path stay), the re-skinned encryption opt-in gate copy, and the Perch's own recovery-key Keychain/shared-web-credential and 6-digit pairing sheet. The backup nudge now opens main's Encrypted Chat Backups hub on its protect screen, and it counts encrypted conversations with messages (main has no local message database to count rows in).
+Because: the Perch predates main's auth, backup and design-system work; reapplying its versions would regress them, and a second recovery-key store outside Labyrinth would be a security-posture change.
+Reversible until: merge of the Perch restore PR. Override by: reverting that PR, or porting a dropped piece on top.
+
+## Design system lint · Ratchet deprecated `.foregroundColor(_:)` via AST rule
+Chose: add the `deprecated_foreground_color` SwiftSyntax AST rule in `tools/design-lint` (`LintRuleID.deprecatedForegroundColor`) and record its initial monotonic baseline in `.design-lint-budget.json` (384 active calls across 80 files; `totalViolations` 3207 -> 3591, with zero changes to existing rule ceilings), without adding a duplicate regex rule to `.swiftlint-design.yml`, while keeping `foregroundColor` in `DesignLintVisitor.colorBearingModifiers`.
+Because: Catbird targets iOS 18 and macOS 15.6 where `.foregroundStyle(_:)` is universally available, and a single AST source of truth avoids double-counted violations and false positives on `NSAttributedString.Key.foregroundColor` member accesses or comments while continuing to catch raw colors via `raw_color` on legacy calls. Introducing a new rule baseline increases `.design-lint-budget.json` ceilings for `deprecated_foreground_color`, so CI (`.github/workflows/design-lint.yml`) requires the `DESIGN_DEBT_APPROVED` PR label alongside this `docs/DECISIONS.md` entry.
+Reversible until: `deprecated_foreground_color` reaches 0 across phased module migrations. Override by: removing `deprecatedForegroundColor` from `tools/design-lint` and regenerating `.design-lint-budget.json` via `./scripts/design_lint.sh --write-budget`.
+## Design system lint · Ratchet unguarded `.symbolEffect(...)` and raw `.transition(...)` via AST rules
+Chose: add the `raw_symbol_effect` (`LintRuleID.rawSymbolEffect`) and `raw_transition` (`LintRuleID.rawTransition`) SwiftSyntax AST rules in `tools/design-lint` (`DesignLintVisitor.checkAnimationCall`), exempting `Catbird/Core/UI/Kit/` and `Packages/CatbirdDesignSystem/`, and record their initial monotonic baselines in `.design-lint-budget.json` (`raw_symbol_effect`: 4 calls across 3 files; `raw_transition`: 33 calls across 19 files; `totalViolations` 3591 -> 3616 while strictly reducing existing ceilings `raw_animation` 72 -> 66 and `raw_color` 765 -> 759).
+Because: unguarded SF Symbol effects (`.symbolEffect(...)`, `.contentTransition(.symbolEffect(...))`) and raw SwiftUI `.transition(...)` modifiers bypass Catbird's Reduce Motion policy (`accessibilityPolicy.effectiveReduceMotion(systemReduceMotion:)`). Enforcing both in the SwiftSyntax AST linter prevents regressions while ratcheting down remaining call sites via the new Catbird Kit modifiers (`.catbirdSymbolPulse`, `.catbirdSymbolBounce`, `.catbirdSymbolReplace`, `.catbirdShimmer`, `.catbirdTransition`). Introducing baselines for two new rules increases `.design-lint-budget.json` ceilings for `raw_symbol_effect` and `raw_transition`, so CI (`.github/workflows/design-lint.yml`) requires the `DESIGN_DEBT_APPROVED` PR label alongside this `docs/DECISIONS.md` entry.
+Reversible until: `raw_symbol_effect` and `raw_transition` reach 0 across phased module migrations. Override by: removing `rawSymbolEffect` and `rawTransition` from `tools/design-lint` and regenerating `.design-lint-budget.json` via `./scripts/design_lint.sh --write-budget`.
+
+## 2026-12-14 · Full-body Catbird on the shared app stage
+
+Use the approved forward wing and shorter body for the interactive mascot and its launch still. The home screen icon stays unchanged. A weighted neck keeps the crown continuous with the back as the face turns. Keeping the existing eye and beak pivots preserves his expressions and chirp timing. A tail tap adds two tail flicks to the usual response. Three quick taps spread both wings on a double hop. The app and system Reduce Motion settings both select the same quiet pose.
+
+The model, motion controls, launch art and tests travel together in one local change. Reverting it restores the previous mascot. See `tools/bird-art/README.md` for the export and verification steps.
+
+## 2026-12-14 · Keep My Place in Following and lists
+
+On iPhone and iPad, make reading continuity an optional device setting under Feeds. People who enable it can pull to refresh and read upward from the previously visible post. Home and the new posts button still let them jump to the latest post. Leave the switch off by default to preserve the existing refresh gesture.
+
+[Bluesky's timeline and list API change](https://github.com/bluesky-social/atproto/pull/5493) lets the client fetch a newer range using a server cursor. Use that boundary only while its original feed head remains loaded. Retain the ordinary older-page cursor and fall back to overlapping pages when a boundary is unavailable. Do not infer stable ordering from a sample of a custom generator.
+
+Keep the post identity, offset and timestamp on the device, separated by account, feed and iPad window. Limit the history to 32 positions, ignore positions older than a day and clear them when the switch is turned off. The app can search up to four additional pages through normal filtering. If the post is gone or too far back, open at the latest posts. Any new scroll takes precedence.
+
+This choice is provisional until merge. Change the supported feeds in FetchType.supportsReadingPosition and the retention window in FeedReadingPosition. No server migration is involved.
+
+## Sign-in mascot · Share the RealityKit camera with a sculpted perch
+
+Perch.usdz sits beside the bird under its existing camera and receives the same studio environment. Only sign-in requests the wider stage. The branch continues off both edges, and the small sprig at left leaves open sky in front of the bill. Its pivots follow the existing frame loop, pause with the scene and return to rest under Reduce Motion. The material carries soft shading at the rest positions of the toes. This is reversible before merge. Compare the bare silhouette with the debug argument `-CatbirdBarePerch YES`.
+
+Use a close portrait of the standing master for Icon Composer and the five character alternates. Keep the Classic marks intact. Render the singing and sleeping expressions with the same facial controls as the model. Check the compiled app icon as well as the Settings previews because Icon Composer applies its own transforms.
+
+### Portrait framing and compact perch
+
+The icon camera looks down across the near wing. The shoulder breaks the long neck outline while the eye highlights and bill stay readable in the small crop. This is a camera and pose change to the standing rig. Classic artwork stays unchanged.
+
+Sign-in keeps the full-width branch. Other full-body views use a short twig with the same foot pads, including the static launch image. The shared renderer caches one template per style and clones its moving parts per view. Pinned artwork captures and Reduce Motion keep the foliage still.
+
+Keep the branch visible on the first live frame. A separate opacity animation left the feet floating during the handoff from the compact twig to the wide branch on slower launches.
+
+Use the standalone PerchedLaunch PNGs for UILaunchScreen and keep the matching LaunchIcon catalog entry for the SwiftUI placeholder. An existing simulator kept its old head-only launch snapshot after a build number change. Using a distinct launch image key refreshed the snapshot without erasing app data.
+
+### Frame 69 app icons
+
+Josh selected the +21° orbit, 6° elevation and 135 mm perspective view at 115% crop. Use that camera for the default icon, five character alternates and their Settings previews. Preserve the original crop anchor so both eyes and the wing stay in frame. Chirp and Sleepy keep their expression controls. The Classic pair and full-body launch artwork are independent of this crop.

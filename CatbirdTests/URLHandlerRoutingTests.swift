@@ -202,6 +202,7 @@ final class URLHandlerRoutingTests: XCTestCase {
             ("https://bsky.app/settings/following-feed", .followingFeed),
             ("bluesky://settings/saved-feeds", .savedFeeds),
             ("https://bsky.app/settings/app-passwords", .appPasswords),
+      ("bluesky://settings/app-passwords", .appPasswords),
             ("bluesky://settings/interests", .interests),
             ("https://bsky.app/settings/app-icon", .appIcon)
         ]
@@ -212,7 +213,24 @@ final class URLHandlerRoutingTests: XCTestCase {
         }
     }
 
-    // MARK: - Percent Encoding & Entities
+  @MainActor
+  func testAccountSignInControlsAreSearchableAndRoutable() throws {
+    let appPasswords = try XCTUnwrap(SettingsRoute(routePath: "app-passwords"))
+    XCTAssertEqual(appPasswords.target.screen, .accountSecurity)
+    XCTAssertEqual(appPasswords.target.control?.rawValue, "account.appPasswords")
+    for (query, control) in [
+      ("revoke app password", "account.appPasswords"),
+      ("change email", "account.email"),
+      ("account recovery", "account.recovery")
+    ] {
+      let target = SettingsTarget(screen: .accountSecurity, control: .init(rawValue: control))
+      XCTAssertTrue(SettingsCatalog.search(query).contains { $0.target == target })
+      let route = SettingsRoute(target: target)
+      XCTAssertEqual(SettingsRoute(rawValue: route.rawValue), route)
+    }
+  }
+
+  // MARK: - Percent Encoding & Entities
 
     @MainActor
     func testPercentEncodingAndEntityRoutes() async throws {
@@ -264,6 +282,10 @@ final class URLHandlerRoutingTests: XCTestCase {
         urlHandler.navigateAction = { destination, _ in
             capturedDestination = destination
         }
+    // Capture the hand-off: the real one signs in through the process-wide AuthManager and
+    // left it mid-sign-in for every later test in the run.
+    var dispatchedCallbacks: [URL] = []
+    urlHandler.oauthCallbackAction = { dispatchedCallbacks.append($0) }
 
         // Legitimate callback URLs are handled as OAuth callbacks (not routed as navigation destinations)
         let validHTTPSCallback = URL(string: "https://catbird.blue/oauth/callback?code=abc1234567890123456789012345678901234567890123")!
@@ -290,5 +312,8 @@ final class URLHandlerRoutingTests: XCTestCase {
         let handledExternal = await urlHandler.handleURL(externalURL)
         XCTAssertFalse(handledExternal, "Expected handleURL to return false for external URL when in-app browser is disabled")
         XCTAssertNil(capturedDestination, "External URL should not trigger navigation")
+    XCTAssertEqual(
+      dispatchedCallbacks, [validHTTPSCallback, validCustomSchemeCallback, validBlueCatbirdCallback],
+      "Exactly the three legitimate callbacks should reach the OAuth hand-off")
     }
 }

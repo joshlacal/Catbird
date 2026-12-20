@@ -2,32 +2,40 @@
 //  FeedsLaunchpadGlass.swift
 //  Catbird
 //
-//  Per-element Liquid Glass for the drawer launchpad. Exactly three element
-//  groups carry glass (selected feed cell, big default-feed button, header
-//  action buttons); everything else sits bare on the drawer's backdrop blur.
-//  Pre-iOS-26 falls back to ultraThinMaterial chips.
+//  Per-element Liquid Glass for the drawer launchpad routed through
+//  `.catbirdGlass` and `catbirdTheme` so True Black and Reduce Transparency
+//  render crisp opaque elevated surfaces while iOS 26+ Light/Dark renders
+//  unified interactive Liquid Glass.
 //
 
-#if os(iOS)
 import SwiftUI
 
+private func resolveLaunchpadRadius(_ value: CGFloat) -> Radius {
+  Radius.allCases.min(by: { abs($0.value - value) < abs($1.value - value) }) ?? .md
+}
+
+#if os(iOS)
+
 struct LaunchpadGlassChip: ViewModifier {
-  let cornerRadius: CGFloat
+  let radius: Radius
   let isEnabled: Bool
 
+  init(radius: Radius, isEnabled: Bool) {
+    self.radius = radius
+    self.isEnabled = isEnabled
+  }
+
+  init(cornerRadius: CGFloat, isEnabled: Bool) {
+    self.init(radius: resolveLaunchpadRadius(cornerRadius), isEnabled: isEnabled)
+  }
+
   func body(content: Content) -> some View {
-    if !isEnabled {
+    if isEnabled {
       content
-    } else if #available(iOS 26.0, *) {
-      content.glassEffect(
-        .regular.interactive(),
-        in: .rect(cornerRadius: cornerRadius, style: .continuous)
-      )
+        .catbirdGlass(.regular, in: radius.shape, interactive: true)
+        .catbirdElevation(.raised)
     } else {
-      content.background(
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-          .fill(.ultraThinMaterial)
-      )
+      content
     }
   }
 }
@@ -36,38 +44,72 @@ struct LaunchpadGlassCircle: ViewModifier {
   let isEnabled: Bool
 
   func body(content: Content) -> some View {
-    if !isEnabled {
+    if isEnabled {
       content
-    } else if #available(iOS 26.0, *) {
-      content.glassEffect(.regular.interactive(), in: .circle)
+        .catbirdGlass(.regular, in: Circle(), interactive: true)
+        .catbirdElevation(.raised)
     } else {
-      content.background(Circle().fill(.ultraThinMaterial))
+      content
     }
   }
 }
 
-/// Selection state for launchpad feed cells: the selected cell carries
-/// tinted glass with a stable glassEffectID so selection changes morph
-/// the glass between cells. The drop-target state shows an accent ring +
-/// scale instead of the legacy accent fill.
+/// Selection state for launchpad feed cells: the selected cell is lit rather than
+/// filled. It carries clear glass with a stable `glassEffectID` (so selection
+/// morphs between cells on iOS 26+), an accent rim and an accent glow; in True
+/// Black or Reduce Transparency the glass becomes an opaque elevated surface.
+/// The drop-target state shows a themed accent ring + scale with Reduce Motion support.
 struct LaunchpadSelectionGlass: ViewModifier {
   let isSelected: Bool
   let isDropTarget: Bool
-  let cornerRadius: CGFloat
+  let radius: Radius
   let namespace: Namespace.ID
   let isEnabled: Bool
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  init(
+    isSelected: Bool,
+    isDropTarget: Bool,
+    radius: Radius,
+    namespace: Namespace.ID,
+    isEnabled: Bool
+  ) {
+    self.isSelected = isSelected
+    self.isDropTarget = isDropTarget
+    self.radius = radius
+    self.namespace = namespace
+    self.isEnabled = isEnabled
+  }
+
+  init(
+    isSelected: Bool,
+    isDropTarget: Bool,
+    cornerRadius: CGFloat,
+    namespace: Namespace.ID,
+    isEnabled: Bool
+  ) {
+    self.init(
+      isSelected: isSelected,
+      isDropTarget: isDropTarget,
+      radius: resolveLaunchpadRadius(cornerRadius),
+      namespace: namespace,
+      isEnabled: isEnabled
+    )
+  }
 
   func body(content: Content) -> some View {
     if isEnabled {
       selectionSurface(content)
         .overlay {
           if isDropTarget {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-              .stroke(Color.accentColor, lineWidth: 2)
+            radius.shape
+              .strokeBorder(theme.accentChrome, lineWidth: 2)
           }
         }
         .scaleEffect(isDropTarget ? 1.04 : 1.0)
-        .animation(.spring(duration: 0.25), value: isDropTarget)
+        .catbirdAnimation(.emphasis, value: isDropTarget)
     } else {
       content
     }
@@ -75,50 +117,99 @@ struct LaunchpadSelectionGlass: ViewModifier {
 
   @ViewBuilder
   private func selectionSurface(_ content: Content) -> some View {
-    if #available(iOS 26.0, *) {
-      if isSelected {
-        content
-          .glassEffect(
-            .regular.tint(Color.accentColor.opacity(0.22)).interactive(),
-            in: .rect(cornerRadius: cornerRadius, style: .continuous)
+    if isSelected {
+      selectedSurface(content)
+        .overlay {
+          radius.shape.strokeBorder(
+            theme.accentChrome,
+            lineWidth: theme.isHighContrast ? 2 : 1.5
           )
-          .glassEffectID("selected-feed", in: namespace)
-      } else {
-        content
-      }
-    } else if isSelected {
-      content.background(
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-          .fill(Color.accentColor.opacity(0.14))
-          .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-      )
+        }
+        .catbirdGlow()
     } else {
       content
     }
   }
-}
-#endif
 
-#if !os(iOS)
-import SwiftUI
+  @ViewBuilder
+  private func selectedSurface(_ content: Content) -> some View {
+    if reduceTransparency || theme.isTrueBlack {
+      content.background {
+        radius.shape.fill(theme.surface(.elevated))
+      }
+    } else {
+        content.catbirdGlass(
+          .regular,
+          in: radius.shape,
+          interactive: true,
+          glassEffectID: (id: "selected-feed", namespace: namespace)
+        )
+    }
+  }
+}
+
+#else
 
 struct LaunchpadGlassChip: ViewModifier {
-  let cornerRadius: CGFloat
+  let radius: Radius
   let isEnabled: Bool
+
+  init(radius: Radius, isEnabled: Bool) {
+    self.radius = radius
+    self.isEnabled = isEnabled
+  }
+
+  init(cornerRadius: CGFloat, isEnabled: Bool) {
+    self.init(radius: resolveLaunchpadRadius(cornerRadius), isEnabled: isEnabled)
+  }
+
   func body(content: Content) -> some View { content }
 }
 
 struct LaunchpadGlassCircle: ViewModifier {
   let isEnabled: Bool
+
   func body(content: Content) -> some View { content }
 }
 
 struct LaunchpadSelectionGlass: ViewModifier {
   let isSelected: Bool
   let isDropTarget: Bool
-  let cornerRadius: CGFloat
+  let radius: Radius
   let namespace: Namespace.ID
   let isEnabled: Bool
+
+  init(
+    isSelected: Bool,
+    isDropTarget: Bool,
+    radius: Radius,
+    namespace: Namespace.ID,
+    isEnabled: Bool
+  ) {
+    self.isSelected = isSelected
+    self.isDropTarget = isDropTarget
+    self.radius = radius
+    self.namespace = namespace
+    self.isEnabled = isEnabled
+  }
+
+  init(
+    isSelected: Bool,
+    isDropTarget: Bool,
+    cornerRadius: CGFloat,
+    namespace: Namespace.ID,
+    isEnabled: Bool
+  ) {
+    self.init(
+      isSelected: isSelected,
+      isDropTarget: isDropTarget,
+      radius: resolveLaunchpadRadius(cornerRadius),
+      namespace: namespace,
+      isEnabled: isEnabled
+    )
+  }
+
   func body(content: Content) -> some View { content }
 }
+
 #endif

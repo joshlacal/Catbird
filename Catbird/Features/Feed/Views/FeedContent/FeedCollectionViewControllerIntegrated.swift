@@ -247,7 +247,6 @@ import os
       return attrs
     }
   }
-  @available(iOS 16.0, *)
   final class FeedCollectionViewControllerIntegrated: UIViewController {
     // MARK: - Types
 
@@ -285,7 +284,7 @@ import os
     private let viewportOwnerID = UUID()
 
     /// Navigation
-    private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
 
     /// Load more coordination
     var loadMoreTask: Task<Void, Never>?
@@ -308,6 +307,8 @@ import os
 
     /// State observation with proper @Observable integration
     var stateObserver: UIKitStateObserver<FeedStateManager>?
+    /// New posts pill observation
+    var newPostsObserver: UIKitStateObserver<FeedStateManager>?
 
     /// Theme manager observation
     var themeObserver: UIKitStateObserver<ThemeManager>?
@@ -344,6 +345,8 @@ import os
     private var headerPresent: Bool = false
     /// Background hosting controller for loading/empty states
     private var backgroundHostingController: UIHostingController<AnyView>?
+    /// Live scene phase bridged from SwiftUI so hosted rows, headers, and empty states (including 3D BirdSpinner) animate while active
+    private var currentScenePhase: ScenePhase = .active
 
     /// Apply a full reload on the next snapshot (set when feed switches)
     private var shouldReloadDataOnce = false
@@ -370,6 +373,8 @@ import os
     private var appliedPostSignatures: [String: FeedPostContentSignature] = [:]
     private var prefetchTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     private var viewportInteractionGeneration = 0
+    private var resumeTask: Task<Void, Never>?
+    private var resumePagesRemaining = FeedHeadMerge.maxConnectingPages
     private var feedGeneration = 0
     private var appliedSnapshotGeneration: Int?
     private let scrollRestoration: FeedViewportRestoration
@@ -379,6 +384,7 @@ import os
     private var isSystemScrollToTopInFlight: Bool { systemScrollToTopTimeout != nil }
     private var isScrollingToTop: Bool { scrollToTopDriver.isActive || isSystemScrollToTopInFlight }
     private let scrollReturnPill = ScrollReturnPillHost()
+    private let newPostsPill = NewPostsPillHost()
     /// Native UIKit rows for the posts they support (`NativeFeedRowSupport`).
     private let nativeRows: NativeFeedRowCoordinator
     private var firstUsePreparationTask: Task<Void, Never>?
@@ -390,6 +396,7 @@ import os
     #endif
     var nativeRowsForTesting: NativeFeedRowCoordinator { nativeRows }
     var scrollReturnOfferForTesting: ScrollReturnOffer { scrollReturnPill.offer }
+    var newPostsPillStateForTesting: NewPostsPillState { newPostsPill.state }
     var isScrollingToTopForTesting: Bool { isScrollingToTop }
     #if DEBUG
     private var lastLayoutGeometry: FeedLayoutGeometry?
@@ -501,7 +508,7 @@ import os
       stateManager: FeedStateManager,
       viewportState: FeedViewportState,
       sceneContext: SceneNavigationContext,
-      navigationPath: Binding<NavigationPath>,
+      navigationPath: Binding<CatbirdNavigationPath>,
       onScrollOffsetChanged: ((CGFloat) -> Void)? = nil
     ) {
       self.stateManager = stateManager
@@ -509,7 +516,7 @@ import os
       self.viewportState = viewportState
       self.navigationPath = navigationPath
       self.onScrollOffsetChanged = onScrollOffsetChanged
-      self.scrollRestoration = FeedViewportRestoration(anchor: viewportState.getScrollAnchor()?.viewportAnchor)
+      self.scrollRestoration = FeedViewportRestoration(anchor: viewportState.restorationAnchor)
       self.firstFeedContentSignpostState = PerformanceSignposts.beginInterval("FirstFeedContent")
       self.nativeRows = NativeFeedRowCoordinator(
         navigationPath: navigationPath, appState: stateManager.appState, sceneContext: sceneContext)
@@ -527,6 +534,7 @@ import os
       tabTapObserver?.stopObserving()
       sceneContext = context
       guard isViewLoaded else { return }
+      bindFollowingBadge()
       setupTabTapObserver()
       reloadAllCells()
       updateBackgroundState()
@@ -650,6 +658,7 @@ import os
       updateThemeColors()
       setupCollectionView()
       installScrollReturnPill()
+      installNewPostsPill()
       setupNativeRows()
       setupDataSource()
       setupRefreshControl()
@@ -697,7 +706,6 @@ import os
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
       connectNavigationScrolling()
-      scrollReturnPill.scheduleSettleClearanceCheck(in: self)
       restoreScrollPositionIfReady()
       scheduleFirstUsePreparation()
       if let collectionView {
@@ -756,7 +764,6 @@ import os
 
     override func viewSafeAreaInsetsDidChange() {
       super.viewSafeAreaInsetsDidChange()
-      scrollReturnPill.updateClearance(in: self)
       guard let collectionView, dataSource != nil else { return }
       let horizontalInset = max(0, view.safeAreaInsets.left) + max(0, view.safeAreaInsets.right)
       guard abs(horizontalInset - lastHorizontalSafeAreaInset) > 0.5 else { return }
@@ -770,7 +777,6 @@ import os
 
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
-      scrollReturnPill.updateClearance(in: self)
       if let collectionView = collectionView {
         let currentWidth = collectionView.bounds.width
         if lastLayoutWidth > 0 && abs(lastLayoutWidth - currentWidth) > 0.5 {
@@ -1077,6 +1083,7 @@ import os
           .environment(\.fontManager, appState.fontManager)
           .environment(\.feedInteractionTarget, interactionTarget)
           .environment(\.containerViewportSize, viewportSize)
+          .environment(\.scenePhase, self.currentScenePhase)
         }
         .margins(.all, 0)
         cell.markConfigured()
@@ -1238,6 +1245,7 @@ import os
           .applyAppStateEnvironment(appState)
           .environment(\.fontManager, appState.fontManager)
           .environment(sceneContext)
+          .environment(\.scenePhase, self.currentScenePhase)
       }
         .margins(.all, 0)
     }
@@ -1254,19 +1262,27 @@ import os
     @objc private func handleRefresh() {
       guard !isRefreshing else { return }
       isRefreshing = true
+      // The refresh control fires this the moment the pull arms, with its own haptic.
+      FeedRefreshFeedback.pullArmed()
+      let armedAt = ProcessInfo.processInfo.systemUptime
       // New posts land above the offered post, so the way back would no longer be where it was.
       scrollReturnPill.offer.dismiss()
+      stateManager.clearNewPostsIndicator()
+      newPostsPill.dismiss()
       let generation = feedGeneration
       let manager = stateManager
       let accountID = manager.appState.userDID
       let postIDsBeforeRefresh = manager.posts.map(\.id)
+      let keepPlace = viewportState.keepsPlace && manager.currentFeedType.supportsReadingPosition
+      let interaction = viewportInteractionGeneration
+      let previousHead = keepPlace ? postIDsInOrder.first : nil
       Task { @MainActor in
         // Only the owning refresh may end the indicator, after its final snapshot.
         // Loading-state publications also call performUpdate while the fetch awaits.
         defer {
           if generation == feedGeneration, manager === stateManager {
             #if !targetEnvironment(macCatalyst)
-              refreshControl.endRefreshing()
+              if refreshControl.isRefreshing { refreshControl.endRefreshing() }
             #endif
             isRefreshing = false
           }
@@ -1277,7 +1293,7 @@ import os
 
         // User-initiated refresh should override background flag
         // This ensures pull-to-refresh works even if background flag is stuck
-        await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
+        await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale, keepPlace: keepPlace)
         guard !Task.isCancelled, generation == feedGeneration, manager === stateManager,
           manager.appState.userDID == accountID, !manager.appState.isAccountSwitchSuspended else { return }
         if case .error = manager.loadingState, !manager.posts.isEmpty {
@@ -1290,11 +1306,45 @@ import os
         }
         await performUpdate()
         guard !Task.isCancelled, generation == feedGeneration, manager === stateManager else { return }
-        // The new posts are on screen and the list is about to settle back: the bird says so.
-        if FeedRefreshOutcome.broughtNewPosts(before: postIDsBeforeRefresh, after: manager.posts.map(\.id)) {
-          CatbirdFeedback.play(.feedRefreshed)
+        if let previousHead, interaction == viewportInteractionGeneration,
+          manager.appState.userDID == accountID, !manager.appState.isAccountSwitchSuspended
+        {
+          finishAnchoredPull(previousHead: previousHead)
         }
+        // The new posts are on screen and the list is about to settle back: the bird says so.
+        FeedRefreshFeedback.refreshFinished(
+          broughtNewPosts: FeedRefreshOutcome.broughtNewPosts(
+            before: postIDsBeforeRefresh, after: manager.posts.map(\.id)),
+          elapsed: ProcessInfo.processInfo.systemUptime - armedAt
+        )
       }
+    }
+
+    private func finishAnchoredPull(previousHead: String) {
+      guard viewportState.keepsPlace, !isAppInBackground, !isScrollingToTop,
+        let collectionView, !collectionView.isDragging, !collectionView.isTracking,
+        let count = postIndicesByID[previousHead], count > 0,
+        let path = dataSource.indexPath(
+          for: .post(
+            account: stateManager.appState.userDID,
+            feed: stateManager.currentFeedType.identifier, id: previousHead))
+      else { return }
+
+      // Remove the refresh control's temporary inset before measuring the row.
+      UIView.performWithoutAnimation {
+        #if !targetEnvironment(macCatalyst)
+          refreshControl.endRefreshing()
+        #endif
+        FeedViewportAnchor(postID: previousHead, viewportY: 0, isAtTop: false)
+          .restore(in: collectionView, indexPath: path)
+      }
+      captureCurrentScrollPosition()
+      if stateManager.usesFollowingV2 {
+        stateManager.offerFollowingPosts(above: previousHead)
+      } else {
+        stateManager.showInsertedPosts(count: count)
+      }
+      syncNewPostsPill()
     }
 
     // MARK: - State Management
@@ -1328,6 +1378,7 @@ import os
         // A failed supplemental request can still have accepted cached rows to display.
       }
 
+      let explicitSmartFilterChangedIDs = manager.consumeSmartFilterChangedPostIDs()
       let capturedPosts = manager.posts
       var capturedPostsByID: [String: CachedFeedViewPost] = [:]
       capturedPostsByID.reserveCapacity(capturedPosts.count)
@@ -1338,11 +1389,19 @@ import os
         let id = post.id
         guard capturedPostsByID[id] == nil else { continue }
         capturedPostsByID[id] = post
-        if let existing = appliedPostSignatures[id], existing.matches(post) {
+        if !explicitSmartFilterChangedIDs.contains(id),
+          let existing = appliedPostSignatures[id],
+          existing.matches(post)
+        {
           capturedSignatures[id] = existing
         } else {
           capturedSignatures[id] = FeedPostContentSignature(post)
           changedSignatureIDs.insert(id)
+        }
+      }
+      if !explicitSmartFilterChangedIDs.isEmpty {
+        for id in explicitSmartFilterChangedIDs where capturedPostsByID[id] == nil {
+          rowHeightCache.invalidate(postID: id)
         }
       }
       nativeRows.update(
@@ -1438,7 +1497,12 @@ import os
       let offsetBefore = collectionView.contentOffset.y
       let heightBefore = collectionView.contentSize.height
       let interactionGeneration = viewportInteractionGeneration
-      let readingAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
+      var readingAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
+      if let anchor = readingAnchor, anchor.isAtTop, viewportState.keepsPlace,
+        manager.feedModel.retainedHeadID == anchor.postID, capturedPosts.first?.id != anchor.postID
+      {
+        readingAnchor = anchor.pinnedToPost
+      }
       let shouldPreserveReadingAnchor = !scrollRestoration.isPending && !isScrollingToTop
         && !collectionView.isTracking && !collectionView.isDragging && !collectionView.isDecelerating
       let signpost = PerformanceSignposts.beginFeedSnapshot(
@@ -1542,13 +1606,34 @@ import os
 
     // MARK: - Observers
 
+    private func bindFollowingBadge() {
+      guard stateManager.currentFeedType == .timeline,
+        sceneContext.accountDID == stateManager.appState.userDID
+      else { return }
+      sceneContext.feedViewportStore.followingBadge.manager = stateManager
+    }
+
     private func setupObservers() {
+      bindFollowingBadge()
       stateObserver = UIKitStateObserver(observing: stateManager) { [weak self] _ in
         Task { @MainActor [weak self] in
           await self?.performUpdate()
         }
         self?.updateBackgroundState()
       }
+      newPostsObserver = UIKitStateObserver(
+        observing: stateManager,
+        tracking: { manager in
+          _ = manager.hasNewPosts
+          _ = manager.newPostsCount
+          _ = manager.newPostsAuthorAvatars
+          _ = manager.isScrolledAwayFromTop
+        },
+        onChange: { [weak self] _ in
+          self?.syncNewPostsPill()
+        }
+      )
+      syncNewPostsPill()
       liveEventObserver = UIKitStateObserver(
         observing: stateManager.appState.liveEventService,
         tracking: { service in
@@ -1595,6 +1680,50 @@ import os
         onReturn: { [weak self] in self?.returnToOfferedReadingPosition() })
     }
 
+    private func installNewPostsPill() {
+      let appState = stateManager.appState
+      newPostsPill.install(
+        in: self,
+        environment: { content in
+          AnyView(
+            content
+              .applyAppStateEnvironment(appState)
+              .environment(\.fontManager, appState.fontManager)
+          )
+        },
+        onActivate: { [weak self] in self?.activateNewPostsPill() },
+        onDismiss: { [weak self] in self?.stateManager.dismissNewPostsIndicator() }
+      )
+    }
+
+    private func syncNewPostsPill() {
+      let shouldShow =
+        stateManager.hasNewPosts &&
+        stateManager.newPostsCount > 0 &&
+        stateManager.isScrolledAwayFromTop
+      newPostsPill.update(
+        count: stateManager.newPostsCount,
+        avatars: stateManager.newPostsAuthorAvatars,
+        isVisible: shouldShow
+      )
+    }
+
+    private func activateNewPostsPill() {
+      let generation = feedGeneration
+      let manager = stateManager
+      let alreadyInserted = manager.insertedPostsAreVisible
+      manager.clearNewPostsIndicator()
+      newPostsPill.dismiss()
+      scrollToTopAnimated()
+      guard !alreadyInserted else { return }
+      Task { @MainActor [weak self] in
+        guard let self, self.feedGeneration == generation, self.stateManager === manager else { return }
+        await manager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
+        guard !Task.isCancelled, self.feedGeneration == generation, self.stateManager === manager else { return }
+        await self.performUpdate()
+      }
+    }
+
     /// Remembers the post being read, so an accidental scroll-to-top can be undone.
     private func offerReturnBeforeScrollingToTop(in collectionView: UICollectionView) {
       // A second tap while the scroll is still running must not replace the original position.
@@ -1604,7 +1733,6 @@ import os
         let anchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt),
         !anchor.isAtTop,
         let ordinal = postOrdinal(of: anchor.postID) else { return }
-      scrollReturnPill.updateClearance(in: self)
       scrollReturnPill.bringToFront()
       scrollReturnPill.offer.present(returningTo: anchor, postOrdinal: ordinal)
     }
@@ -1675,6 +1803,8 @@ import os
       guard let collectionView = collectionView else { return }
       scrollRestoration.cancel()
       
+      // An explicit Home tap wins over any pull still waiting for the network.
+      viewportInteractionGeneration += 1
       // Only refresh when we're truly already at the top.
       let topOffset = -collectionView.adjustedContentInset.top
       let isAtTop = collectionView.contentOffset.y <= topOffset + 1.0
@@ -1720,7 +1850,7 @@ import os
 
     /// Captures this scene's position without mutating the shared feed manager.
     private func captureCurrentScrollPosition() {
-      guard let collectionView = collectionView else { return }
+      guard !scrollRestoration.isPending, let collectionView else { return }
       #if os(iOS)
         viewportState.captureScrollAnchor(from: collectionView, postIDAt: postIDAt)
       #endif
@@ -1739,11 +1869,43 @@ import os
         if case .post(_, _, let id) = item { return (id, item) }
         return nil
       }
+      if viewportState.keepsPlace, let id = scrollRestoration.pendingPostID,
+        appliedSnapshotGeneration == feedGeneration, !postItems.isEmpty,
+        !postItems.contains(where: { $0.0 == id }), collectionView.window != nil
+      {
+        if resumeTask != nil || stateManager.isLoading { return }
+        if resumePagesRemaining > 0, !stateManager.hasReachedEnd, stateManager.paginationError == nil,
+          stateManager.feedModel.hasMore
+        {
+          seekReadingPosition()
+          return
+        }
+      }
       scrollRestoration.restoreIfReady(in: collectionView,
         postCount: postItems.count, isLoading: stateManager.isLoading,
         snapshotGeneration: appliedSnapshotGeneration) { id in
           postItems.first(where: { $0.0 == id }).flatMap { dataSource.indexPath(for: $0.1) }
         }
+    }
+
+    /// A saved row may be beyond the first page. Reuse normal filtered pagination,
+    /// and stop looking when the reader moves, the feed changes, or a cursor stalls.
+    private func seekReadingPosition() {
+      let generation = feedGeneration
+      let manager = stateManager
+      resumePagesRemaining -= 1
+      resumeTask = Task { @MainActor [weak self] in
+        let cursor = manager.feedModel.cursor
+        guard let self, !Task.isCancelled, self.scrollRestoration.isPending else {
+          if self?.feedGeneration == generation { self?.resumeTask = nil }
+          return
+        }
+        await manager.loadMore()
+        guard !Task.isCancelled, self.feedGeneration == generation else { return }
+        if cursor == manager.feedModel.cursor { self.resumePagesRemaining = 0 }
+        self.resumeTask = nil
+        await self.performUpdate()
+      }
     }
 
     private func cancelPendingLoadMoreRequest() {
@@ -1883,6 +2045,7 @@ import os
 
     private func handleAppDidEnterBackground() {
       controllerLogger.debug("📱 App entering background")
+      if viewportState.keepsPlace, viewIfLoaded?.window != nil { captureCurrentScrollPosition() }
       isAppInBackground = true
       cancelScrollToTop()
       setScrollHighFrameRateActive(false)
@@ -1914,8 +2077,12 @@ import os
 
       // Cancel ongoing operations and invalidate completions from the old feed.
       feedGeneration += 1
+      resumeTask?.cancel()
+      resumeTask = nil
+      resumePagesRemaining = FeedHeadMerge.maxConnectingPages
       cancelScrollToTop()
       scrollReturnPill.offer.dismiss()
+      newPostsPill.dismiss()
       if isRefreshing {
         #if !targetEnvironment(macCatalyst)
           refreshControl.endRefreshing()
@@ -1933,6 +2100,7 @@ import os
       firstContentVisibleSince = nil
       initialLoadTask = nil
       stateObserver?.stopObserving()
+      newPostsObserver?.stopObserving()
       themeObserver?.stopObserving()
       liveEventObserver?.stopObserving()
       feedbackObserver?.stopObserving()
@@ -1942,7 +2110,7 @@ import os
       // Update the state manager
       stateManager = newStateManager
       viewportState = newViewportState
-      scrollRestoration.reset(to: newViewportState.getScrollAnchor()?.viewportAnchor)
+      scrollRestoration.reset(to: newViewportState.restorationAnchor)
       resetTriggerDedupState()
 
       // Restart observations
@@ -1953,6 +2121,7 @@ import os
       setupAccountSwitchObserver()
       setupTabTapObserver()
       installScrollReturnPill()
+      installNewPostsPill()
 
       // The snapshot/layout boundary restores this feed, without a timed callback.
       shouldReloadDataOnce = true
@@ -1970,7 +2139,6 @@ import os
 
   // MARK: - Native Rows
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private func setupNativeRows() {
       nativeRows.collectionView = collectionView
@@ -2045,6 +2213,7 @@ import os
         shadowUpdates: nil)
 
       annotateNativeCell(cell, entityURI: row.entityURIString)
+      cell.configurationUpdateHandler = nil
     }
 
     /// The same annotation is exercised on an offscreen cell during idle first-use preparation.
@@ -2110,7 +2279,6 @@ import os
 
   // MARK: - UICollectionViewDelegate
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated: UICollectionViewDelegate {
     func collectionView(
       _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
@@ -2203,6 +2371,9 @@ import os
         lastScrollAt = ProcessInfo.processInfo.systemUptime
       }
       onScrollOffsetChanged?(scrollView.contentOffset.y)
+      VideoCoordinator.shared.viewportDidScroll()
+      let distanceFromTop = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+      stateManager.updateScrollPosition(distanceFromTop: distanceFromTop)
       dismissScrollReturnOfferIfScrolledAway(in: scrollView)
       trackScrollReturnPull(in: scrollView)
     }
@@ -2236,7 +2407,6 @@ import os
 
   // MARK: - UICollectionViewDataSourcePrefetching
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated: UICollectionViewDataSourcePrefetching {
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath])
     {
@@ -2318,7 +2488,6 @@ import os
 
   // MARK: - Helper Functions
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private func getEffectiveColorScheme() -> ColorScheme {
       #if os(iOS)
@@ -2337,7 +2506,7 @@ import os
   enum FeedBackgroundState {
     case content
     case loading(message: String)
-    case error(message: String, retry: () -> Void)
+    case error(error: Error, retry: () -> Void)
     case emptyTimeline(action: () -> Void)
     case emptyFeed(action: () -> Void)
     case filteredEmpty(editFilters: () -> Void, clearQuickFilters: () -> Void)
@@ -2350,18 +2519,12 @@ import os
     }
   }
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private var currentBackgroundState: FeedBackgroundState {
       switch stateManager.contentState {
       case .error:
-        let message = stateManager.feedLoadError.flatMap {
-          UserFacingError.message(
-            for: $0,
-            action: String(localized: "load this feed", comment: "Action phrase for error message when loading a feed fails")
-          )
-        } ?? String(localized: "Couldn’t load this feed. Try again.", comment: "Fallback error message when loading a feed fails")
-        return .error(message: message) { [weak self] in
+        let loadError = stateManager.feedLoadError ?? NetworkError.connectionFailed
+        return .error(error: loadError) { [weak self] in
           guard let self else { return }
           Task { @MainActor in
             await self.stateManager.retry()
@@ -2408,26 +2571,34 @@ import os
       case .loading(let message):
         LoadingStateView(message: message)
           .background(Color.clear)
-      case .error(let message, let retry):
-        ContentUnavailableStateView(
-          title: String(localized: "Couldn’t Load Feed", comment: "Empty state title when loading a feed fails"),
-          description: message,
-          systemImage: "wifi.exclamationmark",
-          actionTitle: String(localized: "Try Again", comment: "Button to retry loading a failed feed"),
-          action: retry
+      case .error(let error, let retry):
+        ErrorStateView(
+          error: error,
+          title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
+          action: String(
+            localized: "load this feed", comment: "Action phrase for error message when loading a feed fails"),
+          retryAction: retry
         )
         .background(Color.clear)
       case .emptyTimeline(let action):
-        ContentUnavailableStateView.emptyFollowingFeed(onDiscover: action)
-          .background(Color.clear)
+        CatbirdEmptyState(
+          "Start Your Timeline",
+          message: "Follow a few people and their posts will gather here.",
+          mood: .curious
+        ) {
+          Button("Discover People", action: action)
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
+        .background(Color.clear)
       case .emptyFeed(let action):
-        ContentUnavailableStateView(
-          title: String(localized: "No Posts Yet", comment: "Empty state title when a custom feed has no posts"),
-          description: String(localized: "There’s nothing in this feed right now. Pull down to refresh or try again later.", comment: "Empty state description when a custom feed has no posts"),
-          systemImage: "tray",
-          actionTitle: String(localized: "Refresh", comment: "Button to refresh an empty feed"),
-          action: action
-        )
+        CatbirdEmptyState(
+          "No Posts Yet",
+          message: "There’s nothing in this feed right now. Pull down to refresh or try again later.",
+          mood: .neutral
+        ) {
+          Button("Refresh", action: action)
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
         .background(Color.clear)
       case .filteredEmpty(let editFilters, let clearQuickFilters):
         FilteredEmptyFeedStateView(
@@ -2455,6 +2626,14 @@ import os
       return .loading
     }
 
+    func updateScenePhase(_ phase: ScenePhase) {
+      guard currentScenePhase != phase else { return }
+      currentScenePhase = phase
+      if backgroundHostingController != nil {
+        updateBackgroundState()
+      }
+    }
+
     private func updateBackgroundState() {
       guard let collectionView = collectionView else { return }
 
@@ -2470,6 +2649,7 @@ import os
           backgroundViewForState(currentState)
             .applyAppStateEnvironment(stateManager.appState)
             .environment(\.fontManager, stateManager.appState.fontManager)
+            .environment(\.scenePhase, currentScenePhase)
         )
 
         // Create or update hosting controller
@@ -2500,17 +2680,16 @@ import os
 #else
   // MARK: - macOS Stub
 
-  @available(macOS 13.0, *)
   final class FeedCollectionViewControllerIntegrated: NSViewController {
     var stateManager: FeedStateManager
     private var sceneContext: SceneNavigationContext
-    private let navigationPath: Binding<NavigationPath>
+    private let navigationPath: Binding<CatbirdNavigationPath>
     private let onScrollOffsetChanged: ((CGFloat) -> Void)?
 
     init(
       stateManager: FeedStateManager,
       sceneContext: SceneNavigationContext,
-      navigationPath: Binding<NavigationPath>,
+      navigationPath: Binding<CatbirdNavigationPath>,
       onScrollOffsetChanged: ((CGFloat) -> Void)? = nil
     ) {
       self.stateManager = stateManager

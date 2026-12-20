@@ -3,6 +3,8 @@
 //  Catbird
 //
 
+import CatbirdShared
+import Foundation
 import Petrel
 
 // MARK: - Builder
@@ -25,12 +27,21 @@ enum ThreadRowBuilder {
     let uri: ATProtocolURI
     let depth: Int
     let content: Content
+    /// Whether this reply carries an active, non-exempt `automated-funnel` label
+    /// and should sink below normal human replies.
+    let isAutomatedFunnel: Bool
 
-    init(uri: ATProtocolURI, depth: Int, content: Content) {
+    init(
+      uri: ATProtocolURI,
+      depth: Int,
+      content: Content,
+      isAutomatedFunnel: Bool = false
+    ) {
       self.id = uri.uriString()
       self.uri = uri
       self.depth = depth
       self.content = content
+      self.isAutomatedFunnel = isAutomatedFunnel
     }
 
     var isPost: Bool {
@@ -65,10 +76,27 @@ enum ThreadRowBuilder {
   }
 
   static let readMoreUpID = "thread-row|read-more-up"
+  static let collapsedCycleID = "thread-row|collapsed-cycle"
   static let showOtherRepliesID = "thread-row|show-other-replies"
+  static let automatedFunnelDisclosureID = "thread-row|automated-funnel-disclosure"
 
   static func readMoreID(after id: String) -> String {
     "thread-row|read-more|\(id)"
+  }
+
+  /// Returns `true` when the parent/anchor chain in `items` contains a self-referential
+  /// post (`reply.parent.uri == post.uri` or `reply.root.uri == post.uri`), repeated
+  /// ancestor/anchor URIs, or a multi-hop cycle in parent references.
+  static func hasCyclicParentChain(in items: [Item]) -> Bool {
+    let anchor = items.first { $0.depth == 0 }
+    var indexedAncestors: [(offset: Int, item: Item)] = []
+    for (offset, item) in items.enumerated() where item.depth < 0 {
+      indexedAncestors.append((offset, item))
+    }
+    if indexedAncestors.count > 1 {
+      indexedAncestors.sort { ($0.item.depth, $0.offset) < ($1.item.depth, $1.offset) }
+    }
+    return analyzeParentChain(rawAncestors: indexedAncestors.map(\.item), anchor: anchor).hasCollapsedCycle
   }
 
   /// - Parameters:
@@ -76,33 +104,52 @@ enum ThreadRowBuilder {
   ///   - otherItems: Replies loaded on request after the main replies.
   ///   - showsOtherRepliesPrompt: Append a `.showOtherReplies` row when
   ///     `otherItems` is empty.
+  ///   - isAutomatedFunnelRepliesExpanded: When `true`, reveals sunk `automated-funnel`
+  ///     reply branches inline below the disclosure row.
   static func build(
     items: [Item],
     otherItems: [Item] = [],
     mode: ThreadLayoutMode,
     maxIndentLevels: Int,
-    showsOtherRepliesPrompt: Bool = false
+    showsOtherRepliesPrompt: Bool = false,
+    isAutomatedFunnelRepliesExpanded: Bool = false
   ) -> [ThreadRow] {
-    var seen = Set<String>(minimumCapacity: items.count + otherItems.count)
     var indexedAncestors: [(offset: Int, item: Item)] = []
     var anchor: Item?
-    var replies: [Item] = []
-    replies.reserveCapacity(items.count)
+    var rawReplies: [Item] = []
+    rawReplies.reserveCapacity(items.count)
 
-    for (offset, item) in items.enumerated() where seen.insert(item.id).inserted {
+    for (offset, item) in items.enumerated() {
       if item.depth < 0 {
         indexedAncestors.append((offset, item))
       } else if item.depth == 0 {
         if anchor == nil { anchor = item }
       } else {
-        replies.append(item)
+        rawReplies.append(item)
       }
     }
 
     if indexedAncestors.count > 1 {
       indexedAncestors.sort { ($0.item.depth, $0.offset) < ($1.item.depth, $1.offset) }
     }
-    let ancestors = indexedAncestors.map(\.item)
+    let rawAncestors = indexedAncestors.map(\.item)
+    let parentAnalysis = analyzeParentChain(rawAncestors: rawAncestors, anchor: anchor)
+
+    // Seed seen with anchor + every ancestor URI (including collapsed cyclic parents)
+    // so cyclic or repeated ancestors can never erase the anchor or re-appear as replies.
+    var seen = Set<String>(minimumCapacity: items.count + otherItems.count)
+    if let anchor {
+      seen.insert(anchor.id)
+    }
+    for ancestor in rawAncestors {
+      seen.insert(ancestor.id)
+    }
+
+    var replies: [Item] = []
+    replies.reserveCapacity(rawReplies.count)
+    for item in rawReplies where seen.insert(item.id).inserted {
+      replies.append(item)
+    }
 
     var uniqueOther: [Item] = []
     if !otherItems.isEmpty {
@@ -112,17 +159,52 @@ enum ThreadRowBuilder {
       }
     }
 
-    var rows = ancestorRows(ancestors: ancestors, anchor: anchor, mode: mode)
+    var rows = ancestorRows(analysis: parentAnalysis, anchor: anchor, mode: mode)
     rows.reserveCapacity(rows.count + replies.count + uniqueOther.count + 4)
 
     let emitter = BranchEmitter(mode: mode, maxIndentLevels: max(1, maxIndentLevels))
-    if !replies.isEmpty {
-      emitter.appendRows(for: Forest(items: replies, anchorID: anchor?.id), into: &rows)
+    let mainForest = replies.isEmpty ? nil : Forest(items: replies, anchorID: anchor?.id)
+    let otherForest = uniqueOther.isEmpty ? nil : Forest(items: uniqueOther, anchorID: anchor?.id)
+
+    if let mainForest, !mainForest.visibleRoots.isEmpty {
+      emitter.appendRows(forRoots: mainForest.visibleRoots, in: mainForest, into: &rows)
     }
 
-    if !uniqueOther.isEmpty {
-      emitter.appendRows(for: Forest(items: uniqueOther, anchorID: anchor?.id), into: &rows)
-    } else if showsOtherRepliesPrompt {
+    if let otherForest, !otherForest.visibleRoots.isEmpty {
+      emitter.appendRows(forRoots: otherForest.visibleRoots, in: otherForest, into: &rows)
+    }
+
+    let sunkFunnelCount = (mainForest?.funnelRoots.count ?? 0) + (otherForest?.funnelRoots.count ?? 0)
+    if sunkFunnelCount > 0 {
+      rows.append(
+        ThreadRow(
+          id: automatedFunnelDisclosureID,
+          kind: .automatedFunnelDisclosure(
+            count: sunkFunnelCount,
+            isExpanded: isAutomatedFunnelRepliesExpanded
+          ),
+          depth: 1,
+          parentID: anchor?.id,
+          indentLevel: 0,
+          continuingRails: [],
+          lineIn: false,
+          lineOut: false,
+          isLastSibling: !isAutomatedFunnelRepliesExpanded,
+          startsBranch: true,
+          mode: mode
+        ))
+
+      if isAutomatedFunnelRepliesExpanded {
+        if let mainForest, !mainForest.funnelRoots.isEmpty {
+          emitter.appendRows(forRoots: mainForest.funnelRoots, in: mainForest, into: &rows)
+        }
+        if let otherForest, !otherForest.funnelRoots.isEmpty {
+          emitter.appendRows(forRoots: otherForest.funnelRoots, in: otherForest, into: &rows)
+        }
+      }
+    }
+
+    if uniqueOther.isEmpty && showsOtherRepliesPrompt {
       rows.append(
         ThreadRow(
           id: showOtherRepliesID,
@@ -165,7 +247,12 @@ enum ThreadRowBuilder {
         insertionIndex += 1
       }
       result.insert(
-        Item(uri: reply.uri, depth: parentDepth + 1, content: reply.content),
+        Item(
+          uri: reply.uri,
+          depth: parentDepth + 1,
+          content: reply.content,
+          isAutomatedFunnel: reply.isAutomatedFunnel
+        ),
         at: insertionIndex
       )
       seenIDs.insert(reply.id)
@@ -175,15 +262,91 @@ enum ThreadRowBuilder {
 
   // MARK: Ancestors
 
+  private struct ParentChainAnalysis {
+    let ancestors: [Item]
+    let collapsedCycleCount: Int
+
+    var hasCollapsedCycle: Bool { collapsedCycleCount > 0 }
+  }
+
+  /// Detects self-referential posts (`reply.parent.uri == post.uri` / self-root), repeated
+  /// ancestor/anchor URIs, and multi-hop parent cycles, collapsing the cyclic prefix into a
+  /// single notice count while preserving any strictly non-cyclic parents below the cycle.
+  private static func analyzeParentChain(rawAncestors: [Item], anchor: Item?) -> ParentChainAnalysis {
+    if let anchor {
+      if anchor.recordParentID == anchor.id || rawAncestors.contains(where: { $0.id == anchor.id }) {
+        return ParentChainAnalysis(ancestors: [], collapsedCycleCount: max(1, rawAncestors.count))
+      }
+    }
+
+    guard !rawAncestors.isEmpty else {
+      return ParentChainAnalysis(ancestors: [], collapsedCycleCount: 0)
+    }
+
+    // Walk from closest-to-anchor upward so any valid non-cyclic replies below a cyclic root survive.
+    var keptReversed: [Item] = []
+    keptReversed.reserveCapacity(rawAncestors.count)
+    var keptIndexByID: [String: Int] = Dictionary(minimumCapacity: rawAncestors.count)
+    let anchorID = anchor?.id
+
+    for idx in stride(from: rawAncestors.count - 1, through: 0, by: -1) {
+      let candidate = rawAncestors[idx]
+
+      if candidate.recordParentID == candidate.id {
+        let collapsedCount = rawAncestors.count - keptReversed.count
+        return ParentChainAnalysis(ancestors: keptReversed.reversed(), collapsedCycleCount: max(1, collapsedCount))
+      }
+
+      if let existingIdx = keptIndexByID[candidate.id] {
+        keptReversed.removeSubrange(existingIdx...)
+        let collapsedCount = rawAncestors.count - keptReversed.count
+        return ParentChainAnalysis(ancestors: keptReversed.reversed(), collapsedCycleCount: max(1, collapsedCount))
+      }
+
+      if let parentID = candidate.recordParentID {
+        if parentID == anchorID {
+          return ParentChainAnalysis(ancestors: [], collapsedCycleCount: rawAncestors.count)
+        }
+        if let targetIdx = keptIndexByID[parentID] {
+          keptReversed.removeSubrange(targetIdx...)
+          let collapsedCount = rawAncestors.count - keptReversed.count
+          return ParentChainAnalysis(ancestors: keptReversed.reversed(), collapsedCycleCount: max(1, collapsedCount))
+        }
+      }
+
+      keptIndexByID[candidate.id] = keptReversed.count
+      keptReversed.append(candidate)
+    }
+
+    return ParentChainAnalysis(ancestors: keptReversed.reversed(), collapsedCycleCount: 0)
+  }
+
   private static func ancestorRows(
-    ancestors: [Item],
+    analysis: ParentChainAnalysis,
     anchor: Item?,
     mode: ThreadLayoutMode
   ) -> [ThreadRow] {
     var rows: [ThreadRow] = []
-    let hasReadMoreUp = ancestors.first?.moreParents ?? false
+    let ancestors = analysis.ancestors
+    let hasReadMoreUp = !analysis.hasCollapsedCycle && (ancestors.first?.moreParents ?? false)
 
-    if hasReadMoreUp, let first = ancestors.first {
+    if analysis.hasCollapsedCycle {
+      let noticeDepth = (ancestors.first?.depth ?? 0) - 1
+      rows.append(
+        ThreadRow(
+          id: collapsedCycleID,
+          kind: .collapsedCycle(collapsedCount: analysis.collapsedCycleCount),
+          depth: noticeDepth,
+          parentID: nil,
+          indentLevel: 0,
+          continuingRails: [],
+          lineIn: false,
+          lineOut: false,
+          isLastSibling: true,
+          startsBranch: false,
+          mode: mode
+        ))
+    } else if hasReadMoreUp, let first = ancestors.first {
       rows.append(
         ThreadRow(
           id: readMoreUpID,
@@ -252,6 +415,11 @@ enum ThreadRowBuilder {
     }
 
     private(set) var nodes: [Node] = []
+    /// Normal top-level reply roots (OP self-thread pinned first, then non-funnel replies).
+    private(set) var visibleRoots: [Int] = []
+    /// Sunk top-level reply roots carrying an active `automated-funnel` label.
+    private(set) var funnelRoots: [Int] = []
+    /// All top-level roots in DFS order (`visibleRoots + funnelRoots`).
     private(set) var roots: [Int] = []
     /// Pre-order DFS node indices (`dfsOrder[tin[u]..<tout[u]]` is `u` followed by its descendants).
     private(set) var dfsOrder: [Int] = []
@@ -268,13 +436,14 @@ enum ThreadRowBuilder {
       stack.reserveCapacity(16)
 
       var pinnedRoots: [Int] = []
-      var otherRoots: [Int] = []
+      var normalRoots: [Int] = []
+      var sunkRoots: [Int] = []
 
       for item in items {
         var parent: Int?
         var isRoot = false
 
-        if let recordParent = item.recordParentID {
+        if let recordParent = item.recordParentID, recordParent != item.id {
           if recordParent == anchorID {
             isRoot = true
           } else if let index = indexByID[recordParent] {
@@ -296,10 +465,12 @@ enum ThreadRowBuilder {
         indexByID[item.id] = index
         if let parent {
           nodes[parent].children.append(index)
+        } else if item.isAutomatedFunnel {
+          sunkRoots.append(index)
         } else if item.isOpThread {
           pinnedRoots.append(index)
         } else {
-          otherRoots.append(index)
+          normalRoots.append(index)
         }
         if stack.count > depth - 1 {
           stack.removeSubrange((depth - 1)...)
@@ -307,10 +478,36 @@ enum ThreadRowBuilder {
         stack.append(index)
       }
 
-      // OP self-thread branches are pinned above everyone else's replies.
-      roots.reserveCapacity(pinnedRoots.count + otherRoots.count)
-      roots.append(contentsOf: pinnedRoots)
-      roots.append(contentsOf: otherRoots)
+      // Sink automated-funnel sibling replies below normal replies under every parent
+      // while preserving original relative order within each partition.
+      for nodeIndex in nodes.indices where nodes[nodeIndex].children.count > 1 {
+        let children = nodes[nodeIndex].children
+        if children.contains(where: { nodes[$0].item.isAutomatedFunnel }) {
+          var normalChildren: [Int] = []
+          var funnelChildren: [Int] = []
+          normalChildren.reserveCapacity(children.count)
+          for child in children {
+            if nodes[child].item.isAutomatedFunnel {
+              funnelChildren.append(child)
+            } else {
+              normalChildren.append(child)
+            }
+          }
+          normalChildren.append(contentsOf: funnelChildren)
+          nodes[nodeIndex].children = normalChildren
+        }
+      }
+
+      // OP self-thread branches are pinned above everyone else's replies; automated-funnel
+      // top-level replies are sunk into a separate collapsible group at the bottom.
+      visibleRoots.reserveCapacity(pinnedRoots.count + normalRoots.count)
+      visibleRoots.append(contentsOf: pinnedRoots)
+      visibleRoots.append(contentsOf: normalRoots)
+      funnelRoots = sunkRoots
+
+      roots.reserveCapacity(visibleRoots.count + funnelRoots.count)
+      roots.append(contentsOf: visibleRoots)
+      roots.append(contentsOf: funnelRoots)
 
       dfsOrder.reserveCapacity(count)
       tin = Array(repeating: 0, count: count)
@@ -318,7 +515,10 @@ enum ThreadRowBuilder {
       var dfsStack: [(node: Int, nextChild: Int)] = []
       dfsStack.reserveCapacity(16)
 
+      var dfsVisited = Array(repeating: false, count: count)
       for root in roots {
+        guard !dfsVisited[root] else { continue }
+        dfsVisited[root] = true
         tin[root] = dfsOrder.count
         dfsOrder.append(root)
         dfsStack.append((root, 0))
@@ -328,6 +528,8 @@ enum ThreadRowBuilder {
           if top.nextChild < children.count {
             dfsStack[dfsStack.count - 1].nextChild = top.nextChild + 1
             let child = children[top.nextChild]
+            guard !dfsVisited[child] else { continue }
+            dfsVisited[child] = true
             tin[child] = dfsOrder.count
             dfsOrder.append(child)
             dfsStack.append((child, 0))
@@ -355,7 +557,10 @@ enum ThreadRowBuilder {
       if let parent = nodes[index].parent {
         return nodes[parent].children.last == index
       }
-      return roots.last == index
+      if nodes[index].item.isAutomatedFunnel {
+        return funnelRoots.last == index
+      }
+      return visibleRoots.last == index
     }
   }
 
@@ -363,12 +568,12 @@ enum ThreadRowBuilder {
     let mode: ThreadLayoutMode
     let maxIndentLevels: Int
 
-    func appendRows(for forest: Forest, into rows: inout [ThreadRow]) {
+    func appendRows(forRoots selectedRoots: [Int], in forest: Forest, into rows: inout [ThreadRow]) {
       var railsBuffer: [Bool] = []
       if mode == .tree {
         railsBuffer.reserveCapacity(min(maxIndentLevels, forest.nodes.count))
       }
-      for root in forest.roots {
+      for root in selectedRoots {
         switch mode {
         case .linear:
           appendLinearBranch(root, forest: forest, into: &rows)
@@ -541,7 +746,12 @@ extension ThreadRowBuilder {
   static func prefilledAnchorRow(for post: AppBskyFeedDefs.PostView, mode: ThreadLayoutMode) -> ThreadRow {
     var parentID: String?
     if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
-      parentID = feedPost.reply?.parent.uri.uriString()
+      let postURI = post.uri.uriString()
+      let candidateParent = feedPost.reply?.parent.uri.uriString()
+      let candidateRoot = feedPost.reply?.root.uri.uriString()
+      if candidateParent != postURI && candidateRoot != postURI {
+        parentID = candidateParent
+      }
     }
     return ThreadRow(
       id: post.uri.uriString(),
@@ -563,12 +773,29 @@ extension ThreadRowBuilder {
 
 extension ThreadRowBuilder.Item {
   init(_ threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem) {
+    self.init(threadItem, moderationPolicy: nil)
+  }
+
+  init(
+    _ threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem,
+    moderationPolicy: ModerationPolicy?,
+    viewerDID: String? = nil,
+    now: Date = Date()
+  ) {
     let content: Content
+    let isAutomatedFunnel: Bool
     switch threadItem.value {
     case .appBskyUnspeccedDefsThreadItemPost(let itemPost):
       var recordParentID: String?
       if let feedPost = itemPost.post.record.decoded(AppBskyFeedPost.self) {
-        recordParentID = feedPost.reply?.parent.uri.uriString()
+        let postURI = itemPost.post.uri.uriString()
+        let parentURI = feedPost.reply?.parent.uri.uriString()
+        let rootURI = feedPost.reply?.root.uri.uriString()
+        if parentURI == postURI || rootURI == postURI {
+          recordParentID = postURI
+        } else {
+          recordParentID = parentURI
+        }
       }
       content = .post(
         recordParentID: recordParentID,
@@ -576,16 +803,33 @@ extension ThreadRowBuilder.Item {
         moreReplies: itemPost.moreReplies,
         moreParents: itemPost.moreParents
       )
+      isAutomatedFunnel =
+        threadItem.depth > 0
+        && AutomatedFunnelLabelPolicy.shouldSinkThreadReply(
+          post: itemPost.post,
+          policy: moderationPolicy,
+          viewerDID: viewerDID,
+          now: now
+        )
     case .appBskyUnspeccedDefsThreadItemBlocked:
       content = .tombstone(.blocked)
+      isAutomatedFunnel = false
     case .appBskyUnspeccedDefsThreadItemNotFound:
       content = .tombstone(.notFound)
+      isAutomatedFunnel = false
     case .appBskyUnspeccedDefsThreadItemNoUnauthenticated:
       content = .tombstone(.noUnauthenticated)
+      isAutomatedFunnel = false
     case .unexpected:
       content = .tombstone(.unexpected)
+      isAutomatedFunnel = false
     }
-    self.init(uri: threadItem.uri, depth: threadItem.depth, content: content)
+    self.init(
+      uri: threadItem.uri,
+      depth: threadItem.depth,
+      content: content,
+      isAutomatedFunnel: isAutomatedFunnel
+    )
   }
 }
 

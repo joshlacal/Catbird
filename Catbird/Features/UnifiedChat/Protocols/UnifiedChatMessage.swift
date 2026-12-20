@@ -43,6 +43,9 @@ protocol UnifiedChatMessage: Identifiable, Hashable, Sendable {
   var isSystemGroup: Bool { get }
   var isExpanded: Bool { get }
   var replyContext: UnifiedMessageReplyContext? { get }
+  /// False when the message could not be read (for example an encrypted message
+  /// that failed to decrypt), so its text is a placeholder, not what was sent.
+  var hasReadableContent: Bool { get }
 }
 
 /// Hydrated reply context for a chat message
@@ -161,6 +164,7 @@ extension UnifiedChatMessage {
   var isSystemGroup: Bool { false }
   var isExpanded: Bool { false }
   var replyContext: UnifiedMessageReplyContext? { nil }
+  var hasReadableContent: Bool { true }
 }
 
 // MARK: - ChatTextRenderer

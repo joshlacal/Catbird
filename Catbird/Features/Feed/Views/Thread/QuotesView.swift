@@ -21,7 +21,7 @@ struct QuotesView: View {
     @State private var cursor: String?
     /// Set once a load succeeds, so returning to the screen doesn't refetch page 1.
     @State private var hasLoaded = false
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
     private let logger = Logger(subsystem: "blue.catbird", category: "QuotesView")
     
@@ -31,9 +31,14 @@ struct QuotesView: View {
                 ProgressView()
                     .padding()
             } else if let initialError, quotes.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Quotes", error: initialError) {
-                    Task { await loadQuotes() }
-                }
+        ErrorStateView(
+          error: initialError,
+          title: String(localized: "Couldn’t Load Quotes", comment: "Error state title when quotes fail to load"),
+          action: String(localized: "load quotes", comment: "Action phrase for error message when quotes fail to load"),
+          retryAction: {
+            Task { await loadQuotes() }
+          }
+        )
             } else if quotes.isEmpty, hasLoaded {
                 Text("No quotes yet")
                     .padding()
@@ -160,8 +165,9 @@ struct QuotesView: View {
     }
 }
 
+#if DEBUG
 #Preview("QuotesView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     QuotesView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",
@@ -170,3 +176,4 @@ struct QuotesView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif

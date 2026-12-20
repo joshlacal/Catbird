@@ -47,90 +47,39 @@ enum AskCatbirdWebReader {
     "text/html", "application/xhtml+xml", "text/plain", "text/markdown", "text/x-markdown"
   ]
 
-  private static let session: URLSession = {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.httpCookieStorage = nil
-    configuration.httpShouldSetCookies = false
-    configuration.httpCookieAcceptPolicy = .never
-    configuration.urlCredentialStorage = nil
-    configuration.urlCache = nil
-    configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-    configuration.timeoutIntervalForRequest = 10
-    configuration.timeoutIntervalForResource = 20
-    configuration.httpMaximumConnectionsPerHost = 2
-    configuration.waitsForConnectivity = false
-    configuration.httpAdditionalHeaders = [
+  static let fetchPolicy = HardenedFetchPolicy(
+    allowedSchemes: ["http", "https"],
+    maximumRedirects: maximumRedirects,
+    maximumBytes: maximumBytes,
+    oversizeBehavior: .truncate,
+    acceptedMIMETypes: readableTypes,
+    assumedMIMEType: "text/html",
+    totalTimeout: 20,
+    headers: [
       "User-Agent": userAgent,
       "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8,text/markdown;q=0.8"
     ]
-    return URLSession(configuration: configuration)
-  }()
+  )
 
-  static func read(_ url: URL) async throws -> Document {
-    let validated: URL
-    do {
-      validated = try WebFetchURLPolicy.validate(url)
-      try await WebFetchURLPolicy.validateResolvedAddresses(of: validated)
-    } catch let rejection as WebFetchURLPolicy.Rejection {
-      throw ReadError.rejected(rejection)
-    }
-    try Task.checkCancellation()
-
-    var request = URLRequest(url: validated)
-    request.httpMethod = "GET"
-    request.httpShouldHandleCookies = false
+  static func read(_ url: URL, using fetcher: HardenedURLFetcher = .shared) async throws -> Document {
+    var policy = fetchPolicy
     if let language = Locale.preferredLanguages.first {
-      request.setValue("\(language),en;q=0.5", forHTTPHeaderField: "Accept-Language")
+      policy.headers["Accept-Language"] = "\(language),en;q=0.5"
     }
-
-    let guardDelegate = RedirectGuard()
-    let bytes: URLSession.AsyncBytes
-    let response: URLResponse
+    let result: HardenedFetchResult
     do {
-      (bytes, response) = try await session.bytes(for: request, delegate: guardDelegate)
-    } catch {
-      if Task.isCancelled { throw CancellationError() }
-      if let failure = guardDelegate.failure { throw failure }
-      throw ReadError.network
-    }
-    if let failure = guardDelegate.failure { throw failure }
-    guard let http = response as? HTTPURLResponse else { throw ReadError.network }
-    guard (200...299).contains(http.statusCode) else { throw ReadError.httpStatus(http.statusCode) }
-
-    let finalURL = http.url ?? validated
-    let mimeType = (http.mimeType ?? "text/html").lowercased()
-    guard readableTypes.contains(mimeType) else { throw ReadError.unsupportedContent(mimeType) }
-
-    var data = Data()
-    data.reserveCapacity(min(Int(max(http.expectedContentLength, 0)), maximumBytes))
-    var wasTruncated = false
-    do {
-      for try await byte in bytes {
-        if data.count >= maximumBytes {
-          wasTruncated = true
-          break
-        }
-        data.append(byte)
-      }
-    } catch {
-      if Task.isCancelled { throw CancellationError() }
-      guard !data.isEmpty else { throw ReadError.network }
-      wasTruncated = true
+      result = try await fetcher.fetch(url, policy: policy)
+    } catch let error as HardenedFetchError {
+      throw ReadError(error)
     }
     try Task.checkCancellation()
 
-    // The name was checked before connecting, but DNS can answer differently
-    // the second time. Discard any response that came from a non-public peer.
-    guard await guardDelegate.connectedOnlyToPublicAddresses() else {
-      throw ReadError.rejected(.blockedHost)
-    }
-
-    let text = decode(data, declaredEncoding: http.textEncodingName)
-    let page = mimeType.contains("html")
-      ? WebMarkdownConverter.convert(html: text, baseURL: finalURL)
+    let text = decode(result.data, declaredEncoding: result.response.textEncodingName)
+    let page = result.mimeType.contains("html")
+      ? WebMarkdownConverter.convert(html: text, baseURL: result.finalURL)
       : WebMarkdownConverter.convert(plainText: text)
     guard !page.markdown.isEmpty || page.description?.isEmpty == false else { throw ReadError.emptyDocument }
-    return Document(finalURL: finalURL, page: page, wasTruncated: wasTruncated)
+    return Document(finalURL: result.finalURL, page: page, wasTruncated: result.wasTruncated)
   }
 
   /// Uses the declared charset, then a `<meta charset>` in the first bytes,
@@ -160,115 +109,16 @@ enum AskCatbirdWebReader {
     guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
     return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
   }
+}
 
-  /// Validates each redirect target before the session follows it.
-  private final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var redirects = 0
-    private var storedFailure: ReadError?
-
-    var failure: ReadError? {
-      lock.withLock { storedFailure }
-    }
-
-    private func fail(_ error: ReadError) {
-      lock.withLock { storedFailure = error }
-    }
-
-    func urlSession(
-      _ session: URLSession,
-      task: URLSessionTask,
-      willPerformHTTPRedirection response: HTTPURLResponse,
-      newRequest request: URLRequest
-    ) async -> URLRequest? {
-      let count = lock.withLock { () -> Int in
-        redirects += 1
-        return redirects
-      }
-      guard count <= AskCatbirdWebReader.maximumRedirects else {
-        fail(.tooManyRedirects)
-        return nil
-      }
-      guard let url = request.url else {
-        fail(.rejected(.invalidURL))
-        return nil
-      }
-      do {
-        let validated = try WebFetchURLPolicy.validate(url)
-        try await WebFetchURLPolicy.validateResolvedAddresses(of: validated)
-      } catch let rejection as WebFetchURLPolicy.Rejection {
-        fail(.rejected(rejection))
-        return nil
-      } catch {
-        fail(.network)
-        return nil
-      }
-      var next = request
-      next.httpShouldHandleCookies = false
-      next.setValue(nil, forHTTPHeaderField: "Authorization")
-      next.setValue(nil, forHTTPHeaderField: "Cookie")
-      return next
-    }
-
-    // MARK: Connected-peer verification
-
-    /// One entry per transaction that reached the network: nil for a hop made
-    /// through a configured proxy, otherwise the address it connected to (empty
-    /// when the system did not report one).
-    private var peerAddresses: [String?]?
-    private var stoppedWaiting = false
-    private var metricsWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-      let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-        peerAddresses = metrics.transactionMetrics
-          .filter { $0.resourceFetchType == .networkLoad }
-          .map { $0.isProxyConnection ? nil : ($0.remoteAddress ?? "") }
-        defer { metricsWaiters = [] }
-        return metricsWaiters
-      }
-      waiters.forEach { $0.resume() }
-    }
-
-    /// True when every connection that served this request reached a public
-    /// address. A configured proxy resolves names itself, so its own address is
-    /// not the origin's and is not judged.
-    func connectedOnlyToPublicAddresses() async -> Bool {
-      if lock.withLock({ peerAddresses == nil }) {
-        await withTaskGroup(of: Void.self) { group in
-          group.addTask {
-            await withCheckedContinuation { continuation in
-              let ready = self.lock.withLock { () -> Bool in
-                if self.peerAddresses != nil || self.stoppedWaiting { return true }
-                self.metricsWaiters.append(continuation)
-                return false
-              }
-              if ready { continuation.resume() }
-            }
-          }
-          group.addTask { try? await Task.sleep(for: .seconds(2)) }
-          await group.next()
-          group.cancelAll()
-          // Release a waiter still parked when the timeout won.
-          let parked = self.lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            defer { self.metricsWaiters = []; self.stoppedWaiting = true }
-            return self.metricsWaiters
-          }
-          parked.forEach { $0.resume() }
-        }
-      }
-      return lock.withLock {
-        guard let peerAddresses, !peerAddresses.isEmpty else { return false }
-        return peerAddresses.allSatisfy { peer in
-          // A proxy hop reports the proxy, not the origin; the pre-connect DNS
-          // check already judged the origin name.
-          guard let address = peer else { return true }
-          let host = address.split(separator: "%").first.map(String.init) ?? address
-          if let v6 = WebFetchURLPolicy.IPv6Address(host) { return !WebFetchURLPolicy.isBlocked(ipv6: v6) }
-          if let v4 = WebFetchURLPolicy.IPv4Address(host) { return !WebFetchURLPolicy.isBlocked(ipv4: v4) }
-          return false
-        }
-      }
+extension AskCatbirdWebReader.ReadError {
+  init(_ error: HardenedFetchError) {
+    switch error {
+    case .rejected(let rejection): self = .rejected(rejection)
+    case .httpStatus(let status): self = .httpStatus(status)
+    case .unsupportedContent(let type): self = .unsupportedContent(type)
+    case .tooManyRedirects: self = .tooManyRedirects
+    case .tooLarge, .timedOut, .network: self = .network
     }
   }
 }

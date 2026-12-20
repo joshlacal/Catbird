@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -32,22 +33,28 @@ struct CircleManagementView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
 
+  private var activeViewModel: CircleManagementViewModel? {
+    guard let model = viewModel, model.userDID == appState.userDID else { return nil }
+    return model
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         circleInfoSection
 
-        if let vm = viewModel, vm.canManageMembers {
+        if let vm = activeViewModel, vm.canManageMembers {
           encryptionSection(vm: vm)
           membersSection(vm: vm)
           disclosuresSection(vm: vm)
           deleteSection
         }
 
-        if let vm = viewModel {
+        if let vm = activeViewModel {
           operationStateSection(vm: vm)
         }
       }
+      .disabled(isAuthorizingActivation)
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("Circle Settings")
@@ -62,16 +69,30 @@ struct CircleManagementView: View {
           .accessibilityLabel("Done managing circle")
         }
       }
-      .task {
+      .task(id: appState.userDID) {
+        let currentDID = appState.userDID
+        if viewModel?.userDID != currentDID {
+          viewModel = nil
+          ownerHandle = nil
+          membersToAdd = []
+          memberProfiles = [:]
+          memberToRemove = nil
+          ineligibleAddMessages = []
+          encryptedGroupPrefill = nil
+          pendingOverflowPrefill = nil
+        }
+        guard !currentDID.isEmpty else { return }
         if viewModel == nil {
           let vm = CircleManagementViewModel(
             circle: circle,
             service: appState.circleService,
-            userDID: appState.userDID ?? ""
+            userDID: currentDID
           )
           self.viewModel = vm
           await vm.loadMembers()
+          guard vm.userDID == appState.userDID else { return }
           await vm.loadEncryptionState()
+          guard vm.userDID == appState.userDID else { return }
           vm.reconcileOnAppear()
           await hydrateMemberProfiles()
         }
@@ -80,17 +101,17 @@ struct CircleManagementView: View {
       .sheet(isPresented: $showingAddMemberSheet, onDismiss: confirmPendingMembers) {
         CircleMemberPickerView(
           selection: $membersToAdd,
-          excludedDIDs: Set((viewModel?.members ?? []).map { $0.didString() }),
-          disclosure: addMemberDisclosure(vm: viewModel)
+          excludedDIDs: Set((activeViewModel?.members ?? []).map { $0.didString() }),
+          disclosure: addMemberDisclosure(vm: activeViewModel)
         )
       }
       .sheet(isPresented: $showingUpgradeSheet) {
-        if let vm = viewModel {
+        if let vm = activeViewModel {
           upgradeSheet(vm: vm)
         }
       }
       .sheet(isPresented: $showingBackupSetup, onDismiss: {
-        Task { await viewModel?.loadEncryptionState() }
+          Task { await activeViewModel?.loadEncryptionState() }
       }) {
         NavigationStack {
           LabyrinthSettingsAndRestoreView(
@@ -153,7 +174,10 @@ struct CircleManagementView: View {
       }
       .alert(CircleManagementCopy.rotateKeyNow, isPresented: $showingRotateConfirmation) {
         Button(CircleManagementCopy.rotateKeyNow) {
-          Task { await viewModel?.rotateKeyNow() }
+          Task {
+            guard let model = activeViewModel, await authorizeEncryption(for: model) else { return }
+            await model.rotateKeyNow()
+          }
         }
         Button("Cancel", role: .cancel) {}
       } message: {
@@ -166,7 +190,9 @@ struct CircleManagementView: View {
       ) { did in
         Button("Remove Member", role: .destructive) {
           Task {
-            _ = try? await viewModel?.removeMember(did: did)
+            guard let model = activeViewModel else { return }
+            if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
+            _ = try? await model.removeMember(did: did)
           }
         }
         Button("Cancel", role: .cancel) {}
@@ -245,7 +271,7 @@ struct CircleManagementView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
       }
 
-      if let vm = viewModel {
+      if let vm = activeViewModel {
         Toggle(isOn: Binding(
           get: { vm.isMuted },
           set: { newValue in
@@ -358,7 +384,10 @@ struct CircleManagementView: View {
 
       if vm.circle.isEncrypted && !vm.pendingRewraps.isEmpty {
         Button(CircleManagementCopy.retryNow) {
-          Task { await vm.retryPendingNow() }
+          Task {
+            guard await authorizeEncryption(for: vm) else { return }
+            await vm.retryPendingNow()
+          }
         }
         .disabled(vm.state == .submitting)
         .accessibilityLabel(CircleManagementCopy.retryNow)
@@ -427,7 +456,9 @@ struct CircleManagementView: View {
       Section {
         Button {
           Task {
+            guard await authorizeEncryption(for: vm) else { return }
             await vm.prepareUpgrade()
+            guard activeViewModel === vm else { return }
             showingUpgradeSheet = true
           }
         } label: {
@@ -584,6 +615,7 @@ struct CircleManagementView: View {
                       let did = try? DID(didString: currentDID) else {
                   throw GatewayPermissionError.stateChanged
                 }
+                try await ensurePermission(for: vm, encrypted: vm.circle.isEncrypted)
                 try await CircleAppViewAuthCoordinator.shared.ensureAuthorization(
                   did: did, using: webAuthenticationSession
                 )
@@ -592,11 +624,20 @@ struct CircleManagementView: View {
                 }
                 startedRetry = true
                 try await vm.retryActivation()
-              } catch is CancellationError {
+              } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
                 // Keep the existing Space available for another authorization attempt.
               } catch {
                 if !startedRetry {
-                  vm.state = .activationFailed(message: error.localizedDescription)
+                  Logger(subsystem: "blue.catbird", category: "CircleManagement")
+                    .error("Failed to authorize Circle activation retry: \(error.localizedDescription, privacy: .public)")
+                  if let message = (error as? CircleError)?.userFacingMessage(
+                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+                  ) ?? UserFacingError.message(
+                    for: error,
+                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+                  ) {
+                    vm.state = .activationFailed(message: message)
+                  }
                 }
               }
             }
@@ -608,6 +649,31 @@ struct CircleManagementView: View {
       }
     case .complete, .idle:
       EmptyView()
+    }
+  }
+
+  private func ensurePermission(for model: CircleManagementViewModel, encrypted: Bool) async throws {
+    try await CircleEnablement.ensurePermission(
+      encrypted: encrypted, accountDID: model.userDID, appState: appState,
+      manager: appStateManager, using: webAuthenticationSession
+    )
+  }
+
+  /// The member check itself needs mailbox access, before the Space is changed.
+  private func authorizeEncryption(for model: CircleManagementViewModel) async -> Bool {
+    guard activeViewModel === model, !isAuthorizingActivation else { return false }
+    isAuthorizingActivation = true
+    defer { isAuthorizingActivation = false }
+    do {
+      try await ensurePermission(for: model, encrypted: true)
+      return activeViewModel === model
+    } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
+      return false
+    } catch {
+      if let message = UserFacingError.message(for: error, action: String(localized: "authorize Circles")) {
+        model.state = .failed(message: message)
+      }
+      return false
     }
   }
 
@@ -633,11 +699,14 @@ struct CircleManagementView: View {
       vm.knownHandles[profile.did.didString()] = "\(profile.handle)"
     }
     let dids = membersToAdd.map(\.did)
-    membersToAdd = []
     ineligibleAddMessages = []
     Task {
+      guard activeViewModel === vm else { return }
+      if vm.circle.isEncrypted, !(await authorizeEncryption(for: vm)) { return }
+      membersToAdd = []
       var skipped: [String] = []
       for did in dids {
+        guard activeViewModel === vm, appStateManager.lifecycle.userDID == vm.userDID else { return }
         do {
           try await vm.addMember(did: did)
         } catch CircleError.ineligibleMember(let reason) {
@@ -671,22 +740,7 @@ struct CircleManagementView: View {
               let did = try? DID(didString: currentDID) else {
           throw GatewayPermissionError.stateChanged
         }
-        try await appStateManager.authentication.ensureGatewayPermission(.circleEncryptedSpaces) { authURL in
-          if #available(iOS 17.4, macOS 14.4, *) {
-            return try await webAuthenticationSession.authenticate(
-              using: authURL,
-              callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-              preferredBrowserSession: .shared,
-              additionalHeaderFields: [:]
-            )
-          } else {
-            return try await webAuthenticationSession.authenticate(
-              using: authURL,
-              callbackURLScheme: "catbird",
-              preferredBrowserSession: .shared
-            )
-          }
-        }
+        try await ensurePermission(for: vm, encrypted: true)
         try await CircleAppViewAuthCoordinator.shared.ensureAuthorization(
           did: did, using: webAuthenticationSession
         )
@@ -702,7 +756,16 @@ struct CircleManagementView: View {
         // Once started, the view model's state already reports the failure
         // (.failed / .upgradeIncomplete); consent failures are reported here.
         if !started {
-          vm.state = .failed(message: error.localizedDescription)
+          Logger(subsystem: "blue.catbird", category: "CircleManagement")
+            .error("Failed to authorize Circle encryption upgrade: \(error.localizedDescription, privacy: .public)")
+          if let message = (error as? CircleError)?.userFacingMessage(
+            action: String(localized: "upgrade this Circle", comment: "Action phrase when authorizing Circle encryption upgrade fails")
+          ) ?? UserFacingError.message(
+            for: error,
+            action: String(localized: "upgrade this Circle", comment: "Action phrase when authorizing Circle encryption upgrade fails")
+          ) {
+            vm.state = .failed(message: message)
+          }
         }
       }
     }

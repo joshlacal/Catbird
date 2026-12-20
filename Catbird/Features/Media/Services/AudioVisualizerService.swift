@@ -1863,7 +1863,9 @@ enum TextPosition {
   case topLeft, topRight, bottomLeft, bottomRight
 }
 
-enum VisualizerError: LocalizedError {
+enum VisualizerError: UserFacingLocalizedError {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "AudioVisualizerService")
+
   case writerSetupFailed(underlying: Error?)
   case writingFailed(underlying: Error?)
   case frameCreationFailed(underlying: Error?)
@@ -1880,38 +1882,49 @@ enum VisualizerError: LocalizedError {
     switch self {
     case .writerSetupFailed(let error):
       if let error {
-        return String(localized: "Failed to setup video writer: \(error.localizedDescription)", comment: "Error with details when initializing the audio visualizer video writer fails")
+        Self.logger.error("Visualizer writer setup failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to setup video writer", comment: "Error when initializing the audio visualizer video writer fails")
+      return String(
+        localized: "Couldn’t prepare the video recorder. Try again.",
+        comment: "Error when initializing the audio visualizer video writer fails")
     case .writingFailed(let error):
       if let error {
-        return String(localized: "Failed to write video: \(error.localizedDescription)", comment: "Error with details when writing the audio visualizer video fails")
+        Self.logger.error("Visualizer video writing failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to write video", comment: "Error when writing the audio visualizer video fails")
+      return String(
+        localized: "Couldn’t save the visualizer video. Try again.",
+        comment: "Error when writing the audio visualizer video fails")
     case .frameCreationFailed(let error):
       if let error {
-        return String(localized: "Failed to create video frame: \(error.localizedDescription)", comment: "Error with details when rendering an audio visualizer video frame fails")
+        Self.logger.error("Visualizer frame creation failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to create video frame", comment: "Error when rendering an audio visualizer video frame fails")
+      return String(
+        localized: "Couldn’t render the visualizer video. Try again.",
+        comment: "Error when rendering an audio visualizer video frame fails")
     case .frameAppendFailed(let error):
       if let error {
-        return String(localized: "Failed to append video frame: \(error.localizedDescription)", comment: "Error with details when appending a rendered frame to the audio visualizer video fails")
+        Self.logger.error("Visualizer frame append failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to append video frame", comment: "Error when appending a rendered frame to the audio visualizer video fails")
+      return String(
+        localized: "Couldn’t finish encoding the visualizer video. Try again.",
+        comment: "Error when appending a rendered frame to the audio visualizer video fails")
     case .noAudioTrack:
       return String(localized: "No audio track found in recording", comment: "Error when recorded audio file has no audio track")
     case .generationTimeout:
       return String(localized: "Video generation timed out", comment: "Error when audio visualizer video generation exceeds the time limit")
     case .audioAnalysisFailed(let error):
       if let error {
-        return String(localized: "Failed to analyze audio waveform: \(error.localizedDescription)", comment: "Error with details when waveform analysis fails")
+        Self.logger.error("Visualizer audio analysis failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to analyze audio waveform", comment: "Error when waveform analysis fails")
+      return String(
+        localized: "Couldn’t analyze the audio waveform. Try again.", comment: "Error when waveform analysis fails")
     case .profileImageLoadFailed(let error):
       if let error {
-        return String(localized: "Failed to load profile image: \(error.localizedDescription)", comment: "Error with details when loading the avatar image for the audio visualizer fails")
+        Self.logger.error("Visualizer profile image load failed: \(error.localizedDescription, privacy: .public)")
       }
-      return String(localized: "Failed to load profile image", comment: "Error when loading the avatar image for the audio visualizer fails")
+      return String(
+        localized: "Couldn’t load the profile image for the visualizer. Try again.",
+        comment: "Error when loading the avatar image for the audio visualizer fails")
     case .diskSpaceInsufficient:
       return String(localized: "Insufficient disk space for video generation", comment: "Error when device does not have enough free storage to generate visualizer video")
     case .memoryPressure:

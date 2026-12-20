@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -205,7 +206,7 @@ struct SmartFiltersManagementView: View {
     if let resolved = actorNamesByDID[actorDID] {
       return resolved
     }
-    if actorDID == appState.userDID {
+    if actorDID == appState.userDID || actorDID == FeedFilterRule.legacyEveryoneTarget {
       return String(localized: "All accounts in Home", comment: "Scope label when a Smart Filter targets all accounts in the Home feed")
     }
     return actorDID
@@ -223,7 +224,11 @@ struct SmartFiltersManagementView: View {
     guard let client = appState.atProtoClient else { return }
     let unresolvedDIDs = Array(
       Set(rules.map(\.targetActorDID))
-        .filter { $0 != appState.userDID && actorNamesByDID[$0] == nil }
+        .filter {
+          $0 != appState.userDID
+            && $0 != FeedFilterRule.legacyEveryoneTarget
+            && actorNamesByDID[$0] == nil
+        }
     )
     guard !unresolvedDIDs.isEmpty else { return }
     let actors = unresolvedDIDs.prefix(25).compactMap { try? ATIdentifier(string: $0) }
@@ -251,7 +256,12 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to update Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "update this filter", comment: "Action phrase when toggling a Smart Filter rule fails")
+      )
     }
   }
 
@@ -266,7 +276,12 @@ struct SmartFiltersManagementView: View {
         kind: .deleted(rule)
       )
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to delete Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this filter", comment: "Action phrase when deleting a Smart Filter rule fails")
+      )
     }
   }
 
@@ -300,7 +315,12 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
+        .error("Failed to undo Smart Filter change: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "undo this change", comment: "Action phrase when undoing a Smart Filter change fails")
+      )
     }
   }
 }
@@ -327,7 +347,7 @@ private struct SmartFilterRuleRow: View {
     HStack(alignment: .top, spacing: Space.md) {
       Button(action: onEdit) {
         VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: rule.rawText)
+          Text(verbatim: rule.displayText)
             .appFont(AppTextRole.body.weight(.medium))
             .foregroundStyle(rule.isEnabled ? theme.text(.primary) : theme.text(.secondary))
             .multilineTextAlignment(.leading)
@@ -370,7 +390,7 @@ private struct SmartFilterRuleRow: View {
         Text("Enable Smart Filter")
       }
       .labelsHidden()
-      .accessibilityLabel(Text("Enable filter \(rule.rawText)", comment: "Accessibility label for Smart Filter toggle; variable is rule text"))
+      .accessibilityLabel(Text("Enable filter \(rule.displayText)", comment: "Accessibility label for Smart Filter toggle; variable is rule text"))
     }
     .padding(.vertical, Space.xs)
   }
@@ -379,9 +399,9 @@ private struct SmartFilterRuleRow: View {
 private struct SmartFiltersInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }
@@ -389,9 +409,9 @@ private struct SmartFiltersInlineTitleModifier: ViewModifier {
 private struct SmartFiltersListStyleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.listStyle(.insetGrouped)
+      content.listStyle(.insetGrouped)
     #else
-    content.listStyle(.inset)
+      content.listStyle(.inset)
     #endif
   }
 }

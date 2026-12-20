@@ -1,5 +1,7 @@
 # MLS API Client Documentation
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Overview
 
 The `MLSAPIClient` is a Swift client for interacting with the Catbird MLS (Message Layer Security) API. It provides end-to-end encrypted messaging capabilities following the MLS protocol specification.

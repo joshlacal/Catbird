@@ -3,12 +3,13 @@ import CatbirdMLSCore
 import Foundation
 import LocalAuthentication
 import OSLog
-#if DEBUG
-@_spi(Fixtures) import Petrel
-#else
-import Petrel
-#endif
 import SwiftUI
+
+#if DEBUG
+  @_spi(Fixtures) import Petrel
+#else
+  import Petrel
+#endif
 
 /// Represents the current state of authentication
 enum AuthState: Equatable {
@@ -496,20 +497,25 @@ struct AuthLogger: Sendable {
 
 /// Injectable dependency overrides for AuthenticationManager unit testing.
 public struct AuthenticationDependencyOverrides: Sendable {
-  public var startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)?
+  public var startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)?
+  public var startSignUp: (@Sendable (ATProtoClient, URL) async throws -> URL)?
   public var handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)?
   public var switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)?
+  /// Receives the diagnostic for a failed gateway sign-in callback in place of telemetry.
+  var reportGatewaySignInFailure: (@Sendable (GatewaySignInFailureClass) -> Void)?
 
   public init(
-    startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)? = nil,
+    startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)? = nil,
+    startSignUp: (@Sendable (ATProtoClient, URL) async throws -> URL)? = nil,
     handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)? = nil,
     switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
     logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
     logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)? = nil
   ) {
     self.startOAuth = startOAuth
+    self.startSignUp = startSignUp
     self.handleOAuthCallback = handleOAuthCallback
     self.switchAccount = switchAccount
     self.logoutAccount = logoutAccount
@@ -563,6 +569,10 @@ final class AuthenticationManager: AuthProgressDelegate {
   @ObservationIgnored
   private var isAuthenticationCancelled = false
 
+  // Tracks whether an explicit OAuth login, re-auth, add-account, or sign-up flow is awaiting a callback
+  @ObservationIgnored
+  @MainActor private var hasActiveOAuthFlow = false
+
   // User information
   private(set) var handle: String?
 
@@ -600,14 +610,13 @@ final class AuthenticationManager: AuthProgressDelegate {
     return dids
   }
 
-  // Biometric authentication
-  private(set) var biometricAuthEnabled = false
+  // Biometric hardware, for labels and settings visibility. Whether App Lock is on, and
+  // whether the app is locked, belongs to AppStateManager.appLock (AppLockCoordinator).
   private(set) var biometricType: LABiometryType = .none
   private(set) var lastBiometricError: LAError?
 
   // OAuth configuration (centralized in CatbirdOAuthScopes; Spaces & Labyrinth scopes are requested progressively when opted in)
   internal let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
-
 
   // MARK: - Progressive Gateway Permissions
 
@@ -627,72 +636,79 @@ final class AuthenticationManager: AuthProgressDelegate {
     let task: Task<Void, Error>
   }
 
-/// Thread-safe cancellation-aware waiter that awaits a shared Task without cancelling it upon waiter cancellation.
-private final class CoalescedPermissionWaiter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<Void, Error>?
-  private var isResolved = false
+  /// Thread-safe cancellation-aware waiter that awaits a shared Task without cancelling it upon waiter cancellation.
+  private final class CoalescedPermissionWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var isResolved = false
 
-  func wait(for task: Task<Void, Error>) async throws {
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        self.lock.lock()
-        if Task.isCancelled || self.isResolved {
-          self.isResolved = true
+    func wait(for task: Task<Void, Error>) async throws {
+      try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+          self.lock.lock()
+          if Task.isCancelled || self.isResolved {
+            self.isResolved = true
+            self.lock.unlock()
+            continuation.resume(throwing: GatewayPermissionError.cancelled)
+            return
+          }
+          self.continuation = continuation
           self.lock.unlock()
-          continuation.resume(throwing: GatewayPermissionError.cancelled)
-          return
-        }
-        self.continuation = continuation
-        self.lock.unlock()
 
-        Task {
-          do {
-            try await task.value
-            self.resolve(with: .success(()))
-          } catch {
-            self.resolve(with: .failure(error))
+          Task {
+            do {
+              try await task.value
+              self.resolve(with: .success(()))
+            } catch {
+              self.resolve(with: .failure(error))
+            }
           }
         }
+      } onCancel: {
+        self.resolve(with: .failure(GatewayPermissionError.cancelled))
       }
-    } onCancel: {
-      self.resolve(with: .failure(GatewayPermissionError.cancelled))
     }
-  }
 
-  private func resolve(with result: Result<Void, Error>) {
-    lock.lock()
-    guard !isResolved else {
+    private func resolve(with result: Result<Void, Error>) {
+      lock.lock()
+      guard !isResolved else {
+        lock.unlock()
+        return
+      }
+      isResolved = true
+      let cont = continuation
+      continuation = nil
       lock.unlock()
-      return
-    }
-    isResolved = true
-    let cont = continuation
-    continuation = nil
-    lock.unlock()
-    if let cont {
-      switch result {
-      case .success:
-        cont.resume()
-      case .failure(let error):
-        cont.resume(throwing: error)
+      if let cont {
+        switch result {
+        case .success:
+          cont.resume()
+        case .failure(let error):
+          cont.resume(throwing: error)
+        }
       }
     }
   }
-}
 
   @ObservationIgnored
   private var inFlightPermission: InFlightPermissionRequest?
 
   /// An in-flight upgrade that asks for several scopes in one consent (encrypted chat).
+  private struct ScopeSetUpgrade {
+    let did: String
+    let scopes: Set<String>
+    let task: Task<Set<String>, Error>
+  }
+
   @ObservationIgnored
-  private var inFlightScopeSetUpgrade: Task<Set<String>, Error>?
+  private var inFlightScopeSetUpgrade: ScopeSetUpgrade?
 
   // Internal test / dependency injection hooks
   @ObservationIgnored
   var fetchGrantedScopesHook: ((_ did: String?) async throws -> Set<String>)?
   @ObservationIgnored
-  var startGatewayScopeUpgradeHook: ((_ requesting: Set<String>, _ expectedDID: String, _ callbackURL: URL) async throws -> URL)?
+  var startGatewayScopeUpgradeHook:
+    ((_ requesting: Set<String>, _ expectedDID: String, _ callbackURL: URL) async throws -> URL)?
   @ObservationIgnored
   var completeGatewayScopeUpgradeHook: ((_ callbackURL: URL, _ expectedDID: String) async throws -> Set<String>)?
 
@@ -708,9 +724,19 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Network clients can check this flag to fast-fail rather than making doomed requests.
   private(set) var isAuthInvalid: Bool = false
 
-  // Service DID configuration - can be customized before authentication
+  // Default service DIDs for a new client. A signed-in account's saved DIDs replace them.
   var customAppViewDID: String = "did:web:api.bsky.app#bsky_appview"
   var customChatDID: String = "did:web:api.bsky.chat#bsky_chat"
+
+  /// AppView and chat service DIDs chosen on the sign-in screen.
+  struct SignInServiceDIDs: Sendable, Equatable {
+    let appView: String
+    let chat: String
+  }
+
+  /// Service DIDs for the next `login(handle:)` only. Petrel saves them on the account the
+  /// sign-in completes for; `nil` keeps that account's saved DIDs (or the defaults for a new one).
+  var signInServiceDIDs: SignInServiceDIDs?
 
   // MARK: - Timeout Utility
 
@@ -770,15 +796,16 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     stateBroadcast.subscribe(startingWith: state)
   }
   #if DEBUG
-  nonisolated(unsafe) static var switchAccountOverride: (@Sendable (String) async throws -> (did: String, handle: String))?
+    nonisolated(unsafe) static var switchAccountOverride:
+      (@Sendable (String) async throws -> (did: String, handle: String))?
 
-  // Delays delivery of the SDK's real result without allowing tests to forge validation.
-  @ObservationIgnored
-  @MainActor var gatewaySessionFailureValidationDeliveryHook: ((Bool) async -> Void)?
+    // Delays delivery of the SDK's real result without allowing tests to forge validation.
+    @ObservationIgnored
+    @MainActor var gatewaySessionFailureValidationDeliveryHook: ((Bool) async -> Void)?
 
-  func resetDebounceForTesting() {
-    self.isHandlingAuthExpiration = false
-  }
+    func resetDebounceForTesting() {
+      self.isHandlingAuthExpiration = false
+    }
   #endif
 
   // MARK: - Auto-logout handling from Petrel
@@ -805,15 +832,16 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     guard state.userDID == context.did, let rejectedClient = client else { return }
     let validatedRevision = authSessionRevision
     #if DEBUG
-    if let hook = gatewaySessionFailureValidationDeliveryHook {
-      await hook(await rejectedClient.isCurrentGatewaySessionFailure(context))
-    }
+      if let hook = gatewaySessionFailureValidationDeliveryHook {
+        await hook(await rejectedClient.isCurrentGatewaySessionFailure(context))
+      }
     #endif
     let transition = GatewayRejectionTransition()
     let consumed = await rejectedClient.withCurrentGatewaySessionFailure(context) { @MainActor [self] in
       guard self.authSessionRevision == validatedRevision,
-            self.client === rejectedClient, self.state.userDID == context.did,
-            !self.isHandlingAuthExpiration else { return }
+        self.client === rejectedClient, self.state.userDID == context.did,
+        !self.isHandlingAuthExpiration
+      else { return }
 
       // Only synchronous UI state changes here. The SDK holds its credential mutation
       // gate through this callback, including any pending-candidate recovery promotion.
@@ -834,11 +862,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     guard consumed, transition.didExpire else { return }
 
     // Notification observers and asynchronous cleanup run after the SDK releases its gate.
-    NotificationCenter.default.post(name: .circleAccountInvalidated, object: nil,
+    NotificationCenter.default.post(
+      name: .circleAccountInvalidated, object: nil,
       userInfo: ["accountDID": context.did])
     await CircleFeedCache.shared.purge(accountDID: context.did)
     await CircleMediaLoader.shared.purge(accountDID: context.did)
     await CircleNotificationCache.shared.purge(accountDID: context.did)
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: context.did)
   }
 
   /// Legacy events carry no session-generation proof. Gateway expiry is accepted only
@@ -866,9 +896,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       // client whose selected account may have changed while this task suspended.
       if case .gateway = authMode { return false }
       guard self.autoLogoutDeferralDepth == 0,
-            self.authenticationContinuityEpoch == sourceEpoch,
-            self.client === client,
-            self.state.userDID == knownDID else { return false }
+        self.authenticationContinuityEpoch == sourceEpoch,
+        self.client === client,
+        self.state.userDID == knownDID
+      else { return false }
       do {
         _ = try await client.refreshToken()
         return false
@@ -910,9 +941,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         continue
       }
       guard client === sourceClient,
-            state.userDID == did,
-            !isHandlingAuthExpiration,
-            proofIsCurrent else { return }
+        state.userDID == did,
+        !isHandlingAuthExpiration,
+        proofIsCurrent
+      else { return }
 
       // No awaited work between the final continuity check and the state mutation.
       // In particular, do not unregister APNs through the mutable shared client or drain
@@ -938,6 +970,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       await CircleFeedCache.shared.purge(accountDID: did)
       await CircleMediaLoader.shared.purge(accountDID: did)
       await CircleNotificationCache.shared.purge(accountDID: did)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
       return
     }
   }
@@ -1104,6 +1137,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     advanceAuthSessionRevision()
     authenticationContinuityEpoch &+= 1
     logger.debug(.stateUpdated)
+    if case .unauthenticated = newState, let departingDID = state.userDID {
+      // Includes terminal expiry. Switching accounts goes through .initializing and
+      // keeps the suspended account's last confirmed grant for an offline return.
+      AppState.forgetGrantedOAuthScopes(for: departingDID)
+    }
     if case .authenticated = newState {
       // A sign-out explanation is stale once any account is signed in again.
       pendingAuthAlert = nil
@@ -1126,19 +1164,102 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   }
 
   #if DEBUG
+    @MainActor
+    func setClientForTesting(_ client: ATProtoClient?) {
+      replaceClient(client)
+    }
+
+    @MainActor
+    func setAuthenticatedForTesting(did: String, client: ATProtoClient? = nil) {
+      if let client = client {
+        replaceClient(client)
+      }
+      updateState(.authenticated(userDID: did))
+    }
+
+    @MainActor
+    var hasActiveOAuthFlowForTesting: Bool {
+      hasActiveOAuthFlow
+    }
+
+    @MainActor
+    func setActiveOAuthFlowForTesting(_ active: Bool) {
+      hasActiveOAuthFlow = active
+    }
+  #endif
+
+  // MARK: - Callback progress
+
+  /// The sign-in state from before the first of the callbacks being handled now.
+  ///
+  /// Callbacks can overlap (a link opened twice, a stale callback beside a real one), and each
+  /// shows progress while it runs. They share one baseline so that a later callback never takes an
+  /// earlier one's progress for the sign-in it has to leave alone.
+  private struct CallbackProgressBaseline {
+    let state: AuthState
+    var callbacksInFlight: Int
+    /// `authenticationContinuityEpoch` after the last progress a callback showed. If it has moved
+    /// since, something else (a sign-in, an error, a sign-out) owns the state.
+    var progressEpoch: UInt64
+  }
+
+  @ObservationIgnored
+  @MainActor private var callbackProgressBaseline: CallbackProgressBaseline?
+
   @MainActor
-  func setClientForTesting(_ client: ATProtoClient?) {
-    replaceClient(client)
+  private func beginCallbackProgress() {
+    if var baseline = callbackProgressBaseline {
+      baseline.callbacksInFlight += 1
+      callbackProgressBaseline = baseline
+    } else {
+      callbackProgressBaseline = CallbackProgressBaseline(
+        state: state,
+        callbacksInFlight: 1,
+        progressEpoch: authenticationContinuityEpoch
+      )
+    }
   }
 
   @MainActor
-  func setAuthenticatedForTesting(did: String, client: ATProtoClient? = nil) {
-    if let client = client {
-      replaceClient(client)
-    }
-    updateState(.authenticated(userDID: did))
+  private func showCallbackProgress(_ progress: AuthProgress) {
+    updateState(.authenticating(progress: progress))
+    callbackProgressBaseline?.progressEpoch = authenticationContinuityEpoch
   }
-  #endif
+
+  /// Ends one callback's progress. When the last callback in flight never matched a sign-in, the
+  /// state from before the first one comes back, unless something other than callback progress
+  /// has changed it since.
+  @MainActor
+  private func endCallbackProgress(restoringBaseline: Bool) {
+    guard var baseline = callbackProgressBaseline else { return }
+    baseline.callbacksInFlight -= 1
+    guard baseline.callbacksInFlight == 0 else {
+      callbackProgressBaseline = baseline
+      return
+    }
+    callbackProgressBaseline = nil
+    if restoringBaseline, authenticationContinuityEpoch == baseline.progressEpoch {
+      updateState(baseline.state)
+    }
+  }
+
+  @MainActor
+  private var canAcceptOAuthCallback: Bool {
+    if hasActiveOAuthFlow {
+      return true
+    }
+    switch state {
+    case .authenticating, .initializing, .unauthenticated:
+      return true
+    case .authenticated, .error:
+      return false
+    }
+  }
+
+  @MainActor
+  private func clearActiveOAuthFlow() {
+    hasActiveOAuthFlow = false
+  }
 
   /// Validate a DID coming from user input or client session state.
   private func validatedUserDID(_ rawDID: String, source: String) throws -> String {
@@ -1175,7 +1296,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       let appViewDID = self.customAppViewDID
       let chatDID = self.customChatDID
 
-#if DEBUG
+      #if DEBUG
         let newClient = await Task.detached(priority: .userInitiated) {
           let created = try? await ATProtoClient(
             oauthConfig: oauthCfg,
@@ -1189,21 +1310,21 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           await created?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
           return created
         }.value
-#else
-      let newClient = await Task.detached(priority: .userInitiated) {
-        let created = try? await ATProtoClient(
-          oauthConfig: oauthCfg,
-          namespace: "blue.catbird",
-          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-          userAgent: "Catbird/1.0",
-          bskyAppViewDID: appViewDID,
-          bskyChatDID: chatDID,
-          accessGroup: accessGroup
-        )
-        await created?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
-        return created
-      }.value
-#endif
+      #else
+        let newClient = await Task.detached(priority: .userInitiated) {
+          let created = try? await ATProtoClient(
+            oauthConfig: oauthCfg,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: appViewDID,
+            bskyChatDID: chatDID,
+            accessGroup: accessGroup
+          )
+          await created?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
+          return created
+        }.value
+      #endif
       // Update state on main actor
       replaceClient(newClient)
       // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
@@ -1220,25 +1341,29 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     } else {
       logger.info(.clientExists)
-      await client?.updateServiceDIDs(bskyAppViewDID: customAppViewDID, bskyChatDID: customChatDID)
+      // Keep the active account's saved service DIDs rather than resetting them to defaults.
+      if let client, let account = await client.getCurrentAccount() {
+        await client.updateServiceDIDs(
+          bskyAppViewDID: account.bskyAppViewDID, bskyChatDID: account.bskyChatDID)
+      }
     }
 
     #if DEBUG && canImport(Network) && canImport(Security)
-    // The local runtime gateway has no OAuth login: adopt the configured synthetic account's
-    // session, or refuse. Never fall through to a real login in fixture mode.
-    if CatbirdGatewayConfiguration.current.isRuntimeFixture {
-      guard let client, let session = DebugGatewayTransport.shared.activeAccount?.session else {
-        updateState(.error(message: "Runtime fixture session unavailable"))
-        return
+      // The local runtime gateway has no OAuth login: adopt the configured synthetic account's
+      // session, or refuse. Never fall through to a real login in fixture mode.
+      if CatbirdGatewayConfiguration.current.isRuntimeFixture {
+        guard let client, let session = DebugGatewayTransport.shared.activeAccount?.session else {
+          updateState(.error(message: "Runtime fixture session unavailable"))
+          return
+        }
+        do {
+          try await client.adoptFixtureGatewaySession(session)
+          advanceAuthSessionRevision()
+        } catch {
+          updateState(.error(message: "Runtime fixture session adoption failed: \(error)"))
+          return
+        }
       }
-      do {
-        try await client.adoptFixtureGatewaySession(session)
-        advanceAuthSessionRevision()
-      } catch {
-        updateState(.error(message: "Runtime fixture session adoption failed: \(error)"))
-        return
-      }
-    }
     #endif
 
     logger.debug(.checkingAuthState)
@@ -1258,12 +1383,12 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
 
     logger.debug(.checkingAuthState)
-//    if await client.hasValidSession() {
-//      let refreshSuccess = await refreshTokenWithRetry(client: client)
-//      if !refreshSuccess {
-//        logger.warning("Token refresh failed after retries; will verify session validity next")
-//      }
-//    }
+    //    if await client.hasValidSession() {
+    //      let refreshSuccess = await refreshTokenWithRetry(client: client)
+    //      if !refreshSuccess {
+    //        logger.warning("Token refresh failed after retries; will verify session validity next")
+    //      }
+    //    }
 
     let hasValidSession = await client.hasValidSession()
 
@@ -1340,7 +1465,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
             && [
               NSURLErrorTimedOut,
               NSURLErrorCannotConnectToHost,
-              NSURLErrorNetworkConnectionLost,
+              NSURLErrorNetworkConnectionLost
             ].contains(nsError.code)
           {
             if attempt < maxRetries {
@@ -1470,12 +1595,61 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func login(handle: String) async throws -> URL {
     logger.info(.oauthFlowStarted)
 
+    // The sign-in screen's choice applies to this sign-in only.
+    let serviceDIDs = signInServiceDIDs
+    signInServiceDIDs = nil
+
     currentAuthTask?.cancel()
     currentAuthTask = nil
     cancelInFlightPermissionUpgrade()
     isAuthenticationCancelled = false
+    hasActiveOAuthFlow = true
     updateState(.authenticating(progress: .resolvingHandle(handle: handle)))
 
+    let client = try await ensureClientInitializedForLogin()
+    return try await startOAuthWithRetry(
+      client: client,
+      identifier: handle,
+      serviceDIDs: serviceDIDs
+    )
+  }
+
+  /// Start PDS-direct OAuth sign-in against a chosen provider or validated custom PDS URL
+  /// without requiring a handle upfront.
+  @MainActor
+  func login(pdsURL: URL) async throws -> URL {
+    logger.info(.oauthFlowStarted)
+
+    // The sign-in screen's choice applies to this sign-in only.
+    let serviceDIDs = signInServiceDIDs
+    signInServiceDIDs = nil
+
+    currentAuthTask?.cancel()
+    currentAuthTask = nil
+    cancelInFlightPermissionUpgrade()
+    isAuthenticationCancelled = false
+
+    guard let normalizedURL = SignInIdentifierParser.parsePDSURL(pdsURL.absoluteString) else {
+      hasActiveOAuthFlow = false
+      let error = AuthError.invalidHandle
+      updateState(.error(message: Self.userFacingMessage(for: error)))
+      throw error
+    }
+
+    hasActiveOAuthFlow = true
+    updateState(.authenticating(progress: .fetchingMetadata(url: normalizedURL.absoluteString)))
+
+    let client = try await ensureClientInitializedForLogin()
+    return try await startOAuthWithRetry(
+      client: client,
+      identifier: normalizedURL.absoluteString,
+      serviceDIDs: serviceDIDs
+    )
+  }
+
+  /// Ensures `client` is initialized in gateway mode for an OAuth sign-in attempt.
+  @MainActor
+  private func ensureClientInitializedForLogin() async throws -> ATProtoClient {
     if client == nil {
       logger.info(.clientInitializing)
       #if targetEnvironment(simulator)
@@ -1485,47 +1659,54 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           suffix: "blue.catbird.shared")
       #endif
 
-        #if DEBUG
-          
-      replaceClient(try? await ATProtoClient(
-        oauthConfig: oauthConfig,
-        namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-        userAgent: "Catbird/1.0",
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID,
-        accessGroup: accessGroup
-      ))
-        
-        #else
-        replaceClient(try? await ATProtoClient(
-          oauthConfig: oauthConfig,
-          namespace: "blue.catbird",
-          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-          userAgent: "Catbird/1.0",
-          bskyAppViewDID: customAppViewDID,
-          bskyChatDID: customChatDID,
-          accessGroup: accessGroup
-        ))
-
-        #endif
+      #if DEBUG
+        replaceClient(
+          try? await ATProtoClient(
+            oauthConfig: oauthConfig,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: customAppViewDID,
+            bskyChatDID: customChatDID,
+            accessGroup: accessGroup
+          ))
+      #else
+        replaceClient(
+          try? await ATProtoClient(
+            oauthConfig: oauthConfig,
+            namespace: "blue.catbird",
+            authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+            userAgent: "Catbird/1.0",
+            bskyAppViewDID: customAppViewDID,
+            bskyChatDID: customChatDID,
+            accessGroup: accessGroup
+          ))
+      #endif
       await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
       // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
       await client?.setAuthProgressDelegate(self)
       await client?.setFailureDelegate(self)
       if let client = client { await client.setAuthenticationDelegate(self) }
-
     } else {
       logger.info(.clientExists)
-      await client?.updateServiceDIDs(bskyAppViewDID: customAppViewDID, bskyChatDID: customChatDID)
     }
 
     guard let client = client else {
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
     }
+    return client
+  }
 
+  /// Runs OAuth start with bounded retries for transient transport/5xx errors only.
+  @MainActor
+  private func startOAuthWithRetry(
+    client: ATProtoClient,
+    identifier: String,
+    serviceDIDs: SignInServiceDIDs?
+  ) async throws -> URL {
     do {
       var lastError: Error?
       let maxRetries = 3
@@ -1546,13 +1727,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
           let authURL = try await withTimeout(timeout: networkTimeout) {
             if let startOAuth = self.dependencyOverrides.startOAuth {
-              return try await startOAuth(client, handle, self.customAppViewDID, self.customChatDID)
+              return try await startOAuth(client, identifier, serviceDIDs?.appView, serviceDIDs?.chat)
             } else {
-              // Pass custom service DIDs to OAuth flow
+              // nil keeps the account's saved service DIDs; Petrel saves a chosen pair on the account.
               return try await client.startOAuthFlow(
-                identifier: handle,
-                bskyAppViewDID: self.customAppViewDID,
-                bskyChatDID: self.customChatDID
+                identifier: identifier,
+                bskyAppViewDID: serviceDIDs?.appView,
+                bskyChatDID: serviceDIDs?.chat
               )
             }
           }
@@ -1564,26 +1745,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           lastError = error
           self.logger.warning(.oauthFlowAttemptFailed)
 
-          if let nsError = error as NSError? {
-            if nsError.domain == NSURLErrorDomain
-              && [
-                NSURLErrorTimedOut,
-                NSURLErrorCannotConnectToHost,
-                NSURLErrorNetworkConnectionLost,
-              ].contains(nsError.code)
-            {
-              if attempt < maxRetries {
-                self.logger.info(.oauthFlowNetworkErrorRetrying)
-                try? await Task.sleep(nanoseconds: UInt64(attempt * 1_000_000_000))
-                continue
-              }
-            } else if nsError.code == 401 || nsError.code == 403 {
-              break
-            }
-          }
-          if attempt == maxRetries {
+          guard Self.shouldRetryOAuthStartError(error), attempt < maxRetries else {
             break
           }
+          self.logger.info(.oauthFlowNetworkErrorRetrying)
           try? await Task.sleep(nanoseconds: UInt64(attempt * 1_000_000_000))
         }
       }
@@ -1602,159 +1767,236 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         finalError = AuthError.unknown(error)
       }
 
+      hasActiveOAuthFlow = false
       logger.error(.oauthFlowFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
       throw finalError
     }
   }
 
+  /// Classifies whether an OAuth start error is a transient transport or HTTP 5xx failure
+  /// that should be retried. Client, handle, and DNS lookup errors fail immediately.
+  nonisolated static func shouldRetryOAuthStartError(_ error: Error) -> Bool {
+    if error is CancellationError { return false }
+
+    if let authError = error as? AuthError {
+      switch authError {
+      case .timeout:
+        return true
+      case .badResponse(let code):
+        return (500...599).contains(code)
+      case .networkError(let underlying), .unknown(let underlying):
+        return shouldRetryOAuthStartError(underlying)
+      case .gatewaySignInFailed(let failure):
+        return shouldRetryGatewayFailure(failure)
+      case .invalidHandle, .cancelled, .invalidCredentials, .invalidSession,
+        .clientNotInitialized, .invalidCallbackURL, .invalidUserDID,
+        .accountSwitchInProgress, .databaseDrainFailed:
+        return false
+      }
+    }
+
+    if let gatewayFailure = GatewaySignInFailure(error) {
+      return shouldRetryGatewayFailure(gatewayFailure)
+    }
+
+    if let networkError = error as? Petrel.NetworkError {
+      switch networkError {
+      case .responseError(let statusCode), .serverError(let statusCode, _):
+        return (500...599).contains(statusCode)
+      default:
+        return false
+      }
+    }
+
+    if let carrier = error as? HTTPStatusCarrying {
+      return (500...599).contains(carrier.httpStatusCode)
+    }
+
+    if let urlError = error as? URLError {
+      return isRetryableURLErrorCode(urlError.code.rawValue)
+    }
+
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain {
+      return isRetryableURLErrorCode(nsError.code)
+    }
+
+    return false
+  }
+
+  private nonisolated static func shouldRetryGatewayFailure(_ failure: GatewaySignInFailure) -> Bool {
+    switch failure {
+    case .httpStatus(let status):
+      return (500...599).contains(status)
+    case .transport(let urlErrorCode?):
+      return isRetryableURLErrorCode(urlErrorCode)
+    case .transport(nil), .hostLookupFailed, .preflightAddressRefused, .connectionAddressRefused,
+      .sessionUnusable, .callbackMalformed, .callbackRejected, .pendingStateMissing,
+      .pendingStateExpired, .pendingStateUnreadable:
+      return false
+    }
+  }
+
+  private nonisolated static func isRetryableURLErrorCode(_ code: Int) -> Bool {
+    switch code {
+    case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
+      return true
+    default:
+      return false
+    }
+  }
+
   // MARK: - E2E Testing Support
 
   #if DEBUG
-  /// Login with username/password for E2E testing only
-  /// This bypasses OAuth and uses direct password authentication (legacy mode)
-  /// - Parameters:
-  ///   - identifier: Username or handle
-  ///   - password: Password or app password
-  ///   - pdsURL: Optional PDS URL for custom domains (bypasses handle resolution)
-  @MainActor
-  func loginWithPasswordForE2E(identifier: String, password: String, pdsURL: URL? = nil) async throws {
-    cancelInFlightPermissionUpgrade()
-    logger.info(.e2ePasswordLoginStarted)
-    
-    updateState(.authenticating(progress: .initializingClient))
-    
-    // For E2E password login, we need a legacy-mode client (not gateway)
-    #if targetEnvironment(simulator)
-      let accessGroup: String? = nil
-    #else
-      let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
-        suffix: "blue.catbird.shared")
-    #endif
-    
-    // CRITICAL: Clear any existing E2E namespace keychain data to ensure fresh login
-    // This prevents stale sessions from interfering with E2E tests
-    // TEMPORARY: Using logger.error for E2E debugging (logs otherwise filtered)
-    logger.error(.e2eKeychainCleared)
-    clearE2EKeychainData(accessGroup: accessGroup)
-    
-    // Create a separate legacy-mode client for password auth
-    // If PDS URL is specified, use it directly as the base URL
-    let baseURL = pdsURL ?? URL(string: "https://bsky.social")!
-    logger.error(.e2eClientCreated)
-    logger.error(.e2eClientCreated)
-    let legacyClient: ATProtoClient
-    do {
-      legacyClient = try await ATProtoClient(
-        baseURL: baseURL,
-        oauthConfig: oauthConfig,
-        namespace: "blue.catbird.e2e",
-        authMode: .legacy,  // Use legacy mode for password auth
-        userAgent: "Catbird/1.0-E2E",
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID,
-        accessGroup: accessGroup
-      )
+    /// Login with username/password for E2E testing only
+    /// This bypasses OAuth and uses direct password authentication (legacy mode)
+    /// - Parameters:
+    ///   - identifier: Username or handle
+    ///   - password: Password or app password
+    ///   - pdsURL: Optional PDS URL for custom domains (bypasses handle resolution)
+    @MainActor
+    func loginWithPasswordForE2E(identifier: String, password: String, pdsURL: URL? = nil) async throws {
+      cancelInFlightPermissionUpgrade()
+      logger.info(.e2ePasswordLoginStarted)
+
+      updateState(.authenticating(progress: .initializingClient))
+
+      // For E2E password login, we need a legacy-mode client (not gateway)
+      #if targetEnvironment(simulator)
+        let accessGroup: String? = nil
+      #else
+        let accessGroup: String? = KeychainPlatformKeyStore.resolvedAccessGroup(
+          suffix: "blue.catbird.shared")
+      #endif
+
+      // CRITICAL: Clear any existing E2E namespace keychain data to ensure fresh login
+      // This prevents stale sessions from interfering with E2E tests
+      // TEMPORARY: Using logger.error for E2E debugging (logs otherwise filtered)
+      logger.error(.e2eKeychainCleared)
+      clearE2EKeychainData(accessGroup: accessGroup)
+
+      // Create a separate legacy-mode client for password auth
+      // If PDS URL is specified, use it directly as the base URL
+      let baseURL = pdsURL ?? URL(string: "https://bsky.social")!
       logger.error(.e2eClientCreated)
-    } catch {
-      logger.error(.e2eClientCreationFailed)
-      throw error
+      logger.error(.e2eClientCreated)
+      let legacyClient: ATProtoClient
+      do {
+        legacyClient = try await ATProtoClient(
+          baseURL: baseURL,
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird.e2e",
+          authMode: .legacy,  // Use legacy mode for password auth
+          userAgent: "Catbird/1.0-E2E",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        )
+        logger.error(.e2eClientCreated)
+      } catch {
+        logger.error(.e2eClientCreationFailed)
+        throw error
+      }
+
+      do {
+        updateState(.authenticating(progress: .creatingSession))
+        logger.error(.e2ePasswordLoginAttempt)
+        let accountInfo = try await legacyClient.loginWithPassword(
+          identifier: identifier,
+          password: password,
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID
+        )
+        logger.error(.e2ePasswordLoginSuccess)
+
+        let did = try validatedUserDID(accountInfo.did, source: "loginWithPasswordForE2E")
+        logger.info(.e2ePasswordLoginSuccess)
+
+        // Replace the main client with the authenticated legacy client
+        replaceClient(legacyClient)
+        // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
+        await client?.setAuthProgressDelegate(self)
+        await client?.setFailureDelegate(self)
+        await client?.setAuthenticationDelegate(self)
+
+        // Store handle
+        handle = accountInfo.handle
+        storeHandle(accountInfo.handle ?? identifier, for: did)
+
+        // Reset auth flags on successful login
+        isAuthInvalid = false
+        isHandlingAuthExpiration = false
+
+        updateState(.authenticated(userDID: did))
+
+      } catch {
+        // Log detailed error info
+        let nsError = error as NSError
+        logger.error(.e2ePasswordLoginFailed)
+        updateState(.error(message: error.localizedDescription))
+        throw error
+      }
     }
-    
-    do {
-      updateState(.authenticating(progress: .creatingSession))
-      logger.error(.e2ePasswordLoginAttempt)
-      let accountInfo = try await legacyClient.loginWithPassword(
-        identifier: identifier,
-        password: password,
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID
-      )
-      logger.error(.e2ePasswordLoginSuccess)
-      
-      let did = try validatedUserDID(accountInfo.did, source: "loginWithPasswordForE2E")
-      logger.info(.e2ePasswordLoginSuccess)
 
-      // Replace the main client with the authenticated legacy client
-      replaceClient(legacyClient)
-      // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
-      await client?.setAuthProgressDelegate(self)
-      await client?.setFailureDelegate(self)
-      await client?.setAuthenticationDelegate(self)
+    /// Clear E2E keychain namespace data to ensure fresh login
+    /// This removes any stored sessions, tokens, and DPoP keys for the E2E namespace
+    private func clearE2EKeychainData(accessGroup: String?) {
+      let e2eNamespace = "blue.catbird.e2e"
 
-      // Store handle
-      handle = accountInfo.handle
-      storeHandle(accountInfo.handle ?? identifier, for: did)
+      // Query to find all items that start with the E2E namespace
+      // The keychain stores items with kSecAttrAccount = "namespace.key"
+      var query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecMatchLimit as String: kSecMatchLimitAll,
+        kSecReturnAttributes as String: true
+      ]
 
-      // Reset auth flags on successful login
-      isAuthInvalid = false
-      isHandlingAuthExpiration = false
+      if let group = accessGroup {
+        query[kSecAttrAccessGroup as String] = group
+      }
 
-      updateState(.authenticated(userDID: did))
-      
-    } catch {
-      // Log detailed error info
-      let nsError = error as NSError
-      logger.error(.e2ePasswordLoginFailed)
-      updateState(.error(message: error.localizedDescription))
-      throw error
-    }
-  }
-  
-  /// Clear E2E keychain namespace data to ensure fresh login
-  /// This removes any stored sessions, tokens, and DPoP keys for the E2E namespace
-  private func clearE2EKeychainData(accessGroup: String?) {
-    let e2eNamespace = "blue.catbird.e2e"
-    
-    // Query to find all items that start with the E2E namespace
-    // The keychain stores items with kSecAttrAccount = "namespace.key"
-    var query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecMatchLimit as String: kSecMatchLimitAll,
-      kSecReturnAttributes as String: true
-    ]
-    
-    if let group = accessGroup {
-      query[kSecAttrAccessGroup as String] = group
-    }
-    
-    var result: CFTypeRef?
-    let status = KeychainSecItem.copyMatching(query as CFDictionary, &result)
-    
-    if status == errSecSuccess, let items = result as? [[String: Any]] {
-      for item in items {
-        if let account = item[kSecAttrAccount as String] as? String,
-           account.hasPrefix("\(e2eNamespace).") {
-          // Delete this item
-          var deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: account
-          ]
-          if let group = accessGroup {
-            deleteQuery[kSecAttrAccessGroup as String] = group
-          }
-          let deleteStatus = KeychainSecItem.delete(deleteQuery as CFDictionary)
-          if deleteStatus == errSecSuccess {
-            logger.info(.e2eKeychainDeletedItem)
+      var result: CFTypeRef?
+      let status = KeychainSecItem.copyMatching(query as CFDictionary, &result)
+
+      if status == errSecSuccess, let items = result as? [[String: Any]] {
+        for item in items {
+          if let account = item[kSecAttrAccount as String] as? String,
+            account.hasPrefix("\(e2eNamespace).")
+          {
+            // Delete this item
+            var deleteQuery: [String: Any] = [
+              kSecClass as String: kSecClassGenericPassword,
+              kSecAttrAccount as String: account
+            ]
+            if let group = accessGroup {
+              deleteQuery[kSecAttrAccessGroup as String] = group
+            }
+            let deleteStatus = KeychainSecItem.delete(deleteQuery as CFDictionary)
+            if deleteStatus == errSecSuccess {
+              logger.info(.e2eKeychainDeletedItem)
+            }
           }
         }
+      } else if status == errSecItemNotFound {
+        logger.info(.e2eKeychainNoItems)
+      } else {
+        logger.warning(.e2eKeychainQueryFailed)
       }
-    } else if status == errSecItemNotFound {
-      logger.info(.e2eKeychainNoItems)
-    } else {
-      logger.warning(.e2eKeychainQueryFailed)
     }
-  }
   #endif
 
   /// Handle the OAuth callback after web authentication with timeout support
   @MainActor
   func handleCallback(_ url: URL) async throws {
-    cancelInFlightPermissionUpgrade()
+    guard canAcceptOAuthCallback else {
+      logger.warning(.callbackUnexpectedState)
+      throw AuthError.invalidCallbackURL
+    }
+
     logger.info(.callbackProcessingStarted)
     logger.debug(.callbackURLDetails)
-    logger.debug(.callbackStateVerified)
-    updateState(.authenticating(progress: .exchangingTokens))
 
     if case .authenticating = state {
       logger.debug(.callbackStateVerified)
@@ -1762,8 +2004,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       logger.warning(.callbackUnexpectedState)
     }
 
+    cancelInFlightPermissionUpgrade()
+    beginCallbackProgress()
+    var leftSignInAlone = false
+    defer { endCallbackProgress(restoringBaseline: leftSignInAlone) }
+    showCallbackProgress(.exchangingTokens)
+
     guard let client = client else {
       logger.error(.callbackClientUnavailable)
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
@@ -1793,7 +2042,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           self.logger.error(.callbackImmediateAPIFailed)
         }
 
-        await self.updateState(.authenticating(progress: .creatingSession))
+        await self.showCallbackProgress(.creatingSession)
 
         self.logger.debug(.callbackSessionValid)
         let hasValidSession = await client.hasValidSession()
@@ -1802,7 +2051,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           throw AuthError.invalidSession
         }
         self.logger.debug(.callbackSessionValid)
-        await self.updateState(.authenticating(progress: .finalizing))
+        await self.showCallbackProgress(.finalizing)
 
         self.logger.debug(.callbackDIDResolved)
         let did = try self.validatedUserDID(
@@ -1810,6 +2059,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           source: "handleOAuthCallback"
         )
         self.logger.debug(.callbackDIDResolved)
+        await AppState.forgetGrantedOAuthScopes(for: did)
 
         self.logger.debug(.callbackHandleResolved)
         self.handle = try await client.getHandle()
@@ -1824,6 +2074,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         self.isHandlingAuthExpiration = false  // Reset debounce flag on successful auth
         self.isAuthInvalid = false  // Reset fast-fail flag on successful auth
         self.expiredAccountInfo = nil
+        await self.clearActiveOAuthFlow()
         await self.updateState(.authenticated(userDID: did))
       }
 
@@ -1848,39 +2099,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       // when it observes .authenticated state. No explicit switchAccount call needed here.
       self.logger.info(.callbackCompleted)
     } catch {
-      let finalError: AuthError
-      if error is CancellationError {
-        finalError = AuthError.cancelled
-      } else if case AuthError.timeout = error {
-        finalError = AuthError.timeout
-      } else if let authError = error as? AuthError {
-        finalError = authError
-      } else if let petrelAuth = error as? Petrel.AuthError {
-        switch petrelAuth {
-        case .cancelled:
-          finalError = .cancelled
-        case .timeout:
-          finalError = .timeout
-        case .invalidCallbackURL:
-          finalError = .invalidCallbackURL
-        case .invalidCredentials:
-          finalError = .invalidCredentials
-        case .tokenRefreshFailed:
-          finalError = .invalidSession
-        default:
-          finalError = .unknown(error)
-        }
-      } else if "\(type(of: error))".contains("GatewayError") && "\(error)".contains("invalidCallbackURL") {
-        finalError = .invalidCallbackURL
-      } else {
-        finalError = AuthError.unknown(error)
-      }
+      let finalError = Self.callbackFailure(from: error, isGatewayCallback: false)
 
-      if case .invalidCallbackURL = finalError {
+      if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid OAuth callback without cancelling in-flight login.")
+        leftSignInAlone = true
         throw finalError
       }
 
+      hasActiveOAuthFlow = false
       await client.cancelOAuthFlow()
       logger.error(.callbackFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
@@ -1888,12 +2115,49 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
   }
 
+  /// Reduces whatever a callback handler threw to the error the rest of the app sees.
+  ///
+  /// On the gateway path a failure Petrel can name keeps that name, so the alert and the
+  /// diagnostic say which step failed. On the direct OAuth path a gateway refusal can only be a
+  /// stray callback, which stays `invalidCallbackURL`.
+  static func callbackFailure(from error: Error, isGatewayCallback: Bool) -> AuthError {
+    // Whatever a cancelled callback task throws is the cancellation showing up in another form:
+    // a request cancelled in flight arrives as a wrapped transport error, not a CancellationError.
+    if error is CancellationError || Task.isCancelled { return .cancelled }
+    if let authError = error as? AuthError { return authError }
+    if let petrelAuth = error as? Petrel.AuthError {
+      switch petrelAuth {
+      case .cancelled: return .cancelled
+      case .timeout: return .timeout
+      case .invalidCallbackURL: return .invalidCallbackURL
+      case .invalidCredentials: return .invalidCredentials
+      case .tokenRefreshFailed: return .invalidSession
+      default: return .unknown(error)
+      }
+    }
+    if let failure = GatewaySignInFailure(error) {
+      if isGatewayCallback { return .gatewaySignInFailed(failure) }
+      if failure.leavesInFlightSignInAlone { return .invalidCallbackURL }
+    }
+    return .unknown(error)
+  }
+
+  /// One diagnostic per failed gateway callback. A cancellation is not a failure and sends nothing.
+  private func reportGatewayCallbackFailure(_ error: AuthError) {
+    guard let failureClass = GatewaySignInFailureClass(error) else { return }
+    (dependencyOverrides.reportGatewaySignInFailure ?? GatewaySignInTelemetry.report)(failureClass)
+  }
+
   /// Handle a gateway callback by atomically exchanging its one-time code.
   @MainActor
   func handleGatewayCallback(_ url: URL) async throws {
+    guard canAcceptOAuthCallback else {
+      logger.warning(.callbackUnexpectedState)
+      throw AuthError.invalidCallbackURL
+    }
+
     cancelInFlightPermissionUpgrade()
     logger.info(.gatewayCallbackProcessingStarted)
-    updateState(.authenticating(progress: .exchangingTokens))
 
     // Ensure client exists (cold start scenario)
     if client == nil {
@@ -1902,14 +2166,21 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
       guard client != nil else {
         logger.error(.gatewayCallbackClientUnavailable)
+        hasActiveOAuthFlow = false
         let error = AuthError.clientNotInitialized
+        reportGatewayCallbackFailure(error)
         updateState(.error(message: Self.userFacingMessage(for: error)))
         throw error
       }
     }
 
+    beginCallbackProgress()
+    var leftSignInAlone = false
+    defer { endCallbackProgress(restoringBaseline: leftSignInAlone) }
+    showCallbackProgress(.exchangingTokens)
+
     do {
-      updateState(.authenticating(progress: .creatingSession))
+      showCallbackProgress(.creatingSession)
 
       guard let activeClient = client else {
         throw AuthError.clientNotInitialized
@@ -1921,16 +2192,20 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       }
       advanceAuthSessionRevision()
 
-      updateState(.authenticating(progress: .finalizing))
+      showCallbackProgress(.finalizing)
 
       let accountInfo = await activeClient.getActiveAccountInfo()
       guard let resolvedUserDID = accountInfo.did else {
-        throw AuthError.unknown(NSError(domain: "AuthManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No account info after OAuth callback"]))
+        throw AuthError.unknown(
+          NSError(
+            domain: "AuthManager", code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "No account info after OAuth callback"]))
       }
       let userDID = try validatedUserDID(
         resolvedUserDID,
         source: "handleGatewayCallback"
       )
+      AppState.forgetGrantedOAuthScopes(for: userDID)
 
       self.handle = accountInfo.handle
       if let handle = self.handle {
@@ -1944,44 +2219,22 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       isHandlingAuthExpiration = false
       isAuthInvalid = false  // Reset fast-fail flag on successful auth
       expiredAccountInfo = nil
+      hasActiveOAuthFlow = false
 
       updateState(.authenticated(userDID: userDID))
 
       logger.info(.gatewayCallbackCompleted)
     } catch {
-      let finalError: AuthError
-      if error is CancellationError {
-        finalError = AuthError.cancelled
-      } else if case AuthError.timeout = error {
-        finalError = AuthError.timeout
-      } else if let authError = error as? AuthError {
-        finalError = authError
-      } else if let petrelAuth = error as? Petrel.AuthError {
-        switch petrelAuth {
-        case .cancelled:
-          finalError = .cancelled
-        case .timeout:
-          finalError = .timeout
-        case .invalidCallbackURL:
-          finalError = .invalidCallbackURL
-        case .invalidCredentials:
-          finalError = .invalidCredentials
-        case .tokenRefreshFailed:
-          finalError = .invalidSession
-        default:
-          finalError = .unknown(error)
-        }
-      } else if "\(type(of: error))".contains("GatewayError") && "\(error)".contains("invalidCallbackURL") {
-        finalError = .invalidCallbackURL
-      } else {
-        finalError = AuthError.unknown(error)
-      }
+      let finalError = Self.callbackFailure(from: error, isGatewayCallback: true)
+      reportGatewayCallbackFailure(finalError)
 
-      if case .invalidCallbackURL = finalError {
+      if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid gateway callback without cancelling in-flight login.")
+        leftSignInAlone = true
         throw finalError
       }
 
+      hasActiveOAuthFlow = false
       await client?.cancelOAuthFlow()
       logger.error(.gatewayCallbackFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
@@ -1990,6 +2243,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   }
   @MainActor
   func cancelGatewayOAuthFlow() async {
+    hasActiveOAuthFlow = false
     cancelInFlightPermissionUpgrade()
     await client?.cancelOAuthFlow()
   }
@@ -2001,6 +2255,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func logout(isManual: Bool = false) async {
     logger.info(.logoutStarted)
     let departingDID = state.userDID
+    hasActiveOAuthFlow = false
     isAuthenticationCancelled = false
     cancelInFlightPermissionUpgrade()
     updateState(.unauthenticated)
@@ -2020,6 +2275,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       await CircleFeedCache.shared.purge(accountDID: departingDID)
       await CircleMediaLoader.shared.purge(accountDID: departingDID)
       await CircleNotificationCache.shared.purge(accountDID: departingDID)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: departingDID)
     }
 
     // Note: AppStateManager calls this method, so we don't call back to avoid infinite loop
@@ -2047,7 +2303,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     replaceClient(nil)
     handle = nil
-    
+
     // For manual (user-initiated) logout, clear expiredAccountInfo to prevent
     // LoginView from auto-triggering re-authentication with prefilled credentials.
     // For auto-logout (session expiry), preserve expiredAccountInfo to enable
@@ -2074,6 +2330,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func resetError() {
     currentAuthTask?.cancel()
     currentAuthTask = nil
+    hasActiveOAuthFlow = false
     cancelInFlightPermissionUpgrade()
     if let client = client {
       Task {
@@ -2097,13 +2354,14 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   @MainActor
   func cancelInFlightPermissionUpgrade() {
     if let inFlight = inFlightPermission {
-      logger.info("Cancelling in-flight gateway permission upgrade for \(inFlight.permission.rawValue) (id: \(inFlight.id))")
+      logger.info(
+        "Cancelling in-flight gateway permission upgrade for \(inFlight.permission.rawValue) (id: \(inFlight.id))")
       inFlight.task.cancel()
       inFlightPermission = nil
     }
     if let inFlight = inFlightScopeSetUpgrade {
       logger.info("Cancelling in-flight gateway scope-set upgrade")
-      inFlight.cancel()
+      inFlight.task.cancel()
       inFlightScopeSetUpgrade = nil
     }
   }
@@ -2129,6 +2387,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       throw GatewayPermissionError.cancelled
     }
 
+    if AppStateManager.shared.authentication === self,
+      !AppStateManager.shared.allowsPermissionRequest(for: expectedDID)
+    {
+      throw GatewayPermissionError.stateChanged
+    }
     let expectedAppState = AppStateManager.shared.getState(for: expectedDID)
     let expectedAppStateUserDID = AppStateManager.shared.lifecycle.userDID
 
@@ -2151,7 +2414,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       throw GatewayPermissionError.cancelled
     }
 
-    if isSwitchingAccount {
+    if isSwitchingAccount
+      || (AppStateManager.shared.authentication === self
+        && !AppStateManager.shared.allowsPermissionRequest(for: snapshot.did))
+    {
       logger.error("Account switch began during permission upgrade")
       throw GatewayPermissionError.stateChanged
     }
@@ -2171,7 +2437,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     // Verify AppState lifecycle userDID is unchanged (including nil transitions)
     let currentLifecycleUserDID = AppStateManager.shared.lifecycle.userDID
     guard currentLifecycleUserDID == snapshot.appStateUserDID else {
-      logger.error("AppState lifecycle userDID changed during permission upgrade (expected \(String(describing: snapshot.appStateUserDID)), got \(String(describing: currentLifecycleUserDID)))")
+      logger.error(
+        "AppState lifecycle userDID changed during permission upgrade (expected \(String(describing: snapshot.appStateUserDID)), got \(String(describing: currentLifecycleUserDID)))"
+      )
       throw GatewayPermissionError.stateChanged
     }
 
@@ -2181,6 +2449,63 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       logger.error("AppState instance changed during permission upgrade")
       throw GatewayPermissionError.stateChanged
     }
+  }
+
+  @MainActor
+  private func currentGatewayGrants(for snapshot: GatewayPermissionContinuitySnapshot) async throws -> Set<String> {
+    let revision = authSessionRevision
+    let currentScopes: Set<String>
+    do {
+      if let hook = fetchGrantedScopesHook {
+        currentScopes = try await hook(snapshot.did)
+      } else {
+        currentScopes = try await snapshot.client.fetchGrantedScopes(for: snapshot.did)
+      }
+    } catch {
+      if revision == authSessionRevision, EncryptedSpacePermissions.sessionRejected(error) {
+        try validatePermissionContinuity(against: snapshot)
+        AppState.forgetGrantedOAuthScopes(for: snapshot.did)
+      }
+      if Task.isCancelled || error is CancellationError {
+        throw GatewayPermissionError.cancelled
+      }
+      throw error
+    }
+
+    // Validate continuity snapshot before already-granted return
+    try validatePermissionContinuity(against: snapshot)
+
+    guard revision == authSessionRevision else { throw GatewayPermissionError.stateChanged }
+    snapshot.appState?.recordGrantedOAuthScopes(currentScopes)
+    return currentScopes
+  }
+
+  /// The Circle and its recovery mailbox are protected by different permissions.
+  /// A live read must succeed before we ask for either, so an outage cannot trigger consent.
+  @MainActor
+  func ensureEncryptedCirclePermissions(
+    present: @escaping @MainActor (URL) async throws -> URL
+  ) async throws {
+    let snapshot = try capturePermissionContinuitySnapshot()
+    let current = try await currentGatewayGrants(for: snapshot)
+    let required = EncryptedSpacePermissions.encryptedCircle
+    let missing = EncryptedSpacePermissions.missing(required, in: current, for: snapshot.did)
+    guard !missing.isEmpty else {
+      await snapshot.appState?.refreshChatEligibility(current)
+      try validatePermissionContinuity(against: snapshot)
+      return
+    }
+    let granted = try await requestGatewayScopes(
+      EncryptedSpacePermissions.chatUpgrade(missing, granted: current, for: snapshot.did),
+      label: "encrypted Circles",
+      present: present
+    )
+    try validatePermissionContinuity(against: snapshot)
+    guard GatewayScopeGrantMatching.grants(granted, coverAll: required, accountDID: snapshot.did) else {
+      throw GatewayPermissionError.permissionDenied
+    }
+    await snapshot.appState?.refreshChatEligibility(granted)
+    try validatePermissionContinuity(against: snapshot)
   }
 
   /// Ensures that the specified gateway permission is granted for the currently authenticated user.
@@ -2206,25 +2531,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     let snapshot = try capturePermissionContinuitySnapshot()
 
     // 2. Fetch granted scopes (throwing - transport errors throw and never mean an empty grant)
-    let currentScopes: Set<String>
-    do {
-      if let hook = fetchGrantedScopesHook {
-        currentScopes = try await hook(snapshot.did)
-      } else {
-        currentScopes = try await snapshot.client.fetchGrantedScopes(for: snapshot.did)
-      }
-    } catch {
-      if Task.isCancelled || error is CancellationError {
-        throw GatewayPermissionError.cancelled
-      }
-      throw error
-    }
-
-    // Validate continuity snapshot before already-granted return
-    try validatePermissionContinuity(against: snapshot)
+    let currentScopes = try await currentGatewayGrants(for: snapshot)
 
     // 3. Skip browser if grant present
-    if currentScopes.contains(permission.rawValue) {
+    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: currentScopes) {
       logger.info("Gateway permission \(permission.rawValue) is already granted for \(snapshot.did)")
       return
     }
@@ -2253,7 +2564,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         }
         return
       } else {
-        logger.warning("Rejecting concurrent permission request for \(permission.rawValue) (active: \(existing.permission.rawValue))")
+        logger.warning(
+          "Rejecting concurrent permission request for \(permission.rawValue) (active: \(existing.permission.rawValue))"
+        )
         throw GatewayPermissionError.alreadyInProgress
       }
     }
@@ -2269,6 +2582,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       guard let self = self else { throw GatewayPermissionError.clientUnavailable }
       try await self.performGatewayScopeUpgrade(
         permission: permission,
+        currentScopes: currentScopes,
         snapshot: snapshot,
         present: present
       )
@@ -2309,18 +2623,20 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   @MainActor
   private func performGatewayScopeUpgrade(
     permission: GatewayPermission,
+    currentScopes: Set<String>,
     snapshot: GatewayPermissionContinuitySnapshot,
     present: @MainActor (URL) async throws -> URL
   ) async throws {
     let grantedScopes = try await performGatewayScopeUpgrade(
-      scopes: [permission.rawValue],
+      scopes: EncryptedSpacePermissions.replacements(in: currentScopes, for: snapshot.did).union([permission.rawValue]),
       label: permission.rawValue,
       snapshot: snapshot,
       present: present
     )
 
     // Verify actual returned grant contains requested permission
-    guard grantedScopes.contains(permission.rawValue) else {
+    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: grantedScopes) else {
       logger.error("Returned scopes missing requested permission \(permission.rawValue): \(grantedScopes)")
       throw GatewayPermissionError.missingGrantedScope(permission)
     }
@@ -2387,10 +2703,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         throw GatewayPermissionError.cancelled
       }
       #if canImport(AuthenticationServices)
-      if let asError = error as? ASWebAuthenticationSessionError, asError.code == .canceledLogin {
-        logger.info("Gateway permission upgrade ASWebAuthenticationSession cancelled by user for \(label)")
-        throw GatewayPermissionError.cancelled
-      }
+        if let asError = error as? ASWebAuthenticationSessionError, asError.code == .canceledLogin {
+          logger.info("Gateway permission upgrade ASWebAuthenticationSession cancelled by user for \(label)")
+          throw GatewayPermissionError.cancelled
+        }
       #endif
       if let authError = error as? AuthError, authError == .cancelled {
         logger.info("Gateway permission upgrade AuthError.cancelled for \(label)")
@@ -2442,7 +2758,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     // Validate continuity snapshot after completion
     try validatePermissionContinuity(against: snapshot)
-
+    snapshot.appState?.recordGrantedOAuthScopes(grantedScopes)
     return grantedScopes
   }
 
@@ -2476,9 +2792,12 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
 
     let upgradeTask: Task<Set<String>, Error>
-    if let existing = inFlightScopeSetUpgrade, !existing.isCancelled {
+    if let existing = inFlightScopeSetUpgrade, !existing.task.isCancelled {
+      guard existing.did == snapshot.did, existing.scopes == scopes else {
+        throw GatewayPermissionError.alreadyInProgress
+      }
       logger.info("Sharing the in-flight scope-set upgrade for \(label)")
-      upgradeTask = existing
+      upgradeTask = existing.task
     } else {
       upgradeTask = Task { @MainActor [weak self] () -> Set<String> in
         guard let self else { throw GatewayPermissionError.clientUnavailable }
@@ -2489,16 +2808,17 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
           present: present
         )
       }
-      inFlightScopeSetUpgrade = upgradeTask
+      inFlightScopeSetUpgrade = ScopeSetUpgrade(did: snapshot.did, scopes: scopes, task: upgradeTask)
     }
     defer {
-      if inFlightScopeSetUpgrade == upgradeTask {
+      if inFlightScopeSetUpgrade?.task == upgradeTask {
         inFlightScopeSetUpgrade = nil
       }
     }
 
     do {
       let grantedScopes = try await upgradeTask.value
+      try validatePermissionContinuity(against: snapshot)
       logger.info("Gateway scope-set upgrade finished for \(label)")
       return grantedScopes
     } catch {
@@ -2545,13 +2865,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   // MARK: - Handle Storage
 
   #if DEBUG
-  nonisolated(unsafe) private static var ephemeralHandles: [String: String] = [:]
-  nonisolated(unsafe) private static var ephemeralAccountOrder: [String] = []
-  nonisolated(unsafe) private static var ephemeralProfileData: [String: [String: String?]] = [:]
+    nonisolated(unsafe) private static var ephemeralHandles: [String: String] = [:]
+    nonisolated(unsafe) private static var ephemeralAccountOrder: [String] = []
+    nonisolated(unsafe) private static var ephemeralProfileData: [String: [String: String?]] = [:]
 
-  private var isE2EMode: Bool {
-    ProcessInfo.processInfo.arguments.contains("--e2e-mode")
-  }
+    private var isE2EMode: Bool {
+      ProcessInfo.processInfo.arguments.contains("--e2e-mode")
+    }
   #endif
 
   /// Records a local handle transition for the currently authenticated account.
@@ -2642,10 +2962,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
 
     #if DEBUG
-    if isE2EMode {
-      Self.ephemeralHandles[did] = loginHandle
-      return
-    }
+      if isE2EMode {
+        Self.ephemeralHandles[did] = loginHandle
+        return
+      }
     #endif
 
     var handles = getStoredHandles()
@@ -2665,9 +2985,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Get all stored handles
   func getStoredHandles() -> [String: String] {
     #if DEBUG
-    if isE2EMode {
-      return Self.ephemeralHandles.compactMapValues { AccountInfo.loginHandleCandidate($0) }
-    }
+      if isE2EMode {
+        return Self.ephemeralHandles.compactMapValues { AccountInfo.loginHandleCandidate($0) }
+      }
     #endif
 
     guard let data = userDefaults.data(forKey: handleStorageKey),
@@ -2681,11 +3001,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Remove stored handle for a specific DID
   private func removeStoredHandle(for did: String) {
     #if DEBUG
-    if isE2EMode {
-      Self.ephemeralHandles.removeValue(forKey: did)
-      Self.ephemeralAccountOrder.removeAll { $0 == did }
-      return
-    }
+      if isE2EMode {
+        Self.ephemeralHandles.removeValue(forKey: did)
+        Self.ephemeralAccountOrder.removeAll { $0 == did }
+        return
+      }
     #endif
 
     var handles = getStoredHandles()
@@ -2704,9 +3024,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Get stored account order (array of DIDs)
   private func getAccountOrder() -> [String] {
     #if DEBUG
-    if isE2EMode {
-      return Self.ephemeralAccountOrder
-    }
+      if isE2EMode {
+        return Self.ephemeralAccountOrder
+      }
     #endif
 
     guard let data = userDefaults.data(forKey: accountOrderKey),
@@ -2720,10 +3040,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Save account order
   private func saveAccountOrder(_ order: [String]) {
     #if DEBUG
-    if isE2EMode {
-      Self.ephemeralAccountOrder = order
-      return
-    }
+      if isE2EMode {
+        Self.ephemeralAccountOrder = order
+        return
+      }
     #endif
 
     if let data = try? JSONEncoder().encode(order) {
@@ -2745,15 +3065,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     let profileData: [String: String?] = [
       "handle": AccountInfo.loginHandleCandidate(handle),
       "displayName": displayName,
-      "avatarURL": avatarURL?.absoluteString,
+      "avatarURL": avatarURL?.absoluteString
     ]
 
     #if DEBUG
-    if isE2EMode {
-      Self.ephemeralProfileData[did] = profileData
-      logger.debug(.profileDataCached)
-      return
-    }
+      if isE2EMode {
+        Self.ephemeralProfileData[did] = profileData
+        logger.debug(.profileDataCached)
+        return
+      }
     #endif
 
     if let data = try? JSONEncoder().encode(profileData) {
@@ -2767,15 +3087,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     handle: String?, displayName: String?, avatarURL: URL?
   )? {
     #if DEBUG
-    if ProcessInfo.processInfo.arguments.contains("--e2e-mode") {
-      if let profileData = Self.ephemeralProfileData[did] {
-        let handle = AccountInfo.loginHandleCandidate(profileData["handle"] as? String)
-        let displayName = profileData["displayName"] as? String
-        let avatarURL = (profileData["avatarURL"] as? String).flatMap { URL(string: $0) }
-        return (handle: handle, displayName: displayName, avatarURL: avatarURL)
+      if ProcessInfo.processInfo.arguments.contains("--e2e-mode") {
+        if let profileData = Self.ephemeralProfileData[did] {
+          let handle = AccountInfo.loginHandleCandidate(profileData["handle"] as? String)
+          let displayName = profileData["displayName"] as? String
+          let avatarURL = (profileData["avatarURL"] as? String).flatMap { URL(string: $0) }
+          return (handle: handle, displayName: displayName, avatarURL: avatarURL)
+        }
+        return nil
       }
-      return nil
-    }
     #endif
 
     let key = "cached_profile_\(did)"
@@ -2811,15 +3131,17 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     )
   }
 
-  /// Remove an account completely (including stored handle and on-disk/keychain MLS data)
+  /// Remove an account from the switcher. Keeps encrypted chats, Circle keys, and local history
+  /// on this device by default; pass `erasingChats: true` to retire the MLS device and wipe all
+  /// local data.
   @MainActor
-  func removeAccount(did: String) async throws {
+  func removeAccount(did: String, erasingChats: Bool = false) async throws {
     logger.info(.accountRemovalStarted)
 
     // Removing the signed-in account signs it out first, so no screen keeps using its suspended
     // services and the shared client never silently continues as another stored account.
     if case .authenticated(let currentDID) = state, currentDID == did {
-      await AppStateManager.shared.logout(isManual: true)
+      await AppStateManager.shared.logout(isManual: true, erasingChats: erasingChats)
       await ensureClientInitializedForAccountOperations()
     }
 
@@ -2829,8 +3151,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       userInfo: ["accountDID": did]
     )
 
-    // Clean up cached AppState and completely destroy all persistent MLS files, databases, and Keychain materials
-    try await AppStateManager.shared.removeAccount(did)
+    // Clean up cached AppState and either preserve or wipe persistent MLS and local data.
+    try await AppStateManager.shared.removeAccount(did, erasingChats: erasingChats)
+    AppState.forgetGrantedOAuthScopes(for: did)
 
     removeStoredHandle(for: did)
     if inFlightPermission?.did == did {
@@ -2849,6 +3172,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     await CircleFeedCache.shared.purge(accountDID: did)
     await CircleMediaLoader.shared.purge(accountDID: did)
     await CircleNotificationCache.shared.purge(accountDID: did)
+    await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
     await refreshAvailableAccounts()
   }
 
@@ -2916,6 +3240,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       )
     }
 
+    // The awaits above can span a sign-out or switch. Mark the account that is
+    // signed in now, so a refresh that began before logout can't republish it as active.
+    let activeDIDNow = state.userDID
+    for index in accountInfos.indices {
+      accountInfos[index].isActive = accountInfos[index].did == activeDIDNow
+    }
+
     // Apply custom ordering if available
     let savedOrder = getAccountOrder()
     if !savedOrder.isEmpty {
@@ -2960,29 +3291,31 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         suffix: "blue.catbird.shared")
     #endif
 
-      #if DEBUG
-    replaceClient(try? await ATProtoClient(
-      oauthConfig: oauthConfig,
-      namespace: "blue.catbird",
-      authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-      userAgent: "Catbird/1.0",
-      bskyAppViewDID: customAppViewDID,
-      bskyChatDID: customChatDID,
-      accessGroup: accessGroup
-    ))
-      #else
-      replaceClient(try? await ATProtoClient(
-        oauthConfig: oauthConfig,
-        namespace: "blue.catbird",
-        authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
-        userAgent: "Catbird/1.0",
-        bskyAppViewDID: customAppViewDID,
-        bskyChatDID: customChatDID,
-        accessGroup: accessGroup
-      ))
-      #endif
+    #if DEBUG
+      replaceClient(
+        try? await ATProtoClient(
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird",
+          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+          userAgent: "Catbird/1.0",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        ))
+    #else
+      replaceClient(
+        try? await ATProtoClient(
+          oauthConfig: oauthConfig,
+          namespace: "blue.catbird",
+          authMode: .gateway(try CatbirdGatewayConfiguration.petrelGateway(origin: AuthenticationManager.gatewayURL)),
+          userAgent: "Catbird/1.0",
+          bskyAppViewDID: customAppViewDID,
+          bskyChatDID: customChatDID,
+          accessGroup: accessGroup
+        ))
+    #endif
     await client?.networkService.setRequestIDHeader(name: "X-Catbird-Request-Id")
-      
+
     // P107: client init already validated session/credentials; redundant applicationDidBecomeActive removed
     await client?.setAuthProgressDelegate(self)
     await client?.setFailureDelegate(self)
@@ -3095,11 +3428,12 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: nil,
-        userInfo: ["accountDID": previousDID]
+        userInfo: ["accountDID": previousDID, "accountSwitch": true]
       )
       await CircleFeedCache.shared.purge(accountDID: previousDID)
       await CircleMediaLoader.shared.purge(accountDID: previousDID)
       await CircleNotificationCache.shared.purge(accountDID: previousDID)
+      await CircleKeyStoreRegistry.shared.invalidate(accountDID: previousDID)
     }
 
     cancelInFlightPermissionUpgrade()
@@ -3108,15 +3442,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       updateState(.initializing)
 
       #if DEBUG
-      if let override = Self.switchAccountOverride {
-        let (resolvedDID, resolvedHandle) = try await override(targetDID)
-        self.handle = resolvedHandle
-        updateState(.authenticated(userDID: resolvedDID))
-        logger.info(.accountSwitchSuccessful)
-        isSwitchingAccount = false
-        await refreshAvailableAccounts()
-        return
-      }
+        if let override = Self.switchAccountOverride {
+          let (resolvedDID, resolvedHandle) = try await override(targetDID)
+          self.handle = resolvedHandle
+          updateState(.authenticated(userDID: resolvedDID))
+          logger.info(.accountSwitchSuccessful)
+          isSwitchingAccount = false
+          await refreshAvailableAccounts()
+          return
+        }
       #endif
 
       logger.info(.accountSwitchClientSwitchCalled)
@@ -3182,11 +3516,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   @MainActor
   func addAccount(handle: String) async throws -> URL {
     cancelInFlightPermissionUpgrade()
+    hasActiveOAuthFlow = true
     logger.info(.addAccountStarted)
 
     await ensureClientInitializedForAccountOperations()
 
     guard let client = client else {
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
@@ -3195,13 +3531,18 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     do {
       try Task.checkCancellation()
       let authURL = try await withTimeout(timeout: networkTimeout) {
-        try await client.startOAuthFlow(identifier: handle)
+        if let startOAuth = self.dependencyOverrides.startOAuth {
+          return try await startOAuth(client, handle, nil, nil)
+        } else {
+          return try await client.startOAuthFlow(identifier: handle)
+        }
       }
       self.logger.debug(.addAccountOAuthURLGenerated)
 
       updateState(.authenticating(progress: .openingBrowser))
       return authURL
     } catch {
+      hasActiveOAuthFlow = false
       let finalError: AuthError
       if error is CancellationError {
         finalError = AuthError.cancelled
@@ -3225,8 +3566,20 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     guard let client else {
       throw AuthError.clientNotInitialized
     }
-    let authURL = try await client.startSignUpFlow(pdsURL: pdsURL)
-    return authURL
+    cancelInFlightPermissionUpgrade()
+    hasActiveOAuthFlow = true
+    do {
+      let authURL: URL
+      if let startSignUp = dependencyOverrides.startSignUp {
+        authURL = try await startSignUp(client, pdsURL)
+      } else {
+        authURL = try await client.startSignUpFlow(pdsURL: pdsURL)
+      }
+      return authURL
+    } catch {
+      hasActiveOAuthFlow = false
+      throw error
+    }
   }
   /// Get current active account info
   @MainActor
@@ -3240,16 +3593,15 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
   // MARK: - Biometric Authentication
 
-  /// Check if biometric authentication is available and configure it
+  /// Detects the biometric hardware type for labels and settings visibility.
   func configureBiometricAuthentication() async {
     #if DEBUG && os(macOS)
-    if CatbirdGatewayConfiguration.current.isRuntimeFixture {
-      await MainActor.run {
-        self.biometricType = .none
-        self.biometricAuthEnabled = false
+      if CatbirdGatewayConfiguration.current.isRuntimeFixture {
+        await MainActor.run {
+          self.biometricType = .none
+        }
+        return
       }
-      return
-    }
     #endif
     // Do work off the main actor
     let context = LAContext()
@@ -3257,48 +3609,18 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     let isAvailable = context.canEvaluatePolicy(
       .deviceOwnerAuthenticationWithBiometrics, error: &error)
     let detectedBiometryType: LABiometryType = isAvailable ? context.biometryType : .none
-    let preference = await getBiometricAuthPreference()
 
     await MainActor.run {
       self.biometricType = detectedBiometryType
       if isAvailable {
-        self.biometricAuthEnabled = preference
         self.logger.info(.biometricAuthAvailable)
       } else {
-        self.biometricAuthEnabled = false
         if error != nil {
           self.logger.warning(.biometricAuthNotAvailable)
         } else {
           self.logger.info(.biometricAuthNotAvailable)
         }
       }
-    }
-  }
-
-  /// Enable or disable biometric authentication
-  @MainActor
-  func setBiometricAuthEnabled(_ enabled: Bool) async {
-    lastBiometricError = nil
-
-    guard biometricType != .none else {
-      logger.warning(.biometricAuthNotAvailable)
-      return
-    }
-
-    if enabled {
-      let success = await authenticateWithBiometrics(
-        reason: "Enable biometric authentication for Catbird")
-      if success {
-        biometricAuthEnabled = true
-        await saveBiometricAuthPreference(enabled: true)
-        logger.info(.biometricAuthEnabled)
-      } else {
-        logger.warning(.biometricAuthEnableFailed)
-      }
-    } else {
-      biometricAuthEnabled = false
-      await saveBiometricAuthPreference(enabled: false)
-      logger.info(.biometricAuthDisabled)
     }
   }
 
@@ -3351,26 +3673,6 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       logger.error(.biometricAuthError)
       return false
     }
-  }
-
-  /// Quick authentication check for app unlock
-  @MainActor
-  func quickAuthenticationCheck() async -> Bool {
-    guard biometricAuthEnabled && biometricType != .none else {
-      return true  // No biometric auth required, proceed
-    }
-
-    return await authenticateWithBiometrics(reason: "Unlock Catbird", policy: .deviceOwnerAuthentication)
-  }
-
-  // MARK: - Biometric Preferences
-
-  private func getBiometricAuthPreference() async -> Bool {
-    return userDefaults.bool(forKey: "biometric_auth_enabled")
-  }
-
-  private func saveBiometricAuthPreference(enabled: Bool) async {
-    userDefaults.set(enabled, forKey: "biometric_auth_enabled")
   }
 
   // MARK: - AuthProgressDelegate
@@ -3443,7 +3745,9 @@ extension AuthenticationManager: AuthenticationDelegate {
         if self.pendingAuthAlert == nil {
           self.pendingAuthAlert = AuthAlert(
             title: String(localized: "Signed Out", comment: "Alert title when user session expired."),
-            message: String(localized: "Your session has expired. Please sign in again.", comment: "Alert message when user session expired.")
+            message: String(
+              localized: "Your session has expired. Please sign in again.",
+              comment: "Alert message when user session expired.")
           )
         }
       } else {
@@ -3477,9 +3781,12 @@ extension AuthenticationManager: AuthFailureDelegate {
 
     if isRetryable {
       if pendingAuthAlert == nil {
-        let message = String(localized: "Your server is temporarily unavailable. Try again shortly.", comment: "Alert message when PDS server is temporarily unavailable.")
+        let message = String(
+          localized: "Your server is temporarily unavailable. Try again shortly.",
+          comment: "Alert message when PDS server is temporarily unavailable.")
         pendingAuthAlert = AuthAlert(
-          title: String(localized: "Sign-In Unavailable", comment: "Alert title when PDS server is temporarily unavailable."),
+          title: String(
+            localized: "Sign-In Unavailable", comment: "Alert title when PDS server is temporarily unavailable."),
           message: message
         )
       }
@@ -3491,7 +3798,9 @@ extension AuthenticationManager: AuthFailureDelegate {
       } else if pendingAuthAlert == nil {
         pendingAuthAlert = AuthAlert(
           title: String(localized: "Signed Out", comment: "Alert title when session is no longer valid."),
-          message: String(localized: "Your session is no longer valid. Please sign in again.", comment: "Alert message when session is no longer valid.")
+          message: String(
+            localized: "Your session is no longer valid. Please sign in again.",
+            comment: "Alert message when session is no longer valid.")
         )
       }
     }
@@ -3506,7 +3815,8 @@ extension AuthenticationManager: AuthFailureDelegate {
       pendingAuthAlert = AuthAlert(
         title: String(localized: "Sign-In Paused", comment: "Alert title when authentication circuit breaker opens."),
         message: String(
-          localized: "We’re seeing repeated failures contacting your server. We’ll retry shortly, or you can sign in again now.",
+          localized:
+            "We’re seeing repeated failures contacting your server. We’ll retry shortly, or you can sign in again now.",
           comment: "Alert message when authentication circuit breaker opens."
         )
       )
@@ -3524,52 +3834,122 @@ extension AuthenticationManager {
       return userFacingMessage(forUnderlying: error)
     }
     switch authError {
-    case .networkError:
-      return String(localized: "Couldn’t reach the server. Check your connection and try again.", comment: "Sign-in error message when offline.")
+    case .networkError(let underlying):
+      if isHandleResolutionError(underlying) {
+        return handleResolutionFailureMessage
+      }
+      return String(
+        localized: "Couldn’t reach the server. Check your connection and try again.",
+        comment: "Sign-in error message when offline.")
     case .timeout:
-      return String(localized: "Signing in took too long. Try again.", comment: "Sign-in error message when request times out.")
+      return String(
+        localized: "Signing in took too long. Try again.", comment: "Sign-in error message when request times out.")
+    case .badResponse(let code) where code == 400 || code == 404:
+      return handleResolutionFailureMessage
     case .badResponse(let code) where code == 429:
-      return String(localized: "Too many attempts. Wait a moment and try again.", comment: "Sign-in error message when rate-limited.")
+      return String(
+        localized: "Too many attempts. Wait a moment and try again.",
+        comment: "Sign-in error message when rate-limited.")
     case .badResponse(let code) where code >= 500:
-      return String(localized: "Your server is having trouble right now. Try again in a moment.", comment: "Sign-in error message for 5xx server failure.")
+      return String(
+        localized: "Your server is having trouble right now. Try again in a moment.",
+        comment: "Sign-in error message for 5xx server failure.")
     case .badResponse:
-      return String(localized: "Your server couldn’t finish signing you in. Try again.", comment: "Sign-in error message for rejected server response.")
+      return String(
+        localized: "Your server couldn’t finish signing you in. Try again.",
+        comment: "Sign-in error message for rejected server response.")
     case .invalidHandle:
-      return String(localized: "That handle doesn’t look right. Check it and try again.", comment: "Sign-in error message for malformed handle.")
+      return handleResolutionFailureMessage
     case .invalidSession:
-      return String(localized: "Your session has expired. Sign in again to continue.", comment: "Sign-in error message for expired session.")
+      return String(
+        localized: "Your session has expired. Sign in again to continue.",
+        comment: "Sign-in error message for expired session.")
     case .invalidCredentials:
-      return String(localized: "Sign-in didn’t finish. Check your details and try again.", comment: "Sign-in error message for invalid credentials.")
+      return String(
+        localized: "Sign-in didn’t finish. Check your details and try again.",
+        comment: "Sign-in error message for invalid credentials.")
     case .accountSwitchInProgress:
-      return String(localized: "Another account is still switching. Try again in a moment.", comment: "Sign-in error message when account switch is in progress.")
+      return String(
+        localized: "Another account is still switching. Try again in a moment.",
+        comment: "Sign-in error message when account switch is in progress.")
     case .databaseDrainFailed:
-      return String(localized: "Couldn’t safely close the database. Restart the app and try again.", comment: "Sign-in error message when database drain fails.")
+      return String(
+        localized: "Couldn’t safely close the database. Restart the app and try again.",
+        comment: "Sign-in error message when database drain fails.")
     case .cancelled:
       return String(localized: "Sign-in was canceled.", comment: "Sign-in message when user cancels login.")
     case .unknown(let underlying):
       return userFacingMessage(forUnderlying: underlying)
+    case .gatewaySignInFailed(let failure):
+      return failure.userFacingMessage
     case .clientNotInitialized, .invalidCallbackURL, .invalidUserDID:
       return String(localized: "Sign-in didn’t finish. Try again.", comment: "Generic fallback sign-in error message.")
     }
+  }
+
+  private static var handleResolutionFailureMessage: String {
+    String(
+      localized: "We couldn’t find that handle. Check the spelling or sign in with your provider.",
+      comment: "Sign-in error message when handle lookup fails or the handle's domain cannot be found."
+    )
+  }
+
+  /// True for errors that indicate a handle or PDS domain lookup failed (DNS lookup failure
+  /// or HTTP 400/404 from handle resolution), rather than the user's device being offline.
+  private static func isHandleResolutionError(_ error: Error) -> Bool {
+    if GatewaySignInFailure(error) != nil {
+      return false
+    }
+    if let urlError = error as? URLError {
+      return urlError.code == .cannotFindHost || urlError.code == .dnsLookupFailed
+    }
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain {
+      return nsError.code == NSURLErrorCannotFindHost || nsError.code == NSURLErrorDNSLookupFailed
+    }
+    if let networkError = error as? Petrel.NetworkError {
+      switch networkError {
+      case .responseError(let statusCode), .serverError(let statusCode, _):
+        return statusCode == 400 || statusCode == 404
+      default:
+        return false
+      }
+    }
+    if let carrier = error as? HTTPStatusCarrying {
+      return carrier.httpStatusCode == 400 || carrier.httpStatusCode == 404
+    }
+    return false
   }
 
   private static func userFacingMessage(forUnderlying error: Error) -> String {
     if let authError = error as? AuthError {
       return userFacingMessage(for: authError)
     }
+    if isHandleResolutionError(error) {
+      return handleResolutionFailureMessage
+    }
     switch UserFacingError.kind(of: error) {
     case .offline:
-      return String(localized: "Couldn’t reach the server. Check your connection and try again.", comment: "Sign-in error message when offline.")
+      return String(
+        localized: "Couldn’t reach the server. Check your connection and try again.",
+        comment: "Sign-in error message when offline.")
     case .timedOut:
-      return String(localized: "Signing in took too long. Try again.", comment: "Sign-in error message when request times out.")
+      return String(
+        localized: "Signing in took too long. Try again.", comment: "Sign-in error message when request times out.")
     case .rateLimited:
-      return String(localized: "Too many attempts. Wait a moment and try again.", comment: "Sign-in error message when rate-limited.")
+      return String(
+        localized: "Too many attempts. Wait a moment and try again.",
+        comment: "Sign-in error message when rate-limited.")
     case .server:
-      return String(localized: "Your server is having trouble right now. Try again in a moment.", comment: "Sign-in error message for 5xx server failure.")
+      return String(
+        localized: "Your server is having trouble right now. Try again in a moment.",
+        comment: "Sign-in error message for 5xx server failure.")
     case .notFound:
-      return String(localized: "Couldn’t find that account. Check the handle and try again.", comment: "Sign-in error message when account handle is not found.")
+      return handleResolutionFailureMessage
     case .signInRequired:
-      return String(localized: "Your session has expired. Sign in again to continue.", comment: "Sign-in error message for expired session.")
+      return String(
+        localized: "Your session has expired. Sign in again to continue.",
+        comment: "Sign-in error message for expired session.")
     case .cancelled:
       return String(localized: "Sign-in was canceled.", comment: "Sign-in message when user cancels login.")
     case .notAllowed, .other:
@@ -3598,6 +3978,18 @@ enum AuthError: Error, LocalizedError {
   case databaseDrainFailed
   /// Received an empty, DID-formatted, or malformed handle.
   case invalidHandle
+  /// Finishing a sign-in through the gateway failed at a step Petrel could name.
+  case gatewaySignInFailed(GatewaySignInFailure)
+
+  /// True for a callback that never matched a sign-in in progress here (a stray, a replay, or one
+  /// that arrived too late). The handler rethrows it without cancelling the sign-in in flight.
+  var leavesInFlightSignInAlone: Bool {
+    switch self {
+    case .invalidCallbackURL: return true
+    case .gatewaySignInFailed(let failure): return failure.leavesInFlightSignInAlone
+    default: return false
+    }
+  }
 
   var errorDescription: String? {
     switch self {
@@ -3610,57 +4002,90 @@ enum AuthError: Error, LocalizedError {
     case .invalidCredentials:
       return String(localized: "Invalid credentials", comment: "Auth error description.")
     case .networkError(let error):
-      return String(localized: "Network error: \(error.localizedDescription)", comment: "Auth error description wrapping network error.")
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "sign in", comment: "Action phrase for auth network error.")
+      )
+        ?? String(
+          localized: "Couldn’t sign in. Check your connection and try again.",
+          comment: "Fallback auth error description for network error.")
     case .badResponse(let code):
       return String(localized: "Bad response code: \(code)", comment: "Auth error description with HTTP status code.")
     case .timeout:
-      return String(localized: "Authentication timed out. Please try again.", comment: "Auth error description when request times out.")
+      return String(
+        localized: "Authentication timed out. Please try again.",
+        comment: "Auth error description when request times out.")
     case .cancelled:
       return String(localized: "Authentication was cancelled", comment: "Auth error description when user cancels.")
     case .unknown(let error):
-      return String(localized: "Unknown error: \(error.localizedDescription)", comment: "Auth error description wrapping unknown error.")
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "complete sign-in", comment: "Action phrase for unknown auth error.")
+      )
+        ?? String(
+          localized: "Something went wrong while signing in. Try again.",
+          comment: "Fallback auth error description for unknown error.")
     case .invalidUserDID:
       return String(localized: "Received an invalid account identifier", comment: "Auth error description.")
     case .accountSwitchInProgress:
-      return String(localized: "Please wait for the current account switch to complete", comment: "Auth error description.")
+      return String(
+        localized: "Please wait for the current account switch to complete", comment: "Auth error description.")
     case .databaseDrainFailed:
-      return String(localized: "Could not safely close the database. Please restart the app and try again.", comment: "Auth error description.")
+      return String(
+        localized: "Could not safely close the database. Please restart the app and try again.",
+        comment: "Auth error description.")
     case .invalidHandle:
       return String(localized: "Received an invalid handle", comment: "Auth error description.")
+    case .gatewaySignInFailed(let failure):
+      return failure.userFacingMessage
     }
   }
 
   var failureReason: String? {
     switch self {
     case .clientNotInitialized:
-      return String(localized: "The authentication system has not been properly set up.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The authentication system has not been properly set up.", comment: "Auth error failure reason.")
     case .invalidSession:
-      return String(localized: "Your authentication session is no longer valid or has been corrupted.", comment: "Auth error failure reason.")
+      return String(
+        localized: "Your authentication session is no longer valid or has been corrupted.",
+        comment: "Auth error failure reason.")
     case .invalidCredentials:
-      return String(localized: "The provided username, password, or authentication token is incorrect.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The provided username, password, or authentication token is incorrect.",
+        comment: "Auth error failure reason.")
     case .networkError:
       return String(localized: "Unable to connect to the authentication server.", comment: "Auth error failure reason.")
     case .badResponse(let code) where code >= 500:
-      return String(localized: "The authentication server is experiencing technical difficulties.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The authentication server is experiencing technical difficulties.",
+        comment: "Auth error failure reason.")
     case .badResponse(let code) where code == 429:
-      return String(localized: "Too many authentication attempts. Rate limit exceeded.", comment: "Auth error failure reason.")
+      return String(
+        localized: "Too many authentication attempts. Rate limit exceeded.", comment: "Auth error failure reason.")
     case .badResponse(let code) where code >= 400:
-      return String(localized: "The authentication request was rejected by the server.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The authentication request was rejected by the server.", comment: "Auth error failure reason.")
     case .timeout:
-      return String(localized: "The authentication process took too long to complete.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The authentication process took too long to complete.", comment: "Auth error failure reason.")
     case .cancelled:
       return String(localized: "Authentication was cancelled by the user.", comment: "Auth error failure reason.")
     case .unknown:
-      return String(localized: "An unexpected error occurred during authentication.", comment: "Auth error failure reason.")
+      return String(
+        localized: "An unexpected error occurred during authentication.", comment: "Auth error failure reason.")
     case .invalidUserDID:
-      return String(localized: "The authentication response did not include a usable account identifier.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The authentication response did not include a usable account identifier.",
+        comment: "Auth error failure reason.")
     case .databaseDrainFailed:
       return String(
         localized: "The app couldn’t acquire exclusive access to the encrypted database to flush and close it safely.",
         comment: "Auth error failure reason."
       )
     case .invalidHandle:
-      return String(localized: "The handle is empty, malformed, or formatted as a DID.", comment: "Auth error failure reason.")
+      return String(
+        localized: "The handle is empty, malformed, or formatted as a DID.", comment: "Auth error failure reason.")
     default:
       return nil
     }
@@ -3669,35 +4094,57 @@ enum AuthError: Error, LocalizedError {
   var recoverySuggestion: String? {
     switch self {
     case .clientNotInitialized:
-      return String(localized: "Please restart the app. If the problem persists, contact support.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please restart the app. If the problem persists, contact support.",
+        comment: "Auth error recovery suggestion.")
     case .invalidSession:
-      return String(localized: "Please log out and log back in to refresh your session.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please log out and log back in to refresh your session.", comment: "Auth error recovery suggestion."
+      )
     case .invalidCredentials:
-      return String(localized: "Please check your username and password, then try again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please check your username and password, then try again.",
+        comment: "Auth error recovery suggestion.")
     case .networkError:
-      return String(localized: "Check your internet connection and try again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Check your internet connection and try again.", comment: "Auth error recovery suggestion.")
     case .badResponse(let code) where code >= 500:
-      return String(localized: "Please wait a moment and try again. If the problem persists, contact support.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please wait a moment and try again. If the problem persists, contact support.",
+        comment: "Auth error recovery suggestion.")
     case .badResponse(let code) where code == 429:
-      return String(localized: "Please wait a few minutes before trying to authenticate again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please wait a few minutes before trying to authenticate again.",
+        comment: "Auth error recovery suggestion.")
     case .badResponse(let code) where code >= 400:
-      return String(localized: "Check your login credentials and try again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Check your login credentials and try again.", comment: "Auth error recovery suggestion.")
     case .timeout:
-      return String(localized: "Please try again with a stable internet connection.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please try again with a stable internet connection.", comment: "Auth error recovery suggestion.")
     case .cancelled:
       return String(localized: "You can try logging in again when ready.", comment: "Auth error recovery suggestion.")
     case .unknown:
-      return String(localized: "Please try again or contact support if the problem persists.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please try again or contact support if the problem persists.",
+        comment: "Auth error recovery suggestion.")
     case .invalidUserDID:
-      return String(localized: "Sign in again to re-establish a valid account session.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Sign in again to re-establish a valid account session.", comment: "Auth error recovery suggestion.")
     case .accountSwitchInProgress:
-      return String(localized: "Wait a moment for the current account switch to finish, then try again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Wait a moment for the current account switch to finish, then try again.",
+        comment: "Auth error recovery suggestion.")
     case .databaseDrainFailed:
-      return String(localized: "Restart the app, then try switching accounts again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Restart the app, then try switching accounts again.", comment: "Auth error recovery suggestion.")
     case .invalidHandle:
-      return String(localized: "Please check the handle format and try again.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please check the handle format and try again.", comment: "Auth error recovery suggestion.")
     default:
-      return String(localized: "Please try again or contact support if the problem persists.", comment: "Auth error recovery suggestion.")
+      return String(
+        localized: "Please try again or contact support if the problem persists.",
+        comment: "Auth error recovery suggestion.")
     }
   }
 }
@@ -3722,6 +4169,8 @@ extension AuthError: Equatable {
       return (l as NSError) == (r as NSError)
     case (.unknown(let l), .unknown(let r)):
       return (l as NSError) == (r as NSError)
+    case (.gatewaySignInFailed(let l), .gatewaySignInFailed(let r)):
+      return l == r
     default:
       return false
     }
@@ -3764,7 +4213,9 @@ extension LABiometryType {
   var displayName: String {
     switch self {
     case .none:
-      return String(localized: "No biometric authentication", comment: "Biometric authentication type display name when none is available.")
+      return String(
+        localized: "No biometric authentication",
+        comment: "Biometric authentication type display name when none is available.")
     case .touchID:
       return String(localized: "Touch ID", comment: "Apple Touch ID biometric authentication display name.")
     case .faceID:

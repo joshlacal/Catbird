@@ -89,7 +89,13 @@ struct AddGroupMembersSheet: View {
         try await appState.chatManager.addGroupMembers(convoId: convoId, memberDIDs: members)
         dismiss()
       } catch {
-        errorMessage = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "GroupAdministration").error(
+          "Failed to add group members: \(error.localizedDescription, privacy: .public)")
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "add these members", comment: "Action phrase when adding members to a group chat fails")
+        )
       }
     }
   }
@@ -172,7 +178,12 @@ struct GroupJoinRequestsView: View {
     do {
       requests = try await appState.chatManager.listJoinRequests(convoId: convoId)
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "GroupAdministration").error(
+        "Failed to load group join requests: \(error.localizedDescription, privacy: .public)")
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "load join requests", comment: "Action phrase when loading group join requests fails")
+      )
     }
     isLoading = false
   }
@@ -190,7 +201,15 @@ struct GroupJoinRequestsView: View {
         }
         requests.removeAll { $0.requestedBy.did.didString() == memberDID }
       } catch {
-        errorMessage = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "GroupAdministration").error(
+          "Failed to resolve group join request (approve=\(approve)): \(error.localizedDescription, privacy: .public)")
+        let action =
+          approve
+          ? String(
+            localized: "approve this join request", comment: "Action phrase when approving a group join request fails")
+          : String(
+            localized: "decline this join request", comment: "Action phrase when rejecting a group join request fails")
+        errorMessage = UserFacingError.message(for: error, action: action)
       }
     }
   }

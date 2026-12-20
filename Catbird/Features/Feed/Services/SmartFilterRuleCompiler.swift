@@ -40,8 +40,8 @@ enum SmartFilterRuleCompiler {
         var kinds: Set<FeedFilterPostKind> = []
         var alternatives: [SemanticPredicate] = []
 
-        if normalized.contains("repost") {
-            roles = [.repostActor]
+        let mentionsReposts = normalized.contains("repost")
+        if mentionsReposts {
             kinds.insert(.repost)
         }
         if normalized.contains("quote post")
@@ -51,6 +51,14 @@ enum SmartFilterRuleCompiler {
         }
         if normalized.contains("repl") {
             kinds.insert(.reply)
+        }
+        if mentionsReposts {
+            // "Hide reposts from X" is about what X reposts; "replies and reposts" also covers X's own posts.
+            roles = kinds == [.repost] ? [.repostActor] : [.contentAuthor, .repostActor]
+        }
+        if mentionsReposts {
+            // "Hide reposts from X" is about what X reposts; "replies and reposts" also covers X's own posts.
+            roles = kinds == [.repost] ? [.repostActor] : [.contentAuthor, .repostActor]
         }
 
         let toneTerms: [(String, SemanticTone)] = [
@@ -66,7 +74,7 @@ enum SmartFilterRuleCompiler {
 
         let behaviorTerms: [(String, ObservablePostBehavior)] = [
             ("insult", .personalInsult), ("fighting", .activeConflict),
-            ("conflict", .activeConflict), ("sarcas", .sarcasm),
+            ("conflict", .activeConflict), ("argu", .activeConflict), ("sarcas", .sarcasm),
             ("solicit", .solicitation),
         ]
         for (term, behavior) in behaviorTerms where normalized.contains(term) {
@@ -186,9 +194,9 @@ enum SmartFilterRuleCompiler {
         switch behavior {
         case .hostility: return String(localized: "Hostility", comment: "Smart Filter behavior label")
         case .personalInsult: return String(localized: "Personal insults", comment: "Smart Filter behavior label")
-        case .activeConflict: return String(localized: "Active conflict", comment: "Smart Filter behavior label")
+        case .activeConflict: return String(localized: "Arguing", comment: "Smart Filter behavior label for posts that are part of an argument")
         case .sarcasm: return String(localized: "Sarcasm", comment: "Smart Filter behavior label")
-        case .solicitation: return String(localized: "Solicitation", comment: "Smart Filter behavior label")
+        case .solicitation: return String(localized: "Asking for things", comment: "Smart Filter behavior label for posts asking for money, follows or other things")
         }
     }
 

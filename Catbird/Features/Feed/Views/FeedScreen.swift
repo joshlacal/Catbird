@@ -9,7 +9,7 @@ struct FeedScreen: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   let uri: ATProtocolURI
   let onShowInHome: (() -> Void)?
@@ -23,7 +23,7 @@ struct FeedScreen: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedScreen")
 
   init(
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     uri: ATProtocolURI,
     initialGenerator: AppBskyFeedDefs.GeneratorView? = nil,
     initialTitle: String? = nil,
@@ -301,7 +301,7 @@ struct FeedScreen: View {
 
 /// Shared by the screen and its independently hosted collection header.
 @MainActor @Observable
-private final class FeedScreenMetadata {
+final class FeedScreenMetadata {
   private static let trendingDID = "did:plc:qrz3lhbyuxbeilrc6nekdqme"
   private static let trendingHandle = "trending.bsky.app"
 
@@ -514,7 +514,7 @@ private final class FeedScreenMetadata {
   }
 }
 
-private struct FeedScreenMetadataHeader: View {
+struct FeedScreenMetadataHeader: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   let uri: ATProtocolURI
@@ -661,8 +661,9 @@ extension EnvironmentValues {
   @Entry var feedHeaderView: AnyView? = nil
 }
 
+#if DEBUG
 #Preview("FeedScreen") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     FeedScreen(
       path: $path,
@@ -671,3 +672,4 @@ extension EnvironmentValues {
   }
   .previewWithAuthenticatedState()
 }
+#endif

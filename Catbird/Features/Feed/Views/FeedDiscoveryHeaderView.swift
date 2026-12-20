@@ -406,6 +406,7 @@ struct FeedDiscoveryHeaderView: View {
   }
 }
 
+#if DEBUG
 #Preview("Feed Discovery Header") {
   AsyncPreviewDataContent { appState in
     await PreviewData.popularFeeds(from: appState).first
@@ -419,3 +420,4 @@ struct FeedDiscoveryHeaderView: View {
     }
   }
 }
+#endif

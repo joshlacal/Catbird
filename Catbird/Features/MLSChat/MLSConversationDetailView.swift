@@ -41,21 +41,20 @@ struct MLSOrdinaryConversationDetailView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
+    @State private var smartReplyPreferenceRevision = 0
+
+    /// Off unless the active account turned on reply suggestions for encrypted chats.
+    private var smartReplyInEncryptedChats: Bool {
+      _ = smartReplyPreferenceRevision
+      return ChatSmartReplyPreference.allowsEncryptedChats(for: appState.userDID)
+    }
 
   let conversationId: String
 
-  @State private var dataSource: MLSConversationDataSource?
-  @State private var groupTitle: String?
-  @State private var groupDescription: String = ""
-  @State private var spaceURI: String?
-  @State private var memberDIDs: [String] = []
+  @State private var controller: MLSConversationDetailController
   @State private var showingGroupInfo = false
   @State private var showingLabyrinthSettings = false
   @State private var showingChatCheckup = false
-  @State private var isMuted = false
-  @State private var groupInfoError: String?
-  @State private var historyBackupEnabled: Bool?
-  @State private var isUpdatingHistoryBackup = false
   @State private var confirmingHistoryBackup = false
 
   // Resurrected inline composer, attachment pickers, edit session, & draft handoff
@@ -72,8 +71,6 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var pendingDraftText: String?
   @State private var shareAwaitingReplacement: PendingChatShare?
   @State private var showShareReplacement = false
-  @State private var pendingCreationStatus: PendingGroupCreationStatus?
-  @State private var isMutatingPendingCreation = false
 
   // In-conversation moderation & group admin sheets
   @State private var reportTarget: MLSModerationTarget?
@@ -84,19 +81,22 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var showingAddMembersSheet = false
 
   // Invite links, join requests & 1:1-to-group spin-out (`Spec §7.1`, `§7.4`)
-  @State private var inviteLinks: [InviteLinkInfo] = []
-  @State private var joinRequests: [JoinRequestInfo] = []
-  @State private var isInviteLinkAdmin = false
-  @State private var hasLocalConversationRow = true
   @State private var showingJoinRequestsSheet = false
   @State private var startGroupPrefill: EncryptedGroupPrefill?
   @State private var soloDMShareLink: MLSInviteRoutingLink?
+    @State private var showingDeviceManagementSheet = false
+    @State private var peerRepinTarget: MLSPeerRepinTarget?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSConversationDetail")
 
+  init(conversationId: String) {
+    self.conversationId = conversationId
+    _controller = State(initialValue: MLSConversationDetailController(conversationId: conversationId))
+  }
+
   /// Shared Chat tab navigation path so tapping a profile or post inside UnifiedChatView
   /// pushes onto the Chat tab stack and fires onDisappear (clearing active-convo state per PR #54).
-  private var chatNavigationPath: Binding<NavigationPath> {
+    private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
   }
 
@@ -105,10 +105,11 @@ struct MLSOrdinaryConversationDetailView: View {
   }
 
   private var showsComposer: Bool {
-    guard let dataSource,
-          dataSource.hasResolvedConsent,
-          !dataSource.isPendingRequest,
-          !dataSource.isRemovedFromGroup else {
+    guard let dataSource = controller.dataSource,
+      dataSource.hasResolvedConsent,
+      !dataSource.isPendingRequest,
+      !dataSource.isRemovedFromGroup
+    else {
       return false
     }
     return !SendBlockedNotice.hidesComposer(
@@ -120,7 +121,7 @@ struct MLSOrdinaryConversationDetailView: View {
   /// With history backup off, nothing is published for the account's other devices, so the
   /// erase reaches this device only.
   private var deleteForMeExplanation: String {
-    if historyBackupEnabled == false {
+    if controller.historyBackupEnabled == false {
       String(
         localized: "This erases the message and its attachments from this device. Others in the conversation will still have it.",
         comment: "Delete for Me confirmation body for an encrypted chat when history backup is off"
@@ -142,9 +143,9 @@ struct MLSOrdinaryConversationDetailView: View {
       && !dataSource.isLoading
       && !dataSource.isPendingRequest
       && dataSource.hasResolvedConsent
-      && hasLocalConversationRow
+      && controller.hasLocalConversationRow
       && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
-      && pendingCreationStatus == nil
+      && controller.pendingCreationStatus == nil
       && !appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
       && !SendBlockedNotice.hidesComposer(
         for: dataSource.conversationRecoveryState,
@@ -171,17 +172,18 @@ struct MLSOrdinaryConversationDetailView: View {
           systemImage: "lock.slash",
           description: Text("This conversation identifier is not a valid canonical MLS chat ID.")
         )
-      } else if let dataSource {
+      } else if let dataSource = controller.dataSource {
         UnifiedChatView(
           dataSource: dataSource,
           navigationPath: chatNavigationPath,
-          title: groupTitle ?? String(localized: "Encrypted Chat", comment: "Fallback navigation title for an unnamed MLS encrypted chat"),
+          title: headerTitle,
           kind: .encrypted,
           headerAvatar: AnyView(headerAvatar),
           onHeaderTap: { showingGroupInfo = true },
           composerConfig: makeComposerConfig(for: dataSource),
           onEditMessage: { message in
             guard message.canEdit else { return }
+            dataSource.replyTarget = nil
             editSession.begin(message)
           },
           onReportMessage: { message in
@@ -195,6 +197,11 @@ struct MLSOrdinaryConversationDetailView: View {
               displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
               messageId: message.id
             )
+          },
+          onReply: { message in
+            guard !message.isSystemMessage, message.canReply else { return }
+            editSession.cancel()
+            dataSource.replyTarget = message
           },
           onDeleteMessage: { message in
             guard message.canDeleteForMe else { return }
@@ -261,7 +268,7 @@ struct MLSOrdinaryConversationDetailView: View {
       }
     }
     .sheet(isPresented: $showingGroupInfo) {
-      groupInfoSheet.task { await refreshMetadata() }
+      groupInfoSheet.task { await controller.refreshMetadata(appState: appState) }
     }
     .sheet(isPresented: $showingChatCheckup) {
       NavigationStack {
@@ -275,8 +282,8 @@ struct MLSOrdinaryConversationDetailView: View {
       NavigationStack {
         MLSJoinRequestsQueueView(
           conversationId: conversationId,
-          requests: $joinRequests,
-          onRefresh: { await refreshInviteLinksAndRequests() }
+          requests: $controller.joinRequests,
+          onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
         )
         .catbirdSheetToolbar(cancelTitle: "Done", onCancel: { showingJoinRequestsSheet = false })
       }
@@ -291,7 +298,7 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(item: $soloDMShareLink) { inviteLink in
       MLSSoloSendViaBlueskySheet(
-        groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
+        groupTitle: controller.groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
         inviteLink: inviteLink
       )
       .applyAppStateEnvironment(appState)
@@ -321,7 +328,7 @@ struct MLSOrdinaryConversationDetailView: View {
         let dims = gif.media_formats.mp4?.dims
         let width = dims?.first
         let height = (dims?.count ?? 0) > 1 ? dims?[1] : nil
-        dataSource?.attachedEmbed = .gif(
+        controller.dataSource?.attachedEmbed = .gif(
           MLSGIFEmbed(
             tenorURL: "https://tenor.com/view/\(gif.id)",
             mp4URL: mp4URL,
@@ -336,17 +343,20 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(isPresented: $showingPostPicker) {
       MLSPostPickerView { post in
-        dataSource?.attachedEmbed = .post(PendingChatShare.makeMLSPostEmbed(from: post))
+        controller.dataSource?.attachedEmbed = .post(PendingChatShare.makeMLSPostEmbed(from: post))
         embedPreviewUIImage = nil
       }
     }
     .sheet(isPresented: $showingAddMembersSheet) {
       MLSAddGroupMembersSheet(
         conversationId: conversationId,
-        groupTitle: groupTitle ?? String(localized: "Encrypted Group", comment: "Fallback title when adding members to an encrypted group"),
-        existingMemberDIDs: Set(memberDIDs.map { MLSProfileEnricher.canonicalDID($0) } + [MLSProfileEnricher.canonicalDID(appState.userDID)]),
+        groupTitle: controller.groupTitle ?? String(localized: "Encrypted Group", comment: "Fallback title when adding members to an encrypted group"),
+        existingMemberDIDs: Set(
+          controller.memberDIDs.map { MLSProfileEnricher.canonicalDID($0) }
+            + [MLSProfileEnricher.canonicalDID(appState.userDID)]
+        ),
         onMembersUpdated: {
-          await refreshMetadata()
+          await controller.refreshMetadata(appState: appState)
           await appState.loadMLSConversations()
         }
       )
@@ -368,6 +378,9 @@ struct MLSOrdinaryConversationDetailView: View {
         await sender.processImage(from: newItem, convoId: conversationId, coordinator: appState.mlsCoordinator)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      smartReplyPreferenceRevision &+= 1
+    }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
         conversationId: conversationId,
@@ -377,6 +390,22 @@ struct MLSOrdinaryConversationDetailView: View {
       )
       .environment(appState)
     }
+      .sheet(isPresented: $showingDeviceManagementSheet) {
+        NavigationStack {
+          DeviceManagementView(showsModalDoneButton: true)
+        }
+        .environment(appState)
+        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+      }
+      .sheet(item: $peerRepinTarget) { target in
+        MLSPeerRepinSheet(
+          target: target,
+          coordinator: appState.mlsCoordinator
+        ) { repinnedDID in
+          controller.markPeerRepinned(repinnedDID)
+        }
+        .environment(appState)
+      }
     .sheet(item: $blockTarget) { target in
       BlockChatSenderSheet(
         senderDid: target.did,
@@ -394,7 +423,7 @@ struct MLSOrdinaryConversationDetailView: View {
       .environment(appState)
     }
     .sheet(item: $reactionDetailsTarget) { target in
-      if let dataSource, let message = dataSource.message(for: target.id) {
+      if let dataSource = controller.dataSource, let message = dataSource.message(for: target.id) {
         MLSReactionDetailsSheet(
           reactions: message.mlsReactions,
           participantProfiles: dataSource.enrichedProfilesSnapshot,
@@ -419,7 +448,7 @@ struct MLSOrdinaryConversationDetailView: View {
         deleteForMeMessageID = nil
       }
       Button("Delete", role: .destructive) {
-        guard let messageID = deleteForMeMessageID, let dataSource else { return }
+        guard let messageID = deleteForMeMessageID, let dataSource = controller.dataSource else { return }
         deleteForMeMessageID = nil
         Task { await dataSource.deleteMessageForMe(messageID: messageID) }
       }
@@ -502,39 +531,33 @@ struct MLSOrdinaryConversationDetailView: View {
       editSession.cancel()
     }
     .onChange(of: scenePhase) { _, phase in
-      dataSource?.setForegroundActive(phase == .active)
+      controller.handleScenePhaseChange(
+        phase,
+        isChatTabActive: isChatTabActive,
+        appState: appState
+      )
       if phase == .active {
-        if isChatTabActive {
-          MLSActiveConversationTracker.shared.setActive(conversationId)
-        }
-        Task { await dataSource?.loadMessages() }
         consumePendingChatDraft()
-      } else {
-        MLSActiveConversationTracker.shared.setInactive(conversationId)
       }
     }
     .onChange(of: isChatTabActive) { _, active in
-      if active {
-        MLSActiveConversationTracker.shared.setActive(conversationId)
-      } else {
-        MLSActiveConversationTracker.shared.setInactive(conversationId)
-      }
+      controller.handleChatTabActiveChange(active)
     }
     .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
-      guard let event else { return }
-      switch event {
-      case .inviteLinksUpdated(let cid) where cid == conversationId:
-        Task { await refreshInviteLinksAndRequests() }
-      case .joinRequestsUpdated(let cid, _, _) where cid == conversationId:
-        Task { await refreshInviteLinksAndRequests() }
-      case .conversationsUpdated:
-        Task { await refreshMetadata() }
-      case .messagesUpdated(let cid) where cid == conversationId:
-        Task { await refreshMetadata() }
-      default:
-        break
-      }
+      controller.handleCoordinatorChangeEvent(event, appState: appState)
     }
+      .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+        controller.syncSecurityAlerts(
+          from: appState.mlsCoordinator,
+          currentUserDID: appState.userDID
+        )
+      }
+      .onChange(of: controller.memberDIDs) { _, _ in
+        controller.syncSecurityAlerts(
+          from: appState.mlsCoordinator,
+          currentUserDID: appState.userDID
+        )
+      }
     .onReceive(NotificationCenter.default.publisher(for: ChatDraftHandoff.didStoreDraft)) { _ in
       consumePendingChatDraft()
     }
@@ -543,17 +566,17 @@ struct MLSOrdinaryConversationDetailView: View {
         showingGroupInfo = true
       }
     }
-    .onAppear {
-      if isChatTabActive {
-        MLSActiveConversationTracker.shared.setActive(conversationId)
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        smartReplyPreferenceRevision &+= 1
       }
+    .onAppear {
+      controller.handleOnAppear(isChatTabActive: isChatTabActive)
       consumePendingShareIfNeeded()
       consumePendingChatDraft()
     }
     .onDisappear {
-      MLSActiveConversationTracker.shared.setInactive(conversationId)
+      controller.handleOnDisappear()
       voiceSender.cancelOrDiscard()
-      dataSource?.stopObserving()
     }
   }
 
@@ -576,24 +599,43 @@ struct MLSOrdinaryConversationDetailView: View {
       && !dataSource.isRemovedFromGroup
       && blockedNotice == nil
     let showsAwaitingWelcome = MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
-      || (!hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent)
-    let pendingJoinCount = joinRequests.filter { $0.status == "pending" }.count
-    let showsPendingJoinRequests = isInviteLinkAdmin && pendingJoinCount > 0
+      || (!controller.hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent)
+    let pendingJoinCount = controller.joinRequests.filter { $0.status == "pending" }.count
+    let showsPendingJoinRequests = controller.isInviteLinkAdmin && pendingJoinCount > 0
     let showsUploading = imageSender?.isUploading == true
     let showsSyncIncomplete = appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+      let showsSecurityBanners =
+        !controller.unexpectedOwnLeafDeviceIDs.isEmpty
+        || !controller.peerKeyChangeDIDs.isEmpty
 
     let hasAnyBanner = dataSource.isRemovedFromGroup
+        || showsSecurityBanners
       || blockedNotice != nil
       || hasSoloInvite
       || showsWaitingForMembers
       || showsAwaitingWelcome
       || showsPendingJoinRequests
-      || pendingCreationStatus != nil
+      || controller.pendingCreationStatus != nil
+      || controller.groupInfoError != nil
       || showsUploading
       || showsSyncIncomplete
 
     if hasAnyBanner {
       VStack(spacing: Space.sm) {
+          if showsSecurityBanners {
+            MLSConversationSecurityBanners(
+              unexpectedOwnLeafDeviceIDs: controller.unexpectedOwnLeafDeviceIDs,
+              peerKeyChangeDIDs: controller.peerKeyChangeDIDs,
+              peerDisplayName: { controller.peerDisplayName(for: $0) },
+              onReviewDevices: { showingDeviceManagementSheet = true },
+              onReviewPeerKey: { peerDID in
+                peerRepinTarget = MLSPeerRepinTarget(
+                  peerDID: peerDID,
+                  displayName: controller.peerDisplayName(for: peerDID)
+                )
+              }
+            )
+          }
         if dataSource.isRemovedFromGroup {
           CatbirdNotice(
             tone: .warning,
@@ -611,7 +653,7 @@ struct MLSOrdinaryConversationDetailView: View {
         }
         if let soloLink, let inviteURL = soloLink.inviteUrl {
           MLSSoloGroupInviteHeroBanner(
-            groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
+            groupTitle: controller.groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
             inviteURLString: inviteURL,
             mode: soloLink.mode,
             onCopyFeedback: {
@@ -641,7 +683,7 @@ struct MLSOrdinaryConversationDetailView: View {
                 comment: "Banner body explaining why sending is paused until another member joins an encrypted group"
               )
             )
-            if isInviteLinkAdmin {
+            if controller.isInviteLinkAdmin {
               Button {
                 showingAddMembersSheet = true
               } label: {
@@ -655,7 +697,7 @@ struct MLSOrdinaryConversationDetailView: View {
         }
         if showsAwaitingWelcome {
           MLSAwaitingWelcomeBanner(
-            groupName: groupTitle
+            groupName: controller.groupTitle
               ?? MLSAwaitingWelcomeBannerStore.shared.awaitingTitle(for: conversationId)
               ?? String(localized: "this group", comment: "Fallback group name in waiting-for-Welcome banner")
           )
@@ -665,12 +707,19 @@ struct MLSOrdinaryConversationDetailView: View {
             showingJoinRequestsSheet = true
           }
         }
-        if let pendingCreationStatus {
+        if let pendingCreationStatus = controller.pendingCreationStatus {
           MLSPendingGroupCreationBanner(
             status: pendingCreationStatus,
-            isBusy: isMutatingPendingCreation,
-            onRetry: { Task { await retryPendingCreation() } },
+            isBusy: controller.isMutatingPendingCreation,
+            onRetry: { Task { await controller.retryPendingCreation(appState: appState) } },
             onCancel: { Task { await cancelPendingCreation() } }
+          )
+        }
+        if let groupInfoError = controller.groupInfoError {
+          CatbirdNotice(
+            tone: .danger,
+            message: Text(verbatim: groupInfoError),
+            onDismiss: { controller.groupInfoError = nil }
           )
         }
         if showsUploading {
@@ -714,7 +763,7 @@ struct MLSOrdinaryConversationDetailView: View {
       }
       guard let sender = imageSender else { return }
       if let embed = await process(sender) {
-        dataSource?.attachedEmbed = .image(embed)
+        controller.dataSource?.attachedEmbed = .image(embed)
         embedPreviewUIImage = sender.lastPreviewImage
       } else {
         imageAttachmentError = sender.uploadError
@@ -812,6 +861,15 @@ struct MLSOrdinaryConversationDetailView: View {
         dataSource.attachedEmbed = nil
         embedPreviewUIImage = nil
       },
+      reply: dataSource.replyTarget.map {
+        ChatComposerReply(
+          senderName: $0.senderDisplayName,
+          text: dataSource.replyPreviewText(for: $0)
+        )
+      },
+      onCancelReply: {
+        dataSource.replyTarget = nil
+      },
       draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,
       voicePreviewURL: voiceSender.voicePreviewURL,
@@ -860,37 +918,32 @@ struct MLSOrdinaryConversationDetailView: View {
       hintMessage: voiceSender.voiceError,
       onHintShown: {
         Task { @MainActor in voiceSender.voiceError = nil }
-      }
+      },
+      smartReply: smartReplyInEncryptedChats
+        ? ChatSmartReplyConversation(threadID: conversationId, selfIDs: [appState.userDID])
+        : nil
     )
   }
 
   private var nonSelfParticipantDIDs: [String] {
-    var seen = Set<String>()
-    var combined: [String] = []
-    for raw in memberDIDs + (dataSource?.participantDIDs ?? []) {
-      let root = MLSCredentialBinding.credentialRootDID(raw)
-      let candidate = root.isEmpty ? raw : root
-      guard !candidate.isEmpty,
-            !MLSCredentialBinding.isSameAccount(candidate, as: appState.userDID),
-            seen.insert(candidate).inserted else {
-        continue
-      }
-      combined.append(candidate)
-    }
-    return combined
+    controller.nonSelfParticipantDIDs(currentUserDID: appState.userDID)
+  }
+
+  /// The conversation's name: the other person's current profile name in a one-on-one chat,
+  /// the group's title otherwise.
+  private var headerTitle: String {
+    controller.displayTitle(
+      currentUserDID: appState.userDID,
+      fallback: String(
+        localized: "Encrypted Chat",
+        comment: "Fallback navigation title for an unnamed MLS encrypted chat"
+      )
+    )
   }
 
   /// Participants other than this account, with whatever profile data has loaded.
   private var headerParticipants: [MLSParticipantViewModel] {
-    nonSelfParticipantDIDs.map { did in
-      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
-      return MLSParticipantViewModel(
-        id: did,
-        handle: profile?.handle ?? did,
-        displayName: profile?.displayName,
-        avatarURL: profile?.avatarURL
-      )
-    }
+    controller.nonSelfParticipants(currentUserDID: appState.userDID)
   }
 
   @ViewBuilder
@@ -917,7 +970,7 @@ struct MLSOrdinaryConversationDetailView: View {
   private var moderationMenuItems: some View {
     let participants = nonSelfParticipantDIDs
     if participants.count == 1, let peerDID = participants.first {
-      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
+      let profile = controller.dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
       let handleLabel = profile.map { "@\($0.handle)" }
       Button {
         reportTarget = MLSModerationTarget(
@@ -940,7 +993,7 @@ struct MLSOrdinaryConversationDetailView: View {
     } else if participants.count > 1 {
       Menu {
         ForEach(participants, id: \.self) { peerDID in
-          let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
+          let profile = controller.dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
           let handleLabel = profile.map { "@\($0.handle)" }
           let label = profile?.displayName ?? handleLabel ?? peerDID
           Button(label) {
@@ -956,7 +1009,7 @@ struct MLSOrdinaryConversationDetailView: View {
       }
       Menu {
         ForEach(participants, id: \.self) { peerDID in
-          let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
+          let profile = controller.dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
           let handleLabel = profile.map { "@\($0.handle)" }
           let label = profile?.displayName ?? handleLabel ?? peerDID
           Button(label, role: .destructive) {
@@ -983,14 +1036,14 @@ struct MLSOrdinaryConversationDetailView: View {
     MLSConversationInfoSheet(
       conversationID: conversationId,
       members: headerParticipants,
-      title: $groupTitle,
-      groupDescription: $groupDescription,
-      spaceURI: spaceURI,
-      isMuted: isMuted,
-      canManageGroup: isInviteLinkAdmin,
-      errorMessage: groupInfoError,
-      onToggleMute: toggleMute,
-      onSaveDetails: saveGroupMetadata,
+      title: $controller.groupTitle,
+      groupDescription: $controller.groupDescription,
+      spaceURI: controller.spaceURI,
+      isMuted: controller.isMuted,
+      canManageGroup: controller.isInviteLinkAdmin,
+      errorMessage: controller.groupInfoError,
+      onToggleMute: { controller.toggleMute(appState: appState) },
+      onSaveDetails: { await controller.saveGroupMetadata(appState: appState) },
       onSelectMember: { member in
         showingGroupInfo = false
         sceneContext.navigationManager.navigate(
@@ -998,7 +1051,7 @@ struct MLSOrdinaryConversationDetailView: View {
           in: AppNavigationManager.chatTabIndex
         )
       },
-      onAddMembers: isInviteLinkAdmin ? {
+      onAddMembers: controller.isInviteLinkAdmin ? {
         showingGroupInfo = false
         showingAddMembersSheet = true
       } : nil,
@@ -1016,7 +1069,7 @@ struct MLSOrdinaryConversationDetailView: View {
         blockTarget = MLSModerationTarget(
           did: member.id, handle: member.handle, displayName: MLSConversationInfoSheet<EmptyView>.name(of: member))
       },
-      onRemove: { member in await removeMemberAsAdmin(member.id) },
+      onRemove: { member in await controller.removeMemberAsAdmin(member.id, appState: appState) },
       onLeave: {
         showingGroupInfo = false
         Task { await leaveCurrentConversation() }
@@ -1025,29 +1078,29 @@ struct MLSOrdinaryConversationDetailView: View {
     ) {
       MLSGroupInviteSettingsSection(
         conversationId: conversationId,
-        groupTitle: groupTitle ?? "",
-        groupDescription: groupDescription,
-        inviteLinks: $inviteLinks,
-        joinRequests: $joinRequests,
-        isAdmin: isInviteLinkAdmin,
-        onRefresh: { await refreshInviteLinksAndRequests() }
+        groupTitle: controller.groupTitle ?? "",
+        groupDescription: controller.groupDescription,
+        inviteLinks: $controller.inviteLinks,
+        joinRequests: $controller.joinRequests,
+        isAdmin: controller.isInviteLinkAdmin,
+        onRefresh: { await controller.refreshInviteLinksAndRequests(appState: appState) }
       )
       historyBackupSection
     }
     .confirmationDialog("Resume Backups for This Group?", isPresented: $confirmingHistoryBackup, titleVisibility: .visible) {
-      Button("Resume Group Backups") { Task { await updateHistoryBackup(true) } }
+      Button("Resume Group Backups") { Task { await controller.updateHistoryBackup(true, appState: appState) } }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("Members will see this change. Compatible clients can back up new messages again.")
     }
     .onAppear {
-      isMuted = MLSConversationMuteStore.isMuted(accountDID: appState.userDID, conversationID: conversationId)
+      controller.syncMuteState(userDID: appState.userDID)
     }
   }
 
   @ViewBuilder
   private var historyBackupSection: some View {
-    if let historyBackupEnabled {
+    if let historyBackupEnabled = controller.historyBackupEnabled {
       Section {
         Toggle("Back Up New Messages", isOn: Binding(
           get: { historyBackupEnabled },
@@ -1055,11 +1108,11 @@ struct MLSOrdinaryConversationDetailView: View {
             if enabled {
               confirmingHistoryBackup = true
             } else {
-              Task { await updateHistoryBackup(false) }
+              Task { await controller.updateHistoryBackup(false, appState: appState) }
             }
           }
         ))
-        .disabled(isUpdatingHistoryBackup)
+        .disabled(controller.isUpdatingHistoryBackup)
         .accessibilityIdentifier("chatInfo.historyBackup")
         LabeledContent("This device") {
           Text("Supports this setting", comment: "Capability status for this device in group history backup settings")
@@ -1072,28 +1125,16 @@ struct MLSOrdinaryConversationDetailView: View {
     }
   }
 
-  /// Mutes or unmutes notifications and the tab badge for this chat.
-  private func toggleMute() {
-    let muted = !isMuted
-    isMuted = muted
-    MLSConversationMuteStore.setMuted(
-      until: muted ? .distantFuture : nil,
-      accountDID: appState.userDID,
-      conversationID: conversationId
-    )
-    appState.updateMLSUnreadCount()
-    Task { await appState.loadMLSConversations() }
-  }
-
   @MainActor
   private func consumePendingShareIfNeeded() {
     guard isCurrentScene,
-          let dataSource,
-          let pending = PendingChatShareStore.shared.peek(
-            sceneID: sceneContext.sceneID,
-            accountDID: sceneContext.accountDID,
-            convoId: conversationId
-          ) else { return }
+      let dataSource = controller.dataSource,
+      let pending = PendingChatShareStore.shared.peek(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId
+      )
+    else { return }
     if dataSource.attachedEmbed != nil {
       shareAwaitingReplacement = pending
       showShareReplacement = true
@@ -1105,13 +1146,14 @@ struct MLSOrdinaryConversationDetailView: View {
   @MainActor
   private func applyPendingShare(_ pending: PendingChatShare) {
     guard isCurrentScene,
-          let dataSource,
-          let owned = PendingChatShareStore.shared.consume(
-            sceneID: sceneContext.sceneID,
-            accountDID: sceneContext.accountDID,
-            convoId: conversationId,
-            expectedID: pending.id
-          ) else { return }
+      let dataSource = controller.dataSource,
+      let owned = PendingChatShareStore.shared.consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId,
+        expectedID: pending.id
+      )
+    else { return }
     dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
     embedPreviewUIImage = nil
   }
@@ -1124,7 +1166,8 @@ struct MLSOrdinaryConversationDetailView: View {
       for: conversationId,
       accountDID: account
     ),
-    !draft.isEmpty else {
+    !draft.isEmpty
+    else {
       return
     }
     pendingDraftText = draft
@@ -1132,79 +1175,25 @@ struct MLSOrdinaryConversationDetailView: View {
 
   @MainActor
   private func leaveCurrentConversation() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    do {
-      _ = try await coordinator.leaveConversation(conversationId: conversationId)
-      await MLSImageCache.shared.purge(for: coordinator.accountDid)
-      await appState.loadMLSConversations()
-      NotificationCenter.default.post(
-        name: Notification.Name("MLSConversationLeft"),
-        object: conversationId
-      )
+    if await controller.leaveCurrentConversation(appState: appState) {
       dismiss()
-    } catch {
-      groupInfoError = ChatFailureMessage.text(for: error, context: .leaveChat)
+    } else if controller.groupInfoError != nil {
       showingGroupInfo = true
     }
   }
 
   @MainActor
-  private func retryPendingCreation() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    isMutatingPendingCreation = true
-    defer { isMutatingPendingCreation = false }
-    if let status = pendingCreationStatus,
-       status.lastErrorCode == "DeviceNotRegistered"
-       || ChatFailureMessage.serverRefusalCode(in: status.lastServerRefusal) == "DeviceNotRegistered"
-    {
-      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
-    }
-    do {
-      _ = try await coordinator.retryPendingGroupCreation(conversationId: conversationId)
-      pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-      await dataSource?.loadMessages()
-      await refreshMetadata()
-      await appState.loadMLSConversations()
-    } catch {
-      let updatedPending = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-      pendingCreationStatus = updatedPending
-      groupInfoError = ChatFailureMessage.text(
-        for: error,
-        context: .retryEncryptedGroup,
-        pendingStatus: updatedPending
-      )
-    }
-  }
-
-  @MainActor
   private func cancelPendingCreation() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    isMutatingPendingCreation = true
-    defer { isMutatingPendingCreation = false }
-    let currentPending = pendingCreationStatus
-    do {
-      _ = try await coordinator.cancelPendingGroupCreation(conversationId: conversationId)
-      pendingCreationStatus = nil
-      await appState.loadMLSConversations()
-      NotificationCenter.default.post(
-        name: Notification.Name("MLSConversationLeft"),
-        object: conversationId
-      )
+    if await controller.cancelPendingCreation(appState: appState) {
       dismiss()
-    } catch {
-      groupInfoError = ChatFailureMessage.text(
-        for: error,
-        context: .cancelEncryptedGroup,
-        pendingStatus: currentPending
-      )
     }
   }
 
   @MainActor
   private func initializeConversation() async {
-    dataSource?.stopObserving()
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--mls-detail-ui-fixture") {
+      controller.dataSource?.stopObserving()
       let noopPerformer = MLSMessageActionPerformer(
         edit: { _, _, _ in },
         unsend: { _, _ in },
@@ -1268,151 +1257,17 @@ struct MLSOrdinaryConversationDetailView: View {
           sequence: 2
         )
       )
-      groupTitle = "Project Labyrinth (E2EE)"
-      memberDIDs = [appState.userDID, peerDID]
-      fixtureSource.updateMembers(memberDIDs)
-      dataSource = fixtureSource
+      controller.groupTitle = "Project Labyrinth (E2EE)"
+      controller.memberDIDs = [appState.userDID, peerDID]
+      fixtureSource.updateMembers(controller.memberDIDs)
+      controller.dataSource = fixtureSource
       consumePendingChatDraft()
       return
     }
     #endif
-    let source = MLSConversationDataSource(
-      conversationId: conversationId,
-      currentUserDID: appState.userDID,
-      appState: appState
-    )
-    if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
-       !cachedTitle.isEmpty {
-      groupTitle = cachedTitle
-    }
-    dataSource = source
-    consumePendingShareIfNeeded()
-    consumePendingChatDraft()
-    async let messagesLoad: Void = source.loadMessages()
-    async let metadataLoad: Void = refreshMetadata()
-    _ = await (messagesLoad, metadataLoad)
-  }
-
-  @MainActor
-  private func refreshMetadata() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    async let backupTask = coordinator.historyBackupEnabled(conversationId: conversationId)
-    async let pendingTask = coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-    async let metadataTask = coordinator.getGroupMetadata(conversationId: conversationId)
-    async let conversationsTask = coordinator.listConversations(limit: 200)
-    async let membersTask = coordinator.listMembers(conversationId: conversationId)
-
-    historyBackupEnabled = try? await backupTask
-    pendingCreationStatus = try? await pendingTask
-    if let metadata = try? await metadataTask {
-      groupTitle = metadata.title
-      groupDescription = metadata.description ?? ""
-    }
-    let conversations = (try? await conversationsTask) ?? []
-    if let convo = conversations.first(where: { $0.conversationId == conversationId }) {
-      hasLocalConversationRow = true
-      MLSAwaitingWelcomeBannerStore.shared.clear(conversationId: conversationId)
-      if groupTitle == nil {
-        groupTitle = convo.title
-      }
-      spaceURI = convo.spaceUri
-    } else {
-      hasLocalConversationRow = false
-    }
-    if let members = try? await membersTask {
-      memberDIDs = members
-      dataSource?.updateMembers(members)
-      if nonSelfParticipantDIDs.count > 0 {
-        MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
-      }
-      let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
-      if !cachedProfiles.isEmpty {
-        dataSource?.preloadProfiles(cachedProfiles)
-      }
-    }
-    await refreshInviteLinksAndRequests()
-  }
-
-  @MainActor
-  private func refreshInviteLinksAndRequests() async {
-    guard let coordinator = appState.mlsCoordinator, hasLocalConversationRow else {
-      isInviteLinkAdmin = false
-      inviteLinks = []
-      joinRequests = []
-      return
-    }
-    do {
-      let links = try await coordinator.listInviteLinks(conversationId: conversationId, includeRevoked: false)
-      inviteLinks = links
-      isInviteLinkAdmin = true
-      if nonSelfParticipantDIDs.isEmpty,
-         let activeShareableLink = links.first(where: { $0.status == "active" && $0.revokedAt == nil && $0.inviteUrl != nil })
-      {
-        MLSSoloGroupInviteBannerStore.shared.restoreIfNotDismissed(activeShareableLink, for: conversationId)
-      }
-      if let requests = try? await coordinator.listJoinRequests(conversationId: conversationId) {
-        joinRequests = requests
-      }
-    } catch {
-      // Non-admin members and 1:1 direct conversations are rejected by `listInviteLinks`;
-      // hide admin invite-link controls cleanly without surfacing a false error.
-      isInviteLinkAdmin = false
-      inviteLinks = []
-      joinRequests = []
-    }
-  }
-
-  @MainActor
-  private func updateHistoryBackup(_ enabled: Bool) async {
-    guard !isUpdatingHistoryBackup, let coordinator = appState.mlsCoordinator else { return }
-    isUpdatingHistoryBackup = true
-    defer { isUpdatingHistoryBackup = false }
-    do {
-      try await coordinator.setHistoryBackupEnabled(conversationId: conversationId, enabled: enabled)
-      historyBackupEnabled = try await coordinator.historyBackupEnabled(conversationId: conversationId)
-      groupInfoError = nil
-      await dataSource?.loadMessages()
-    } catch {
-      groupInfoError = ChatFailureMessage.text(for: error, context: .updateHistoryBackup)
-    }
-  }
-
-  @MainActor
-  private func saveGroupMetadata() async -> Bool {
-    guard let coordinator = appState.mlsCoordinator else { return false }
-    do {
-      let updated = try await coordinator.updateGroupMetadata(
-        conversationId: conversationId,
-        title: groupTitle ?? "",
-        description: groupDescription
-      )
-      let updatedTitle = updated.title ?? ""
-      groupTitle = updatedTitle.isEmpty ? nil : updatedTitle
-      groupDescription = updated.description ?? ""
-      groupInfoError = nil
-      return true
-    } catch {
-      groupInfoError = ChatFailureMessage.text(for: error, context: .saveChatDetails)
-      logger.error("Failed to save group metadata: \(error.localizedDescription)")
-      return false
-    }
-  }
-
-  @MainActor
-  private func removeMemberAsAdmin(_ memberDID: String) async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    let targetDID = memberDID.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !targetDID.isEmpty else { return }
-    do {
-      try await coordinator.removeGroupMember(
-        actorRole: .admin,
-        conversationId: conversationId,
-        targetDid: targetDID
-      )
-      groupInfoError = nil
-      await refreshMetadata()
-    } catch {
-      groupInfoError = ChatFailureMessage.text(for: error, context: .removeMember)
+    await controller.initializeConversation(appState: appState) {
+      consumePendingShareIfNeeded()
+      consumePendingChatDraft()
     }
   }
 }

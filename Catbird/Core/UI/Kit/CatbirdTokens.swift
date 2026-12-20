@@ -5,7 +5,7 @@
 //  Token layer for the Catbird UI kit (docs/execution-plans/2026-11-25-catbird-ui-cohesion.md).
 //  Spacing and motion intent come from CatbirdBrand; the radius scale is local
 //  (decision 1 in the plan: the tuned feed is the reference, not Brand.radius).
-//  New code uses these. `DesignTokens` (3pt grid) is legacy.
+//  Canonical 4pt token scale (Space, Radius, ControlHeight, AvatarSize, Motion).
 //
 
 import CatbirdBrand
@@ -121,6 +121,16 @@ enum ControlHeight {
   static let lg: CGFloat = 48
   /// Minimum interactive hit target.
   static let minHitTarget: CGFloat = 44
+}
+
+/// Floating input bars along the bottom of a screen (the thread's "Write your
+/// reply" prompt and the chat composer) share one side margin and one width cap,
+/// so they line up from screen to screen.
+enum FloatingBarMetrics {
+  /// Space between the bar's glass and each side of its container.
+  static let sideMargin = Space.xxl
+  /// The widest the bar's glass grows, on iPad and in wide windows.
+  static let maximumWidth: CGFloat = 400
 }
 
 /// Avatar diameters.
@@ -401,29 +411,204 @@ enum Motion {
   ) rethrows -> Result {
     try SwiftUI.withAnimation(intent.animation(reduceMotion: reduceMotion), body)
   }
+
+  /// Resolve a transition under Reduce Motion and Prefer Crossfade semantics.
+  static func resolvedTransition(
+    _ transition: AnyTransition,
+    reduceMotion: Bool,
+    prefersCrossfade: Bool
+  ) -> AnyTransition {
+    guard reduceMotion else { return transition }
+    return prefersCrossfade ? .opacity : .identity
+  }
+
+  /// Resolve whether an indefinite symbol effect (such as `.pulse`) should be active under Reduce Motion.
+  static func isSymbolEffectActive(_ isActive: Bool = true, reduceMotion: Bool) -> Bool {
+    reduceMotion ? false : isActive
+  }
+
+  /// Resolve whether a discrete symbol bounce should animate under Reduce Motion.
+  static func shouldAnimateSymbolBounce(reduceMotion: Bool) -> Bool {
+    !reduceMotion
+  }
+
+  /// Resolve whether `.contentTransition(.symbolEffect(.replace))` should be used under Reduce Motion.
+  static func shouldUseSymbolReplaceTransition(
+    isEnabled: Bool = true,
+    reduceMotion: Bool
+  ) -> Bool {
+    isEnabled && !reduceMotion
+  }
+
+  /// Resolve whether a shimmer placeholder should run its continuous sweep animation.
+  static func isShimmerAnimating(reduceMotion: Bool) -> Bool {
+    !reduceMotion
+  }
 }
 
 private struct CatbirdAnimationModifier<V: Equatable>: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let animation: Animation
   let reducedFallback: Animation?
   let value: V
 
   func body(content: Content) -> some View {
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
     content.animation(
-      Motion.resolved(animation, reduceMotion: reduceMotion, reducedFallback: reducedFallback),
+      Motion.resolved(
+        animation,
+        reduceMotion: effectiveReduceMotion,
+        reducedFallback: reducedFallback
+      ),
       value: value
     )
   }
 }
 
 private struct CatbirdMotionIntentModifier<V: Equatable>: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   let intent: MotionIntent
   let value: V
 
   func body(content: Content) -> some View {
-    content.animation(intent.animation(reduceMotion: reduceMotion), value: value)
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    content.animation(intent.animation(reduceMotion: effectiveReduceMotion), value: value)
+  }
+}
+
+private struct CatbirdTransitionModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let transition: AnyTransition
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    let effectivePrefersCrossfade = accessibilityPolicy.effectivePrefersCrossfade(
+      systemReduceMotion: systemReduceMotion
+    )
+    content.transition(
+      Motion.resolvedTransition(
+        transition,
+        reduceMotion: effectiveReduceMotion,
+        prefersCrossfade: effectivePrefersCrossfade
+      )
+    )
+  }
+}
+
+private struct CatbirdSymbolPulseModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let options: SymbolEffectOptions
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    content.symbolEffect(
+      .pulse,
+      options: options,
+      isActive: Motion.isSymbolEffectActive(isActive, reduceMotion: effectiveReduceMotion)
+    )
+  }
+}
+
+private struct CatbirdSymbolBounceModifier<V: Equatable>: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let options: SymbolEffectOptions
+  let value: V
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    if Motion.shouldAnimateSymbolBounce(reduceMotion: effectiveReduceMotion) {
+      content.symbolEffect(.bounce, options: options, value: value)
+    } else {
+      content
+    }
+  }
+}
+
+private struct CatbirdSymbolReplaceModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  let isEnabled: Bool
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    let useReplace = Motion.shouldUseSymbolReplaceTransition(
+      isEnabled: isEnabled,
+      reduceMotion: effectiveReduceMotion
+    )
+    content.contentTransition(useReplace ? .symbolEffect(.replace) : .identity)
+  }
+}
+
+private struct CatbirdShimmerModifier: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var isAnimating = false
+
+  func body(content: Content) -> some View {
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    let shouldAnimate = Motion.isShimmerAnimating(reduceMotion: effectiveReduceMotion)
+
+    content
+      .overlay {
+        if shouldAnimate {
+          GeometryReader { geometry in
+            LinearGradient(
+              colors: [
+                Color.white.opacity(0),
+                Color.white.opacity(0.25),
+                Color.white.opacity(0)
+              ],
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+            .frame(width: geometry.size.width * 1.5)
+            .offset(
+              x: isAnimating
+                ? geometry.size.width * 1.5
+                : -geometry.size.width * 1.5
+            )
+            .animation(
+              .easeInOut(duration: 1.5).repeatForever(autoreverses: false),
+              value: isAnimating
+            )
+          }
+          .allowsHitTesting(false)
+        } else {
+          Color.white.opacity(0.12)
+            .allowsHitTesting(false)
+        }
+      }
+      .clipped()
+      .onAppear {
+        isAnimating = shouldAnimate
+      }
+      .onChange(of: shouldAnimate) { _, allowed in
+        isAnimating = allowed
+      }
   }
 }
 
@@ -442,6 +627,38 @@ extension View {
   /// `.animation(_:value:)` for a semantic `MotionIntent` that flattens springs under Reduce Motion.
   func catbirdAnimation<V: Equatable>(_ intent: MotionIntent, value: V) -> some View {
     modifier(CatbirdMotionIntentModifier(intent: intent, value: value))
+  }
+
+  /// `.transition(_:)` that honors Reduce Motion and Prefer Crossfade from system and in-app policy.
+  func catbirdTransition(_ transition: AnyTransition) -> some View {
+    modifier(CatbirdTransitionModifier(transition: transition))
+  }
+
+  /// `.symbolEffect(.pulse, ...)` that sets `isActive` to `false` when effective Reduce Motion is enabled.
+  func catbirdSymbolPulse(
+    options: SymbolEffectOptions = .default,
+    isActive: Bool = true
+  ) -> some View {
+    modifier(CatbirdSymbolPulseModifier(options: options, isActive: isActive))
+  }
+
+  /// Discrete `.symbolEffect(.bounce, ...)` that suppresses motion when effective Reduce Motion is enabled.
+  func catbirdSymbolBounce<V: Equatable>(
+    options: SymbolEffectOptions = .default,
+    value: V
+  ) -> some View {
+    modifier(CatbirdSymbolBounceModifier(options: options, value: value))
+  }
+
+  /// `.contentTransition(.symbolEffect(.replace))` that falls back to `.identity` under Reduce Motion.
+  func catbirdSymbolReplace(isEnabled: Bool = true) -> some View {
+    modifier(CatbirdSymbolReplaceModifier(isEnabled: isEnabled))
+  }
+
+  /// Shimmer placeholder overlay that renders a static highlight under Reduce Motion
+  /// and runs the sweep animation only when motion is allowed.
+  func catbirdShimmer() -> some View {
+    modifier(CatbirdShimmerModifier())
   }
 }
 
@@ -480,6 +697,44 @@ extension View {
   /// Apply a theme-aware token elevation shadow (suppressed in True Black OLED mode).
   func catbirdElevation(_ elevation: Elevation) -> some View {
     modifier(CatbirdElevationModifier(elevation: elevation))
+  }
+}
+
+// MARK: - Glow
+
+/// Accent light around an active surface (a selected tile or chip). It reads as
+/// "lit" on blurred and glass backgrounds where a fill would wash out, and it stays
+/// visible on OLED True Black, where drop shadows are suppressed.
+enum Glow: CaseIterable, Sendable {
+  case active
+
+  fileprivate var metrics: (opacity: Double, radius: CGFloat, y: CGFloat) {
+    switch self {
+    case .active: return (0.45, 14, 3)
+    }
+  }
+}
+
+private struct CatbirdGlowModifier: ViewModifier {
+  @Environment(\.catbirdTheme) private var theme
+  let glow: Glow
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    let m = glow.metrics
+    content.shadow(
+      color: isActive ? theme.accentChrome.opacity(m.opacity) : .clear,
+      radius: m.radius,
+      x: 0,
+      y: m.y
+    )
+  }
+}
+
+extension View {
+  /// Apply a theme-accent glow; pass `isActive: false` to keep the view identity while unlit.
+  func catbirdGlow(_ glow: Glow = .active, isActive: Bool = true) -> some View {
+    modifier(CatbirdGlowModifier(glow: glow, isActive: isActive))
   }
 }
 

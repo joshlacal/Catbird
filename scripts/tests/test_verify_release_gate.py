@@ -1,0 +1,845 @@
+"""Unit tests for scripts/verify_release_gate.py."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import plistlib
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GATE_SCRIPT = REPO_ROOT / "scripts/verify_release_gate.py"
+REAL_PBXPROJ = REPO_ROOT / "Catbird.xcodeproj/project.pbxproj"
+FAKE_TOKEN = "a" * 40
+
+
+def make_pbxproj(
+    app_version: str = "1.2.0",
+    widget_version: str | None = None,
+    app_build: str = "416",
+    widget_build: str | None = None,
+    quote_values: bool = False,
+) -> str:
+  w_ver = widget_version if widget_version is not None else app_version
+  w_bld = widget_build if widget_build is not None else app_build
+  q = '"' if quote_values else ""
+  return f"""// !$*UTF8*$!
+{{
+	objects = {{
+		212E94252D60132A00D3E1DD /* Debug */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				CURRENT_PROJECT_VERSION = {q}{app_build}{q};
+				MARKETING_VERSION = {q}{app_version}{q};
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			}};
+			name = Debug;
+		}};
+		212E94262D60132A00D3E1DD /* Release */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				CURRENT_PROJECT_VERSION = {q}{app_build}{q};
+				MARKETING_VERSION = {q}{app_version}{q};
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			}};
+			name = Release;
+		}};
+		21DDE6002DF4EDB5009E9825 /* Release */ = {{
+			isa = XCBuildConfiguration;
+			buildSettings = {{
+				CURRENT_PROJECT_VERSION = {q}{w_bld}{q};
+				MARKETING_VERSION = {q}{w_ver}{q};
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdFeedWidget;
+			}};
+			name = Release;
+		}};
+	}};
+}}
+"""
+
+
+def git(repo: Path, *args: str) -> str:
+  env = os.environ.copy()
+  env.update(
+      {
+          "GIT_AUTHOR_NAME": "Test Bot",
+          "GIT_AUTHOR_EMAIL": "test@catbird.blue",
+          "GIT_COMMITTER_NAME": "Test Bot",
+          "GIT_COMMITTER_EMAIL": "test@catbird.blue",
+      }
+  )
+  proc = subprocess.run(
+      ["git", *args],
+      cwd=str(repo),
+      env=env,
+      text=True,
+      capture_output=True,
+      check=True,
+  )
+  return proc.stdout.strip()
+
+
+def init_test_repo(tmp_path: Path) -> Path:
+  repo = tmp_path / "repo"
+  repo.mkdir()
+  git(repo, "init", "-b", "main")
+  pbx = repo / "Catbird.xcodeproj/project.pbxproj"
+  pbx.parent.mkdir(parents=True)
+  pbx.write_text(make_pbxproj(app_version="1.1.0", app_build="415"), encoding="utf-8")
+  git(repo, "add", ".")
+  git(repo, "commit", "-m", "Initial release 1.1.0")
+  git(repo, "tag", "mls-chat-init")
+  git(repo, "tag", "v1.1.0")
+  # Create origin/main ref pointing to main
+  main_sha = git(repo, "rev-parse", "HEAD")
+  git(repo, "update-ref", "refs/remotes/origin/main", main_sha)
+  return repo
+
+
+def start_mock_github_server(pages: list[tuple[int, dict]]):
+  state = {"calls": 0, "paths": [], "auth_headers": []}
+
+  class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+      idx = min(state["calls"], len(pages) - 1)
+      state["calls"] += 1
+      state["paths"].append(self.path)
+      state["auth_headers"].append(self.headers.get("Authorization"))
+      status, body = pages[idx]
+      self.send_response(status)
+      self.send_header("Content-Type", "application/json")
+      if idx + 1 < len(pages):
+        next_url = f"http://127.0.0.1:{self.server.server_port}{self.path}&page={idx + 2}"
+        self.send_header("Link", f'<{next_url}>; rel="next"')
+      self.end_headers()
+      self.wfile.write(json.dumps(body).encode("utf-8"))
+
+    def log_message(self, format, *args):
+      return
+
+  server = HTTPServer(("127.0.0.1", 0), Handler)
+  thread = threading.Thread(target=server.serve_forever, daemon=True)
+  thread.start()
+  return server, state
+
+
+def run_gate(
+    repo: Path,
+    tag: str,
+    api_url: str,
+    github_output: Path | None = None,
+    extra_args: list[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+  cmd = [
+      "python3",
+      str(GATE_SCRIPT),
+      "gate",
+      "--tag",
+      tag,
+      "--repo-dir",
+      str(repo),
+      "--github-repo",
+      "joshlacal/Catbird",
+      "--github-api-url",
+      api_url,
+  ]
+  if github_output is not None:
+    cmd.extend(["--github-output", str(github_output)])
+  if extra_args:
+    cmd.extend(extra_args)
+
+  env = os.environ.copy()
+  env["GITHUB_TOKEN"] = FAKE_TOKEN
+  return subprocess.run(cmd, env=env, text=True, capture_output=True)
+
+
+def parse_github_output(path: Path) -> dict[str, str]:
+  result: dict[str, str] = {}
+  for line in path.read_text(encoding="utf-8").splitlines():
+    if "=" in line:
+      k, v = line.split("=", 1)
+      result[k] = v
+  return result
+
+
+class ReleaseGateTests(unittest.TestCase):
+  def test_stable_release_passes_all_checks_and_writes_outputs(self):
+    server, state = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416", quote_values=True),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Bump to 1.2.0 (416)")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        out_file = tmp_path / "github_output.txt"
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}", out_file)
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertNotIn(FAKE_TOKEN, proc.stdout + proc.stderr)
+        self.assertEqual(state["auth_headers"][0], f"Bearer {FAKE_TOKEN}")
+
+        outputs = parse_github_output(out_file)
+        self.assertEqual(outputs["tag"], "v1.2.0")
+        self.assertEqual(outputs["commit_sha"], sha)
+        self.assertEqual(outputs["marketing_version"], "1.2.0")
+        self.assertEqual(outputs["build_number"], "416")
+        self.assertEqual(outputs["is_prerelease"], "false")
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_prerelease_tag_sets_is_prerelease_true(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 10, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 11, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 12, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Cut 1.2.0-rc.1")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0-rc.1")
+
+        out_file = tmp_path / "github_output.txt"
+        proc = run_gate(repo, "v1.2.0-rc.1", f"http://127.0.0.1:{server.server_port}", out_file)
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        outputs = parse_github_output(out_file)
+        self.assertEqual(outputs["is_prerelease"], "true")
+        self.assertEqual(outputs["marketing_version"], "1.2.0")
+        self.assertEqual(outputs["build_number"], "416")
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_rejects_unmerged_branch_tag(self):
+    server, state = start_mock_github_server([(200, {"check_runs": []})])
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        git(repo, "checkout", "-b", "feature/unmerged")
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Unmerged release bump")
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("not an ancestor of origin/main", proc.stderr)
+        self.assertEqual(state["calls"], 0, msg="Should fail fast before querying GitHub API")
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_rejects_marketing_version_drift_in_single_target(self):
+    server, _ = start_mock_github_server([(200, {"check_runs": []})])
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", widget_version="1.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Widget version forgot to bump")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("MARKETING_VERSION drift", proc.stderr)
+        self.assertIn("3-part MAJOR.MINOR.PATCH", proc.stderr)
+        self.assertIn("CatbirdFeedWidget", proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_excludes_test_targets_from_marketing_version_and_build_parity(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    pbxproj_with_tests = """// !$*UTF8*$!
+{
+	objects = {
+		212E93FC2D60132700D3E1DD /* Catbird */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E94242D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "Catbird" */;
+			name = Catbird;
+			productType = "com.apple.product-type.application";
+		};
+		212E94102D60132A00D3E1DD /* CatbirdTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E94292D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdTests" */;
+			name = CatbirdTests;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		212E941A2D60132A00D3E1DD /* CatbirdUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 212E942C2D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdUITests" */;
+			name = CatbirdUITests;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		212E94242D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "Catbird" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E94262D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E94292D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E942B2D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E942C2D60132A00D3E1DD /* Build configuration list for PBXNativeTarget "CatbirdUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				212E942E2D60132A00D3E1DD /* Release */,
+			);
+		};
+		212E94262D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 416;
+				MARKETING_VERSION = 1.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			};
+			name = Release;
+		};
+		212E942B2D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdTests;
+			};
+			name = Release;
+		};
+		212E942E2D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdUITests;
+			};
+			name = Release;
+		};
+	};
+}
+"""
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            pbxproj_with_tests,
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Bump shipping targets only")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("across 1 shipping target configuration(s)", proc.stdout)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_real_pbxproj_scopes_to_shipping_targets_excluding_tests(self):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+      text = REAL_PBXPROJ.read_text(encoding="utf-8")
+      shipping = vrg.parse_pbxproj_versions(text, include_tests=False)
+      all_configs = vrg.parse_pbxproj_versions(text, include_tests=True)
+      self.assertGreater(len(all_configs), len(shipping))
+      shipping_targets = {cfg.target_name for cfg in shipping}
+      self.assertIn("Catbird", shipping_targets)
+      self.assertNotIn("CatbirdTests", shipping_targets)
+      self.assertNotIn("CatbirdUITests", shipping_targets)
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+
+  def test_rejects_non_increasing_build_number_vs_previous_tag(self):
+    server, _ = start_mock_github_server([(200, {"check_runs": []})])
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="415"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Same build number 415")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("strictly greater than previous release tag v1.1.0 (415)", proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_rejects_mismatched_build_number_across_targets(self):
+    server, _ = start_mock_github_server([(200, {"check_runs": []})])
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416", widget_build="417"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Mismatched target build numbers")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("CURRENT_PROJECT_VERSION mismatch", proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_first_semver_tag_passes_without_previous_release_tag(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = tmp_path / "fresh"
+        repo.mkdir()
+        git(repo, "init", "-b", "main")
+        pbx = repo / "Catbird.xcodeproj/project.pbxproj"
+        pbx.parent.mkdir(parents=True)
+        pbx.write_text(make_pbxproj(app_version="1.0.0", app_build="1"), encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Initial commit")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "mls-chat-init")
+        git(repo, "tag", "v1.0.0")
+
+        proc = run_gate(repo, "v1.0.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("No previous semantic version release tag found", proc.stdout)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_check_runs_handles_reruns_pagination_and_failures(self):
+    # Page 1 has an old failed run for Release Build (iOS); Page 2 has the passing rerun + other checks.
+    server, state = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 10, "name": "Release Build (iOS)", "status": "completed", "conclusion": "failure"},
+                        {"id": 11, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            ),
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 20, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 21, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            ),
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Release 1.2.0")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertEqual(state["calls"], 2)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_check_runs_rejects_missing_or_failing_check(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "failure"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "in_progress", "conclusion": None},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Release 1.2.0")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("Release Build (iOS)", proc.stderr)
+        self.assertIn("Release Build (macOS)", proc.stderr)
+        self.assertIn("gitleaks", proc.stderr)
+        self.assertNotIn(FAKE_TOKEN, proc.stdout + proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_workflow_lint_required_when_workflow_modified(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        wf = repo / ".github/workflows/release-cd.yml"
+        wf.parent.mkdir(parents=True)
+        wf.write_text("name: Release CD\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Touch workflow and bump to 1.2.0")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("workflow-lint", proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_rejects_invalid_release_tags(self):
+    for bad_tag in ("1.2.0", "v1.2", "v1.2.0-", "v1.2.0-rc..1", "v1.2.0+build1"):
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = init_test_repo(Path(tmp))
+        proc = run_gate(repo, bad_tag, "http://127.0.0.1:1")
+        self.assertNotEqual(proc.returncode, 0, msg=f"Should reject tag {bad_tag!r}")
+        self.assertIn("does not match semantic version pattern", proc.stderr)
+
+
+class ArchivedPlistVerificationTests(unittest.TestCase):
+  def test_verify_plist_accepts_matching_xml_and_binary_plists(self):
+    for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+      with tempfile.TemporaryDirectory() as tmp:
+        plist_path = Path(tmp) / "Info.plist"
+        plist_path.write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleShortVersionString": "1.2.0",
+                    "CFBundleVersion": "416",
+                },
+                fmt=fmt,
+            )
+        )
+        proc = subprocess.run(
+            [
+                "python3",
+                str(GATE_SCRIPT),
+                "verify-plist",
+                str(plist_path),
+                "--expected-version",
+                "1.2.0",
+                "--expected-build",
+                "416",
+            ],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+  def test_verify_plist_rejects_version_or_build_mismatch(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      plist_path = Path(tmp) / "Info.plist"
+      plist_path.write_bytes(
+          plistlib.dumps(
+              {
+                  "CFBundleShortVersionString": "1.0",
+                  "CFBundleVersion": "415",
+              }
+          )
+      )
+      bad_version = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "verify-plist",
+              str(plist_path),
+              "--expected-version",
+              "1.2.0",
+              "--expected-build",
+              "415",
+          ],
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(bad_version.returncode, 0)
+      self.assertIn("CFBundleShortVersionString mismatch", bad_version.stderr)
+
+      bad_build = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "verify-plist",
+              str(plist_path),
+              "--expected-version",
+              "1.0",
+              "--expected-build",
+              "416",
+          ],
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(bad_build.returncode, 0)
+      self.assertIn("CFBundleVersion mismatch", bad_build.stderr)
+
+
+class ArtifactEncryptionTests(unittest.TestCase):
+  def test_encrypt_and_decrypt_round_trip_and_tamper_rejection(self):
+    secret = "test-asc-private-key-secret-material"
+    context = "catbird-release-ios-ipa:v1.2.0:987654321"
+    plaintext = b"PK\x03\x04fake-ipa-payload-https://secret@diagnostics.catbird.blue/1" * 200
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_path = Path(tmp)
+      src = tmp_path / "Catbird-v1.2.0-iOS.ipa"
+      enc = tmp_path / "Catbird-v1.2.0-iOS.ipa.enc"
+      dst = tmp_path / "decrypted.ipa"
+      src.write_bytes(plaintext)
+
+      env = os.environ.copy()
+      env["IPA_ENCRYPTION_SECRET"] = secret
+
+      enc_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "encrypt-artifact",
+              "--input",
+              str(src),
+              "--output",
+              str(enc),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(enc_proc.returncode, 0, msg=enc_proc.stderr)
+      self.assertNotIn(secret, enc_proc.stdout + enc_proc.stderr)
+      ciphertext = enc.read_bytes()
+      self.assertNotIn(b"diagnostics.catbird.blue", ciphertext)
+
+      # Round-trip decrypt with matching secret + context succeeds
+      dec_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(dst),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertEqual(dec_proc.returncode, 0, msg=dec_proc.stderr)
+      self.assertNotIn(secret, dec_proc.stdout + dec_proc.stderr)
+      self.assertEqual(dst.read_bytes(), plaintext)
+      self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o600)
+
+      # Wrong context must fail authentication
+      wrong_ctx_dst = tmp_path / "wrong-ctx.ipa"
+      wrong_ctx = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              "catbird-release-ios-ipa:v1.2.0:different-run",
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(wrong_ctx.returncode, 0)
+      self.assertIn("authentication failed", wrong_ctx.stderr)
+      self.assertFalse(wrong_ctx_dst.exists())
+
+      # Wrong secret must fail authentication
+      wrong_secret_env = os.environ.copy()
+      wrong_secret_env["IPA_ENCRYPTION_SECRET"] = "wrong-secret"
+      wrong_sec = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(enc),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              context,
+          ],
+          env=wrong_secret_env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(wrong_sec.returncode, 0)
+      self.assertIn("authentication failed", wrong_sec.stderr)
+
+      # Tampered ciphertext must fail authentication before decryption
+      tampered = tmp_path / "tampered.enc"
+      buf = bytearray(ciphertext)
+      buf[-1] ^= 0xFF
+      tampered.write_bytes(bytes(buf))
+      tampered_proc = subprocess.run(
+          [
+              "python3",
+              str(GATE_SCRIPT),
+              "decrypt-artifact",
+              "--input",
+              str(tampered),
+              "--output",
+              str(wrong_ctx_dst),
+              "--context",
+              context,
+          ],
+          env=env,
+          text=True,
+          capture_output=True,
+      )
+      self.assertNotEqual(tampered_proc.returncode, 0)
+      self.assertIn("authentication failed", tampered_proc.stderr)
+      self.assertFalse(wrong_ctx_dst.exists())
+
+
+if __name__ == "__main__":
+  unittest.main()

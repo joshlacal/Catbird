@@ -12,7 +12,6 @@ import Foundation
 import OSLog
 import Petrel
 
-@available(iOS 18.0, *)
 actor ProfileEntityStore {
   static let shared = ProfileEntityStore()
 
@@ -83,7 +82,6 @@ actor ProfileEntityStore {
   }
 }
 
-@available(iOS 18.0, *)
 private struct PersistedProfileEntity: Codable, Equatable, Sendable {
   let id: String
   let handle: String
@@ -104,7 +102,6 @@ private struct PersistedProfileEntity: Codable, Equatable, Sendable {
   }
 }
 
-@available(iOS 18.0, *)
 private extension ProfileEntity {
   init(persisted: PersistedProfileEntity) {
     id = persisted.id
@@ -115,7 +112,6 @@ private extension ProfileEntity {
   }
 }
 
-@available(iOS 18.0, *)
 extension ProfileEntity {
   init(displayable profile: any ProfileDisplayable) {
     id = profile.did.didString()

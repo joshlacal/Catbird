@@ -71,6 +71,8 @@ enum FeedsStartPageLayoutMetrics {
 enum FeedsDrawerPreferences {
   static let showCirclesEntryKey = "feedsStartPage.showCirclesEntry"
   static let defaultShowCirclesEntry = true
+  static let showDefaultFeedHeroKey = "feedsStartPage.showDefaultFeedHero"
+  static let defaultShowDefaultFeedHero = true
 }
 
 enum FeedsDrawerCirclesLayout: Equatable, Sendable {
@@ -137,17 +139,18 @@ struct FeedsStartPage: View {
   // Environment and State properties
   @Environment(AppState.self) private var appState
   @Environment(\.modelContext) private var modelContext
-  @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.displayScale) private var displayScale
+
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.containerViewportSize) private var parentViewportSize
   @State private var measuredContainerSize = CGSize.zero
-  /// True once the banner has scrolled up under the drawer's top bar, when the
-  /// rows beneath it need the system scroll-edge fade.
-  @State private var hasScrolledPastBanner = false
   #if os(iOS)
   @Environment(\.inSideDrawer) private var inSideDrawer
   #else
@@ -156,6 +159,9 @@ struct FeedsStartPage: View {
   @AppStorage("feedsStartPage.layoutMode") private var layoutModeRaw: String = FeedsLayoutMode.grid.rawValue
   @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
   private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
+
+  @AppStorage(FeedsDrawerPreferences.showDefaultFeedHeroKey)
+  private var showDefaultFeedHero: Bool = FeedsDrawerPreferences.defaultShowDefaultFeedHero
   private var layoutMode: FeedsLayoutMode {
     FeedsLayoutMode(rawValue: layoutModeRaw) ?? .grid
   }
@@ -177,10 +183,6 @@ struct FeedsStartPage: View {
   @State private var currentUserDID: String?  // Track current account for change detection
   @State private var showAddFeedSheet = false
   @State private var discoveryInitialQuery = ""
-  @State private var newFeedURI = ""
-  @State private var pinNewFeed = false
-  @State private var showProtectedSystemFeedAlert = false
-  @State private var lastProtectedFeedAction: String = ""
   @State private var showErrorAlert = false
   @State private var isEnablingCircles = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -244,14 +246,14 @@ struct FeedsStartPage: View {
   // Single threshold for the narrow (phone-width) vs. wide (iPad/Mac) drawer.
   private var isNarrowDrawer: Bool { drawerWidth < 360 }
   // Single source of truth for drawer card corner rounding (HIG: consistent shapes).
-  private let cardCornerRadius: CGFloat = 12
+  private let cardCornerRadius: Radius = .md
   // Concentric with the 12pt icon inside `FeedsGridFeedLabel`'s padding.
-  private var gridCellCornerRadius: CGFloat { cardCornerRadius + DesignTokens.Spacing.sm }
+  private let gridCellCornerRadius: Radius = .lg
   private var gridSpacing: CGFloat {
-    isNarrowDrawer ? DesignTokens.Spacing.sm : DesignTokens.Spacing.base  // 6 / 12
+    isNarrowDrawer ? Space.sm : Space.md
   }
   private var horizontalPadding: CGFloat {
-    isNarrowDrawer ? DesignTokens.Spacing.base : DesignTokens.Spacing.xl  // 12 / 18
+    isNarrowDrawer ? Space.md : Space.xl
   }
   private var columns: Int {
     FeedsStartPageLayoutMetrics.columnCount(
@@ -270,6 +272,7 @@ struct FeedsStartPage: View {
   }
 
   // MARK: - Initialization
+  // periphery:ignore:parameters appState
   init(
     appState: AppState,
     selectedFeed: Binding<FetchType>,
@@ -371,13 +374,8 @@ struct FeedsStartPage: View {
     }
   }
 
-  @MainActor
-  private func updateFilteredFeeds() async {
-    await refreshFeedLists()
-  }
-
   private func resetDragState() {
-    withAnimation(.spring(duration: 0.3)) {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       dropTargetItem = nil
       draggedFeedItem = nil
       isDragging = false
@@ -400,13 +398,13 @@ struct FeedsStartPage: View {
   /// Expands a control's hit area to Apple's 44×44pt minimum (HIG: Controls).
   private func hitTarget44<V: View>(_ content: V) -> some View {
     content
-      .frame(minWidth: 44, minHeight: 44)
+      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
   }
 
   @ViewBuilder
   private func sectionHeader(title: LocalizedStringKey, systemImage: String) -> some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+    HStack(spacing: Space.sm) {
       Image(systemName: systemImage)
         .accessibilityHidden(true)
       Text(title)
@@ -415,8 +413,8 @@ struct FeedsStartPage: View {
     .appFont(AppTextRole.headline)
     .foregroundStyle(drawerSecondaryTextColor)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.top, DesignTokens.Spacing.lg)
-    .padding(.bottom, DesignTokens.Spacing.md)
+    .padding(.top, Space.lg)
+    .padding(.bottom, Space.md)
   }
 
   @ViewBuilder
@@ -480,44 +478,52 @@ struct FeedsStartPage: View {
 
       isDrawerOpen = false
     } label: {
-      HStack(spacing: DesignTokens.Spacing.base) {
+      HStack(spacing: Space.md) {
         FeedsDefaultFeedLabel(
           name: defaultFeedName,
           isSelected: selected
         ) {
-          defaultFeedIcon(iconSize: DesignTokens.Size.avatarLG)
+          defaultFeedIcon(iconSize: AvatarSize.lg)
         }
-        .padding(12)
+        .padding(Space.md)
         .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
         .background {
           if !inSideDrawer {
-            RoundedRectangle(cornerRadius: 24)
-              .fill(.ultraThinMaterial)
+            Radius.xl.shape
+              .fill(catbirdTheme.surface(.elevated))
               .overlay(
                 selectionBackground(
                   isSelected: selected,
-                  isDropTarget: isDefaultFeedDropTarget
+                  isDropTarget: isDefaultFeedDropTarget,
+                  radius: .xl
                 )
               )
           }
         }
         .modifier(LaunchpadGlassChip(
-          cornerRadius: 24,
+          radius: .xl,
           isEnabled: inSideDrawer && !selected
         ))
         .modifier(LaunchpadSelectionGlass(
           isSelected: selected,
           isDropTarget: false,
-          cornerRadius: 24,
+          radius: .xl,
           namespace: defaultFeedGlassNamespace,
           isEnabled: inSideDrawer
         ))
         .overlay {
           if inSideDrawer && isDefaultFeedDropTarget {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            Radius.xl.shape
+              .strokeBorder(catbirdTheme.accentChrome, lineWidth: 2)
+          } else if inSideDrawer && selected {
+            Radius.xl.shape
+              .strokeBorder(
+                catbirdTheme.accentChrome,
+                lineWidth: catbirdTheme.isHighContrast ? 2 : 1.5
+              )
           }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(Radius.xl.shape)
       }
       .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
     }
@@ -634,8 +640,17 @@ struct FeedsStartPage: View {
         showErrorAlert = true
       }
     } catch {
-      errorAlertMessage = error.localizedDescription
-      showErrorAlert = true
+      Logger(subsystem: "blue.catbird", category: "FeedsStartPage")
+        .error("Failed to enable Circles from FeedsStartPage: \(error.localizedDescription, privacy: .public)")
+      if let message = (error as? CircleError)?.userFacingMessage(
+        action: String(localized: "turn on Circles", comment: "Action phrase when enabling Circles fails")
+      ) ?? UserFacingError.message(
+        for: error,
+        action: String(localized: "turn on Circles", comment: "Action phrase when enabling Circles fails")
+      ) {
+        errorAlertMessage = message
+        showErrorAlert = true
+      }
     }
   }
 
@@ -657,11 +672,11 @@ struct FeedsStartPage: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: iconSize, height: iconSize)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .catbirdClip(.md)
             } else {
               feedPlaceholder(for: list.name)
                 .frame(width: iconSize, height: iconSize)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .catbirdClip(.md)
             }
           }
         } else if let generator = viewModel?.feedGenerators[uri] {
@@ -674,39 +689,25 @@ struct FeedsStartPage: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: iconSize, height: iconSize)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .catbirdClip(.md)
             } else {
               feedPlaceholder(for: defaultFeedName)
                 .frame(width: iconSize, height: iconSize)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .catbirdClip(.md)
             }
           }
         } else {
           feedPlaceholder(for: defaultFeedName)
             .frame(width: iconSize, height: iconSize)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .catbirdClip(.md)
         }
       } else {
-        // Default system "Timeline" icon
-        ZStack {
-          LinearGradient(
-            gradient: Gradient(colors: [
-              Color.accentColor.opacity(0.8), Color.accentColor.opacity(0.6),
-            ]),
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-          )
-
-          Image(systemName: "clock")
-            .appFont(size: 24)
-            .foregroundColor(.white)
-        }
-        .frame(width: iconSize, height: iconSize)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        CatbirdSymbolTile.timeline()
+          .frame(width: iconSize, height: iconSize)
       }
     }
     .frame(width: iconSize, height: iconSize)
-    .clipShape(RoundedRectangle(cornerRadius: 12))
+    .catbirdClip(.md)
   }
 
   @ViewBuilder
@@ -730,14 +731,17 @@ struct FeedsStartPage: View {
   /// default feed itself is what's left first, fail to exclude it — both
   /// wrong. Filtering by identity keeps this correct regardless of search.
   private func displayFeeds(_ feeds: [String], category: String) -> [String] {
-    guard category == "pinned" else { return feeds }
+    guard showDefaultFeedHero, category == "pinned" else { return feeds }
     return feeds.filter { $0 != defaultFeed }
   }
 
   @ViewBuilder
   private func gridLayoutSection(for feeds: [String], category: String) -> some View {
     LazyVGrid(
-      columns: Array(repeating: GridItem(.flexible(), spacing: gridSpacing), count: columns),
+      columns: Array(
+        repeating: GridItem(.flexible(), spacing: gridSpacing, alignment: .top),
+        count: columns
+      ),
       spacing: gridSpacing
     ) {
       ForEach(displayFeeds(feeds, category: category), id: \.self) { feed in
@@ -752,8 +756,8 @@ struct FeedsStartPage: View {
       }
       .feedReorderable(collectionID: category)
     }
-    .animation(.spring(duration: 0.4), value: feeds)
-    .padding(.bottom, 8)
+    .catbirdAnimation(Motion.enter, value: feeds)
+    .padding(.bottom, Space.sm)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
       category == "pinned"
@@ -764,7 +768,7 @@ struct FeedsStartPage: View {
 
   @ViewBuilder
   private func listSection(for feeds: [String], category: String) -> some View {
-    VStack(spacing: 4) {
+    VStack(spacing: Space.xs) {
       ForEach(displayFeeds(feeds, category: category), id: \.self) { feed in
         // Single non-conditional root per reorderable item; see defaultFeedReorderTarget.
         ZStack {
@@ -796,8 +800,8 @@ struct FeedsStartPage: View {
       }
       .feedReorderable(collectionID: category)
     }
-    .animation(.spring(duration: 0.4), value: feeds)
-    .padding(.bottom, 8)
+    .catbirdAnimation(Motion.enter, value: feeds)
+    .padding(.bottom, Space.sm)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
       category == "pinned"
@@ -806,22 +810,12 @@ struct FeedsStartPage: View {
     )
   }
 
-  private static let listRowIconSize: CGFloat = 40
+  private static let listRowIconSize: CGFloat = AvatarSize.md
 
   @ViewBuilder
   private func timelineListIcon() -> some View {
-    ZStack {
-      LinearGradient(
-        gradient: Gradient(colors: [Color.accentColor.opacity(0.8), Color.accentColor.opacity(0.6)]),
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-      Image(systemName: "clock")
-        .appFont(size: 18)
-        .foregroundColor(.white)
-    }
-    .frame(width: Self.listRowIconSize, height: Self.listRowIconSize)
-    .clipShape(RoundedRectangle(cornerRadius: 8))
+    CatbirdSymbolTile.timeline(radius: .sm)
+      .frame(width: Self.listRowIconSize, height: Self.listRowIconSize)
   }
 
   @ViewBuilder
@@ -852,7 +846,7 @@ struct FeedsStartPage: View {
       }
     }
     .frame(width: Self.listRowIconSize, height: Self.listRowIconSize)
-    .clipShape(RoundedRectangle(cornerRadius: 8))
+    .catbirdClip(.sm)
   }
 
   private func listRow(
@@ -884,10 +878,10 @@ struct FeedsStartPage: View {
       }
       isDrawerOpen = false
     } label: {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         iconView
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
           Text(title)
             .appFont(AppTextRole.body)
             .foregroundStyle(drawerPrimaryTextColor)
@@ -924,15 +918,15 @@ struct FeedsStartPage: View {
             .accessibilityHidden(true)
         }
       }
-      .padding(.vertical, 8)
-      .padding(.horizontal, 10)
+      .padding(.vertical, Space.sm)
+      .padding(.horizontal, Space.md)
       .background(
         selectionBackground(
           isSelected: selected,
           isDropTarget: dropTargetItem == feedURI
         )
       )
-      .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 12))
+      .contentShape(.dragPreview, Radius.md.shape)
       .contentShape(Rectangle())
     }
     .buttonStyle(PlainButtonStyle())
@@ -1042,12 +1036,12 @@ struct FeedsStartPage: View {
         LaunchpadSelectionGlass(
           isSelected: selected,
           isDropTarget: dropTargetItem == feedURI,
-          cornerRadius: gridCellCornerRadius,
+          radius: gridCellCornerRadius,
           namespace: glassNamespace,
           isEnabled: inSideDrawer
         )
       )
-      .contentShape(.dragPreview, RoundedRectangle(cornerRadius: gridCellCornerRadius))
+      .contentShape(.dragPreview, gridCellCornerRadius.shape)
 
     }
     .buttonStyle(PlainButtonStyle())
@@ -1115,18 +1109,7 @@ struct FeedsStartPage: View {
         iconSize: iconSize,
         itemWidth: itemWidth
       ) {
-        // Timeline icon
-        ZStack {
-          LinearGradient(
-            gradient: Gradient(colors: [Color.accentColor.opacity(0.8), Color.accentColor.opacity(0.6)]),
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-          )
-
-          Image(systemName: "clock")
-            .appFont(size: 24)
-            .foregroundColor(.white)
-        }
+        CatbirdSymbolTile.timeline()
       }
       .background(
         Group {
@@ -1142,12 +1125,12 @@ struct FeedsStartPage: View {
         LaunchpadSelectionGlass(
           isSelected: selected,
           isDropTarget: dropTargetItem == feedURI,
-          cornerRadius: gridCellCornerRadius,
+          radius: gridCellCornerRadius,
           namespace: glassNamespace,
           isEnabled: inSideDrawer
         )
       )
-      .contentShape(.dragPreview, RoundedRectangle(cornerRadius: gridCellCornerRadius))
+      .contentShape(.dragPreview, gridCellCornerRadius.shape)
     }
     .buttonStyle(PlainButtonStyle())
     .contextMenu {
@@ -1265,38 +1248,32 @@ struct FeedsStartPage: View {
   /// as clearly chosen in both light and dark mode; unselected cells stay quiet.
   /// `isDropTarget` briefly highlights a drag-drop target.
   @ViewBuilder
-  private func selectionBackground(isSelected: Bool, isDropTarget: Bool) -> some View {
-    let shape = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-    // Drop target takes precedence over selection (transient, stronger). All
-    // states share one accent fill; only the selected state adds a 1pt stroke.
-    // Opacity-based accent adapts automatically to light and dark mode.
-    let fillOpacity: Double = isDropTarget ? 0.16 : (isSelected ? 0.10 : 0.0)
-    return shape
-      .fill(Color.accentColor.opacity(fillOpacity))
-      .overlay(
-        shape.stroke(
-          isSelected && !isDropTarget ? Color.accentColor.opacity(0.45) : Color.clear,
-          lineWidth: 1
+  private func selectionBackground(
+    isSelected: Bool,
+    isDropTarget: Bool,
+    radius: Radius? = nil
+  ) -> some View {
+    let shape = (radius ?? cardCornerRadius).shape
+    if isDropTarget {
+      shape
+        .fill(catbirdTheme.surface(.card))
+        .overlay(
+          shape.strokeBorder(catbirdTheme.accentChrome, lineWidth: 2)
         )
-      )
+    } else if isSelected {
+      shape
+        .fill(catbirdTheme.surface(.elevated))
+        .overlay(
+          shape.strokeBorder(catbirdTheme.accentChrome, lineWidth: 1)
+        )
+    } else {
+      Color.clear
+    }
   }
 
   @ViewBuilder
   private func feedPlaceholder(for title: String) -> some View {
-    ZStack {
-      // iOS-like gradient background
-      LinearGradient(
-        gradient: Gradient(colors: [Color.accentColor.opacity(0.7), Color.accentColor.opacity(0.5)]
-        ),
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-
-      // First letter of feed name
-      Text(title.prefix(1).uppercased())
-        .appFont(AppTextRole.from(.headline))
-        .foregroundColor(.white)
-    }
+    CatbirdSymbolTile.monogram(for: title)
   }
 
   /// The feed search toggle lives in the bottom toolbar on iOS; macOS has no bottom bar.
@@ -1336,8 +1313,6 @@ struct FeedsStartPage: View {
     .applyFeedsPageModifiers(
       viewModel: viewModel,
       appState: appState,
-      isEditingFeeds: $isEditingFeeds,
-      isDrawerOpen: $isDrawerOpen,
       showAddFeedSheet: $showAddFeedSheet,
       discoveryInitialQuery: discoveryInitialQuery,
       onOpenDiscoveredFeed: { feed in
@@ -1347,8 +1322,6 @@ struct FeedsStartPage: View {
         isDrawerOpen = false
       },
       isShowingAccountSwitcher: $isShowingAccountSwitcher,
-      showProtectedSystemFeedAlert: $showProtectedSystemFeedAlert,
-      lastProtectedFeedAction: lastProtectedFeedAction,
       showErrorAlert: $showErrorAlert,
       errorAlertMessage: $errorAlertMessage,
       onAppear: handleOnAppear,
@@ -1363,7 +1336,14 @@ struct FeedsStartPage: View {
       }
       profile = nil
       guard appState.isAuthenticated else { return }
+      if !inSideDrawer || isDrawerOpen {
+        await appState.probeCircleCapabilitiesIfNeeded()
+      }
       await loadUserProfile()
+    }
+    .onChange(of: isDrawerOpen) { _, opened in
+      guard opened, appState.isAuthenticated else { return }
+      Task { await appState.probeCircleCapabilitiesIfNeeded() }
     }
     .confirmationDialog(
       String(
@@ -1428,18 +1408,11 @@ struct FeedsStartPage: View {
       // Refreshes from the banner pull rather than `.refreshable`, whose control
       // holds the drawer down with the banner stretched while it runs.
       .flexibleHeaderScrollView(onRefresh: { await handleRefresh() })
-      .onScrollGeometryChange(for: Bool.self) { geometry in
-        // The top bar (status bar + close button) is roughly 56pt below the
-        // banner's top inset, so its bottom edge meets the account row here.
-        geometry.contentOffset.y + geometry.contentInsets.top > max(0, bannerHeight - 56)
-      } action: { _, scrolledPast in
-        hasScrolledPastBanner = scrolledPast
-      }
       .frame(width: contentWidth)
       .frame(maxWidth: drawerWidth)
       .clipped()
       .ignoresSafeArea(edges: [.top, .bottom])
-      .modifier(DrawerAwareScrollBackground(showsTopEdgeEffect: hasScrolledPastBanner))
+    .modifier(DrawerAwareScrollBackground())
   }
 
   private func handleRefresh() async {
@@ -1467,7 +1440,7 @@ struct FeedsStartPage: View {
       await refreshFeedLists()
       isInitialized = true
 
-      withAnimation(.easeOut(duration: 0.3).delay(0.1)) {
+      Motion.withAnimation(Motion.enter.delay(0.1), reduceMotion: reduceMotion) {
         isLoaded = true
       }
 
@@ -1497,7 +1470,7 @@ struct FeedsStartPage: View {
       await refreshFeedLists()
       isInitialized = true
 
-      withAnimation(.easeOut(duration: 0.3).delay(0.1)) {
+      Motion.withAnimation(Motion.enter.delay(0.1), reduceMotion: reduceMotion) {
         isLoaded = true
       }
     }
@@ -1530,30 +1503,8 @@ struct FeedsStartPage: View {
   private func accountHeaderView(topInset: CGFloat) -> some View {
     Button(action: openCurrentUserProfile) {
       VStack(spacing: 0) {
-        // Keep the concentric clip inside the stretch transform, and preserve
-        // the safe-area reflection behind the drawer's native top controls.
-        FeedBannerArtwork(topInset: topInset) {
-          bannerImageView
-        }
-        .modifier(DrawerBannerInset())
-        .flexibleHeaderContent(height: bannerHeight + topInset)
-        .background(inSideDrawer ? Color.clear : Color.accentColor.opacity(0.05))
-
-        FeedsAccountIdentity(
-          displayName: profile?.displayName,
-          handle: profile?.handle.description,
-          avatarSize: avatarSize
-        ) {
-          accountAvatar
-        }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.top, Space.md)
-        .padding(.bottom, Space.sm)
-        .background(
-          inSideDrawer
-            ? Color.clear
-            : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
-        )
+        accountHeaderBanner(topInset: topInset)
+        accountHeaderIdentityCard
       }
       .frame(maxWidth: drawerWidth)
       .contentShape(Rectangle())
@@ -1573,17 +1524,59 @@ struct FeedsStartPage: View {
     .accessibilityIdentifier("feeds.profileHeader")
   }
 
+  private func accountHeaderBanner(topInset: CGFloat) -> some View {
+    // Keep the concentric clip inside the stretch transform, and preserve
+    // the safe-area reflection behind the drawer's native top controls.
+    FeedBannerArtwork(topInset: topInset) {
+      bannerImageView
+    }
+    .modifier(DrawerBannerInset())
+    .flexibleHeaderContent(height: bannerHeight + topInset)
+    .catbirdElevation(.floating)
+    .background(inSideDrawer ? Color.clear : catbirdTheme.surface(.card))
+  }
+
+  private var accountHeaderIdentityCard: some View {
+    FeedsAccountIdentity(
+      displayName: profile?.displayName,
+      handle: profile?.handle.description,
+      avatarSize: avatarSize
+    ) {
+      accountAvatar
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity)
+    .background {
+      if !inSideDrawer {
+        Radius.xl.shape
+          .fill(catbirdTheme.surface(.elevated))
+      }
+    }
+    .modifier(LaunchpadGlassChip(radius: .xl, isEnabled: inSideDrawer))
+    .contentShape(Radius.xl.shape)
+    .padding(.horizontal, horizontalPadding)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
+    .background(accountHeaderCardBackground)
+  }
+
+  private var accountHeaderCardBackground: Color {
+    inSideDrawer
+      ? Color.clear
+      : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
+  }
+
   @ViewBuilder
   private var accountAvatar: some View {
     if let avatarURL = profile?.finalAvatarURL() {
       AsyncProfileImage(url: avatarURL, size: avatarSize, did: profile?.did.didString(), labels: profile?.labels)
     } else {
       Circle()
-        .fill(Color.accentColor.opacity(0.12))
+        .fill(catbirdTheme.surface(.card))
         .overlay {
           Text(profile?.handle.description.prefix(1).uppercased() ?? "?")
             .appFont(size: avatarSize * 0.4)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(catbirdTheme.accentText)
         }
     }
   }
@@ -1591,18 +1584,14 @@ struct FeedsStartPage: View {
   @ViewBuilder
   private var feedsTitleRow: some View {
     let layout = dynamicTypeSize.isAccessibilitySize || drawerWidth < 320
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.base))
-      : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.base))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(spacing: Space.md))
     layout {
         Text("Feeds")
-            .font(
-                Font.customSystemFont(
-                    size: 24, weight: .bold, width: 120, opticalSize: true, design: .default,
-                    relativeTo: .title)
-            )
+            .appFont(AppTextRole.title2.weight(.bold))
             .foregroundStyle(drawerPrimaryTextColor)
             .frame(maxWidth: .infinity, alignment: .leading)
-        HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
             addFeedButton()
 
             // Layout-mode toggle (grid <-> list). Persisted via @AppStorage.
@@ -1610,7 +1599,7 @@ struct FeedsStartPage: View {
                 #if os(iOS)
                 PlatformHaptics.rigid()
                 #endif
-                withAnimation(.easeInOut(duration: 0.25)) {
+                Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                     layoutModeRaw = (layoutMode == .grid ? FeedsLayoutMode.list : FeedsLayoutMode.grid).rawValue
                 }
             } label: {
@@ -1627,7 +1616,7 @@ struct FeedsStartPage: View {
 
             if isEditingFeeds {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                         isEditingFeeds = false
                     }
                 } label: {
@@ -1642,7 +1631,7 @@ struct FeedsStartPage: View {
                 .accessibilityAddTraits(.isButton)
             } else {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                         isEditingFeeds = true
                     }
                 } label: {
@@ -1660,7 +1649,7 @@ struct FeedsStartPage: View {
         }
 
     }
-    .animation(.easeInOut(duration: 0.2), value: isEditingFeeds)
+    .catbirdAnimation(Motion.instant, value: isEditingFeeds)
   }
 
   @ViewBuilder
@@ -1675,19 +1664,19 @@ struct FeedsStartPage: View {
           // title row.
           Group {
             if #available(iOS 26.0, macOS 26.0, *) {
-              GlassEffectContainer(spacing: 8) {
+              GlassEffectContainer(spacing: Space.sm) {
                 feedsTitleRow
               }
             } else {
               feedsTitleRow
             }
           }
-              .padding(.top, DesignTokens.Spacing.sm)
-              .padding(.bottom, DesignTokens.Spacing.base)
+              .padding(.top, Space.sm)
+              .padding(.bottom, Space.md)
 
           VStack(spacing: gridSpacing) {
               if isSearchBarVisible {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.sm) {
                   Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                   TextField("Search your feeds", text: $searchText)
@@ -1706,8 +1695,8 @@ struct FeedsStartPage: View {
                   }
                   .accessibilityLabel("Close feed search")
                 }
-                .padding(12)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: cardCornerRadius))
+                .padding(Space.md)
+                .catbirdGlass(.regular, in: cardCornerRadius.shape, interactive: true)
                 .task { isFeedSearchFocused = true }
               }
 
@@ -1718,13 +1707,37 @@ struct FeedsStartPage: View {
                       showAddFeedSheet = true
                   } label: {
                       Label("Discover more feeds", systemImage: "magnifyingglass")
-                          .frame(minHeight: 44)
+                          .frame(minHeight: ControlHeight.minHitTarget)
                   }
                   .accessibilityHint("Search community feeds using your current search")
               }
 
               // Big default feed hero paired with optional compact Circles companion tile
-              defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              if showDefaultFeedHero {
+                  defaultFeedAndCirclesHero(contentWidth: contentWidth)
+              } else {
+                  let circlesMode = FeedsDrawerCirclesPolicy.displayMode(
+                      isCirclesAvailable: appState.circlesOffered,
+                      showCirclesEntry: showCirclesEntry,
+                      isEditingFeeds: isEditingFeeds,
+                      isAccessibilityDynamicType: true,
+                      drawerWidth: contentWidth > 0 ? contentWidth : drawerWidth
+                  )
+                  if case .entry = circlesMode {
+                      FeedsCirclesEntryButton(
+                          layout: .stackedCapsule,
+                          isEditingFeeds: isEditingFeeds,
+                          isCirclesEnabled: appState.circlesEnabled,
+                          isEnablingCircles: isEnablingCircles,
+                          onTap: handleCirclesEntryTap,
+                          onHide: hideCirclesEntry
+                      )
+                      .padding(.vertical, Space.xs)
+                  } else if circlesMode == .editModeRestorePill {
+                      FeedsCirclesRestorePill(action: restoreCirclesEntry)
+                          .padding(.vertical, Space.xs)
+                  }
+              }
 
               // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
               let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
@@ -1746,7 +1759,7 @@ struct FeedsStartPage: View {
               manageLibraryShortcut
 
               // Extra space at bottom
-              Spacer(minLength: DesignTokens.Spacing.section * 4)  // 96
+              Spacer(minLength: Space.xxl * 4)  // 96
           }
           .modifier(FeedNativeReorderContainer { sources, category, before in
             Task {
@@ -1763,11 +1776,11 @@ struct FeedsStartPage: View {
               }
             }
           })
-          .animation(.easeInOut(duration: 0.3), value: isEditingFeeds)
-          .animation(.easeInOut(duration: 0.25), value: layoutMode)
+          .catbirdAnimation(Motion.enter, value: isEditingFeeds)
+          .catbirdAnimation(Motion.instant, value: layoutMode)
       }
       .padding(.horizontal, horizontalPadding)
-      .padding(.bottom, DesignTokens.Spacing.xl)
+      .padding(.bottom, Space.xl)
       .frame(maxWidth: .infinity)
       .background(
         inSideDrawer
@@ -1838,6 +1851,7 @@ struct FeedsStartPage: View {
       .padding(.horizontal, Space.md)
       .frame(minHeight: ControlHeight.minHitTarget)
       .catbirdCard(.panel, radius: .md)
+      .catbirdElevation(.raised)
     }
     .buttonStyle(.plain)
     .padding(.top, Space.sm)
@@ -1889,7 +1903,7 @@ struct FeedsStartPage: View {
                   .aspectRatio(contentMode: .fill)
               }
               .overlay {
-                Color(white: 0, opacity: 0.15)
+                catbirdTheme.shadowColor()
                   .blendMode(SwiftUI.BlendMode.overlay)
               }
               .clipped()
@@ -1897,7 +1911,7 @@ struct FeedsStartPage: View {
             fallbackGradientBanner
           } else {
             fallbackGradientBanner
-              .overlay(ProgressView().tint(.white))
+              .overlay(ProgressView().tint(catbirdTheme.onAccent))
           }
         }
       } else {
@@ -1910,26 +1924,12 @@ struct FeedsStartPage: View {
   
   @ViewBuilder
   private var fallbackGradientBanner: some View {
-    LinearGradient(
-      gradient: Gradient(colors: [
-        Color.accentColor.opacity(0.3),
-        Color.accentColor.opacity(0.1)
-      ]),
-      startPoint: .topLeading,
-      endPoint: .bottomTrailing
-    )
+    BrandGradientFill()
   }
   
   @ViewBuilder
   private var defaultGradientBanner: some View {
-    LinearGradient(
-      gradient: Gradient(colors: [
-        Color.accentColor.opacity(0.3),
-        Color.accentColor.opacity(0.1)
-      ]),
-      startPoint: .topLeading,
-      endPoint: .bottomTrailing
-    )
+    BrandGradientFill()
   }
 }
 
@@ -1951,16 +1951,16 @@ struct FeedsAccountIdentity<Avatar: View>: View {
 
   var body: some View {
     let layout = dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.base))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: DesignTokens.Spacing.base))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: Space.md))
     layout {
       avatar()
         .frame(width: avatarSize, height: avatarSize)
         .clipShape(Circle())
         .accessibilityHidden(true)
 
-      HStack(spacing: DesignTokens.Spacing.sm) {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+      HStack(spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           Text(name)
             .appFont(AppTextRole.headline)
             .foregroundStyle(.primary)
@@ -1986,30 +1986,36 @@ struct FeedsAccountIdentity<Avatar: View>: View {
 }
 
 struct FeedsDefaultFeedLabel<Icon: View>: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let name: String
   let isSelected: Bool
   @ViewBuilder var icon: () -> Icon
 
   var body: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
+    HStack(spacing: Space.md) {
       icon()
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+        .catbirdElevation(.raised)
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text("Default Feed")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
         Text(name)
           .appFont(AppTextRole.headline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(isSelected ? AnyShapeStyle(catbirdTheme.accentText) : AnyShapeStyle(.primary))
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.forward")
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+        .foregroundStyle(checkmarkStyle)
         .accessibilityHidden(true)
     }
     .multilineTextAlignment(.leading)
+  }
+
+  private var checkmarkStyle: AnyShapeStyle {
+    isSelected ? AnyShapeStyle(catbirdTheme.accentChrome) : AnyShapeStyle(.secondary)
   }
 }
 
@@ -2298,6 +2304,7 @@ extension View {
 }
 
 struct FeedsGridFeedLabel<Icon: View>: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let title: String
   let isSelected: Bool
   let iconSize: CGFloat
@@ -2305,38 +2312,35 @@ struct FeedsGridFeedLabel<Icon: View>: View {
   @ViewBuilder var icon: () -> Icon
 
   var body: some View {
-    VStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
       icon()
         .frame(width: iconSize, height: iconSize)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .catbirdClip(.md)
+        .catbirdElevation(.raised)
         .overlay(alignment: .bottomTrailing) {
           if isSelected {
             Image(systemName: "checkmark.circle.fill")
-              .font(.system(size: 18, weight: .semibold))
-              .foregroundStyle(.white, Color.accentColor)
-              .background(Color.accentColor, in: Circle())
-              .padding(3)
+              .catbirdSymbol(.row, weight: .semibold)
+              .foregroundStyle(catbirdTheme.onAccent, catbirdTheme.accentChrome)
+              .background(catbirdTheme.accentChrome, in: Circle())
+              .padding(Space.xs)
               .accessibilityHidden(true)
           }
         }
       Text(title)
         .appFont(AppTextRole.footnote)
         .fontWeight(isSelected ? .semibold : .regular)
-        .foregroundStyle(.primary)
+        .foregroundStyle(titleStyle)
         .lineLimit(2)
-        .frame(minHeight: 32, alignment: .top)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(DesignTokens.Spacing.sm)
+    .padding(Space.sm)
     .frame(width: itemWidth)
   }
-}
 
-// Helper Extensions
-extension Optional where Wrapped == String {
-  var isNilOrEmpty: Bool {
-    self == nil || self?.isEmpty == true
+  private var titleStyle: AnyShapeStyle {
+    isSelected ? AnyShapeStyle(catbirdTheme.accentText) : AnyShapeStyle(.primary)
   }
 }
 
@@ -2361,7 +2365,7 @@ final class FeedsStartPageStateSubscriber: StateInvalidationSubscriber {
       await viewModel?.updateCaches()
       // Update the filtered feeds to refresh the UI with animation
       await MainActor.run {
-        withAnimation(.spring(duration: 0.4)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
           Task {
             await updateFilteredFeeds?()
           }
@@ -2388,14 +2392,10 @@ extension View {
     func applyFeedsPageModifiers(
         viewModel: FeedsStartPageViewModel?,
         appState: AppState,
-        isEditingFeeds: Binding<Bool>,
-        isDrawerOpen: Binding<Bool>,
         showAddFeedSheet: Binding<Bool>,
         discoveryInitialQuery: String,
         onOpenDiscoveredFeed: @escaping (AppBskyFeedDefs.GeneratorView) -> Void,
         isShowingAccountSwitcher: Binding<Bool>,
-        showProtectedSystemFeedAlert: Binding<Bool>,
-        lastProtectedFeedAction: String,
         showErrorAlert: Binding<Bool>,
         errorAlertMessage: Binding<String>,
         onAppear: @escaping () -> Void,
@@ -2407,7 +2407,6 @@ extension View {
             .modifier(DrawerAwareThemedBackground(themeManager: appState.themeManager, appSettings: appState.appSettings))
             .configuredToolbar(
                 appState: appState,
-                isDrawerOpen: isDrawerOpen,
                 showErrorAlert: showErrorAlert,
                 errorAlertMessage: errorAlertMessage,
                 onAppear: onAppear,
@@ -2420,8 +2419,6 @@ extension View {
                 discoveryInitialQuery: discoveryInitialQuery,
                 onOpenDiscoveredFeed: onOpenDiscoveredFeed,
                 isShowingAccountSwitcher: isShowingAccountSwitcher,
-                showProtectedSystemFeedAlert: showProtectedSystemFeedAlert,
-                lastProtectedFeedAction: lastProtectedFeedAction
             )
             .configuredDataObservers(
                 viewModel: viewModel,
@@ -2452,7 +2449,6 @@ private struct DrawerAwareThemedBackground: ViewModifier {
 }
 
 private struct DrawerAwareScrollBackground: ViewModifier {
-    let showsTopEdgeEffect: Bool
     #if os(iOS)
     @Environment(\.inSideDrawer) private var inSideDrawer
     #else
@@ -2464,24 +2460,21 @@ private struct DrawerAwareScrollBackground: ViewModifier {
             content
                 .scrollContentBackground(.hidden)
                 .background(Color.clear)
-                .modifier(DrawerBannerScrollEdgeModifier(isHidden: !showsTopEdgeEffect))
+        .modifier(DrawerBannerScrollEdgeModifier(isHidden: true))
         } else {
             content
         }
     }
 }
 
-/// While the banner is on screen it supplies its own blur behind the top
-/// controls, and the system scroll edge effect would cover that artwork with the
-/// drawer's backdrop color. Once the banner has scrolled away the effect returns,
-/// so rows passing under the status bar and close button fade instead of
-/// colliding with them.
+/// Keep the system scroll edge pockets disabled inside the side drawer so scrolling
+/// past the banner never tears down or flashes the underlying `SideDrawerBackdropView` blur.
 private struct DrawerBannerScrollEdgeModifier: ViewModifier {
   let isHidden: Bool
 
   func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.scrollEdgeEffectHidden(isHidden, for: .top)
+      content.scrollEdgeEffectHidden(isHidden, for: .all)
     } else {
       content
     }
@@ -2514,7 +2507,6 @@ private struct DrawerBannerInset: ViewModifier {
 private extension View {
     func configuredToolbar(
         appState: AppState,
-        isDrawerOpen: Binding<Bool>,
         showErrorAlert: Binding<Bool>,
         errorAlertMessage: Binding<String>,
         onAppear: @escaping () -> Void,
@@ -2545,27 +2537,24 @@ private extension View {
         discoveryInitialQuery: String,
         onOpenDiscoveredFeed: @escaping (AppBskyFeedDefs.GeneratorView) -> Void,
         isShowingAccountSwitcher: Binding<Bool>, 
-        showProtectedSystemFeedAlert: Binding<Bool>,
-        lastProtectedFeedAction: String
     ) -> some View {
         self
             .sheet(isPresented: showAddFeedSheet) {
                 AddFeedSheet(initialQuery: discoveryInitialQuery, onOpen: onOpenDiscoveredFeed)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .presentationBackground(.thinMaterial)
+                    .catbirdSheetChrome(
+                        detents: [.large],
+                        dragIndicator: .visible,
+                        prefersLiquidGlass: true
+                    )
             }
             .sheet(isPresented: isShowingAccountSwitcher) {
                 AccountSwitcherView()
                     .environment(AppStateManager.shared)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    .presentationBackground(.thinMaterial)
-            }
-            .alert("System Feed Protected", isPresented: showProtectedSystemFeedAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("\(lastProtectedFeedAction) cannot be performed on system feeds like Timeline/Following as they are required for the app to function correctly.")
+                    .catbirdSheetChrome(
+                        detents: [.medium, .large],
+                        dragIndicator: .visible,
+                        prefersLiquidGlass: true
+                    )
             }
     }
     
@@ -2604,6 +2593,7 @@ private extension View {
         }
     }
 }
+#if DEBUG
 #Preview("FeedsStartPage") {
   AsyncPreviewContent { appState in
     FeedsStartPage(
@@ -2614,6 +2604,7 @@ private extension View {
     )
   }
 }
+#endif
 
 // Keep the legacy drag delegates on SDKs and systems predating native reordering.
 private extension View {

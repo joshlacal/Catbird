@@ -40,6 +40,9 @@ struct SceneCopilotRequest: Identifiable {
   let id: UUID
   let context: CopilotContext
   let contextPreview: AskCatbirdContextPreview?
+  /// What the person was looking at when they opened Ask Catbird, offered above the
+  /// composer for them to attach. Ask Catbird starts without it.
+  let offeredContext: CopilotContext?
   let initialPrompt: String?
   let autoSend: Bool
   let seedTurns: [CopilotStoredTurn]
@@ -51,6 +54,7 @@ struct SceneCopilotRequest: Identifiable {
     id: UUID = UUID(),
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    offeredContext: CopilotContext? = nil,
     initialPrompt: String? = nil,
     autoSend: Bool = false,
     seedTurns: [CopilotStoredTurn] = [],
@@ -61,6 +65,7 @@ struct SceneCopilotRequest: Identifiable {
     self.id = id
     self.context = context
     self.contextPreview = contextPreview
+    self.offeredContext = offeredContext
     self.initialPrompt = initialPrompt
     self.autoSend = autoSend
     self.seedTurns = seedTurns
@@ -95,7 +100,7 @@ final class SceneNavigationContext {
   let navigationManager: AppNavigationManager
   let urlHandler: URLHandler
   let composerEditingSession: SceneComposerEditingSession
-  let feedViewportStore = FeedViewportStore()
+  let feedViewportStore: FeedViewportStore
   let activeTileCoordinator = ActiveTileCoordinator()
 
   var pendingSearchRequest: AppState.SearchRequest?
@@ -104,13 +109,27 @@ final class SceneNavigationContext {
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
   var showingAccountSwitcher = false
+  /// Tracks locally presented `AccountSwitcherView` sheets in this scene so
+  /// `isAccountSwitcherPresented` stays accurate regardless of which view presented it.
+  private(set) var presentedAccountSwitcherIDs: Set<UUID> = []
   var pendingCopilotRoute: ScenePendingCopilotRoute?
+
+  var isAccountSwitcherPresented: Bool {
+    showingAccountSwitcher || !presentedAccountSwitcherIDs.isEmpty
+  }
+
+  /// Preserves multi-window ownership of an active starter pack join flow after the launch URL is routed.
+  var ownedStarterPackFlowID: UUID?
   /// Non-destructive context offer published by the main pane when Ask Catbird is open
   /// in a trailing inspector on macOS or wide iPadOS.
   var inspectorOfferedContext: (context: CopilotContext, preview: AskCatbirdContextPreview?)?
   private(set) var isInvalidated = false
 
   @ObservationIgnored private weak var appState: AppState?
+  /// Hook supplied by `SceneWindowState` to dismiss blocking UIKit modals (e.g. `MediaPagerViewController`,
+  /// `UIActivityViewController`, `SFSafariViewController`) before presenting an external composer route.
+  @ObservationIgnored var modalDismissalHandler: ((@escaping @MainActor () -> Void) -> Void)?
+  @ObservationIgnored private var pendingImportedComposerClaim: ComposerDraftClaim?
 
   init(
     appState: AppState,
@@ -124,6 +143,7 @@ final class SceneNavigationContext {
     self.appState = appState
     self.accountDID = appState.userDID
     self.sceneID = sceneID
+    self.feedViewportStore = FeedViewportStore(sceneID: sceneID)
     self.composerEditingSession = composerEditingSession
       ?? SceneComposerEditingSession(appState: appState, sceneID: sceneID)
     self.navigationManager = AppNavigationManager()
@@ -145,6 +165,15 @@ final class SceneNavigationContext {
     showingAccountSwitcher = true
   }
 
+  func registerPresentedAccountSwitcher(_ id: UUID) {
+    guard !isInvalidated else { return }
+    presentedAccountSwitcherIDs.insert(id)
+  }
+
+  func unregisterPresentedAccountSwitcher(_ id: UUID) {
+    presentedAccountSwitcherIDs.remove(id)
+  }
+
   func presentPostComposer(
     initialText: String? = nil,
     parentPost: AppBskyFeedDefs.PostView? = nil,
@@ -152,6 +181,7 @@ final class SceneNavigationContext {
     destination: CircleDestination = .public
   ) {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingImportedComposerClaim = nil
     postComposerRequest = ScenePostComposerRequest(
       initialText: initialText,
       parentPost: parentPost,
@@ -160,9 +190,37 @@ final class SceneNavigationContext {
     )
   }
 
+  /// Presents an externally imported draft (Share Extension / App Intent) in the composer,
+  /// clearing competing scene sheets and dismissing any blocking UIKit modal first.
+  func presentImportedPostComposer(editingClaim claim: ComposerDraftClaim) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingImportedComposerClaim = claim
+    settingsRequest = nil
+    showingAccountSwitcher = false
+    copilotRequest = nil
+    postComposerRequest = nil
+
+    let presentNow: @MainActor () -> Void = { [weak self] in
+      guard let self,
+        !self.isInvalidated,
+        self.pendingImportedComposerClaim == claim,
+        self.composerEditingSession.activeClaim == claim
+      else { return }
+      self.pendingImportedComposerClaim = nil
+      self.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
+    }
+
+    if let modalDismissalHandler {
+      modalDismissalHandler(presentNow)
+    } else {
+      presentNow()
+    }
+  }
+
   func presentCopilot(
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    offeredContext: CopilotContext? = nil,
     initialPrompt: String? = nil,
     autoSend: Bool = false,
     seedTurns: [CopilotStoredTurn] = [],
@@ -174,6 +232,7 @@ final class SceneNavigationContext {
     copilotRequest = SceneCopilotRequest(
       context: context,
       contextPreview: contextPreview,
+      offeredContext: offeredContext,
       initialPrompt: initialPrompt,
       autoSend: autoSend,
       seedTurns: seedTurns,
@@ -209,10 +268,13 @@ final class SceneNavigationContext {
     settingsRequest = nil
     copilotRequest = nil
     showingAccountSwitcher = false
+    presentedAccountSwitcherIDs.removeAll()
     pendingCopilotRoute = nil
     inspectorOfferedContext = nil
     pendingSearchRequest = nil
     tabTappedAgain = nil
+    pendingImportedComposerClaim = nil
+    modalDismissalHandler = nil
     postComposerRequest = nil
     appState = nil
   }

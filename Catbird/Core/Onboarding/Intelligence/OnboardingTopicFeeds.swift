@@ -30,6 +30,19 @@ public enum OnboardingFirstPartyFeeds {
     return slug != "discover" && slug != "for-you"
   }
 
+  /// Any valid `app.bsky.feed.generator` AT-URI suitable as a community or searched topic feed,
+  /// excluding Catbird's general Discover and For You feeds.
+  public static func isGeneratorTopicFeed(_ uri: String) -> Bool {
+    let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("at://"), trimmed.contains("/app.bsky.feed.generator/") else {
+      return false
+    }
+    if let slug = slug(for: trimmed) {
+      return slug != "discover" && slug != "for-you"
+    }
+    return true
+  }
+
   /// Offline metadata for Discover and For You, the only feeds onboarding offers without a catalog.
   public static func builtInHydratedFeed(
     for uri: String,
@@ -83,12 +96,25 @@ public struct OnboardingTopicFeed: Identifiable, Hashable, Sendable {
   public let communityTitle: String
 
   public var id: String { uri }
-  public var slug: String { OnboardingFirstPartyFeeds.slug(for: uri) ?? uri }
+  public var slug: String {
+    OnboardingFirstPartyFeeds.slug(for: uri)
+      ?? uri.split(separator: "/").last.map(String.init)
+      ?? uri
+  }
 
-  /// Catbird topic feeds attached to `communities`, in group order, without duplicates.
+  public init(uri: String, title: String, symbolName: String, communityTitle: String) {
+    self.uri = uri
+    self.title = title
+    self.symbolName = symbolName
+    self.communityTitle = communityTitle
+  }
+
+  /// Topic feeds attached to `communities`, in group order, without duplicates.
+  /// Set `includeExternalGenerators` to surface community-linked third-party generators alongside Catbird feeds.
   static func collect(
     from communities: [BlueCatbirdIntelDefs.CommunitySummary],
     names: [String: String],
+    includeExternalGenerators: Bool = false,
     limit: Int = .max
   ) -> [OnboardingTopicFeed] {
     var out: [OnboardingTopicFeed] = []
@@ -96,7 +122,11 @@ public struct OnboardingTopicFeed: Identifiable, Hashable, Sendable {
     for community in communities {
       for generator in community.feedGeneratorUris {
         let uri = generator.uriString()
-        guard OnboardingFirstPartyFeeds.isTopicFeed(uri), seen.insert(uri).inserted else { continue }
+        let allowed =
+          includeExternalGenerators
+          ? OnboardingFirstPartyFeeds.isGeneratorTopicFeed(uri)
+          : OnboardingFirstPartyFeeds.isTopicFeed(uri)
+        guard allowed, seen.insert(uri).inserted else { continue }
         out.append(
           OnboardingTopicFeed(
             uri: uri,

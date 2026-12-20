@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import OSLog
 import Petrel
@@ -38,6 +39,45 @@ private struct EncryptedChatDeclarationRecord {
   var cid: CIDString?
 }
 
+/// Opt-in and the account grant are separate. The containing screen owns consent.
+struct EncryptedChatAccessSection: View {
+  @Binding var isOptedIn: Bool
+  let busy: Bool
+  let missingGrant: Bool
+  let allowAccess: () -> Void
+
+  var body: some View {
+    Section {
+      Toggle(isOn: $isOptedIn) {
+        HStack {
+          Text("Encrypted Chat")
+          if busy {
+            ProgressView()
+              .controlSize(.small)
+          }
+        }
+      }
+      .disabled(busy)
+      .settingsControl(.init(rawValue: "messages.encryptedChat"))
+
+      if isOptedIn && missingGrant {
+        Button("Allow Encrypted Chat Access") {
+          allowAccess()
+        }
+        .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
+        .disabled(busy)
+        .accessibilityIdentifier("messages.encryptedChat.allowAccess")
+      }
+    } header: {
+      Text("Encrypted Chat")
+    } footer: {
+      Text(
+        "Encrypted chat is on by default. When it’s off, this account can’t send or receive encrypted messages or get alerts for them. Bluesky direct messages aren’t affected."
+      )
+    }
+  }
+}
+
 struct ChatSettingsView: View {
   enum Presentation { case modal, navigation }
   let initialFocus: SettingsControlID?
@@ -48,6 +88,7 @@ struct ChatSettingsView: View {
     self.presentation = presentation
   }
   @Environment(AppState.self) private var appState
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(\.dismiss) private var dismiss
   
   @State private var showingExportData = false
@@ -87,7 +128,12 @@ struct ChatSettingsView: View {
   var body: some View {
     Group {
       if presentation == .modal {
-        NavigationStack { settingsContent }
+        NavigationStack {
+          settingsContent
+            .navigationDestination(for: SettingsTarget.self) { target in
+              SettingsDestinationView(target: target)
+            }
+        }
       } else {
         settingsContent
       }
@@ -100,6 +146,9 @@ struct ChatSettingsView: View {
       encryptedChatSection
       privacySection
       encryptedChatLinksSection
+      if isOptedIn && !isLoadingOptInStatus {
+        EncryptedChatSmartReplySection()
+      }
 
         Section {
           Button {
@@ -204,7 +253,9 @@ struct ChatSettingsView: View {
       } message: {
         Text("You won’t send or receive encrypted messages, or get alerts for them, until you turn it back on. Bluesky direct messages aren’t affected.")
       }
-      .sheet(isPresented: $showingExportData) {
+      .sheet(isPresented: $showingExportData, onDismiss: {
+        cleanupExportedFile()
+      }) {
         if let exportedFileURL {
           ChatDataExportView(fileURL: exportedFileURL)
         }
@@ -221,8 +272,7 @@ struct ChatSettingsView: View {
       }
       .task(id: appState.userDID) {
         loadOptInStatus()
-        // Chat Backup & Recovery reads the coordinator, so open it alongside the privacy loads.
-        async let coordinatorOpen: Void = openCoordinatorIfOptedIn()
+      async let coordinatorOpen: Void = checkAccessIfOptedIn()
         async let blueskyLoad: Void = loadPrivacyEditor()
         async let encryptedLoad: Void = loadEncryptedPrivacyEditorIfOptedIn()
         _ = await (coordinatorOpen, blueskyLoad, encryptedLoad)
@@ -241,6 +291,7 @@ struct ChatSettingsView: View {
       .onDisappear {
         privacyEditor?.invalidate()
         encryptedPrivacyEditor?.invalidate()
+        cleanupExportedFile()
       }
   }
 
@@ -261,23 +312,15 @@ struct ChatSettingsView: View {
   }
 
   private var encryptedChatSection: some View {
-    Section {
-      Toggle(isOn: optInBinding) {
-        HStack {
-          Text("Encrypted Chat")
-          if isLoadingOptInStatus || isTogglingOptIn {
-            ProgressView()
-              .controlSize(.small)
-          }
-        }
-      }
-      .disabled(isLoadingOptInStatus || isTogglingOptIn)
-      .settingsControl(.init(rawValue: "messages.encryptedChat"))
-    } header: {
-      Text("Encrypted Chat")
-    } footer: {
-      Text("Encrypted chat is on by default. When it’s off, this account can’t send or receive encrypted messages or get alerts for them. Bluesky direct messages aren’t affected.")
+    let missingGrant: Bool
+    if case .missingOAuthScopes? = appState.spacesEligibility?.reason {
+      missingGrant = true
+    } else {
+      missingGrant = false
     }
+    return EncryptedChatAccessSection(
+      isOptedIn: optInBinding, busy: isLoadingOptInStatus || isTogglingOptIn, missingGrant: missingGrant
+    ) { toggleOptInStatus(true) }
   }
 
   @ViewBuilder
@@ -290,34 +333,24 @@ struct ChatSettingsView: View {
           Label("Chat Checkup", systemImage: "stethoscope")
         }
         .settingsControl(.init(rawValue: "messages.chatCheckup"))
-        NavigationLink {
-          LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID()
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-        } label: {
-          Label("Chat Backup & Recovery", systemImage: "key.icloud")
-        }
-        .settingsControl(.init(rawValue: "messages.chatBackup"))
-        if #available(iOS 18.0, macOS 13.0, *) {
-          NavigationLink {
-            DeviceManagementView()
-          } label: {
-            Label("Devices", systemImage: "laptopcomputer.and.iphone")
-          }
-          .settingsControl(.init(rawValue: "messages.devices"))
-        }
+
+        SettingsLink(
+          screen: .accountSecurity,
+          summary: "Manage Devices and Chat Backup & Recovery",
+          systemImage: "person.fill",
+          family: .account,
+          control: .init(rawValue: "account.mlsDevices")
+        )
       } footer: {
-        Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
+        Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Manage authorized devices and Chat Backup & Recovery in Account.")
       }
     }
   }
 
   @MainActor
-  private func openCoordinatorIfOptedIn() async {
+  private func checkAccessIfOptedIn() async {
     guard isOptedIn else { return }
-    _ = await appState.getOrOpenMLSCoordinator()
+    await appState.recheckChatAccessInSettings()
   }
 
   /// Reads the per-account MLS opt-in flag stored locally.
@@ -633,13 +666,9 @@ struct ChatSettingsView: View {
           logger.info("Initializing MLS via unified SDK (Spaces eligibility + PQ device enrollment)...")
           // Turning it on is the user's choice and stays on: a failure or an ineligible account
           // is reported, never stored as an opt-out.
-          try await appState.optInToMLSChat()
+          try await appState.optInToMLSChat(using: webAuthenticationSession)
           if let eligibility = appState.spacesEligibility, !eligibility.eligible {
-            throw NSError(
-              domain: "ChatSettings",
-              code: 1,
-              userInfo: [NSLocalizedDescriptionKey: eligibility.userMessage]
-            )
+            throw ChatSettingsOptInError.ineligible(eligibility.userMessage)
           }
           logger.info("Successfully enabled MLS chat for account: \(userDID.prefix(20))...")
         } else {
@@ -651,13 +680,16 @@ struct ChatSettingsView: View {
           isTogglingOptIn = false
         }
         await loadEncryptedPrivacyEditorIfOptedIn()
+      } catch is CancellationError {
+        isTogglingOptIn = false
+        isOptedIn = appState.isMLSRuntimeAllowed
       } catch {
+        isOptedIn = appState.isMLSRuntimeAllowed
         logger.error("Failed to toggle opt-in status: \(error.localizedDescription)")
         await MainActor.run {
           isTogglingOptIn = false
-          errorMessage = (error as NSError).domain == "ChatSettings"
-            ? error.localizedDescription
-            : optIn
+          errorMessage =
+            optIn
             ? (UserFacingError.message(for: error, action: "turn on encrypted chat")
               ?? String(localized: "Couldn’t turn on encrypted chat. Please try again.", comment: "Error when turning encrypted chat on fails"))
             : (UserFacingError.message(for: error, action: "turn off encrypted chat")
@@ -706,11 +738,14 @@ struct ChatSettingsView: View {
         )
         return
       }
+      cleanupExportedFile()
       let stamp = Date().formatted(.iso8601.year().month().day())
-      let fileURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("bluesky-chat-export-\(stamp).jsonl")
       do {
-        try data.write(to: fileURL, options: .atomic)
+        let fileURL = try SensitiveTempFileStore.shared.writeProtectedData(
+          data,
+          prefix: "bluesky-chat-export-\(stamp)",
+          fileExtension: "jsonl"
+        )
         exportedFileURL = fileURL
         showingExportData = true
       } catch {
@@ -721,6 +756,12 @@ struct ChatSettingsView: View {
         )
       }
     }
+  }
+
+  private func cleanupExportedFile() {
+    guard let url = exportedFileURL else { return }
+    exportedFileURL = nil
+    SensitiveTempFileStore.shared.removeFile(at: url)
   }
 
   private func deleteChatAccount() {
@@ -836,9 +877,22 @@ struct ChatDataExportView: View {
   }
 }
 
+private enum ChatSettingsOptInError: UserFacingLocalizedError {
+  case ineligible(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .ineligible(let message):
+      return message
+    }
+  }
+}
+
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ChatSettingsView()
         .environment(AppStateManager.shared)
   }
 }
+#endif

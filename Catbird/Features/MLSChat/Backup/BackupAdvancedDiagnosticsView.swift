@@ -122,7 +122,11 @@ struct BackupAdvancedDiagnosticsView: View {
       .accessibilityIdentifier("labyrinth-last-backup-attempt")
 
       if let failure = viewModel.lastFlushOutcome?.failure {
-        let formatted = BackupDiagnosticErrorFormatter.format(rawMessage: failure)
+        let formatted = BackupDiagnosticErrorFormatter.format(
+          rawMessage: failure,
+          establishedMailbox: viewModel.status?.archiveEstablished == true ? viewModel.status?.mailboxSpaceUri : nil,
+          accountDID: viewModel.coordinator?.accountDid
+        )
         VStack(alignment: .leading, spacing: Space.sm) {
           Text(formatted.summary)
             .appFont(AppTextRole.footnote)

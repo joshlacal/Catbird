@@ -170,6 +170,10 @@ struct ModeratedAccountsSettingsView: View {
                     Text(verbatim: "@\(entry.handle)")
                       .foregroundStyle(.primary)
                   }
+                  if kind == .muted,
+                     let remaining = appState.timedMuteManager.remainingDescription(for: .account, subject: entry.did) {
+                    Text(remaining).appFont(AppTextRole.footnote).foregroundStyle(.secondary)
+                  }
                 }
                 Spacer(minLength: 0)
               }

@@ -13,7 +13,6 @@ import AppIntents
 import Foundation
 import Petrel
 
-@available(iOS 18.0, *)
 struct BskyConversationEntity: AppEntity {
   static var typeDisplayRepresentation = TypeDisplayRepresentation(
     name: LocalizedStringResource(
@@ -82,7 +81,6 @@ struct BskyConversationEntity: AppEntity {
   }
 }
 
-@available(iOS 18.0, *)
 struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   init() {}
 
@@ -93,6 +91,7 @@ struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   }
 
   func entities(for identifiers: [String]) async throws -> [BskyConversationEntity] {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
     guard let activeDID = Self.candidateAccountDIDs().first else {
       throw IntentError.notSignedIn
     }
@@ -130,6 +129,7 @@ struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   static func recentConversations(limit: Int, accountDID: String? = nil) async throws
     -> [BskyConversationEntity]
   {
+    try await AppLockIntentGuard.requireUnlockedForDirectMessages()
     let client = try await IntentClientProvider.shared.client(
       for: accountDID ?? IntentAccountResolver.activeDID())
     let currentDID = try await client.getDid()

@@ -4,10 +4,7 @@ struct SettingsDestinationView: View {
     let target: SettingsTarget
     var body: some View {
         destination
-            #if os(iOS)
-            // Every Settings screen uses an inline title, matching the Settings home.
-            .toolbarTitleDisplayMode(.inline)
-            #endif
+            .modifier(SettingsDestinationInlineTitleModifier())
     }
 
     @ViewBuilder private var destination: some View {
@@ -39,6 +36,7 @@ struct SettingsDestinationView: View {
         case .moderationInboxNotifications: ModerationInboxNotificationSettingsView()
         case .labelers: LabelerSettingsView(initialFocus: target.control)
         case .mutedAccounts: ModeratedAccountsSettingsView(kind: .muted)
+        case .mutedThreads: MutedThreadsSettingsView()
         case .blockedAccounts: ModeratedAccountsSettingsView(kind: .blocked)
         case .mediaLinks: MediaLinksSettingsView(initialFocus: target.control)
         case .externalMedia: ExternalMediaPreferencesView(initialFocus: target.control)
@@ -48,6 +46,7 @@ struct SettingsDestinationView: View {
         case .accessibility: AccessibilitySettingsView(initialFocus: target.control)
         case .textReadability: TextReadabilitySettingsView(initialFocus: target.control)
         case .helpAbout: HelpAboutSettingsView(initialFocus: target.control)
+        case .supportCatbird: SupportCatbirdSettingsView(initialFocus: target.control)
         case .help: HelpAboutSettingsView(initialFocus: target.control)
         case .blueskyHelpCenter: HelpAboutSettingsView(initialFocus: .init(rawValue: "support.blueskyHelpCenter"))
         case .about: HelpAboutSettingsView(initialFocus: target.control)
@@ -56,13 +55,19 @@ struct SettingsDestinationView: View {
         case .providers: AdvancedSettingsView(initialFocus: target.control)
         case .troubleshooting: ChatTroubleshootingSettingsView(initialFocus: target.control)
         case .systemLogs:
-            #if DEBUG
             SystemLogView()
-            #else
-            AdvancedSettingsHubView(initialFocus: nil)
-            #endif
         case .cache: SettingsCacheView(initialFocus: target.control)
         }
+    }
+}
+
+private struct SettingsDestinationInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 

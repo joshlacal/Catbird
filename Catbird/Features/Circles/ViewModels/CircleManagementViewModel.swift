@@ -69,6 +69,26 @@ enum CircleManagementCopy {
   static var setupEncryptedBackupsCTA: String {
     String(localized: "Set Up Encrypted Backups", comment: "Button title opening Encrypted Chat Backups setup from the Circle create or settings screen.")
   }
+  static var reviewExcludedMembers: String {
+    String(
+      localized:
+        "Some people you selected can’t join yet. Review the member list, then tap Create again to continue without them.",
+      comment: "The encrypted Circle member check found additional exclusions during Create."
+    )
+  }
+  static var archiveUnreadable: String {
+    String(
+      localized:
+        "Catbird couldn’t read your encrypted backup on this device. Check Encrypted Chat Backups before trying again. Keep your existing backup and queued messages.",
+      comment: "Encrypted Circle key checks cannot open the owner's existing backup state."
+    )
+  }
+  static var mailboxMissing: String {
+    String(
+      localized:
+        "Catbird couldn’t find the matching encryption keys on the server. Check Encrypted Chat Backups before creating this Circle. Keep your existing backup and queued messages."
+    )
+  }
   static var directoryIncompleteHint: String {
     String(
       localized: "Your encryption directory is still syncing across services. Try again in a moment, or open Encrypted Chat Backups to verify setup.",
@@ -222,6 +242,8 @@ final class CircleManagementViewModel {
   var knownHandles: [String: String] = [:]
   /// The dry run shown before an upgrade is confirmed.
   private(set) var upgradeEligibility: CircleUpgradeEligibility?
+  private var upgradeEligibilityDetail: String?
+  @ObservationIgnored private var createPreviewGeneration = 0
   /// Spec §9 gate (create default and upgrade row); nil until checked.
   private(set) var encryptionAvailability: CircleEncryptionAvailability?
   /// Create flow: whether the Circle will be encrypted, and the picked members
@@ -231,9 +253,12 @@ final class CircleManagementViewModel {
   /// Failure from the pre-create eligibility check, if any (cleared on success
   /// or when member selection changes).
   private(set) var createEligibilityFailure: CircleEligibilityFailure?
-  /// Actionable detail when `createEligibilityFailure` matches a recoverable
-  /// directory-sync issue (e.g. `DirectoryIncomplete`).
   private(set) var createEligibilityDetail: String?
+  var createEligibilityMessage: String? {
+    guard let failure = createEligibilityFailure else { return nil }
+    return createEligibilityDetail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .create)
+  }
+  private(set) var needsCreatePermission = false
   /// True while a history-toggle write is in flight (writes are serialized).
   private(set) var isWritingHistorySetting = false
   /// New Space of an unfinished upgrade (resumed by `upgradeToEncrypted`).
@@ -362,7 +387,12 @@ final class CircleManagementViewModel {
   /// 4. addMember per initial member on PDS
   /// 5. activateCircle against AppView (failure preserves the Space for activation retry)
   @discardableResult
-  func createCircle(name: String? = nil, memberDIDs: [DID]? = nil) async throws -> CircleSummary {
+  func createCircle(
+    name: String? = nil,
+    memberDIDs: [DID]? = nil,
+    authorize: @MainActor (_ encrypted: Bool) async throws -> Void = { _ in },
+    authorizeActivation: @MainActor () async throws -> Void = {}
+  ) async throws -> CircleSummary {
     guard state != .submitting else {
       return circle
     }
@@ -379,8 +409,9 @@ final class CircleManagementViewModel {
       validName = n
       self.validationError = nil
     case .failure(let error):
-      self.validationError = error.localizedDescription
-      self.state = .failed(message: error.localizedDescription)
+      let message = error.userFacingMessage()
+      self.validationError = message
+      self.state = .failed(message: message)
       throw error
     }
 
@@ -391,8 +422,9 @@ final class CircleManagementViewModel {
         finalDIDs = d
         self.validationError = nil
       case .failure(let error):
-        self.validationError = error.localizedDescription
-        self.state = .failed(message: error.localizedDescription)
+        let message = error.userFacingMessage()
+        self.validationError = message
+        self.state = .failed(message: message)
         throw error
       }
     } else {
@@ -401,35 +433,55 @@ final class CircleManagementViewModel {
 
     // Marked before the first await so a concurrent second submit is refused.
     state = .submitting
+    createPreviewGeneration += 1
+    defer { if state == .submitting { state = .idle } }
     // Spec §9: encrypted by default when this device can, plaintext otherwise.
     let availability = await service.encryptionAvailability()
     encryptionAvailability = availability
-    createEncrypted = availability.isAvailable
-    // I9: enrolled but the capability check failed: never create plaintext.
-    if availability == .checkFailed {
+    // A failed probe or a change since the encrypted preview must never
+    // silently downgrade the Circle while the owner is submitting it.
+    if availability == .checkFailed || (createEncrypted && !availability.isAvailable) {
+      encryptionAvailability = .checkFailed
       state = .failed(message: CircleManagementCopy.encryptionCheckFailed)
       throw CircleError.invalidParameter(CircleManagementCopy.encryptionCheckFailed)
     }
+    createEncrypted = availability.isAvailable
+    try await authorize(createEncrypted)
+    try Task.checkCancellation()
+    needsCreatePermission = false
     var createMembers = finalDIDs
-    if availability.isAvailable && !finalDIDs.isEmpty {
+    if availability.isAvailable {
       let outcome = await checkEligibleMembers(finalDIDs, flow: .create)
       switch outcome.eligibility {
       case .checkFailed(let failure):
         createEligibilityFailure = failure
-        createEligibilityDetail = outcome.directoryIncomplete ? CircleManagementCopy.directoryIncompleteHint : nil
-        let message = CircleManagementCopy.eligibilityFailure(failure, flow: .create)
+        createIneligible = []
+        createEligibilityDetail = outcome.detail
+        let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .create)
         state = .failed(message: message)
         throw CircleError.invalidParameter(message)
       case .checked(let eligible, let ineligible):
         createEligibilityFailure = nil
         createEligibilityDetail = nil
         createMembers = eligible
+        let reviewed = Set(createIneligible.map { $0.did.didString() })
         createIneligible = ineligible
+        // A preview can be deferred until consent, or the roster can change
+        // after a preview. Don't silently drop people the owner just selected.
+        if ineligible.contains(where: { !reviewed.contains($0.did.didString()) }) {
+          let message = CircleManagementCopy.reviewExcludedMembers
+          state = .failed(message: message)
+          throw CircleError.invalidParameter(message)
+        }
       }
     }
 
+    // Don't prompt for standalone AppView consent if no Space can be created.
+    try Task.checkCancellation()
     let skey = await TIDGenerator.shared.nextStr()
     let circleId = await TIDGenerator.shared.nextStr()
+    try await authorizeActivation()
+    try Task.checkCancellation()
 
     let createdSummary: CircleSummary
     do {
@@ -442,8 +494,11 @@ final class CircleManagementViewModel {
       )
       self.circle = createdSummary
     } catch {
+      Self.activationLogger.error("Failed to create Circle space: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "create this Circle", comment: "Action phrase when creating a Circle space fails")
+      ))
       throw cError
     }
 
@@ -490,12 +545,16 @@ final class CircleManagementViewModel {
       )
       return outcome == .consentDidNotHelp
         ? CircleManagementCopy.consentNotAccepted
-        : error.localizedDescription
+        : error.userFacingMessage(
+          action: String(localized: "activate this Circle", comment: "Action phrase when activating a Circle fails")
+        )
     default:
       Self.activationLogger.error(
         "Circle activation failed: \(String(describing: underlying), privacy: .public)"
       )
-      return error.localizedDescription
+      return error.userFacingMessage(
+        action: String(localized: "activate this Circle", comment: "Action phrase when activating a Circle fails")
+      )
     }
   }
 
@@ -505,7 +564,7 @@ final class CircleManagementViewModel {
   func addMember(did: DID) async throws {
     guard canManageMembers else {
       let error = CircleError.notAuthorized
-      state = .failed(message: error.localizedDescription)
+      state = .failed(message: error.userFacingMessage())
       throw error
     }
 
@@ -514,14 +573,15 @@ final class CircleManagementViewModel {
         localized: "Circle cannot exceed 150 unique members",
         comment: "Validation error when more than 150 members are added to a Circle."
       ))
-      state = .failed(message: error.localizedDescription)
+      state = .failed(message: error.userFacingMessage())
       throw error
     }
 
     if circle.isEncrypted {
-      switch await eligibleMembers([did], flow: .addMember) {
+      let outcome = await checkEligibleMembers([did], flow: .addMember)
+      switch outcome.eligibility {
       case .checkFailed(let failure):
-        let message = CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
+        let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
         state = .failed(message: message)
         throw CircleError.invalidParameter(message)
       case .checked(_, let ineligible) where !ineligible.isEmpty:
@@ -556,8 +616,11 @@ final class CircleManagementViewModel {
       state = .complete
       if circle.isEncrypted { await refreshPendingRewraps() }
     } catch {
+      Self.activationLogger.error("Failed to add Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
+      ))
       if circle.isEncrypted { await refreshPendingRewraps() }
       throw cError
     }
@@ -567,7 +630,7 @@ final class CircleManagementViewModel {
   func removeMember(did: DID) async throws {
     guard canManageMembers else {
       let error = CircleError.notAuthorized
-      state = .failed(message: error.localizedDescription)
+      state = .failed(message: error.userFacingMessage())
       throw error
     }
 
@@ -579,8 +642,11 @@ final class CircleManagementViewModel {
       state = .complete
       if circle.isEncrypted { await refreshPendingRewraps() }
     } catch {
+      Self.activationLogger.error("Failed to remove Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "remove this member", comment: "Action phrase when removing a member from a Circle fails")
+      ))
       // A removal whose rotation landed stays pending (badge + Retry now).
       if circle.isEncrypted { await refreshPendingRewraps() }
       throw cError
@@ -591,7 +657,7 @@ final class CircleManagementViewModel {
   func deleteCircle() async throws {
     guard canManageMembers else {
       let error = CircleError.notAuthorized
-      state = .failed(message: error.localizedDescription)
+      state = .failed(message: error.userFacingMessage())
       throw error
     }
     state = .submitting
@@ -610,8 +676,11 @@ final class CircleManagementViewModel {
         ]
       )
     } catch {
+      Self.activationLogger.error("Failed to delete Circle: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "delete this Circle", comment: "Action phrase when deleting a Circle fails")
+      ))
       throw cError
     }
   }
@@ -641,8 +710,11 @@ final class CircleManagementViewModel {
         )
       }
     } catch {
+      Self.activationLogger.error("Failed to update Circle mute preference: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "update mute settings", comment: "Action phrase when updating Circle mute settings fails")
+      ))
       throw cError
     }
   }
@@ -675,7 +747,7 @@ final class CircleManagementViewModel {
     case nil:
       return nil
     case .checkFailed(let failure):
-      return CircleManagementCopy.eligibilityFailure(failure, flow: .upgrade)
+      return upgradeEligibilityDetail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .upgrade)
     case .checked(let eligible, _):
       return eligible.isEmpty && !members.isEmpty ? CircleManagementCopy.noMembersCanBeCarriedOver : nil
     }
@@ -723,7 +795,10 @@ final class CircleManagementViewModel {
       try await service.setHistoryForNewMembers(circle: circle, value)
     } catch {
       historyForNewMembers = previous
-      state = .failed(message: circleError(from: error).localizedDescription)
+      Self.activationLogger.error("Failed to update Circle history setting: \(error.localizedDescription, privacy: .public)")
+      state = .failed(message: circleError(from: error).userFacingMessage(
+        action: String(localized: "update history settings", comment: "Action phrase when updating Circle history setting fails")
+      ))
     }
   }
 
@@ -737,7 +812,10 @@ final class CircleManagementViewModel {
       try await service.rotateKey(circle: circle, reason: "manualRotation")
       state = .complete
     } catch {
-      state = .failed(message: circleError(from: error).localizedDescription)
+      Self.activationLogger.error("Failed to rotate Circle key: \(error.localizedDescription, privacy: .public)")
+      state = .failed(message: circleError(from: error).userFacingMessage(
+        action: String(localized: "rotate this Circle's key", comment: "Action phrase when rotating a Circle encryption key fails")
+      ))
     }
     await refreshPendingRewraps()
   }
@@ -750,7 +828,10 @@ final class CircleManagementViewModel {
       try await service.retryPendingRewraps(circle: circle)
       state = .complete
     } catch {
-      state = .failed(message: circleError(from: error).localizedDescription)
+      Self.activationLogger.error("Failed to retry pending Circle key rewraps: \(error.localizedDescription, privacy: .public)")
+      state = .failed(message: circleError(from: error).userFacingMessage(
+        action: String(localized: "complete pending key updates", comment: "Action phrase when retrying pending Circle key rewraps fails")
+      ))
     }
     await refreshPendingRewraps()
     await loadMembers()
@@ -797,12 +878,12 @@ final class CircleManagementViewModel {
   private func checkEligibleMembers(
     _ dids: [DID],
     flow: CircleEligibilityFlow
-  ) async -> (eligibility: CircleUpgradeEligibility, directoryIncomplete: Bool) {
+  ) async -> (eligibility: CircleUpgradeEligibility, detail: String?) {
     do {
       let result = try await service.eligibility(circle: circle, dids: dids)
       return (
         .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) }),
-        false
+        nil
       )
     } catch {
       let failure = CircleEligibilityFailure(error)
@@ -817,7 +898,25 @@ final class CircleManagementViewModel {
         error=\(String(describing: error), privacy: .private)
         """
       )
-      return (.checkFailed(failure), directoryIncomplete)
+      let detail: String?
+      if directoryIncomplete {
+        detail = CircleManagementCopy.directoryIncompleteHint
+      } else if let cryptoError = error as? CircleCryptoError,
+        BackupDiagnosticErrorFormatter.unreadableSessionSummary(
+          forLowercased: cryptoError.reason.lowercased()
+        ) != nil
+      {
+        detail = CircleManagementCopy.archiveUnreadable
+      } else if let cryptoError = error as? CircleCryptoError,
+        ["labyrinth: not found: space", "labyrinth: not found: epoch"].contains(
+          where: cryptoError.reason.lowercased().contains
+        )
+      {
+        detail = CircleManagementCopy.mailboxMissing
+      } else {
+        detail = nil
+      }
+      return (.checkFailed(failure), detail)
     }
   }
 
@@ -825,31 +924,51 @@ final class CircleManagementViewModel {
   /// `upgradeIneligible` / `upgradeBlockedReason` and asks the owner to confirm.
   func prepareUpgrade() async {
     if encryptionAvailability == nil { encryptionAvailability = await service.encryptionAvailability() }
-    upgradeEligibility = await eligibleMembers(members, flow: .upgrade)
+    let outcome = await checkEligibleMembers(members, flow: .upgrade)
+    upgradeEligibility = outcome.eligibility
+    upgradeEligibilityDetail = outcome.detail
   }
 
   /// Create flow: whether the new Circle will be encrypted, and which picked
   /// members an encrypted create would leave out (shown before creating).
-  func prepareCreate(memberDIDs: [DID]) async {
+  func prepareCreate(
+    memberDIDs: [DID],
+    checkOwnerOnly: Bool = false,
+    canCheckMembers: @MainActor () async -> Bool = { true }
+  ) async {
+    guard !Task.isCancelled, state != .submitting, !hasCreatedSpace else { return }
+    createPreviewGeneration += 1
+    let generation = createPreviewGeneration
     let availability = await service.encryptionAvailability()
+    guard !Task.isCancelled, generation == createPreviewGeneration else { return }
+    if case .failed(let message) = state,
+      message == createEligibilityMessage || message == CircleManagementCopy.reviewExcludedMembers
+        || message == CircleManagementCopy.encryptionCheckFailed
+    {
+      state = .idle
+    }
     encryptionAvailability = availability
     createEncrypted = availability.isAvailable
     createEligibilityFailure = nil
     createEligibilityDetail = nil
-    guard availability.isAvailable, !memberDIDs.isEmpty else {
-      createIneligible = []
+    createIneligible = []
+    needsCreatePermission = false
+    guard availability.isAvailable, checkOwnerOnly || !memberDIDs.isEmpty else { return }
+    let permitted = await canCheckMembers()
+    guard !Task.isCancelled, generation == createPreviewGeneration else { return }
+    guard permitted else {
+      needsCreatePermission = true
       return
     }
     let outcome = await checkEligibleMembers(memberDIDs, flow: .create)
+    guard !Task.isCancelled, generation == createPreviewGeneration else { return }
     switch outcome.eligibility {
     case .checked(_, let ineligible):
       createIneligible = ineligible
     case .checkFailed(let failure):
       createIneligible = []
       createEligibilityFailure = failure
-      if outcome.directoryIncomplete {
-        createEligibilityDetail = CircleManagementCopy.directoryIncompleteHint
-      }
+      createEligibilityDetail = outcome.detail
     }
   }
 
@@ -859,7 +978,7 @@ final class CircleManagementViewModel {
   func upgradeToEncrypted() async throws {
     guard canManageMembers, !isCreating else {
       let error = CircleError.notAuthorized
-      state = .failed(message: error.localizedDescription)
+      state = .failed(message: error.userFacingMessage())
       throw error
     }
     guard state != .submitting else { return }
@@ -889,8 +1008,11 @@ final class CircleManagementViewModel {
       state = .upgradeIncomplete(message: CircleManagementCopy.upgradeIncomplete)
       throw incomplete.underlying
     } catch {
+      Self.activationLogger.error("Failed to upgrade Circle to encrypted: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.localizedDescription)
+      state = .failed(message: cError.userFacingMessage(
+        action: String(localized: "upgrade this Circle", comment: "Action phrase when upgrading a Circle to encrypted fails")
+      ))
       throw cError
     }
     upgradeTarget = nil

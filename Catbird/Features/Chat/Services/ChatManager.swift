@@ -195,6 +195,11 @@ final class ChatManager: StateInvalidationSubscriber {
   
   // Message requests state
   private(set) var messageRequests: [ChatBskyConvoDefs.ConvoView] = []
+  private(set) var outgoingJoinRequests: [ChatBskyGroupDefs.JoinRequestConvoView] = []
+  private var serverUnreadCounts: ChatBskyConvoGetUnreadCounts.Output?
+  @ObservationIgnored private var unreadLoadID: UUID?
+  @ObservationIgnored private var requestsLoadID: UUID?
+  @ObservationIgnored private var hasRequestSnapshot = false
   private(set) var acceptedConversations: [ChatBskyConvoDefs.ConvoView] = []
 
   // Conversation revision tracking for fine-grained observation (P137)
@@ -604,6 +609,11 @@ final class ChatManager: StateInvalidationSubscriber {
     actorSearchTask = nil
     pendingActorSearchQuery = ""
     messageRequests = []
+    outgoingJoinRequests = []
+    serverUnreadCounts = nil
+    unreadLoadID = nil
+    requestsLoadID = nil
+    hasRequestSnapshot = false
     acceptedConversations = []
     logCursor = nil
     logPollPolicy = ChatLogPollPolicy()
@@ -671,7 +681,9 @@ final class ChatManager: StateInvalidationSubscriber {
       )
 
       logger.debug("Loading conversations with cursor: \(cursorToUse ?? "nil")")
-         let (responseCode, response) = try await client.chat.bsky.convo.listConvos(input: params)
+      let (responseCode, response) = try await NetworkService.withResponseLimits(.default) {
+        try await client.chat.bsky.convo.listConvos(input: params)
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
  
       guard responseCode >= 200 && responseCode < 300 else {
@@ -731,8 +743,10 @@ final class ChatManager: StateInvalidationSubscriber {
         "Loaded \(convosData.convos.count) conversations. New cursor: \(convosData.cursor ?? "nil")"
       )
       
-      // Notify that unread count may have changed
-      onUnreadCountChanged?()
+      // listConvos is paginated. Only the counts endpoint sees every conversation.
+      if refresh || serverUnreadCounts == nil {
+        await refreshBlueskyUnreadCounts()
+      }
 
       // Prefetch member profiles for the UI cache
       guard isCurrentPollingOperation(ticket, client: client) else { return }
@@ -740,6 +754,9 @@ final class ChatManager: StateInvalidationSubscriber {
       guard isCurrentPollingOperation(ticket, client: client) else { return }
 
     } catch {
+      if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+        return
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
       // Rate limits surface as thrown errors (Petrel throws for non-400 client
       // errors); back off silently — a rate-limited background poll must not
@@ -1093,9 +1110,10 @@ final class ChatManager: StateInvalidationSubscriber {
         systemMessagesMap[convoId] = nil
         relatedProfilesMap[convoId] = nil
         updateConversationsByStatus()
-        onUnreadCountChanged?()
         logger.debug("Left conversation \(convoId) successfully.")
       }
+      messageRequests.removeAll { $0.id == convoId }
+      await refreshBlueskyUnreadCounts()
       return .success
 
     } catch {
@@ -1297,7 +1315,9 @@ final class ChatManager: StateInvalidationSubscriber {
     conversations[index] = convo
     updateConversationsByStatus()
     // The tab badge leaves out muted conversations.
-    if mutedChanged { onUnreadCountChanged?() }
+    if mutedChanged {
+      Task { @MainActor [weak self] in await self?.refreshBlueskyUnreadCounts() }
+    }
   }
 
   // MARK: - Mute Status Server Sync
@@ -1928,8 +1948,7 @@ final class ChatManager: StateInvalidationSubscriber {
           updateConversationsByStatus()
           logger.debug(
             "Successfully marked conversation \(convoId) as read and updated local state.")
-          // Notify that unread count has changed
-          onUnreadCountChanged?()
+
         }
       } else {
         // Fallback if response doesn't contain the updated convo view
@@ -1943,6 +1962,7 @@ final class ChatManager: StateInvalidationSubscriber {
           )
         }
       }
+      await refreshBlueskyUnreadCounts()
       return true
     } catch {
       guard isCurrentPollingOperation(ticket, client: client) else { return false }
@@ -2161,7 +2181,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
     if let logs, !logs.isEmpty {
       await applyLogEntries(logs)
-      onUnreadCountChanged?()
+      await refreshBlueskyUnreadCounts()
       onConversationsPolled?()
     }
   }
@@ -2704,6 +2724,9 @@ final class ChatManager: StateInvalidationSubscriber {
         self.logger.debug("Typeahead search returned \(filteredResults.count) contacts for query: \(query)")
       }
     } catch {
+      if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+        return
+      }
       guard isCurrentPollingOperation(ticket, client: client) else { return }
       guard !(error is CancellationError) else { return }
       logger.error("Typeahead search error: \(error.localizedDescription)")
@@ -2725,6 +2748,7 @@ final class ChatManager: StateInvalidationSubscriber {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
     defer { pollingBarrier.finish(ticket) }
 
+    var members: [(did: String, handle: String, displayName: String?, avatarURL: String?)] = []
     var profilesToWrite: [(did: String, handle: String, displayName: String?, avatarURL: String?)] = []
 
     for convo in convos {
@@ -2733,19 +2757,52 @@ final class ChatManager: StateInvalidationSubscriber {
         let handle = member.handle.description
         let displayName = member.displayName
         let avatarURL = member.avatar?.uriString()
+        let profile = (did: did, handle: handle, displayName: displayName, avatarURL: avatarURL)
+        members.append(profile)
         let signature = "\(handle)|\(displayName ?? "")|\(avatarURL ?? "")"
 
         if profileSignatureCache[did] != signature {
           profileSignatureCache[did] = signature
-          profilesToWrite.append((did: did, handle: handle, displayName: displayName, avatarURL: avatarURL))
+          profilesToWrite.append(profile)
         }
       }
     }
 
-    guard !profilesToWrite.isEmpty else { return }
     guard let client = self.client else { return }
     guard isCurrentPollingOperation(ticket, client: client) else { return }
-    await ProfileCacheDatabase.shared.write(profiles: profilesToWrite)
+    guard let accountDID = pollingAccountDID else { return }
+
+    // Keep a copy of each member's picture where the notification extension can read it, so a
+    // direct message shows who sent it without the extension fetching anything. Every member
+    // goes to the store, not only changed profiles, so a picture whose download failed is
+    // tried again on the next load; the store skips pictures it already holds.
+    let avatars = Self.notificationAvatars(for: members, accountDID: accountDID)
+    if !avatars.isEmpty {
+      let avatarPurgeGeneration = await ChatAvatarStore.shared.purgeGeneration(accountDID: accountDID)
+      guard isCurrentPollingOperation(ticket, client: client) else { return }
+      Task.detached(priority: .utility) {
+        await ChatAvatarStore.shared.save(
+          avatars, accountDID: accountDID, ifPurgeGeneration: avatarPurgeGeneration
+        )
+      }
+    }
+
+    guard !profilesToWrite.isEmpty else { return }
+    await ProfileCacheDatabase.shared.write(accountDID: accountDID, profiles: profilesToWrite)
+  }
+
+  /// The pictures to save for the notification extension from conversation members: every
+  /// member but the signed-in account, once each, with a member who has no picture listed so a
+  /// picture they removed is removed here too.
+  nonisolated static func notificationAvatars(
+    for profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)],
+    accountDID: String
+  ) -> [(did: String, avatarURL: URL?)] {
+    let ownDID = accountDID.lowercased()
+    var seen: Set<String> = []
+    return profiles
+      .filter { $0.did.lowercased() != ownDID && seen.insert($0.did.lowercased()).inserted }
+      .map { (did: $0.did, avatarURL: $0.avatarURL.flatMap(URL.init(string:))) }
   }
 
   // MARK: - Message Conversion (Legacy ExyteChat methods removed)
@@ -2981,82 +3038,142 @@ final class ChatManager: StateInvalidationSubscriber {
   /// Updates the message requests and accepted conversations lists based on status
   @MainActor
   func updateConversationsByStatus() {
-    messageRequests = conversations.filter { $0.status?.rawValue == "request" }
+    messageRequests = BlueskyRequestSnapshot.merging(
+      conversations, into: hasRequestSnapshot ? messageRequests : nil)
     acceptedConversations = conversations.filter { $0.status?.rawValue == "accepted" || $0.status == nil }
     
-      logger.debug("Updated conversation lists: \(self.messageRequests.count) requests, \(self.acceptedConversations.count) accepted")
+    logger.debug("Updated conversation lists: \(self.messageRequests.count) requests, \(self.acceptedConversations.count) accepted")
   }
   
-  /// Loads conversations with a specific status filter
+  /// Keep the cached inbox in sync with a freshly loaded request, including
+  /// after Mark All Read. An unrelated log event may reuse the cached page.
   @MainActor
-  func loadMessageRequests(refresh: Bool = false) async {
+  func applyRequestSnapshot(_ snapshot: BlueskyRequestSnapshot) {
+    let refreshed = snapshot.refreshing(conversations)
+    if refreshed != conversations { conversations = refreshed }
+    messageRequests = snapshot.incoming
+    outgoingJoinRequests = snapshot.outgoing
+    hasRequestSnapshot = true
+  }
+
+  /// Keep request pagination independent of the main inbox and publish only
+  /// complete snapshots. A failed page leaves the previous rows actionable.
+  @MainActor
+  @discardableResult
+  func loadMessageRequests() async -> Bool {
+    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return false }
+    defer { pollingBarrier.finish(ticket) }
+    guard let client else { return false }
+    requestsLoadID = ticket.id
+    defer { if requestsLoadID == ticket.id { requestsLoadID = nil } }
+    do {
+      let pages: [ChatBskyConvoListConvoRequests.OutputRequestsUnion] = try await BlueskyChatPages.collect { cursor in
+        guard self.requestsLoadID == ticket.id, self.isCurrentPollingOperation(ticket, client: client) else {
+          throw CancellationError()
+        }
+        let (code, page) = try await client.chat.bsky.convo.listConvoRequests(
+          input: .init(limit: 100, cursor: cursor)
+        )
+        guard (200..<300).contains(code), let page else { throw GroupAdminError.network(code: code) }
+        return (page.requests, page.cursor)
+      }
+      guard requestsLoadID == ticket.id, isCurrentPollingOperation(ticket, client: client) else { return false }
+      let snapshot = BlueskyRequestSnapshot(pages)
+      applyRequestSnapshot(snapshot)
+      await refreshBlueskyUnreadCounts()
+      guard isCurrentPollingOperation(ticket, client: client) else { return false }
+      await syncConversationMemberProfiles(from: snapshot.incoming)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  @MainActor
+  func withdrawBlueskyJoinRequest(convoId: String) async -> Bool {
+    guard outgoingJoinRequests.contains(where: { $0.convoId == convoId }),
+      let ticket = pollingBarrier.begin(accountDID: pollingAccountDID)
+    else { return false }
+    defer { pollingBarrier.finish(ticket) }
+    guard let client else { return false }
+    do {
+      let (code, _) = try await client.chat.bsky.group.withdrawJoinRequest(input: .init(convoId: convoId))
+      guard (200..<300).contains(code), isCurrentPollingOperation(ticket, client: client) else { return false }
+      requestsLoadID = nil
+      outgoingJoinRequests.removeAll { $0.convoId == convoId }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  @MainActor
+  func markBlueskyRequestsRead() async -> Bool {
+    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return false }
+    defer { pollingBarrier.finish(ticket) }
+    guard let client else { return false }
+    do {
+      let (code, _) = try await client.chat.bsky.convo.updateAllRead(input: .init(status: "request"))
+      guard (200..<300).contains(code), isCurrentPollingOperation(ticket, client: client) else { return false }
+      return await loadMessageRequests()
+    } catch {
+      return false
+    }
+  }
+
+  @MainActor
+  func refreshBlueskyUnreadCounts() async {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
     defer { pollingBarrier.finish(ticket) }
-
-    guard let client = client else {
-      logger.error("Cannot load message requests: client is nil")
-      errorState = .noClient
-      return
+    guard let client else { return }
+    unreadLoadID = ticket.id
+    let result = try? await client.chat.bsky.convo.getUnreadCounts(input: .init(includeGroupChats: true))
+    guard unreadLoadID == ticket.id, isCurrentPollingOperation(ticket, client: client) else { return }
+    unreadLoadID = nil
+    if let result, (200..<300).contains(result.responseCode) {
+      serverUnreadCounts = result.data
+    } else {
+      // Offline and pre-count servers still have a usable local badge.
+      serverUnreadCounts = nil
     }
-
-    guard !loadingConversations else { return }
-    do {
-      loadingConversations = true
-      conversationLoadID = ticket.id
-      defer {
-        if conversationLoadID == ticket.id {
-          loadingConversations = false
-          conversationLoadID = nil
-        }
-      }
-      errorState = nil
-
-      let cursorToUse = refresh ? nil : conversationsCursor
-
-      let params = ChatBskyConvoListConvos.Parameters(
-        limit: 20,
-        cursor: cursorToUse,
-        readState: nil,
-        status: "request"  // Filter for requests only
-      )
-
-      logger.debug("Loading message requests with cursor: \(cursorToUse ?? "nil")")
-         let (responseCode, response) = try await client.chat.bsky.convo.listConvos(input: params)
-      guard isCurrentPollingOperation(ticket, client: client) else { return }
- 
-      guard responseCode >= 200 && responseCode < 300 else {
-        setNetworkError(code: responseCode, context: "loadMessageRequests")
-        loadingConversations = false
-        return
-      }
-
-      guard let convosData = response else {
-        logger.error("No data returned from message requests request")
-        setEmptyResponseError(context: "loadMessageRequests")
-        loadingConversations = false
-        return
-      }
-
-      // Update message requests specifically
-      if refresh {
-        messageRequests = convosData.convos
-      } else {
-        let existingIDs = Set(messageRequests.map { $0.id })
-        let newRequests = convosData.convos.filter { !existingIDs.contains($0.id) }
-        messageRequests.append(contentsOf: newRequests)
-      }
-
-      logger.debug("Loaded \(convosData.convos.count) message requests")
-
-    } catch {
-      guard isCurrentPollingOperation(ticket, client: client) else { return }
-      logger.error("Error loading message requests: \(error.localizedDescription)")
-      setErrorState(error)
-    }
-
-    loadingConversations = false
+    onUnreadCountChanged?()
   }
-  
+
+  @MainActor
+  func conversationMembers(convoId: String) async throws -> [ChatBskyActorDefs.ProfileViewBasic] {
+    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { throw CancellationError() }
+    defer { pollingBarrier.finish(ticket) }
+    guard let client else { throw GroupAdminError.noClient }
+    let members: [ChatBskyActorDefs.ProfileViewBasic] = try await BlueskyChatPages.collect { cursor in
+      guard self.isCurrentPollingOperation(ticket, client: client) else { throw CancellationError() }
+      let (code, page) = try await client.chat.bsky.convo.getConvoMembers(
+        input: .init(convoId: convoId, limit: 100, cursor: cursor)
+      )
+      guard (200..<300).contains(code), let page else { throw GroupAdminError.network(code: code) }
+      return (page.members, page.cursor)
+    }
+    guard isCurrentPollingOperation(ticket, client: client) else { throw CancellationError() }
+    var seen = Set<String>()
+    return members.filter { seen.insert($0.did.didString()).inserted }
+  }
+
+  @MainActor
+  func editJoinLink(
+    convoId: String, requireApproval: Bool? = nil, joinRule: ChatBskyGroupDefs.JoinRule? = nil
+  ) async throws -> ChatBskyGroupDefs.JoinLinkView {
+    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { throw CancellationError() }
+    defer { pollingBarrier.finish(ticket) }
+    guard let client else { throw GroupAdminError.noClient }
+    let (code, response) = try await client.chat.bsky.group.editJoinLink(
+      input: .init(convoId: convoId, requireApproval: requireApproval, joinRule: joinRule)
+    )
+    guard isCurrentPollingOperation(ticket, client: client) else { throw CancellationError() }
+    guard (200..<300).contains(code), let link = response?.joinLink else { throw GroupAdminError.network(code: code) }
+    await refreshConversation(convoId: convoId)
+    guard isCurrentPollingOperation(ticket, client: client) else { throw CancellationError() }
+    return link
+  }
+
   /// Accepts a message request and moves it to accepted conversations
   @MainActor
   func acceptMessageRequest(convoId: String) async -> Bool {
@@ -3066,18 +3183,12 @@ final class ChatManager: StateInvalidationSubscriber {
     let success = await acceptConversation(convoId: convoId)
     guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return false }
     if success {
-      // Move conversation from requests to accepted
-      if let requestIndex = messageRequests.firstIndex(where: { $0.id == convoId }) {
-        let conversation = messageRequests.remove(at: requestIndex)
-        // Update status to accepted (this would normally come from server)
-        // Note: We can't modify the struct directly, so we'll rely on the next refresh
-        acceptedConversations.insert(conversation, at: 0)
-        
-        // Also update the main conversations list
-        if let mainIndex = conversations.firstIndex(where: { $0.id == convoId }) {
-          conversations.remove(at: mainIndex)
-          conversations.insert(conversation, at: 0)
-        }
+      // acceptConversation already refreshed the inbox. Do not reinsert
+      // the stale request over the server's accepted conversation.
+      requestsLoadID = nil
+      messageRequests.removeAll { $0.id == convoId }
+      if !conversations.contains(where: { $0.id == convoId && $0.status?.rawValue == "accepted" }) {
+        await refreshConversation(convoId: convoId)
       }
     }
     return success
@@ -3091,26 +3202,27 @@ final class ChatManager: StateInvalidationSubscriber {
 
     guard await leaveConversation(convoId: convoId) == .success else { return false }
     guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return false }
-    // Remove from message requests
+    requestsLoadID = nil
+    // A refresh that started before leave might have returned during the count fetch.
     messageRequests.removeAll { $0.id == convoId }
-    // Note: leaveConversation already removes from main conversations list
     return true
   }
   
   /// Gets the count of unread message requests
   var unreadMessageRequestsCount: Int {
-    messageRequests.reduce(0) { $0 + $1.unreadCount }
+    serverUnreadCounts?.unreadRequestConvos ?? messageRequests.filter { !$0.muted && $0.unreadCount > 0 }.count
   }
   
   /// Gets the total count of message requests
   var messageRequestsCount: Int {
-    messageRequests.count
+    max(messageRequests.count, unreadMessageRequestsCount) + outgoingJoinRequests.count
   }
   
-  /// Gets the total count of unread messages across all conversations
-  /// Unread messages across conversations that are not muted, for the tab badge.
+  /// The server counts unread, unlocked conversations. The offline fallback
+  /// retains the previous local calculation for unmuted messages.
   var totalUnreadCount: Int {
-    ChatUnreadBadge.total(conversations.map { (unread: $0.unreadCount, isMuted: $0.muted) })
+    if let serverUnreadCounts { return BlueskyRequestSnapshot.badge(for: serverUnreadCounts) }
+    return ChatUnreadBadge.total(conversations.map { (unread: $0.unreadCount, isMuted: $0.muted) })
   }
   
   // MARK: - Polling Methods
@@ -3330,7 +3442,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
   // MARK: - Error Enum
 
-  enum ChatError: Error, LocalizedError, Equatable {
+  enum ChatError: Error, UserFacingLocalizedError, Equatable {
     case noClient
     case networkError(code: Int)
     case emptyResponse
@@ -3683,4 +3795,17 @@ final class ChatManager: StateInvalidationSubscriber {
       errorState = .generalError(error)
     }
   }
+
+  #if DEBUG
+    func setMessageLoadStateForTesting(_ state: MessageLoadState, for convoID: String) {
+      messageLoadStates[convoID] = state
+    }
+
+    func setOriginalMessagesForTesting(
+      _ messages: [String: ChatBskyConvoDefs.MessageView],
+      for convoID: String
+    ) {
+      originalMessagesMap[convoID] = messages
+    }
+  #endif
 }

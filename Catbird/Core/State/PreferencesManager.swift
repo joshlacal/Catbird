@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
@@ -14,9 +15,24 @@ final class PreferencesManager {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "PreferencesManager")
   private let sharedDefaults: UserDefaults
+  @ObservationIgnored private var filterSuspectedSpamObserver: NSObjectProtocol?
+  /// Forward-compatible Path 2 opt-in: when `filterSuspectedSpam` is enabled on this account,
+  /// include `did:web:intel.catbird.blue` in `atproto-accept-labelers` on AppView requests too.
+  @MainActor private(set) var includeCatbirdSpamLabelerInHeader = false
 
   // Add cache for server preferences to maintain consistency
-  private var cachedServerPreferences: Preferences?
+  // Every path that caches preferences (including a launch that only reads the saved local row)
+  // refreshes the account's topics header, so it never waits for the next save.
+  private var cachedServerPreferences: Preferences? {
+    didSet {
+      if let cachedServerPreferences {
+        let did = cachedServerPreferences.accountDID.isEmpty ? accountDID : cachedServerPreferences.accountDID
+        if !did.isEmpty {
+          BlueskyTopicsHeader.update(accountDID: did, interests: cachedServerPreferences.interests)
+        }
+      }
+    }
+  }
   private var feedLibraryWriteRevision: UInt64 = 0
   /// Nil until this account's accepted-labeler header has finished applying to its current client.
   @MainActor private(set) var appliedAcceptLabelerDIDs: [String]?
@@ -169,11 +185,30 @@ final class PreferencesManager {
     sharedDefaults: UserDefaults? = nil
   ) {
     self.specificPreferencesTransport = specificPreferencesTransport
-    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard
+    self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: AppGroupConstants.suiteName) ?? .standard
     self.client = client
     self.modelContext = modelContext
     self.modelContainer = modelContext?.container
+    self.filterSuspectedSpamObserver = NotificationCenter.default.addObserver(
+      forName: NotificationManager.filterSuspectedSpamDidChange,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      guard let eventDID = notification.userInfo?["accountDID"] as? String,
+        let enabled = notification.userInfo?["enabled"] as? Bool
+      else { return }
+      Task { @MainActor [weak self] in
+        guard let self, !self.accountDID.isEmpty, self.accountDID == eventDID else { return }
+        await self.setIncludeCatbirdSpamLabeler(enabled)
+      }
+    }
     logger.debug("PreferencesManager initialized")
+  }
+
+  deinit {
+    if let filterSuspectedSpamObserver {
+      NotificationCenter.default.removeObserver(filterSuspectedSpamObserver)
+    }
   }
 
   /// Update client reference when it changes
@@ -217,6 +252,7 @@ final class PreferencesManager {
       logger.debug("PreferencesManager.configure called with same accountDID (\(accountDID)) - skipping reconfigure")
       return
     }
+    includeCatbirdSpamLabelerInHeader = false
     preferenceSessionGeneration &+= 1
     self.accountDID = accountDID
     appliedAcceptLabelerDIDs = nil
@@ -315,11 +351,19 @@ final class PreferencesManager {
       // Also clear accept-labelers header since there are no preferences
       if let clearingClient {
         guard preferenceSessionGeneration == clearingGeneration, accountDID == clearingAccount, client === clearingClient else { return }
-        await clearingClient.setAcceptLabelers(dids: [])
+        await clearingClient.clearLabelers()
       }
     } catch {
       logger.error("Failed to clear preferences: \(error.localizedDescription)")
-      state = .error("Failed to clear preferences: \(error.localizedDescription)")
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "clear your preferences", comment: "Action phrase when clearing preferences fails")
+        )
+        ?? String(
+          localized: "Couldn’t clear your preferences. Try again.",
+          comment: "Fallback error when clearing preferences fails")
+      state = .error(message)
     }
   }
 
@@ -607,7 +651,15 @@ final class PreferencesManager {
     } catch {
       logger.error("Failed to fetch and process preferences: \(error.localizedDescription)")
       if accountDID == operation.accountDID, preferenceSessionGeneration == operation.generation {
-        state = .error(error.localizedDescription)
+        let message =
+          UserFacingError.message(
+            for: error,
+            action: String(localized: "load your preferences", comment: "Action phrase when loading preferences fails")
+          )
+          ?? String(
+            localized: "Couldn’t load your preferences. Try again.",
+            comment: "Fallback error when loading preferences fails")
+        state = .error(message)
       }
       throw error
     }
@@ -742,6 +794,7 @@ final class PreferencesManager {
 
     // Second priority: load from SwiftData
     if let preferences = try await loadPreferences() {
+      BlueskyTopicsHeader.update(accountDID: accountDID, interests: preferences.interests)
       // If these are complete preferences (not just default following), cache them
       if !preferences.pinnedFeeds.isEmpty && preferences.pinnedFeeds.count > 1
         || !preferences.pinnedFeeds.allSatisfy({ SystemFeedTypes.isTimelineFeed($0) }) {
@@ -798,6 +851,7 @@ final class PreferencesManager {
     }
     try modelContext.save()
     localRowCache = targetPreferences
+    BlueskyTopicsHeader.update(accountDID: accountDID, interests: targetPreferences.interests)
     logger.debug("Preferences saved successfully")
   }
 
@@ -968,7 +1022,7 @@ final class PreferencesManager {
     // Other pending URIs were included too, but only their exact captured revisions
     // may be acknowledged. A later edit remains pending.
     try validatePreferenceOperation(operation)
-    for entry in pending { store.complete(entry, accountDID: operation.accountDID) }
+    store.completeBatch(pending, accountDID: operation.accountDID)
     if let pendingOrder { store.completePinnedOrder(pendingOrder, accountDID: operation.accountDID) }
     if let pendingSavedOrder { store.completeSavedOrder(pendingSavedOrder, accountDID: operation.accountDID) }
   }
@@ -1071,7 +1125,9 @@ final class PreferencesManager {
         progressGuide = AppBskyActorDefs.BskyAppProgressGuide(guide: guide)
       }
 
-      let nuxItems = prefsToSync.nuxStates.map { nux -> AppBskyActorDefs.Nux in
+      var nuxItems = prefsToSync.nuxStates.compactMap { nux -> AppBskyActorDefs.Nux? in
+        // Timed mute end dates are owned by `TimedMuteManager`; the server's copy is kept below.
+        guard !TimedMuteRecordCodec.isTimedMuteRecordID(nux.id) else { return nil }
         var expiresAtDate: ATProtocolDate?
         if let expires = nux.expiresAt {
           let dateFormatter = ISO8601DateFormatter()
@@ -1085,13 +1141,24 @@ final class PreferencesManager {
           expiresAt: expiresAtDate
         )
       }
+      var existingAppState: AppBskyActorDefs.BskyAppStatePref?
+      for item in items {
+        if case .bskyAppStatePref(let value) = item {
+          existingAppState = value
+          nuxItems.append(contentsOf: (value.nuxs ?? []).filter {
+            TimedMuteRecordCodec.isTimedMuteRecordID($0.id)
+          })
+        }
+      }
 
       allPrefItems.append(
         .bskyAppStatePref(
           AppBskyActorDefs.BskyAppStatePref(
             activeProgressGuide: progressGuide,
+            isBetaUser: existingAppState?.isBetaUser,
             queuedNudges: prefsToSync.queuedNudges.isEmpty ? nil : prefsToSync.queuedNudges,
-            nuxs: nuxItems.isEmpty ? nil : nuxItems
+            nuxs: nuxItems.isEmpty ? nil : nuxItems,
+            extraFields: existingAppState?.extraFields ?? [:]
           )))
     }
 
@@ -1323,6 +1390,21 @@ final class PreferencesManager {
     }
   }
 
+  /// Reads the account's app-state NUX records from the server, passes them to `transform`, and
+  /// writes the returned list. Returning `nil` leaves the server's list unchanged.
+  @MainActor
+  func exchangeAppStateNuxs(
+    expectedAccountDID: String,
+    transform: @escaping ([AppBskyActorDefs.Nux]) throws -> [AppBskyActorDefs.Nux]?
+  ) async throws {
+    try await updateSpecificPreferences(
+      preferenceType: "appStateNuxs",
+      expectedAccountDID: expectedAccountDID
+    ) { (current: [AppBskyActorDefs.Nux]?) -> [AppBskyActorDefs.Nux]? in
+      try transform(current ?? [])
+    }
+  }
+
   /// Updates specific preferences with server-first approach for better safety
   @MainActor
   func updateSpecificPreferences<T>(
@@ -1416,6 +1498,10 @@ final class PreferencesManager {
         existingValue = [value] as? T
       case ("verification", .verificationPrefs(let value)):
         existingValue = [value] as? T
+      case ("appStateNuxs", .bskyAppStatePref(let value)):
+        if T.self == [AppBskyActorDefs.Nux].self {
+          existingValue = (value.nuxs ?? []) as? T
+        }
       default:
         break
       }
@@ -1512,6 +1598,21 @@ final class PreferencesManager {
         guard let values = updatedValue as? [AppBskyActorDefs.VerificationPrefs] else { throw PreferencesManagerError.invalidData }
         allPrefs.removeAll { if case .verificationPrefs = $0 { return true }; return false }
         if let value = values.first { newPref = .verificationPrefs(value) }
+      case "appStateNuxs":
+        guard let nuxs = updatedValue as? [AppBskyActorDefs.Nux] else { throw PreferencesManagerError.invalidData }
+        var existing: AppBskyActorDefs.BskyAppStatePref?
+        for item in allPrefs {
+          if case .bskyAppStatePref(let value) = item { existing = value }
+        }
+        allPrefs.removeAll { if case .bskyAppStatePref = $0 { return true }; return false }
+        newPref = .bskyAppStatePref(
+          AppBskyActorDefs.BskyAppStatePref(
+            activeProgressGuide: existing?.activeProgressGuide,
+            isBetaUser: existing?.isBetaUser,
+            queuedNudges: existing?.queuedNudges,
+            nuxs: nuxs.isEmpty ? nil : nuxs,
+            extraFields: existing?.extraFields ?? [:]
+          ))
 
       default:
         throw PreferencesManagerError.invalidData
@@ -1636,6 +1737,12 @@ final class PreferencesManager {
       case "verification":
         localPrefs.verificationPrefs = (updatedValue as? [AppBskyActorDefs.VerificationPrefs])?.first
         localPrefs.hideVerificationBadges = localPrefs.verificationPrefs?.hideBadges ?? false
+      case "appStateNuxs":
+        if let nuxs = updatedValue as? [AppBskyActorDefs.Nux] {
+          localPrefs.nuxStates = nuxs.map {
+            NuxState(id: $0.id, completed: $0.completed, data: $0.data, expiresAt: $0.expiresAt?.date)
+          }
+        }
 
       default:
         break
@@ -1992,13 +2099,37 @@ final class PreferencesManager {
   /// service carries `redact`, which makes the AppView apply its takedowns to this client's requests.
   /// This matches `@atproto/api` (`Agent.appLabelers`), which sends app labelers with `;redact` and
   /// subscribed labelers without it.
-  nonisolated static func acceptLabelers(subscribedDIDs: [String]) -> [(did: String, redact: Bool)] {
+  nonisolated static func acceptLabelers(
+    subscribedDIDs: [String],
+    includeCatbirdSpamLabeler: Bool = false
+  ) -> [AcceptedLabeler] {
     var uniqueDIDs = OrderedSet<String>()
     uniqueDIDs.append(ModerationPrefs.blueskyModerationDID)
     for did in subscribedDIDs {
       uniqueDIDs.append(did)
     }
-    return uniqueDIDs.prefix(20).map { (did: $0, redact: $0 == ModerationPrefs.blueskyModerationDID) }
+    if includeCatbirdSpamLabeler {
+      uniqueDIDs.append(AutomatedFunnelLabelPolicy.primaryLabelerDID)
+    }
+    return Array(
+      uniqueDIDs.compactMap { didString -> AcceptedLabeler? in
+        guard let did = try? DID(didString: didString) else { return nil }
+        return AcceptedLabeler(did: did, redact: didString == ModerationPrefs.blueskyModerationDID)
+      }.prefix(20)
+    )
+  }
+
+  /// Updates whether Catbird's first-party spam labeler (`did:web:intel.catbird.blue`) is
+  /// appended to `atproto-accept-labelers` on AppView requests and reapplies the header.
+  @MainActor
+  func setIncludeCatbirdSpamLabeler(_ enabled: Bool) async {
+    guard includeCatbirdSpamLabelerInHeader != enabled else { return }
+    includeCatbirdSpamLabelerInHeader = enabled
+    if let local = try? getLocalPreferences() {
+      await applyAcceptLabelersHeader(from: local)
+    } else if let confirmed = try? confirmedFeedFilterPreferences(), confirmed.accountDID == accountDID {
+      await applyAcceptLabelersHeader(from: confirmed)
+    }
   }
 
   /// Applies `atproto-accept-labelers` from this account's stored, server-confirmed preferences, so
@@ -2015,8 +2146,11 @@ final class PreferencesManager {
   /// Updates the network header `atproto-accept-labelers` based on current preferences
   @MainActor
   private func applyAcceptLabelersHeader(from preferences: Preferences) async {
-    let labelers = Self.acceptLabelers(subscribedDIDs: preferences.labelers.map { $0.did.didString() })
-    let dids = labelers.map(\.did)
+    let labelers = Self.acceptLabelers(
+      subscribedDIDs: preferences.labelers.map { $0.did.didString() },
+      includeCatbirdSpamLabeler: includeCatbirdSpamLabelerInHeader
+    )
+    let dids = labelers.map { $0.did.didString() }
 
     if let client = client {
       let appliedAccountDID = accountDID
@@ -2026,7 +2160,7 @@ final class PreferencesManager {
       if previous != dids {
         appliedAcceptLabelerDIDs = nil
       }
-      await client.setAcceptLabelers(labelers)
+      await client.configureLabelers(labelers)
       guard self.client === client else { return }
       guard accountDID == appliedAccountDID, generation == labelerHeaderGeneration else {
         // An overlapping setter may have finished last; omit previews until a fresh application.
@@ -2197,6 +2331,32 @@ final class PreferencesManager {
     // Compare feed orders and other critical settings if needed
     return pref1.pinnedFeeds == pref2.pinnedFeeds && pref1.savedFeeds == pref2.savedFeeds
     // Add comparisons for other prefs if necessary
+  }
+
+  // MARK: - Originals-Only Per-Author Persistence (No Placebo Sliders)
+
+  /// Account-scoped set of author DIDs whose reposts are muted in Catbird's lens (`originalsOnly`).
+  var originalsOnlyDIDs: Set<String> {
+    originalsOnlyDIDs(for: accountDID)
+  }
+
+  func originalsOnlyDIDs(for did: String) -> Set<String> {
+    guard !did.isEmpty else { return [] }
+    let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: did)
+    let saved = sharedDefaults.stringArray(forKey: storageKey) ?? []
+    return Set(saved.filter { !$0.isEmpty })
+  }
+
+  /// Atomically persists per-author `originalsOnly` rules to shared defaults across app relaunches.
+  @MainActor
+  func setOriginalsOnlyDIDs(_ dids: Set<String>, for did: String? = nil) {
+    let resolvedDID = did ?? accountDID
+    guard !resolvedDID.isEmpty else { return }
+    let cleaned = Set(dids.filter { !$0.isEmpty })
+    let storageKey = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: resolvedDID)
+    let existing = Set(sharedDefaults.stringArray(forKey: storageKey) ?? [])
+    let merged = existing.union(cleaned)
+    sharedDefaults.set(Array(merged).sorted(), forKey: storageKey)
   }
 }
 

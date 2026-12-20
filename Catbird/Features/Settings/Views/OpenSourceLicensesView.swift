@@ -1,6 +1,5 @@
 import SwiftUI
 
-@available(iOS 18.0, macOS 13.0, *)
 struct OpenSourceLicensesView: View {
   var body: some View {
     ResponsiveContentView {
@@ -88,6 +87,7 @@ private struct OpenSourceLicenseDetailView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -95,3 +95,4 @@ private struct OpenSourceLicenseDetailView: View {
     }
   }
 }
+#endif

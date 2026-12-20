@@ -53,7 +53,12 @@ import AppKit
     @ObservationIgnored private var settingsModel: AppSettingsModel? {
         // Getters observe per key, and replacing the whole model (load, account
         // switch, rollback) mutates no key, so every getter also observes this.
-        didSet { if oldValue !== settingsModel { settingsModelRevision &+= 1 } }
+        didSet {
+            if oldValue !== settingsModel {
+                settingsModelRevision &+= 1
+            }
+            syncUIMotionPolicy()
+        }
     }
     private var settingsModelRevision: UInt64 = 0
     @ObservationIgnored private var savedSettings: AppSettingsModel? {
@@ -108,6 +113,9 @@ import AppKit
         if current != newValue {
             withMutation(keyPath: keyPath) {
                 settingsModel?[keyPath: modelKeyPath] = newValue
+            }
+            if keyPath == \AppSettings.reduceMotion || keyPath == \AppSettings.prefersCrossfade || keyPath == \AppSettings.increaseContrast {
+                syncUIMotionPolicy()
             }
         } else if !alwaysSave {
             return
@@ -237,6 +245,10 @@ import AppKit
         bool(String(localized: "Open Links in Catbird"), \.useInAppBrowser)
         bool(String(localized: "Show Trending Topics"), \.showTrendingTopics)
         bool(String(localized: "Show Trending Videos"), \.showTrendingVideos)
+        string(String(localized: "Trending Topics Source"), \.trendingTopicsSource, [
+            TrendingTopicsSource.communities.rawValue: String(localized: "Your Communities"),
+            TrendingTopicsSource.global.rawValue: String(localized: "Global")
+        ])
         string(String(localized: "Thread Sort Order"), \.threadSortOrder, [
             "hot": String(localized: "Top"),
             "top": String(localized: "Top"),
@@ -352,6 +364,35 @@ import AppKit
         return AccessibilityAccommodationPolicy.isEnabled(system: systemAccessibility.boldText, app: boldText)
     }
 
+    var accessibilityPolicy: CatbirdAccessibilityPolicy {
+        CatbirdAccessibilityPolicy(
+            reduceMotion: effectiveReduceMotion,
+            prefersCrossfade: effectivePrefersCrossfade,
+            increaseContrast: effectiveIncreaseContrast
+        )
+    }
+
+    @MainActor
+    private static func applyAccessibilityPolicy(_ policy: CatbirdAccessibilityPolicy) {
+        CatbirdAccessibilityRuntime.update(policy)
+        #if os(iOS)
+        CatbirdUIMotion.updateAccessibilityPolicy(policy)
+        #endif
+    }
+
+    private func syncUIMotionPolicy() {
+        let policy = accessibilityPolicy
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                Self.applyAccessibilityPolicy(policy)
+            }
+        } else {
+            Task { @MainActor in
+                Self.applyAccessibilityPolicy(policy)
+            }
+        }
+    }
+
     init() {
         #if os(iOS)
         let center = NotificationCenter.default
@@ -379,6 +420,7 @@ import AppKit
 
     @MainActor func refreshSystemAccessibility(_ snapshot: SystemAccessibilitySnapshot? = nil) {
         systemAccessibility = snapshot ?? .current
+        syncUIMotionPolicy()
     }
 
     @MainActor
@@ -400,6 +442,7 @@ import AppKit
             pendingEffects.removeValue(forKey: accountDID)
             if let confirmedDisplay, let current = settingsModel, current.id == confirmedDisplay.id {
                 updateModelIfChanged(from: confirmedDisplay, into: current)
+                syncUIMotionPolicy()
             } else {
                 settingsModel = confirmedDisplay.map { snapshot($0, accountDID: accountDID) }
             }
@@ -533,6 +576,7 @@ import AppKit
             savedSettings = snapshot(row, accountDID: accountDID)
             if let existingModel = settingsModel, existingModel.id == row.id {
                 updateModelIfChanged(from: row, into: existingModel)
+                syncUIMotionPolicy()
             } else {
                 settingsModel = snapshot(row, accountDID: accountDID)
             }
@@ -549,6 +593,7 @@ import AppKit
             guard isCurrent(accountDID, generation: attemptGeneration) else { return }
             if let saved = savedSettings, let current = settingsModel, current.id == saved.id {
                 updateModelIfChanged(from: saved, into: current)
+                syncUIMotionPolicy()
             } else {
                 settingsModel = savedSettings.map { snapshot($0, accountDID: accountDID) }
             }
@@ -656,6 +701,7 @@ import AppKit
             savedSettings = snapshot(row, accountDID: accountDID)
             if let existingModel = settingsModel, existingModel.id == row.id {
                 updateModelIfChanged(from: row, into: existingModel)
+                syncUIMotionPolicy()
             } else {
                 settingsModel = snapshot(row, accountDID: accountDID)
             }
@@ -670,6 +716,7 @@ import AppKit
             // Drop the private context; only the detached attempted values survive for Retry.
             if let saved = savedSettings, let current = settingsModel, current.id == saved.id {
                 updateModelIfChanged(from: saved, into: current)
+                syncUIMotionPolicy()
             } else {
                 settingsModel = savedSettings.map { snapshot($0, accountDID: accountDID) }
             }
@@ -905,6 +952,7 @@ import AppKit
         guard canEditPersistedSettings, let settingsModel else { return }
         let reset = AppSettingsModel()
         updateModelIfChanged(from: reset, into: settingsModel)
+        syncUIMotionPolicy()
         saveChanges()
     }
     
@@ -1025,6 +1073,7 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
     @TrackedSetting var useInAppBrowser: Bool
     @TrackedSetting var showTrendingTopics: Bool
     @TrackedSetting var showTrendingVideos: Bool
+    @TrackedSetting var trendingTopicsSource: String
 
     // Thread Preferences
     @TrackedSetting var threadSortOrder: String
@@ -1050,6 +1099,13 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
 
     // MLS Chat
     @TrackedSetting var mlsMessageRetentionDays: Int
+}
+
+extension AppSettings {
+    var resolvedTrendingTopicsSource: TrendingTopicsSource {
+        get { TrendingTopicsSource(rawValue: trendingTopicsSource) ?? .communities }
+        set { trendingTopicsSource = newValue.rawValue }
+    }
 }
 
 // MARK: - Environment

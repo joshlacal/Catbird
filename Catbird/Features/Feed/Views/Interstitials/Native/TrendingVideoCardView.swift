@@ -71,6 +71,18 @@ final class TrendingVideoCardView: TrendingCardControl {
     fatalError("init(coder:) has not been implemented")
   }
 
+  private struct AppliedSignature: Equatable {
+    let postURI: String
+    let authorName: String
+    let thumbnail: TrendingInterstitialModel.VideoCard.Thumbnail
+    let layout: TrendingVideoCardLayout
+    let size: CGSize
+    let typographyKey: Int
+    let isRightToLeft: Bool
+  }
+
+  private var appliedSignature: AppliedSignature?
+
   func apply(
     _ card: TrendingInterstitialModel.VideoCard,
     layout: TrendingVideoCardLayout,
@@ -81,10 +93,20 @@ final class TrendingVideoCardView: TrendingCardControl {
     displayScale: CGFloat,
     allowsImageLoading: Bool = true
   ) {
-    if let applied = postURI, applied == card.uri, bounds.size == size {
+    let signature = AppliedSignature(
+      postURI: card.uri,
+      authorName: card.authorName,
+      thumbnail: card.thumbnail,
+      layout: layout,
+      size: size,
+      typographyKey: t.generationKey,
+      isRightToLeft: rtl
+    )
+    if appliedSignature == signature {
       updateImageLoading(card, layout: layout, policy: policy, displayScale: displayScale, allowsImageLoading: allowsImageLoading)
       return
     }
+    appliedSignature = signature
     postURI = card.uri
     appliedAllowsImageLoading = allowsImageLoading
     accessibilityLabel = card.accessibilityLabel
@@ -151,14 +173,14 @@ final class TrendingVideoCardView: TrendingCardControl {
       title, font: t.caption, color: .secondaryLabel, lineSpacing: t.roleLineSpacing,
       lineHeightFactor: t.lineHeightFactor, kerning: t.kerning, alignment: .center)
     coverLabel.attributedText = text
-    let width = max(0, bounds.width - 2 * DesignTokens.Spacing.sm)
+    let width = max(0, bounds.width - 2 * Space.sm)
     let textHeight = TrendingInterstitialText.height(text, width: width, maximumLines: 2, scale: t.displayScale)
     let iconSize = coverIconView.image?.size ?? .zero
-    let total = iconSize.height + DesignTokens.Spacing.xs + textHeight
+    let total = iconSize.height + Space.xs + textHeight
     let top = (bounds.height - total) / 2
     coverIconView.frame = CGRect(x: 0, y: top, width: bounds.width, height: iconSize.height)
     coverLabel.frame = TrendingInterstitialText.labelFrame(
-      CGRect(x: (bounds.width - width) / 2, y: top + iconSize.height + DesignTokens.Spacing.xs,
+      CGRect(x: (bounds.width - width) / 2, y: top + iconSize.height + Space.xs,
         width: width, height: textHeight),
       for: text)
   }

@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 1/31/25.
 //
 
+import CatbirdShared
 import Foundation
 import Petrel
 
@@ -106,6 +107,15 @@ enum FetchType: Hashable, Sendable, CustomStringConvertible {
     }
   }
 
+  /// Bluesky explicitly supports startCursor/since on these two feeds. Custom
+  /// generators can reorder their results, even if one page looks chronological.
+  var supportsReadingPosition: Bool {
+    switch self {
+    case .timeline, .list: true
+    case .feed, .author, .likes: false
+    }
+  }
+
   /// Returns true if this feed type displays content in chronological order
   var isChronological: Bool {
     switch self {
@@ -120,6 +130,17 @@ enum FetchType: Hashable, Sendable, CustomStringConvertible {
   /// Whether `app.bsky.actor.defs#feedViewPref.hideRepliesByUnfollowed` applies to this feed.
   /// Scoped to Following and list feeds so custom feeds (Discover, topic generators)
   /// and author/likes feeds never hide replies between accounts the viewer does not follow.
+  /// Per-account "Hide from timeline" and "Slow down" apply to Following, custom feeds and lists,
+  /// never to a profile's own posts or likes.
+  var appliesTimelineAuthorChoices: Bool {
+    switch self {
+    case .timeline, .feed, .list:
+      return true
+    case .author, .likes:
+      return false
+    }
+  }
+
   var appliesUnfollowedReplyFilter: Bool {
     switch self {
     case .timeline, .list:
@@ -144,7 +165,7 @@ extension FetchType {
   static func lookupCachedGeneratorName(for uri: ATProtocolURI) -> String? {
     let uriString = uri.uriString()
     // Try shared app group defaults where generators are stored
-    guard let defaults = UserDefaults(suiteName: "group.blue.catbird.shared"),
+    guard let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName),
       let data = defaults.data(forKey: "feedGenerators")
     else {
       return nil

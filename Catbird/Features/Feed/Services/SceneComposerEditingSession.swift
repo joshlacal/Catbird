@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import Observation
 
 struct ComposerDraftClaim: Hashable, Codable, Sendable {
@@ -21,7 +22,7 @@ struct ComposerEditingSnapshot {
   let savedDraftID: UUID?
 }
 
-enum ComposerEditingError: LocalizedError {
+enum ComposerEditingError: UserFacingLocalizedError {
   case invalidated
   case cancelled
   case staleClaim
@@ -136,8 +137,8 @@ final class SceneComposerEditingSession {
   /// editor names.
   @ObservationIgnored private var createdDraftImageFiles: Set<String> = []
 
-  static let legacyRecoveryKey = "composerMinimizedDraft"
-  static let persistenceKeyPrefix = "composerEditingSession.v1."
+  nonisolated static let legacyRecoveryKey = "composerMinimizedDraft"
+  nonisolated static let persistenceKeyPrefix = "composerEditingSession.v1."
 
   private struct LiveDraftProvider {
     let editorID: UUID
@@ -152,7 +153,7 @@ final class SceneComposerEditingSession {
 
   /// The recovery envelopes of every scene and account, and the legacy minimized draft, as
   /// stored. Draft photo cleanup searches them for file names; a value that is not data throws.
-  static func storedRecoveryData(in defaults: UserDefaults) throws -> [Data] {
+  nonisolated static func storedRecoveryData(in defaults: UserDefaults) throws -> [Data] {
     var stored: [Data] = []
     for (key, value) in defaults.dictionaryRepresentation()
     where key.hasPrefix(persistenceKeyPrefix) || key == legacyRecoveryKey {
@@ -252,6 +253,7 @@ final class SceneComposerEditingSession {
       liveDraftProvider = nil
     }
     activeEditorID = editorID
+    LiveDraftMediaReferences.recordMutation()
     return true
   }
 
@@ -299,6 +301,7 @@ final class SceneComposerEditingSession {
     if currentDraft != draft {
       currentDraft = draft
       revision &+= 1
+      LiveDraftMediaReferences.recordMutation()
     }
     schedulePersistence()
     return true
@@ -347,7 +350,12 @@ final class SceneComposerEditingSession {
       return id
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to stash draft: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when stashing a composer draft fails")
+      )
       throw error
     }
   }
@@ -370,7 +378,12 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to discard draft: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "discard this draft", comment: "Action phrase when discarding a composer draft fails")
+      )
       return false
     }
   }
@@ -398,7 +411,12 @@ final class SceneComposerEditingSession {
         _ = try manager.saveEditingSnapshot(revertSnapshot, expectedSavedDraft: currentBaseline)
       } catch {
         // Leave any concurrently modified remote/local row intact when releasing the claim.
-        lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Failed to revert saved draft baseline: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "revert this draft", comment: "Action phrase when reverting a composer draft fails")
+        )
       }
     }
     finish(snapshot: snapshot)
@@ -422,7 +440,12 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to complete draft submission cleanup: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "finish publishing this draft", comment: "Action phrase when cleaning up a published draft fails")
+      )
       return false
     }
   }
@@ -440,7 +463,12 @@ final class SceneComposerEditingSession {
       finish(snapshot: snapshot)
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to detach draft for transfer: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "transfer this draft", comment: "Action phrase when detaching a draft for account handoff fails")
+      )
       return false
     }
   }
@@ -467,7 +495,12 @@ final class SceneComposerEditingSession {
           detachedSavedRowRecoveryReason = nil
         }
       } catch {
-        lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Failed to preserve editing recovery on invalidate: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "preserve your draft", comment: "Action phrase when preserving a composer draft during teardown fails")
+        )
       }
     }
     _ = persistRecoveryReportingFailure()
@@ -491,6 +524,7 @@ final class SceneComposerEditingSession {
   func recordCreatedDraftImageFile(_ urlString: String, claim: ComposerDraftClaim) -> Bool {
     guard owns(claim) else { return false }
     createdDraftImageFiles.insert(urlString)
+    LiveDraftMediaReferences.recordMutation()
     return true
   }
 
@@ -548,6 +582,7 @@ final class SceneComposerEditingSession {
     isMinimized = minimized
     lastIssue = nil
     createdDraftImageFiles = []
+    LiveDraftMediaReferences.recordMutation()
   }
 
   private func owns(_ claim: ComposerDraftClaim) -> Bool {
@@ -638,6 +673,7 @@ final class SceneComposerEditingSession {
   private func persistCurrentRecovery() throws {
     guard let snapshot = snapshot() else { return }
     defaults.set(try encodedEnvelope(snapshot), forKey: persistenceKey)
+    LiveDraftMediaReferences.recordMutation()
   }
 
   private func persistRecoveryReportingFailure() -> Bool {
@@ -645,7 +681,12 @@ final class SceneComposerEditingSession {
       try persistCurrentRecovery()
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to persist composer recovery envelope: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save your draft", comment: "Action phrase when persisting composer recovery state fails")
+      )
       return false
     }
   }
@@ -678,7 +719,12 @@ final class SceneComposerEditingSession {
         }
       } catch {
         self.preserveEditorAfterSavedRowConflict(error)
-        self.lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Scheduled draft persistence failed: \(error.localizedDescription, privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "save your draft", comment: "Action phrase when autosaving a composer draft fails")
+        )
       }
     }
   }
@@ -779,7 +825,14 @@ final class SceneComposerEditingSession {
       detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
-    catch { recoveryIssue = error.localizedDescription }
+    catch {
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to persist restored recovery draft: \(error.localizedDescription, privacy: .public)")
+      recoveryIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "restore your draft", comment: "Action phrase when persisting a recovered draft fails")
+      )
+    }
     lastIssue = recoveryIssue
   }
 
@@ -801,16 +854,15 @@ extension PostComposerDraft {
   }
 
   var hasMeaningfulContent: Bool {
-    !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
-      || quotedPostURI != nil || !outlineTags.isEmpty || !selectedLabels.isEmpty
-      || pendingAudioURLString != nil
-      || threadEntries.contains {
-        !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || !$0.mediaItems.isEmpty || $0.videoItem != nil || $0.selectedGif != nil
-          || $0.quotedPostURI != nil || !$0.hashtags.isEmpty
-          || $0.selectedEmbedURL != nil || !$0.urlsKeptForEmbed.isEmpty
-      }
+    if poll != nil || !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+    if !mediaItems.isEmpty || videoItem != nil || selectedGif != nil || pendingAudioURLString != nil { return true }
+    if quotedPostURI != nil || !outlineTags.isEmpty || !selectedLabels.isEmpty { return true }
+    return threadEntries.contains { entry in
+      if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+      if !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil { return true }
+      if entry.topic != nil || entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
+      return entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
+    }
   }
 
   var hasRecoverableContent: Bool {

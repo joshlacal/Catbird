@@ -12,7 +12,7 @@ import simd
 
 @testable import Catbird
 
-@Suite("BirdMotionCore & v5 BirdRig invariants")
+@Suite("BirdMotionCore & full-body BirdRig invariants")
 struct BirdMotionCoreTests {
 
   // MARK: - Review Focus #1: Staged happySquint seam & sleepy continuity
@@ -33,13 +33,13 @@ struct BirdMotionCoreTests {
       }
       if s == 0 {
         #expect(!eyes.squintArcEnabled)
-        #expect(eyes.squintArcDeg == 0)
+        #expect(!eyes.blinkArcL && !eyes.blinkArcR)
         #expect(eyes.lidUpperLDeg == 0)
       }
       if s == 1 {
         #expect(eyes.squintArcEnabled)
         #expect(abs(eyes.lidUpperLDeg - 126.0) < 0.01)
-        #expect(abs(eyes.squintArcDeg - (-86.0)) < 0.01)
+        #expect(!eyes.blinkArcL && !eyes.blinkArcR)
       }
     }
   }
@@ -84,21 +84,21 @@ struct BirdMotionCoreTests {
     core.triggerHappy(chirpSound: nil)
 
     var sawSquintEnabled = false
-    var peakSquintDeg: Float = 0
+    var peakClosure: Float = 0
     for _ in 0..<90 { // 1.5 s at 60 Hz
       let (pose, _) = core.step(delta: 1.0 / 60.0)
       let eyes = BirdRig.resolvedEyeState(for: pose)
       if eyes.squintArcEnabled {
         sawSquintEnabled = true
         #expect(eyes.lidUpperLDeg >= 120.0)
-        peakSquintDeg = min(peakSquintDeg, eyes.squintArcDeg)
+        peakClosure = max(peakClosure, eyes.lidUpperLDeg)
       }
       // Silent .happy(chirpSound: nil) must keep beak strictly closed.
       #expect(pose.beakOpen == 0)
     }
 
     #expect(sawSquintEnabled)
-    #expect(peakSquintDeg < -80.0)
+    #expect(peakClosure > 125)
     let finalEyes = BirdRig.resolvedEyeState(for: core.lastPose)
     #expect(!finalEyes.squintArcEnabled)
     #expect(core.lastPose.happySquint == 0)
@@ -222,12 +222,12 @@ struct BirdMotionCoreTests {
     core.wake()
     _ = core.step(delta: 0.15)
 
-    // Rub crown for 1.0 s (viewSize = 120, center = 60, upper crown y ≈ 39)
+    // Rub crown for 1.0 s (viewSize = 120, center = 60, crown centered at (84, 41))
     for i in 0..<60 {
       let t = Float(i) / 60.0
-      let x: Float = 60 + 18 * sin(2 * .pi * 2.5 * t)
-      let y: Float = 39
-      _ = core.pointerDragged(locationX: x, locationY: y, viewSize: 120, allowPetting: true)
+      let touchX: Float = 84 + 13 * sin(2 * .pi * 2.5 * t)
+      let touchY: Float = 41
+      _ = core.pointerDragged(locationX: touchX, locationY: touchY, viewSize: 120, allowPetting: true)
       _ = core.step(delta: 1.0 / 60.0)
     }
     #expect(core.petClassifier.mode == .petting)
@@ -244,22 +244,30 @@ struct BirdMotionCoreTests {
 
   // MARK: - Hop continuity, sleepy loaf, wake ruffle, flutter & audio jaw sync
 
-  @Test("4-phase Pixar hop is C0-continuous across every phase boundary and settles at rest")
+  @Test("The hop is continuous across every phase boundary and settles at rest")
   func hopCurveContinuityAndAnticipation() {
-    let crouch = BirdMotionCore.evaluateSingleHop(age: 0.045, height: 0.11)
-    #expect(crouch.offsetY < -0.015)
-    #expect(crouch.scaleY < 0.90)
+    let crouch = BirdMotionCore.evaluateSingleHop(
+      age: BirdMotionCore.hopCrouchEnd - 0.005, height: 0.11)
+    #expect(crouch.crouch > 0.045)
+    #expect(crouch.scaleY < 0.96)
+    #expect(crouch.rise == 0)
 
-    let apex = BirdMotionCore.evaluateSingleHop(age: 0.210, height: 0.11)
-    #expect(abs(apex.offsetY - 0.11) < 0.002)
+    let apex = BirdMotionCore.evaluateSingleHop(
+      age: (BirdMotionCore.hopLiftOff + BirdMotionCore.hopLand) / 2, height: 0.11)
+    #expect(abs(apex.rise - 0.11) < 0.002)
 
-    let end = BirdMotionCore.evaluateSingleHop(age: 0.580, height: 0.11)
-    #expect(end.offsetY == 0 && end.scaleY == 1 && end.pitchRad == 0)
+    let end = BirdMotionCore.evaluateSingleHop(age: BirdMotionCore.hopEnd, height: 0.11)
+    #expect(end.rise == 0 && end.crouch == 0 && end.scaleY == 1 && end.pitchRad == 0)
 
-    for boundary in [Float(0.048), 0.210, 0.365, 0.580] {
+    let boundaries = [
+      BirdMotionCore.hopCrouchEnd, BirdMotionCore.hopLiftOff, BirdMotionCore.hopLand,
+      BirdMotionCore.hopEnd
+    ]
+    for boundary in boundaries {
       let left = BirdMotionCore.evaluateSingleHop(age: boundary - 0.0005, height: 0.11)
       let right = BirdMotionCore.evaluateSingleHop(age: boundary + 0.0005, height: 0.11)
-      #expect(abs(right.offsetY - left.offsetY) < 0.003)
+      #expect(abs(right.rise - left.rise) < 0.003)
+      #expect(abs(right.crouch - left.crouch) < 0.003)
       #expect(abs(right.scaleY - left.scaleY) < 0.006)
       #expect(abs(right.pitchRad - left.pitchRad) < 0.006)
     }

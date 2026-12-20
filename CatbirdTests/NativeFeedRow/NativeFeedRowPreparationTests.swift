@@ -39,10 +39,10 @@ struct NativeFeedRowPreparationTests {
       appState = AppState(userDID: "did:plc:\(name)", client: client, regulatoryChecker: NoAgePrompt())
       sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
       coordinator = NativeFeedRowCoordinator(
-        navigationPath: .constant(NavigationPath()), appState: appState, sceneContext: sceneContext,
+          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext,
         prepareBatch: prepareBatch)
       reference = NativeFeedRowCoordinator(
-        navigationPath: .constant(NavigationPath()), appState: appState, sceneContext: sceneContext)
+          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
     }
 
     /// Begins and applies a snapshot of `posts` in `coordinator`, as the controller does.

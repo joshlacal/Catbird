@@ -19,6 +19,7 @@ struct FeedSettingsSourceHeader: View {
 }
 
 struct FeedsDiscoverySettingsView: View {
+  @Environment(AppState.self) private var appState
   var initialFocus: SettingsControlID? = nil
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
@@ -28,6 +29,9 @@ struct FeedsDiscoverySettingsView: View {
           SettingsNavigationRow(title: "Feed Library", summary: "Saved and pinned feeds, order and default feed", systemImage: "rectangle.stack", family: .feeds)
         }.settingsControl(.init(rawValue: "feed.feedLibrary"))
       } header: { Text("Your Feeds") }
+      #if os(iOS)
+        FollowingStyleSettings(account: appState.userDID).id(appState.userDID)
+      #endif
       Section {
         NavigationLink { FeedFilterSettingsView() } label: {
           SettingsNavigationRow(title: "Feed Filtering", summary: "Replies, reposts, quotes, post types and links", systemImage: "line.3.horizontal.decrease", family: .feeds)

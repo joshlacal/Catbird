@@ -11,7 +11,7 @@ struct UnifiedProfileContentView: View {
   let hasAttemptedLoadReplies: Bool
   let hasAttemptedLoadMedia: Bool
   @Binding var isEditingProfile: Bool
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   let refreshAllContent: @MainActor () async -> Void
   let onTabChange: @MainActor (ProfileTab) -> Void
   let requestUnblock: @MainActor () -> Void
@@ -26,7 +26,7 @@ struct UnifiedProfileContentView: View {
 
   #if os(iOS)
   @State private var headerGeometry = FlexibleHeaderGeometry()
-  @State private var lastReportedScrolledPast: Bool?
+  @State private var scrollThresholdTracker = ScrollThresholdTracker()
   #endif
 
   var body: some View {
@@ -74,8 +74,8 @@ struct UnifiedProfileContentView: View {
             headerGeometry.offset = clamped
           }
           let scrolledPast = normalizedOffset > Self.bannerHeight
-          if lastReportedScrolledPast != scrolledPast {
-            lastReportedScrolledPast = scrolledPast
+          if scrollThresholdTracker.lastReportedScrolledPast != scrolledPast {
+            scrollThresholdTracker.lastReportedScrolledPast = scrolledPast
             onHeaderScrolledPastChange(scrolledPast)
           }
         },
@@ -454,9 +454,9 @@ struct UnifiedProfileContentView: View {
   #endif
 }
 
-private struct ProfileBlockRelationshipView: View {
+struct ProfileBlockRelationshipView: View {
   let viewer: AppBskyActorDefs.ViewerState?
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   let requestUnblock: @MainActor () -> Void
 
   var body: some View {
@@ -504,7 +504,7 @@ private struct UnifiedProfileDetailsView: View {
   let hasAttemptedLoadReplies: Bool
   let hasAttemptedLoadMedia: Bool
   @Binding var isEditingProfile: Bool
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   let onTabChange: @MainActor (ProfileTab) -> Void
   let requestUnblock: @MainActor () -> Void
   @Binding var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView]
@@ -601,7 +601,7 @@ private struct ProfileCurrentTabView: View {
   let hasAttemptedLoadPosts: Bool
   let hasAttemptedLoadReplies: Bool
   let hasAttemptedLoadMedia: Bool
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     switch viewModel.selectedProfileTab {
@@ -658,7 +658,7 @@ private struct ProfilePostsTabView: View {
   let viewModel: ProfileViewModel
   let contentMaxWidth: CGFloat
   let hasAttemptedLoad: Bool
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     LazyVStack(spacing: 0) {
@@ -719,7 +719,7 @@ private struct ProfileFeedTabView: View {
   let hasMore: Bool
   let loadAction: @MainActor () async -> Void
   let contentMaxWidth: CGFloat
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
 
   var body: some View {
     LazyVStack(spacing: 0) {
@@ -777,7 +777,7 @@ struct ProfileBoxedPostsList: View {
   let isLoadingMore: Bool
   let hasMore: Bool
   let loadMore: @MainActor () async -> Void
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   /// Called as each row appears; the macOS profile ends its ProfileOpen signpost on the first.
   var onRowAppear: @MainActor () -> Void = {}
 
@@ -869,7 +869,7 @@ struct ProfileEmptyStateView: View {
       Image(systemName: kind.icon)
         .appFont(size: 56)
         .foregroundStyle(.secondary.opacity(0.6))
-        .symbolEffect(.pulse)
+        .catbirdSymbolPulse()
 
       VStack(spacing: 8) {
         Text(kind.title)
@@ -899,7 +899,7 @@ struct InlineSuggestedFollowsCard: View {
 
   let actorHandle: String
   let suggestions: [AppBskyActorDefs.ProfileView]
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let onSeeAll: () -> Void
   let onDismiss: () -> Void
 
@@ -1043,3 +1043,11 @@ struct InlineSuggestedFollowsCard: View {
     .frame(maxHeight: .infinity, alignment: .top)
   }
 }
+
+#if os(iOS)
+/// Tracks the last reported banner-scroll threshold without triggering SwiftUI view updates.
+@MainActor
+private final class ScrollThresholdTracker {
+  var lastReportedScrolledPast: Bool?
+}
+#endif

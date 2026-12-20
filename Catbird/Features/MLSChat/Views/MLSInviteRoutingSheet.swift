@@ -495,7 +495,7 @@ struct MLSInviteRoutingSheet: View {
   @MainActor
   private func copyInviteLink(forMemberID memberID: String? = nil) {
     isMessageFieldFocused = false
-    PlatformApplication.copyToClipboard(inviteURLString)
+    PlatformApplication.copySensitiveToClipboard(inviteURLString)
     didCopyLink = true
     if let memberID {
       copiedMemberIDs.insert(memberID)
@@ -514,7 +514,7 @@ struct MLSInviteRoutingSheet: View {
     isMessageFieldFocused = false
     let trimmed = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
     let payload = trimmed.isEmpty ? inviteURLString : trimmed
-    PlatformApplication.copyToClipboard(payload)
+    PlatformApplication.copySensitiveToClipboard(payload)
     didCopyMessage = true
     appState.toastManager.show(
       ToastItem(
@@ -575,7 +575,7 @@ struct MLSInviteRoutingSheet: View {
     defer { sendingDIDs.remove(member.id) }
 
     guard let convoId = await appState.chatManager.startConversationWith(userDID: member.id) else {
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage = appState.chatManager.errorState.flatMap { UserFacingError.message(for: $0) }
         ?? String(localized: "Couldn’t open a Bluesky DM with @\(member.handle).", comment: "Error when starting Bluesky DM for invite routing")
       return
     }
@@ -583,7 +583,7 @@ struct MLSInviteRoutingSheet: View {
     if ok {
       sentDIDs.insert(member.id)
     } else {
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage = appState.chatManager.errorState.flatMap { UserFacingError.message(for: $0) }
         ?? String(localized: "Couldn’t send invite to @\(member.handle).", comment: "Error when sending Bluesky DM invite")
     }
   }
@@ -603,7 +603,7 @@ struct MLSInviteRoutingSheet: View {
       name: groupTitle
     ) else {
       logger.warning("Bluesky group DM creation failed; falling back to per-contact send")
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage = appState.chatManager.errorState.flatMap { UserFacingError.message(for: $0) }
         ?? String(localized: "Couldn’t create a Bluesky group DM. You can send individually below or copy the link.", comment: "Fallback error when Bluesky group DM creation fails")
       return
     }
@@ -615,7 +615,7 @@ struct MLSInviteRoutingSheet: View {
         sentDIDs.insert(did)
       }
     } else {
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage = appState.chatManager.errorState.flatMap { UserFacingError.message(for: $0) }
         ?? String(localized: "Couldn’t send the invite message in the Bluesky group DM.", comment: "Error when posting invite link into newly created Bluesky group DM")
     }
   }

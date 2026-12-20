@@ -35,12 +35,8 @@ extension View {
   @ViewBuilder
   func videoFeedZoomSource(postURI: String?, namespace: Namespace.ID, cornerRadius: CGFloat) -> some View {
     #if os(iOS)
-    if #available(iOS 18.0, macOS 15.0, *) {
-      matchedTransitionSource(id: VideoFeedZoomSource.sourceID(for: postURI), in: namespace) { source in
-        source.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-      }
-    } else {
-      self
+    matchedTransitionSource(id: VideoFeedZoomSource.sourceID(for: postURI), in: namespace) { source in
+      source.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
     }
     #else
     self
@@ -64,16 +60,12 @@ private struct VideoFeedZoomDestinationModifier: ViewModifier {
   @ViewBuilder
   func body(content: Content) -> some View {
     #if os(iOS)
-    if #available(iOS 18.0, macOS 15.0, *) {
-      // Reduce Motion chooses the existing route at the tap site. Keep this modifier
-      // stable during presentation so a settings change cannot recreate the player.
-      // Keep the launch source fixed while paging. SwiftUI resolves the matching
-      // source again on return. Post URI prevents a reused card showing another
-      // video from becoming the destination; absent sources use native handling.
-      content.navigationTransition(.zoom(sourceID: source.sourceID, in: source.namespace))
-    } else {
-      content
-    }
+    // Reduce Motion chooses the existing route at the tap site. Keep this modifier
+    // stable during presentation so a settings change cannot recreate the player.
+    // Keep the launch source fixed while paging. SwiftUI resolves the matching
+    // source again on return. Post URI prevents a reused card showing another
+    // video from becoming the destination; absent sources use native handling.
+    content.navigationTransition(.zoom(sourceID: source.sourceID, in: source.namespace))
     #else
     content
     #endif

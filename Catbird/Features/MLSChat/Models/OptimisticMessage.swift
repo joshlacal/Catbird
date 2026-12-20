@@ -200,29 +200,57 @@ extension DisplayMessage {
 }
 
 extension SystemMessageType {
-    /// Default display text when profiles aren't available
-    var defaultDisplayText: String {
-        switch self {
-        case .memberJoined:
-            return String(localized: "A member joined the conversation")
-        case .memberLeft:
-            return String(localized: "A member left the conversation")
-        case .memberRemoved:
-            return String(localized: "A member was removed", comment: "System message when a member is removed from a conversation")
-        case .memberKicked:
-            return String(localized: "A member was kicked", comment: "System message when a member is kicked from a conversation")
-        case .groupCreated:
-            return String(localized: "Conversation created")
-        case .epochRotated:
-            return String(localized: "Security keys updated", comment: "System message when MLS security keys are updated")
-        case .adminPromoted:
-            return String(localized: "Admin promoted", comment: "System message when a member is promoted to admin")
-        case .deviceAdded:
-            return String(localized: "New device added", comment: "System message when a new device is added")
-        case .groupReset:
-            return String(localized: "Encryption was reset")
-        case .infoMessage:
-            return String(localized: "System notification", comment: "Fallback label for a system notification message")
-        }
+  /// Default display text when profiles aren't available
+  var defaultDisplayText: String {
+    switch self {
+    case .memberJoined:
+      return String(localized: "A member joined the conversation")
+    case .memberLeft:
+      return String(localized: "A member left the conversation")
+    case .memberRemoved:
+      return String(
+        localized: "A member was removed",
+        comment: "System message when a member is removed from a conversation"
+      )
+    case .memberKicked:
+      return String(
+        localized: "A member was kicked",
+        comment: "System message when a member is kicked from a conversation"
+      )
+    case .groupCreated:
+      return String(localized: "Conversation created")
+    case .epochRotated:
+      return String(
+        localized: "Security keys updated",
+        comment: "System message when MLS security keys are updated"
+      )
+    case .adminPromoted:
+      return String(
+        localized: "Admin promoted",
+        comment: "System message when a member is promoted to admin"
+      )
+    case .deviceAdded:
+      return String(
+        localized: "New device added",
+        comment: "System message when a new device is added"
+      )
+    case .unexpectedOwnLeafAdded:
+      return String(
+        localized: "An unrecognized device on your account joined this conversation",
+        comment: "System message when an unrecognized own device joins a conversation"
+      )
+    case .peerIdentityKeyChanged:
+      return String(
+        localized: "A participant’s safety key changed",
+        comment: "System message when a participant's identity key changed"
+      )
+    case .groupReset:
+      return String(localized: "Encryption was reset")
+    case .infoMessage:
+      return String(
+        localized: "System notification",
+        comment: "Fallback label for a system notification message"
+      )
     }
+  }
 }

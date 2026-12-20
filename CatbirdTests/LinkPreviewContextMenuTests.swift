@@ -2,6 +2,7 @@
 import SafariServices
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 @testable import Catbird
 
 @Suite("Link preview context menu", .serialized)
@@ -93,7 +94,39 @@ struct LinkPreviewContextMenuTests {
     #expect(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: linkPoint) == nil)
   }
 
-  // MARK: - URLHandler
+    @Test("A mismatched link cannot load a preview or open before consent")
+    func misleadingFeedLink() async throws {
+      let window = makeWindow()
+      defer { window.isHidden = true }
+      let host = try #require(window.rootViewController)
+      let font = FeedRowTypography.resolved(fontManager: FontManager(), boldText: false, contentSize: .large).body
+      let textView = FeedPostTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 40))
+      textView.attributedText = NSAttributedString(
+        string: "elsewhere.example", attributes: [.font: font, .feedLink: webURL]
+      )
+      var opened: [URL] = []
+      textView.onOpenLink = { opened.append($0) }
+      let browser = StubBrowser()
+      textView.linkPreviewBrowser = browser
+      host.view.addSubview(textView)
+      let point = CGPoint(x: 10, y: 10)
+      #expect(textView.link(at: point) == webURL)
+      let menu = try #require(textView.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+      let delegate = try #require(menu.delegate)
+      #expect(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: point) == nil)
+
+      textView.activateLink(at: point)
+      #expect(opened.isEmpty)
+      let alert = try #require(host.presentedViewController as? UIAlertController)
+      #expect(alert.message?.contains(webURL.absoluteString) == true)
+      #expect(alert.actions.contains { $0.style == .cancel })
+      await withCheckedContinuation { continuation in
+        alert.dismiss(animated: false) { continuation.resume() }
+      }
+      #expect(opened.isEmpty)
+    }
+
+    // MARK: - URLHandler
 
   @Test func previewIsTheSystemBrowserForWebLinksOnly() throws {
     let handler = URLHandler()
@@ -143,9 +176,48 @@ struct LinkPreviewContextMenuTests {
 
     let invite = try #require(URL(string: "https://catbird.blue/join#AbC123-_xyz"))
     #expect(ExternalURLIntent.parse(from: invite) != nil)
-    let preview = try #require(handler.makeLinkPreview(for: invite))
+    #expect(handler.makeLinkPreview(for: invite) == nil)
+    let preview = try #require(handler.makeLinkPreview(for: webURL))
     #expect(handler.commitLinkPreview(preview, for: invite) == false)
     #expect(window.rootViewController?.presentedViewController == nil)
+  }
+
+  @Test func encryptedInviteMenuOmitsOpenInBrowserAndCopiesSensitively() throws {
+    let browser = StubBrowser()
+    browser.opensLinksInApp = true
+    let menu = LinkPreviewContextMenu()
+    menu.browser = browser
+    menu.openLink = { _ in }
+
+    let invite = try #require(URL(string: "https://catbird.blue/join#AbC123-_xyz"))
+    let inviteMenu = menu.menu(for: invite, sourceView: nil)
+    let inviteTitles = inviteMenu.children.compactMap { ($0 as? UIAction)?.title }
+    #expect(inviteTitles.contains(String(localized: "Open Link", comment: "Link context menu action that opens the link")))
+    #expect(!inviteTitles.contains(String(localized: "Open in Browser", comment: "Link context menu action that opens the link in the default browser")))
+    #expect(inviteTitles.contains(String(localized: "Copy Link", comment: "Link context menu action that copies the link")))
+
+    let webMenu = menu.menu(for: webURL, sourceView: nil)
+    let webTitles = webMenu.children.compactMap { ($0 as? UIAction)?.title }
+    #expect(webTitles.contains(String(localized: "Open in Browser", comment: "Link context menu action that opens the link in the default browser")))
+
+    var capturedItems: [[String: Any]]?
+    var capturedOptions: [UIPasteboard.OptionsKey: Any]?
+    PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
+      capturedItems = items
+      capturedOptions = options
+    }
+    defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
+
+    let copyAction = try #require(
+      inviteMenu.children
+        .compactMap { $0 as? UIAction }
+        .first { $0.title == String(localized: "Copy Link", comment: "Link context menu action that copies the link") }
+    )
+    copyAction.performWithSender(nil, target: nil)
+
+    #expect(capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == invite.absoluteString)
+    #expect(capturedOptions?[.localOnly] as? Bool == true)
+    #expect(capturedOptions?[.expirationDate] is Date)
   }
 }
 #endif

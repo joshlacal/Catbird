@@ -6,6 +6,11 @@ import CatbirdMLSCore
 /// Service for enriching MLS conversation participants with Bluesky profile data
 actor MLSProfileEnricher {
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSProfileEnricher")
+  /// The signed-in account this enricher belongs to. Scopes every read and
+  /// write of the shared profile cache, so one account never sees or keeps
+  /// another account's chat contacts.
+  private let accountDID: String
+  private let profileCacheDatabase: ProfileCacheDatabase
 
   // Cache DID → Profile data (keyed by canonical DID without any device fragment)
   private var profileCache: [String: ProfileData] = [:]
@@ -13,8 +18,14 @@ actor MLSProfileEnricher {
   private var profileFetchedAt: [String: Date] = [:]
   // Coalesce concurrent network fetches for the same canonical DID across actor suspension points
   private var inFlightTasks: [String: Task<Void, Never>] = [:]
-  // Re-fetch profiles older than this interval
-  private static let profileStaleInterval: TimeInterval = 3600  // 1 hour
+  // Re-fetch profiles older than this interval, so a rename shows up in chat lists,
+  // headers and notifications without relaunching the app.
+  static let profileStaleInterval: TimeInterval = 900  // 15 minutes
+
+  init(accountDID: String, profileCacheDatabase: ProfileCacheDatabase = .shared) {
+    self.accountDID = accountDID
+    self.profileCacheDatabase = profileCacheDatabase
+  }
 
   nonisolated static func canonicalDID(_ did: String) -> String {
     if !did.utf8.contains(UInt8(ascii: "#")),
@@ -47,6 +58,20 @@ actor MLSProfileEnricher {
       self.handle = handle
       self.displayName = displayName
       self.avatarURL = avatarURL
+    }
+
+    /// Whether `newer` should replace `existing` in a view's copy of the profile: any
+    /// change to the handle or display name, or a picture that is new or different.
+    /// A copy without a picture never removes a picture already shown.
+    static func shouldReplace(_ existing: ProfileData?, with newer: ProfileData) -> Bool {
+      guard let existing else { return true }
+      if existing.handle != newer.handle || existing.displayName != newer.displayName {
+        return true
+      }
+      if let newAvatar = newer.avatarURL, newAvatar != existing.avatarURL {
+        return true
+      }
+      return false
     }
   }
 
@@ -97,6 +122,50 @@ actor MLSProfileEnricher {
       }
     }
     return result
+  }
+
+  /// The canonical DIDs among `dids` whose profile is not cached or was fetched longer
+  /// ago than `profileStaleInterval`. A profile filled from the persisted cache has no
+  /// fetch time, so it counts as stale until the network confirms it.
+  func didsNeedingRefresh(_ dids: [String], now: Date = Date()) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for did in dids {
+      let canonical = Self.canonicalDID(did)
+      guard !canonical.isEmpty, seen.insert(canonical).inserted else { continue }
+      guard profileCache[canonical] != nil, let fetchedAt = profileFetchedAt[canonical] else {
+        result.append(canonical)
+        continue
+      }
+      if now.timeIntervalSince(fetchedAt) > Self.profileStaleInterval {
+        result.append(canonical)
+      }
+    }
+    return result
+  }
+
+  /// Fetch the current profiles for `dids` from the network even when cached copies are
+  /// still fresh, then return what is cached. Used when a conversation opens, so the
+  /// people in it show their current names and pictures.
+  func refreshProfiles(
+    for dids: [String],
+    using client: ATProtoClient,
+    currentUserDID: String?
+  ) async -> [String: ProfileData] {
+    let requestedDIDs = Array(Set(dids))
+    let canonicalByRequested = Dictionary(uniqueKeysWithValues: requestedDIDs.map { ($0, Self.canonicalDID($0)) })
+    let canonicalDIDs = Array(Set(canonicalByRequested.values)).filter { !$0.isEmpty }
+    if !canonicalDIDs.isEmpty {
+      await fetchProfilesInBatches(canonicalDIDs, using: client, currentUserDID: currentUserDID)
+      await fillUnresolvedFromPersistedCache(canonicalDIDs)
+    }
+    var resolved: [String: ProfileData] = [:]
+    for requested in requestedDIDs {
+      if let canonical = canonicalByRequested[requested], let profile = profileCache[canonical] {
+        resolved[requested] = profile
+      }
+    }
+    return resolved
   }
 
   /// Ensure profile data exists for the provided DIDs and return cached entries
@@ -183,17 +252,28 @@ actor MLSProfileEnricher {
   /// request, an appview that omitted them), fall back to the profile last
   /// persisted for notifications so a chat shows a known name instead of "?".
   /// No fetch timestamp is recorded, so the next call still refetches.
-  private func fillUnresolvedFromPersistedCache(_ canonicalDIDs: [String]) async {
+  func fillUnresolvedFromPersistedCache(_ canonicalDIDs: [String]) async {
+    var missingDIDs: [String] = []
+    var seen = Set<String>()
+    for did in canonicalDIDs where !did.isEmpty && profileCache[did] == nil {
+      if seen.insert(did).inserted {
+        missingDIDs.append(did)
+      }
+    }
+    guard !missingDIDs.isEmpty else { return }
+
+    let cachedByDID = await profileCacheDatabase.read(accountDID: accountDID, dids: missingDIDs)
+
     var unresolved: [String] = []
-    for did in canonicalDIDs where profileCache[did] == nil {
-      if let cached = await ProfileCacheDatabase.shared.read(did: did), profileCache[did] == nil {
+    for did in missingDIDs where profileCache[did] == nil {
+      if let cached = cachedByDID[did] {
         profileCache[did] = ProfileData(
           did: cached.did,
           handle: cached.handle,
           displayName: cached.displayName,
           avatarURL: cached.avatarURL.flatMap(URL.init(string:))
         )
-      } else if profileCache[did] == nil {
+      } else {
         unresolved.append(did)
       }
     }
@@ -265,6 +345,10 @@ actor MLSProfileEnricher {
       // Create request parameters
       let params = AppBskyActorGetProfiles.Parameters(actors: actors)
 
+      // A purge of this account while the fetch runs must win over the late writes below.
+      let purgeGeneration = await profileCacheDatabase.purgeGeneration(accountDID: accountDID)
+      let avatarPurgeGeneration = await ChatAvatarStore.shared.purgeGeneration(accountDID: accountDID)
+
       // Fetch profiles
       let (responseCode, response) = try await client.app.bsky.actor.getProfiles(input: params)
 
@@ -305,8 +389,15 @@ actor MLSProfileEnricher {
       // names, and must not also wait on these App Group writes.
       if currentUserDID != nil, !profilesToPersist.isEmpty {
         let pendingWrites = profilesToPersist
+        let accountDID = self.accountDID
+        let profileCacheDatabase = self.profileCacheDatabase
         Task.detached(priority: .utility) {
-          await Self.persistProfilesToDatabase(pendingWrites)
+          await Self.persistProfilesToDatabase(
+            pendingWrites,
+            accountDID: accountDID,
+            purgeGeneration: purgeGeneration,
+            profileCacheDatabase: profileCacheDatabase
+          )
         }
       }
 
@@ -316,8 +407,11 @@ actor MLSProfileEnricher {
         let data = ProfileData(from: profile)
         return (did: Self.canonicalDID(data.did), avatarURL: data.avatarURL)
       }
+      let avatarAccountDID = self.accountDID
       Task.detached(priority: .utility) {
-        await ChatAvatarStore.shared.save(avatars)
+        await ChatAvatarStore.shared.save(
+          avatars, accountDID: avatarAccountDID, ifPurgeGeneration: avatarPurgeGeneration
+        )
       }
 
       logger.info("Successfully cached \(profiles.count) profiles")
@@ -329,17 +423,18 @@ actor MLSProfileEnricher {
   
   /// Persist profiles to the shared App Group profile cache so NSE can resolve display names.
   private static func persistProfilesToDatabase(
-    _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)]
+    _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)],
+    accountDID: String,
+    purgeGeneration: UInt64,
+    profileCacheDatabase: ProfileCacheDatabase
   ) async {
-    for profile in profiles {
-      guard let handle = profile.handle, !handle.isEmpty else { continue }
-      await ProfileCacheDatabase.shared.write(
-        did: profile.did,
-        handle: handle,
-        displayName: profile.displayName,
-        avatarURL: profile.avatarURL
-      )
+    let rows = profiles.compactMap { profile -> (did: String, handle: String, displayName: String?, avatarURL: String?)? in
+      guard let handle = profile.handle, !handle.isEmpty else { return nil }
+      return (did: profile.did, handle: handle, displayName: profile.displayName, avatarURL: profile.avatarURL)
     }
+    await profileCacheDatabase.write(
+      accountDID: accountDID, profiles: rows, ifPurgeGeneration: purgeGeneration
+    )
   }
 }
 

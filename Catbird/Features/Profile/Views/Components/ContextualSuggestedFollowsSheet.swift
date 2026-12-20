@@ -9,10 +9,10 @@ import SwiftUI
 import Petrel
 import OSLog
 
-public struct ContextualSuggestedFollowsSheet: View {
+struct ContextualSuggestedFollowsSheet: View {
     let actorDID: String
     let actorHandle: String
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -25,12 +25,12 @@ public struct ContextualSuggestedFollowsSheet: View {
     
     /// - Parameter initialSuggestions: Suggestions the caller already fetched. When provided,
     ///   the sheet shows them immediately instead of loading its own.
-    public init(
-        actorDID: String,
-        actorHandle: String,
-        path: Binding<NavigationPath>,
-        initialSuggestions: [AppBskyActorDefs.ProfileView]? = nil
-    ) {
+  init(
+    actorDID: String,
+    actorHandle: String,
+    path: Binding<CatbirdNavigationPath>,
+    initialSuggestions: [AppBskyActorDefs.ProfileView]? = nil
+  ) {
         self.actorDID = actorDID
         self.actorHandle = actorHandle
         self._path = path
@@ -38,7 +38,7 @@ public struct ContextualSuggestedFollowsSheet: View {
         self._isLoading = State(initialValue: initialSuggestions == nil)
     }
     
-    public var body: some View {
+  var body: some View {
         NavigationStack {
             Group {
                 if isLoading {
@@ -192,7 +192,9 @@ public struct ContextualSuggestedFollowsSheet: View {
     ) async throws -> [AppBskyActorDefs.ProfileView] {
         let identifier = try ATIdentifier(string: actorDID)
         let params = AppBskyGraphGetSuggestedFollowsByActor.Parameters(actor: identifier)
-        let (code, output) = try await client.app.bsky.graph.getSuggestedFollowsByActor(input: params)
+        let (code, output) = try await BlueskyTopicsHeader.perform(client: client) {
+            try await client.app.bsky.graph.getSuggestedFollowsByActor(input: params)
+        }
         
         guard code == 200, let suggestionsOutput = output else {
             logger.warning("getSuggestedFollowsByActor returned HTTP \(code)")

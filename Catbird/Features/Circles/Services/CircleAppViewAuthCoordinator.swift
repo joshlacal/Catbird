@@ -1,9 +1,11 @@
 import AuthenticationServices
 import Foundation
+import OSLog
 import Petrel
 import SwiftUI
+
 #if os(iOS)
-import UIKit
+  import UIKit
 #endif
 
 /// Drives the Circle AppView's own OAuth authorization.
@@ -52,6 +54,13 @@ final class CircleAppViewAuthCoordinator {
   /// may present the consent screen again.
   static let consentRetryInterval: TimeInterval = 5 * 60
 
+  /// Requests closer together than this share one consent screen. An attempt older than this
+  /// that has not finished lost its browser (dismissed while another sheet was closing, or
+  /// never shown), so a new request supersedes it instead of waiting on it forever.
+  static let duplicateRequestWindow: TimeInterval = 3
+
+  private var authorizationStartedAt: Date?
+
   private let baseURL: URL
   private let callbackScheme: String
   private let now: () -> Date
@@ -72,9 +81,8 @@ final class CircleAppViewAuthCoordinator {
     let stored = userDefaults?.stringArray(forKey: Self.confirmedGrantDIDsKey) ?? []
     self.confirmedDIDs = Set(stored.filter { !$0.isEmpty })
 
-    // Logout, account switch, and account removal all post this. The grant
-    // itself lives in the AppView; this only drops local belief in it, so a
-    // second account never inherits the first account's authorized state.
+    // A switch must clear in-flight work without forgetting a confirmed
+    // grant for the departing account. Sign-out and removal forget both.
     invalidationObserver = NotificationCenter.default.addObserver(
       forName: .circleAccountInvalidated,
       object: nil,
@@ -82,10 +90,12 @@ final class CircleAppViewAuthCoordinator {
     ) { [weak self] notification in
       MainActor.assumeIsolated {
         guard let self else { return }
-        let targetAccountDID = (notification.userInfo?["accountDID"] as? String)
+        let targetAccountDID =
+          (notification.userInfo?["accountDID"] as? String)
           ?? (notification.userInfo?["did"] as? String)
           ?? ""
-        self.invalidate(for: targetAccountDID)
+        let isSwitch = notification.userInfo?["accountSwitch"] as? Bool == true
+        self.invalidate(for: targetAccountDID, keepingConfirmation: isSwitch)
       }
     }
   }
@@ -98,8 +108,12 @@ final class CircleAppViewAuthCoordinator {
 
   /// Drops local belief in an AppView grant for the given DID (or active DID if nil).
   func invalidate(for did: String? = nil) {
+    invalidate(for: did, keepingConfirmation: false)
+  }
+
+  private func invalidate(for did: String?, keepingConfirmation: Bool) {
     guard let target = did ?? authorizedDID ?? authorizingDID, !target.isEmpty else { return }
-    removeConfirmedDID(target)
+    if !keepingConfirmation { removeConfirmedDID(target) }
     if target == authorizedDID || target == authorizingDID {
       generation += 1
       authorizingDID = nil
@@ -130,10 +144,11 @@ final class CircleAppViewAuthCoordinator {
       return .consentNeeded
     }
     if state == .authorized,
-       authorizedDID == did,
-       !grantConfirmed,
-       let authorizedAt,
-       now().timeIntervalSince(authorizedAt) < Self.consentRetryInterval {
+      authorizedDID == did,
+      !grantConfirmed,
+      let authorizedAt,
+      now().timeIntervalSince(authorizedAt) < Self.consentRetryInterval
+    {
       return .consentDidNotHelp
     }
     invalidate(for: did)
@@ -146,7 +161,7 @@ final class CircleAppViewAuthCoordinator {
     if state == .authorized, authorizedDID == did {
       return false
     }
-    if state == .authorizing, authorizingDID == did {
+    if state == .authorizing, authorizingDID == did, isFreshAttempt {
       return false
     }
     if confirmedDIDs.contains(did) {
@@ -167,7 +182,8 @@ final class CircleAppViewAuthCoordinator {
   func ensureAuthorization(did: DID, using session: WebAuthenticationSession) async throws {
     let targetDID = did.didString()
     if (state == .authorized && authorizedDID == targetDID)
-      || (authorizingDID != targetDID && confirmedDIDs.contains(targetDID)) {
+      || (authorizingDID != targetDID && confirmedDIDs.contains(targetDID))
+    {
       return
     }
     if needsAuthorization(for: targetDID) {
@@ -210,10 +226,14 @@ final class CircleAppViewAuthCoordinator {
   /// Uses the gateway's `webAuthenticationSession` seam, waiting for its
   /// browser dismissal to finish before presenting the second consent screen.
   func authorize(did: DID, using session: WebAuthenticationSession) async {
-    guard state != .authorizing else { return }
+    if state == .authorizing {
+      guard !isFreshAttempt else { return }
+      Self.logger.info("Superseding an unfinished Circle authorization")
+    }
     let targetDID = did.didString()
     generation += 1
     let localGeneration = generation
+    authorizationStartedAt = now()
     authorizingDID = targetDID
     authorizedDID = nil
     grantConfirmed = false
@@ -228,25 +248,29 @@ final class CircleAppViewAuthCoordinator {
     guard let startURL = components?.url else {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       removeConfirmedDID(targetDID)
-      state = .failed(String(localized: "Could not build the Circle authorization URL.", comment: "Error when constructing the OAuth start URL for Circles fails."))
+      state = .failed(
+        String(
+          localized: "Could not build the Circle authorization URL.",
+          comment: "Error when constructing the OAuth start URL for Circles fails."))
       authorizingDID = nil
       return
     }
 
     do {
       #if os(iOS)
-      // The preceding gateway session returns its callback before UIKit has
-      // finished dismissing its browser. Starting here too early loads an
-      // invisible second browser and never completes authorization.
-      for scene in UIApplication.shared.connectedScenes {
-        guard let scene = scene as? UIWindowScene,
-              scene.activationState != .background else { continue }
-        for window in scene.windows where !window.isHidden {
-          if let root = window.rootViewController {
-            await Self.waitForPresentationTransition(in: root)
+        // The preceding gateway session returns its callback before UIKit has
+        // finished dismissing its browser. Starting here too early loads an
+        // invisible second browser and never completes authorization.
+        for scene in UIApplication.shared.connectedScenes {
+          guard let scene = scene as? UIWindowScene,
+            scene.activationState != .background
+          else { continue }
+          for window in scene.windows where !window.isHidden {
+            if let root = window.rootViewController {
+              await Self.waitForPresentationTransition(in: root)
+            }
           }
         }
-      }
       #endif
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       try Task.checkCancellation()
@@ -259,8 +283,10 @@ final class CircleAppViewAuthCoordinator {
         return
       }
       complete(callback: callback, expectedDID: targetDID)
-    } catch where error is CancellationError
-      || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+    } catch
+      where error is CancellationError
+      || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+    {
       // User dismissed the sheet. Not a failure; leave it retryable.
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       state = .idle
@@ -268,63 +294,101 @@ final class CircleAppViewAuthCoordinator {
     } catch {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       removeConfirmedDID(targetDID)
-      state = .failed(error.localizedDescription)
+      Self.logger
+        .error("Circle AppView authorization failed: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "authorize Circles", comment: "Action phrase when Circle AppView OAuth authorization fails")
+      ) {
+        state = .failed(message)
+      } else {
+        state = .idle
+      }
       authorizingDID = nil
     }
   }
 
+  /// True while the current attempt started within `duplicateRequestWindow`.
+  private var isFreshAttempt: Bool {
+    guard state == .authorizing, let authorizationStartedAt else { return false }
+    return now().timeIntervalSince(authorizationStartedAt) < Self.duplicateRequestWindow
+  }
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CircleAuth")
+
   #if os(iOS)
-  /// Waits for UIKit's actual dismissal completion, not an arbitrary delay.
-  static func waitForPresentationTransition(in root: UIViewController) async {
-    var presenter = root
-    while let presented = presenter.presentedViewController {
-      presenter = presented
-    }
-    guard presenter.isBeingDismissed,
-          let transition = presenter.transitionCoordinator else { return }
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      transition.animate(alongsideTransition: nil) { _ in
-        continuation.resume()
+    /// Waits for UIKit's actual dismissal completion, not an arbitrary delay.
+    static func waitForPresentationTransition(in root: UIViewController) async {
+      var presenter = root
+      while let presented = presenter.presentedViewController {
+        presenter = presented
+      }
+      guard presenter.isBeingDismissed,
+        let transition = presenter.transitionCoordinator
+      else { return }
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        transition.animate(alongsideTransition: nil) { _ in
+          continuation.resume()
+        }
       }
     }
-  }
+  #endif
+
+  #if DEBUG
+    func beginAuthorizationForTesting(did: String) {
+      generation += 1
+      authorizationStartedAt = now()
+      authorizingDID = did
+      authorizedDID = nil
+      grantConfirmed = false
+      authorizedAt = nil
+      state = .authorizing
+    }
   #endif
 
   /// Completes authorization from the deep link.
   ///
   /// Reached from the presented session's return value and from
   /// `CatbirdApp`'s `.onOpenURL` when the redirect lands outside that session.
-  /// Returns `false` for a URL this coordinator does not own so the caller can
-  /// keep routing it.
+  /// Returns `false` for a URL this coordinator does not own or when no
+  /// matching authorization flow is active so the caller can ignore it without
+  /// mutating coordinator state.
   @discardableResult
   func complete(callback url: URL, expectedDID: String? = nil) -> Bool {
     guard url.scheme == callbackScheme,
-          url.host == "oauth",
-          url.lastPathComponent == "circle-appview"
+      url.host == "oauth",
+      url.lastPathComponent == "circle-appview"
     else { return false }
 
+    guard state == .authorizing,
+      let activeDID = authorizingDID,
+      !activeDID.isEmpty
+    else { return false }
+
+    if let expectedDID, expectedDID != activeDID {
+      return false
+    }
+
     let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    if let callbackDID = query.first(where: { $0.name == "did" })?.value,
+      callbackDID != activeDID
+    {
+      return false
+    }
+
     if let failure = query.first(where: { $0.name == "error" })?.value {
-      if let target = expectedDID ?? authorizingDID, !target.isEmpty {
-        removeConfirmedDID(target)
-      }
+      removeConfirmedDID(activeDID)
       state = .failed(failure)
       authorizedDID = nil
       authorizingDID = nil
       grantConfirmed = false
       authorizedAt = nil
     } else {
-      let targetDID = expectedDID ?? authorizingDID
-      if let callbackDID = query.first(where: { $0.name == "did" })?.value,
-         let targetDID, !targetDID.isEmpty, callbackDID != targetDID {
-        return false
-      }
-      if let targetDID, !targetDID.isEmpty {
-        // Fresh consent starts unconfirmed until the AppView accepts a call under it.
-        removeConfirmedDID(targetDID)
-      }
+      // Fresh consent starts unconfirmed until the AppView accepts a call under it.
+      removeConfirmedDID(activeDID)
       state = .authorized
-      authorizedDID = targetDID
+      authorizedDID = activeDID
       authorizingDID = nil
       grantConfirmed = false
       authorizedAt = now()

@@ -46,6 +46,7 @@ extension PostComposerViewUIKit {
             }
 
             if index == vm.currentThreadIndex {
+              if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
               let hasMedia = hasActiveAttachments(vm: vm)
               VStack(alignment: .leading, spacing: Space.sm) {
                 activeEntryMediaSection(vm: vm)
@@ -58,11 +59,26 @@ extension PostComposerViewUIKit {
                 attachmentContainerFrame = frame
               }
               activeEntryEmbedSection(vm: vm)
+              ComposerTopicControl(editor: vm)
+                .padding(.horizontal, Space.lg)
               submitValidationMessageView(vm: vm)
                 .padding(.horizontal, 16)
               composerOverflowWritingChips(vm: vm)
                 .padding(.horizontal, Space.lg)
             } else {
+              if index == 0, let poll = vm.poll {
+                Button {
+                  vm.updateCurrentThreadEntry()
+                  vm.currentThreadIndex = 0
+                  vm.loadEntryState()
+                  activeEditorFocusID = UUID()
+                } label: {
+                  Label("Poll draft · \(poll.options.count) choices", systemImage: "chart.bar")
+                }
+                .buttonStyle(.catbird(.tonal))
+                .disabled(hasPendingMediaIntent)
+                .accessibilityIdentifier("composer-thread-poll")
+              }
               inactiveEntryMediaSection(entry: entry)
               inactiveEntryEmbedSummary(entry: entry)
             }
@@ -91,6 +107,9 @@ extension PostComposerViewUIKit {
 
   @ViewBuilder
   private func threadEntryControls(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) -> some View {
+    let pinned = vm.poll != nil && index == 0
+    let canMoveUp = index > (vm.poll == nil ? 0 : 1)
+    let canMoveDown = !pinned && index < vm.threadEntries.count - 1
     HStack(spacing: 0) {
       if vm.threadEntries.count > 1 {
         Button {
@@ -100,12 +119,12 @@ extension PostComposerViewUIKit {
         } label: {
           Image(systemName: "chevron.up")
             .catbirdSymbol(.compact)
-            .foregroundStyle(index > 0 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .foregroundStyle(canMoveUp ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
             .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(index == 0 || hasPendingMediaIntent)
+        .disabled(!canMoveUp || hasPendingMediaIntent)
         .accessibilityLabel(Text("Move Post \(index + 1) Up", comment: "Accessibility label to move a numbered thread post earlier"))
 
         Button {
@@ -115,12 +134,12 @@ extension PostComposerViewUIKit {
         } label: {
           Image(systemName: "chevron.down")
             .catbirdSymbol(.compact)
-            .foregroundStyle(index < vm.threadEntries.count - 1 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .foregroundStyle(canMoveDown ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
             .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(index >= vm.threadEntries.count - 1 || hasPendingMediaIntent)
+        .disabled(!canMoveDown || hasPendingMediaIntent)
         .accessibilityLabel(Text("Move Post \(index + 1) Down", comment: "Accessibility label to move a numbered thread post later"))
       }
 
@@ -140,7 +159,7 @@ extension PostComposerViewUIKit {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(Text("Remove Post \(index + 1)", comment: "Accessibility label to remove a numbered post from a thread; variable is 1-based post number"))
-      .disabled(hasPendingMediaIntent)
+      .disabled(pinned || hasPendingMediaIntent)
     }
     .padding(.top, -Space.sm)
     .padding(.trailing, -Space.md)
@@ -258,6 +277,9 @@ extension PostComposerViewUIKit {
       .lineLimit(6)
       .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
 
+      if let topic = entry.topic {
+        CatbirdBadge(Text(verbatim: topic.value), systemImage: "tag", tone: .info)
+      }
       if showsCharPill || isMissingAltText || !entryTags.isEmpty || !entry.selectedLanguages.isEmpty {
         FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
           if remaining < 0 {
@@ -373,7 +395,7 @@ extension PostComposerViewUIKit {
       if let gif = entry.selectedGif {
         GifVideoView(gif: gif, onTap: {})
           .frame(maxHeight: 200)
-          .clipShape(RoundedRectangle(cornerRadius: 12))
+          .catbirdClip(.md)
           .allowsHitTesting(false)
           .padding(.horizontal)
           .padding(.vertical, 8)
@@ -382,7 +404,7 @@ extension PostComposerViewUIKit {
           .resizable()
           .scaledToFit()
           .frame(height: 120)
-          .cornerRadius(10)
+          .catbirdClip(.md)
           .padding(.horizontal)
           .padding(.vertical, 8)
           .allowsHitTesting(false)
@@ -395,7 +417,7 @@ extension PostComposerViewUIKit {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 80, height: 80)
                 .clipped()
-                .cornerRadius(8)
+                .catbirdClip(.sm)
             }
           }
         }
@@ -403,181 +425,5 @@ extension PostComposerViewUIKit {
         .padding(.vertical, 8)
       }
     }
-  }
-
-  @ViewBuilder
-  private func activeEntryMetadataSection(vm: PostComposerViewModel) -> some View {
-    // Outline hashtags, languages, and character counter in horizontal layout
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .top, spacing: 12) {
-        // Leading: hashtags and languages stacked vertically
-        VStack(alignment: .leading, spacing: 4) {
-          // Compact inline outline hashtags - always show with add button
-          HStack(spacing: 8) {
-            Image(systemName: "number")
-              .font(.system(size: 12))
-              .foregroundColor(.secondary)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 6) {
-                ForEach(vm.outlineTags, id: \.self) { tag in
-                  HStack(spacing: 4) {
-                    Text(verbatim: "#\(tag)")
-                      .font(.system(size: 11, weight: .medium))
-                    Button(action: { vm.outlineTags.removeAll { $0 == tag } }) {
-                      Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                    }
-                    .accessibilityLabel(Text("Remove hashtag \(tag)", comment: "Accessibility label to remove a hashtag chip"))
-                  }
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 4)
-                  .background(Color.secondary.opacity(0.1))
-                  .foregroundColor(.secondary)
-                  .cornerRadius(6)
-                }
-
-                if vm.outlineTags.count < 10 {
-                  Button(action: {
-                    pcThreadLogger.info("PostComposerThread: Add tag button tapped in active entry")
-                    showingOutlineTagsEditor = true
-                  }) {
-                    Image(systemName: "plus.circle")
-                      .font(.system(size: 12))
-                      .foregroundColor(.secondary)
-                  }
-                  .accessibilityLabel("Add Hashtag")
-                }
-              }
-              .padding(.horizontal, 1)
-            }
-          }
-          .padding(.vertical, 4)
-
-          // Compact inline language chips
-          if !vm.selectedLanguages.isEmpty {
-            HStack(spacing: 8) {
-              Image(systemName: "globe")
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
-
-              ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                  ForEach(vm.selectedLanguages, id: \.self) { lang in
-                    let langName = locale.localizedString(forLanguageCode: lang.lang.languageCode?.identifier ?? "") ?? lang.lang.minimalIdentifier
-                    HStack(spacing: 4) {
-                      Text(langName)
-                        .font(.system(size: 11, weight: .medium))
-                      Button(action: { vm.toggleLanguage(lang) }) {
-                        Image(systemName: "xmark.circle.fill")
-                          .font(.system(size: 10))
-                          .foregroundColor(.secondary)
-                      }
-                      .accessibilityLabel(Text("Remove language \(langName)", comment: "Accessibility label to remove a selected post language chip"))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.secondary.opacity(0.1))
-                    .foregroundColor(.secondary)
-                    .cornerRadius(6)
-                  }
-                }
-              }
-            }
-            .padding(.vertical, 4)
-          }
-        }
-        .layoutPriority(-1)  // Lower priority so character counter gets space
-
-        Spacer(minLength: 8)
-
-        // Trailing: character counter isolated in leaf view (P175)
-        ActiveEntryCharacterCounterLeaf(vm: vm)
-      }
-
-      submitValidationMessageView(vm: vm)
-    }
-    .padding(.horizontal, 16)
-  }
-
-  @ViewBuilder
-  private func inactiveEntryMetadataSection(entry: ThreadEntry, vm: PostComposerViewModel) -> some View {
-    // Horizontal layout matching activeEntryMetadataSection
-    HStack(alignment: .top, spacing: 12) {
-      // Leading: hashtags and languages stacked vertically
-      VStack(alignment: .leading, spacing: 4) {
-        // Compact inline outline hashtags - always show
-        HStack(spacing: 8) {
-          Image(systemName: "number")
-            .font(.system(size: 12))
-            .foregroundColor(.secondary)
-
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-              ForEach(entry.outlineTags, id: \.self) { tag in
-                Text(verbatim: "#\(tag)")
-                  .font(.system(size: 11, weight: .medium))
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 4)
-                  .background(Color.secondary.opacity(0.1))
-                  .foregroundColor(.secondary)
-                  .cornerRadius(6)
-              }
-
-              if entry.outlineTags.isEmpty {
-                Text("No tags")
-                  .font(.system(size: 11))
-                  .foregroundColor(.secondary.opacity(0.6))
-              }
-            }
-            .padding(.horizontal, 1)
-          }
-        }
-        .padding(.vertical, 4)
-
-        // Compact inline language chips
-        if !entry.selectedLanguages.isEmpty {
-          HStack(spacing: 8) {
-            Image(systemName: "globe")
-              .font(.system(size: 12))
-              .foregroundColor(.secondary)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 6) {
-                ForEach(entry.selectedLanguages, id: \.self) { lang in
-                  Text(locale.localizedString(forLanguageCode: lang.lang.languageCode?.identifier ?? "") ?? lang.lang.minimalIdentifier)
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.secondary.opacity(0.1))
-                    .foregroundColor(.secondary)
-                    .cornerRadius(6)
-                }
-              }
-            }
-          }
-          .padding(.vertical, 4)
-        }
-      }
-      .layoutPriority(-1)  // Lower priority so character counter gets space
-
-      Spacer(minLength: 8)
-
-      // Trailing: character counter for this entry
-      CharacterLimitIndicatorWrapper(currentCount: entry.text.count)
-        .layoutPriority(1)  // Higher priority to ensure visibility
-    }
-    .padding(.horizontal, 16)
-  }
-}
-// MARK: - Isolated Counter Leaf View (P175)
-
-private struct ActiveEntryCharacterCounterLeaf: View {
-  let vm: PostComposerViewModel
-
-  var body: some View {
-    CharacterLimitIndicatorWrapper(currentCount: vm.postText.count)
-      .layoutPriority(1)
   }
 }

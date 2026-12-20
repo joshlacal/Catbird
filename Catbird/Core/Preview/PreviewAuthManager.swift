@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import OSLog
 import Petrel
@@ -131,3 +132,4 @@ final class PreviewAuthManager {
     return result
   }
 }
+#endif

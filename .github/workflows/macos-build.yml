@@ -1,32 +1,33 @@
 name: macOS Build
 
 # The other workflows build Catbird for iOS only, so a change that breaks the
-# Mac app could merge unnoticed. This compiles the Catbird scheme for macOS.
+# Mac app or macOS unit tests could merge unnoticed. This builds and runs the
+# MacOSTests test plan for macOS.
 
+# Runs on main/staging pushes and on-demand dispatch to keep PR xcode-27 queues lean.
 on:
-  pull_request:
-    paths:
-      - "Catbird/**"
-      - "CatbirdTests/**"
-      - "Catbird.xcodeproj/**"
-      - "Package.resolved"
-      - ".github/workflows/macos-build.yml"
-      - ".github/ci/ios-dependencies.json"
-      - "scripts/verify_ios_ci_dependencies.py"
   push:
     branches: [main, staging]
     paths:
       - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
       - "CatbirdTests/**"
       - "Catbird.xcodeproj/**"
-      - "Package.resolved"
+      - "TestPlans/**"
+      - "Packages/**"
+      - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+      - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/macos-build.yml"
       - ".github/ci/ios-dependencies.json"
+      - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
 concurrency:
-  group: macos-build-${{ github.ref }}
+  group: macos-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,79 +48,46 @@ jobs:
 
     steps:
       - name: Checkout Catbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: Catbird
           persist-credentials: false
 
-      - name: Read immutable sibling revisions
-        id: dependencies
-        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
-
-      - name: Checkout pinned Petrel
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Setup Xcode workspace
+        uses: ./Catbird/.github/actions/setup-xcode-workspace
         with:
-          repository: joshlacal/Petrel
-          ref: ${{ steps.dependencies.outputs.petrel_revision }}
-          path: Petrel
-          persist-credentials: false
+          dependency_mode: sibling
+          working_directory: Catbird
+          reports_dir: ${{ env.VALIDATION_DIR }}
+          cache_derived_data: "true"
+          platform: macos
 
-      - name: Checkout pinned PetrelCatbird
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          repository: joshlacal/PetrelCatbird
-          ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
-          path: PetrelCatbird
-          persist-credentials: false
-
-      - name: Checkout pinned CatbirdMLSCore
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          repository: joshlacal/CatbirdMLSCore
-          ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
-          path: CatbirdMLSCore
-          persist-credentials: false
-
-      - name: Verify Xcode and pinned source provenance
+      - name: Build Catbird and MacOSTests for macOS
         run: |
           set -euo pipefail
-          mkdir -p "$VALIDATION_DIR"
-          test -d "$DEVELOPER_DIR"
-          xcodebuild -version | tee "$VALIDATION_DIR/xcode-version.txt"
-          python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VALIDATION_DIR"
-
-      - name: Install the Xcode Metal compiler component
-        run: xcodebuild -downloadComponent MetalToolchain
-
-      - name: Resolve and verify Swift packages
-        run: |
-          set -euo pipefail
-          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            2>&1 | tee "$VALIDATION_DIR/resolve.log"
-          python3 scripts/verify_ios_ci_dependencies.py resolved \
-            --reports "$VALIDATION_DIR" --source-packages "$RUNNER_TEMP/SourcePackages"
-
-      - name: Build Catbird for macOS
-        run: |
-          set -euo pipefail
-          xcodebuild build \
+          # Use build-for-testing instead of test on headless macOS runners:
+          # launching Catbird.app as a GUI test host fails under RunningBoard
+          # without a signed desktop session (IDELaunchErrorDomain Code 20 /
+          # RBSRequestErrorDomain Code 5). build-for-testing still compiles both
+          # Catbird.app and the macOS CatbirdTests suites in MacOSTests.
+          xcodebuild build-for-testing \
             -project Catbird.xcodeproj \
             -scheme Catbird \
+            -testPlan MacOSTests \
             -configuration Debug \
-            -destination 'generic/platform=macOS' \
+            -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
             DEBUG_INFORMATION_FORMAT=dwarf \
-            2>&1 | tee "$VALIDATION_DIR/macos-build.log"
+            2>&1 | tee "$VALIDATION_DIR/macos-build-for-testing.log"
 
-      - name: Preserve build logs
+      - name: Preserve macOS build validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-build-validation
-          path: macos-build-validation/
+          path: ${{ env.VALIDATION_DIR }}/
           if-no-files-found: warn

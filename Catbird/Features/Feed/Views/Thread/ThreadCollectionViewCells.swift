@@ -6,7 +6,6 @@ import UIKit
 
 // MARK: - Cell Types
 /// Hosts one `ThreadRowView`: an ancestor, reply, tombstone or control row.
-@available(iOS 18.0, *)
 final class ThreadRowCell: UICollectionViewCell {
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -36,17 +35,17 @@ final class ThreadRowCell: UICollectionViewCell {
   }
 
   func configure(
-    row: ThreadRow,
-    threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem?,
-    parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
-    appState: AppState,
-    sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
-    visibilityContext: PostVisibilityContext = .public,
-    isActionLoading: Bool = false,
-    onAction: (() -> Void)? = nil,
-    onInvalidateHeight: (() -> Void)? = nil
-  ) {
+      row: ThreadRow,
+      threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem?,
+      parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      path: Binding<CatbirdNavigationPath>,
+      visibilityContext: PostVisibilityContext = .public,
+      isActionLoading: Bool = false,
+      onAction: (() -> Void)? = nil,
+      onInvalidateHeight: (() -> Void)? = nil
+    ) {
     // Responder-level onscreen-context annotation — SwiftUI modifiers inside
     // UIHostingConfiguration content aren't collected by the system.
     // Only annotate if the id is a real at-uri; synthetic ids (control rows,
@@ -111,7 +110,6 @@ final class ThreadRowCell: UICollectionViewCell {
   }
 }
 
-@available(iOS 18.0, *)
 final class MainPostCell: UICollectionViewCell {
   private(set) var configuredIdentity: String?
 
@@ -149,16 +147,16 @@ final class MainPostCell: UICollectionViewCell {
   }
 
   func configure(
-    post: AppBskyFeedDefs.PostView,
-    appState: AppState,
-    sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
-    opThreadPostIndex: Int? = nil,
-    opThreadPostCount: Int? = nil,
-    visibilityContext: PostVisibilityContext = .public,
-    showsLineFromParent: Bool = false,
-    onInvalidateHeight: (() -> Void)? = nil
-  ) {
+      post: AppBskyFeedDefs.PostView,
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      path: Binding<CatbirdNavigationPath>,
+      opThreadPostIndex: Int? = nil,
+      opThreadPostCount: Int? = nil,
+      visibilityContext: PostVisibilityContext = .public,
+      showsLineFromParent: Bool = false,
+      onInvalidateHeight: (() -> Void)? = nil
+    ) {
     let postIdentity = post.uri.uriString()
     let configurationIdentity = Self.configurationIdentity(
       post: post,
@@ -254,7 +252,6 @@ final class MainPostCell: UICollectionViewCell {
 
 /// Hosts the `BlockedContentCard(.anchor)` in the main-post slot when the
 /// thread's depth-0 post is blocked.
-@available(iOS 18.0, *)
 final class BlockedAnchorCell: UICollectionViewCell {
   private var configuredIdentity: String?
 
@@ -289,13 +286,13 @@ final class BlockedAnchorCell: UICollectionViewCell {
   }
 
   func configure(
-    blocked: AppBskyUnspeccedDefs.ThreadItemBlocked,
-    anchorURI: ATProtocolURI,
-    appState: AppState,
-    sceneContext: SceneNavigationContext,
-    path: Binding<NavigationPath>,
-    onInvalidateHeight: (() -> Void)? = nil
-  ) {
+      blocked: AppBskyUnspeccedDefs.ThreadItemBlocked,
+      anchorURI: ATProtocolURI,
+      appState: AppState,
+      sceneContext: SceneNavigationContext,
+      path: Binding<CatbirdNavigationPath>,
+      onInvalidateHeight: (() -> Void)? = nil
+    ) {
     backgroundColor = .clear
     contentView.backgroundColor = .clear
 

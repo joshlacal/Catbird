@@ -84,5 +84,54 @@ enum PostListTestSupport {
     ))
     return header.frame.minY - collection.contentOffset.y
   }
+
+  static func waitUntil(
+    window: UIWindow,
+    timeout: Duration = .seconds(2),
+    sourceLocation: SourceLocation = #_sourceLocation,
+    condition: @MainActor () -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+      window.layoutIfNeeded()
+    }
+    #expect(condition(), sourceLocation: sourceLocation)
+  }
+
+  @MainActor
+  final class SlotProbeBox {
+    var latestTitle: String?
+    var lastColorScheme: ColorScheme?
+    var lastDynamicTypeSize: DynamicTypeSize?
+      var lastScenePhase: ScenePhase?
+      var bodyEvalCount = 0
+    var appearCount = 0
+  }
+
+  struct SlotProbeView: View {
+    let title: String
+    let height: CGFloat
+    let box: SlotProbeBox
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+      @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+      let _ = record()
+      Color.clear
+        .frame(height: height)
+        .onAppear { box.appearCount += 1 }
+    }
+
+    private func record() -> Bool {
+        box.bodyEvalCount += 1
+      box.latestTitle = title
+      box.lastColorScheme = colorScheme
+      box.lastDynamicTypeSize = dynamicTypeSize
+        box.lastScenePhase = scenePhase
+      return true
+    }
+  }
 }
 #endif

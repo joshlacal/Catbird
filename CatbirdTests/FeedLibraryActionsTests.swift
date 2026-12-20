@@ -497,6 +497,161 @@ struct FeedLibraryActionsTests {
     do { _ = try await actions.add(try uri()); Issue.record("Wrong account accepted") } catch {}
     #expect(writes == 0)
   }
+
+  @Test func pendingStoreBatchRecordAndCompleteAreRevisionChecked() throws {
+    let suite = "FeedLibraryBatchStoreTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+    let a = try uri("a").uriString()
+    let b = try uri("b").uriString()
+    let c = try uri("c").uriString()
+
+    let batch = store.recordBatch([a, b, c, a], intent: .pinned, accountDID: did)
+    #expect(batch.count == 3)
+    #expect(store.entries(accountDID: did).map(\.uri) == [a, b, c])
+
+    let superseded = store.record(uri: b, intent: .removed, accountDID: did)
+    store.completeBatch(batch, accountDID: did)
+    #expect(store.entries(accountDID: did) == [superseded])
+  }
+
+  @Test func batchAddPinsMultipleFeedsInSingleWrite() async throws {
+    let suite = "FeedLibraryBatchAddTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let prefs = Preferences(accountDID: did)
+    let a = try uri("a"), b = try uri("b"), c = try uri("c"), d = try uri("d")
+    prefs.pinnedFeeds = ["following"]
+    prefs.savedFeeds = ["keep", b.uriString()]
+
+    var reads = 0
+    var writes = 0
+    var notifications = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: {
+        reads += 1
+        return prefs
+      },
+      persist: { _ in
+        writes += 1
+        return .synced
+      },
+      invalidate: { notifications += 1 }
+    )
+
+    let count = try await actions.add([a, b, c, d, b], to: .pinned)
+    #expect(count == 4)
+    #expect(reads == 1)
+    #expect(writes == 1)
+    #expect(notifications == 1)
+    #expect(prefs.pinnedFeeds == ["following", a.uriString(), b.uriString(), c.uriString(), d.uriString()])
+    #expect(prefs.savedFeeds == ["keep"])
+    #expect(store.entries(accountDID: did).isEmpty)
+    for feed in [a, b, c, d] {
+      #expect(actions.membership(for: feed) == .pinned)
+      #expect(actions.state(for: feed) == .success(.pinned))
+    }
+  }
+
+  @Test func batchAddLocalFailureRollsBackPreferencesAndPendingStore() async throws {
+    let suite = "FeedLibraryBatchRollbackTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let a = try uri("a"), b = try uri("b"), c = try uri("c")
+    let previousA = store.record(uri: a.uriString(), intent: .saved, accountDID: did)
+    let prefs = Preferences(accountDID: did)
+    prefs.pinnedFeeds = ["following"]
+    prefs.savedFeeds = [a.uriString(), "keep"]
+
+    var reads = 0
+    var writes = 0
+    var notifications = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: {
+        reads += 1
+        return prefs
+      },
+      persist: { _ in
+        writes += 1
+        throw NSError(domain: "LocalBatchWrite", code: 1)
+      },
+      invalidate: { notifications += 1 }
+    )
+
+    do {
+      _ = try await actions.add([a, b, c], to: .pinned)
+      Issue.record("Expected local persistence failure to throw")
+    } catch {}
+
+    #expect(reads == 1)
+    #expect(writes == 1)
+    #expect(notifications == 0)
+    #expect(prefs.pinnedFeeds == ["following"])
+    #expect(prefs.savedFeeds == [a.uriString(), "keep"])
+    #expect(store.entries(accountDID: did) == [previousA])
+    for feed in [a, b, c] {
+      guard case .failed = actions.state(for: feed) else {
+        Issue.record("Expected failed state for \(feed.uriString())")
+        return
+      }
+    }
+  }
+
+  @Test func batchAddPendingSyncRetainsLocalStateAndMarksChangedURIsPending() async throws {
+    let suite = "FeedLibraryBatchPendingSyncTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = FeedLibraryPendingStore(defaults: defaults)
+
+    let existing = try uri("existing")
+    let a = try uri("a"), b = try uri("b")
+    let prefs = Preferences(accountDID: did)
+    prefs.pinnedFeeds = ["following", existing.uriString()]
+
+    var reads = 0
+    var writes = 0
+    var notifications = 0
+    let actions = FeedLibraryActions(
+      accountDID: did,
+      pendingStore: store,
+      read: {
+        reads += 1
+        return prefs
+      },
+      persist: { _ in
+        writes += 1
+        return .pendingSync("Offline")
+      },
+      invalidate: { notifications += 1 }
+    )
+
+    do {
+      _ = try await actions.add([existing, a, b], to: .pinned)
+      Issue.record("Expected pendingSync to throw")
+    } catch FeedLibraryActionError.pendingSync {
+      // expected
+    }
+
+    #expect(reads == 1)
+    #expect(writes == 1)
+    #expect(notifications == 1)
+    #expect(prefs.pinnedFeeds == ["following", existing.uriString(), a.uriString(), b.uriString()])
+    #expect(actions.membership(for: a) == .pinned)
+    #expect(actions.membership(for: b) == .pinned)
+    #expect(actions.state(for: existing) == .success(.pinned))
+    #expect(actions.state(for: a) == .pendingSync(FeedLibraryActions.pendingSyncMessage))
+    #expect(actions.state(for: b) == .pendingSync(FeedLibraryActions.pendingSyncMessage))
+    #expect(Set(store.entries(accountDID: did).map(\.uri)) == Set([a.uriString(), b.uriString()]))
+  }
 }
 
 @MainActor

@@ -130,6 +130,7 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
   public let communityId: Int
   public let communityLabel: String
   public let sceneSlug: String?
+  public let sceneTitle: String?
   public let macroCategory: String?
   public let alsoTrendingInCommunityIds: [Int]
   public let sourceCommunityIds: [Int]?
@@ -167,19 +168,40 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     return trimmedLabel.isEmpty ? signalKey : trimmedLabel
   }
 
-  /// Community badge label preferring `communityLabel` and falling back to formatted `sceneSlug`.
+  /// Community badge label preferring `communityLabel`, then `sceneTitle`, then formatted `sceneSlug`.
   public var resolvedCommunityBadge: String {
     let trimmedLabel = communityLabel.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmedLabel.isEmpty {
       return trimmedLabel
     }
+    if let sceneTitle = sceneTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sceneTitle.isEmpty {
+      return sceneTitle
+    }
     if let slug = sceneSlug?.trimmingCharacters(in: .whitespacesAndNewlines), !slug.isEmpty {
-      return slug
+      return
+        slug
         .replacingOccurrences(of: "-", with: " ")
         .replacingOccurrences(of: "_", with: " ")
         .localizedCapitalized
     }
     return String(localized: "Community", comment: "Fallback community badge label for a localized cluster trend.")
+  }
+
+  /// Deduplicated sample post URIs (`anchorPost` first, then `samplePosts`), capped at 10.
+  public var resolvedSamplePostURIs: [ATProtocolURI] {
+    var seen = Set<String>()
+    var uris: [ATProtocolURI] = []
+    uris.reserveCapacity(min(10, 1 + samplePosts.count))
+    let rawCandidates = [anchorPost?.post].compactMap { $0 } + samplePosts.map(\.post)
+    for raw in rawCandidates {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted,
+        let uri = try? ATProtocolURI(uriString: trimmed)
+      else { continue }
+      uris.append(uri)
+      if uris.count == 10 { break }
+    }
+    return uris
   }
 
   /// Scoped ATProto feed generator URI (`at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-<id>`).
@@ -205,6 +227,7 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     case communityId
     case communityLabel
     case sceneSlug
+    case sceneTitle
     case macroCategory
     case alsoTrendingInCommunityIds
     case sourceCommunityIds
@@ -230,6 +253,7 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     communityId: Int,
     communityLabel: String,
     sceneSlug: String? = nil,
+    sceneTitle: String? = nil,
     macroCategory: String? = nil,
     alsoTrendingInCommunityIds: [Int] = [],
     sourceCommunityIds: [Int]? = nil,
@@ -253,6 +277,7 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     self.communityId = communityId
     self.communityLabel = communityLabel
     self.sceneSlug = sceneSlug
+    self.sceneTitle = sceneTitle
     self.macroCategory = macroCategory
     self.alsoTrendingInCommunityIds = alsoTrendingInCommunityIds
     self.sourceCommunityIds = sourceCommunityIds
@@ -268,11 +293,13 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     self.metrics = metrics
     self.anchorPost = anchorPost
     self.samplePosts = samplePosts
-    self.feedParams = feedParams ?? ClusterTrendFeedParams(
-      feed: feedUri ?? "\(Self.feedURIPrefix)\(trendId)",
-      trendId: trendId,
-      communityId: communityId
-    )
+    self.feedParams =
+      feedParams
+      ?? ClusterTrendFeedParams(
+        feed: feedUri ?? "\(Self.feedURIPrefix)\(trendId)",
+        trendId: trendId,
+        communityId: communityId
+      )
   }
 
   public init(from decoder: Decoder) throws {
@@ -283,8 +310,10 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     self.communityId = try container.decodeIfPresent(Int.self, forKey: .communityId) ?? 0
     self.communityLabel = try container.decodeIfPresent(String.self, forKey: .communityLabel) ?? ""
     self.sceneSlug = try container.decodeIfPresent(String.self, forKey: .sceneSlug)
+    self.sceneTitle = try container.decodeIfPresent(String.self, forKey: .sceneTitle)
     self.macroCategory = try container.decodeIfPresent(String.self, forKey: .macroCategory)
-    self.alsoTrendingInCommunityIds = try container.decodeIfPresent([Int].self, forKey: .alsoTrendingInCommunityIds) ?? []
+    self.alsoTrendingInCommunityIds =
+      try container.decodeIfPresent([Int].self, forKey: .alsoTrendingInCommunityIds) ?? []
     self.sourceCommunityIds = try container.decodeIfPresent([Int].self, forKey: .sourceCommunityIds)
     self.channel = try container.decodeIfPresent(String.self, forKey: .channel) ?? "multi"
     self.signalKey = try container.decodeIfPresent(String.self, forKey: .signalKey) ?? ""
@@ -298,7 +327,8 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     self.metrics = try container.decode(ClusterTrendMetrics.self, forKey: .metrics)
     self.anchorPost = try container.decodeIfPresent(ClusterTrendPostRef.self, forKey: .anchorPost)
     self.samplePosts = try container.decodeIfPresent([ClusterTrendPostRef].self, forKey: .samplePosts) ?? []
-    self.feedParams = try container.decodeIfPresent(ClusterTrendFeedParams.self, forKey: .feedParams)
+    self.feedParams =
+      try container.decodeIfPresent(ClusterTrendFeedParams.self, forKey: .feedParams)
       ?? ClusterTrendFeedParams(
         feed: self.feedUri ?? "\(Self.feedURIPrefix)\(self.trendId)",
         trendId: self.trendId,
@@ -412,7 +442,8 @@ public enum ClusterTrendFilter {
     mutedWords: [MutedWord],
     now: Date = Date()
   ) -> [ClusterTrendItem] {
-    let activeMutedTexts = mutedWords
+    let activeMutedTexts =
+      mutedWords
       .filter { word in
         if let expiresAt = word.expiresAt, expiresAt <= now {
           return false

@@ -5,7 +5,6 @@ import os
 import BackgroundTasks
 import UIKit
 
-@available(iOS 13.0, *)
 enum BGTaskSchedulerManager {
   static let taskIdentifier = "blue.catbird.posting.retry"
   private static let logger = Logger(subsystem: "blue.catbird", category: "BGTasks")
@@ -45,42 +44,82 @@ enum BGTaskSchedulerManager {
   }
   @MainActor
   static func cancel() {
+    lastScheduleTime = nil
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
   }
 
+  /// Whether the active authenticated account currently has retryable outbox items.
+  @MainActor
+  static func shouldSchedule(outbox: ComposerOutbox = .shared) -> Bool {
+    shouldSchedule(
+      activeAccountDID: AppStateManager.shared.lifecycle.appState?.userDID,
+      outbox: outbox
+    )
+  }
+
+  /// Whether the specified authenticated account currently has retryable outbox items.
+  @MainActor
+  static func shouldSchedule(
+    activeAccountDID: String?,
+    outbox: ComposerOutbox = .shared
+  ) -> Bool {
+    guard let activeAccountDID, !activeAccountDID.isEmpty else {
+      return false
+    }
+    return outbox.hasRetryableItems(for: activeAccountDID)
+  }
 
   @MainActor
   static func schedule() {
-    // Only schedule if there are actually pending items in the outbox (P186/P314)
-    guard ComposerOutbox.shared.hasPendingItems else {
-      cancel()
-      logger.debug("BGTask not scheduled: ComposerOutbox is empty")
-      return
-    }
+    schedule(
+      activeAccountDID: AppStateManager.shared.lifecycle.appState?.userDID,
+      outbox: .shared,
+      submitRequest: {
+        // Only schedule if we successfully registered
+        if !didRegister {
+          logger.info("BGTask scheduling - lazily registering task")
+          registerIfNeeded()
+        }
+        // Throttle scheduling to avoid too frequent submissions
+        let now = Date()
+        if let lastTime = lastScheduleTime, now.timeIntervalSince(lastTime) < 60 {
+          logger.debug("BGTask scheduling throttled - last scheduled \(Int(now.timeIntervalSince(lastTime)))s ago")
+          return
+        }
 
-    // Only schedule if we successfully registered
-    if !didRegister {
-      logger.info("BGTask scheduling - lazily registering task")
-      registerIfNeeded()
+        lastScheduleTime = now
+
+        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+
+        do {
+          try BGTaskScheduler.shared.submit(request)
+          logger.debug("BGTask scheduled successfully")
+        } catch {
+          logger.error("BGTask submit failed: \(error.localizedDescription)")
+        }
+      },
+      cancelRequest: {
+        cancel()
+      }
+    )
+  }
+
+  @MainActor
+  @discardableResult
+  static func schedule(
+    activeAccountDID: String?,
+    outbox: ComposerOutbox,
+    submitRequest: () -> Void,
+    cancelRequest: () -> Void
+  ) -> Bool {
+    guard shouldSchedule(activeAccountDID: activeAccountDID, outbox: outbox) else {
+      cancelRequest()
+      logger.debug("BGTask not scheduled: active account has no retryable outbox items")
+      return false
     }
-    // Throttle scheduling to avoid too frequent submissions
-    let now = Date()
-    if let lastTime = lastScheduleTime, now.timeIntervalSince(lastTime) < 60 {
-      logger.debug("BGTask scheduling throttled - last scheduled \(Int(now.timeIntervalSince(lastTime)))s ago")
-      return
-    }
-    
-    lastScheduleTime = now
-    
-    let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
-    request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-    
-    do { 
-      try BGTaskScheduler.shared.submit(request) 
-      logger.debug("BGTask scheduled successfully")
-    } catch {
-      logger.error("BGTask submit failed: \(error.localizedDescription)")
-    }
+    submitRequest()
+    return true
   }
 
   private static func handle(task: BGAppRefreshTask) {
@@ -93,10 +132,12 @@ enum BGTaskSchedulerManager {
     // RAII background task assertion — auto-released on scope exit.
     let bgTask = CatbirdBackgroundTask(name: "BGTask-\(taskIdentifier)")
 
-    // Schedule next execution only if items remain (P186/P314)
+    // Schedule next execution only if retryable items remain for the active account (P186/P314)
     Task { @MainActor in
-      if ComposerOutbox.shared.hasPendingItems {
+      if shouldSchedule() {
         schedule()
+      } else {
+        cancel()
       }
     }
     // Process outbox items with bounded work and cancellation support.
@@ -123,7 +164,7 @@ enum BGTaskSchedulerManager {
     Task {
       let success = await retryWork.value
       await MainActor.run {
-        if !ComposerOutbox.shared.hasPendingItems {
+        if !shouldSchedule() {
           cancel()
         }
       }

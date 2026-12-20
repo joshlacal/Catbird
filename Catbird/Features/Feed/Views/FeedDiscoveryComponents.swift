@@ -111,19 +111,3 @@ struct DiscoveryFeedAvatar: View {
     .accessibilityHidden(true)
   }
 }
-
-struct FeedDiscoveryRetryView: View {
-  let message: String
-  let retry: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(message, systemImage: "exclamationmark.triangle")
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      Button("Try Again", action: retry)
-        .buttonStyle(.catbird(.tonal))
-    }
-    .accessibilityElement(children: .contain)
-  }
-}

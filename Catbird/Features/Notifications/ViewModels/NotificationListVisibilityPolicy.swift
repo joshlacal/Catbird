@@ -1,70 +1,197 @@
+import CatbirdShared
+import Foundation
 import Petrel
 
 /// Projects in-app notification visibility without changing push, pagination, or read state.
 enum NotificationListVisibilityPolicy {
+  struct PartitionedGroups {
+    let visible: [GroupedNotification]
+    let filteredSpam: [GroupedNotification]
+  }
+
   static func allows(
+    _ notification: AppBskyNotificationListNotifications.Notification,
+    preferences: NotificationPreferences,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> Bool {
+    guard categoryAllows(notification, preferences: preferences) else { return false }
+    if isFilteredAutomatedAccount(notification, preferences: preferences, accountDID: accountDID, now: now) {
+      return false
+    }
+    return matchedSuspectedSpamLabel(notification, preferences: preferences, accountDID: accountDID, now: now) == nil
+  }
+
+  /// Returns the matched Catbird spam label value when `filterSuspectedSpam` filters this notification,
+  /// or `nil` when allowed. `follow-spam` matches only `"follow"` notifications so replies/mentions stay visible.
+  static func matchedSuspectedSpamLabel(
+    _ notification: AppBskyNotificationListNotifications.Notification,
+    preferences: NotificationPreferences,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> String? {
+    let follows = notification.author.viewer?.following != nil
+    let hideSpam = preferences.filterSuspectedSpam && !follows
+    guard hideSpam, socialReasons.contains(notification.reason),
+      let labels = notification.author.labels, !labels.isEmpty
+    else { return nil }
+
+    let actor = notification.author.did.didString()
+    guard actor != accountDID else { return nil }
+    let matched = labels.first { label in
+      guard label.neg != true, label.exp?.date ?? .distantFuture > now else { return false }
+      let source = label.src.didString()
+      let val = label.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard spamValues.contains(val), NotificationSpamShield.isCatbirdSpamLabeler(source) else { return false }
+      if val == NotificationSpamShield.followSpamLabelValue && notification.reason != "follow" {
+        return false
+      }
+      let target = label.uri.uriString()
+      guard target == actor || target == "at://\(actor)/app.bsky.actor.profile/self" else { return false }
+      return !labels.contains {
+        $0.neg == true && $0.src == label.src && $0.uri == label.uri && $0.val.lowercased() == val
+          && ($0.exp?.date ?? .distantFuture) > now
+      }
+    }
+    return matched?.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+
+  private static func isFilteredAutomatedAccount(
+    _ notification: AppBskyNotificationListNotifications.Notification,
+    preferences: NotificationPreferences,
+    accountDID: String?,
+    now: Date
+  ) -> Bool {
+    let follows = notification.author.viewer?.following != nil
+    let hideBots =
+      preferences.filterAutomatedAccounts == .all
+      || (preferences.filterAutomatedAccounts == .notFollowing && !follows)
+    guard hideBots, socialReasons.contains(notification.reason),
+      let labels = notification.author.labels, !labels.isEmpty
+    else { return false }
+
+    let actor = notification.author.did.didString()
+    guard actor != accountDID else { return false }
+    return labels.contains { label in
+      guard label.neg != true, label.exp?.date ?? .distantFuture > now else { return false }
+      let source = label.src.didString()
+      guard label.val == "bot", source == actor else { return false }
+      let target = label.uri.uriString()
+      guard target == actor || target == "at://\(actor)/app.bsky.actor.profile/self" else { return false }
+      return !labels.contains {
+        $0.neg == true && $0.src == label.src && $0.uri == label.uri && $0.val == label.val
+          && ($0.exp?.date ?? .distantFuture) > now
+      }
+    }
+  }
+
+  private static func categoryAllows(
     _ notification: AppBskyNotificationListNotifications.Notification,
     preferences: NotificationPreferences
   ) -> Bool {
     switch notification.reason {
-    case "follow":
-      return allows(preferences.follow, author: notification.author)
-    case "like":
-      return allows(preferences.like, author: notification.author)
-    case "like-via-repost":
-      return allows(preferences.likeViaRepost, author: notification.author)
-    case "mention":
-      return allows(preferences.mention, author: notification.author)
-    case "quote":
-      return allows(preferences.quote, author: notification.author)
-    case "reply":
-      return allows(preferences.reply, author: notification.author)
-    case "repost":
-      return allows(preferences.repost, author: notification.author)
-    case "repost-via-repost":
-      return allows(preferences.repostViaRepost, author: notification.author)
-    case "starterpack-joined":
-      return preferences.starterpackJoined.list
-    case "subscribed-post":
-      return preferences.subscribedPost.list
-    case "unverified":
-      return preferences.unverified.list
-    case "verified":
-      return preferences.verified.list
-    default:
-      // Contact matches and future reasons have no corresponding preference here.
-      return true
+    case "follow": allows(preferences.follow, author: notification.author)
+    case "like": allows(preferences.like, author: notification.author)
+    case "like-via-repost": allows(preferences.likeViaRepost, author: notification.author)
+    case "mention": allows(preferences.mention, author: notification.author)
+    case "quote": allows(preferences.quote, author: notification.author)
+    case "reply": allows(preferences.reply, author: notification.author)
+    case "repost": allows(preferences.repost, author: notification.author)
+    case "repost-via-repost": allows(preferences.repostViaRepost, author: notification.author)
+    case "starterpack-joined": preferences.starterpackJoined.list
+    case "subscribed-post": preferences.subscribedPost.list
+    case "unverified": preferences.unverified.list
+    case "verified": preferences.verified.list
+    default: true
     }
+  }
+
+  /// Partitions groups into visible inbox rows and inspectable `filteredSpam` groups caught by
+  /// `filterSuspectedSpam`, without changing the original groups or their members.
+  static func partitionGroups(
+    _ groups: [GroupedNotification],
+    preferences: NotificationPreferences,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> PartitionedGroups {
+    var visibleEntries: [(index: Int, group: GroupedNotification)] = []
+    var spamEntries: [(index: Int, group: GroupedNotification)] = []
+
+    for (index, group) in groups.enumerated() {
+      let projected = projectGroup(group, preferences: preferences, accountDID: accountDID, now: now)
+      if let visible = projected.visible {
+        visibleEntries.append((index, visible))
+      }
+      if let spam = projected.spam {
+        spamEntries.append((index, spam))
+      }
+    }
+
+    return PartitionedGroups(
+      visible: sortProjectedEntries(visibleEntries),
+      filteredSpam: sortProjectedEntries(spamEntries)
+    )
+  }
+
+  private static func projectGroup(
+    _ group: GroupedNotification,
+    preferences: NotificationPreferences,
+    accountDID: String?,
+    now: Date
+  ) -> (visible: GroupedNotification?, spam: GroupedNotification?) {
+    var kept: [AppBskyNotificationListNotifications.Notification] = []
+    var caughtSpam: [AppBskyNotificationListNotifications.Notification] = []
+
+    for item in group.notifications {
+      guard categoryAllows(item, preferences: preferences) else { continue }
+      if isFilteredAutomatedAccount(item, preferences: preferences, accountDID: accountDID, now: now) {
+        continue
+      }
+      if matchedSuspectedSpamLabel(item, preferences: preferences, accountDID: accountDID, now: now) != nil {
+        caughtSpam.append(item)
+      } else {
+        kept.append(item)
+      }
+    }
+
+    let visible = projectedGroup(from: group, items: kept, idSuffix: nil)
+    let spam = projectedGroup(from: group, items: caughtSpam, idSuffix: "_filteredSpam")
+    return (visible, spam)
+  }
+
+  private static func projectedGroup(
+    from group: GroupedNotification,
+    items: [AppBskyNotificationListNotifications.Notification],
+    idSuffix: String?
+  ) -> GroupedNotification? {
+    guard !items.isEmpty else { return nil }
+    if items.count == group.notifications.count {
+      return group
+    }
+    return GroupedNotification(
+      id: idSuffix.map { "\(group.id)\($0)" } ?? group.id,
+      type: group.type,
+      notifications: items,
+      subjectPost: group.subjectPost,
+      parentPost: group.parentPost,
+      pageNumber: group.pageNumber
+    )
   }
 
   /// Returns a filtered projection without changing the original groups or their members.
   /// Callers must group notifications by their hydrated subject before projecting them.
   static func visibleGroups(
     _ groups: [GroupedNotification],
-    preferences: NotificationPreferences
+    preferences: NotificationPreferences,
+    accountDID: String? = nil
   ) -> [GroupedNotification] {
-    let visible = groups.enumerated().compactMap { index, group -> (index: Int, group: GroupedNotification)? in
-      let notifications = group.notifications.filter {
-        allows($0, preferences: preferences)
-      }
-      guard !notifications.isEmpty else { return nil }
-      if notifications.count == group.notifications.count {
-        return (index, group)
-      }
+    partitionGroups(groups, preferences: preferences, accountDID: accountDID).visible
+  }
 
-
-      let projected = GroupedNotification(
-        id: group.id,
-        type: group.type,
-        notifications: notifications,
-        subjectPost: group.subjectPost,
-        parentPost: group.parentPost,
-        pageNumber: group.pageNumber
-      )
-      return (index, projected)
-    }
-
-    return visible.sorted { lhs, rhs in
+  private static func sortProjectedEntries(
+    _ entries: [(index: Int, group: GroupedNotification)]
+  ) -> [GroupedNotification] {
+    entries.sorted { lhs, rhs in
       if lhs.group.pageNumber != rhs.group.pageNumber {
         return lhs.group.pageNumber < rhs.group.pageNumber
       }
@@ -76,6 +203,13 @@ enum NotificationListVisibilityPolicy {
       return lhs.index < rhs.index
     }.map { $0.group }
   }
+
+  private static let socialReasons: Set<String> = [
+    "follow", "like", "like-via-repost", "mention", "quote", "reply", "repost",
+    "repost-via-repost", "starterpack-joined", "subscribed-post", "contact-match"
+  ]
+
+  private static let spamValues = NotificationSpamShield.spamLabelValues.union([AutomatedFunnelLabelPolicy.labelValue])
 
   private static func allows(
     _ preference: AppBskyNotificationDefs.FilterablePreference,

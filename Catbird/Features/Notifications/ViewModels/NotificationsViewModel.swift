@@ -72,6 +72,9 @@ struct GroupedNotification: Identifiable {
   let parentPost: AppBskyFeedDefs.PostView? // For reply notifications - the post being replied to
   // Store the page this group belongs to
   let pageNumber: Int
+  let relatedPostURIs: [ATProtocolURI]
+  let reportedCount: Int?
+  var displayCount: Int { max(notifications.count, reportedCount ?? 0) }
   /// Precomputed unread flag to avoid O(K) `.contains` scans during list diffing and rendering.
   let hasUnreadNotifications: Bool
   /// Precomputed content hash for O(1) fast-path rejection in `NotificationCard.==`.
@@ -83,7 +86,9 @@ struct GroupedNotification: Identifiable {
     notifications: [AppBskyNotificationListNotifications.Notification],
     subjectPost: AppBskyFeedDefs.PostView?,
     parentPost: AppBskyFeedDefs.PostView?,
-    pageNumber: Int
+    pageNumber: Int,
+    relatedPostURIs: [ATProtocolURI] = [],
+    reportedCount: Int? = nil
   ) {
     self.id = id
     self.type = type
@@ -91,17 +96,23 @@ struct GroupedNotification: Identifiable {
     self.subjectPost = subjectPost
     self.parentPost = parentPost
     self.pageNumber = pageNumber
+    self.relatedPostURIs = relatedPostURIs
+    self.reportedCount = reportedCount
 
     var unread = false
     var hasher = Hasher()
     hasher.combine(id)
     hasher.combine(type)
     hasher.combine(pageNumber)
+    hasher.combine(relatedPostURIs)
+    hasher.combine(reportedCount)
     hasher.combine(notifications.count)
     for n in notifications {
       if !n.isRead { unread = true }
       hasher.combine(n.cid)
       hasher.combine(n.isRead)
+      hasher.combine(n.indexedAt)
+      hasher.combine(n.author)
     }
     hasher.combine(subjectPost?.cid)
     hasher.combine(subjectPost?.viewer?.like)
@@ -179,8 +190,13 @@ private actor FollowRecordCreatedAtCacheActor {
 
   /// One page of `listNotifications`, as the client returns it. Injected by
   /// tests; production reads the client.
-  typealias PageLoader = @Sendable (_ reasons: [String]?, _ cursor: String?) async throws
+  typealias PageLoader =
+    @Sendable (_ reasons: [String]?, _ cursor: String?) async throws
     -> (Int, AppBskyNotificationListNotifications.Output?)
+
+  /// Batch fetcher for Catbird anti-spam actor labels. Injected by tests; production
+  /// uses `CatbirdSpamLabelHydrator.shared`.
+  typealias SpamLabelFetcher = @Sendable (_ dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]]
 
   /// How many visible groups a first load or refresh fills the screen with.
   static let minimumVisibleGroups = 5
@@ -209,6 +225,34 @@ private actor FollowRecordCreatedAtCacheActor {
   }
   private(set) var groupedNotifications: [GroupedNotification] = []
   private(set) var indexedGroupedNotifications: [IndexedGroupedNotification] = []
+  /// Notifications folded out of the main inbox by Catbird's spam label / reply-cloak shield.
+  private(set) var foldedSpamNotifications: [GroupedNotification] = []
+
+  var foldedSpamCount: Int {
+    foldedSpamNotifications.reduce(0) { $0 + $1.notifications.count }
+  }
+
+  /// Unique human-readable spam reason pills across all folded notifications.
+  var foldedSpamReasonSummary: [String] {
+    var seen = Set<String>()
+    var summary: [String] = []
+    for group in foldedSpamNotifications {
+      for reason in foldedReasonTitles(for: group) where seen.insert(reason).inserted {
+        summary.append(reason)
+      }
+    }
+    return summary
+  }
+
+  /// Reason pill titles for one folded notification group.
+  func foldedReasonTitles(for group: GroupedNotification) -> [String] {
+    NotificationModeration.foldedReasonTitles(
+      for: group,
+      policy: moderationPolicy,
+      preferences: notificationManager?.preferences ?? NotificationPreferences(),
+      accountDID: notificationManager?.notificationAccountDID ?? moderationPolicy.accountDID
+    )
+  }
 
   private(set) var lastFetchDate: Date?
 
@@ -229,11 +273,22 @@ private actor FollowRecordCreatedAtCacheActor {
 
   private func recomputeVisible() {
     let policy = moderationPolicy
-    let visible = NotificationListVisibilityPolicy.visibleGroups(
+    let preferences = notificationManager?.preferences ?? NotificationPreferences()
+    let accountDID = notificationManager?.notificationAccountDID ?? policy.accountDID
+    let preferencePartition = NotificationListVisibilityPolicy.partitionGroups(
       unfilteredGroupedNotifications,
-      preferences: notificationManager?.preferences ?? NotificationPreferences()
-    ).compactMap { NotificationModeration.visibleGroup($0, policy: policy) }
+      preferences: preferences,
+      accountDID: accountDID
+    )
+    let partitioned = NotificationModeration.partitionGroups(preferencePartition.visible, policy: policy)
+    let visible =
+      currentFilter == .followers
+      ? Self.individualFollowers(partitioned.visible) : partitioned.visible
     groupedNotifications = visible
+    foldedSpamNotifications = Self.mergeFoldedSpamGroups(
+      preferencePartition.filteredSpam,
+      partitioned.foldedSpam
+    )
     var indexed: [IndexedGroupedNotification] = []
     indexed.reserveCapacity(visible.count)
     for (idx, group) in visible.enumerated() {
@@ -242,6 +297,38 @@ private actor FollowRecordCreatedAtCacheActor {
     indexedGroupedNotifications = indexed
     if Self.signposter.isEnabled {
       Self.signposter.emitEvent("GroupProjection", "count: \(visible.count)")
+    }
+  }
+
+  /// Some hosts still send one group for multiple follows in the followers feed.
+  /// Give each visible person one row, including on legacy fallback pages.
+  private static func individualFollowers(_ groups: [GroupedNotification]) -> [GroupedNotification] {
+    var seen = Set<DID>()
+    var rows: [GroupedNotification] = []
+    for group in groups where group.type == .follow || group.type == .followBack {
+      for member in group.notifications where seen.insert(member.author.did).inserted {
+        rows.append(
+          GroupedNotification(
+            id: "follower:\(member.author.did.didString())", type: group.type, notifications: [member],
+            subjectPost: nil, parentPost: nil, pageNumber: group.pageNumber))
+      }
+    }
+    return rows
+  }
+
+  private static func mergeFoldedSpamGroups(
+    _ preferenceFiltered: [GroupedNotification],
+    _ moderationFolded: [GroupedNotification]
+  ) -> [GroupedNotification] {
+    guard !preferenceFiltered.isEmpty else { return moderationFolded }
+    guard !moderationFolded.isEmpty else { return preferenceFiltered }
+    var seen = Set<String>()
+    let combined = (preferenceFiltered + moderationFolded).filter { seen.insert($0.id).inserted }
+    return combined.sorted { lhs, rhs in
+      if lhs.pageNumber != rhs.pageNumber {
+        return lhs.pageNumber < rhs.pageNumber
+      }
+      return lhs.latestNotification.indexedAt.date > rhs.latestNotification.indexedAt.date
     }
   }
   private(set) var isLoading = false
@@ -255,16 +342,20 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Bumped when the filter changes so responses for the previous filter are discarded.
   private var fetchGeneration = 0
 
-  // Separate pagination state for each filter
-  private var cursorForAll: String?
-  private var cursorForMentions: String?
-  private var pageForAll = 0
-  private var pageForMentions = 0
+  typealias GroupedPageLoader =
+    @Sendable (_ feed: String, _ cursor: String?) async throws
+    -> (Int, AppBskyNotificationGetGroupedNotifications.Output?)
 
-  // Pagination cursor for the current filter
-  private var cursor: String? {
-    storedCursor(for: currentFilter)
-  }
+  let useClassicNotifications: Bool
+  let accountDID: String
+  @ObservationIgnored private let groupedPageLoader: GroupedPageLoader?
+  private(set) var usingLegacyEndpoint = false
+  // Only one filter's pages are retained. Changing filters discards the entire chain.
+  private var cursor: String?
+  private var page = 0
+  private var emptyGroupPages = 0
+  private var visitedCursors = Set<String>()
+  private var sessionSeenAt: Date?
 
   // Thread-safe post cache using actor
   private let postCache = PostCacheActor()
@@ -273,19 +364,32 @@ private actor FollowRecordCreatedAtCacheActor {
   private let client: ATProtoClient?
   @ObservationIgnored private let notificationManager: NotificationManager?
   @ObservationIgnored private let pageLoader: PageLoader?
+  @ObservationIgnored private let spamLabelFetcher: SpamLabelFetcher?
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsViewModel")
 
-  // Add a new enum for filter types
-  enum NotificationFilter {
+  enum NotificationFilter: String, CaseIterable {
     case all
-    case mentions
+    case following = "people-i-follow"
+    case mentions = "conversations"
+    case followers
+    case activity
 
     var reasonFilters: [String]? {
       switch self {
-      case .all:
-        return nil  // No filtering
-      case .mentions:
-        return ["mention", "reply", "quote"]
+      case .all, .following: nil
+      case .mentions: ["mention", "reply", "quote"]
+      case .followers: ["follow"]
+      case .activity: ["subscribed-post"]
+      }
+    }
+
+    var title: LocalizedStringKey {
+      switch self {
+      case .all: "All"
+      case .following: "People I follow"
+      case .mentions: "Replies"
+      case .followers: "Follows"
+      case .activity: "Post alerts"
       }
     }
   }
@@ -299,12 +403,20 @@ private actor FollowRecordCreatedAtCacheActor {
     client: ATProtoClient?,
     notificationManager: NotificationManager? = nil,
     moderationPolicy: ModerationPolicy = .failClosed,
-    pageLoader: PageLoader? = nil
+    pageLoader: PageLoader? = nil,
+    spamLabelFetcher: SpamLabelFetcher? = nil,
+    useClassicNotifications: Bool = true,
+    accountDID: String? = nil,
+    groupedPageLoader: GroupedPageLoader? = nil
   ) {
     self.client = client
     self.notificationManager = notificationManager
     self.moderationPolicy = moderationPolicy
     self.pageLoader = pageLoader
+    self.spamLabelFetcher = spamLabelFetcher
+    self.useClassicNotifications = useClassicNotifications
+    self.accountDID = accountDID ?? notificationManager?.notificationAccountDID ?? moderationPolicy.accountDID ?? ""
+    self.groupedPageLoader = groupedPageLoader ?? client.map(Self.groupedClientPageLoader)
   }
 
   // MARK: - Public Methods
@@ -313,13 +425,15 @@ private actor FollowRecordCreatedAtCacheActor {
   func loadNotifications() async {
     guard !isLoading, !Task.isCancelled else { return }
 
+    fetchGeneration += 1
+    let generation = fetchGeneration
     isLoading = true
     error = nil
 
     await fetchNotifications(resetCursor: true)
+    guard generation == fetchGeneration else { return }
     await ensureEnoughNotifications()
-
-    isLoading = false
+    if generation == fetchGeneration { isLoading = false }
   }
 
   /// Refreshes the notification list.
@@ -327,15 +441,20 @@ private actor FollowRecordCreatedAtCacheActor {
   func refreshNotifications(force: Bool = false) async {
     guard force || !isRefreshing, !Task.isCancelled else { return }
 
+    fetchGeneration += 1
     let generation = fetchGeneration
+    isLoading = false
+    isLoadingMore = false
     isRefreshing = true
     error = nil
     paginationError = nil
 
     // Clean up cache on refresh
     await cleanupCache()
+    guard generation == fetchGeneration else { return }
 
     await fetchNotifications(resetCursor: true)
+    guard generation == fetchGeneration else { return }
     await ensureEnoughNotifications()
 
     // A newer forced refresh owns the refreshing state.
@@ -349,14 +468,17 @@ private actor FollowRecordCreatedAtCacheActor {
   /// `autoPaginationPageLimit`, so pages whose groups the preferences or the
   /// moderation policy filter entirely never leave the list waiting.
   func loadMoreNotifications() async {
-    guard !isLoadingMore, hasMoreNotifications, cursor != nil, !Task.isCancelled else { return }
+    guard !isLoading, !isRefreshing, !isLoadingMore, hasMoreNotifications, cursor != nil, !Task.isCancelled else {
+      return
+    }
 
+    let generation = fetchGeneration
     isLoadingMore = true
     paginationError = nil
 
     await fetchPages(untilVisibleCount: groupedNotifications.count + 1, pageLimit: Self.autoPaginationPageLimit)
 
-    isLoadingMore = false
+    if generation == fetchGeneration { isLoadingMore = false }
   }
 
   /// Whether showing the row at `index` of `groupedNotifications` should
@@ -371,10 +493,11 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Makes sure we have enough notifications to fill the screen
   private func ensureEnoughNotifications() async {
     guard !isLoadingMore else { return }
+    let generation = fetchGeneration
     isLoadingMore = true
     // Empty/filtered pages must not keep the loading state alive indefinitely.
-    await fetchPages(untilVisibleCount: Self.minimumVisibleGroups, pageLimit: 3)
-    isLoadingMore = false
+    await fetchPages(untilVisibleCount: Self.minimumVisibleGroups, pageLimit: useClassicNotifications ? 3 : 4)
+    if generation == fetchGeneration { isLoadingMore = false }
   }
 
   /// Fetches next pages until the visible list holds `wanted` groups, the
@@ -394,6 +517,7 @@ private actor FollowRecordCreatedAtCacheActor {
 
   /// Marks notifications as seen
   func markNotificationsAsSeen(force: Bool = false) async throws {
+    guard !Task.isCancelled, useClassicNotifications || (hasLoadedOnce && error == nil) else { return }
     guard let client = client else {
       logger.error("Client is nil in markNotificationsAsSeen")
       return
@@ -428,10 +552,15 @@ private actor FollowRecordCreatedAtCacheActor {
 
   /// Sets the filter and refreshes notifications
   func setFilter(_ filter: NotificationFilter) async {
-    guard filter != currentFilter else { return }
+    guard filter != currentFilter, !Task.isCancelled,
+      !useClassicNotifications || filter == .all || filter == .mentions
+    else { return }
 
     fetchGeneration += 1
     currentFilter = filter
+    cursor = nil
+    page = 0
+    lastFetchDate = nil
     // Cached groups belong to the prior reason filter and cursor chain.
     unfilteredGroupedNotifications = []
     hasMoreNotifications = false
@@ -455,64 +584,34 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Fetches notifications from the API
   private func fetchNotifications(resetCursor: Bool) async {
     guard !Task.isCancelled else { return }
-    guard let loadPage = pageLoader ?? client.map(Self.clientPageLoader) else {
-      logger.error("Client is nil in fetchNotifications")
-      return
-    }
-
-    // Responses are only applied if the filter they were requested for is still current.
     let filter = currentFilter
     let generation = fetchGeneration
-
+    let requestedCursor = resetCursor ? nil : cursor
+    let nextPage = resetCursor ? 0 : page + 1
     do {
-      let requestStarted = ContinuousClock.now
-      let (responseCode, output) = try await loadPage(
-        filter.reasonFilters, resetCursor ? nil : storedCursor(for: filter))
+      let result = try await loadTimelinePage(filter, cursor: requestedCursor, page: nextPage)
       try Task.checkCancellation()
-
-      guard responseCode == 200, let output = output else {
-        logger.error("Bad response from notifications API: \(responseCode)")
-        let failure = NSError(
-          domain: "NotificationsError", code: responseCode,
-          userInfo: [
-            NSLocalizedDescriptionKey: String(
-              localized: "Bluesky didn’t respond. Pull to refresh or try again in a moment.",
-              comment: "Error message when the notifications API returns an unsuccessful HTTP status"
-            )
-          ])
-        await MainActor.run {
-          guard generation == self.fetchGeneration, filter == self.currentFilter else { return }
-          self.recordFailure(failure, resetCursor: resetCursor)
-        }
-        return
+      guard generation == fetchGeneration, filter == currentFilter else { return }
+      if resetCursor {
+        emptyGroupPages = 0
+        visitedCursors.removeAll()
+        usingLegacyEndpoint = result.legacy
+        if sessionSeenAt == nil || filter == .all { sessionSeenAt = result.seenAt }
+        unfilteredGroupedNotifications = result.groups
+      } else {
+        let loaded = Set(unfilteredGroupedNotifications.map(\.id))
+        unfilteredGroupedNotifications.append(contentsOf: result.groups.filter { !loaded.contains($0.id) })
       }
-
-      logger.info("Notification API completed in \(String(describing: requestStarted.duration(to: .now)), privacy: .public)")
-      let groupingStarted = ContinuousClock.now
-
-      let nextPage = resetCursor ? 0 : storedPage(for: filter) + 1
-
-      
-      // Process the fetched notifications
-      let newGroupedNotifications = await groupNotifications(
-        output.notifications, pageNumber: nextPage)
-      try Task.checkCancellation()
-
-      logger.info("Notification hydration/grouping completed in \(String(describing: groupingStarted.duration(to: .now)), privacy: .public)")
-      await MainActor.run {
-        guard !Task.isCancelled, generation == self.fetchGeneration, filter == self.currentFilter else { return }
-        self.setPagination(for: filter, cursor: output.cursor, page: nextPage)
-        if resetCursor {
-          // A refresh starts a new cursor chain; old later pages must not be appended again.
-          self.unfilteredGroupedNotifications = newGroupedNotifications
-        } else {
-          self.unfilteredGroupedNotifications.append(contentsOf: newGroupedNotifications)
-        }
-
-        self.lastFetchDate = Date()
-        self.hasMoreNotifications = output.cursor != nil
+      page = nextPage
+      emptyGroupPages = result.groups.isEmpty ? emptyGroupPages + 1 : 0
+      cursor = result.cursor.flatMap {
+        guard !$0.isEmpty, visitedCursors.insert($0).inserted,
+          result.legacy || emptyGroupPages < 5
+        else { return nil }
+        return $0
       }
-
+      lastFetchDate = Date()
+      hasMoreNotifications = cursor != nil
     } catch {
       guard !Task.isCancelled, !error.isCancellation else { return }
       logger.error("Error fetching notifications: \(error.localizedDescription)")
@@ -545,7 +644,7 @@ private actor FollowRecordCreatedAtCacheActor {
         limit: 50,  // Increased from 30 to batch more notifications
         cursor: cursor
       )
-      return try await client.app.bsky.notification.listNotifications(input: params)
+      return try await NotificationPreferencesService.listSocialNotifications(client, input: params)
     }
   }
 
@@ -558,29 +657,61 @@ private actor FollowRecordCreatedAtCacheActor {
     }
   }
 
-  private func storedCursor(for filter: NotificationFilter) -> String? {
-    switch filter {
-    case .all: return cursorForAll
-    case .mentions: return cursorForMentions
+  private struct TimelinePage {
+    let groups: [GroupedNotification]
+    let cursor: String?
+    let legacy: Bool
+    var seenAt: Date?
+  }
+
+  private nonisolated static func groupedClientPageLoader(_ client: ATProtoClient) -> GroupedPageLoader {
+    { feed, cursor in
+      let configured = await client.configuredLabelers()
+      let labelers = NotificationPreferencesService.notificationLabelers(configured)
+      return try await NetworkService.withCallOptions(.init(acceptLabelers: labelers)) {
+        try await client.app.bsky.notification.getGroupedNotifications(
+          input: .init(feed: feed, limit: 30, cursor: cursor))
+      }
     }
   }
 
-  private func storedPage(for filter: NotificationFilter) -> Int {
-    switch filter {
-    case .all: return pageForAll
-    case .mentions: return pageForMentions
+  private func loadTimelinePage(
+    _ filter: NotificationFilter, cursor: String?, page: Int
+  ) async throws -> TimelinePage {
+    if !useClassicNotifications, !usingLegacyEndpoint, let groupedPageLoader {
+      do {
+        let (code, output) = try await groupedPageLoader(filter.rawValue, cursor)
+        try Task.checkCancellation()
+        guard code == 200, let output else {
+          if code == 200 { throw URLError(.cannotDecodeContentData) }
+          throw ATProtoXRPCError(error: "GroupedNotificationsUnavailable", statusCode: code)
+        }
+        let resolved = GroupedNotificationPage(output, viewer: accountDID)
+        let labels = await fetchSpamLabels(for: resolved.authorDIDs)
+        let seenAt = (page == 0 && filter == .all ? nil : sessionSeenAt) ?? output.seenAt?.date
+        let rows = resolved.resolve(page: page, labels: labels, seenAt: seenAt)
+        return TimelinePage(groups: rows, cursor: output.cursor, legacy: false, seenAt: seenAt)
+      } catch {
+        // An unsupported or incompatible endpoint can fall back at a page boundary.
+        // Never replay a grouped cursor on listNotifications or mask an auth or transport failure.
+        let status = (error as? ATProtoXRPCError)?.statusCode ?? 0
+        let incompatible =
+          error is XRPCResponseDecodingError || error is DecodingError
+          || (error as? URLError)?.code == .cannotDecodeContentData
+        guard cursor == nil, !Task.isCancelled, incompatible || [400, 404, 405, 410, 501].contains(status)
+        else { throw error }
+      }
     }
-  }
 
-  private func setPagination(for filter: NotificationFilter, cursor: String?, page: Int) {
-    switch filter {
-    case .all:
-      cursorForAll = cursor
-      pageForAll = page
-    case .mentions:
-      cursorForMentions = cursor
-      pageForMentions = page
+    guard let loadPage = pageLoader ?? client.map(Self.clientPageLoader) else { throw URLError(.badServerResponse) }
+    let (code, output) = try await loadPage(filter.reasonFilters, cursor)
+    try Task.checkCancellation()
+    guard code == 200, let output else { throw ATProtoXRPCError(error: "NotificationsUnavailable", statusCode: code) }
+    let items = output.notifications.filter {
+      $0.reason != "contact-match" && (filter != .following || $0.author.viewer?.following != nil)
     }
+    let groups = await groupNotifications(items, pageNumber: page)
+    return TimelinePage(groups: groups, cursor: output.cursor, legacy: true)
   }
 
   /// Groups notifications based on type and subject
@@ -624,12 +755,15 @@ private actor FollowRecordCreatedAtCacheActor {
       }
     }
 
-    // Fetch posts and viewer follow records concurrently
+    // Fetch posts, viewer follow records, and Catbird spam labels concurrently
     let urisSnapshot = Array(urisToFetch)
+    let authorDIDs = notifications.map { $0.author.did.didString() }
     async let fetchedPostsTask = fetchPosts(uris: urisSnapshot)
     async let viewerFollowCreatedAtTask = fetchViewerFollowCreatedAtByURI(for: notifications)
+    async let spamLabelsByDIDTask = fetchSpamLabels(for: authorDIDs)
     var fetchedPosts = await fetchedPostsTask
     let viewerFollowCreatedAtByURI = await viewerFollowCreatedAtTask
+    let spamLabelsByDID = await spamLabelsByDIDTask
 
     // Fallback: check if any reply parent was not decoded from notification.record
     var missingParentUris = Set<ATProtocolURI>()
@@ -647,10 +781,33 @@ private actor FollowRecordCreatedAtCacheActor {
         fetchedPosts[uri] = post
       }
     }
+
+    let hydratedNotifications: [AppBskyNotificationListNotifications.Notification]
+    if !spamLabelsByDID.isEmpty {
+      hydratedNotifications = CatbirdSpamLabelHydrator.hydrateNotifications(
+        notifications,
+        labelsByDID: spamLabelsByDID
+      )
+      for (uri, post) in fetchedPosts {
+        fetchedPosts[uri] = CatbirdSpamLabelHydrator.hydratePost(post, labelsByDID: spamLabelsByDID)
+      }
+    } else {
+      hydratedNotifications = notifications
+    }
+
     return await makeGroups(
-      notifications, pageNumber: pageNumber,
+      hydratedNotifications, pageNumber: pageNumber,
       fetchedPosts: fetchedPosts, viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
     )
+  }
+
+  private func fetchSpamLabels(for dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    guard !dids.isEmpty else { return [:] }
+    if let spamLabelFetcher {
+      return await spamLabelFetcher(dids)
+    }
+    guard pageLoader == nil, let client else { return [:] }
+    return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
   @concurrent

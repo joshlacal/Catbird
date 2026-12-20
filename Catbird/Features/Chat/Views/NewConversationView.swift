@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CatbirdMLSCore
 import OSLog
 import Petrel
@@ -174,8 +175,8 @@ struct NewConversationView: View {
       }
       .sheet(isPresented: $showingIntroduction) {
         MLSIntroSheet(
-          onContinue: { respondToIntroduction(accept: true) },
-          onNotNow: { respondToIntroduction(accept: false) }
+          onContinue: { respondToIntroduction(session: $0) },
+          onNotNow: { respondToIntroduction(session: nil) }
         )
         .presentationDetents([.large])
       }
@@ -388,8 +389,13 @@ struct NewConversationView: View {
       }
 
     case (.catbirdGroup, .selectContacts):
-      MLSOptInGateView()
-
+      MLSOptInGateView(
+        onStayInStandardDMs: {
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+            mode = .bluesky
+          }
+        }
+      )
     case (.catbirdGroup, .configureGroup):
       GroupConfigView(
         groupName: $groupName,
@@ -567,7 +573,7 @@ struct NewConversationView: View {
       Color.black.opacity(0.4)
         .ignoresSafeArea()
 
-      VStack(spacing: DesignTokens.Spacing.lg) {
+      VStack(spacing: Space.lg) {
         ZStack {
           Circle()
             .fill((isBlueskyGroup ? Color.accentColor : Color.green).opacity(0.2))
@@ -575,10 +581,10 @@ struct NewConversationView: View {
           Image(systemName: isBlueskyGroup ? "person.3.fill" : "lock.shield.fill")
             .font(.system(size: 36))
             .foregroundColor(isBlueskyGroup ? .accentColor : .green)
-            .symbolEffect(.pulse)
+            .catbirdSymbolPulse()
         }
 
-        VStack(spacing: DesignTokens.Spacing.sm) {
+        VStack(spacing: Space.sm) {
           Group {
             if isBlueskyGroup {
               Text("Creating Group Chat")
@@ -590,7 +596,7 @@ struct NewConversationView: View {
           .fontWeight(.semibold)
           .foregroundColor(.white)
           Text(creationProgress)
-            .designCallout()
+            .appFont(AppTextRole.callout)
             .foregroundColor(.white.opacity(0.8))
             .multilineTextAlignment(.center)
         }
@@ -600,8 +606,8 @@ struct NewConversationView: View {
           .scaleEffect(1.2)
       }
       .padding(32)
-      .background(.ultraThinMaterial)
-      .cornerRadius(DesignTokens.Size.radiusLG)
+      .catbirdGlass(.clear, in: Radius.md.shape)
+      .catbirdForcedDarkTheme()
       .shadow(radius: 20)
     }
   }
@@ -638,7 +644,14 @@ struct NewConversationView: View {
     } else {
       logger.error("Failed to create Bluesky group conversation")
       // Show the specific reason here; the sheet hides the Messages tab's alert
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorMessage =
+        appState.chatManager.errorState.flatMap {
+          UserFacingError.message(
+            for: $0,
+            action: String(
+              localized: "create the group chat", comment: "Action phrase when creating a Bluesky group chat fails")
+          )
+        }
         ?? String(
           localized: "Couldn’t create the group chat. Please try again.",
           comment: "Fallback error when creating a Bluesky group chat fails"
@@ -730,14 +743,14 @@ struct NewConversationView: View {
 
   /// The introduction from the encrypted chat option. Continue turns encrypted chat on; the
   /// user then picks the kind again. Not now records the opt-out. Neither starts a chat.
-  private func respondToIntroduction(accept: Bool) {
+  private func respondToIntroduction(session: WebAuthenticationSession?) {
     showingIntroduction = false
     let accountDID = appState.userDID
     Task { @MainActor in
       guard appState.userDID == accountDID else { return }
-      if accept {
+      if let session {
         do {
-          try await appState.optInToMLSChat()
+          try await appState.optInToMLSChat(using: session)
         } catch {
           logger.error("Encrypted chat setup from the new conversation screen failed")
         }
@@ -745,9 +758,21 @@ struct NewConversationView: View {
         do {
           try await appState.optOutOfMLSChat()
         } catch {
-          logger.error("Encrypted chat opt-out from the new conversation screen failed")
-          errorTitle = String(localized: "Couldn’t Disable Encrypted Chat", comment: "Alert title when opting out of encrypted chat fails")
-          errorMessage = error.localizedDescription
+          logger.error(
+            "Encrypted chat opt-out from the new conversation screen failed: \(error.localizedDescription, privacy: .public)"
+          )
+          errorTitle = String(
+            localized: "Couldn’t Disable Encrypted Chat", comment: "Alert title when opting out of encrypted chat fails"
+          )
+          errorMessage =
+            UserFacingError.message(
+              for: error,
+              action: String(
+                localized: "turn off encrypted chat", comment: "Action phrase when opting out of encrypted chat fails")
+            )
+            ?? String(
+              localized: "Couldn’t turn off encrypted chat. Try again.",
+              comment: "Fallback error when opting out of encrypted chat fails")
           showingError = true
         }
       }
@@ -787,8 +812,16 @@ struct NewConversationView: View {
       openBlueskyConversation(convoId)
     } else {
       // Show the specific reason here; the sheet hides the Messages tab's alert
-      errorTitle = String(localized: "Couldn’t Start Conversation", comment: "Alert title when starting a conversation fails")
-      errorMessage = appState.chatManager.errorState?.localizedDescription
+      errorTitle = String(
+        localized: "Couldn’t Start Conversation", comment: "Alert title when starting a conversation fails")
+      errorMessage =
+        appState.chatManager.errorState.flatMap {
+          UserFacingError.message(
+            for: $0,
+            action: String(
+              localized: "start this conversation", comment: "Action phrase when starting a Bluesky conversation fails")
+          )
+        }
         ?? String(
           localized: "Couldn’t start this conversation. Please try again.",
           comment: "Fallback error when starting a Bluesky conversation fails"

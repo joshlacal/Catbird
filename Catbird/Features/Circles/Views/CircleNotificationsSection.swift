@@ -11,9 +11,9 @@ import SwiftUI
 /// Section displaying private Circle notifications inside `NotificationsView`.
 struct CircleNotificationsSection: View {
   let appState: AppState
-  let navigationPath: Binding<NavigationPath>
+  let navigationPath: Binding<CatbirdNavigationPath>
 
-  init(appState: AppState, navigationPath: Binding<NavigationPath>) {
+  init(appState: AppState, navigationPath: Binding<CatbirdNavigationPath>) {
     self.appState = appState
     self.navigationPath = navigationPath
   }
@@ -29,11 +29,11 @@ struct CircleNotificationsSection: View {
               .imageScale(.medium)
             VStack(alignment: .leading, spacing: 2) {
               Text("Unable to load Circle activity")
-                .enhancedAppSubheadline()
+                .appFont(AppTextRole.subheadline)
                 .fontWeight(.medium)
                 .foregroundColor(.primary)
               Text(contentFreeErrorMessage(for: error))
-                .enhancedAppCaption()
+                .appFont(AppTextRole.caption)
                 .foregroundColor(.secondary)
             }
             Spacer()
@@ -47,7 +47,7 @@ struct CircleNotificationsSection: View {
               }
             } label: {
               Text("Retry")
-                .enhancedAppCaption()
+                .appFont(AppTextRole.caption)
                 .fontWeight(.semibold)
             }
             .buttonStyle(.catbird(.tonal, size: .sm))
@@ -87,7 +87,7 @@ struct CircleNotificationsSection: View {
           Image(systemName: "person.2.circle.fill")
             .foregroundColor(.accentColor)
           Text("Circle Activity")
-            .enhancedAppSubheadline()
+            .appFont(AppTextRole.subheadline)
             .fontWeight(.semibold)
         }
         .textCase(nil)

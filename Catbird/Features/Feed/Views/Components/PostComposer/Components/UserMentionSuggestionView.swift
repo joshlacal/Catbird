@@ -101,7 +101,7 @@ struct UserMentionSuggestionView: View {
     let enable: Bool
     func body(content: Content) -> some View {
       if enable {
-        content.glassEffect(.regular, in: .rect(cornerRadius: 12))
+        content.catbirdGlass(.regular, in: Radius.md.shape)
       } else {
         content
       }
@@ -135,7 +135,6 @@ struct UserMentionSuggestionView: View {
 
 // MARK: - Fallback for iOS 18-25
 
-@available(iOS 18.0, macOS 13.0, *)
 @available(iOS, obsoleted: 26.0, message: "Use iOS 26+ version with Liquid Glass")
 @available(macOS, obsoleted: 26.0, message: "Use macOS 26+ version with Liquid Glass")
 struct UserMentionSuggestionViewLegacy: View {

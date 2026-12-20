@@ -28,6 +28,7 @@ struct MLSChatDiagnosticsView: View {
   @State private var isLoading = false
   @State private var showingCopiedToast = false
   @State private var showingClearConfirmation = false
+  @State private var showingSupportSheet = false
   @State private var loadTask: Task<Void, Never>?
   @State private var toastDismissTask: Task<Void, Never>?
 
@@ -44,12 +45,23 @@ struct MLSChatDiagnosticsView: View {
       }
     }
     .navigationTitle("Chat Diagnostics")
-    #if os(iOS)
-    .navigationBarTitleDisplayMode(.inline)
-    #endif
+    .modifier(MLSChatDiagnosticsInlineTitleModifier())
+    .sheet(isPresented: $showingSupportSheet) {
+      SupportReportSheet(
+        mlsRuntimeAllowed: appState.isMLSRuntimeAllowed,
+        initialCategory: .encryptedChat,
+        defaultIncludeMLSDiagnostics: true
+      )
+    }
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Menu {
+          Button {
+            showingSupportSheet = true
+          } label: {
+            Label("Report a Problem", systemImage: "ladybug")
+          }
+
           ShareLink(item: cachedExportText) {
             Label("Share Diagnostics", systemImage: "square.and.arrow.up")
           }
@@ -116,6 +128,14 @@ struct MLSChatDiagnosticsView: View {
         Text("Recent encrypted chat problems and recoveries on this device. Message content, keys, and tokens are never recorded. Sharing the export adds each event’s technical code and a short conversation ID, for support.")
           .foregroundStyle(.secondary)
           .appFont(AppTextRole.caption)
+
+        Button {
+          showingSupportSheet = true
+        } label: {
+          Label("Report a Problem", systemImage: "ladybug")
+        }
+        .buttonStyle(.catbird(.tonal, size: .sm))
+        .padding(.top, Space.xs)
 
         if !records.isEmpty {
           HStack {
@@ -246,9 +266,7 @@ struct MLSChatDiagnosticsView: View {
   }
 
   private func copyToClipboard() {
-    #if canImport(UIKit)
-    UIPasteboard.general.string = cachedExportText
-    #endif
+    PlatformApplication.copyToClipboard(cachedExportText)
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       showingCopiedToast = true
     }
@@ -356,6 +374,16 @@ private struct DiagnosticRecordRow: View {
       Image(systemName: "lock.slash.fill")
         .foregroundStyle(.red)
     }
+  }
+}
+
+private struct MLSChatDiagnosticsInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }
 

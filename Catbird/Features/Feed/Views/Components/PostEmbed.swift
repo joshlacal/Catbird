@@ -77,13 +77,16 @@ struct PostVideoEmbedContent: View {
 /// Uses supplied link metadata in discovery; never loads a third-party player.
 struct PostExternalEmbedContent: View {
   let external: AppBskyEmbedExternal.ViewExternal
+  var atmosphereData: AppBskyEmbedExternal.ViewDataUnion?
   let postID: String
   var enclosingAuthorDID: String? = nil
   var presentationMode: TilePresentationMode = .inlineWithSheetExpand
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
 
   var body: some View {
-    if isReadOnly {
+    if let atmosphereData {
+      AtmospherePostPreview(data: atmosphereData, external: external, readOnly: isReadOnly)
+    } else if isReadOnly {
       ExternalEmbedLabelGate(labels: external.labels) {
         if let tileRef = TileReference.detect(external: external) {
           TileCardView(reference: tileRef, onActivate: nil)
@@ -145,19 +148,19 @@ struct PostEmbed: View {
     let embed: AppBskyFeedDefs.PostViewEmbedUnion
     /// The post's `ui(.contentMedia)`.
     let mediaModeration: ModerationUI
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     var visibilityContext: PostVisibilityContext = .public
     var authorDID: DID? = nil
     @Environment(\.postID) private var postID
     @Environment(\.embedCornerRadius) private var embedCornerRadius
 
     init(
-        embed: AppBskyFeedDefs.PostViewEmbedUnion,
-        mediaModeration: ModerationUI = .empty,
-        path: Binding<NavigationPath>,
-        visibilityContext: PostVisibilityContext = .public,
-        authorDID: DID? = nil
-    ) {
+    embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    mediaModeration: ModerationUI = .empty,
+    path: Binding<CatbirdNavigationPath>,
+    visibilityContext: PostVisibilityContext = .public,
+    authorDID: DID? = nil
+  ) {
         self.embed = embed
         self.mediaModeration = mediaModeration
         self._path = path
@@ -235,6 +238,7 @@ struct PostEmbed: View {
         ModerationMediaGate(ui: mediaModeration) {
             PostExternalEmbedContent(
                 external: externalView.external,
+        atmosphereData: externalView.data,
                 postID: postID,
                 enclosingAuthorDID: authorDID?.didString()
             )
@@ -305,6 +309,7 @@ struct PostEmbed: View {
     }
 }
 
+#if DEBUG
 #Preview("Post Embed") {
   AsyncPreviewContent { appState in
     PostEmbedPreviewLoader(appState: appState)
@@ -321,7 +326,7 @@ private struct PostEmbedPreviewLoader: View {
         PostEmbed(
           embed: data.embed,
           mediaModeration: appState.moderationPolicy.decide(post: data.post).ui(.contentMedia),
-          path: .constant(NavigationPath()),
+            path: .constant(CatbirdNavigationPath()),
           authorDID: data.post.author.did
         )
         .environment(\.postID, data.post.cid.string)
@@ -335,3 +340,4 @@ private struct PostEmbedPreviewLoader: View {
     }
   }
 }
+#endif

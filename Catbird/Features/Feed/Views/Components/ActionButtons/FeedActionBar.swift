@@ -31,8 +31,6 @@ struct FeedActionBarState: Equatable {
   var canCopyLink: Bool
   var reduceMotion: Bool
   var fonts: FeedActionBarFonts
-  var isBookmarked: Bool = false
-  var showsBookmark: Bool = false
 }
 
 /// The row's fonts, resolved from the app's font settings the same way `appFont` does.
@@ -170,36 +168,42 @@ struct FeedActionBarCounts: Sendable {
 }
 
 /// What the row's buttons and menu items do.
-struct FeedActionBarActions {
-  let reply: () -> Void
-  let toggleRepost: () -> Void
-  let quote: () -> Void
-  let toggleLike: () -> Void
-  let sendViaChat: () -> Void
-  let copyLink: () -> Void
-  let moreSharing: () -> Void
-  let toggleBookmark: (() -> Void)?
+  struct FeedActionBarActions {
+    let reply: () -> Void
+    let toggleRepost: () -> Void
+    let quote: () -> Void
+    let toggleLike: () -> Void
+    let shortcuts: @MainActor () -> PostShareShortcuts?
+    let sendViaChat: () -> Void
+    let copyLink: () -> Void
+    let canShareImage: () -> Bool
+    let shareImage: (PostImageFormat) -> Void
+    let moreSharing: () -> Void
 
-  init(
-    reply: @escaping () -> Void,
-    toggleRepost: @escaping () -> Void,
-    quote: @escaping () -> Void,
-    toggleLike: @escaping () -> Void,
-    sendViaChat: @escaping () -> Void,
-    copyLink: @escaping () -> Void,
-    moreSharing: @escaping () -> Void,
-    toggleBookmark: (() -> Void)? = nil
-  ) {
-    self.reply = reply
-    self.toggleRepost = toggleRepost
-    self.quote = quote
-    self.toggleLike = toggleLike
-    self.sendViaChat = sendViaChat
-    self.copyLink = copyLink
-    self.moreSharing = moreSharing
-    self.toggleBookmark = toggleBookmark
+    init(
+      reply: @escaping () -> Void,
+      toggleRepost: @escaping () -> Void,
+      quote: @escaping () -> Void,
+      toggleLike: @escaping () -> Void,
+      shortcuts: @escaping @MainActor () -> PostShareShortcuts? = { nil },
+      sendViaChat: @escaping () -> Void,
+      copyLink: @escaping () -> Void,
+      canShareImage: @escaping () -> Bool = { false },
+      shareImage: @escaping (PostImageFormat) -> Void = { _ in },
+      moreSharing: @escaping () -> Void
+    ) {
+      self.reply = reply
+      self.toggleRepost = toggleRepost
+      self.quote = quote
+      self.toggleLike = toggleLike
+      self.shortcuts = shortcuts
+      self.sendViaChat = sendViaChat
+      self.copyLink = copyLink
+      self.canShareImage = canShareImage
+      self.shareImage = shareImage
+      self.moreSharing = moreSharing
+    }
   }
-}
 
 // MARK: - SwiftUI bridge
 
@@ -235,7 +239,6 @@ final class FeedActionBarView: UIView {
   private let replyButton = FeedActionBarButton(iconName: "bubble.left")
   private let repostButton = FeedActionBarButton(iconName: "arrow.2.squarepath")
   private let likeButton = FeedActionBarButton(iconName: "heart")
-  private var bookmarkButton: FeedActionBarButton?
   private let shareButton = FeedActionBarButton(iconName: "square.and.arrow.up")
   private var state: FeedActionBarState?
   private var lastLaidOutBounds: CGSize = .zero
@@ -275,18 +278,6 @@ final class FeedActionBarView: UIView {
         completion(self?.shareMenuItems() ?? [])
       }
     ])
-  }
-
-  private func ensureBookmarkButton() -> FeedActionBarButton {
-    if let bookmarkButton { return bookmarkButton }
-    let button = FeedActionBarButton(iconName: "bookmark")
-    button.accessibilityIdentifier = "bookmarkButton"
-    button.contentAlignment = .trailing
-    button.isHidden = true
-    button.addAction(UIAction { [weak self] _ in self?.actions?.toggleBookmark?() }, for: .primaryActionTriggered)
-    insertSubview(button, belowSubview: shareButton)
-    bookmarkButton = button
-    return button
   }
 
   @available(*, unavailable)
@@ -358,27 +349,6 @@ final class FeedActionBarView: UIView {
     }
     likeButton.setActive(new.isLiked, animated: old?.postURI == new.postURI, reduceMotion: new.reduceMotion)
 
-    if new.showsBookmark {
-      let bookmark = ensureBookmarkButton()
-      if bookmark.isHidden {
-        bookmark.isHidden = false
-        layoutInvalidated = true
-      }
-      if bookmark.configure(
-        iconName: new.isBookmarked ? "bookmark.fill" : "bookmark",
-        count: nil,
-        color: new.isBookmarked ? (tintColor ?? .label) : .secondaryLabel,
-        fonts: new.fonts,
-        animated: animates
-      ) {
-        layoutInvalidated = true
-      }
-      bookmark.accessibilitySpec = .bookmark(isBookmarked: new.isBookmarked)
-    } else if let bookmark = bookmarkButton, !bookmark.isHidden {
-      bookmark.isHidden = true
-      layoutInvalidated = true
-    }
-
     if shareButton.configure(
       iconName: "square.and.arrow.up", count: nil, color: .secondaryLabel,
       fonts: new.fonts, animated: false) {
@@ -405,23 +375,7 @@ final class FeedActionBarView: UIView {
       width: shareWidth, height: shareButton.minimumHeight)
     if shareButton.frame != shareFrame { shareButton.frame = shareFrame }
 
-    let trailingReservedWidth: CGFloat
-    if let bookmarkButton, !bookmarkButton.isHidden {
-      let bookmarkWidth = bookmarkButton.minimumWidth
-      let bookmarkX = isRTL
-        ? shareX + shareWidth + Self.spacing
-        : shareX - Self.spacing - bookmarkWidth
-      let bookmarkFrame = CGRect(
-        x: bookmarkX, y: (height - bookmarkButton.minimumHeight) / 2,
-        width: bookmarkWidth, height: bookmarkButton.minimumHeight)
-      if bookmarkButton.frame != bookmarkFrame { bookmarkButton.frame = bookmarkFrame }
-      trailingReservedWidth = shareWidth + Self.spacing + bookmarkWidth
-    } else {
-      if let bookmarkButton, bookmarkButton.frame != .zero {
-        bookmarkButton.frame = .zero
-      }
-      trailingReservedWidth = shareWidth
-    }
+    let trailingReservedWidth = shareWidth
 
     // Reply, repost and like each take an equal leading-aligned slot of what is left.
     let available = bounds.width - Self.trailingInset - trailingReservedWidth - Self.spacing - Self.leadingInset
@@ -441,57 +395,80 @@ final class FeedActionBarView: UIView {
     layoutSlot(likeButton, index: 2)
   }
 
-  private func repostMenuItems() -> [UIMenuElement] {
-    guard let state else { return [] }
-    return [
-      UIAction(
-        title: state.isReposted
-          ? String(localized: "Remove Repost", comment: "Menu action to undo reposting a post")
-          : String(localized: "Repost", comment: "Menu action verb to repost a post"),
-        systemImage: "arrow.2.squarepath"
-      ) { [weak self] in
-        self?.actions?.toggleRepost()
-      },
-      UIAction(
-        title: String(localized: "Quote Post", comment: "Menu action to quote a post"),
-        systemImage: "quote.bubble",
-        isEnabled: !state.isQuoteDisabled
-      ) {
-        [weak self] in
-        self?.actions?.quote()
-      },
-    ]
-  }
+    private func repostMenuItems() -> [UIMenuElement] {
+      guard let state else { return [] }
+      return [
+        UIAction(
+          title: state.isReposted
+            ? String(localized: "Remove Repost", comment: "Menu action to undo reposting a post")
+            : String(localized: "Repost", comment: "Menu action verb to repost a post"),
+          systemImage: "arrow.2.squarepath"
+        ) { [weak self] in
+          self?.actions?.toggleRepost()
+        },
+        UIAction(
+          title: String(localized: "Quote Post", comment: "Menu action to quote a post"),
+          systemImage: "quote.bubble",
+          isEnabled: !state.isQuoteDisabled
+        ) {
+          [weak self] in
+          self?.actions?.quote()
+        }
+      ]
+    }
 
-  private func shareMenuItems() -> [UIMenuElement] {
-    guard let state else { return [] }
-    return [
-      UIAction(
-        title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
-        systemImage: "bubble.left.and.bubble.right",
-        isEnabled: state.canSendViaChat,
-        identifier: "shareToBlueskyChat"
-      ) { [weak self] in
-        self?.actions?.sendViaChat()
-      },
-      UIAction(
-        title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
-        systemImage: "link",
-        isEnabled: state.canCopyLink,
-        identifier: "copyPostLink"
-      ) { [weak self] in
-        self?.actions?.copyLink()
-      },
-      UIAction(
-        title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
-        systemImage: "square.and.arrow.up",
-        identifier: "morePostSharing"
-      ) {
-        [weak self] in
-        self?.actions?.moreSharing()
-      },
-    ]
-  }
+    private func shareMenuItems() -> [UIMenuElement] {
+      guard let state else { return [] }
+      var items: [UIMenuElement] = [
+        UIAction(
+          title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
+          systemImage: "bubble.left.and.bubble.right",
+          isEnabled: state.canSendViaChat,
+          identifier: "shareToBlueskyChat"
+        ) { [weak self] in
+          self?.actions?.sendViaChat()
+        },
+        UIAction(
+          title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
+          systemImage: "link",
+          isEnabled: state.canCopyLink,
+          identifier: "copyPostLink"
+        ) { [weak self] in
+          self?.actions?.copyLink()
+        },
+        UIAction(
+          title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
+          systemImage: "square.and.arrow.up",
+          identifier: "morePostSharing"
+        ) { [weak self] in
+          self?.actions?.moreSharing()
+        }
+      ]
+      if state.canCopyLink, let shortcuts = actions?.shortcuts() {
+        items.insert(contentsOf: shortcuts.menuItems, at: 1)
+      }
+      if actions?.canShareImage() == true {
+        items.insert(
+          UIAction(
+            title: String(localized: "Share as Image"),
+            systemImage: "photo",
+            identifier: "sharePostImage"
+          ) { [weak self] in
+            self?.actions?.shareImage(.portrait)
+          }, at: items.count - 1)
+        if PostImageShareSheet.instagramURL != nil {
+          items.insert(
+            UIAction(
+              title: String(localized: "Instagram Stories"),
+              systemImage: "camera",
+              identifier: "sharePostStory"
+            ) { [weak self] in
+              self?.actions?.shareImage(.story)
+            }, at: items.count - 1)
+        }
+      }
+      return items
+    }
 
   fileprivate static func replyAccessibilityLabel(count: Int) -> String {
     String(
@@ -525,12 +502,6 @@ final class FeedActionBarView: UIView {
       comment: "Accessibility label for the Like button — variable is the number of likes"
     )
   }
-
-  fileprivate static func bookmarkAccessibilityLabel(isBookmarked: Bool) -> String {
-    isBookmarked
-      ? String(localized: "Remove Bookmark", comment: "Accessibility label for the Bookmark button when already bookmarked")
-      : String(localized: "Bookmark", comment: "Accessibility label for the Bookmark button")
-  }
 }
 
 // MARK: - Button
@@ -545,7 +516,6 @@ final class FeedActionBarButton: UIButton {
     case reply(count: Int)
     case repost(isReposted: Bool, count: Int)
     case like(isLiked: Bool, count: Int)
-    case bookmark(isBookmarked: Bool)
   }
 
   var contentAlignment: ContentAlignment = .leading
@@ -582,8 +552,6 @@ final class FeedActionBarButton: UIButton {
           resolved = FeedActionBarView.repostAccessibilityLabel(isReposted: isReposted, count: count)
         case .like(let isLiked, let count):
           resolved = FeedActionBarView.likeAccessibilityLabel(isLiked: isLiked, count: count)
-        case .bookmark(let isBookmarked):
-          resolved = FeedActionBarView.bookmarkAccessibilityLabel(isBookmarked: isBookmarked)
         }
         cachedAccessibilityLabel = resolved
         return resolved

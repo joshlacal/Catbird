@@ -13,6 +13,8 @@ enum ChatFailureContext: Sendable {
   case addMembers
   case updateHistoryBackup
   case loadMessages
+  case loadEncryptedChats
+  case markAsRead
   case sendMessage
   case turnOnEncryptedChat
   case turnOffEncryptedChat
@@ -67,6 +69,11 @@ enum ChatFailureMessage {
     }
   }
 
+  /// Plain-language fallback copy when an operation fails without an underlying `Error`.
+  static func genericText(for context: ChatFailureContext) -> String {
+    generic(for: context)
+  }
+
   private static func generic(for context: ChatFailureContext) -> String {
     switch context {
     case .startEncryptedChat:
@@ -118,6 +125,16 @@ enum ChatFailureMessage {
       return String(
         localized: "Couldn’t load messages. Try again.",
         comment: "Generic error when loading a chat's messages fails"
+      )
+    case .loadEncryptedChats:
+      return String(
+        localized: "Couldn’t load encrypted chats. Try again.",
+        comment: "Generic error when loading the encrypted conversation list fails"
+      )
+    case .markAsRead:
+      return String(
+        localized: "Couldn’t mark the chat as read. Try again.",
+        comment: "Generic error when marking an encrypted chat as read fails"
       )
     case .sendMessage:
       return String(

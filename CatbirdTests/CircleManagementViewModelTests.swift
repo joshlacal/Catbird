@@ -558,6 +558,7 @@ struct CircleManagementViewModelTests {
 
     // Seed the coordinator with a grant for ownerDID that the AppView has already honored.
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(ownerDID.didString())")!
+    coordinator.beginAuthorizationForTesting(did: ownerDID.didString())
     coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
     coordinator.confirmGrant(for: ownerDID.didString())
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
@@ -568,6 +569,7 @@ struct CircleManagementViewModelTests {
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == true)
 
     // Recover authorization and retry activation on existing Space
+    coordinator.beginAuthorizationForTesting(did: ownerDID.didString())
     coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
     #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
     await transport.setActivationError(nil)
@@ -589,6 +591,7 @@ struct CircleManagementViewModelTests {
     let coordinator = CircleAppViewAuthCoordinator()
     let model = CircleManagementViewModel(service: service, userDID: did, authCoordinator: coordinator)
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
 
     _ = try await model.createCircle(name: "Consent Loop Test", memberDIDs: [bobDID])
@@ -628,6 +631,7 @@ struct CircleManagementViewModelTests {
 
     // Fresh unconfirmed consent: a refusal keeps needsAuthorization == false (no loop).
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
     await #expect(throws: CircleError.authRequired) {
       try await feedModel.load()
@@ -1391,6 +1395,107 @@ struct EncryptedCircleManagementTests {
     #expect(model.circle.isEncrypted)
   }
 
+  @Test func missingGrantsDeferPreviewAndExplicitCreateUpgradesBeforeMemberCheck() async throws {
+    let harness = H()
+    let model = CircleManagementViewModel(service: harness.service, userDID: H.owner.didString())
+    await harness.crypto.setWrapError(CircleCryptoError.unavailable("missing mailbox grant"))
+    await model.prepareCreate(memberDIDs: [H.bob], canCheckMembers: { false })
+    #expect(model.createEncrypted)
+    #expect(model.needsCreatePermission)
+    #expect(model.createEligibilityFailure == nil)
+    #expect(await harness.transport.events.isEmpty)
+
+    var prompts: [String] = []
+    _ = try await model.createCircle(
+      name: "Family", memberDIDs: [H.bob],
+      authorize: { encrypted in
+        #expect(encrypted)
+        prompts.append("gateway")
+        await harness.crypto.setWrapError(nil)
+      },
+      authorizeActivation: {
+        #expect(await harness.transport.events.isEmpty)
+        prompts.append("appview")
+      }
+    )
+    #expect(prompts == ["gateway", "appview"])
+    #expect(model.state == .complete)
+    #expect(model.circle.isEncrypted)
+    #expect(!model.needsCreatePermission)
+  }
+
+  @Test func deferredMemberCheckRequiresReviewBeforeExcludingSomeone() async throws {
+    let harness = H()
+    let model = CircleManagementViewModel(service: harness.service, userDID: H.owner.didString())
+    await harness.crypto.setExclusions([H.dave.didString(): "no mailbox keys"])
+    let selection = [H.bob, H.dave]
+    await model.prepareCreate(memberDIDs: selection, canCheckMembers: { false })
+    await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.reviewExcludedMembers)) {
+      _ = try await model.createCircle(name: "Family", memberDIDs: selection)
+    }
+    #expect(await harness.transport.events.isEmpty)
+    #expect(model.createIneligible.map { $0.did } == [H.dave])
+    _ = try await model.createCircle(name: "Family", memberDIDs: selection)
+    #expect(model.state == .complete)
+    #expect(await harness.transport.roster(model.circle.uri) == [H.bob])
+  }
+
+  @Test func cancelledGatewayConsentLeavesCreateRetryableWithoutWrites() async throws {
+    let harness = H()
+    let model = CircleManagementViewModel(service: harness.service, userDID: H.owner.didString())
+    await #expect(throws: CancellationError.self) {
+      _ = try await model.createCircle(
+        name: "Family", memberDIDs: [H.bob],
+        authorize: { _ in throw CancellationError() },
+        authorizeActivation: { Issue.record("Activation must wait for mailbox permission") }
+      )
+    }
+    #expect(model.state == .idle)
+    #expect(await harness.transport.events.isEmpty)
+    _ = try await model.createCircle(name: "Family", memberDIDs: [H.bob])
+    #expect(model.state == .complete)
+  }
+
+  @Test func unreadableOwnerStateStopsEvenEmptyCreateBeforeActivationConsentOrWrites() async throws {
+    let harness = H()
+    let model = CircleManagementViewModel(service: harness.service, userDID: H.owner.didString())
+    await harness.crypto.setWrapError(CircleCryptoError.unavailable("labyrinth: malformed input: state truncated"))
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEligibilityMessage == CircleManagementCopy.archiveUnreadable)
+    for dids in [[], [H.bob]] {
+      await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.archiveUnreadable)) {
+        _ = try await model.createCircle(
+          name: "Family", memberDIDs: dids,
+          authorizeActivation: { Issue.record("No Space can be activated") }
+        )
+      }
+      #expect(model.createEligibilityFailure == .temporary)
+      #expect(model.state == .failed(message: CircleManagementCopy.archiveUnreadable))
+      #expect(await harness.transport.events.isEmpty)
+    }
+    await harness.crypto.setWrapError(nil)
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEligibilityMessage == nil)
+    #expect(model.state == .idle)
+  }
+
+  @Test func missingOwnerMailboxNeverCreatesAnUnprotectedCircle() async throws {
+    for resource in ["space", "epoch"] {
+      let harness = H()
+      let model = CircleManagementViewModel(service: harness.service, userDID: H.owner.didString())
+      await harness.crypto.setWrapError(CircleCryptoError.unavailable("labyrinth: not found: \(resource)"))
+      await model.prepareCreate(memberDIDs: [H.bob])
+      #expect(model.createEligibilityMessage == CircleManagementCopy.mailboxMissing)
+      await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.mailboxMissing)) {
+        _ = try await model.createCircle(
+          name: "Family", memberDIDs: [H.bob],
+          authorizeActivation: { Issue.record("No Space can be activated") }
+        )
+      }
+      #expect(await harness.transport.events.isEmpty)
+    }
+  }
+
   @Test func failedCreateCheckSaysJoinNotCarriedOver() async throws {
     let h = H()
     await h.crypto.setFailingVersions([1])
@@ -1483,6 +1588,7 @@ struct EncryptedCircleManagementTests {
     let coordinator = CircleAppViewAuthCoordinator()
 
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.beginAuthorizationForTesting(did: did)
     coordinator.complete(callback: callbackURL, expectedDID: did)
 
     await h.transport.setRoster(H.plaintextCircle.uri, [H.bob])

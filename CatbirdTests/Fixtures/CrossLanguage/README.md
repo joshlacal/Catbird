@@ -16,12 +16,13 @@ material. It must never be copied anywhere outside a test-fixtures directory.
 
 ## Refresh procedure
 
-1. Regenerate on the Rust side (only when the record shapes change):
-   `cd catbird-mls && CATBIRD_REGEN_FIXTURES=1 cargo test --test circles_cross_language regenerate_cross_language_fixtures`
+Start in the Catbird repository root with `catbird-mls` beside it.
+
+1. When the record shapes change, regenerate on the Rust side in a subshell:
+   `(cd ../catbird-mls && CATBIRD_REGEN_FIXTURES=1 cargo test --test circles_cross_language regenerate_cross_language_fixtures)`
 2. Copy the four files here unchanged (no reformatting; the tests compare bytes):
    `cp ../catbird-mls/tests/fixtures/rust_{circle_key_record,circle_post_record,author_mailbox_keys,cross_language_manifest_TEST_ONLY}.json CatbirdTests/Fixtures/CrossLanguage/`
-3. Update the catbird-mls revision above and run
-   `xcodebuild test ... -only-testing:CatbirdTests/CrossLanguageFixtureTests`.
+3. Update the recorded Rust revision and fixture checksums. Run the simulator test command in the [contribution guide](../../../CONTRIBUTING.md#check-a-change) with `-only-testing:CatbirdTests/CrossLanguageFixtureTests`.
 
 SHA-256 at copy time:
 

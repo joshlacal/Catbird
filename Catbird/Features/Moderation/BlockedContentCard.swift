@@ -19,7 +19,7 @@ struct BlockedContentCard: View {
   /// URI of the blocked post, when the surface has one (nil for profile use).
   private let postUri: EquatableBox<ATProtocolURI>?
   let variant: Variant
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
@@ -34,7 +34,7 @@ struct BlockedContentCard: View {
     authorDid: String,
     postUri: ATProtocolURI?,
     variant: Variant,
-    path: Binding<NavigationPath>
+    path: Binding<CatbirdNavigationPath>
   ) {
     self.relationship = relationship
     self.authorDid = authorDid
@@ -142,15 +142,20 @@ struct BlockedContentCard: View {
       defer { cardState.isUnblocking = false }
       do {
         // Tombstone stays until the mutation succeeds — no optimistic reveal.
-        try await appState.unblock(did: authorDid)
+        guard try await appState.unblock(did: authorDid) else { return }
         withoutRevealAnimation {
           cardState.unblockSucceeded = true
         }
         invalidateFeedRowHeight?()
       } catch {
         Self.logger.error("unblock failed: \(error.localizedDescription)")
-        appState.toastManager.show(ToastItem(
-          message: "Couldn’t unblock this account. Try again.", icon: "exclamationmark.triangle.fill"))
+        appState.toastManager.showError(
+          error,
+          action: String(
+            localized: "unblock this account",
+            comment: "Action phrase when unblocking an account fails."
+          )
+        )
       }
     }
   }
@@ -226,7 +231,7 @@ private struct BlockedContentCompactRow: View {
   let text: String
   /// The post whose thread a tap opens; nil when this direction offers no action.
   let tapTarget: EquatableBox<ATProtocolURI>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   var body: some View {
@@ -273,7 +278,7 @@ private struct BlockedContentFullCard: View {
   let isUnblocking: Bool
   let unblockSucceeded: Bool
   @Binding var showIdentifier: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let onReveal: () -> Void
   let onUnblock: () -> Void
 
@@ -336,7 +341,7 @@ private struct BlockedContentIdentityRow: View {
   let identity: BlockedAuthorIdentity?
   let hydrationSettled: Bool
   @Binding var showIdentifier: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -451,7 +456,7 @@ private struct BlockedContentActionRow: View {
   let isRevealing: Bool
   let isUnblocking: Bool
   let unblockSucceeded: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let onReveal: () -> Void
   let onUnblock: () -> Void
 
@@ -511,7 +516,7 @@ private struct BlockedContentRevealedPost: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let unblockSucceeded: Bool
   @Binding var revealedPost: EquatableBox<AppBskyFeedDefs.PostView>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -589,7 +594,7 @@ private enum BlockedContentCardPreviewStubs {
 
 private struct BlockedContentCardVariantPreview: View {
   let variant: BlockedContentCard.Variant
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
 
   var body: some View {
     ScrollView {
@@ -620,6 +625,7 @@ private struct BlockedContentCardVariantPreview: View {
   }
 }
 
+#if DEBUG
 #Preview("Thread variant") {
   BlockedContentCardVariantPreview(variant: .thread)
     .previewWithAuthenticatedState()
@@ -639,3 +645,4 @@ private struct BlockedContentCardVariantPreview: View {
   BlockedContentCardVariantPreview(variant: .anchor)
     .previewWithAuthenticatedState()
 }
+#endif

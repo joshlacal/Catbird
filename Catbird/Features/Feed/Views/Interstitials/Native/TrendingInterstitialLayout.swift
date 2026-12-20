@@ -22,7 +22,7 @@ enum TrendingInterstitialMetrics {
   static let topicCardVerticalPadding: CGFloat = 9     // Spacing.md
   static let topicCardCornerRadius: CGFloat = 9        // Size.radiusMD
   static let topicStackSpacing: CGFloat = 6       // card VStack and row HStack spacing Spacing.sm
-  static let topicTitleSpacing: CGFloat = 3       // category/title VStack spacing Spacing.xs
+    static let topicTitleSpacing = Space.xs
   static let mediaFanSize = CGSize(width: 108, height: 86)
   static let mediaCardSize = CGSize(width: 62, height: 72)
   static let mediaCardCornerRadius: CGFloat = 7
@@ -61,18 +61,35 @@ struct TrendingInterstitialLayoutInput: Hashable, @unchecked Sendable {
 
   let width: CGFloat
   let typography: TrendingInterstitialTypography
+  let topicsHeading: String
   /// Shown topic cards; empty when the topics section is hidden.
   let topics: [Topic]
   let videos: Videos
 
+  init(
+    width: CGFloat,
+    typography: TrendingInterstitialTypography,
+    topicsHeading: String = TrendingInterstitialLayoutEngine.topicsHeading,
+    topics: [Topic],
+    videos: Videos
+  ) {
+    self.width = width
+    self.typography = typography
+    self.topicsHeading = topicsHeading
+    self.topics = topics
+    self.videos = videos
+  }
+
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.width == rhs.width && lhs.typography.generationKey == rhs.typography.generationKey
+      && lhs.topicsHeading == rhs.topicsHeading
       && lhs.topics == rhs.topics && lhs.videos == rhs.videos
   }
 
   func hash(into hasher: inout Hasher) {
     hasher.combine(width)
     hasher.combine(typography.generationKey)
+    hasher.combine(topicsHeading)
     hasher.combine(topics)
     hasher.combine(videos)
   }
@@ -221,6 +238,9 @@ enum TrendingInterstitialLayoutEngine {
   static var topicsHeading: String {
     String(localized: "Trending on Bluesky", comment: "Section heading for trending topics in the feed")
   }
+  static var communitiesTopicsHeading: String {
+    String(localized: "Trending in Your Communities", comment: "Section heading for localized community trending topics in the feed")
+  }
   static var videosHeading: String {
     String(localized: "Trending Videos", comment: "Section heading for trending videos in the feed")
   }
@@ -235,7 +255,7 @@ enum TrendingInterstitialLayoutEngine {
     var y = m.verticalPadding
 
     let header = sectionHeader(
-      title: topicsHeading, actionSize: CGSize(width: m.optionsButtonSide, height: m.optionsButtonSide),
+      title: input.topicsHeading, actionSize: CGSize(width: m.optionsButtonSide, height: m.optionsButtonSide),
       width: input.width, typography: t)
     let headerLayout = header.offset(by: y)
     y += header.height
@@ -282,7 +302,7 @@ enum TrendingInterstitialLayoutEngine {
       break
     case .cards(let count):
       y += m.sectionSpacing
-      let action = openVideosActionSize(width: input.width, typography: t)
+        let action = openVideosActionSize(typography: t)
       let videos = sectionHeader(title: videosHeading, actionSize: action, width: input.width, typography: t)
       videosHeader = videos.offset(by: y)
       y += videos.height + m.videosStackSpacing
@@ -293,7 +313,7 @@ enum TrendingInterstitialLayoutEngine {
       y += videoCardSize.height
     case .empty(let message):
       y += m.sectionSpacing
-      let action = openVideosActionSize(width: input.width, typography: t)
+        let action = openVideosActionSize(typography: t)
       let videos = sectionHeader(title: videosHeading, actionSize: action, width: input.width, typography: t)
       videosHeader = videos.offset(by: y)
       y += videos.height + m.videosStackSpacing
@@ -360,10 +380,10 @@ enum TrendingInterstitialLayoutEngine {
   }
 
   /// "Open The Vids" label plus the small disclosure chevron, at least 44pt tall.
-  static func openVideosActionSize(width: CGFloat, typography t: TrendingInterstitialTypography) -> CGSize {
+    static func openVideosActionSize(typography style: TrendingInterstitialTypography) -> CGSize {
     let m = TrendingInterstitialMetrics.self
-    let text = TrendingInterstitialText.singleLineSize(openVideosText(typography: t), scale: t.displayScale)
-    let glyph = t.disclosureGlyphSize
+      let text = TrendingInterstitialText.singleLineSize(openVideosText(typography: style), scale: style.displayScale)
+      let glyph = style.disclosureGlyphSize
     return CGSize(
       width: text.width + m.disclosureSpacing + glyph.width,
       height: max(m.minimumActionHeight, text.height, glyph.height))
@@ -384,7 +404,7 @@ enum TrendingInterstitialLayoutEngine {
         kerning: 0),
       topic.description.map {
         TrendingInterstitialText.attributed(
-          $0, font: t.subheadline, color: .secondaryLabel, lineSpacing: t.roleLineSpacing,
+            $0, font: t.subheadline, color: .secondaryLabel, lineSpacing: t.topicDescriptionLineSpacing,
           lineHeightFactor: t.lineHeightFactor, kerning: t.kerning)
       },
       topic.postCountText.map {

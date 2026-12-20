@@ -14,7 +14,6 @@ import Foundation
 import OSLog
 import Petrel
 
-@available(iOS 18.0, *)
 actor SpotlightEntityDonator {
   static let shared: SpotlightEntityDonator = {
     let donator = SpotlightEntityDonator()
@@ -81,6 +80,19 @@ actor SpotlightEntityDonator {
   }
 
   private init() {}
+
+  /// The system Spotlight index, or nil inside a test host. A unit-test host must not write the
+  /// device-wide index, and on hosted CI simulators each CoreSpotlight call can block for minutes,
+  /// which stalled every account sign-out and erasure test past its time limit.
+  private static var systemIndex: CSSearchableIndex? {
+    isTestHost ? nil : CSSearchableIndex.default()
+  }
+
+  private static let isTestHost: Bool = {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["XCTestConfigurationFilePath"] != nil
+      || environment["XCTestSessionIdentifier"] != nil
+  }()
 
   // MARK: - Posts
 
@@ -218,7 +230,7 @@ actor SpotlightEntityDonator {
       return
     }
     do {
-      try await CSSearchableIndex.default().deleteAppEntities(ofType: PostEntity.self)
+      try await Self.systemIndex?.deleteAppEntities(ofType: PostEntity.self)
       defaults.set(Self.postIndexScopeVersion, forKey: Self.postIndexScopeKey)
       // Index mutations are serialized; forget old dedup entries so a later donation
       // can repopulate the index under its current access and moderation policy.
@@ -324,12 +336,12 @@ actor SpotlightEntityDonator {
 
   private func removeIndexedEntities() async {
     do {
-      try await CSSearchableIndex.default().deleteAppEntities(ofType: PostEntity.self)
+      try await Self.systemIndex?.deleteAppEntities(ofType: PostEntity.self)
     } catch {
       logger.warning("Spotlight post removal failed: \(error.localizedDescription)")
     }
     do {
-      try await CSSearchableIndex.default().deleteAppEntities(ofType: ProfileEntity.self)
+      try await Self.systemIndex?.deleteAppEntities(ofType: ProfileEntity.self)
     } catch {
       logger.warning("Spotlight profile removal failed: \(error.localizedDescription)")
     }
@@ -372,7 +384,7 @@ actor SpotlightEntityDonator {
       let chunk = Array(fresh[i..<min(i + batchLimit, fresh.count)])
       var indexed = false
       do {
-        try await CSSearchableIndex.default().indexAppEntities(chunk)
+        try await Self.systemIndex?.indexAppEntities(chunk)
         indexed = true
       } catch {
         logger.warning("Spotlight donation failed for \(chunk.count) entities: \(error.localizedDescription)")

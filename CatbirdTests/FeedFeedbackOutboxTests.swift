@@ -274,6 +274,49 @@ struct FeedFeedbackOutboxTests {
     try await harness.work.drain(timeout: .seconds(1))
   }
 
+  @Test("Scoped flush sends only the target feed and keeps unrelated feeds queued")
+  func scopedFlushSendsOnlyTargetFeed() async throws {
+    let harness = ManagerHarness(accountDID: "did:plc:alice")
+    let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
+    harness.manager.sendShowMore(postURI: post, target: Self.feedA, feedContext: "ctx|a", reqId: "req|1")
+    harness.manager.trackPostSeen(postURI: post, target: Self.feedB)
+
+    await harness.manager.flushInteractions(forFeedURI: Self.feedA.feedURI)
+
+    #expect(harness.sent.map { $0.destination } == [
+      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA)
+    ])
+
+    await harness.manager.flushInteractions()
+
+    #expect(harness.sent.map { $0.destination } == [
+      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedA),
+      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
+    ])
+  }
+
+  @Test("Scoped flush returns immediately when the target feed has no queued interactions")
+  func scopedFlushReturnsImmediatelyWhenTargetFeedIsEmpty() async throws {
+    let gate = SendGate()
+    let harness = ManagerHarness(accountDID: "did:plc:alice", gate: gate)
+    let post = try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/one")
+    harness.manager.trackPostSeen(postURI: post, target: Self.feedB)
+
+    await harness.manager.flushInteractions(forFeedURI: Self.feedA.feedURI)
+
+    #expect(harness.sent.isEmpty)
+    #expect(gate.batches.isEmpty)
+
+    let fullFlush = Task { await harness.manager.flushInteractions() }
+    await gate.waitUntilStarted()
+    gate.release()
+    await fullFlush.value
+
+    #expect(harness.sent.map { $0.destination } == [
+      FeedFeedbackDestination(accountDID: "did:plc:alice", target: Self.feedB)
+    ])
+  }
+
   // MARK: - Helpers
 
   private enum FakeFailure: Error { case unacknowledged }

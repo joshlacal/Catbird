@@ -1,0 +1,13 @@
+# False-positive synthetic test fixture JWTs in MLSImageAttachmentPipelineTests.swift
+# (replaced with low-entropy stubs in the subsequent commit)
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:827
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:929
+db1834ca61db26a117cf26c753ba7385d825ccf1:CatbirdTests/MLSImageAttachmentPipelineTests.swift:generic-api-key:932
+
+# False-positive synthetic test fixture strings in PR #332 and PR #368 ancestor commits
+# (remediated in the merge/integration commits while preserving 2-parent merge ancestry)
+7b7b629fa622673795cb97aeb126c6ef459d3abd:CatbirdTests/DiagnosticsBundleBuilderTests.swift:generic-api-key:33
+7b7b629fa622673795cb97aeb126c6ef459d3abd:CatbirdTests/DiagnosticsBundleBuilderTests.swift:jwt:35
+7b7b629fa622673795cb97aeb126c6ef459d3abd:CatbirdTests/DiagnosticsBundleBuilderTests.swift:jwt:36
+e8f1de30acc888e37f512cef4c688dded041c54a:CatbirdTests/ComposerOutboxTests.swift:generic-api-key:127
+e8f1de30acc888e37f512cef4c688dded041c54a:CatbirdTests/ComposerOutboxTests.swift:generic-api-key:197

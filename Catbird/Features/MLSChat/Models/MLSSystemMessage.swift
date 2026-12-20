@@ -20,6 +20,8 @@ enum SystemMessageType: String, Codable, Sendable {
   case groupCreated = "group_created"
   case adminPromoted = "admin_promoted"
   case deviceAdded = "device_added"
+  case unexpectedOwnLeafAdded = "unexpected_own_leaf_added"
+  case peerIdentityKeyChanged = "peer_identity_key_changed"
   case groupReset = "group_reset"
   case infoMessage = "info_message"
 }
@@ -160,6 +162,30 @@ extension MLSSystemMessage {
       }
       return String(localized: "A new device was added", comment: "System message when a new device is added to the conversation")
 
+    case .unexpectedOwnLeafAdded:
+      if let infoText, !infoText.isEmpty {
+        return String(
+          localized: "An unrecognized device on your account (\(infoText)) joined this conversation",
+          comment: "Inline security system message when an unrecognized own-account device leaf joins a conversation."
+        )
+      }
+      return String(
+        localized: "An unrecognized device on your account joined this conversation",
+        comment: "Inline security system message when an unrecognized own-account device leaf joins a conversation."
+      )
+
+    case .peerIdentityKeyChanged:
+      if let target = targetDisplayName {
+        return String(
+          localized: "\(target)’s safety key changed",
+          comment: "Inline security system message when a peer's identity/safety key changes."
+        )
+      }
+      return String(
+        localized: "A participant’s safety key changed",
+        comment: "Inline security system message when a participant's identity/safety key changes."
+      )
+
     case .groupReset:
       if actorIsCurrentUser {
         if let infoText, !infoText.isEmpty {
@@ -205,6 +231,10 @@ extension MLSSystemMessage {
       return "star.circle"
     case .deviceAdded:
       return "laptopcomputer.and.iphone"
+    case .unexpectedOwnLeafAdded:
+      return "exclamationmark.shield.fill"
+    case .peerIdentityKeyChanged:
+      return "key.viewfinder"
     case .groupReset:
       return "arrow.triangle.2.circlepath.circle"
     case .infoMessage:

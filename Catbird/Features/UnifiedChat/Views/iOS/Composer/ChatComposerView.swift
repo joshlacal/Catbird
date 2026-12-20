@@ -77,6 +77,15 @@ final class ChatComposerView: UIView {
   /// Change through `setMode(_:animated:)`, which also swaps the visible panel.
   internal(set) var mode: ComposerMode = .compose
 
+  /// Colours the attachment menu drawn over the keyboard, which lives outside the app's
+  /// views and inherits no theme.
+  weak var themeManager: ThemeManager?
+
+  let keyboardMenu = KeyboardMenuController()
+  /// Whether the glass menu over the keyboard is open. The plus button steps aside
+  /// meanwhile, since the menu grows out of it.
+  var isKeyboardMenuOpen = false
+
   // MARK: - Subviews
 
   let glassView = ChatComposerGlass.makeView()
@@ -105,6 +114,11 @@ final class ChatComposerView: UIView {
   private var minimumTextHeight = ChatComposerEditorMetrics.floorHeight
   private var maximumTextHeight = ChatComposerEditorMetrics.floorHeight * 3
   private var wasTyping = false
+  private var restingWidthConstraints: [NSLayoutConstraint] = []
+  private var expandedWidthConstraints: [NSLayoutConstraint] = []
+  /// Whether the glass spans the full width (the keyboard is up) rather than
+  /// matching the thread reply bar's resting width.
+  private(set) var isExpanded = false
   var voiceGesture = ChatComposerVoiceGesture()
   var voicePressOrigin: CGPoint = .zero
   var voiceRecordingStart: Date?
@@ -216,10 +230,10 @@ final class ChatComposerView: UIView {
       controlInsetConstraints.append(bottom)
     }
 
-    NSLayoutConstraint.activate(controlInsetConstraints + [
+    restingWidthConstraints = ChatComposerGlass.horizontalConstraints(for: glassView, in: self)
+    expandedWidthConstraints = ChatComposerGlass.expandedHorizontalConstraints(for: glassView, in: self)
+    NSLayoutConstraint.activate(controlInsetConstraints + restingWidthConstraints + [
       glassView.topAnchor.constraint(equalTo: topAnchor, constant: Space.xs),
-      glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.md),
-      glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.md),
       glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
 
       columnStack.topAnchor.constraint(equalTo: content.topAnchor, constant: verticalPadding),
@@ -288,6 +302,12 @@ final class ChatComposerView: UIView {
     updateTextHeight(animated: false)
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // The glass menu is drawn in another window; it must not outlive the composer.
+    if window == nil { keyboardMenu.tearDown() }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     ChatComposerGlass.applyCornerRadius(to: glassView)
@@ -301,6 +321,24 @@ final class ChatComposerView: UIView {
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     ).height
+  }
+
+  // MARK: - Width
+
+  /// Switches the glass between its resting width and the full width it takes
+  /// while the keyboard is up. The caller animates the superview's layout so
+  /// the glass morphs with the keyboard.
+  func setExpanded(_ expanded: Bool) {
+    guard expanded != isExpanded else { return }
+    isExpanded = expanded
+    if expanded {
+      NSLayoutConstraint.deactivate(restingWidthConstraints)
+      NSLayoutConstraint.activate(expandedWidthConstraints)
+    } else {
+      NSLayoutConstraint.deactivate(expandedWidthConstraints)
+      NSLayoutConstraint.activate(restingWidthConstraints)
+    }
+    setNeedsLayout()
   }
 
   // MARK: - Height Changes

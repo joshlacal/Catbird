@@ -14,6 +14,12 @@ enum GlitchTipEventSanitizer {
     if let fixture = event.tags?["telemetry.fixture"], ["handled", "native-crash"].contains(fixture) {
       tags["telemetry.fixture"] = fixture
     }
+    // A failed gateway sign-in keeps its class and code, and only values that type can produce.
+    for key in [GatewaySignInFailureClass.classTag, GatewaySignInFailureClass.codeTag] {
+      if let value = event.tags?[key], GatewaySignInFailureClass.isReportable(tag: key, value: value) {
+        tags[key] = value
+      }
+    }
     event.tags = tags
     event.message = SentryMessage(formatted: event.exceptions?.isEmpty == false
       ? "Catbird exception" : "Catbird handled diagnostic")

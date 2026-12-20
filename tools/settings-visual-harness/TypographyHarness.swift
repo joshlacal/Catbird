@@ -15,27 +15,27 @@ struct TypographyHarness: App {
   var body: some Scene {
     WindowGroup {
       ScrollView {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.section) {
+        VStack(alignment: .leading, spacing: 24) {
           Text("Catbird typography fixture").font(.headline)
           Text("Production helpers · \(mode)").font(.caption).foregroundStyle(.secondary)
-          Text("Support Catbird").designTitle2()
+          Text("Support Catbird").appFont(AppTextRole.title2)
           Text("Leave an optional tip to support Catbird's development. Thanks for your support!")
-            .designBody()
+            .appFont(AppTextRole.body)
           Divider()
-          VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-            Text("Maya Chen and the local community").designCallout()
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Maya Chen and the local community").appFont(AppTextRole.callout)
             Text("A longer message preview should remain readable when the preferred text size changes.")
-              .designFootnote()
-            Text("Yesterday · Message preview").designCaption().foregroundStyle(.secondary)
+              .appFont(AppTextRole.footnote)
+            Text("Yesterday · Message preview").appFont(AppTextRole.caption).foregroundStyle(.secondary)
           }
           Divider()
-          Text("Unable to load support options").designHeadline()
-          Text("Please try again when you're connected.").designBodyLarge()
+          Text("Unable to load support options").appFont(AppTextRole.headline)
+          Text("Please try again when you're connected.").appFont(AppTextRole.body)
           Button("Try Again") { result = runMeasurements() }
             .buttonStyle(.borderedProminent)
           Text(result).font(.caption).foregroundStyle(.secondary)
         }
-        .padding(DesignTokens.Spacing.xl)
+        .padding(20)
       }
       .background(Color(uiColor: .systemBackground))
       .fontManager(manager)
@@ -84,14 +84,14 @@ struct TypographyHarness: App {
 
   @ViewBuilder static func styled(_ value: String, role: String) -> some View {
     switch role {
-    case "title1": Text(value).designTitle1()
-    case "title2": Text(value).designTitle2()
-    case "headline": Text(value).designHeadline()
-    case "body": Text(value).designBody()
-    case "bodyLarge": Text(value).designBodyLarge()
-    case "callout": Text(value).designCallout()
-    case "caption": Text(value).designCaption()
-    default: Text(value).designFootnote()
+    case "title1": Text(value).appFont(AppTextRole.title1)
+    case "title2": Text(value).appFont(AppTextRole.title2)
+    case "headline": Text(value).appFont(AppTextRole.headline)
+    case "body": Text(value).appFont(AppTextRole.body)
+    case "bodyLarge": Text(value).appFont(AppTextRole.body)
+    case "callout": Text(value).appFont(AppTextRole.callout)
+    case "caption": Text(value).appFont(AppTextRole.caption)
+    default: Text(value).appFont(AppTextRole.footnote)
     }
   }
 

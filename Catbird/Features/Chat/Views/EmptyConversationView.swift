@@ -14,7 +14,9 @@ struct EmptyConversationView: View {
   }
 }
 
+#if DEBUG
 #Preview("EmptyConversationView") {
   EmptyConversationView()
     .previewWithAuthenticatedState()
 }
+#endif

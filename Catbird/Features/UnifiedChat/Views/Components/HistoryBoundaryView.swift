@@ -3,7 +3,6 @@ import SwiftUI
 /// Tappable inline pill indicating the user's MLS history boundary.
 /// Explains why earlier messages aren't decryptable and offers a backup-restore
 /// shortcut when encrypted chat backups are available.
-@available(iOS 16.0, macOS 13.0, *)
 struct HistoryBoundaryView: View {
   @Environment(\.catbirdTheme) private var theme
   let text: String

@@ -17,7 +17,7 @@ public struct VideoFeedView: View {
 
   public let feedURI: String
   public let initialPost: AppBskyFeedDefs.PostView?
-  @Binding public var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
@@ -45,14 +45,14 @@ public struct VideoFeedView: View {
   private var contentVisibilityObserver: ((VideoFeedItem) -> Void)?
   @Environment(\.moderationPolicy) private var moderationPolicy
 
-  public init(
+  init(
     feedURI: String = VideoFeedView.thevidsURI,
     initialPost: AppBskyFeedDefs.PostView? = nil,
-    path: Binding<NavigationPath>? = nil
+    path: Binding<CatbirdNavigationPath>? = nil
   ) {
     self.feedURI = feedURI
     self.initialPost = initialPost
-    self._path = path ?? .constant(NavigationPath())
+    self._path = path ?? .constant(CatbirdNavigationPath())
   }
 
   /// Exercise the production fetch/publication/remount path with local players.
@@ -758,6 +758,11 @@ private struct VideoFeedItemView: View {
         canQuote: !(item.post.viewer?.embeddingDisabled ?? false) && isValidShareOrigin,
         canSendViaChat: appState.isAuthenticated && isValidShareOrigin,
         shareURL: shareURL,
+        sharePost: { item.post },
+        onShareMessages: {
+          guard let sceneContext, isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+        },
         onSendViaChat: {
           guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -765,6 +770,17 @@ private struct VideoFeedItemView: View {
         onCopyLink: {
           guard isValidShareOrigin, let url = shareURL else { return }
           PostShareDestination.copyLink(url, appState: appState)
+        },
+        onImageShare: {
+          guard let sceneContext, isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .image, sceneContext: sceneContext)
+        },
+        canShareImage: {
+          #if os(iOS)
+            isValidShareOrigin && PostImagePolicy.canShare(item.post, appState: appState)
+          #else
+            false
+          #endif
         },
         onNativeShare: {
           guard let sceneContext, isValidShareOrigin else { return }
@@ -1075,8 +1091,12 @@ struct VideoFeedSecondaryActions {
   let canQuote: Bool
   let canSendViaChat: Bool
   let shareURL: URL?
+  let sharePost: @MainActor () -> AppBskyFeedDefs.PostView
+  let onShareMessages: @MainActor () -> Void
   let onSendViaChat: () -> Void
   let onCopyLink: () -> Void
+  let onImageShare: () -> Void
+  let canShareImage: () -> Bool
   let onNativeShare: () -> Void
   let onToggleBookmark: () -> Void
   let onQuotePost: () -> Void
@@ -1163,6 +1183,8 @@ struct VideoFeedReactionControls: View {
 }
 
 private struct VideoFeedShareMenuButton: View {
+  @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   let actions: VideoFeedSecondaryActions
 
   var body: some View {
@@ -1172,6 +1194,10 @@ private struct VideoFeedShareMenuButton: View {
         Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
       }
       .disabled(!actions.canSendViaChat)
+        if let sceneContext, actions.shareURL != nil {
+          PostShareShortcuts(
+            post: actions.sharePost(), appState: appState, scene: sceneContext, showMessages: actions.onShareMessages)
+        }
       #endif
 
       Button(action: actions.onCopyLink) {
@@ -1180,6 +1206,9 @@ private struct VideoFeedShareMenuButton: View {
       .disabled(actions.shareURL == nil)
 
       #if os(iOS)
+        if actions.canShareImage() {
+          Button("Share as Image", systemImage: "photo", action: actions.onImageShare)
+        }
       Button(action: actions.onNativeShare) {
         Label("More…", systemImage: "square.and.arrow.up")
       }

@@ -56,6 +56,8 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var startedRequests: Set<UUID> = []
   @ObservationIgnored private var inFlightGeneratorPrefetchURIs: Set<String> = []
   @ObservationIgnored private var generatorPrefetchTasks: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var clusterTrendSampleURIs: [String: [ATProtocolURI]] = [:]
+  @ObservationIgnored private var previewBatchInFlight: [String: Task<Void, Never>] = [:]
   @ObservationIgnored let prefetchCoordinator = TopicPreviewPrefetchCoordinator()
   /// Trend art is above-the-fold discovery content; warm it ahead of ordinary low-priority prefetch.
   @ObservationIgnored private let imagePrefetcher: ImagePrefetcher = {
@@ -138,6 +140,7 @@ final class TrendingTopicMediaStore {
   deinit {
     for request in requests.values { request.cancel() }
     for task in generatorPrefetchTasks.values { task.cancel() }
+    for task in previewBatchInFlight.values { task.cancel() }
     if let graphObserver { NotificationCenter.default.removeObserver(graphObserver) }
     if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
     if let inactivityObserver { NotificationCenter.default.removeObserver(inactivityObserver) }
@@ -214,8 +217,57 @@ final class TrendingTopicMediaStore {
   private func cancelRequests() {
     for request in requests.values { request.cancel() }
     for task in generatorPrefetchTasks.values { task.cancel() }
+    for task in previewBatchInFlight.values { task.cancel() }
     generatorPrefetchTasks.removeAll()
     inFlightGeneratorPrefetchURIs.removeAll()
+    previewBatchInFlight.removeAll()
+  }
+
+  func registerClusterTrendSampleURIs(_ uris: [ATProtocolURI], for key: String) {
+    guard !key.isEmpty, !uris.isEmpty else { return }
+    var seen = Set<String>()
+    var bounded: [ATProtocolURI] = []
+    bounded.reserveCapacity(min(10, uris.count))
+    for uri in uris {
+      let raw = uri.uriString()
+      guard seen.insert(raw).inserted else { continue }
+      bounded.append(uri)
+      if bounded.count == 10 { break }
+    }
+    guard !bounded.isEmpty else { return }
+    if clusterTrendSampleURIs.count >= 100 && clusterTrendSampleURIs[key] == nil {
+      clusterTrendSampleURIs.removeAll(keepingCapacity: true)
+    }
+    clusterTrendSampleURIs[key] = bounded
+  }
+
+  func registerClusterTrends(_ trends: [ClusterTrendItem]) {
+    for trend in trends {
+      let uris = trend.resolvedSamplePostURIs
+      if !uris.isEmpty {
+        registerClusterTrendSampleURIs(uris, for: trend.resolvedFeedURIString)
+      }
+    }
+  }
+
+  func sampleURIs(for key: String) -> [ATProtocolURI] {
+    clusterTrendSampleURIs[key] ?? []
+  }
+
+  func previewBatchTask(for cacheKey: String) -> Task<Void, Never>? {
+    previewBatchInFlight[cacheKey]
+  }
+
+  func setPreviewBatchTask(_ task: Task<Void, Never>, for cacheKeys: [String]) {
+    for key in cacheKeys {
+      previewBatchInFlight[key] = task
+    }
+  }
+
+  func clearPreviewBatchTask(for cacheKeys: [String]) {
+    for key in cacheKeys {
+      previewBatchInFlight.removeValue(forKey: key)
+    }
   }
 
   /// Deduplicates candidate feed URIs against already-cached and in-flight prefetches,
@@ -470,12 +522,17 @@ final class TrendingTopicMediaStore {
 enum TrendingTopicImageRequests {
   /// Matches frozen Nuke's TaskLoadImageKey, including ordered processor identities.
   struct Identity: Hashable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let imageID: String?
     let cachePolicy: URLRequest.CachePolicy
     let allowsCellularAccess: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let scale: Float
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let thumbnail: ImageRequest.ThumbnailOptions?
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let options: ImageRequest.Options
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let processors: [AnyHashable]
   }
 
@@ -550,13 +607,22 @@ extension AppState {
   }
 
   @MainActor
-  func loadTopicPreview(for link: String) async {
+  func loadTopicPreview(for link: String, sampleURIs: [ATProtocolURI]? = nil) async {
     guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, appSettings.showTrendingTopics, topicPreviewLabelerScopeIsCurrent,
           (try? preferencesManager.getLocalPreferences()) != nil,
-          let client = atProtoClient, let uri = TrendingTopicPreviewPolicy.feedURI(for: link) else { return }
+          let client = atProtoClient else { return }
+    let clusterTrendID = ClusterTrendItem.parseTrendFeedURI(link)
+    let globalFeedURI = clusterTrendID == nil ? TrendingTopicPreviewPolicy.feedURI(for: link) : nil
+    guard clusterTrendID != nil || globalFeedURI != nil else { return }
+    if let sampleURIs, clusterTrendID != nil, !sampleURIs.isEmpty {
+      trendingTopicMediaStore.registerClusterTrendSampleURIs(sampleURIs, for: link)
+    }
     let labelers = topicPreviewLabelers
     let viewerDID = userDID
     let cacheKey = labelers + "|" + link
+    if let inFlightBatch = trendingTopicMediaStore.previewBatchTask(for: cacheKey) {
+      await inFlightBatch.value
+    }
     if trendingTopicMediaStore.labelDefinitions(for: labelers) != nil,
        trendingTopicMediaStore.hasFreshEntry(for: cacheKey) {
       return
@@ -566,40 +632,177 @@ extension AppState {
       return
     }
     await withTopicPreviewAccountOperation {
-      await trendingTopicMediaStore.load(key: cacheKey, hydrate: { posts in
-        let uris = TrendingTopicPreviewPolicy.quotedPostURIs(in: posts)
-        guard !uris.isEmpty, self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
-              self.userDID == viewerDID, self.topicPreviewLabelers == labelers,
-              self.topicPreviewLabelerScopeIsCurrent else { return [] }
-        // Quote views omit thread-mute state. One bounded read resolves it under the same gate/header.
-        let result = try? await client.app.bsky.feed.getPosts(input: .init(uris: uris))
-        guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended, self.userDID == viewerDID,
-              self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
-              let (status, response) = result, status == 200 else { return [] }
-        return response?.posts ?? []
-      }) {
-        try Task.checkCancellation()
-        guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended, self.userDID == viewerDID else { throw CancellationError() }
-        // Reuse an already hydrated account feed when it has the default labeler scope.
-        // Custom labeler subscriptions need a new response with their accepted-labeler header.
-        if labelers.isEmpty, self.trendingTopicMediaStore.consumePrefetchedFeedReuse(for: link), let cached = await self.getPrefetchedFeed(.feed(uri)) {
-          return Array(cached.posts.prefix(30))
+      await trendingTopicMediaStore.load(
+        key: cacheKey,
+        hydrate: { posts in
+          await self.hydrateQuotedPreviewPosts(in: posts, client: client, viewerDID: viewerDID, labelers: labelers)
+        },
+        fetch: {
+          try await self.fetchTopicPreviewPosts(
+            link: link, sampleURIs: sampleURIs, client: client, viewerDID: viewerDID, labelers: labelers)
         }
-        try Task.checkCancellation()
-        guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended,
-              self.userDID == viewerDID else { throw CancellationError() }
-        let (status, response) = try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: 12))
-        guard self.trendingTopicMediaStore.isActive, !self.isAccountSwitchSuspended, self.userDID == viewerDID, self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent else { throw CancellationError() }
-        guard status == 200, let response else { throw FeedPreviewError.fetchFailed(status) }
-        return response.feed
+      )
+    }
+  }
+
+  /// Preview posts for one trend link: a cluster trend's samples or feed, else a Global trend feed.
+  @MainActor
+  private func fetchTopicPreviewPosts(
+    link: String,
+    sampleURIs: [ATProtocolURI]?,
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
+    try Task.checkCancellation()
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID else {
+      throw CancellationError()
+    }
+    if let trendID = ClusterTrendItem.parseTrendFeedURI(link) {
+      return try await fetchClusterTrendPreviewPosts(
+        trendID: trendID,
+        candidateURIs: sampleURIs ?? trendingTopicMediaStore.sampleURIs(for: link),
+        client: client,
+        viewerDID: viewerDID,
+        labelers: labelers
+      )
+    }
+    guard let uri = TrendingTopicPreviewPolicy.feedURI(for: link) else { throw CancellationError() }
+    return try await fetchGlobalTopicPreviewPosts(
+      uri: uri,
+      link: link,
+      client: client,
+      viewerDID: viewerDID,
+      labelers: labelers
+    )
+  }
+
+  /// Preview posts for a localized cluster trend: its sample posts when known, else its trend feed.
+  @MainActor
+  private func fetchClusterTrendPreviewPosts(
+    trendID: String,
+    candidateURIs: [ATProtocolURI],
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
+    if !candidateURIs.isEmpty {
+      let boundedURIs = Array(candidateURIs.prefix(10))
+      let postsByURI = try await fetchHydratedPostsByURI(
+        uris: boundedURIs,
+        client: client,
+        viewerDID: viewerDID,
+        labelers: labelers
+      )
+      return LiveCatbirdIntelligenceService.assembleOrderedFeedViewPosts(
+        orderedURIs: boundedURIs.map { $0.uriString() },
+        hydratedPostsByURI: postsByURI
+      )
+    }
+    let result = try await LiveCatbirdIntelligenceService.fetchClusterTrendFeedPosts(
+      client: client,
+      trendId: trendID,
+      limit: 12
+    )
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
+      topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent
+    else { throw CancellationError() }
+    return result.posts
+  }
+
+  /// Preview posts for a Global trend feed, reusing an already hydrated account feed when possible.
+  @MainActor
+  private func fetchGlobalTopicPreviewPosts(
+    uri: ATProtocolURI,
+    link: String,
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async throws -> [AppBskyFeedDefs.FeedViewPost] {
+    // Reuse an already hydrated account feed when it has the default labeler scope.
+    // Custom labeler subscriptions need a new response with their accepted-labeler header.
+    if labelers.isEmpty, trendingTopicMediaStore.consumePrefetchedFeedReuse(for: link),
+      let cached = await getPrefetchedFeed(.feed(uri))
+    {
+      return Array(cached.posts.prefix(30))
+    }
+    try Task.checkCancellation()
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended,
+      userDID == viewerDID
+    else { throw CancellationError() }
+    let (status, response) = try await BlueskyTopicsHeader.performFeed(feedURI: uri.uriString(), client: client) {
+      try await client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: 12))
+    }
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
+      topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent
+    else { throw CancellationError() }
+    guard status == 200, let response else { throw FeedPreviewError.fetchFailed(status) }
+    return response.feed
+  }
+
+  @MainActor
+  func hydrateQuotedPreviewPosts(
+    in posts: [AppBskyFeedDefs.FeedViewPost],
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async -> [AppBskyFeedDefs.PostView] {
+    let uris = TrendingTopicPreviewPolicy.quotedPostURIs(in: posts)
+    guard !uris.isEmpty, trendingTopicMediaStore.isActive, !Task.isCancelled, !isAccountSwitchSuspended,
+          userDID == viewerDID, topicPreviewLabelers == labelers,
+          topicPreviewLabelerScopeIsCurrent else { return [] }
+    // Quote views omit thread-mute state. One bounded read resolves it under the same gate/header.
+    let result = try? await client.app.bsky.feed.getPosts(input: .init(uris: uris))
+    guard trendingTopicMediaStore.isActive, !Task.isCancelled, !isAccountSwitchSuspended, userDID == viewerDID,
+          topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent,
+          let (status, response) = result, status == 200 else { return [] }
+    return response?.posts ?? []
+  }
+
+  @MainActor
+  func fetchHydratedPostsByURI(
+    uris: [ATProtocolURI],
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String
+  ) async throws -> [String: AppBskyFeedDefs.PostView] {
+    var deduplicated: [ATProtocolURI] = []
+    var seen = Set<String>()
+    for uri in uris {
+      let raw = uri.uriString()
+      if seen.insert(raw).inserted {
+        deduplicated.append(uri)
       }
     }
+    guard !deduplicated.isEmpty else { return [:] }
+    var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
+    hydratedByURI.reserveCapacity(deduplicated.count)
+    for start in stride(from: 0, to: deduplicated.count, by: 25) {
+      try Task.checkCancellation()
+      guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
+            topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent else {
+        throw CancellationError()
+      }
+      let chunk = Array(deduplicated[start..<min(start + 25, deduplicated.count)])
+      let (status, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: chunk))
+      guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, userDID == viewerDID,
+            topicPreviewLabelers == labelers, topicPreviewLabelerScopeIsCurrent else {
+        throw CancellationError()
+      }
+      guard (200..<300).contains(status), let output else {
+        throw FeedPreviewError.fetchFailed(status)
+      }
+      for post in output.posts {
+        hydratedByURI[post.uri.uriString()] = post
+      }
+    }
+    return hydratedByURI
   }
 
   /// Custom labels block previews until their labeler definitions are known; one shared,
   /// account-scoped request (the feed's own cache) resolves them for every trend.
   @MainActor
-  private func loadTopicPreviewLabelDefinitions(client: ATProtoClient) async {
+  func loadTopicPreviewLabelDefinitions(client: ATProtoClient) async {
     let labelers = topicPreviewLabelers
     guard trendingTopicMediaStore.labelDefinitions(for: labelers) == nil,
           let preferences = try? preferencesManager.getLocalPreferences() else { return }
@@ -636,6 +839,49 @@ extension AppState {
     prefetchTopicPreviews(links: trends.map(\.link), actors: actors, displayScale: displayScale, owner: owner)
   }
 
+  /// Hydrates visible cluster trends in batched `getPosts` calls (`<=25` URIs per call)
+  /// and runs the exact same moderation + Nuke bitmap retention pipeline as Global Trends.
+  @MainActor
+  func prefetchTopicPreviews(clusterTrends: [ClusterTrendItem], displayScale: CGFloat, owner: TopicPreviewPrefetchOwner) {
+    trendingTopicMediaStore.registerClusterTrends(clusterTrends)
+    guard trendingTopicMediaStore.isActive, !isAccountSwitchSuspended, appSettings.showTrendingTopics,
+          topicPreviewLabelerScopeIsCurrent, (try? preferencesManager.getLocalPreferences()) != nil,
+          let client = atProtoClient else { return }
+    let links = TopicPreviewPrefetchCoordinator.boundedLinks(clusterTrends.map(\.resolvedFeedURIString))
+    guard !links.isEmpty else { return }
+
+    let viewerDID = userDID
+    let labelers = topicPreviewLabelers
+    let revision = trendingTopicMediaStore.revision
+    let identity = topicPreviewPrefetchIdentity(links: links)
+
+    startClusterTopicPreviewBatch(clusterTrends, links: links, client: client, revision: revision)
+    startServerTopicPreviewBatch(links: links, client: client, revision: revision)
+
+    let coordinator = trendingTopicMediaStore.prefetchCoordinator
+    let started = coordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
+      guard let self, self.trendingTopicMediaStore.isActive, !Task.isCancelled else { return }
+      await self.loadTopicPreview(for: link)
+      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
+        self.userDID == viewerDID,
+        self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
+        self.trendingTopicMediaStore.revision == revision
+      else { return }
+      let artwork = await self.preselectTopicArtworkOffMain(for: link, actors: [])
+      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
+        self.userDID == viewerDID,
+        self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
+        self.trendingTopicMediaStore.revision == revision
+      else { return }
+      self.trendingTopicMediaStore.warmImages(
+        artwork.preview, participants: artwork.participants,
+        displayScale: displayScale, owner: owner)
+    }
+    if started {
+      trendingTopicMediaStore.resetImagePrefetch(owner: owner)
+    }
+  }
+
   @MainActor
   func prefetchTopicPreviews(
     links: [String],
@@ -649,6 +895,9 @@ extension AppState {
     let labelers = topicPreviewLabelers
     let revision = trendingTopicMediaStore.revision
     let identity = topicPreviewPrefetchIdentity(links: links)
+    if (try? preferencesManager.getLocalPreferences()) != nil, let client = atProtoClient {
+      startServerTopicPreviewBatch(links: links, client: client, revision: revision)
+    }
     let started = trendingTopicMediaStore.prefetchCoordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
       guard let self, self.trendingTopicMediaStore.isActive, !Task.isCancelled else { return }
       await self.loadTopicPreview(for: link)
@@ -679,98 +928,5 @@ extension AppState {
   @MainActor
   func cancelTopicPreviewPrefetch(owner: TopicPreviewPrefetchOwner) {
     trendingTopicMediaStore.cancelPrefetch(owner: owner)
-  }
-
-  /// Synchronously seeds a lightweight title/description placeholder for a trending topic
-  /// and returns its resolved feed generator `ATProtocolURI` if known without network I/O.
-  @MainActor
-  @discardableResult
-  func seedTrendingFeedPlaceholder(for trend: AppBskyUnspeccedDefs.TrendView) -> ATProtocolURI? {
-    guard let uri = TrendingTopicPreviewPolicy.feedURI(for: trend.link) else { return nil }
-    let trimmedDisplayName = trend.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-    let title = trimmedDisplayName.isEmpty ? trend.topic : trimmedDisplayName
-    let description = TrendingTopicPresentation.description(for: trend)
-    feedGeneratorInfoCache.seedPlaceholder(
-      FeedGeneratorPlaceholder(displayName: title, description: description),
-      forFeedURI: uri.uriString()
-    )
-    return uri
-  }
-
-  /// Synchronously seeds a title/description placeholder for a localized cluster trend feed
-  /// (`at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-<id>`) and returns its URI.
-  @MainActor
-  @discardableResult
-  func seedClusterTrendFeedPlaceholder(for trend: ClusterTrendItem) -> ATProtocolURI? {
-    guard let uri = trend.resolvedFeedURI else { return nil }
-    let title = trend.resolvedDisplayName
-    let description = TrendingTopicPresentation.description(for: trend)
-    feedGeneratorInfoCache.seedPlaceholder(
-      FeedGeneratorPlaceholder(displayName: title, description: description),
-      forFeedURI: uri.uriString()
-    )
-    return uri
-  }
-
-  @MainActor
-  func seedTrendingFeedPlaceholders(_ trends: [AppBskyUnspeccedDefs.TrendView]) {
-    for trend in trends {
-      _ = seedTrendingFeedPlaceholder(for: trend)
-    }
-  }
-
-  /// Seeds lightweight placeholders synchronously and prefetches full `GeneratorView`
-  /// metadata for all trending topic feeds in a single batched `getFeedGenerators` call.
-  @MainActor
-  func prefetchTrendingFeedGenerators(for trends: [AppBskyUnspeccedDefs.TrendView]) {
-    guard !trends.isEmpty else { return }
-    seedTrendingFeedPlaceholders(trends)
-    guard trendingTopicMediaStore.isActive,
-          !isAccountSwitchSuspended,
-          appSettings.showTrendingTopics,
-          let client = atProtoClient
-    else { return }
-
-    let candidateURIs = trends.compactMap { TrendingTopicPreviewPolicy.feedURI(for: $0.link) }
-    let missingURIs = trendingTopicMediaStore.beginGeneratorPrefetch(
-      uris: candidateURIs,
-      alreadyCached: { [weak self] uriString in
-        self?.feedGeneratorInfoCache.generator(for: uriString) != nil
-      }
-    )
-    guard !missingURIs.isEmpty else { return }
-
-    let viewerDID = userDID
-    let taskID = UUID()
-    let task = Task { @MainActor [weak self] in
-      defer {
-        self?.trendingTopicMediaStore.finishGeneratorPrefetch(uris: missingURIs, taskID: taskID)
-      }
-      guard let self,
-            !Task.isCancelled,
-            self.trendingTopicMediaStore.isActive,
-            !self.isAccountSwitchSuspended,
-            self.userDID == viewerDID
-      else { return }
-
-      await self.withTopicPreviewAccountOperation {
-        do {
-          let (status, output) = try await client.app.bsky.feed.getFeedGenerators(
-            input: .init(feeds: missingURIs)
-          )
-          guard !Task.isCancelled,
-                self.trendingTopicMediaStore.isActive,
-                !self.isAccountSwitchSuspended,
-                self.userDID == viewerDID,
-                status == 200,
-                let feeds = output?.feeds
-          else { return }
-          self.feedGeneratorInfoCache.store(feeds)
-        } catch {
-          // Non-fatal: placeholder title/description remains cached and FeedScreen fetches on open.
-        }
-      }
-    }
-    trendingTopicMediaStore.registerGeneratorPrefetchTask(task, id: taskID)
   }
 }

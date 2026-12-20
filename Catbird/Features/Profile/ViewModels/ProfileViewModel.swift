@@ -359,6 +359,10 @@ import AppKit
       let (responseCode, profileData) = try await client.app.bsky.actor.getProfile(
         input: .init(actor: try ATIdentifier(string: userDID))
       )
+      let cachedSpamLabels = await fetchCachedSpamLabelsIfLoaded(
+        responseCode: responseCode,
+        profileData: profileData
+      )
 
       await MainActor.run {
         // A cancelled load keeps the profile already shown, but must not leave the screen
@@ -368,17 +372,9 @@ import AppKit
           logger.debug("ProfileViewModel[\(self.instanceId)]: Task cancelled during profile load")
           return
         }
-        
+
         if responseCode == 200, let profile = profileData {
-          self.profile = profile
-          self.error = nil
-          if !self.hasMarkedOpenHeaderReady, let openSignpost = self.openSignpost {
-            self.hasMarkedOpenHeaderReady = true
-            PerformanceSignposts.profileOpenHeaderReady(id: openSignpost)
-          }
-          logger.debug("ProfileViewModel[\(self.instanceId)]: Successfully loaded profile for \(profile.handle)")
-          
-          self.applyDefaultTabForLoadedProfile()
+          self.applyLoadedProfile(profile, cachedSpamLabels: cachedSpamLabels, client: client)
         } else {
           // Petrel drops the XRPC error body, so map by status: getProfile answers 400 for
           // deactivated, suspended and unknown accounts.
@@ -424,6 +420,61 @@ import AppKit
     if isLabeler && selectedProfileTab == .posts {
       selectedProfileTab = .labelerInfo
     }
+  }
+
+  private func fetchCachedSpamLabelsIfLoaded(
+    responseCode: Int,
+    profileData: AppBskyActorDefs.ProfileViewDetailed?
+  ) async -> [ComAtprotoLabelDefs.Label]? {
+    guard responseCode == 200, let loaded = profileData else { return nil }
+    return await CatbirdSpamLabelHydrator.shared.cachedLabels(for: loaded.did.didString())
+  }
+
+  private func applyLoadedProfile(
+    _ profile: AppBskyActorDefs.ProfileViewDetailed,
+    cachedSpamLabels: [ComAtprotoLabelDefs.Label]?,
+    client: ATProtoClient
+  ) {
+    let resolvedDID = profile.did.didString()
+    let initialProfile: AppBskyActorDefs.ProfileViewDetailed
+    if let cachedSpamLabels, !cachedSpamLabels.isEmpty {
+      let key = CatbirdSpamLabelHydrator.canonicalActorDID(resolvedDID) ?? resolvedDID.lowercased()
+      initialProfile = CatbirdSpamLabelHydrator.hydrateProfile(profile, labelsByDID: [key: cachedSpamLabels])
+    } else {
+      initialProfile = profile
+    }
+    self.profile = initialProfile
+    self.error = nil
+    if !self.hasMarkedOpenHeaderReady, let openSignpost = self.openSignpost {
+      self.hasMarkedOpenHeaderReady = true
+      PerformanceSignposts.profileOpenHeaderReady(id: openSignpost)
+    }
+    logger.debug("ProfileViewModel[\(self.instanceId)]: Successfully loaded profile for \(profile.handle)")
+    self.applyDefaultTabForLoadedProfile()
+    if cachedSpamLabels == nil {
+      self.hydrateSpamLabelsInBackground(for: profile, client: client)
+    }
+  }
+
+  /// Hydrates Catbird anti-spam labels for the loaded profile without delaying header rendering.
+  private func hydrateSpamLabelsInBackground(
+    for loadedProfile: AppBskyActorDefs.ProfileViewDetailed,
+    client: ATProtoClient
+  ) {
+    let targetDID = loadedProfile.did.didString()
+    let task = Task { @MainActor [weak self] in
+      let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(
+        dids: [targetDID],
+        client: client
+      )
+      guard let self, !Task.isCancelled, !labelsByDID.isEmpty else { return }
+      guard let current = self.profile, current.did == loadedProfile.did else { return }
+      let hydrated = CatbirdSpamLabelHydrator.hydrateProfile(current, labelsByDID: labelsByDID)
+      if hydrated.labels?.count != current.labels?.count {
+        self.profile = hydrated
+      }
+    }
+    activeLoadTasks.insert(task)
   }
 
   /// Reloads the header once the AppView has had a moment to index a follow or unfollow, so
@@ -1012,11 +1063,92 @@ import AppKit
 
   // MARK: Update Profile
 
+  enum ProfileUpdateError: LocalizedError, Equatable, Sendable {
+    case invalidWebsiteURL
+
+    var errorDescription: String? {
+      switch self {
+      case .invalidWebsiteURL:
+        return String(
+          localized: "Enter a valid website URL (for example, https://example.com).",
+          comment: "Validation error when the profile website URL is malformed."
+        )
+      }
+    }
+  }
+
+  /// Normalizes a website string by trimming whitespace and prepending `"https://"` when no scheme
+  /// is present. Returns `nil` for empty or whitespace-only input.
+  nonisolated static func normalizedWebsite(_ raw: String) -> String? {
+    guard let trimmed = nilIfBlank(raw) else { return nil }
+    if trimmed.contains("://") || hasSchemePrefixWithoutSlashes(trimmed) {
+      return trimmed
+    }
+    return "https://\(trimmed)"
+  }
+
+  /// Parses and validates a website URL string into a `URI`.
+  /// Returns `nil` when `raw` is empty or whitespace-only; throws
+  /// `ProfileUpdateError.invalidWebsiteURL` when `raw` is non-blank and not a valid `http` or
+  /// `https` URL with a valid host.
+  nonisolated static func validatedWebsiteURI(from raw: String) throws -> URI? {
+    guard let trimmed = nilIfBlank(raw) else { return nil }
+    guard !trimmed.contains(where: \.isWhitespace) else {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+    guard let components = URLComponents(string: trimmed),
+          let scheme = components.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = components.host,
+          isValidWebsiteHost(host) else {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+    do {
+      return try URI(validating: trimmed)
+    } catch {
+      throw ProfileUpdateError.invalidWebsiteURL
+    }
+  }
+
+  func loadProfileLinks() async throws -> ProfileLinkChanges {
+    guard let client, let owner = currentUserDID, isCurrentUser,
+      try await client.getDid() == owner
+    else { throw ProfileLinkError.changed }
+    let (status, output) = try await client.com.atproto.repo.getRecord(
+      input: .init(repo: try ATIdentifier(string: owner), collection: AppBskyActorProfile.typeNSID, rkey: .selfKey)
+    )
+    guard status == 200, let record = output?.value.decoded(AppBskyActorProfile.self),
+      record.extraFields["links"] == nil
+    else {
+      throw ProfileLinkError.changed
+    }
+    let links = try await ProfileLinkChanges.read(record.links ?? [], owner: owner, client: client)
+    return ProfileLinkChanges(owner: owner, original: links)
+  }
+
   /// Updates the signed-in user's profile record.
   ///
   /// For the text fields, `nil` keeps the existing value and an empty (or whitespace-only)
-  /// string clears it. `avatar` and `banner` keep the existing images when `nil`.
-  func updateProfile(displayName: String? = nil, description: String? = nil, pronouns: String? = nil, website: String? = nil, avatar: Blob? = nil, banner: Blob? = nil) async throws {
+  /// string clears it. Non-blank `website` strings must be valid `http` or `https` URIs or this
+  /// method throws `ProfileUpdateError.invalidWebsiteURL`. `avatar` and `banner` keep the
+  /// existing images when `nil` unless `removeAvatar` or `removeBanner` is `true`.
+  func updateProfile(
+    displayName: String? = nil,
+    description: String? = nil,
+    pronouns: String? = nil,
+    website: String? = nil,
+    avatar: Blob? = nil,
+    banner: Blob? = nil,
+    removeAvatar: Bool = false,
+    removeBanner: Bool = false,
+    linkChanges: ProfileLinkChanges? = nil
+  ) async throws {
+    let parsedWebsiteURI: URI? = if let website {
+      try Self.validatedWebsiteURI(from: website)
+    } else {
+      nil
+    }
+
     guard let client = client else {
       throw NSError(
         domain: "ProfileCreation", code: 0,
@@ -1029,14 +1161,30 @@ import AppKit
         userInfo: [NSLocalizedDescriptionKey: "Current user DID not available"])
     }
 
+    let linkRevision = try await linkChanges?.revision(client: client, currentUser: currentUserDID)
+
     // Get the profile record
     let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
       repo: try ATIdentifier(string: currentUserDID),
       collection: AppBskyActorProfile.typeNSID,
       rkey: RecordKey.selfKey
     )
-    let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
-      input: getRecordParams)
+    let getRecordCode: Int
+    let getRecordOutput: ComAtprotoRepoGetRecord.Output?
+    do {
+      (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
+        input: getRecordParams)
+    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
+      where error.error == .recordNotFound || error.statusCode == 400 {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
+      getRecordCode = 400
+      getRecordOutput = nil
+    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
+      getRecordCode = 400
+      getRecordOutput = nil
+    }
 
     var updatedProfile: AppBskyActorProfile
 
@@ -1051,24 +1199,30 @@ import AppKit
           ])
       }
 
-      let websiteURI: URI? = if let website {
-        Self.nilIfBlank(website).flatMap { try? URI(uriString: $0) }
-      } else {
-        existingProfile.website
-      }
+      let websiteURI: URI? = website != nil ? parsedWebsiteURI : existingProfile.website
+      let resolvedAvatar: Blob? = avatar ?? (removeAvatar ? nil : existingProfile.avatar)
+      let resolvedBanner: Blob? = banner ?? (removeBanner ? nil : existingProfile.banner)
 
       updatedProfile = AppBskyActorProfile(
         displayName: displayName.map(Self.nilIfBlank) ?? existingProfile.displayName,
         description: description.map(Self.nilIfBlank) ?? existingProfile.description,
         pronouns: pronouns.map(Self.nilIfBlank) ?? existingProfile.pronouns,
         website: websiteURI,
-        avatar: avatar ?? existingProfile.avatar,
-        banner: banner ?? existingProfile.banner,
+        avatar: resolvedAvatar,
+        banner: resolvedBanner,
         labels: existingProfile.labels,
         joinedViaStarterPack: existingProfile.joinedViaStarterPack,
         pinnedPost: existingProfile.pinnedPost,
-        createdAt: existingProfile.createdAt
+        links: existingProfile.links,
+        createdAt: existingProfile.createdAt,
+        extraFields: existingProfile.extraFields
       )
+
+      if let linkChanges, let linkRevision {
+        try await linkChanges.save(client: client, revision: linkRevision, profile: updatedProfile)
+        await loadProfile()
+        return
+      }
 
       // Put the updated record
       let putRecordInput = ComAtprotoRepoPutRecord.Input(
@@ -1091,14 +1245,13 @@ import AppKit
           ])
       }
     } else if getRecordCode == 400 {
+      guard linkChanges == nil else { throw ProfileLinkError.changed }
       // Create a new profile record
-      let newWebsiteURI: URI? = website.flatMap(Self.nilIfBlank).flatMap { try? URI(uriString: $0) }
-
       updatedProfile = AppBskyActorProfile(
         displayName: displayName.flatMap(Self.nilIfBlank),
         description: description.flatMap(Self.nilIfBlank),
         pronouns: pronouns.flatMap(Self.nilIfBlank),
-        website: newWebsiteURI,
+        website: parsedWebsiteURI,
         avatar: avatar,
         banner: banner,
         labels: nil,
@@ -1136,6 +1289,45 @@ import AppKit
   nonisolated private static func nilIfBlank(_ value: String) -> String? {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+
+  nonisolated private static func hasSchemePrefixWithoutSlashes(_ value: String) -> Bool {
+    guard let colonIndex = value.firstIndex(of: ":") else { return false }
+    let beforeColon = value[..<colonIndex]
+    guard !beforeColon.isEmpty,
+          let first = beforeColon.first, first.isASCII, first.isLetter,
+          beforeColon.allSatisfy({
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == ".")
+          }),
+          !beforeColon.contains(".") else {
+      return false
+    }
+    let afterColon = value[value.index(after: colonIndex)...]
+    if let firstAfter = afterColon.first, firstAfter.isASCII, firstAfter.isNumber {
+      return false
+    }
+    return true
+  }
+
+  nonisolated private static func isValidWebsiteHost(_ host: String) -> Bool {
+    guard !host.isEmpty,
+          !host.contains(where: \.isWhitespace),
+          !host.hasPrefix("."),
+          !host.hasSuffix("."),
+          !host.contains(".."),
+          host.contains(".") else {
+      return false
+    }
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2 else { return false }
+    return labels.allSatisfy { label in
+      guard !label.isEmpty, !label.hasPrefix("-"), !label.hasSuffix("-") else {
+        return false
+      }
+      return label.allSatisfy { ch in
+        ch == "-" || ch.isLetter || ch.isNumber
+      }
+    }
   }
 
   // MARK: - StateInvalidationSubscriber

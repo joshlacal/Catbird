@@ -1,7 +1,7 @@
 import SwiftUI
 import Foundation
 
-/// The "Support Catbird" tip rows. Owned by Help & About; the caller loads products
+/// The "Support Catbird" tip rows. Hosted by SupportCatbirdSettingsView; the caller loads products
 /// (`supportStore.loadProducts()`) so pull-to-refresh and first load live in one place.
 struct SupportCatbirdSection: View {
     let supportStore: SupportTipStore
@@ -34,6 +34,7 @@ struct SupportCatbirdSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
+            .settingsControl(SettingsControlID(rawValue: "support.tipJar"))
 
             ForEach(supportStore.products) { product in
                 tipRow(product)
@@ -168,10 +169,11 @@ struct AboutSettingsView: View {
     }
 
     var body: some View {
-        HelpAboutSettingsView(initialFocus: initialFocus, supportStore: supportStore)
+        HelpAboutSettingsView(initialFocus: initialFocus)
     }
 }
 
+#if DEBUG
 #Preview {
     AsyncPreviewContent { _ in
         NavigationStack {
@@ -179,3 +181,4 @@ struct AboutSettingsView: View {
         }
     }
 }
+#endif

@@ -13,7 +13,7 @@ import SwiftUI
 /// View displaying segmented search results (G01).
 struct ResultsView: View {
   var viewModel: RefinedSearchViewModel
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @Binding var selectedContentType: ContentType
   /// Clears the search field and returns to Discovery.
   let onReset: () -> Void
@@ -25,7 +25,7 @@ struct ResultsView: View {
 
   init(
     viewModel: RefinedSearchViewModel,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     selectedContentType: Binding<ContentType>,
     onReset: @escaping () -> Void
   ) {
@@ -143,25 +143,13 @@ struct ResultsView: View {
         appState: appState,
         accessibilityIdentifier: "search.postResults"
       ) { post in
-        Button { path.append(NavigationDestination.post(post.uri)) } label: {
-          VStack(spacing: 0) {
-            PostView(
-              post: post,
-              grandparentAuthor: nil,
-              isParentPost: false,
-              isSelectable: false,
-              path: $path,
-              appState: appState
-            )
-            .mainContentFrame()
-            .padding(.horizontal, baseUnit * 1.5)
-            .padding(.top, baseUnit * 3)
-
-            CatbirdHairline(extent: .fullWidth)
-              .platformIgnoresSafeArea(.container, edges: .horizontal)
-          }
-        }
-        .buttonStyle(.plain)
+        SearchPostResultRow(
+          post: post,
+          viewModel: viewModel,
+          path: $path,
+          appState: appState,
+          baseUnit: baseUnit
+        )
       }
     }
   }
@@ -437,7 +425,7 @@ struct ResultsView: View {
         .appFont(size: 48)
         .foregroundColor(.secondary)
         .padding(.bottom, 8)
-        .symbolEffect(.pulse, options: .repeating)
+        .catbirdSymbolPulse(options: .repeating)
 
       Text(emptyResultsTitle(for: type))
         .appFont(AppTextRole.headline)
@@ -510,5 +498,44 @@ struct ResultsView: View {
     viewModel.searchError = nil
     viewModel.loadMoreError = nil
     await viewModel.refreshSearch(client: client, displayScale: displayScale)
+  }
+}
+
+/// Renders a single post search result and observes `viewModel.replyParentAuthors`
+/// so reply posts display "In reply to @handle" or "In reply to you".
+private struct SearchPostResultRow: View {
+  let post: AppBskyFeedDefs.PostView
+  let viewModel: RefinedSearchViewModel
+  @Binding var path: CatbirdNavigationPath
+  let appState: AppState
+  let baseUnit: CGFloat
+
+  var body: some View {
+    let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
+    let isToYou = parentDID != nil && parentDID == appState.userDID
+    let replyParentAuthor = isToYou ? nil : viewModel.replyParentAuthor(for: post)
+
+    Button {
+      path.append(NavigationDestination.post(post.uri))
+    } label: {
+      VStack(spacing: 0) {
+        PostView(
+          post: post,
+          grandparentAuthor: replyParentAuthor,
+          isParentPost: false,
+          isSelectable: false,
+          path: $path,
+          appState: appState,
+          isToYou: isToYou
+        )
+        .mainContentFrame()
+        .padding(.horizontal, baseUnit * 1.5)
+        .padding(.top, baseUnit * 3)
+
+        CatbirdHairline(extent: .fullWidth)
+          .platformIgnoresSafeArea(.container, edges: .horizontal)
+      }
+    }
+    .buttonStyle(.plain)
   }
 }

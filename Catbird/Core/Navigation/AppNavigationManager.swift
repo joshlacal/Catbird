@@ -10,9 +10,9 @@ import SwiftUI
 
 @Observable
 private final class TabPathSlot {
-    var path: NavigationPath
+  var path: CatbirdNavigationPath
 
-    init(_ path: NavigationPath = NavigationPath()) {
+  init(_ path: CatbirdNavigationPath = CatbirdNavigationPath()) {
         self.path = path
     }
 }
@@ -36,7 +36,7 @@ private final class TabReselectionSlot {
         uniqueKeysWithValues: (0..<5).map { ($0, TabReselectionSlot()) }
     )
 
-    var tabPaths: [Int: NavigationPath] {
+  var tabPaths: [Int: CatbirdNavigationPath] {
         get { slots.mapValues(\.path) }
         set {
             for index in slots.keys where newValue[index] == nil {
@@ -48,7 +48,7 @@ private final class TabReselectionSlot {
         }
     }
 
-    private func setPath(_ path: NavigationPath, for index: Int) {
+  private func setPath(_ path: CatbirdNavigationPath, for index: Int) {
         if let existing = slots[index] {
             if existing.path != path { existing.path = path }
         } else {
@@ -137,7 +137,6 @@ private final class TabReselectionSlot {
         // Always use the current tab unless explicitly specified
         let targetTab = tabIndex ?? currentTabIndex
         
-        #if os(iOS)
         // Special handling for conversation navigation in chat tab
         if case .conversation(let convoId) = destination, targetTab == 4 {
             // For chat tab, set the target conversation ID instead of using navigation path
@@ -157,11 +156,10 @@ private final class TabReselectionSlot {
             clearPath(for: targetTab)
             return
         }
-        #endif
         
         slots[targetTab]?.path.append(destination)
     }
-    
+
     /// Monotonically increasing reselection count for a single tab.
     func reselectionCount(for tabIndex: Int) -> Int {
         reselectionSlots[tabIndex]?.count ?? 0
@@ -191,18 +189,28 @@ private final class TabReselectionSlot {
 
     // Clear the navigation path for a tab
     func clearPath(for tabIndex: Int) {
-        setPath(NavigationPath(), for: tabIndex)
+    setPath(CatbirdNavigationPath(), for: tabIndex)
     }
-    
+
     // Check if a tab has any navigation path items
     func hasItems(in tabIndex: Int) -> Bool {
         slots[tabIndex]?.path.isEmpty == false
     }
-    
+
+  /// Typed routes currently on `tabIndex`'s navigation stack.
+  func routes(in tabIndex: Int) -> [CatbirdRoute] {
+    slots[tabIndex]?.path.routes ?? []
+  }
+
+  /// Replaces `tabIndex`'s navigation stack with `routes`.
+  func setRoutes(_ routes: [CatbirdRoute], for tabIndex: Int) {
+    setPath(CatbirdNavigationPath(routes), for: tabIndex)
+  }
+
     // Get a binding to the navigation path for a tab
-    func pathBinding(for tabIndex: Int) -> Binding<NavigationPath> {
+  func pathBinding(for tabIndex: Int) -> Binding<CatbirdNavigationPath> {
         Binding(
-            get: { self.slots[tabIndex]?.path ?? NavigationPath() },
+      get: { self.slots[tabIndex]?.path ?? CatbirdNavigationPath() },
             set: { self.setPath($0, for: tabIndex) }
         )
     }

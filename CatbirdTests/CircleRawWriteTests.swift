@@ -38,14 +38,14 @@ private enum RawFixtures {
 
   /// A key record as the FFI emits it: `senderEpoch` has NO `$type`, keys are
   /// in Rust's order, and there is an unknown field. Petrel's typed encoder
-  /// would add `"$type":"blue.catbird.labyrinth.defs#epochPublic"` here.
+  /// would add `"$type":"blue.catbird.partridge.defs#epochPublic"` here.
   static let keyRecordJSON = """
-  {"$type":"blue.catbird.circle.key","circleId":"3l7familycirc","keyVersion":1,\
-  "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice",\
-  "senderEpochHead":{"$bytes":"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE"},\
-  "senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"}}},\
-  "recipients":[{"$bytes":"AAEC"}],"reason":"created","createdAt":"2026-11-07T12:00:00.000Z"}
-  """
+    {"$type":"blue.catbird.circle.key","circleId":"3l7familycirc","keyVersion":1,\
+    "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice",\
+    "senderEpochHead":{"$bytes":"oaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaE"},\
+    "senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"}}},\
+    "recipients":[{"$bytes":"AAEC"}],"reason":"created","createdAt":"2026-11-07T12:00:00.000Z"}
+    """
 
   static let postRecordJSON = """
   {"$type":"blue.catbird.circle.post","circleId":"3l7familycirc","keyVersion":1,\
@@ -90,7 +90,7 @@ struct CircleRawWriteTests {
     let record = try #require(RawJSON.member("record", in: call.body))
     #expect(record == Data(RawFixtures.keyRecordJSON.utf8))
     let body = String(decoding: call.body, as: UTF8.self)
-    #expect(!body.contains("blue.catbird.labyrinth.defs#epochPublic"))
+    #expect(!body.contains("blue.catbird.partridge.defs#epochPublic"))
     // The envelope around it is the ordinary putRecord input.
     let object = try #require(try JSONSerialization.jsonObject(with: call.body) as? [String: Any])
     #expect(object["repo"] as? String == RawFixtures.alice)

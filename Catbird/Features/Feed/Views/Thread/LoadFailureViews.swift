@@ -36,24 +36,6 @@ enum LoadFailureCopy {
   }
 }
 
-/// Full-screen state shown when the first page of a list fails to load.
-struct ListLoadFailureView: View {
-  let title: LocalizedStringKey
-  let error: Error
-  let onRetry: () -> Void
-
-  var body: some View {
-    ContentUnavailableView {
-      Label(title, systemImage: LoadFailureCopy.systemImage(for: error))
-    } description: {
-      Text(LoadFailureCopy.suggestion(for: error))
-    } actions: {
-      Button("Try Again", action: onRetry)
-        .buttonStyle(.catbird(.primary))
-    }
-  }
-}
-
 /// Inline row shown when a later page fails, so already-loaded rows stay visible.
 struct ListPageFailureRow: View {
   let onRetry: () -> Void

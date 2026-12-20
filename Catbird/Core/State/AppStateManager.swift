@@ -1,10 +1,11 @@
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import OSLog
 import Petrel
 import SwiftData
-import Synchronization
 import SwiftUI
+import Synchronization
 
 // MARK: - ModelContainer State
 // Moved here from CatbirdApp.swift so it can be stored in AppStateManager
@@ -48,22 +49,36 @@ enum AccountSwitchError: LocalizedError, Equatable {
     case .invalidDID:
       return String(localized: "Couldn’t switch accounts. Try again.", comment: "Account switch error message.")
     case .databaseDrainFailed:
-      return String(localized: "Couldn’t safely close the previous account’s data. Restart Catbird and try again.", comment: "Account switch error when database drain times out.")
+      return String(
+        localized: "Couldn’t safely close the previous account’s data. Restart Catbird and try again.",
+        comment: "Account switch error when database drain times out.")
     case .authSwitchFailed:
       // The underlying reason is logged where the switch fails.
-      return String(localized: "Couldn’t switch to this account. If this keeps happening, sign in to it again.", comment: "Account switch error when auth session switch fails.")
+      return String(
+        localized: "Couldn’t switch to this account. If this keeps happening, sign in to it again.",
+        comment: "Account switch error when auth session switch fails.")
     case .clientUnavailable:
       return String(localized: "Couldn’t switch accounts. Try again.", comment: "Account switch error message.")
     case .transitionInProgress:
-      return String(localized: "Another account switch is already in progress. Try again in a moment.", comment: "Account switch error when another switch is running.")
+      return String(
+        localized: "Another account switch is already in progress. Try again in a moment.",
+        comment: "Account switch error when another switch is running.")
     case .authenticatedAccountMismatch:
-      return String(localized: "Sign-in finished for a different account. Try again.", comment: "Account switch error when authenticated DID mismatches.")
+      return String(
+        localized: "Sign-in finished for a different account. Try again.",
+        comment: "Account switch error when authenticated DID mismatches.")
     case .accountRestricted:
-      return String(localized: "This account is deactivated or suspended, so it can’t post right now.", comment: "Account switch error when target account is deactivated or suspended.")
+      return String(
+        localized: "This account is deactivated or suspended, so it can’t post right now.",
+        comment: "Account switch error when target account is deactivated or suspended.")
     case .recoveryFailed:
-      return String(localized: "Restart Catbird to finish switching accounts.", comment: "Account switch error requiring app restart.")
+      return String(
+        localized: "Restart Catbird to finish switching accounts.",
+        comment: "Account switch error requiring app restart.")
     case .reauthenticationRequired:
-      return String(localized: "Your session for this account has expired. Sign in again to switch to it.", comment: "Account switch error when saved session expired.")
+      return String(
+        localized: "Your session for this account has expired. Sign in again to switch to it.",
+        comment: "Account switch error when saved session expired.")
     }
   }
 }
@@ -118,6 +133,10 @@ final class AppStateManager {
   /// The authentication manager (owned by AppStateManager)
   private let authManager = AuthenticationManager()
 
+  /// App Lock state for every window. Created with the manager, which is created before
+  /// the first scene, and reads the saved preference synchronously so launch fails closed.
+  let appLock = AppLockCoordinator.makeForApp()
+
   /// Whether the sign-in screen is replacing the loading screen, so its bird
   /// can start where the loading screen drew him instead of jumping.
   @ObservationIgnored private(set) var signInFollowsLoadingScreen = false
@@ -130,13 +149,15 @@ final class AppStateManager {
         settingsAccountContextRevision &+= 1
       }
       if !composerSwitchQueue.isSwitching,
-         !lifecycle.isAuthenticated || lifecycle.userDID != oldValue.userDID {
+        !lifecycle.isAuthenticated || lifecycle.userDID != oldValue.userDID
+      {
         composerSwitchQueue.invalidate()
       }
       guard lifecycle != oldValue else { return }
       let newDID = lifecycle.userDID
       Self.activeUserDIDBox.withLock { $0 = newDID }
       publishPushPresence()
+      syncAppLockRoutingState()
     }
   }
 
@@ -144,7 +165,7 @@ final class AppStateManager {
   private var pushPresenceDefaults: UserDefaults? = UserDefaults(suiteName: SignedOutPushSuppression.appGroupSuiteName)
 
   #if DEBUG
-  @ObservationIgnored private var registeredAccountDIDsForTesting: [String]?
+    @ObservationIgnored private var registeredAccountDIDsForTesting: [String]?
   #endif
 
   /// Who may receive pushes on this device, as the notification service extension also sees it.
@@ -163,7 +184,7 @@ final class AppStateManager {
 
   private var registeredAccountDIDsForPush: [String] {
     #if DEBUG
-    if let registeredAccountDIDsForTesting { return registeredAccountDIDsForTesting }
+      if let registeredAccountDIDsForTesting { return registeredAccountDIDsForTesting }
     #endif
     return authManager.registeredAccountDIDs
   }
@@ -175,28 +196,32 @@ final class AppStateManager {
   }
 
   #if DEBUG
-  func setLifecycleForTesting(_ newLifecycle: AppLifecycle) {
-    self.lifecycle = newLifecycle
-  }
-  @ObservationIgnored var databaseDrainOverride: (@MainActor (String, TimeInterval) async -> Bool)?
+    func setLifecycleForTesting(_ newLifecycle: AppLifecycle) {
+      self.lifecycle = newLifecycle
+    }
+    @ObservationIgnored var databaseDrainOverride: (@MainActor (String, TimeInterval) async -> Bool)?
 
-  static func isolatedForTesting() -> AppStateManager {
-    let manager = AppStateManager()
-    manager.pushPresenceDefaults = nil
-    return manager
-  }
+    static func isolatedForTesting() -> AppStateManager {
+      let manager = AppStateManager()
+      manager.pushPresenceDefaults = nil
+      return manager
+    }
 
-  func setPushPresenceDefaultsForTesting(_ defaults: UserDefaults?) {
-    self.pushPresenceDefaults = defaults
-  }
+    func setPushPresenceDefaultsForTesting(_ defaults: UserDefaults?) {
+      self.pushPresenceDefaults = defaults
+    }
 
-  func setRegisteredAccountDIDsForTesting(_ dids: [String]?) {
-    self.registeredAccountDIDsForTesting = dids
-  }
+    func setRegisteredAccountDIDsForTesting(_ dids: [String]?) {
+      self.registeredAccountDIDsForTesting = dids
+    }
 
-  func writeAccountsToAppGroupForTesting(in defaults: UserDefaults?) {
-    writeAccountsToAppGroup(in: defaults)
-  }
+    func writeAccountsToAppGroupForTesting(in defaults: UserDefaults?) {
+      writeAccountsToAppGroup(in: defaults)
+    }
+
+    func retireSessionEndedAccountForTesting(_ did: String) async {
+      await retireSessionEndedAccount(did)
+    }
   #endif
 
   /// Observes auth state changes and keeps lifecycle in sync (e.g. session expiry → login/reauth)
@@ -206,7 +231,7 @@ final class AppStateManager {
   /// Pool of authenticated AppState instances, keyed by user DID
   /// NO GUEST STATES - only authenticated accounts are cached
   private var authenticatedStates: [String: AppState] = [:]
-  
+
   /// Users currently undergoing MLS storage maintenance (prevents DB access)
   private var storageMaintenanceUsers: Set<String> = []
 
@@ -242,7 +267,7 @@ final class AppStateManager {
   // These flags are stored here (instead of @State in CatbirdApp) because @State in App structs
   // does not persist reliably across background/foreground cycles - iOS can recreate the App struct
   // and reset all @State to initial values, causing full re-initialization on every foreground return.
-  
+
   /// ModelContainer state for SwiftData
   var modelContainerState: ModelContainerState = .loading {
     didSet {
@@ -269,79 +294,111 @@ final class AppStateManager {
     }
     return modelContainerState.container
   }
-  
+
   /// Tracks if the app has been initialized (prevents duplicate initialization)
   var didInitialize: Bool = false
-  
+
   /// Tracks if handleSceneAppear has been called (prevents duplicate scene setup)
   var hasHandledSceneAppear: Bool = false
-  
+
   /// Tracks if state restoration has been performed
   var hasRestoredState: Bool = false
-  
+
   /// E2E test mode flag (detected from launch arguments)
   var isE2EMode: Bool = false
-  
+
   /// E2E run ID (from launch arguments)
   var e2eRunId: String?
-  
+
   /// E2E user credentials (from launch arguments)
   private var e2eUser: String?
   private var e2ePass: String?
-  
+
   /// E2E PDS URL (optional, for custom domains)
   private var e2ePdsURL: String?
+
+  /// Keeps `SceneRouteCoordinator` paused while App Lock withholds content and
+  /// replays any deferred notification taps once unlock succeeds and an account is active.
+  private func syncAppLockRoutingState() {
+    let withholding = appLock.shouldWithholdContent(for: lifecycle)
+    SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
+    if case .unauthenticated = lifecycle {
+      DeferredNotificationTapQueue.shared.clear()
+      return
+    }
+    guard !withholding, case .authenticated(let appState) = lifecycle else { return }
+    let deferredTaps = DeferredNotificationTapQueue.shared.drain()
+    for userInfo in deferredTaps {
+      #if os(iOS)
+        if let type = userInfo["type"] as? String,
+           type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
+          Task { @MainActor in
+            if let coordinator = await appState.getOrOpenMLSCoordinator() {
+              try? await coordinator.resumeFromBackground()
+              _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+            }
+          }
+          continue
+        }
+      #endif
+      appState.notificationManager.handleNotificationTap(userInfo: userInfo) {}
+    }
+  }
 
   // MARK: - Initialization
 
   private init() {
     logger.info("AppStateManager initialized")
+    syncAppLockRoutingState()
+    _ = appLock.addLockStateObserver { [weak self] _ in
+      self?.syncAppLockRoutingState()
+    }
 
     // Test-harness launch arguments are compiled out of release builds.
     #if DEBUG
-    // Detect E2E mode from launch arguments
-    let args = ProcessInfo.processInfo.arguments
-    
-    // Log argument count (always, for E2E debugging)
-    logger.info("[E2E-DEBUG] Launch arguments count: \(args.count)")
-    for (index, arg) in args.enumerated() {
-      // Log ALL args but redact potential passwords
-      if arg.lowercased().contains("pass") || arg.lowercased().contains("secret") {
-        logger.info("[E2E-DEBUG] arg[\(index)]: [REDACTED]")
+      // Detect E2E mode from launch arguments
+      let args = ProcessInfo.processInfo.arguments
+
+      // Log argument count (always, for E2E debugging)
+      logger.info("[E2E-DEBUG] Launch arguments count: \(args.count)")
+      for (index, arg) in args.enumerated() {
+        // Log ALL args but redact potential passwords
+        if arg.lowercased().contains("pass") || arg.lowercased().contains("secret") {
+          logger.info("[E2E-DEBUG] arg[\(index)]: [REDACTED]")
+        } else {
+          logger.info("[E2E-DEBUG] arg[\(index)]: \(arg)")
+        }
+      }
+
+      if args.contains("--e2e-mode") {
+        isE2EMode = true
+        // The harness signs in through launch arguments and cannot tap the Community Standards
+        // sheet. Pre-accept through the same "accepted before sign-in" path LoginView uses, so
+        // CommunityStandardsGate records it for the account that signs in. DEBUG + --e2e-mode only.
+        CommunityStandards.recordAcceptanceBeforeSignIn()
+        // Extract run ID
+        if let runIdArg = args.first(where: { $0.hasPrefix("--run-id=") }) {
+          e2eRunId = String(runIdArg.dropFirst("--run-id=".count))
+        }
+        // Extract E2E user
+        if let userArg = args.first(where: { $0.hasPrefix("--e2e-user=") }) {
+          e2eUser = String(userArg.dropFirst("--e2e-user=".count))
+        }
+        // Extract E2E password
+        if let passArg = args.first(where: { $0.hasPrefix("--e2e-pass=") }) {
+          e2ePass = String(passArg.dropFirst("--e2e-pass=".count))
+        }
+        // Extract E2E PDS URL (optional, for custom domains)
+        if let pdsArg = args.first(where: { $0.hasPrefix("--e2e-pds=") }) {
+          e2ePdsURL = String(pdsArg.dropFirst("--e2e-pds=".count))
+        }
+        let runIdStr = self.e2eRunId ?? "unknown"
+        let userStr = self.e2eUser ?? "none"
+        let pdsStr = self.e2ePdsURL ?? "default"
+        logger.info("[E2E] E2E mode detected, run_id=\(runIdStr), user=\(userStr), pds=\(pdsStr)")
       } else {
-        logger.info("[E2E-DEBUG] arg[\(index)]: \(arg)")
+        logger.info("[E2E-DEBUG] E2E mode not detected (--e2e-mode not in args)")
       }
-    }
-    
-    if args.contains("--e2e-mode") {
-      isE2EMode = true
-      // The harness signs in through launch arguments and cannot tap the Community Standards
-      // sheet. Pre-accept through the same "accepted before sign-in" path LoginView uses, so
-      // CommunityStandardsGate records it for the account that signs in. DEBUG + --e2e-mode only.
-      CommunityStandards.recordAcceptanceBeforeSignIn()
-      // Extract run ID
-      if let runIdArg = args.first(where: { $0.hasPrefix("--run-id=") }) {
-        e2eRunId = String(runIdArg.dropFirst("--run-id=".count))
-      }
-      // Extract E2E user
-      if let userArg = args.first(where: { $0.hasPrefix("--e2e-user=") }) {
-        e2eUser = String(userArg.dropFirst("--e2e-user=".count))
-      }
-      // Extract E2E password
-      if let passArg = args.first(where: { $0.hasPrefix("--e2e-pass=") }) {
-        e2ePass = String(passArg.dropFirst("--e2e-pass=".count))
-      }
-      // Extract E2E PDS URL (optional, for custom domains)
-      if let pdsArg = args.first(where: { $0.hasPrefix("--e2e-pds=") }) {
-        e2ePdsURL = String(pdsArg.dropFirst("--e2e-pds=".count))
-      }
-      let runIdStr = self.e2eRunId ?? "unknown"
-      let userStr = self.e2eUser ?? "none"
-      let pdsStr = self.e2ePdsURL ?? "default"
-      logger.info("[E2E] E2E mode detected, run_id=\(runIdStr), user=\(userStr), pds=\(pdsStr)")
-    } else {
-      logger.info("[E2E-DEBUG] E2E mode not detected (--e2e-mode not in args)")
-    }
     #endif
   }
 
@@ -364,154 +421,161 @@ final class AppStateManager {
 
   private func performInitialize() async {
     logger.info("🚀 Initializing AppStateManager")
-    
+
     if isE2EMode, let runId = e2eRunId {
       logger.info("[E2E] Mode started (runId=\(runId))")
     }
 
     #if os(iOS)
-    if isE2EMode {
-      UIView.setAnimationsEnabled(false)
-    }
+      if isE2EMode {
+        UIView.setAnimationsEnabled(false)
+      }
     #endif
     #if DEBUG
-    if isE2EMode, ProcessInfo.processInfo.arguments.contains("--e2e-fixture-account") {
-      let fixtureDID = "did:plc:alicee2efixture"
-      let bobDID = "did:plc:bobe2efixture"
-      // Serve the synthetic sessions and profiles on device.
-      E2EFixtureProfileProtocol.install(serving: [
-        .init(did: fixtureDID, handle: "alice.test", displayName: "Alice"),
-        .init(did: bobDID, handle: "bob.test", displayName: "Bob")
-      ], activeDID: fixtureDID)
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      authManager.setClientForTesting(client)
-      authManager.fetchGrantedScopesHook = { did in
-        guard did == fixtureDID || did == bobDID else { throw AuthError.invalidUserDID }
-        return [GatewayPermission.circleSpaces.rawValue, GatewayPermission.circleEncryptedSpaces.rawValue]
-      }
-      authManager.storeHandle("alice.test", for: fixtureDID)
-      authManager.storeHandle("bob.test", for: bobDID)
-      authManager.cacheProfileData(for: fixtureDID, handle: "alice.test", displayName: "Alice", avatarURL: nil)
-      authManager.cacheProfileData(for: bobDID, handle: "bob.test", displayName: "Bob", avatarURL: nil)
-      authManager.updateAccountOrder([fixtureDID, bobDID])
-
-      let store = E2ECircleStore()
-      setAppStateFactoryForTesting { did, cli in
-        // Like the app's other fixtures, the e2e accounts take a fixed passive age decision, so
-        // the simulator's own age requirement cannot replace Home with the age notice.
-        let state = AppState(userDID: did, client: cli, regulatoryChecker: E2EFixtureAgeChecker())
-        if let targetDID = try? DID(didString: did) {
-          let transport = E2ECircleTransport(accountDID: targetDID, store: store)
-          state.installE2ECircleFixture(transport: transport)
+      if isE2EMode, ProcessInfo.processInfo.arguments.contains("--e2e-fixture-account") {
+        let fixtureDID = "did:plc:alicee2efixture"
+        let bobDID = "did:plc:bobe2efixture"
+        // Serve the synthetic sessions and profiles on device.
+        E2EFixtureProfileProtocol.install(
+          serving: [
+            .init(did: fixtureDID, handle: "alice.test", displayName: "Alice"),
+            .init(did: bobDID, handle: "bob.test", displayName: "Bob")
+          ], activeDID: fixtureDID)
+        let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+        authManager.setClientForTesting(client)
+        authManager.fetchGrantedScopesHook = { did in
+          guard did == fixtureDID || did == bobDID else { throw AuthError.invalidUserDID }
+          return EncryptedSpacePermissions.encryptedCircle.union(["atproto", GatewayPermission.circleSpaces.rawValue])
         }
-        let isBob = (did == bobDID)
-        let author = AppBskyActorDefs.ProfileViewBasic(
-          did: try! DID(didString: did),
-          handle: try! Handle(handleString: isBob ? "bob.test" : "alice.test"),
-          displayName: isBob ? "Bob" : "Alice",
-          pronouns: nil,
-          avatar: nil,
-          associated: nil,
-          viewer: nil,
-          labels: nil,
-          createdAt: nil,
-          verification: nil,
-          status: nil,
-          debug: nil
-        )
-        let publicPostURI = try! ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/publicpost1")
-        let publicPost = AppBskyFeedDefs.PostView(
-          uri: publicPostURI,
-          cid: CIDString(CID.fromDAGCBOR(Data("publicpost1-cid".utf8))),
-          author: author,
-          record: .record(
-            AppBskyFeedPost(
-              text: isBob ? "Hello public world from Bob" : "Hello public world from Alice",
-              entities: nil,
-              facets: nil,
-              reply: nil,
-              embed: nil,
-              langs: [LanguageCodeContainer(languageCode: "en")],
-              labels: nil,
-              tags: nil,
-              createdAt: ATProtocolDate(date: Date())
-            )
-          ),
-          embed: nil,
-          bookmarkCount: nil,
-          replyCount: 0,
-          repostCount: 0,
-          likeCount: 0,
-          quoteCount: nil,
-          indexedAt: ATProtocolDate(date: Date()),
-          viewer: nil,
-          labels: nil,
-          threadgate: nil,
-          debug: nil
-        )
-        let publicFeedViewPost = AppBskyFeedDefs.FeedViewPost(post: publicPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
-        if let cachedPublicPost = CachedFeedViewPost(feedViewPost: publicFeedViewPost) {
-          let timelineModel = FeedModelContainer.shared.getModel(for: .timeline, appState: state)
-          timelineModel.posts = [cachedPublicPost]
-          let stateManager = FeedStateStore.shared.stateManager(for: .timeline, appState: state)
-          Task { @MainActor in
-            await stateManager.restorePersistedPosts([cachedPublicPost], cursor: nil)
+        authManager.storeHandle("alice.test", for: fixtureDID)
+        authManager.storeHandle("bob.test", for: bobDID)
+        authManager.cacheProfileData(for: fixtureDID, handle: "alice.test", displayName: "Alice", avatarURL: nil)
+        authManager.cacheProfileData(for: bobDID, handle: "bob.test", displayName: "Bob", avatarURL: nil)
+        authManager.updateAccountOrder([fixtureDID, bobDID])
+
+        let store = E2ECircleStore()
+        setAppStateFactoryForTesting { did, cli in
+          // Like the app's other fixtures, the e2e accounts take a fixed passive age decision, so
+          // the simulator's own age requirement cannot replace Home with the age notice.
+          let state = AppState(userDID: did, client: cli, regulatoryChecker: E2EFixtureAgeChecker())
+          if let targetDID = try? DID(didString: did) {
+            let transport = E2ECircleTransport(accountDID: targetDID, store: store)
+            state.installE2ECircleFixture(transport: transport)
           }
+          let isBob = (did == bobDID)
+          let author = AppBskyActorDefs.ProfileViewBasic(
+            did: try! DID(didString: did),
+            handle: try! Handle(handleString: isBob ? "bob.test" : "alice.test"),
+            displayName: isBob ? "Bob" : "Alice",
+            pronouns: nil,
+            avatar: nil,
+            associated: nil,
+            viewer: nil,
+            labels: nil,
+            createdAt: nil,
+            verification: nil,
+            status: nil,
+            debug: nil
+          )
+          let publicPostURI = try! ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/publicpost1")
+          let publicPost = AppBskyFeedDefs.PostView(
+            uri: publicPostURI,
+            cid: CIDString(CID.fromDAGCBOR(Data("publicpost1-cid".utf8))),
+            author: author,
+            record: .record(
+              AppBskyFeedPost(
+                text: isBob ? "Hello public world from Bob" : "Hello public world from Alice",
+                entities: nil,
+                facets: nil,
+                reply: nil,
+                embed: nil,
+                langs: [LanguageCodeContainer(languageCode: "en")],
+                labels: nil,
+                tags: nil,
+                createdAt: ATProtocolDate(date: Date())
+              )
+            ),
+            embed: nil,
+            bookmarkCount: nil,
+            replyCount: 0,
+            repostCount: 0,
+            likeCount: 0,
+            quoteCount: nil,
+            indexedAt: ATProtocolDate(date: Date()),
+            viewer: nil,
+            labels: nil,
+            threadgate: nil,
+            debug: nil
+          )
+          let publicFeedViewPost = AppBskyFeedDefs.FeedViewPost(
+            post: publicPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+          if let cachedPublicPost = CachedFeedViewPost(feedViewPost: publicFeedViewPost) {
+            let timelineModel = FeedModelContainer.shared.getModel(for: .timeline, appState: state)
+            timelineModel.posts = [cachedPublicPost]
+            let stateManager = FeedStateStore.shared.stateManager(for: .timeline, appState: state)
+            Task { @MainActor in
+              await stateManager.restorePersistedPosts([cachedPublicPost], cursor: nil)
+            }
+          }
+          return state
         }
-        return state
-      }
 
-      AuthenticationManager.switchAccountOverride = { targetDID in
-        let account = try E2EFixtureProfileProtocol.switchSession(to: targetDID)
-        return (account.did, account.handle)
-      }
+        AuthenticationManager.switchAccountOverride = { targetDID in
+          let account = try E2EFixtureProfileProtocol.switchSession(to: targetDID)
+          return (account.did, account.handle)
+        }
 
-      let appState = makeAppState(userDID: fixtureDID, client: client)
-      authenticatedStates[fixtureDID] = appState
-      updateAccessOrder(fixtureDID)
-      authManager.updateState(.authenticated(userDID: fixtureDID))
-      lifecycle = .authenticated(appState)
-      startAuthStateObservationIfNeeded()
-      await authManager.refreshAvailableAccounts()
-      return
-    }
+        let appState = makeAppState(userDID: fixtureDID, client: client)
+        authenticatedStates[fixtureDID] = appState
+        updateAccessOrder(fixtureDID)
+        authManager.updateState(.authenticated(userDID: fixtureDID))
+        lifecycle = .authenticated(appState)
+        startAuthStateObservationIfNeeded()
+        await authManager.refreshAvailableAccounts()
+        return
+      }
     #endif
 
     #if DEBUG
-    // E2E mode with credentials: prioritize fresh login over saved sessions
-    // This ensures deterministic test behavior regardless of keychain state
-    if isE2EMode, let user = e2eUser, let pass = e2ePass {
-      await CatbirdLexiconRegistration.ensureRegistered()
-      logger.info("[E2E] E2E mode with credentials - performing fresh login for: \(user)")
-      do {
-        // Pass PDS URL if specified (for custom domains)
-        let pdsURL = e2ePdsURL.flatMap { URL(string: $0) }
-        try await authManager.loginWithPasswordForE2E(identifier: user, password: pass, pdsURL: pdsURL)
-        if case .authenticated(let userDID) = authManager.state {
-          logger.info("[E2E] Auto-login successful for: \(userDID)")
-          do {
-            try await transitionToAuthenticated(userDID: userDID)
-          } catch {
-            logger.error("[E2E] Transition failed: \(error)")
+      // E2E mode with credentials: prioritize fresh login over saved sessions
+      // This ensures deterministic test behavior regardless of keychain state
+      if isE2EMode, let user = e2eUser, let pass = e2ePass {
+        await CatbirdLexiconRegistration.ensureRegistered()
+        logger.info("[E2E] E2E mode with credentials - performing fresh login for: \(user)")
+        do {
+          // Pass PDS URL if specified (for custom domains)
+          let pdsURL = e2ePdsURL.flatMap { URL(string: $0) }
+          try await authManager.loginWithPasswordForE2E(identifier: user, password: pass, pdsURL: pdsURL)
+          if case .authenticated(let userDID) = authManager.state {
+            logger.info("[E2E] Auto-login successful for: \(userDID)")
+            do {
+              try await transitionToAuthenticated(userDID: userDID)
+            } catch {
+              logger.error("[E2E] Transition failed: \(error)")
+              lifecycle = .unauthenticated
+            }
+          } else {
+            logger.error("[E2E] Login completed but auth state is not authenticated")
             lifecycle = .unauthenticated
           }
-        } else {
-          logger.error("[E2E] Login completed but auth state is not authenticated")
+        } catch {
+          logger.error("[E2E] Auto-login failed: \(error)")
           lifecycle = .unauthenticated
         }
-      } catch {
-        logger.error("[E2E] Auto-login failed: \(error)")
-        lifecycle = .unauthenticated
+
+        startAuthStateObservationIfNeeded()
+        return
       }
-      
-      startAuthStateObservationIfNeeded()
-      return
-    }
     #endif
 
     // Normal mode: Initialize auth manager (checks for saved session, attempts token refresh)
     await authManager.initialize()
     await CatbirdLexiconRegistration.ensureRegistered()
+
+    // Retry any post-deletion Labyrinth backup erasure receipts persisted in Keychain.
+    Task { @MainActor in
+      await AccountDeletionCoordinator.retryPendingRemoteErasures()
+    }
 
     // Check if we have an authenticated session
     if case .authenticated(let userDID) = authManager.state {
@@ -556,10 +620,11 @@ final class AppStateManager {
       for await state in authStates {
         // Explicit switches own authentication and recovery until their outcome is final.
         guard state == self.authManager.state,
-              !self.isTransitioning,
-              !self.isLoggingOut,
-              !self.accountSwitchRequiresRestart,
-              !self.composerSwitchQueue.isSwitching else { continue }
+          !self.isTransitioning,
+          !self.isLoggingOut,
+          !self.accountSwitchRequiresRestart,
+          !self.composerSwitchQueue.isSwitching
+        else { continue }
         switch state {
         case .authenticated(let userDID):
           guard self.lifecycle.userDID != userDID else { continue }
@@ -581,14 +646,8 @@ final class AppStateManager {
             SignedOutPushSuppression.recordSessionEndedAccount(endedDID, in: self.pushPresenceDefaults)
           }
           self.composerSwitchQueue.invalidate()
-          if #available(iOS 17.0, macOS 14.0, *) {
-            withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-              self.lifecycle = .unauthenticated
-            }
-          } else {
-            withAnimation(.easeInOut(duration: 0.25)) {
-              self.lifecycle = .unauthenticated
-            }
+          withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+            self.lifecycle = .unauthenticated
           }
 
         default:
@@ -626,7 +685,8 @@ final class AppStateManager {
       authManager.pendingAuthAlert = AuthenticationManager.AuthAlert(
         title: String(localized: "Couldn’t Sign In", comment: "Alert title when sign-in cannot confirm account DID."),
         message: String(
-          localized: "Catbird couldn’t confirm which account you signed in to, so it stopped to keep your data safe. Try signing in again.",
+          localized:
+            "Catbird couldn’t confirm which account you signed in to, so it stopped to keep your data safe. Try signing in again.",
           comment: "Alert message when sign-in cannot confirm account DID."
         )
       )
@@ -658,21 +718,24 @@ final class AppStateManager {
       // with potential key mismatch or WAL corruption
       logger.info("🔒 Closing previous account's MLS database before switch: \(previousDID.prefix(20))")
       #if DEBUG
-      let closeSuccess: Bool
-      if let override = databaseDrainOverride {
-        closeSuccess = await override(previousDID, 5.0)
-      } else {
-        closeSuccess = true
-      }
+        let closeSuccess: Bool
+        if let override = databaseDrainOverride {
+          closeSuccess = await override(previousDID, 5.0)
+        } else {
+          closeSuccess = true
+        }
       #else
-      let closeSuccess = true
+        let closeSuccess = true
       #endif
       if !closeSuccess {
         logger.critical("🚨 Previous database drain failed - aborting account transition to prevent corruption")
         authManager.pendingAuthAlert = AuthenticationManager.AuthAlert(
-          title: String(localized: "Restart Required", comment: "Alert title when app restart is required after account switch failure."),
+          title: String(
+            localized: "Restart Required",
+            comment: "Alert title when app restart is required after account switch failure."),
           message: String(
-            localized: "Catbird couldn’t safely close the encrypted database for the previous account. Please restart the app and try switching again.",
+            localized:
+              "Catbird couldn’t safely close the encrypted database for the previous account. Please restart the app and try switching again.",
             comment: "Alert message when previous account encrypted database could not close safely."
           )
         )
@@ -697,7 +760,8 @@ final class AppStateManager {
     try validateSwitchAttempt(composerSwitchAttemptID)
     try checkSwitchTaskCancellation(composerSwitchAttemptID)
     guard case .authenticated(let authenticatedDID) = authManager.state,
-          authenticatedDID == userDID else {
+      authenticatedDID == userDID
+    else {
       throw AccountSwitchError.authenticatedAccountMismatch
     }
 
@@ -714,7 +778,8 @@ final class AppStateManager {
     try validateSwitchAttempt(composerSwitchAttemptID)
     try checkSwitchTaskCancellation(composerSwitchAttemptID)
     if targetStatus == .reauthRequired,
-       let previousDID = effectivePreviousDID, previousDID != userDID {
+      let previousDID = effectivePreviousDID, previousDID != userDID
+    {
       // The saved session was rejected. Fail before the previous account is retired so the
       // switch rolls back to it, and remember the target so the sign-in prompt can name it.
       logger.warning("Target account needs to sign in again; rolling back the switch")
@@ -736,7 +801,10 @@ final class AppStateManager {
     }
     try checkSwitchTaskCancellation(composerSwitchAttemptID)
     if let composerSwitchAttemptID,
-       !composerSwitchQueue.beginCommit(id: composerSwitchAttemptID) { throw CancellationError() }
+      !composerSwitchQueue.beginCommit(id: composerSwitchAttemptID)
+    {
+      throw CancellationError()
+    }
     if let previousDID = effectivePreviousDID, previousDID != userDID {
       // Once admitted, retirement settles independently of the requesting picker's cancellation.
       try await Task { @MainActor in
@@ -805,7 +873,7 @@ final class AppStateManager {
         appState.configureDataServices(modelContainer: container)
         appState.initializePreferencesManager(with: container.mainContext)
       }
-      
+
       if case .authenticated = lifecycle {
         appState.isTransitioningAccounts = true
       }
@@ -814,7 +882,8 @@ final class AppStateManager {
     var authenticatedStatePublished = false
     defer {
       if !authenticatedStatePublished, !isCachedAccount,
-         authenticatedStates[userDID] === appState {
+        authenticatedStates[userDID] === appState
+      {
         appState.cleanup()
         authenticatedStates.removeValue(forKey: userDID)
         accessOrder.removeAll { $0 == userDID }
@@ -872,7 +941,7 @@ final class AppStateManager {
       Task(priority: .userInitiated) {
         await refreshContext.appState.refreshAfterAccountSwitch()
         timeoutTask.cancel()
-        
+
         await MainActor.run {
           if appState.isTransitioningAccounts {
             appState.isTransitioningAccounts = false
@@ -897,12 +966,17 @@ final class AppStateManager {
     logger.info("✅ Transitioned to authenticated state")
   }
 
-  /// Log out the current user and transition to unauthenticated state
-  func logout(isManual: Bool = true) async {
+  /// Log out the current user and transition to unauthenticated state.
+  ///
+  /// A sign-out keeps this device's encrypted chat identity, so signing back in here resumes the
+  /// same chats. `erasingChats` retires this device from encrypted chat and erases its chat
+  /// database and keys instead: the user's choice when handing off the device, and the path
+  /// account removal takes.
+  func logout(isManual: Bool = true, erasingChats: Bool = false) async {
     guard !isLoggingOut else { return }
     isLoggingOut = true
     defer { isLoggingOut = false }
-    logger.info("🚪 Logging out (isManual: \(isManual))")
+    logger.info("🚪 Logging out (isManual: \(isManual), erasingChats: \(erasingChats))")
     let interruptedSwitchSource = admittedSwitchSource?.state
     let loggingOutState = lifecycle.appState ?? interruptedSwitchSource
     let loggingOutDID = loggingOutState?.userDID
@@ -916,6 +990,7 @@ final class AppStateManager {
     }
     composerSwitchQueue.invalidate()
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     lifecycle = .unauthenticated
     // An older switch/rollback must settle before its retained source is retired.
     await accountSwitchOperationBarrier.waitUntilIdle()
@@ -926,7 +1001,11 @@ final class AppStateManager {
     )
     if let currentUserDID = loggingOutDID {
       if let currentState = loggingOutState ?? authenticatedStates[currentUserDID] {
-        await currentState.wipeMLSOnSignOut()
+        if erasingChats {
+          await currentState.eraseMLSFromThisDevice()
+        } else {
+          await currentState.closeMLSForSignOut()
+        }
         if currentState === interruptedSwitchSource {
           do {
             try await currentState.retireAfterAccountSwitch()
@@ -940,8 +1019,9 @@ final class AppStateManager {
       }
       authenticatedStates.removeValue(forKey: currentUserDID)
       accessOrder.removeAll { $0 == currentUserDID }
-      await MLSImageCache.shared.purge(for: currentUserDID)
+      await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
+      await ChatPendingSendStore.shared.removeAllAndWait(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
@@ -949,6 +1029,7 @@ final class AppStateManager {
         userInfo: ["did": currentUserDID]
       )
     }
+    SensitiveTempFileStore.purgeAll()
     await authManager.logout(isManual: isManual)
     lifecycle = .unauthenticated
 
@@ -961,6 +1042,8 @@ final class AppStateManager {
       LabelerDefinitionsDiskCache.remove(accountDID: loggingOutDID)
       TrendingTopicsDiskCache.remove(accountDID: loggingOutDID)
       FeedWidgetDataProvider.shared.clearWidgetData(for: loggingOutDID)
+      IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
+      await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
 
@@ -972,19 +1055,24 @@ final class AppStateManager {
   /// drop it from the cache, and clear its widget data, labeler definitions and the Spotlight
   /// index and App Intents stores, which would otherwise show it under the next account. Nest stops
   /// delivery when it rejects the session, and SignedOutPushSuppression hides its pushes until then.
+  /// The account stays listed and can sign back in, so only rebuildable caches are purged: its
+  /// Ask Catbird history and its encrypted chats stay on the device.
   private func retireSessionEndedAccount(_ did: String) async {
     logger.info("Retiring an account whose session ended, before another account signs in")
     SignedOutPushSuppression.recordSessionEndedAccount(did, in: pushPresenceDefaults)
     if let endedState = authenticatedStates.removeValue(forKey: did) {
-      await endedState.wipeMLSOnSignOut()
+      await endedState.closeMLSForSignOut()
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
-    await MLSImageCache.shared.purge(for: did)
+    await AccountLocalDataPurger.purge(accountDID: did, scope: .rebuildableCachesOnly)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: did)
+    await IntentClientProvider.shared.invalidateClient(for: did)
     ThreadManager.clearPrefillCache()
+    await MLSInviteLinkPreviewCache.shared.invalidateAll()
     await SpotlightEntityDonator.shared.removeAll()
   }
 
@@ -1112,11 +1200,13 @@ final class AppStateManager {
     }
 
     guard !isTransitioning, !isLoggingOut, !composerSwitchQueue.isSwitching,
-          !accountSwitchRequiresRestart else { throw AccountSwitchError.transitionInProgress }
+      !accountSwitchRequiresRestart
+    else { throw AccountSwitchError.transitionInProgress }
     guard lifecycle.appState === appState,
-          case .authenticated(let sourceDID) = authManager.state,
-          sourceDID == appState.userDID,
-          authManager.client === client else { throw AccountSwitchError.authenticatedAccountMismatch }
+      case .authenticated(let sourceDID) = authManager.state,
+      sourceDID == appState.userDID,
+      authManager.client === client
+    else { throw AccountSwitchError.authenticatedAccountMismatch }
     // Reactivation owns source readiness until resume settles; logout waits for this operation.
     isTransitioning = true
     accountSwitchOperationBarrier.begin()
@@ -1140,9 +1230,10 @@ final class AppStateManager {
     // Verify session status after activation - require 2xx, non-nil session with explicit active status and no restricted status
     let (getSessionCode, session) = try await client.com.atproto.server.getSession()
     guard getSessionCode >= 200 && getSessionCode < 300,
-          let session = session,
-          session.active == true,
-          session.status == nil || session.status?.lowercased() == "active" else {
+      let session = session,
+      session.active == true,
+      session.status == nil || session.status?.lowercased() == "active"
+    else {
       let failureCode = (getSessionCode >= 200 && getSessionCode < 300) ? -1 : getSessionCode
       throw NSError(
         domain: "blue.catbird.server",
@@ -1153,14 +1244,16 @@ final class AppStateManager {
       )
     }
     guard !isLoggingOut, lifecycle.appState === appState,
-          case .authenticated(let verifiedDID) = authManager.state,
-          verifiedDID == appState.userDID,
-          authManager.client === client else { throw AccountSwitchError.authenticatedAccountMismatch }
+      case .authenticated(let verifiedDID) = authManager.state,
+      verifiedDID == appState.userDID,
+      authManager.client === client
+    else { throw AccountSwitchError.authenticatedAccountMismatch }
     try await appState.resumeAfterInterruptedAccountSwitch(using: client)
     guard !isLoggingOut, lifecycle.appState === appState,
-          case .authenticated(let resumedDID) = authManager.state,
-          resumedDID == appState.userDID,
-          authManager.client === client else { throw AccountSwitchError.authenticatedAccountMismatch }
+      case .authenticated(let resumedDID) = authManager.state,
+      resumedDID == appState.userDID,
+      authManager.client === client
+    else { throw AccountSwitchError.authenticatedAccountMismatch }
     // Transition to active authenticated lifecycle only after its retained services resume.
     setLifecycle(.authenticated(appState))
 
@@ -1170,14 +1263,8 @@ final class AppStateManager {
 
   /// Updates lifecycle state directly for testing or explicit restriction handling
   func setLifecycle(_ newLifecycle: AppLifecycle) {
-    if #available(iOS 17.0, macOS 14.0, *) {
-      withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-        self.lifecycle = newLifecycle
-      }
-    } else {
-      withAnimation(.easeInOut(duration: 0.25)) {
-        self.lifecycle = newLifecycle
-      }
+    withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+      self.lifecycle = newLifecycle
     }
   }
 
@@ -1194,19 +1281,23 @@ final class AppStateManager {
     try await previousState.retireAfterAccountSwitch()
     authenticatedStates.removeValue(forKey: previousDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: previousDID)
+    await ChatPendingSendStore.shared.removeAllAndWait(accountDID: previousDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: previousDID)
     accessOrder.removeAll { $0 == previousDID }
   }
 
   private func markAccountSwitchRestartRequired(
     message: String = String(
-      localized: "Catbird couldn’t finish switching accounts. Your draft is saved. Quit and reopen Catbird to continue.",
+      localized:
+        "Catbird couldn’t finish switching accounts. Your draft is saved. Quit and reopen Catbird to continue.",
       comment: "Alert message when account switching requires restarting the app."
     )
   ) {
     accountSwitchRequiresRestart = true
     authManager.pendingAuthAlert = AuthenticationManager.AuthAlert(
-      title: String(localized: "Restart Required", comment: "Alert title when app restart is required after account switch failure."),
+      title: String(
+        localized: "Restart Required", comment: "Alert title when app restart is required after account switch failure."
+      ),
       message: message
     )
     lifecycle = .unauthenticated
@@ -1233,7 +1324,15 @@ final class AppStateManager {
       return .failed("Restart Catbird before switching accounts again. Your draft has been preserved.")
     }
     guard let userDID = normalizedUserDID(userDID) else {
-      return .failed(AccountSwitchError.invalidDID.localizedDescription)
+      return .failed(
+        UserFacingError.message(
+          for: AccountSwitchError.invalidDID,
+          action: String(localized: "switch accounts", comment: "Action phrase when switching accounts fails")
+        )
+          ?? String(
+            localized: "Invalid account identifier.", comment: "Error when account DID is invalid during account switch"
+          )
+      )
     }
 
     guard SettingsAccountOperationGate.activeAccountDID == nil else { return .busy }
@@ -1289,7 +1388,8 @@ final class AppStateManager {
       if accountSwitchRequiresRestart || retiredComposerSwitchAttempts.contains(attempt.id) {
         markAccountSwitchRestartRequired()
         composerSwitchQueue.fail(id: attempt.id)
-        return .failed("Catbird could not finish switching accounts safely. Restart the app; your draft has been preserved.")
+        return .failed(
+          "Catbird could not finish switching accounts safely. Restart the app; your draft has been preserved.")
       }
       // Recovery must finish even when the requesting picker task was cancelled.
       await Task { @MainActor in
@@ -1300,7 +1400,8 @@ final class AppStateManager {
       guard composerSwitchQueue.isCurrent(id: attempt.id) else { return .cancelled }
       composerSwitchQueue.fail(id: attempt.id)
       if accountSwitchRequiresRestart {
-        return .failed("Catbird could not restore the previous account safely. Restart the app; your draft has been preserved.")
+        return .failed(
+          "Catbird could not restore the previous account safely. Restart the app; your draft has been preserved.")
       }
       if case .reauthenticationRequired(let expiredDID) = error as? AccountSwitchError {
         // The rollback kept the previous account; the target is remembered for the sign-in prompt.
@@ -1313,7 +1414,17 @@ final class AppStateManager {
       if error is SettingsAccountSwitchError {
         return .blockedBySettings(error.localizedDescription)
       }
-      return error is CancellationError ? .cancelled : .failed(error.localizedDescription)
+      if error is CancellationError {
+        return .cancelled
+      }
+      let message =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "switch accounts", comment: "Action phrase when switching accounts fails")
+        )
+        ?? String(
+          localized: "Couldn’t switch accounts. Try again.", comment: "Fallback error when switching accounts fails")
+      return .failed(message)
     }
   }
 
@@ -1321,11 +1432,13 @@ final class AppStateManager {
   /// ignored by the auth observer, so they are applied here against the account now active.
   private func reconcileAuthenticationAfterSwitch() async {
     guard !isTransitioning, !isLoggingOut, !composerSwitchQueue.isSwitching,
-          !accountSwitchRequiresRestart else { return }
+      !accountSwitchRequiresRestart
+    else { return }
     await authManager.reconcileDeferredGatewaySessionFailure()
     // Proof validation crosses actors; a newer switch may have started while awaiting it.
     guard !isTransitioning, !isLoggingOut, !composerSwitchQueue.isSwitching,
-          !accountSwitchRequiresRestart else { return }
+      !accountSwitchRequiresRestart
+    else { return }
     if let deferred = authManager.takeDeferredAutoLogout() {
       if let deferredDID = deferred.did, deferredDID == authManager.state.userDID {
         logger.warning("Applying a sign-out that arrived during the account switch")
@@ -1335,7 +1448,8 @@ final class AppStateManager {
       }
     }
     guard !isTransitioning, !isLoggingOut, !composerSwitchQueue.isSwitching,
-          !accountSwitchRequiresRestart else { return }
+      !accountSwitchRequiresRestart
+    else { return }
     // Lifecycle still shows an account but authentication was lost: hand off to the
     // sign-in screen, which signs in to the expired account again automatically.
     if lifecycle.appState != nil, case .unauthenticated = authManager.state {
@@ -1424,8 +1538,9 @@ final class AppStateManager {
   /// would find no ready account.
   func restoreActiveAccountAfterAbandonedSignIn() async {
     guard !isTransitioning, !isLoggingOut, !composerSwitchQueue.isSwitching,
-          let activeDID = lifecycle.appState?.userDID,
-          authManager.state.userDID != activeDID else { return }
+      let activeDID = lifecycle.appState?.userDID,
+      authManager.state.userDID != activeDID
+    else { return }
     do {
       try await authManager.switchToAccount(did: activeDID)
     } catch {
@@ -1435,9 +1550,10 @@ final class AppStateManager {
 
   private var readyAuthenticatedAccountDID: String? {
     guard !isTransitioning,
-          case .authenticated(let appState) = lifecycle,
-          case .authenticated(let authDID) = authManager.state,
-          appState.userDID == authDID else { return nil }
+      case .authenticated(let appState) = lifecycle,
+      case .authenticated(let authDID) = authManager.state,
+      appState.userDID == authDID
+    else { return nil }
     return authDID
   }
 
@@ -1473,9 +1589,10 @@ final class AppStateManager {
       }
       if let switchAttemptID, !composerSwitchQueue.isCurrent(id: switchAttemptID) { return }
       if case .authenticated(let authDID) = authManager.state,
-         authDID == previousState.userDID,
-         let client = authManager.client,
-         previousState.atProtoClient === client {
+        authDID == previousState.userDID,
+        let client = authManager.client,
+        previousState.atProtoClient === client
+      {
         previousState.isTransitioningAccounts = false
         authenticatedStates[authDID] = previousState
         updateAccessOrder(authDID)
@@ -1486,18 +1603,20 @@ final class AppStateManager {
             try await previousState.resumeAfterInterruptedAccountSwitch(using: client)
           } catch {
             markAccountSwitchRestartRequired(
-              message: "Catbird could not safely resume the previous account's services. Your draft has been preserved. Restart the app to continue."
+              message:
+                "Catbird could not safely resume the previous account's services. Your draft has been preserved. Restart the app to continue."
             )
           }
         }
         return
       }
       markAccountSwitchRestartRequired(
-        message: "Catbird could not restore the original account after the switch failed. Your draft has been preserved. Restart the app to continue."
+        message:
+          "Catbird could not restore the original account after the switch failed. Your draft has been preserved. Restart the app to continue."
       )
       return
     }
-    if case let .authenticated(authDID) = authManager.state, let client = authManager.client {
+    if case .authenticated(let authDID) = authManager.state, let client = authManager.client {
       // Do not turn a restricted session into an unrestricted one during recovery.
       if lifecycle.isRestricted, lifecycle.userDID == authDID { return }
       authenticatedStates.removeValue(forKey: authDID)
@@ -1534,7 +1653,7 @@ final class AppStateManager {
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: self,
-        userInfo: ["did": oldUserDID]
+        userInfo: ["did": oldUserDID, "accountSwitch": true]
       )
     }
 
@@ -1564,19 +1683,30 @@ final class AppStateManager {
     )
   }
 
-  /// Remove a specific account completely and destroy all persisted MLS data
-  func removeAccount(_ userDID: String) async throws {
-    logger.info("🗑️ Removing account state and completely destroying MLS data: \(userDID)")
+  /// Remove a specific account from local state.
+  ///
+  /// Keeps encrypted chats, MLS keys, Circle keys, and on-device Ask Catbird history by default
+  /// so signing back in resumes them. Pass `erasingChats: true` to retire the MLS device and wipe
+  /// all local data for this account.
+  func removeAccount(_ userDID: String, erasingChats: Bool = false) async throws {
+    logger.info("🗑️ Removing account state: \(userDID) (erasingChats: \(erasingChats))")
 
     if let appState = authenticatedStates[userDID] {
-      await appState.wipeMLSOnSignOut()
+      if erasingChats {
+        await appState.eraseMLSFromThisDevice()
+      } else {
+        await appState.closeMLSForSignOut()
+      }
       appState.cleanup()
-    } else {
+    } else if erasingChats {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await MLSImageCache.shared.purge(for: userDID)
+    let purgeScope: AccountLocalDataPurgeScope = erasingChats ? .allLocalData : .rebuildableCachesOnly
+    await AccountLocalDataPurger.purge(accountDID: userDID, scope: purgeScope)
+    SensitiveTempFileStore.purgeAll()
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
+    await ChatPendingSendStore.shared.removeAllAndWait(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
     TrendingTopicsDiskCache.remove(accountDID: userDID)
@@ -1596,6 +1726,8 @@ final class AppStateManager {
     publishPushPresence()
     // Stop showing the removed account's posts in widgets and Spotlight
     FeedWidgetDataProvider.shared.clearWidgetData(for: userDID)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: userDID)
+    await IntentClientProvider.shared.invalidateClient(for: userDID)
     await SpotlightEntityDonator.shared.removeAll()
   }
 
@@ -1678,7 +1810,7 @@ final class AppStateManager {
       accessOrder.removeFirst()
     }
   }
-  
+
   private func scheduleEvictLRUIfNeeded() {
     Task {
       await evictLRUIfNeeded()
@@ -1704,6 +1836,12 @@ final class AppStateManager {
 
   // MARK: - Public Accessors
 
+  /// The auth client can switch before the departing account's views unmount.
+  /// Do not let those views ask for a grant for the incoming account.
+  func allowsPermissionRequest(for did: String) -> Bool {
+    !isTransitioning && !isLoggingOut && lifecycle.userDID == did
+  }
+
   /// Access the authentication manager (for login flows, account management)
   var authentication: AuthenticationManager {
     authManager
@@ -1712,58 +1850,50 @@ final class AppStateManager {
   // MARK: - E2E Re-login
 
   #if DEBUG
-  /// Perform a fresh login for E2E mode when tokens have expired
-  /// This is needed for PDSs with very short token lifetimes where refresh tokens also expire
-  /// - Returns: true if re-login succeeded, false otherwise
-  func e2eRelogin() async -> Bool {
-    guard isE2EMode, let user = e2eUser, let pass = e2ePass else {
-      logger.error("[E2E-RELOGIN] Not in E2E mode or missing credentials")
-      return false
-    }
-    
-    logger.info("[E2E-RELOGIN] Performing fresh login for: \(user) (token refresh only, no state transition)")
-    do {
-      let pdsURL = e2ePdsURL.flatMap { URL(string: $0) }
-      try await authManager.loginWithPasswordForE2E(identifier: user, password: pass, pdsURL: pdsURL)
-      
-      if case .authenticated(let userDID) = authManager.state {
-        logger.info("[E2E-RELOGIN] Re-login successful for: \(userDID)")
-        
-        // CRITICAL: Update the cached AppState's client with the fresh one from authManager
-        // This ensures subsequent API calls use the new session tokens
-        if let cachedAppState = authenticatedStates[userDID], let freshClient = authManager.client {
-          cachedAppState.updateClient(freshClient)
-          logger.info("[E2E-RELOGIN] Updated cached AppState with fresh client")
-        }
-        
-        return true
-      } else {
-        logger.error("[E2E-RELOGIN] Re-login completed but auth state is not authenticated")
+    /// Perform a fresh login for E2E mode when tokens have expired
+    /// This is needed for PDSs with very short token lifetimes where refresh tokens also expire
+    /// - Returns: true if re-login succeeded, false otherwise
+    func e2eRelogin() async -> Bool {
+      guard isE2EMode, let user = e2eUser, let pass = e2ePass else {
+        logger.error("[E2E-RELOGIN] Not in E2E mode or missing credentials")
         return false
       }
-    } catch {
-      logger.error("[E2E-RELOGIN] Re-login failed: \(error)")
-      return false
+
+      logger.info("[E2E-RELOGIN] Performing fresh login for: \(user) (token refresh only, no state transition)")
+      do {
+        let pdsURL = e2ePdsURL.flatMap { URL(string: $0) }
+        try await authManager.loginWithPasswordForE2E(identifier: user, password: pass, pdsURL: pdsURL)
+
+        if case .authenticated(let userDID) = authManager.state {
+          logger.info("[E2E-RELOGIN] Re-login successful for: \(userDID)")
+
+          // CRITICAL: Update the cached AppState's client with the fresh one from authManager
+          // This ensures subsequent API calls use the new session tokens
+          if let cachedAppState = authenticatedStates[userDID], let freshClient = authManager.client {
+            cachedAppState.updateClient(freshClient)
+            logger.info("[E2E-RELOGIN] Updated cached AppState with fresh client")
+          }
+
+          return true
+        } else {
+          logger.error("[E2E-RELOGIN] Re-login completed but auth state is not authenticated")
+          return false
+        }
+      } catch {
+        logger.error("[E2E-RELOGIN] Re-login failed: \(error)")
+        return false
+      }
     }
-  }
   #endif
 
   // MARK: - Widget Data
 
   /// Write current account list to App Group for widget extension
   private func writeAccountsToAppGroup(
-    in defaults: UserDefaults? = UserDefaults(suiteName: "group.blue.catbird.shared")
+    in defaults: UserDefaults? = AppGroupConstants.sharedDefaults
   ) {
-
-    struct WidgetAccountDTO: Codable {
-      let did: String
-      let handle: String
-      let displayName: String
-      let avatarURL: String?
-    }
-
     let accounts = authManager.availableAccounts.map { info in
-      WidgetAccountDTO(
+      WidgetAccount(
         did: info.did,
         handle: info.cachedHandle ?? info.handle ?? info.did,
         displayName: info.cachedDisplayName ?? info.cachedHandle ?? info.handle ?? info.did,
@@ -1771,20 +1901,20 @@ final class AppStateManager {
       )
     }
 
-    if let data = try? JSONEncoder().encode(accounts) {
-      defaults?.set(data, forKey: "widgetAccounts")
+    if let data = SharedIPCSerialization.encode(accounts, context: "AppStateManager.writeAccountsToAppGroup") {
+      defaults?.set(data, forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts)
     }
 
     // Published for the Notification Service Extension: it matches the
     // `recipient_account` push-payload hash against these DIDs to target the
     // right account on notification tap (covers accounts without an MLS DB).
-    defaults?.set(accounts.map { $0.did }, forKey: "knownAccountDIDs")
+    defaults?.set(accounts.map { $0.did }, forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs)
 
     // The widgets and App Intents read this as "an account is signed in".
     if let activeDID = lifecycle.userDID {
-      defaults?.set(activeDID, forKey: "activeAccountDID")
+      defaults?.set(activeDID, forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     } else {
-      defaults?.removeObject(forKey: "activeAccountDID")
+      defaults?.removeObject(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
     }
   }
 
@@ -1800,30 +1930,30 @@ final class AppStateManager {
     """
   }
 
-#if DEBUG
-  /// The e2e fixture's passive age check: no requirement, and it never prompts.
-  private struct E2EFixtureAgeChecker: AgeRegulatoryChecking {
-    func preflight() async -> PlatformAgeSignal { PlatformAgeSignal(requirement: .none) }
-    #if canImport(UIKit)
-    @MainActor
-    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-    #endif
-  }
+  #if DEBUG
+    /// The e2e fixture's passive age check: no requirement, and it never prompts.
+    private struct E2EFixtureAgeChecker: AgeRegulatoryChecking {
+      func preflight() async -> PlatformAgeSignal { PlatformAgeSignal(requirement: .none) }
+      #if canImport(UIKit)
+        @MainActor
+        func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+      #endif
+    }
 
-  @ObservationIgnored
-  private var appStateFactoryForTesting: (@MainActor (String, ATProtoClient) -> AppState)?
+    @ObservationIgnored
+    private var appStateFactoryForTesting: (@MainActor (String, ATProtoClient) -> AppState)?
 
-  func setAppStateFactoryForTesting(_ factory: (@MainActor (String, ATProtoClient) -> AppState)?) {
-    self.appStateFactoryForTesting = factory
-  }
-#endif
+    func setAppStateFactoryForTesting(_ factory: (@MainActor (String, ATProtoClient) -> AppState)?) {
+      self.appStateFactoryForTesting = factory
+    }
+  #endif
 
   @MainActor
   private func makeAppState(userDID: String, client: ATProtoClient) -> AppState {
     #if DEBUG
-    if let factory = appStateFactoryForTesting {
-      return factory(userDID, client)
-    }
+      if let factory = appStateFactoryForTesting {
+        return factory(userDID, client)
+      }
     #endif
     return AppState(userDID: userDID, client: client)
   }

@@ -111,6 +111,8 @@ private final class DecodedFeedEntryMemo: @unchecked Sendable {
 /// A model class for caching feed posts in SwiftData
 @Model
 final class CachedFeedViewPost: Identifiable {
+    #Index<CachedFeedViewPost>([\.feedType], [\.feedType, \.id])
+
     /// Globally unique feed-entry identifier. `feedType` is encoded into this
     /// value so the deployed v4 store constraint remains migration-compatible.
     @Attribute(.unique) var id: String
@@ -154,10 +156,6 @@ final class CachedFeedViewPost: Identifiable {
     /// persist as ordinary visible posts if the cache is written to disk.
     @Transient var smartFilterCollapseRuleID: String?
     @Transient var isSmartFilterPending: Bool = false
-
-    /// Runtime-only Intent Control state.
-    @Transient var intentHiddenRuleText: String?
-    @Transient var isIntentDemoted: Bool = false
 
     /// Memoized decoded entry + derived post fields, validated against `serializedPost` bytes.
     @Transient private var _decodedMemo: DecodedFeedEntryMemo?
@@ -545,6 +543,44 @@ final class CachedFeedViewPost: Identifiable {
     var postURIString: String? {
         (try? resolvedMemo())?.postURIString
     }
+
+  /// Returns the post CID string without JSON-decoding `serializedPost` when possible.
+  var postCIDString: String? {
+    if let memo = _decodedMemo, memo.sourceData == serializedPost {
+      return memo.box.value.post.cid.string
+    }
+    if let extracted = Self.extractCID(fromEntryID: id) {
+      return extracted
+    }
+    return (try? resolvedMemo())?.box.value.post.cid.string
+  }
+
+  private static func extractCID(fromEntryID entryID: String) -> String? {
+    let utf8 = entryID.utf8
+    var index = utf8.startIndex
+    for _ in 0..<2 {
+      guard let colon = utf8[index...].firstIndex(of: UInt8(ascii: ":")),
+        let length = Int(String(decoding: utf8[index..<colon], as: UTF8.self)),
+        length >= 0
+      else {
+        return nil
+      }
+      let contentStart = utf8.index(after: colon)
+      guard let contentEnd = utf8.index(contentStart, offsetBy: length, limitedBy: utf8.endIndex),
+        contentEnd < utf8.endIndex,
+        utf8[contentEnd] == UInt8(ascii: "|")
+      else {
+        return nil
+      }
+      index = utf8.index(after: contentEnd)
+    }
+    guard index < utf8.endIndex else { return nil }
+    let suffix = String(decoding: utf8[index...], as: UTF8.self)
+    if let repostRange = suffix.range(of: "-repost-") {
+      return String(suffix[..<repostRange.lowerBound])
+    }
+    return suffix
+  }
 
     /// Whether this row's thread display mode renders `sliceItems`.
     /// Standard and unspecified rows never display slice items.

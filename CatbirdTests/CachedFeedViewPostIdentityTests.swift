@@ -891,11 +891,294 @@ struct CachedFeedViewPostIdentityTests {
     #expect(!source.contains("IMPORTANT: Fetch ALL existing posts by ID (across ALL feeds)"))
   }
 
+  @Test("appendFeedRecords persists multiple pages in order and updates cursor")
+  func appendFeedRecordsMultiPagePreservesOrderAndCursor() async throws {
+    let container = try makeFeedStateTestContainer()
+    let manager = PersistentFeedStateManager(modelContainer: container)
+    let feedId = "timeline-multipage"
+
+    let page1Posts = try (0..<3).map { index in
+      // Build the record key before #require: inside the macro the interpolation captures `index` as Optional.
+      let entry = try makeFeedViewPost(rkey: "page1-" + String(index))
+      return try #require(
+        CachedFeedViewPost(
+          from: entry,
+          cursor: "cursor-1",
+          feedType: feedId,
+          feedOrder: index
+        )
+      )
+    }
+    let page2Posts = try (0..<3).map { index in
+      // Build the record key before #require: inside the macro the interpolation captures `index` as Optional.
+      let entry = try makeFeedViewPost(rkey: "page2-" + String(index))
+      return try #require(
+        CachedFeedViewPost(
+          from: entry,
+          cursor: "cursor-2",
+          feedType: feedId,
+          feedOrder: index + 3
+        )
+      )
+    }
+
+    await manager.appendFeedRecords(page1Posts.map { $0.asRecord() }, for: feedId, cursor: "cursor-1")
+    await manager.appendFeedRecords(page2Posts.map { $0.asRecord() }, for: feedId, cursor: "cursor-2")
+    await manager.appendFeedRecords([], for: feedId, cursor: "cursor-3")
+
+    let context = ModelContext(container)
+    let persistedPosts = try context.fetch(
+      FetchDescriptor<CachedFeedViewPost>(
+        predicate: #Predicate { $0.feedType == feedId }
+      )
+    )
+    let expectedIds = (page1Posts + page2Posts).map(\.id)
+    #expect(persistedPosts.count == 6)
+    #expect(Set(persistedPosts.map(\.id)) == Set(expectedIds))
+
+    let states = try context.fetch(
+      FetchDescriptor<PersistedFeedState>(
+        predicate: #Predicate { $0.feedIdentifier == feedId }
+      )
+    )
+    let state = try #require(states.first)
+    #expect(state.postIds == expectedIds)
+    #expect(state.totalPostCount == 6)
+    #expect(state.cursor == "cursor-3")
+  }
+
+  @Test("appendFeedRecords updates changed overlapping IDs and skips unchanged rows")
+  func appendFeedRecordsOverlappingIdUpdatesAndNoOpGuard() async throws {
+    let container = try makeFeedStateTestContainer()
+    let manager = PersistentFeedStateManager(modelContainer: container)
+    let feedId = "timeline-overlap"
+
+    let postA = try makeFeedViewPost(rkey: "overlap-a")
+    let postB = try makeFeedViewPost(rkey: "overlap-b")
+    let initialA = try #require(
+      CachedFeedViewPost(from: postA, cursor: "cursor-1", feedType: feedId, feedOrder: 0)
+    )
+    let initialB = try #require(
+      CachedFeedViewPost(from: postB, cursor: "cursor-1", feedType: feedId, feedOrder: 1)
+    )
+    let originalCachedAtA = Date(timeIntervalSince1970: 1_750_000_000)
+    initialA.cachedAt = originalCachedAtA
+
+    await manager.appendFeedRecords(
+      [initialA.asRecord(), initialB.asRecord()],
+      for: feedId,
+      cursor: "cursor-1"
+    )
+
+    // Re-append A with identical persisted content (only cachedAt differs) -> should be skipped.
+    // Re-append B with updated cursor and feedOrder -> should be updated in place.
+    let unchangedA = try #require(
+      CachedFeedViewPost(from: postA, cursor: "cursor-1", feedType: feedId, feedOrder: 0)
+    )
+    unchangedA.cachedAt = Date(timeIntervalSince1970: 1_750_000_500)
+    unchangedA.serializedPost = initialA.serializedPost
+
+    let updatedB = try #require(
+      CachedFeedViewPost(from: postB, cursor: "cursor-2", feedType: feedId, feedOrder: 10)
+    )
+    let postC = try #require(
+      CachedFeedViewPost(
+        from: try makeFeedViewPost(rkey: "overlap-c"),
+        cursor: "cursor-2",
+        feedType: feedId,
+        feedOrder: 11
+      )
+    )
+
+    await manager.appendFeedRecords(
+      [unchangedA.asRecord(), updatedB.asRecord(), postC.asRecord()],
+      for: feedId,
+      cursor: "cursor-2"
+    )
+
+    let context = ModelContext(container)
+    let rows = try context.fetch(
+      FetchDescriptor<CachedFeedViewPost>(
+        predicate: #Predicate { $0.feedType == feedId }
+      )
+    )
+    #expect(rows.count == 3)
+
+    let rowsById = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    let savedA = try #require(rowsById[initialA.id])
+    #expect(savedA.cachedAt == originalCachedAtA)
+    #expect(savedA.cursor == "cursor-1")
+
+    let savedB = try #require(rowsById[initialB.id])
+    #expect(savedB.cursor == "cursor-2")
+    #expect(savedB.feedOrder == 10)
+
+    let states = try context.fetch(
+      FetchDescriptor<PersistedFeedState>(
+        predicate: #Predicate { $0.feedIdentifier == feedId }
+      )
+    )
+    let state = try #require(states.first)
+    #expect(state.postIds == [initialA.id, initialB.id, postC.id])
+    #expect(state.totalPostCount == 3)
+    #expect(state.cursor == "cursor-2")
+  }
+
+  @Test("appendFeedRecords isolates rows and state across feeds")
+  func appendFeedRecordsMaintainsFeedIsolation() async throws {
+    let container = try makeFeedStateTestContainer()
+    let manager = PersistentFeedStateManager(modelContainer: container)
+
+    let sharedPost = try makeFeedViewPost(rkey: "isolated-shared")
+    let feedA = "timeline-feed-a"
+    let feedB = "profile-feed-b"
+
+    let rowA = try #require(
+      CachedFeedViewPost(from: sharedPost, cursor: "cursor-a", feedType: feedA, feedOrder: 1)
+    )
+    let rowB = try #require(
+      CachedFeedViewPost(from: sharedPost, cursor: "cursor-b", feedType: feedB, feedOrder: 99)
+    )
+
+    await manager.appendFeedRecords([rowA.asRecord()], for: feedA, cursor: "cursor-a")
+    await manager.appendFeedRecords([rowB.asRecord()], for: feedB, cursor: "cursor-b")
+
+    let updatedRowA = try #require(
+      CachedFeedViewPost(from: sharedPost, cursor: "cursor-a2", feedType: feedA, feedOrder: 2)
+    )
+    await manager.appendFeedRecords([updatedRowA.asRecord()], for: feedA, cursor: "cursor-a2")
+
+    let context = ModelContext(container)
+    let rowsA = try context.fetch(
+      FetchDescriptor<CachedFeedViewPost>(predicate: #Predicate { $0.feedType == feedA })
+    )
+    let rowsB = try context.fetch(
+      FetchDescriptor<CachedFeedViewPost>(predicate: #Predicate { $0.feedType == feedB })
+    )
+
+    #expect(rowsA.count == 1)
+    #expect(rowsA.first?.cursor == "cursor-a2")
+    #expect(rowsA.first?.feedOrder == 2)
+
+    #expect(rowsB.count == 1)
+    #expect(rowsB.first?.cursor == "cursor-b")
+    #expect(rowsB.first?.feedOrder == 99)
+  }
+
+  @Test("appendFeedRecords handles inputs spanning multiple 100-ID chunks")
+  func appendFeedRecordsHandlesAboveChunkBoundary() async throws {
+    let container = try makeFeedStateTestContainer()
+    let manager = PersistentFeedStateManager(modelContainer: container)
+    let feedId = "timeline-large-batch"
+    let totalCount = 235
+
+    let initialPosts = try (0..<totalCount).map { index in
+      try #require(
+        CachedFeedViewPost(
+          from: try makeFeedViewPost(rkey: "chunk-\(index)"),
+          cursor: "cursor-initial",
+          feedType: feedId,
+          feedOrder: index
+        )
+      )
+    }
+
+    await manager.appendFeedRecords(
+      initialPosts.map { $0.asRecord() },
+      for: feedId,
+      cursor: "cursor-initial"
+    )
+
+    // Update 120 overlapping posts (indices 50..<170) plus 5 new posts so the update call
+    // itself spans multiple 100-ID lookup chunks.
+    let updatedOverlap = try (50..<170).map { index in
+      try #require(
+        CachedFeedViewPost(
+          from: try makeFeedViewPost(rkey: "chunk-\(index)"),
+          cursor: "cursor-updated",
+          feedType: feedId,
+          feedOrder: index + 1000
+        )
+      )
+    }
+    let extraPosts = try (totalCount..<(totalCount + 5)).map { index in
+      try #require(
+        CachedFeedViewPost(
+          from: try makeFeedViewPost(rkey: "chunk-\(index)"),
+          cursor: "cursor-updated",
+          feedType: feedId,
+          feedOrder: index
+        )
+      )
+    }
+
+    await manager.appendFeedRecords(
+      (updatedOverlap + extraPosts).map { $0.asRecord() },
+      for: feedId,
+      cursor: "cursor-updated"
+    )
+
+    let context = ModelContext(container)
+    let rows = try context.fetch(
+      FetchDescriptor<CachedFeedViewPost>(predicate: #Predicate { $0.feedType == feedId })
+    )
+    #expect(rows.count == totalCount + 5)
+
+    let rowsById = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    for (offset, post) in updatedOverlap.enumerated() {
+      let saved = try #require(rowsById[post.id])
+      #expect(saved.cursor == "cursor-updated")
+      #expect(saved.feedOrder == (50 + offset) + 1000)
+    }
+    let untouched = try #require(rowsById[initialPosts[0].id])
+    #expect(untouched.cursor == "cursor-initial")
+    #expect(untouched.feedOrder == 0)
+  }
+
+  @Test("removeInvalidPosts batches deletions across 100-ID chunks and deduplicates IDs")
+  func removeInvalidPostsBatchesAcrossChunkBoundary() async throws {
+    let container = try makeFeedStateTestContainer()
+    let manager = PersistentFeedStateManager(modelContainer: container)
+    let feedId = "timeline-remove-batch"
+    let totalCount = 140
+
+    let posts = try (0..<totalCount).map { index in
+      try #require(
+        CachedFeedViewPost(
+          from: try makeFeedViewPost(rkey: "remove-\(index)"),
+          cursor: "cursor-1",
+          feedType: feedId,
+          feedOrder: index
+        )
+      )
+    }
+
+    await manager.appendFeedRecords(posts.map { $0.asRecord() }, for: feedId, cursor: "cursor-1")
+
+    // Empty input should be a no-op.
+    await manager.removeInvalidPosts(withIds: [])
+
+    let contextBefore = ModelContext(container)
+    let countBefore = try contextBefore.fetch(FetchDescriptor<CachedFeedViewPost>()).count
+    #expect(countBefore == totalCount)
+
+    // Delete 125 unique IDs (crossing the 100-ID chunk boundary) with duplicates and a nonexistent ID.
+    let idsToDelete = posts.prefix(125).map(\.id)
+    let requestIds = idsToDelete + Array(idsToDelete.prefix(10)) + ["nonexistent-post-id"]
+    await manager.removeInvalidPosts(withIds: requestIds)
+
+    let contextAfter = ModelContext(container)
+    let remaining = try contextAfter.fetch(FetchDescriptor<CachedFeedViewPost>())
+    let expectedRemainingIds = Set(posts.dropFirst(125).map(\.id))
+    #expect(remaining.count == 15)
+    #expect(Set(remaining.map(\.id)) == expectedRemainingIds)
+  }
+
   @Test("Raw FeedViewPost initializer renders without a cache wrapper")
   @MainActor
   func rawFeedViewPostInitializerRendersWithoutCacheWrapper() async throws {
     let rawPost = try makeFeedViewPost(rkey: "raw-post-render-test")
-    let enhanced = EnhancedFeedPost(feedViewPost: rawPost, path: .constant(NavigationPath()))
+    let enhanced = EnhancedFeedPost(feedViewPost: rawPost, path: .constant(CatbirdNavigationPath()))
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: "did:plc:testuser", client: client)
     let renderer = ImageRenderer(content: enhanced.environment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID())).frame(width: 402))
@@ -920,7 +1203,7 @@ struct CachedFeedViewPostIdentityTests {
       let slice = try #require(slices.first)
       #expect(slice.items.count == count)
       let cached = try #require(CachedFeedViewPost(from: slice, feedType: "timeline"))
-      let content = EnhancedFeedPost(cachedPost: cached, path: .constant(NavigationPath()))
+      let content = EnhancedFeedPost(cachedPost: cached, path: .constant(CatbirdNavigationPath()))
         .applyAppStateEnvironment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID()))
         .environment(\.fontManager, appState.fontManager)
         .environment(\.horizontalSizeClass, .compact)
@@ -1012,7 +1295,7 @@ struct CachedFeedViewPostIdentityTests {
   func enhancedFeedPostDoesNotSnapshotCachedPayloadInInitializer() throws {
     let post = try makeFeedViewPost(rkey: "lazy-payload-test")
     let cached = try #require(CachedFeedViewPost(from: post, feedType: "timeline"))
-    let enhanced = EnhancedFeedPost(cachedPost: cached, path: .constant(NavigationPath()))
+    let enhanced = EnhancedFeedPost(cachedPost: cached, path: .constant(CatbirdNavigationPath()))
 
     cached.serializedPost = Data("invalid-payload".utf8)
 
@@ -1033,6 +1316,22 @@ struct CachedFeedViewPostIdentityTests {
     let schema = Schema([CachedFeedViewPost.self])
     let configuration = ModelConfiguration(
       "CachedFeedViewPostIdentityTests-InMemory",
+      schema: schema,
+      isStoredInMemoryOnly: true,
+      cloudKitDatabase: .none
+    )
+    return try ModelContainer(for: schema, configurations: [configuration])
+  }
+
+  private func makeFeedStateTestContainer() throws -> ModelContainer {
+    let schema = Schema([
+      CachedFeedViewPost.self,
+      PersistedScrollPosition.self,
+      PersistedFeedState.self,
+      FeedContinuityInfo.self,
+    ])
+    let configuration = ModelConfiguration(
+      "PersistentFeedStateTests-\(UUID().uuidString)",
       schema: schema,
       isStoredInMemoryOnly: true,
       cloudKitDatabase: .none

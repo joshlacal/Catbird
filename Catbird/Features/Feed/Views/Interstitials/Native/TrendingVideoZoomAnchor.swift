@@ -9,7 +9,6 @@ import UIKit
 /// Vids" label), drawing a snapshot of it, then routes with the anchor's namespace, so the source
 /// exists for the push and for the zoom back. Building one small hosted view at tap time keeps
 /// scrolling free of SwiftUI.
-@available(iOS 18.0, *)
 struct TrendingVideoZoomAnchor: View {
   let snapshot: UIImage?
   let postURI: String?
@@ -90,7 +89,6 @@ final class TrendingVideoZoomAnchorHost {
   /// with `conceal` (the source stays interactive beneath the non-interactive anchor), and calls
   /// `navigate` once SwiftUI has rendered the anchor. The anchor is a child hosting controller of
   /// `parent`, so it joins the view controller hierarchy like the feed's other hosted content.
-  @available(iOS 18.0, *)
   func mount(
     over source: UIView, in parent: UIViewController, postURI: String?, cornerRadius: CGFloat,
     conceal: @escaping (Bool) -> Void,

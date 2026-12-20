@@ -1,5 +1,7 @@
 # MLS Chat View Models Implementation Summary
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](MLS_README.md).
+
 ## Overview
 Created comprehensive view models for MLS Chat functionality in Catbird iOS app, following established patterns from the codebase with proper state management, async operations, and Combine reactive framework integration.
 

@@ -29,7 +29,42 @@ actor AskCatbirdLinkRegistry {
     links.contains(Self.key(for: url))
   }
 
+  /// Immutable snapshot of all normalized allowlisted link keys collected for the turn.
+  func snapshotKeys() -> Set<String> {
+    links
+  }
+
   var isEmpty: Bool { links.isEmpty }
+
+  /// Normalized web link keys extracted from verified turn sources.
+  static func keys(from sources: [CopilotSource]) -> Set<String> {
+    var result = Set<String>()
+    for source in sources {
+      guard let raw = source.uri?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty,
+            let url = URL(string: raw),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https" else {
+        continue
+      }
+      result.insert(key(for: url))
+    }
+    return result
+  }
+
+  /// Combines snapshotted turn allowlist keys with verified source URLs.
+  /// When `explicitKeys` is `nil` (for legacy persisted conversations), falls back
+  /// strictly to verified `sources` URLs.
+  static func effectiveAllowedKeys(
+    explicitKeys: Set<String>?,
+    sources: [CopilotSource]
+  ) -> Set<String> {
+    var combined = keys(from: sources)
+    if let explicitKeys {
+      combined.formUnion(explicitKeys)
+    }
+    return combined
+  }
 
   /// Web links found in text, including bare domains the system data detector
   /// recognizes. Only http and https links are kept.

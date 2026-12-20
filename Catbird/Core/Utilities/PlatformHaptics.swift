@@ -76,22 +76,12 @@ public struct PlatformHaptics {
             return g
         case .soft:
             if let g = softGenerator { return g }
-            let g: UIImpactFeedbackGenerator
-            if #available(iOS 17.0, *) {
-                g = UIImpactFeedbackGenerator(style: .soft)
-            } else {
-                g = UIImpactFeedbackGenerator(style: .light)
-            }
+            let g = UIImpactFeedbackGenerator(style: .soft)
             softGenerator = g
             return g
         case .rigid:
             if let g = rigidGenerator { return g }
-            let g: UIImpactFeedbackGenerator
-            if #available(iOS 17.0, *) {
-                g = UIImpactFeedbackGenerator(style: .rigid)
-            } else {
-                g = UIImpactFeedbackGenerator(style: .heavy)
-            }
+            let g = UIImpactFeedbackGenerator(style: .rigid)
             rigidGenerator = g
             return g
         }

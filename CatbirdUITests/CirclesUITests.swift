@@ -55,10 +55,16 @@ final class CirclesUITests: XCTestCase {
   }
 
   private func switchAccount(to menuLabel: String) {
-    let settings = app.navigationBars.buttons["Settings"]
-    XCTAssertTrue(settings.waitForExistence(timeout: 5), "Expected the account menu on the Settings button")
-    settings.press(forDuration: 1.5)
-    let account = app.buttons[menuLabel]
+    // The toolbar avatar is a menu: a tap lists the signed-in accounts as `account.switch.<did>` rows.
+    let accountMenu = app.buttons["toolbar.accountMenu"]
+    XCTAssertTrue(accountMenu.waitForExistence(timeout: 5), "Expected the toolbar account menu")
+    accountMenu.tap()
+    let name = String(menuLabel.prefix { $0 != "," })
+    let account = app.buttons.matching(
+      NSPredicate(
+        format: "(identifier BEGINSWITH %@ AND label BEGINSWITH %@) OR label == %@",
+        "account.switch.", name, menuLabel)
+    ).firstMatch
     XCTAssertTrue(account.waitForExistence(timeout: 5), "Expected the account menu to contain \(menuLabel)")
     account.tap()
   }
@@ -178,7 +184,7 @@ final class CirclesUITests: XCTestCase {
     openCirclesFeed()
     let postText = app.staticTexts["private family update for all members"]
     XCTAssertTrue(postText.waitForExistence(timeout: 5), "Expected post text in Circles feed")
-    let circleBadge = app.staticTexts["Circle: UI Family"]
+    let circleBadge = app.buttons.matching(identifier: "post.circleBadge")["Circle: UI Family"]
     XCTAssertTrue(circleBadge.waitForExistence(timeout: 5), "Expected UI Family circle badge on post")
 
     // 5. Verify reply and like actions inside this post container
@@ -342,7 +348,10 @@ final class CirclesUITests: XCTestCase {
     let circlePostText = postTarget.staticTexts["Welcome to Family Circle"]
     XCTAssertTrue(circlePostText.waitForExistence(timeout: 5), "Seeded Family post text must exist")
 
-    let circleBadge = postTarget.staticTexts["Circle: Family"]
+    // The badge is a button that opens the Circle; its accessibility label names the Circle.
+    let circleBadge = postTarget.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "post.circleBadge", "Circle: Family")
+    ).firstMatch
     XCTAssertTrue(circleBadge.waitForExistence(timeout: 5), "Circle post with Family badge must exist")
 
     // For this Circle post container, repost and share buttons must NOT exist

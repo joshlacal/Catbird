@@ -9,7 +9,7 @@ import Nuke
 /// post never adds a second gate for these causes.
 struct RecordEmbedView: View {
     let record: AppBskyEmbedRecord.ViewRecordUnion
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(\.postID) var postID
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(AppState.self) private var appState
@@ -98,11 +98,11 @@ struct RecordEmbedView: View {
     /// A quoted record carries its own labels, which the policy reads from the
     /// record; callers pass none.
     init(
-        record: AppBskyEmbedRecord.ViewRecordUnion,
-        path: Binding<NavigationPath>,
-        useFullPostStyle: Bool = false,
-        enclosingAuthorDID: String? = nil
-    ) {
+    record: AppBskyEmbedRecord.ViewRecordUnion,
+    path: Binding<CatbirdNavigationPath>,
+    useFullPostStyle: Bool = false,
+    enclosingAuthorDID: String? = nil
+  ) {
         self.record = record
         self._path = path
         self.useFullPostStyle = useFullPostStyle
@@ -348,9 +348,10 @@ struct RecordEmbedView: View {
                     // Embeds
                     embeddedContent(for: post, media: moderation.media)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !isReadOnlyPreview else { return }
+        .catbirdAccessibleContainerAction(
+          CatbirdAccessibilityCopy.openQuotedPost,
+          isEnabled: !isReadOnlyPreview
+        ) {
                     path.append(NavigationDestination.post(post.uri))
                 }
                 .padding(quotedPostPadding(for: post))
@@ -363,8 +364,10 @@ struct RecordEmbedView: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else if Self.containsTileEmbed(in: post) {
                 compactQuotedPostContent(post, moderation: moderation)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
+          .catbirdAccessibleContainerAction(
+            CatbirdAccessibilityCopy.openQuotedPost,
+            isEnabled: !isReadOnlyPreview
+          ) {
                         path.append(NavigationDestination.post(post.uri))
                     }
                     // Use fixed sizing to prevent layout jumps
@@ -488,6 +491,7 @@ struct RecordEmbedView: View {
                     ModerationMediaGate(ui: media) {
                         PostExternalEmbedContent(
                             external: external.external,
+              atmosphereData: external.data,
                             postID: postID,
                             enclosingAuthorDID: post.author.did.didString(),
                             presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
@@ -591,6 +595,7 @@ struct RecordEmbedView: View {
                             ModerationMediaGate(ui: media) {
                                 PostExternalEmbedContent(
                                     external: externalView.external,
+                  atmosphereData: externalView.data,
                                     postID: "\(postID)-embedded",
                                     enclosingAuthorDID: post.author.did.didString(),
                                     presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
@@ -678,8 +683,10 @@ struct RecordEmbedView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .feedEmbedCardStyle()
-        .onTapGesture {
-            guard !isReadOnlyPreview else { return }
+    .catbirdAccessibleCardButton(
+      hint: CatbirdAccessibilityCopy.openFeedHint,
+      isEnabled: !isReadOnlyPreview
+    ) {
             appState.feedGeneratorInfoCache.store(generator)
             path.append(NavigationDestination.feed(generator.uri))
         }
@@ -708,8 +715,10 @@ struct RecordEmbedView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .feedEmbedCardStyle()
-        .onTapGesture {
-            guard !isReadOnlyPreview else { return }
+    .catbirdAccessibleCardButton(
+      hint: CatbirdAccessibilityCopy.openListHint,
+      isEnabled: !isReadOnlyPreview
+    ) {
             path.append(NavigationDestination.list(list.uri))
         }
         // Use fixed sizing to prevent layout jumps

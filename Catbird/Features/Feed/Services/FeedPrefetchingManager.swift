@@ -37,11 +37,30 @@ actor FeedPrefetchingManager {
   /// Cache expiration time (5 minutes)
   private let cacheExpirationTime: TimeInterval = 300
   
-  /// Avatar size used by feed rows (48pt, DesignTokens.Size.avatarLG)
+  /// Avatar size used by feed rows (48pt, AvatarSize.lg)
   private static let feedRowAvatarSize: CGFloat = 48.0
 
   /// Cached display scale for image request building
   private var cachedDisplayScale: CGFloat?
+
+  @MainActor
+  private static func resolveDisplayScale() -> CGFloat {
+    #if os(iOS)
+      let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      if let activeScene = windowScenes.first(where: { $0.activationState == .foregroundActive }) {
+        return max(activeScene.screen.scale, 1.0)
+      }
+      if let firstScene = windowScenes.first {
+        return max(firstScene.screen.scale, 1.0)
+      }
+      let traitScale = UITraitCollection.current.displayScale
+      return traitScale > 0 ? traitScale : 2.0
+    #elseif os(macOS)
+      return NSScreen.main?.backingScaleFactor ?? 2.0
+    #else
+      return 2.0
+    #endif
+  }
 
   private func currentPrefetchContext() async -> (policy: ModerationPolicy?, scale: CGFloat) {
     let cachedScale = cachedDisplayScale
@@ -50,14 +69,7 @@ actor FeedPrefetchingManager {
       if let cachedScale {
         return (policy, cachedScale)
       }
-      #if os(iOS)
-      let resolvedScale = UIScreen.main.scale
-      #elseif os(macOS)
-      let resolvedScale = NSScreen.main?.backingScaleFactor ?? 2.0
-      #else
-      let resolvedScale = 2.0
-      #endif
-      return (policy, resolvedScale)
+      return (policy, Self.resolveDisplayScale())
     }
     if cachedDisplayScale == nil {
       cachedDisplayScale = scale
@@ -143,18 +155,13 @@ actor FeedPrefetchingManager {
 
   /// Prefetch assets for cached feed view posts (used by collection view prefetching)
   /// - Parameter posts: Array of cached posts to prefetch assets for
-  func prefetchAssets(for posts: [CachedFeedViewPost]) async {
+  func prefetchAssets(for posts: [CachedFeedViewPost], displayScale: CGFloat? = nil) async {
     guard !posts.isEmpty, !Task.isCancelled else { return }
+    let providedScale = displayScale.map { max($0, 1.0) }
     let (decodedBoxes, policy, scale) = await MainActor.run { () -> ([EquatableBox<AppBskyFeedDefs.FeedViewPost>], ModerationPolicy?, CGFloat) in
       let decoded = posts.compactMap { try? $0.feedViewPostBox }
       let policy = AppStateManager.shared.lifecycle.appState?.moderationPolicy
-      #if os(iOS)
-      let scale = UIScreen.main.scale
-      #elseif os(macOS)
-      let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-      #else
-      let scale = 2.0
-      #endif
+      let scale = providedScale ?? Self.resolveDisplayScale()
       return (decoded, policy, scale)
     }
     if cachedDisplayScale == nil {

@@ -88,8 +88,28 @@ import FoundationModels
 
 @available(iOS 26.0, macOS 26.0, *)
 actor SystemPostSemanticClassifier: PostSemanticClassifying {
+    private let modelFactory: @Sendable () -> SystemLanguageModel
+    private var cachedModel: SystemLanguageModel?
+
+    init(
+      modelFactory: @escaping @Sendable () -> SystemLanguageModel = {
+        SystemLanguageModel(useCase: .contentTagging)
+      }
+    ) {
+      self.modelFactory = modelFactory
+    }
+
+    private func resolvedModel() -> SystemLanguageModel {
+      if let cachedModel {
+        return cachedModel
+      }
+      let model = modelFactory()
+      cachedModel = model
+      return model
+    }
+
     func features(for post: FeedFilterCandidate) async throws -> PostSemanticFeatures {
-        let model = SystemLanguageModel(useCase: .contentTagging)
+      let model = resolvedModel()
         guard case .available = model.availability else {
             throw PostSemanticClassifierError.unavailable
         }

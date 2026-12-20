@@ -214,6 +214,8 @@ struct MLSDefaultOnConsentTests {
     defer { appState.cleanup() }
 
     #expect(!appState.isMLSRuntimeAllowed)
+    #expect(!appState.shouldAutoProbeCircleCapabilities)
+    #expect(appState.circleCapabilityProbeState == .notStarted)
     #expect(await appState.getOrOpenMLSCoordinator() == nil)
     try await appState.initializeMLS()
     await appState.loadMLSConversations()
@@ -223,6 +225,7 @@ struct MLSDefaultOnConsentTests {
     await appState.notificationManager.syncMLSPushGatewayRegistration()
 
     #expect(MLSDefaultOnConsentRefusalURLProtocol.recordedRequestURLs().isEmpty)
+    #expect(appState.circleCapabilityProbeState == .notStarted)
     #expect(appState.mlsCoordinator == nil)
     #expect(appState.spacesEligibility == nil)
     #expect(appState.mlsConversations.isEmpty)
@@ -312,10 +315,12 @@ struct MLSNotificationExtensionPreferenceTests {
     content.body = "sealed"
     content.sound = .default
     content.userInfo = [
-      "conversationId": "opted-out-conversation",
+      "conversationId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       "recipientAccountHash": hash,
       "wakeKind": "message",
     ]
+    let wake = try #require(MLSPushExtensionProcessor.decodePushWakePayload(from: content.userInfo))
+    #expect(wake.recipientAccountHash == hash)
     let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     let service = NotificationService(appGroupDefaults: defaults)
     let output: UNNotificationContent = await withCheckedContinuation { continuation in

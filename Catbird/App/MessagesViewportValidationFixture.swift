@@ -56,7 +56,7 @@ struct MessagesViewportValidationFixture: View {
   @State private var sceneContext: SceneNavigationContext?
   @State private var container: ModelContainer?
   @State private var failure: String?
-  @State private var path = NavigationPath()
+    @State private var path = CatbirdNavigationPath()
   @State private var attachedPost: ChatSharedPostPreview?
   @State private var coralBackdrop = false
   @State private var measurements = MessagesViewportFixtureMeasurements()

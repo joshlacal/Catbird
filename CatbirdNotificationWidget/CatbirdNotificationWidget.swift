@@ -1,17 +1,12 @@
 #if os(iOS)
 import AppIntents
+import CatbirdShared
 import SwiftUI
 import WidgetKit
 
 // Logger for debugging
 import os
 let logger = Logger(subsystem: "blue.catbird", category: "widget")
-
-// Shared notification data structure
-struct NotificationWidgetData: Codable {
-  let count: Int
-  let lastUpdated: Date
-}
 
 // Widget color option to use instead of direct Color value
 enum WidgetColorOption: String, AppEnum {
@@ -82,7 +77,7 @@ struct Provider: AppIntentTimelineProvider {
         return Timeline(entries: [entry], policy: .after(nextUpdate))
     }
     
-  private let sharedDefaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+  private let sharedDefaults = AppGroupConstants.sharedDefaults
 
   func placeholder(in context: Context) -> NotificationEntry {
     NotificationEntry(date: Date(), count: 0, configuration: NotificationWidgetIntent())
@@ -95,22 +90,22 @@ struct Provider: AppIntentTimelineProvider {
 
   private func getNotificationEntry(configuration: NotificationWidgetIntent) -> NotificationEntry {
     guard let sharedDefaults = sharedDefaults else {
-      logger.debug("Widget: Failed to access UserDefaults with suite 'group.blue.catbird.shared'")
+      logger.debug("Widget: Failed to access UserDefaults with suite '\(AppGroupConstants.suiteName)'")
       return NotificationEntry(date: Date(), count: 0, isSignedIn: false, configuration: configuration)
     }
 
-    guard sharedDefaults.string(forKey: "activeAccountDID") != nil else {
+    guard sharedDefaults.string(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID) != nil else {
       logger.debug("Widget: No signed-in account")
       return NotificationEntry(date: Date(), count: 0, isSignedIn: false, configuration: configuration)
     }
 
-    guard let data = sharedDefaults.data(forKey: "notificationWidgetData") else {
+    guard let data = sharedDefaults.data(forKey: AppGroupConstants.UserDefaultsKeys.notificationWidgetData) else {
       logger.debug("Widget: No notification data found in UserDefaults")
       return NotificationEntry(date: Date(), count: 0, configuration: configuration)
     }
 
     do {
-      let widgetData = try JSONDecoder().decode(NotificationWidgetData.self, from: data)
+      let widgetData = try SharedIPCSerialization.makeDecoder().decode(NotificationWidgetData.self, from: data)
       logger.debug("Widget found data: count=\(widgetData.count), lastUpdated=\(widgetData.lastUpdated)")
       return NotificationEntry(
         date: Date(),

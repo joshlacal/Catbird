@@ -37,21 +37,38 @@ struct EnhancedFollowButton: View {
     private func toggleFollow() async {
         isLoading = true
         defer { isLoading = false }
-        
+
+        let wasFollowing = isFollowing
+        let did = profile.did.didString()
         do {
-            if isFollowing {
-                try await appState.unfollow(did: profile.did.didString())
-                isFollowing = false
+            if wasFollowing {
+                if try await appState.unfollow(did: did) {
+                    isFollowing = false
+                }
             } else {
-                try await appState.follow(did: profile.did.didString())
-                isFollowing = true
+                if try await appState.follow(did: did) {
+                    isFollowing = true
+                }
             }
         } catch {
-            logger.error("Error toggling follow: \(error.localizedDescription)")
+            logger.error("Error toggling follow for \(did): \(error.localizedDescription)")
+            appState.toastManager.showError(
+                error,
+                action: wasFollowing
+                    ? String(
+                        localized: "unfollow this account",
+                        comment: "Action phrase when unfollowing an account fails."
+                    )
+                    : String(
+                        localized: "follow this account",
+                        comment: "Action phrase when following an account fails."
+                    )
+            )
         }
     }
 }
 
+#if DEBUG
 #Preview("Follow Button") {
   AsyncPreviewDataContent { appState in
     await PreviewData.suggestedProfiles(from: appState).first
@@ -59,3 +76,4 @@ struct EnhancedFollowButton: View {
     EnhancedFollowButton(profile: profile)
   }
 }
+#endif

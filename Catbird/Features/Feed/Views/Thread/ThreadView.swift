@@ -17,17 +17,17 @@ struct ThreadView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     let visibilityContext: PostVisibilityContext
     @State private var circleUnavailable = false
     @State private var anchorPost: AppBskyFeedDefs.PostView?
     private let logger = Logger(subsystem: "blue.catbird", category: "ThreadView")
     
     init(
-        postURI: ATProtocolURI,
-        path: Binding<NavigationPath>,
-        visibilityContext: PostVisibilityContext = .public
-    ) {
+    postURI: ATProtocolURI,
+    path: Binding<CatbirdNavigationPath>,
+    visibilityContext: PostVisibilityContext = .public
+  ) {
         self.postURI = postURI
         self._path = path
         self.visibilityContext = visibilityContext
@@ -98,22 +98,6 @@ struct ThreadView: View {
             updateInspectorOffer()
         }
         .toolbar {
-            if canUseAskCatbird {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        sceneContext?.presentCopilot(
-                            context: threadCopilotContext,
-                            contextPreview: threadCopilotPreview,
-                            imageModerationSource: threadImageModerationSource
-                        )
-                    } label: {
-                        Image(systemName: "sparkles")
-                            .accessibilityLabel("Ask Catbird about thread")
-                    }
-                    .accessibilityIdentifier("thread.toolbar.askCatbird")
-                }
-            }
-
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker(selection: sortSelection) {
@@ -133,19 +117,11 @@ struct ThreadView: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    Image(systemName: "line.3.horizontal.decrease")
                         .accessibilityLabel("Thread options")
                 }
             }
         }
-    }
-
-    private var canUseAskCatbird: Bool {
-        visibilityContext == .public
-            && !circleUnavailable
-            && CopilotAvailability.isAvailable
-            && !appState.userDID.isEmpty
-            && appState.ageAccess.allows(.generalContent)
     }
 
     private var threadCopilotContext: CopilotContext {
@@ -177,30 +153,6 @@ struct ThreadView: View {
             excerpt: postText.isEmpty ? nil : postText,
             countLabel: post.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
         )
-    }
-
-    @MainActor
-    private var threadImageModerationSource: CopilotImageModerationSource? {
-        guard let post = anchorPost, post.uri.uriString() == postURI.uriString() else { return nil }
-        let capturedAppState = appState
-        let ageRevision = capturedAppState.ageAccess.revision
-        return CopilotImageModerationSource { context, accountDID in
-            let manager = AppStateManager.shared
-            guard manager.lifecycle.appState === capturedAppState,
-                  !capturedAppState.isTransitioningAccounts,
-                  accountDID == capturedAppState.userDID,
-                  capturedAppState.ageAccess.revision == ageRevision,
-                  capturedAppState.ageAccess.allows(.generalContent) else { return nil }
-            return CopilotImageModerationSnapshot.make(
-                context: context,
-                accountDID: accountDID,
-                accountRevision: manager.settingsAccountContextRevision,
-                clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
-                post: post,
-                policy: capturedAppState.moderationPolicy,
-                revealedFilter: nil
-            )
-        }
     }
 
     private var supportsInspectorOffer: Bool {
@@ -266,7 +218,7 @@ struct ThreadView: View {
 /// iOS wrapper around the high-performance UIKit thread view
 private struct UIKitThreadViewWrapper: View {
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     let appState: AppState
     let visibilityContext: PostVisibilityContext
     let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
@@ -293,7 +245,7 @@ private struct SwiftUIThreadView: View {
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let postURI: ATProtocolURI
-    @Binding var path: NavigationPath
+    @Binding var path: CatbirdNavigationPath
     let visibilityContext: PostVisibilityContext
     let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
     @State private var threadManager: ThreadManager?
@@ -319,6 +271,7 @@ private struct SwiftUIThreadView: View {
     @State private var hasOtherReplies = false
     @State private var hasLoadedHiddenReplies = false
     @State private var isLoadingHiddenReplies = false
+    @State private var isAutomatedFunnelRepliesExpanded = false
 
     private static let mainPostID = "main-post-id"
 
@@ -443,42 +396,52 @@ private struct SwiftUIThreadView: View {
 
     @ViewBuilder
     private func rowView(_ row: ThreadRow) -> some View {
-        switch row.kind {
-        case .anchor:
-            anchorView(row)
-        case .readMoreUp:
-            ThreadRowView(
-                row: row,
-                threadItem: nil,
-                parentAuthor: nil,
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext,
-                isActionLoading: isLoadingMoreParents,
-                onAction: { loadMoreParents() }
-            )
-            .onAppear { loadMoreParents() }
-        case .showOtherReplies:
-            ThreadRowView(
-                row: row,
-                threadItem: nil,
-                parentAuthor: nil,
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext,
-                isActionLoading: isLoadingHiddenReplies,
-                onAction: { loadHiddenReplies() }
-            )
-        case .ancestor, .reply, .tombstone, .readMore:
-            ThreadRowView(
-                row: row,
-                threadItem: threadItemsByID[row.id],
-                parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
-                path: $path,
-                appState: appState,
-                visibilityContext: visibilityContext
-            )
-        }
+      switch row.kind {
+      case .anchor:
+        anchorView(row)
+      case .readMoreUp:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          isActionLoading: isLoadingMoreParents,
+          onAction: { loadMoreParents() }
+        )
+        .onAppear { loadMoreParents() }
+      case .showOtherReplies:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          isActionLoading: isLoadingHiddenReplies,
+          onAction: { loadHiddenReplies() }
+        )
+      case .automatedFunnelDisclosure:
+        ThreadRowView(
+          row: row,
+          threadItem: nil,
+          parentAuthor: nil,
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext,
+          onAction: { toggleAutomatedFunnelReplies() }
+        )
+      case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
+        ThreadRowView(
+          row: row,
+          threadItem: threadItemsByID[row.id],
+          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
+          path: $path,
+          appState: appState,
+          visibilityContext: visibilityContext
+        )
+      }
     }
 
     @ViewBuilder
@@ -648,8 +611,10 @@ private struct SwiftUIThreadView: View {
         }
         parentPosts = parents
 
-        // Check if the topmost parent has moreParents flag
-        if let topParent = parentItems.first,
+        // Check if the topmost parent has moreParents flag (never paginate above a collapsed cycle)
+        let hasCycle = ThreadRowBuilder.hasCyclicParentChain(in: thread.map(ThreadRowBuilder.Item.init))
+        if !hasCycle,
+           let topParent = parentItems.first,
            case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = topParent.value {
             hasMoreParents = itemPost.moreParents
         } else {
@@ -670,6 +635,13 @@ private struct SwiftUIThreadView: View {
         }
     }
 
+    private func toggleAutomatedFunnelReplies() {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        isAutomatedFunnelRepliesExpanded.toggle()
+        rebuildRows()
+      }
+    }
+
     private func rebuildRows() {
         let serverItems = threadManager?.threadData?.thread ?? []
         let hiddenItems = (threadManager?.hiddenReplies ?? []).map {
@@ -680,13 +652,20 @@ private struct SwiftUIThreadView: View {
             itemsByID[item.uri.uriString()] = item
         }
         threadItemsByID = itemsByID
-        rows = ThreadRowBuilder.build(
-            items: serverItems.map(ThreadRowBuilder.Item.init),
-            otherItems: hiddenItems.map(ThreadRowBuilder.Item.init),
-            mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
-            maxIndentLevels: ThreadReplyGeometry.regularMaxIndentLevels,
-            showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies
-        )
+      let moderationPolicy = appState.moderationPolicy
+      let viewerDID = appState.userDID
+      rows = ThreadRowBuilder.build(
+        items: serverItems.map {
+          ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+        },
+        otherItems: hiddenItems.map {
+          ThreadRowBuilder.Item($0, moderationPolicy: moderationPolicy, viewerDID: viewerDID)
+        },
+        mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
+        maxIndentLevels: ThreadReplyGeometry.regularMaxIndentLevels,
+        showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
+      )
     }
 }
 
@@ -707,7 +686,7 @@ extension ThreadView {
   public static func circleThread(
     uri: ATProtocolURI,
     circle: CircleSummary,
-    path: Binding<NavigationPath>
+    path: Binding<CatbirdNavigationPath>
   ) -> ThreadView {
     ThreadView(
       postURI: uri,
@@ -717,8 +696,9 @@ extension ThreadView {
   }
 }
 
+#if DEBUG
 #Preview("ThreadView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     ThreadView(
       postURI: #atURI("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c"),
@@ -727,3 +707,4 @@ extension ThreadView {
   }
   .previewWithAuthenticatedState()
 }
+#endif

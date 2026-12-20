@@ -15,7 +15,6 @@ import AppKit
 import os
 
 #if os(iOS)
-@available(iOS 16.0, *)
 final class BatchUpdateCoordinator {
     
     // MARK: - Properties
@@ -89,7 +88,6 @@ final class BatchUpdateCoordinator {
 
 // MARK: - Performance Configuration
 
-@available(iOS 16.0, *)
 extension BatchUpdateCoordinator {
     
     /// Configuration for different update scenarios
@@ -143,7 +141,6 @@ extension BatchUpdateCoordinator {
 }
 #else
 // macOS stub implementation
-@available(macOS 13.0, *)
 final class BatchUpdateCoordinator {
     private let logger = Logger(subsystem: "blue.catbird", category: "BatchUpdateCoordinator")
     private var lastStableFrameTime: CFTimeInterval = 0
@@ -205,7 +202,6 @@ final class BatchUpdateCoordinator {
 }
 
 // MARK: - Performance Configuration Extension for macOS
-@available(macOS 13.0, *)
 extension BatchUpdateCoordinator {
     /// Convenience method for checking readiness with scenario
     func canPerformUpdate(for scenario: UpdateScenario, collectionView: Any = NSObject()) -> Bool {

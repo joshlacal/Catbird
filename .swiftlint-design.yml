@@ -117,12 +117,24 @@ custom_rules:
     name: "No legacy Material backgrounds"
     regex: '\.(ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial|ultraThickMaterial|bar)\b'
     included: 'Catbird/(App|Core|Features)/|(CatbirdFeedWidget|CatbirdNotificationWidget|NotificationServiceExtension|SharedDraftImporter)/'
-    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/'
+    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/|Core/UI/AdaptiveGlassEffect\.swift$'
     match_kinds:
       - identifier
       - keyword
       - number
     message: "Legacy Material breaks iOS 26 Liquid Glass / True Black parity; use .catbirdGlass(...) or themed surfaces."
+    severity: error
+
+  no_raw_glass_effect:
+    name: "No raw .glassEffect()"
+    regex: '\.glassEffect\('
+    included: 'Catbird/(App|Core|Features)/|(CatbirdFeedWidget|CatbirdNotificationWidget|NotificationServiceExtension|SharedDraftImporter)/'
+    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/|Core/UI/AdaptiveGlassEffect\.swift$'
+    match_kinds:
+      - identifier
+      - keyword
+      - number
+    message: "Direct .glassEffect(...) bypasses Reduce Transparency and True Black; use .catbirdGlass(...) from AdaptiveGlassEffect.swift."
     severity: error
 
   no_bordered_button_style:
@@ -135,4 +147,28 @@ custom_rules:
       - keyword
       - number
     message: "Use .buttonStyle(.catbird(...)) or CatbirdIconButton instead of .bordered/.borderedProminent."
+    severity: error
+
+  no_uiscreen_main:
+    name: "No UIScreen.main"
+    regex: '\bUIScreen\.main\b'
+    included: 'Catbird/(App|Core|Features)/|(CatbirdFeedWidget|CatbirdNotificationWidget|NotificationServiceExtension|SharedDraftImporter)/'
+    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/'
+    match_kinds:
+      - identifier
+      - keyword
+      - number
+    message: "UIScreen.main is deprecated in multi-scene iOS; read displayScale from Environment/traitCollection, viewport from ContainerLayoutMetrics/GeometryReader, or screen from windowScene."
+    severity: error
+
+  no_preview_provider:
+    name: "No PreviewProvider"
+    regex: '\bPreviewProvider\b'
+    included: 'Catbird/(App|Core|Features)/|(CatbirdFeedWidget|CatbirdNotificationWidget|NotificationServiceExtension|SharedDraftImporter)/'
+    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/'
+    match_kinds:
+      - identifier
+      - keyword
+      - number
+    message: "PreviewProvider is legacy; use #Preview wrapped in #if DEBUG."
     severity: error

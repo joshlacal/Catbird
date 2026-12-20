@@ -84,7 +84,7 @@ struct ActionButtonsView: View {
 
   // Customization option
   let isBig: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
   // Shared haptic feedback generator
 
@@ -93,7 +93,7 @@ struct ActionButtonsView: View {
 
   // MARK: - Initialization
   init(
-    post: AppBskyFeedDefs.PostView, postViewModel: PostViewModel, path: Binding<NavigationPath>,
+    post: AppBskyFeedDefs.PostView, postViewModel: PostViewModel, path: Binding<CatbirdNavigationPath>,
     isBig: Bool = false
   ) {
     self.init(post: EquatableBox(post), postViewModel: postViewModel, path: path, isBig: isBig)
@@ -102,7 +102,7 @@ struct ActionButtonsView: View {
   /// Takes a post the caller has already boxed, skipping the copy into a new box.
   init(
     post: EquatableBox<AppBskyFeedDefs.PostView>, postViewModel: PostViewModel,
-    path: Binding<NavigationPath>, isBig: Bool = false
+    path: Binding<CatbirdNavigationPath>, isBig: Bool = false
   ) {
     self.postBox = post
     self.postViewModel = postViewModel
@@ -259,9 +259,7 @@ struct ActionButtonsView: View {
       reduceMotion: appState.appSettings.effectiveReduceMotion,
       fonts: .resolved(
         fontManager: fontManager,
-        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText),
-      isBookmarked: interactionState.isBookmarked,
-      showsBookmark: appState.isAuthenticated && postViewModel.visibilityContext == .public
+        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText)
     )
   }
 
@@ -271,6 +269,12 @@ struct ActionButtonsView: View {
       toggleRepost: { handleRepostToggle() },
       quote: { handleQuotePost() },
       toggleLike: { handleLikeTap() },
+        shortcuts: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return nil }
+          return PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+            shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+          }
+        },
       sendViaChat: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -280,11 +284,18 @@ struct ActionButtonsView: View {
               let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
         PostShareDestination.copyLink(url, appState: appState)
       },
+        canShareImage: {
+          isValidShareOrigin && viewModel.capabilities.canPublicShare
+            && PostImagePolicy.canShare(postBox.value, appState: appState)
+        },
+        shareImage: { format in
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: format == .story ? .story : .image, sceneContext: sceneContext)
+        },
       moreSharing: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-      },
-      toggleBookmark: { handleBookmarkTap() }
+      }
     )
   }
 
@@ -336,23 +347,6 @@ struct ActionButtonsView: View {
       .accessibilityIdentifier("likeButton")
       .accessibilityLabel(likeAccessibilityLabel)
       .frame(maxWidth: .infinity, alignment: .leading)
-
-      if appState.isAuthenticated && postViewModel.visibilityContext == .public {
-        InteractionButton(
-          iconName: interactionState.isBookmarked ? "bookmark.fill" : "bookmark",
-          count: nil,
-          isActive: interactionState.isBookmarked,
-          animateScale: initialLoadComplete,
-          isFirstAppear: isFirstAppear,
-          color: interactionState.isBookmarked ? Color.accentColor : .secondary,
-          isBig: isBig
-        ) {
-          handleBookmarkTap()
-        }
-        .accessibilityIdentifier("bookmarkButton")
-        .accessibilityLabel(bookmarkAccessibilityLabel)
-        .frame(maxWidth: isBig ? .infinity : nil, alignment: isBig ? .leading : .trailing)
-      }
 
       if viewModel.capabilities.canPublicShare {
         PostShareMenu(post: postBox, appState: appState, isBig: isBig)
@@ -409,7 +403,11 @@ struct ActionButtonsView: View {
       }
     }
     .foregroundStyle(interactionState.isReposted ? .green : .secondary)
-    .frame(minWidth: repostMenuMinWidth, minHeight: isBig ? 40 : 32, alignment: .leading)
+    .catbirdMinHitTarget(
+      minWidth: repostMenuMinWidth,
+      minHeight: ControlHeight.minHitTarget,
+      alignment: .leading
+    )
     .contentShape(Rectangle())
     .compositingGroup()
     .accessibilityLabel(repostAccessibilityLabel)
@@ -458,12 +456,6 @@ struct ActionButtonsView: View {
     )
   }
 
-  private var bookmarkAccessibilityLabel: String {
-    interactionState.isBookmarked
-      ? String(localized: "Remove Bookmark", comment: "Accessibility label for the Bookmark button when the post is already bookmarked")
-      : String(localized: "Bookmark", comment: "Accessibility label for the Bookmark button")
-  }
-
   private func showFailureToast(for error: Error, action: String) {
     guard let message = UserFacingError.message(for: error, action: action) else { return }
     appState.toastManager.show(
@@ -474,7 +466,7 @@ struct ActionButtonsView: View {
     if isBig {
       return 48
     }
-    return interactionState.repostCount > 0 ? 46 : 36
+    return interactionState.repostCount > 0 ? 46 : ControlHeight.minHitTarget
   }
 
   // MARK: - Reply Handling
@@ -535,23 +527,6 @@ struct ActionButtonsView: View {
     sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: postBox.value)
   }
 
-  private func handleBookmarkTap() {
-    guard appState.isAuthenticated, postViewModel.visibilityContext == .public else { return }
-    let wasBookmarked = interactionState.isBookmarked
-    PlatformHaptics.light()
-    Task {
-      do {
-        _ = try await postViewModel.toggleBookmark()
-      } catch {
-        logger.error("Error toggling bookmark: \(error)")
-        showFailureToast(
-          for: error,
-          action: wasBookmarked ? "remove this bookmark" : "bookmark this post"
-        )
-      }
-    }
-  }
-  
   // MARK: - State Management
   private func refreshState() async {
     let mergedPost = await appState.postShadowManager.mergeShadow(post: postBox.value)
@@ -567,7 +542,7 @@ struct InteractionButtonLabel: View {
   let color: Color
   let isBig: Bool
 
-  private static let smallWidths: [Bool: CGFloat] = [true: 46, false: 36]
+  private static let smallWidths: [Bool: CGFloat] = [true: 46, false: ControlHeight.minHitTarget]
   private static let bigWidths: [Bool: CGFloat] = [true: 58, false: 48]
 
   private var buttonMinWidth: CGFloat {
@@ -581,9 +556,9 @@ struct InteractionButtonLabel: View {
       Image(systemName: iconName)
         .appFont(Font.TextStyle.callout)
         .fontWeight(isBig ? .medium : .semibold)
-        .contentTransition(isFirstAppear ? .identity : .symbolEffect(.replace))
+        .catbirdSymbolReplace(isEnabled: !isFirstAppear)
         .imageScale(isBig ? .large : .medium)
-        .symbolEffect(.bounce, options: .speed(1.5), value: animateActivation)
+        .catbirdSymbolBounce(options: .speed(1.5), value: animateActivation)
 
       if let count = count, count > 0 {
         Text(count.formatted)
@@ -597,8 +572,11 @@ struct InteractionButtonLabel: View {
       }
     }
     .foregroundStyle(color)
-    .frame(minWidth: buttonMinWidth, minHeight: isBig ? 40 : 32, alignment: .leading)
-    .contentShape(Rectangle())
+    .catbirdMinHitTarget(
+      minWidth: buttonMinWidth,
+      minHeight: ControlHeight.minHitTarget,
+      alignment: .leading
+    )
   }
 }
 
@@ -635,6 +613,7 @@ struct InteractionButton: View {
   }
 }
 
+#if DEBUG
 #Preview("ActionButtonsView") {
   AsyncPreviewDataContent { appState in
     await PreviewData.firstPostView(from: appState)
@@ -642,10 +621,11 @@ struct InteractionButton: View {
     ActionButtonsView(
       post: postView,
       postViewModel: PostViewModel(post: postView, appState: appState),
-      path: .constant(NavigationPath())
+        path: .constant(CatbirdNavigationPath())
     )
   }
 }
+#endif
 
 /// Shared feed, thread and video entry point. Sheets belong to the originating
 /// view rather than whichever application window happens to be first.
@@ -716,6 +696,10 @@ struct PostShareMenu: View {
       .disabled(!appState.isAuthenticated && onChooseChat == nil)
       .accessibilityIdentifier("shareToBlueskyChat")
 
+        PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
+          destination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
+        }
+
       #endif
 
       Button {
@@ -732,6 +716,18 @@ struct PostShareMenu: View {
       .disabled(ActionButtonViewModel.shareURL(for: postBox.value) == nil)
 
       #if os(iOS)
+        if isValidOrigin && PostImagePolicy.canShare(postBox.value, appState: appState) {
+          Button("Share as Image", systemImage: "photo") {
+            destination = PostShareDestination(kind: .image, sceneContext: sceneContext)
+          }
+          .accessibilityIdentifier("sharePostImage")
+          if PostImageShareSheet.instagramURL != nil {
+            Button("Instagram Stories", systemImage: "camera") {
+              destination = PostShareDestination(kind: .story, sceneContext: sceneContext)
+            }
+            .accessibilityIdentifier("sharePostStory")
+          }
+        }
       Button {
         guard isValidOrigin else { return }
         if let onChooseMore { onChooseMore() } else {
@@ -758,8 +754,11 @@ struct PostShareMenu: View {
         // inside a Menu label the hierarchical style resolves against the
         // menu's accent tint and renders blue. Matches reply/repost/like.
         .foregroundStyle(Color.secondary)
-        .frame(minWidth: isBig ? 48 : 36, minHeight: isBig ? 40 : 32, alignment: .trailing)
-        .contentShape(Rectangle())
+        .catbirdMinHitTarget(
+          minWidth: isBig ? 48 : ControlHeight.minHitTarget,
+          minHeight: ControlHeight.minHitTarget,
+          alignment: .trailing
+        )
     }
     .platformBorderlessIconMenu()
     .tint(Color.secondary)
@@ -773,7 +772,7 @@ struct PostShareMenu: View {
 /// A share target chosen from a post's share menu, presented as a sheet from the
 /// scene that chose it.
 struct PostShareDestination: Identifiable {
-  enum Kind { case chat, native }
+  enum Kind { case chat, image, story, messages, native }
   let id = UUID()
   let kind: Kind
   let sceneContext: SceneNavigationContext
@@ -835,23 +834,33 @@ private struct PostShareSheetModifier: ViewModifier {
   @ViewBuilder
   private func shareDestination(_ destination: PostShareDestination) -> some View {
     #if os(iOS)
-    if !destination.sceneContext.isInvalidated,
-       destination.sceneContext.accountDID == appState.userDID {
-      switch destination.kind {
-      case .chat:
-        ModernChatSelectionView(post: postBox.value, appState: appState, sceneContext: destination.sceneContext) {
-          self.destination = nil
+      if !destination.sceneContext.isInvalidated,
+        destination.sceneContext.accountDID == appState.userDID
+      {
+        switch destination.kind {
+        case .chat:
+          ModernChatSelectionView(post: postBox.value, appState: appState, sceneContext: destination.sceneContext) {
+            self.destination = nil
+          }
+          .applyAppStateEnvironment(appState)
+          .environment(destination.sceneContext)
+        case .image, .story:
+          if PostImagePolicy.canShare(postBox.value, appState: appState) {
+            PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
+              .applyAppStateEnvironment(appState)
+          }
+        case .messages:
+          if let link = PostShareShortcuts.publicLink(for: postBox.value) {
+            PostMessageComposer(payload: .link(link))
+          }
+        case .native:
+          NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
         }
-        .applyAppStateEnvironment(appState)
-        .environment(destination.sceneContext)
-      case .native:
-        NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
       }
-    }
     #else
-    if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
-      ShareLink(item: url)
-    }
+      if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
+        ShareLink(item: url)
+      }
     #endif
   }
 }

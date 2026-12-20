@@ -4,11 +4,10 @@ import SwiftUI
 #endif
 
 /// Cross-platform unified chat view that uses UICollectionView on iOS and SwiftUI List on macOS
-@available(iOS 16.0, macOS 13.0, *)
 struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   @Environment(AppState.self) private var appState
   @Bindable var dataSource: DataSource
-  @Binding var navigationPath: NavigationPath
+  @Binding var navigationPath: CatbirdNavigationPath
   var title: String = String(localized: "Chat", comment: "Default navigation title for a chat conversation")
   /// The conversation kind; an encrypted chat shows a lock beside its title.
   var kind: ChatConversationKind = .bluesky
@@ -174,6 +173,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
         emojiPickerMessageID = messageID
         showingEmojiPicker = true
       },
+        onReply: onReply,
+        onEditMessage: onEditMessage,
+        onReportMessage: onReportMessage,
+        onDeleteMessage: onDeleteMessage,
       onRestoreFromBackup: onRestoreFromBackup
     )
     #endif

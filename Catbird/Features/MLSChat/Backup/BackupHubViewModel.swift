@@ -192,10 +192,10 @@ struct PairingQRPayload: Equatable, Sendable, CustomStringConvertible, CustomDeb
     var code: String?
     for item in queryItems {
       switch item.name {
-      case "s":
+      case "s", "session":
         guard sessionId == nil, let value = item.value else { return nil }
         sessionId = value
-      case "c":
+      case "c", "code":
         guard code == nil, let value = item.value else { return nil }
         code = value
       default:
@@ -240,21 +240,12 @@ struct BackupRecoveryCodeFile: Transferable, Sendable {
 }
 
 enum BackupClipboard {
-  /// How long a copied value stays on the iOS pasteboard.
+  /// How long a copied value stays on the pasteboard.
   static let expiry: TimeInterval = 120
 
   @MainActor
   static func copy(_ value: String) {
-    #if os(iOS)
-    // Recovery codes go through here: keep them off Universal Clipboard and let them expire.
-    UIPasteboard.general.setItems(
-      [[UTType.utf8PlainText.identifier: value]],
-      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(expiry)]
-    )
-    #elseif os(macOS)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
-    #endif
+    PlatformApplication.copySensitiveToClipboard(value, expiry: expiry)
   }
 
   @MainActor
@@ -505,6 +496,9 @@ final class BackupHubViewModel {
   var status: LabyrinthBackupStatus?
   var hasLoadedInitialStatus: Bool = false
   var recoveryMethods: [LabyrinthRecoveryMethodInfo] = []
+  /// Passkey virtual devices filtered to this app's WebAuthn RP ID (`passkey.catbird.blue`).
+  /// `nil` before queried (or in offline previews that do not inject RP-filtered bundles).
+  var compatiblePasskeyBundles: [PasskeyBundleView]?
   var pendingOtcSessions: [PendingOtcSessionInfo] = []
   var registeredDevices: [RegisteredDeviceInfo] = []
   var fetchedDeviceMetadataByID: [String: DeviceRowModel] = [:]
@@ -630,6 +624,30 @@ final class BackupHubViewModel {
       || activeRecoveryMethods.contains(where: { $0.mechanism == "passkey" })
   }
 
+  /// Whether the backup has at least one passkey registered for this app's WebAuthn RP ID
+  /// (`passkey.catbird.blue`). Falls back to `hasPasskeyConfigured` when RP filtering has not
+  /// yet loaded (e.g. offline previews or unreachable mailbox Space).
+  var hasCompatiblePasskeyForThisApp: Bool {
+    if let compatiblePasskeyBundles {
+      return !compatiblePasskeyBundles.isEmpty
+    }
+    return hasPasskeyConfigured
+  }
+
+  /// True when the account has a passkey configured on the backup, but zero passkeys match
+  /// Catbird's relying party (`passkey.catbird.blue`) — e.g. created in another ATProto client.
+  var hasIncompatibleExternalPasskeyOnly: Bool {
+    guard let compatiblePasskeyBundles else { return false }
+    return compatiblePasskeyBundles.isEmpty && hasPasskeyConfigured
+  }
+
+  /// Credential IDs eligible for passkey assertion on this app (`passkey.catbird.blue`).
+  var compatiblePasskeyCredentialIDs: [Data]? {
+    guard let compatiblePasskeyBundles else { return nil }
+    let ids = compatiblePasskeyBundles.map(\.credentialId).filter { !$0.isEmpty }
+    return ids.isEmpty ? nil : ids
+  }
+
   var hasRecoveryCodeConfigured: Bool {
     status?.hasRecoveryCode == true
       || activeRecoveryMethods.contains(where: { $0.mechanism == "recovery_code" || $0.mechanism == "recoveryCode" })
@@ -698,6 +716,9 @@ final class BackupHubViewModel {
       archiveEstablished: status?.archiveEstablished == true
     )
   }
+
+  /// True once the server has said this device was removed from the account.
+  var isDeviceRemoved: Bool { approvalState == .revoked }
 
   var approvalCopy: DeviceApprovalCopy? {
     guard let approvalState, approvalState.isPending else { return nil }
@@ -860,7 +881,7 @@ final class BackupHubViewModel {
         ? "Stalled at epoch \(pending) (retries: \(status.directoryPublicationRetryCount))"
         : "Pending epoch \(pending) (retries: \(status.directoryPublicationRetryCount))"
     } else {
-      directorySync = "Up to date"
+      directorySync = "No pending publication"
     }
     return [
       "Account: \(account) (\(did))",
@@ -869,7 +890,7 @@ final class BackupHubViewModel {
       "Epoch: \(status.epochSeq) · Recovery Gen: \(status.recoveryGeneration)",
       "Attention: \(status.recoveryNeedsAttention) · Pending Approval: \(isPendingDeviceApproval)",
       "Active Devices: \(status.activeDeviceIds.count) · Pending Queue: \(pendingQueueCount)",
-      "Mailbox Space: \(status.mailboxSpaceUri)",
+      "Mailbox Space (cached): \(status.mailboxSpaceUri)",
       "Directory Sync: \(directorySync)",
       "Directory Error: \(status.directoryPublicationError ?? "none")",
       "Backup Availability: \(effectiveBackupUnavailableReason.map { "Unavailable (\($0))" } ?? "available")",
@@ -1008,11 +1029,18 @@ final class BackupHubViewModel {
       )
       hasLoadedInitialStatus = true
 
-      if !isDeviceIdentityMismatch && latest.archiveEstablished {
-        await refreshEstablishedMetadata(
+      if !isDeviceIdentityMismatch {
+        await refreshCompatiblePasskeyBundles(
           coordinator: coordinator,
           expectedRefreshRevision: refreshRevision
         )
+        guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+        if latest.archiveEstablished {
+          await refreshEstablishedMetadata(
+            coordinator: coordinator,
+            expectedRefreshRevision: refreshRevision
+          )
+        }
       }
     case .failure(let error):
       hasLoadedInitialStatus = true
@@ -1050,6 +1078,20 @@ final class BackupHubViewModel {
     }
   }
 
+  func refreshCompatiblePasskeyBundles(
+    coordinator: MLSClientCoordinator,
+    expectedRefreshRevision: UInt64? = nil
+  ) async {
+    let revision = expectedRefreshRevision ?? statusRefreshRevision
+    guard !Task.isCancelled, revision == statusRefreshRevision,
+      let bundles = try? await coordinator.listPasskeyBundles(
+        forRpId: LabyrinthPasskeyPolicy.relyingParty
+      ),
+      !Task.isCancelled, revision == statusRefreshRevision
+    else { return }
+    compatiblePasskeyBundles = bundles
+  }
+
   func refreshRecoveryMethods(expectedRefreshRevision: UInt64? = nil) async {
     guard let coordinator else { return }
     let revision = expectedRefreshRevision ?? statusRefreshRevision
@@ -1060,6 +1102,10 @@ final class BackupHubViewModel {
     recoveryMethods = methods
     serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
       methods.map { ($0.mechanism, $0.revoked) }
+    )
+    await refreshCompatiblePasskeyBundles(
+      coordinator: coordinator,
+      expectedRefreshRevision: revision
     )
   }
 
@@ -1125,7 +1171,7 @@ final class BackupHubViewModel {
     }
     if AppState.isSignedDeviceReadAuthError(error) {
       if AppState.isDeviceRevokedError(error) {
-        errorMessage = String(localized: "This device was removed from encrypted chat. Open Settings > Messages > Chat Checkup to set it up again.")
+        errorMessage = Self.removedDeviceMessage
       } else if AppState.isDeviceNotRegisteredError(error) {
         errorMessage = String(localized: "The chat server doesn’t recognize this device right now. Open Settings > Messages > Chat Checkup to reconnect.")
       } else {
@@ -1235,7 +1281,12 @@ final class BackupHubViewModel {
     defer { isWorking = false }
 
     do {
-      let material = try await coordinator.setupRecoveryCodeWithReceipt()
+      let material = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await coordinator.setupRecoveryCodeWithReceipt()
+      }
       let receipt: AppState.PendingMLSRecoveryCodeReceipt
       if let appState {
         receipt = try appState.retainGeneratedMLSRecoveryCode(
@@ -1625,12 +1676,8 @@ final class BackupHubViewModel {
       )
       return nil
     }
-    guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
-      return nil
-    }
     guard let anchor = backupPasskeyPresentationAnchor() else {
-      errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.missingPresentationAnchor)
       return nil
     }
 
@@ -1648,17 +1695,22 @@ final class BackupHubViewModel {
     let displayName = accountHandleOnly(appState: appState)
 
     do {
-      let outcome = try await passkeyService.registerPasskey(
-        accountDid: coordinator.accountDid,
-        displayName: displayName,
-        currentStatus: status,
-        allowingAdditional: allowingAdditional,
-        onNeedsConfirmationStep: { [weak self] in
-          self?.workingMessage = String(
-            localized: "Confirm once more with Face ID to finish linking your passkey…"
-          )
-        }
-      )
+      let outcome = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await passkeyService.registerPasskey(
+          accountDid: coordinator.accountDid,
+          displayName: displayName,
+          currentStatus: status,
+          allowingAdditional: allowingAdditional,
+          onNeedsConfirmationStep: { [weak self] in
+            self?.workingMessage = String(
+              localized: "Confirm once more with Face ID to finish linking your passkey…"
+            )
+          }
+        )
+      }
       switch outcome {
       case .registered(let latest):
         applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)
@@ -1667,6 +1719,7 @@ final class BackupHubViewModel {
         if let methods = try? await coordinator.listRecoveryMethods() {
           recoveryMethods = methods
         }
+        await refreshCompatiblePasskeyBundles(coordinator: coordinator)
         statusBanner = String(localized: "Passkey added to protect your encrypted chat backup.")
         warningBanner = nil
         errorMessage = nil
@@ -1687,12 +1740,8 @@ final class BackupHubViewModel {
 
   func restoreWithPasskey(appState: AppState?) async -> String? {
     guard let coordinator else { return nil }
-    guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
-      return nil
-    }
     guard let anchor = backupPasskeyPresentationAnchor() else {
-      errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.missingPresentationAnchor)
       return nil
     }
 
@@ -1708,14 +1757,21 @@ final class BackupHubViewModel {
     )
 
     do {
-      let restored = try await passkeyService.restoreWithPasskey(accountDid: coordinator.accountDid)
+      let restored = try await passkeyService.restoreWithPasskey(
+        accountDid: coordinator.accountDid,
+        allowedCredentialIDs: compatiblePasskeyCredentialIDs
+      )
       applyRecoveryStatus(restored, accountDid: coordinator.accountDid, appState: appState)
       await refreshApprovalAndOutcome(restored: restored, appState: appState)
       return statusBanner
     } catch let passkeyError as BackupPasskeyError where passkeyError == .cancelled {
       return nil
     } catch {
-      errorMessage = error.localizedDescription
+      guard !(error is CancellationError) else { return nil }
+      Logger(subsystem: "blue.catbird", category: "BackupHub")
+        .error("Failed to restore backup with passkey: \(error.localizedDescription, privacy: .public)")
+      await refreshApprovalStateAfterRefusal(error, appState: appState)
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1737,7 +1793,11 @@ final class BackupHubViewModel {
       await refreshApprovalAndOutcome(restored: restored, appState: appState)
       return statusBanner
     } catch {
-      errorMessage = error.localizedDescription
+      guard !(error is CancellationError) else { return nil }
+      Logger(subsystem: "blue.catbird", category: "BackupHub")
+        .error("Failed to restore backup with recovery code: \(error.localizedDescription, privacy: .public)")
+      await refreshApprovalStateAfterRefusal(error, appState: appState)
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1778,6 +1838,40 @@ final class BackupHubViewModel {
 
   /// Plain copy for a backup step the chat server refused, or `nil` when `error` is not a refusal.
   ///
+  /// What a removed device is told wherever a backup step is refused.
+  nonisolated static var removedDeviceMessage: String {
+    String(
+      localized:
+        "This device was removed from encrypted chat. Open Settings > Messages > Chat Checkup to set it up again."
+    )
+  }
+
+  /// True when `error` is the chat server or the PDS Space turning a backup step away,
+  /// as opposed to a network failure or a wrong recovery code.
+  nonisolated static func isBackupRefusal(_ error: Error) -> Bool {
+    let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    let refusalTerms = [
+      "store refused access",
+      "notauthorized",
+      "not authorized",
+      "forbidden",
+      "pendingdeviceaccess",
+      "devicependingapproval",
+      "devicerevoked",
+      "devicetombstoned",
+    ]
+    return refusalTerms.contains(where: { raw.contains($0) })
+  }
+
+  /// Asks the server where this device stands after a refused backup step, so the message
+  /// that follows describes the device as the server sees it and not as it last saw itself.
+  private func refreshApprovalStateAfterRefusal(_ error: Error, appState: AppState?) async {
+    guard approvalState != .revoked, Self.isBackupRefusal(error) else { return }
+    if let latest = await appState?.loadDeviceApprovalState() {
+      approvalState = latest
+    }
+  }
+
   /// The chat library reports every refusal (HTTP 401/403 from the chat server or the PDS Space)
   /// as "store refused access" and drops the server's reason. On a device that is still waiting
   /// for approval the usual cause is the one-hour deny window, so say when setup can finish.
@@ -1787,15 +1881,13 @@ final class BackupHubViewModel {
     isPendingDeviceApproval: Bool
   ) -> String? {
     let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
-    let refusalTerms = [
-      "store refused access",
-      "notauthorized",
-      "not authorized",
-      "forbidden",
-      "pendingdeviceaccess",
-      "devicependingapproval",
-    ]
-    guard refusalTerms.contains(where: { raw.contains($0) }) else { return nil }
+    if raw.contains("devicerevoked") || raw.contains("devicetombstoned") {
+      return removedDeviceMessage
+    }
+    guard isBackupRefusal(error) else { return nil }
+    // A device removed while it waited keeps its local "pending" flag, so the server's
+    // answer wins: a removed device is never told to wait for an approval that cannot come.
+    if approvalState == .revoked { return removedDeviceMessage }
 
     let isPending = approvalState?.isPending == true || isPendingDeviceApproval
     guard isPending else {
@@ -1836,6 +1928,9 @@ final class BackupHubViewModel {
     approvalState: DeviceApprovalState?
   ) -> String {
     let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    if let summary = BackupDiagnosticErrorFormatter.unreadableSessionSummary(forLowercased: raw) {
+      return summary
+    }
     if raw.contains("sibling") || raw.contains("recently active") || raw.contains("active device") {
       return String(
         localized: "Another device on your account was active recently. Approve this device from it, or try starting fresh again in a little while."
@@ -2033,6 +2128,45 @@ final class BackupHubViewModel {
     return String(localized: "New Catbird device")
   }
 
+  static func retryAfterEnrollingDeviceSigner<T>(
+    operation: () async throws -> T,
+    enroll: () async -> AppState.MLSDeviceReenrollmentOutcome
+  ) async throws -> T {
+    do {
+      return try await operation()
+    } catch {
+      guard AppState.isUnenrolledSignerError(error) else {
+        throw error
+      }
+      let outcome = await enroll()
+      guard outcome == .reenrolled else {
+        throw error
+      }
+      return try await operation()
+    }
+  }
+
+  private func withEnrolledDeviceSigner<T>(
+    appState: AppState?,
+    coordinator: MLSClientCoordinator,
+    operation: () async throws -> T
+  ) async throws -> T {
+    try await Self.retryAfterEnrollingDeviceSigner(
+      operation: operation,
+      enroll: { [weak self] in
+        guard let appState else { return .skipped }
+        let outcome = await appState.attemptUnregisteredMLSDeviceReenrollment(
+          using: coordinator,
+          force: true
+        )
+        if outcome == .identityMismatch {
+          self?.isDeviceIdentityMismatch = true
+        }
+        return outcome
+      }
+    )
+  }
+
   // MARK: - Honest Back Up Now (Advanced & Diagnostics)
 
   func runBackUpNow(appState: AppState?) async -> String? {
@@ -2045,14 +2179,24 @@ final class BackupHubViewModel {
 
     do {
       if status?.archiveEstablished != true {
-        let prepared = try await coordinator.prepareLabyrinthArchive()
+        let prepared = try await withEnrolledDeviceSigner(
+          appState: appState,
+          coordinator: coordinator
+        ) {
+          try await coordinator.prepareLabyrinthArchive()
+        }
         guard let prepared else {
           warningBanner = BackupCopy.protectionUnavailable
           return warningBanner
         }
         applyRecoveryStatus(prepared, accountDid: coordinator.accountDid, appState: appState)
       }
-      let report = try await coordinator.flushLabyrinthQueueReport()
+      let report = try await withEnrolledDeviceSigner(
+        appState: appState,
+        coordinator: coordinator
+      ) {
+        try await coordinator.flushLabyrinthQueueReport()
+      }
       lastFlushOutcome = coordinator.lastBackupFlushOutcome
       if let latest = try? await coordinator.labyrinthStatus() {
         applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)

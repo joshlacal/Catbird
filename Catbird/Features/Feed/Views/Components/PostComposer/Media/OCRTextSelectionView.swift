@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import SwiftUI
 
 // MARK: - OCR Text Selection
@@ -228,7 +229,14 @@ struct OCRTextSelectionView: View {
       selectedIDs = []
       phase = .loaded
     } catch {
-      phase = .failed(error.localizedDescription)
+      Logger(subsystem: "blue.catbird", category: "OCRTextSelection")
+        .error("Failed to detect text in image: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "detect text in this image", comment: "Action phrase when OCR text detection fails")
+      ) {
+        phase = .failed(message)
+      }
     }
   }
 }

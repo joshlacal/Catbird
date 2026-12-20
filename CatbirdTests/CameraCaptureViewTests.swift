@@ -83,7 +83,7 @@ struct CameraCaptureViewTests {
     availableDevices: Set<UIImagePickerController.CameraDevice> = [.rear, .front],
     captureModes: [UIImagePickerController.CameraDevice: [UIImagePickerController.CameraCaptureMode]] = [
       .rear: [.photo, .video],
-      .front: [.photo, .video],
+      .front: [.photo, .video]
     ]
   ) -> CameraCaptureCapabilities {
     CameraCaptureCapabilities(
@@ -222,7 +222,7 @@ struct CameraCaptureViewTests {
       capabilities: makeCapabilities(
         captureModes: [
           .rear: [.photo],
-          .front: [.photo],
+          .front: [.photo]
         ]
       )
     )
@@ -243,7 +243,7 @@ struct CameraCaptureViewTests {
       capabilities: makeCapabilities(
         captureModes: [
           .rear: [.photo],
-          .front: [.photo, .video],
+          .front: [.photo, .video]
         ]
       )
     )
@@ -312,13 +312,10 @@ struct CameraCaptureViewTests {
     let coordinator = view.makeCoordinator()
 
     // Even if an auxiliary preview image is present, video mode must still prefer mediaURL.
-    let previewImage = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
-      UIColor.black.setFill()
-      context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-    }
+    let previewImage = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
     let info: [UIImagePickerController.InfoKey: Any] = [
       .originalImage: previewImage,
-      .mediaURL: sourceURL,
+      .mediaURL: sourceURL
     ]
 
     coordinator.handlePickedMedia(info: info) { incomingURL in
@@ -378,15 +375,131 @@ struct CameraCaptureViewTests {
       onCancel: { cancelCount += 1 }
     )
     let coordinator = view.makeCoordinator()
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
-      UIColor.white.setFill()
-      context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-    }
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
 
     coordinator.handlePickedMedia(info: [.originalImage: image])
 
     #expect((capturedPhotoByteCount ?? 0) > 0)
     #expect(cancelCount == 0)
+  }
+
+  @MainActor
+  @Test("Photo-or-video mode offers both media types and opens on photo")
+  func photoOrVideoModeOffersBothMediaTypes() throws {
+    let picker = RecordingCameraPicker()
+    let bothMediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+
+    let result = CameraCaptureConfigurator.configure(
+      picker,
+      for: .photoOrVideo,
+      capabilities: makeCapabilities()
+    )
+
+    #expect(configurationFailure(from: result) == nil)
+    #expect(picker.invariantViolations.isEmpty)
+    #expect(picker.sourceType == .camera)
+    #expect(picker.mediaTypes == bothMediaTypes)
+    #expect(picker.cameraCaptureMode == .photo)
+    #expect(picker.videoQuality == .typeHigh)
+
+    let mediaTypesIndex = try #require(picker.operations.firstIndex(of: .setMediaTypes(bothMediaTypes)))
+    let captureModeIndex = try #require(picker.operations.firstIndex(of: .setCameraCaptureMode(.photo)))
+    #expect(mediaTypesIndex < captureModeIndex)
+  }
+
+  @MainActor
+  @Test("Photo-or-video mode opens for photos only when the camera cannot record movies")
+  func photoOrVideoModeFallsBackToPhoto() {
+    let picker = RecordingCameraPicker()
+
+    let result = CameraCaptureConfigurator.configure(
+      picker,
+      for: .photoOrVideo,
+      capabilities: makeCapabilities(mediaTypes: [UTType.image.identifier])
+    )
+
+    #expect(configurationFailure(from: result) == nil)
+    #expect(picker.invariantViolations.isEmpty)
+    #expect(picker.mediaTypes == [UTType.image.identifier])
+    #expect(picker.cameraCaptureMode == .photo)
+    #expect(!picker.operations.contains(.setVideoQuality(.typeHigh)))
+  }
+
+  @MainActor
+  @Test("Photo-or-video mode fails safely when the camera cannot take photos")
+  func photoOrVideoModeNeedsImageSupport() {
+    let picker = RecordingCameraPicker()
+
+    let result = CameraCaptureConfigurator.configure(
+      picker,
+      for: .photoOrVideo,
+      capabilities: makeCapabilities(mediaTypes: [UTType.movie.identifier])
+    )
+
+    #expect(configurationFailure(from: result) == .unsupportedMediaType(UTType.image.identifier))
+    #expect(picker.operations.isEmpty)
+  }
+
+  @MainActor
+  @Test("Photo-or-video mode delivers a photo when the camera reports an image")
+  func photoOrVideoModeDeliversPhoto() {
+    var capturedPhotoByteCount: Int?
+    var capturedVideoCount = 0
+    let view = CameraCaptureView(
+      mode: .photoOrVideo,
+      onCapture: { media in
+        switch media {
+        case .photo(let data): capturedPhotoByteCount = data.count
+        case .video: capturedVideoCount += 1
+        }
+      },
+      onCancel: {}
+    )
+    let coordinator = view.makeCoordinator()
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+
+    coordinator.handlePickedMedia(info: [
+      .mediaType: UTType.image.identifier,
+      .originalImage: image
+    ])
+
+    #expect((capturedPhotoByteCount ?? 0) > 0)
+    #expect(capturedVideoCount == 0)
+  }
+
+  @MainActor
+  @Test("Photo-or-video mode delivers a video when the camera reports a movie")
+  func photoOrVideoModeDeliversVideo() async {
+    let sourceURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("mov")
+    let expectedDestination = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("mov")
+    var capturedURLs: [URL] = []
+    var capturedPhotoCount = 0
+    let view = CameraCaptureView(
+      mode: .photoOrVideo,
+      onCapture: { media in
+        switch media {
+        case .photo: capturedPhotoCount += 1
+        case .video(let url): capturedURLs.append(url)
+        }
+      },
+      onCancel: {}
+    )
+    let coordinator = view.makeCoordinator()
+
+    coordinator.handlePickedMedia(info: [
+      .mediaType: UTType.movie.identifier,
+      .mediaURL: sourceURL
+    ]) { _ in
+      expectedDestination
+    }
+    await coordinator.pendingActionTask?.value
+
+    #expect(capturedURLs == [expectedDestination])
+    #expect(capturedPhotoCount == 0)
   }
   #endif
 

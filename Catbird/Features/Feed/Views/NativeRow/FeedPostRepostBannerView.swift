@@ -175,7 +175,7 @@ final class FeedPostRepostBannerView: UIView {
     if hasBadge {
       let badgeFrame = CGRect(
         x: labelFrame.maxX + Space.xs,
-        y: (bounds.height - badgeSize.height) / 2,
+        y: badgeOriginY(badgeSize: badgeSize, labelFrame: labelFrame),
         width: badgeSize.width,
         height: badgeSize.height
       )
@@ -183,6 +183,25 @@ final class FeedPostRepostBannerView: UIView {
         badgeView.frame = badgeFrame
       }
     }
+  }
+
+  /// Top of the verification badge, chosen so the badge glyph is centered on the cap-height
+  /// midline of the name text. The label sits `Space.hairline` above the bar's center, so
+  /// centering the badge on the bar instead left it visibly low beside the name.
+  private func badgeOriginY(badgeSize: CGSize, labelFrame: CGRect) -> CGFloat {
+    let labelFont: UIFont? = label.font
+    guard let font = currentTypography?.secondaryBody ?? labelFont else {
+      return (bounds.height - badgeSize.height) / 2
+    }
+    // A single-line UILabel centers its line box vertically in its frame.
+    let baselineY = labelFrame.minY + (labelFrame.height - font.lineHeight) / 2 + font.ascender
+    let capMidlineY = baselineY - font.capHeight / 2
+    // Symbol images carry padding around the glyph; center the glyph, not the padded box.
+    let insets = badgeView.image?.alignmentRectInsets ?? .zero
+    let glyphHeight = max(0, badgeSize.height - insets.top - insets.bottom)
+    let originY = capMidlineY - glyphHeight / 2 - insets.top
+    let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 1
+    return (originY * scale).rounded() / scale
   }
 
   /// Effective touch-target rectangle in local coordinates, expanded to meet

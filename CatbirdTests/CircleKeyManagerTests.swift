@@ -191,11 +191,11 @@ actor ScriptedCircleCrypto: CircleCrypto {
   static func recordJSON(circleID: String, keyVersion: UInt64, reason: String, createdAt: Date, head: Data) -> String {
     let headB64 = head.base64EncodedString()
     return """
-    {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(keyVersion),\
-    "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
-    "recipients":[{"$bytes":"AAEC"}],"reason":"\(reason)",\
-    "createdAt":"\(ATProtocolDate(date: createdAt).iso8601String)"}
-    """
+      {"$type":"blue.catbird.circle.key","circleId":"\(circleID)","keyVersion":\(keyVersion),\
+      "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(headB64)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(headB64)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+      "recipients":[{"$bytes":"AAEC"}],"reason":"\(reason)",\
+      "createdAt":"\(ATProtocolDate(date: createdAt).iso8601String)"}
+      """
   }
 }
 
@@ -476,11 +476,11 @@ struct CircleKeyManagerTests {
     let h = Harness()
     let head = Data(repeating: 0xA1, count: 32).base64EncodedString()
     let record = """
-    { "createdAt":"2026-11-07T12:00:00.000Z", "$type":"blue.catbird.circle.key", "circleId":"3l7familycirc",\
-     "keyVersion":1, "futureField":{"note":"a \\"quoted\\" } brace"},\
-     "sender":{"$type":"blue.catbird.labyrinth.mek#labyrinthSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(head)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(head)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
-     "recipients":[{"$bytes":"AAEC"}], "reason":"created" }
-    """
+      { "createdAt":"2026-11-07T12:00:00.000Z", "$type":"blue.catbird.circle.key", "circleId":"3l7familycirc",\
+       "keyVersion":1, "futureField":{"note":"a \\"quoted\\" } brace"},\
+       "sender":{"$type":"blue.catbird.partridge.mek#partridgeSender","did":"did:plc:alice","senderEpochHead":{"$bytes":"\(head)"},"senderEpoch":{"epochNumber":0,"authPubkey":{"$bytes":"AAEC"},"encryptionPubkey":{"$bytes":"AwQF"},"signingPubkey":{"$bytes":"BgcI"},"membersHash":{"$bytes":"CQoL"},"epochHead":{"$bytes":"\(head)"},"selfSig":{"$bytes":"DA0O"},"attestation":{"transportPubkey":{"$bytes":"DxAR"},"sig":{"$bytes":"EhMU"}}}},\
+       "recipients":[{"$bytes":"AAEC"}], "reason":"created" }
+      """
     let body = """
     {"keys":[{"uri":"at://did:plc:alice/blue.catbird.circle.key/000001",\
     "cid":"\(CID.fromDAGCBOR(Data("key-1".utf8)).string)","keyVersion":1,"record":\(record)}],\

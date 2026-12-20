@@ -176,7 +176,7 @@ struct FeedsSearchPresentationTests {
         // Vision identifies the complete count, but its inferred boxes can extend
         // beyond the painted glyphs. Check actual ink against unchanged padding.
         let contentBounds = host.actualSafeAreaFrame.insetBy(
-          dx: horizontalInset + 16 + DesignTokens.Spacing.base, dy: 0)
+          dx: horizontalInset + 16 + Space.md, dy: 0)
         #expect(countInk.rect.minX >= contentBounds.minX - 1 && countInk.rect.maxX <= contentBounds.maxX + 1,
           "The full count must fit inside both carousel and card padding, including inset and RTL containers")
         #expect(countTail.minY > description.rect.maxY && countTail.maxY < videoHeading.rect.minY,
@@ -367,7 +367,9 @@ struct FeedsSearchPresentationTests {
       await model.fetchTrendingVideos(client: appState.client)
 
       let urls = DiscoveryFailureURLProtocol.urls
-      for endpoint in ["app.bsky.unspecced.getTrends", "app.bsky.unspecced.getSuggestedUsers", "app.bsky.feed.getFeed"] {
+        for endpoint in [
+          "app.bsky.unspecced.getTrends", "app.bsky.unspecced.getSuggestedUsersForDiscover", "app.bsky.feed.getFeed"
+        ] {
         #expect(urls.filter { $0.path == "/xrpc/\(endpoint)" }.count == (isRefresh ? 2 : 1),
           "Each fetch must reach the injected failure once, without retries; a second topics request also proves its loading guard reset")
       }
@@ -405,7 +407,7 @@ struct FeedsSearchPresentationTests {
     model.trendingVideos = [try makeVideo()]
     model.suggestedProfiles = [try makeSuggestedProfile()]
     let discovery = DiscoveryView(
-      viewModel: model, path: .constant(NavigationPath()),
+        viewModel: model, path: .constant(CatbirdNavigationPath()),
       showAllTrendingTopics: .constant(false), showAllSavedSearches: .constant(false),
       showSuggestedProfiles: .constant(false), showAddFeedSheet: .constant(false), onQueryLoaded: { _ in }
     )
@@ -430,22 +432,22 @@ struct FeedsSearchPresentationTests {
           let topic = try #require(topReceipt.lines.first { $0.text.contains("Moon Garden") })
           #expect(host.actualSafeAreaFrame.contains(topic.rect), "Topic text must remain inside the actual asymmetric safe area")
         }
-        let scrollView = try #require(host.verticalScrollView)
-        let maximumOffset = max(-scrollView.adjustedContentInset.top,
-          scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-        #expect(maximumOffset > 0, "The complete discovery screen must retain scroll access to its lower sections")
-        var collected = ""
-        let step = max(100, scrollView.bounds.height * 0.7)
-        var offset: CGFloat = 0
-        var page = 0
-        while offset <= maximumOffset {
-          scrollView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-          let receipt = try await host.capture("search-\(name)-scroll-\(page)")
-          collected += "\n" + receipt.transcript
-          if offset == maximumOffset { break }
-          offset = min(offset + step, maximumOffset)
-          page += 1
-        }
+          let scrollView = try #require(host.verticalScrollView)
+          var maximumOffset: CGFloat {  // Lazy rows can change the extent between captures.
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+          }
+          #expect(maximumOffset > 0, "The complete discovery screen must retain scroll access to its lower sections")
+          var collected = ""
+          let step = max(100, scrollView.bounds.height * 0.7)
+          var offset: CGFloat = 0
+          for page in 0..<20 {
+            scrollView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            let receipt = try await host.capture("search-\(name)-scroll-\(page)")
+            collected += "\n" + receipt.transcript
+            if offset >= maximumOffset { break }
+            offset = min(offset + step, maximumOffset)
+          }
+          #expect(scrollView.contentOffset.y + 1 >= maximumOffset, "The last discovery row must be reachable")
         for label in ["Open The Vids", "River Films", "Suggested Accounts", "Find Friends", "Invite Friends", "Scan QR", "Custom Feeds", "All Trending Topics"] {
           #expect(PresentationHost.normalized(collected).contains(PresentationHost.normalized(label)), "Missing reachable discovery feature: \(label); see scroll receipts")
         }
@@ -816,11 +818,17 @@ extension FeedsSearchPresentationTests {
     let previousScheme = appState.themeManager.colorSchemeOverride
     appState.themeManager.colorSchemeOverride = scheme
     defer { appState.themeManager.colorSchemeOverride = previousScheme }
-    let host = try PresentationHost(content: content.environment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID())).fontManager(appState.fontManager).environment(\.colorScheme, scheme)
-      .environment(\.dynamicTypeSize, effectiveTypeSize).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(scheme == .light ? Color.white : Color.black)
-      .ignoresSafeArea(.container, edges: additionalSafeAreaInsets == nil ? .all : []), size: size, scheme: scheme,
-      requestedTypeSize: typeSize, effectiveTypeSize: effectiveTypeSize, systemCategory: systemCategory)
+      // applyAppStateEnvironment supplies the theme too; without it, dark-mode cards render light.
+      let themed = content.applyAppStateEnvironment(appState)
+        .environment(SceneNavigationContext(appState: appState, sceneID: UUID()))
+        .fontManager(appState.fontManager).environment(\.colorScheme, scheme)
+        .environment(\.dynamicTypeSize, effectiveTypeSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(scheme == .light ? Color.white : Color.black)
+        .ignoresSafeArea(.container, edges: additionalSafeAreaInsets == nil ? .all : [])
+      let host = try PresentationHost(
+        content: themed, size: size, scheme: scheme,
+        requestedTypeSize: typeSize, effectiveTypeSize: effectiveTypeSize, systemCategory: systemCategory)
     defer { host.close() }
     if let additionalSafeAreaInsets {
       try await host.applySyntheticSafeAreaInsets(additionalSafeAreaInsets)

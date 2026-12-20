@@ -47,13 +47,8 @@ extension CatbirdApp {
   func restoreUserDefaultsState() async {
     guard appState != nil else { return }
 
-    let defaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? UserDefaults.standard
-
-    // Restore biometric settings
-    if let biometricEnabled = defaults.object(forKey: "biometric_auth_enabled") as? Bool {
-      await AppStateManager.shared.authentication.setBiometricAuthEnabled(biometricEnabled)
-      logger.debug("Restored biometric auth setting: \(biometricEnabled)")
-    }
+    // App Lock is not restored from here: AppLockCoordinator reads its own preference at
+    // launch, and the shared app-group copy must never be able to turn the lock off.
 
     logger.debug("User defaults state restored")
   }
@@ -75,12 +70,7 @@ extension CatbirdApp {
   @MainActor
   func saveApplicationState() {
     guard appState != nil else { return }
-    
-    let defaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? UserDefaults.standard
-    
-    // Save biometric settings
-    defaults.set(AppStateManager.shared.authentication.biometricAuthEnabled, forKey: "biometric_auth_enabled")
-    
+
     logger.debug("Application state saved")
   }
 }

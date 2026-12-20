@@ -14,7 +14,7 @@ struct AcceptLabelersHeaderTests {
   func onlyBlueskyModerationServiceIsRedacted() {
     let labelers = PreferencesManager.acceptLabelers(subscribedDIDs: [Fixtures.customLabelerDID, Fixtures.secondLabelerDID])
 
-    #expect(labelers.map(\.did) == [Fixtures.blueskyModerationDID, Fixtures.customLabelerDID, Fixtures.secondLabelerDID])
+    #expect(labelers.map { $0.did.didString() } == [Fixtures.blueskyModerationDID, Fixtures.customLabelerDID, Fixtures.secondLabelerDID])
     #expect(labelers.map(\.redact) == [true, false, false])
   }
 
@@ -23,8 +23,8 @@ struct AcceptLabelersHeaderTests {
     let labelers = PreferencesManager.acceptLabelers(
       subscribedDIDs: [Fixtures.customLabelerDID, Fixtures.blueskyModerationDID, Fixtures.customLabelerDID])
 
-    #expect(labelers.map(\.did) == [Fixtures.blueskyModerationDID, Fixtures.customLabelerDID])
-    #expect(labelers.filter(\.redact).map(\.did) == [Fixtures.blueskyModerationDID])
+    #expect(labelers.map { $0.did.didString() } == [Fixtures.blueskyModerationDID, Fixtures.customLabelerDID])
+    #expect(labelers.filter(\.redact).map { $0.did.didString() } == [Fixtures.blueskyModerationDID])
   }
 
   @Test("Without subscriptions only the Bluesky moderation service is sent")
@@ -32,7 +32,7 @@ struct AcceptLabelersHeaderTests {
     let labelers = PreferencesManager.acceptLabelers(subscribedDIDs: [])
 
     #expect(labelers.count == 1)
-    #expect(labelers.first?.did == Fixtures.blueskyModerationDID)
+    #expect(labelers.first?.did.didString() == Fixtures.blueskyModerationDID)
     #expect(labelers.first?.redact == true)
   }
 
@@ -42,9 +42,9 @@ struct AcceptLabelersHeaderTests {
     let labelers = PreferencesManager.acceptLabelers(subscribedDIDs: many)
 
     #expect(labelers.count == 20)
-    #expect(labelers.first?.did == Fixtures.blueskyModerationDID)
+    #expect(labelers.first?.did.didString() == Fixtures.blueskyModerationDID)
     #expect(labelers.filter(\.redact).count == 1)
-    #expect(labelers.last?.did == "did:plc:statefixturelabeler18")
+    #expect(labelers.last?.did.didString() == "did:plc:statefixturelabeler18")
   }
 
   @Test("Requests after a preference fetch carry the redact marker on the Bluesky moderation service only")
@@ -64,5 +64,26 @@ struct AcceptLabelersHeaderTests {
     #expect(services.acceptLabelers == "\(Fixtures.blueskyModerationDID);redact, \(Fixtures.customLabelerDID)")
     #expect(account.appState.preferencesManager.appliedAcceptLabelerDIDs
       == [Fixtures.blueskyModerationDID, Fixtures.customLabelerDID])
+  }
+
+  @Test("Clearing preferences removes the accept-labelers header rather than sending an empty value")
+  @MainActor
+  func clearingPreferencesCallsClearLabelers() async throws {
+    let harness = try ModerationStateHarness()
+    defer { harness.tearDown() }
+    let account = try await harness.makeAccount(did: Fixtures.uniqueDID("clear-header"))
+    account.server.publishLabeler(did: Fixtures.customLabelerDID)
+    account.server.setPreferences(adultContentEnabled: false, labelerDIDs: [Fixtures.customLabelerDID])
+
+    try await account.appState.preferencesManager.fetchPreferences(forceRefresh: true)
+    await account.appState.awaitModerationDefinitionsLoad()
+
+    #expect(await account.client.configuredLabelers() != nil)
+
+    await account.appState.preferencesManager.clearAllPreferences()
+
+    // `clearLabelers()` removes the header (`nil`) so the server applies its defaults,
+    // unlike `configureLabelers([])` which sends an empty header (`[]`).
+    #expect(await account.client.configuredLabelers() == nil)
   }
 }

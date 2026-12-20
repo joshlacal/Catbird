@@ -399,7 +399,11 @@ final class BackupManager {
       return record
 
     } catch {
-      lastBackupError = error.localizedDescription
+      lastBackupError = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "back up your account", comment: "Action phrase when creating an account backup fails")
+      )
       logger.error("Backup failed: \(error.localizedDescription)")
       throw error
     }

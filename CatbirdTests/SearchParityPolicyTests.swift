@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 import Testing
@@ -107,7 +108,7 @@ struct SearchParityPolicyTests {
 
   @Test("legacy string history migrates to neutral entries")
   func legacyStringHistoryMigratesToNeutralEntries() throws {
-    let testSuite = "group.blue.catbird.shared.test.\(UUID().uuidString)"
+    let testSuite = "\(AppGroupConstants.suiteName).test.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: testSuite)!
     defer { defaults.removePersistentDomain(forName: testSuite) }
 

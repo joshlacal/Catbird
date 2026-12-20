@@ -379,7 +379,7 @@ enum SecondaryTextScaleFont {
 // MARK: - Feed Metadata Typography
 
 /// Thread-safe secondary-scale measurement cache for one feed typography generation.
-/// Replaces the previous main-actor `ImageRenderer` measurer so pronoun pills and metadata
+/// Replaces the previous main-actor `ImageRenderer` measurer so pronouns and metadata
 /// lines are measured off the main actor with pure UIKit/CoreText metrics.
 final class FeedMetadataTypography: @unchecked Sendable {
   let font: UIFont

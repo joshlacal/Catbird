@@ -85,6 +85,8 @@ final class ListManager {
   
   // MARK: - Cache Properties
   
+  @MainActor @ObservationIgnored private(set) lazy var referenceListOptOuts = ReferenceListOptOutStore()
+
   // Cache of user's created lists
   @MainActor private(set) var userLists: [AppBskyGraphDefs.ListView] = []
   
@@ -138,6 +140,7 @@ final class ListManager {
   /// Clear all cached data
   @MainActor
   private func clearAllCaches() {
+    referenceListOptOuts = ReferenceListOptOutStore()
     userLists.removeAll()
     listDetails.removeAll()
     userMemberships.removeAll()
@@ -699,7 +702,14 @@ final class ListManager {
       return listsData.lists
       
     } catch {
-      await MainActor.run { state = .error(error.localizedDescription) }
+      let userMessage =
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "load your lists", comment: "Action phrase when loading user lists fails")
+        )
+        ?? String(
+          localized: "Couldn’t load your lists. Try again.", comment: "Fallback error when loading user lists fails")
+      await MainActor.run { state = .error(userMessage) }
       logger.error("Failed to load user lists: \(error.localizedDescription)")
       throw ListError.wrapping(error)
     }

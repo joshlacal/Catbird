@@ -64,7 +64,7 @@ struct MLSInviteQRCodeSheet: View {
 
           VStack(spacing: Space.md) {
             Button {
-              PlatformApplication.copyToClipboard(inviteURLString)
+              PlatformApplication.copySensitiveToClipboard(inviteURLString)
               didCopyLink = true
               copyResetTask?.cancel()
               copyResetTask = Task { @MainActor in

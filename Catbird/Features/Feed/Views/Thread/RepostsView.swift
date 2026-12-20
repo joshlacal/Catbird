@@ -11,7 +11,7 @@ import OSLog
 
 struct RepostsView: View {
     let postUri: String
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     @State private var reposts: [AppBskyActorDefs.ProfileView] = []
     @State private var loading: Bool = true
@@ -30,9 +30,15 @@ struct RepostsView: View {
                 ProgressView()
                     .padding()
             } else if let initialError, reposts.isEmpty {
-                ListLoadFailureView(title: "Couldn’t Load Reposts", error: initialError) {
-                    Task { await loadReposts() }
-                }
+        ErrorStateView(
+          error: initialError,
+          title: String(localized: "Couldn’t Load Reposts", comment: "Error state title when reposts fail to load"),
+          action: String(
+            localized: "load reposts", comment: "Action phrase for error message when reposts fail to load"),
+          retryAction: {
+            Task { await loadReposts() }
+          }
+        )
             } else if reposts.isEmpty, hasLoaded {
                 Text("No reposts yet")
                     .padding()
@@ -164,8 +170,9 @@ struct RepostsView: View {
     }
 }
 
+#if DEBUG
 #Preview("RepostsView") {
-  @Previewable @State var path = NavigationPath()
+    @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {
     RepostsView(
       postUri: "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l2s5xxv6fn2c",
@@ -174,3 +181,4 @@ struct RepostsView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif

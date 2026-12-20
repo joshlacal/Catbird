@@ -10,7 +10,6 @@
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct OpenPostIntent: OpenIntent {
   static var title: LocalizedStringResource = LocalizedStringResource(
     "Open Post",
@@ -47,7 +46,6 @@ struct OpenPostIntent: OpenIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct OpenProfileIntent: OpenIntent {
   static var title: LocalizedStringResource = LocalizedStringResource(
     "Open Profile",

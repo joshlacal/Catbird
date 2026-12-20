@@ -16,6 +16,8 @@ struct FeedHeadGap: Equatable, Sendable {
   let afterPostID: String
   /// The first retained row below the missing posts.
   let beforePostID: String
+  /// The original lower bound remains fixed even after a newer refresh.
+  var since: String?
 
   /// A gap holds only while its two rows are still adjacent. Any later
   /// replacement or filtering of the list that separates them retires it.
@@ -120,7 +122,7 @@ enum FeedHeadMerge {
   /// records the gap between them.
   static func merge(
     fresh: [CachedFeedViewPost], freshCursor: String?, above existing: [CachedFeedViewPost],
-    gaps: [FeedHeadGap], tracksGaps: Bool
+    gaps: [FeedHeadGap], tracksGaps: Bool, since: String? = nil
   ) -> (posts: [CachedFeedViewPost], gaps: [FeedHeadGap]) {
     var freshIDs = Set<String>(minimumCapacity: fresh.count)
     for post in fresh { freshIDs.insert(post.id) }
@@ -148,7 +150,7 @@ enum FeedHeadMerge {
     if tracksGaps, retainedCount == existing.count, let freshCursor,
        let lastFresh = fresh.last, let firstRetainedID {
       mergedGaps.insert(
-        FeedHeadGap(cursor: freshCursor, afterPostID: lastFresh.id, beforePostID: firstRetainedID),
+        FeedHeadGap(cursor: freshCursor, afterPostID: lastFresh.id, beforePostID: firstRetainedID, since: since),
         at: 0
       )
     }
@@ -180,9 +182,14 @@ enum FeedHeadMerge {
     filled.append(contentsOf: missing)
     filled.append(contentsOf: posts[index...])
 
-    guard missing.count == page.count, let pageCursor else { return (filled, nil) }
+    guard missing.count == page.count, let pageCursor, pageCursor != gap.cursor,
+      pageCursor != gap.since
+    else { return (filled, nil) }
     let afterPostID = missing.last?.id ?? gap.afterPostID
-    return (filled, FeedHeadGap(cursor: pageCursor, afterPostID: afterPostID, beforePostID: gap.beforePostID))
+    return (
+      filled,
+      FeedHeadGap(cursor: pageCursor, afterPostID: afterPostID, beforePostID: gap.beforePostID, since: gap.since)
+    )
   }
 
   /// The gap whose position is within `gapFillDistance` rows of `postID`.

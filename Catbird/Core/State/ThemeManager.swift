@@ -943,13 +943,40 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
 struct ThemeModifier: ViewModifier {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.appSettings) private var environmentAppSettings
+    @Environment(\.catbirdAccessibilityPolicy) private var inheritedAccessibilityPolicy
     let themeManager: ThemeManager
+    let appSettings: AppSettings?
+
+    init(themeManager: ThemeManager, appSettings: AppSettings? = nil) {
+        self.themeManager = themeManager
+        self.appSettings = appSettings
+    }
 
     func body(content: Content) -> some View {
+        let activeSettings = appSettings ?? environmentAppSettings
+        let settingsPolicy = activeSettings.accessibilityPolicy
+        let accessibilityPolicy = CatbirdAccessibilityPolicy(
+            reduceMotion: AccessibilityAccommodationPolicy.isEnabled(
+                system: inheritedAccessibilityPolicy.reduceMotion,
+                app: settingsPolicy.reduceMotion
+            ),
+            prefersCrossfade: AccessibilityAccommodationPolicy.isEnabled(
+                system: inheritedAccessibilityPolicy.prefersCrossfade,
+                app: settingsPolicy.prefersCrossfade
+            ),
+            increaseContrast: AccessibilityAccommodationPolicy.isEnabled(
+                system: inheritedAccessibilityPolicy.increaseContrast,
+                app: settingsPolicy.increaseContrast
+            )
+        )
         let effectiveScheme = themeManager.effectiveColorScheme(for: systemColorScheme)
+        let effectiveContrast = accessibilityPolicy.effectiveColorSchemeContrast(
+            systemContrast: colorSchemeContrast
+        )
         let resolvedTheme = themeManager.resolvedTheme(
             for: systemColorScheme,
-            contrast: colorSchemeContrast
+            contrast: effectiveContrast
         )
         content
             .preferredColorScheme(themeManager.colorSchemeOverride)
@@ -964,6 +991,7 @@ struct ThemeModifier: ViewModifier {
             )
             .environment(\.themeManager, themeManager)
             .environment(\.catbirdTheme, resolvedTheme)
+            .environment(\.catbirdAccessibilityPolicy, accessibilityPolicy)
             .onChange(of: systemColorScheme) { _, newScheme in
                 themeManager.handleSystemColorSchemeChange(newScheme)
             }
@@ -972,8 +1000,8 @@ struct ThemeModifier: ViewModifier {
 
 extension View {
     /// Apply theme settings from ThemeManager
-    func applyTheme(_ themeManager: ThemeManager) -> some View {
-        self.modifier(ThemeModifier(themeManager: themeManager))
+    func applyTheme(_ themeManager: ThemeManager, appSettings: AppSettings? = nil) -> some View {
+        self.modifier(ThemeModifier(themeManager: themeManager, appSettings: appSettings))
     }
 }
 

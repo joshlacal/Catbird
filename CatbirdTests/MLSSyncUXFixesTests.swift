@@ -33,6 +33,46 @@ struct MLSSyncUXFixesTests {
 
   // MARK: - Bug #1 & #3: Backup Diagnostics Error Formatting & #atproto_kem Status
 
+  @Test("A legacy mailbox warning requires a matching owner and a missing space or epoch")
+  func legacyMailboxWarning() {
+    let legacy = "at:space/did:plc:owner/blue.catbird.labyrinth.mailbox/self"
+    let current = "at:space/did:plc:owner/blue.catbird.partridge.mailbox/self"
+    for resource in ["space", "epoch"] {
+      let raw = "Internal error: API error: labyrinth: not found: \(resource)"
+      let result = BackupDiagnosticErrorFormatter.format(
+        rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
+      )
+      #expect(result.summary.contains("earlier mailbox"))
+      #expect(result.technicalDetail == raw)
+      for (uri, did) in [(legacy, "did:plc:other"), (current, "did:plc:owner")] {
+        #expect(
+          BackupDiagnosticErrorFormatter.format(
+            rawMessage: raw, establishedMailbox: uri, accountDID: did
+          ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+      }
+    }
+    for raw in ["labyrinth: forbidden", "labyrinth: malformed input: state truncated", "timeout"] {
+      #expect(
+        BackupDiagnosticErrorFormatter.format(
+          rawMessage: raw, establishedMailbox: legacy, accountDID: "did:plc:owner"
+        ) == BackupDiagnosticErrorFormatter.format(rawMessage: raw))
+    }
+  }
+
+  @Test("An unreadable backup session warns against starting over and keeps the diagnostic")
+  func unreadableBackupSessionFormatting() {
+    for reason in ["state truncated", "ambiguous v4 state"] {
+      let error = MlsError.Internal(message: "Internal error: API error: labyrinth: malformed input: \(reason)")
+      let formatted = BackupDiagnosticErrorFormatter.format(error: error)
+      #expect(formatted.summary.contains("on this device"))
+      #expect(formatted.summary.contains("erase your existing backup"))
+      #expect(!formatted.summary.contains(reason))
+      #expect(formatted.technicalDetail?.contains(reason) == true)
+      #expect(BackupHubViewModel.startFreshErrorMessage(for: error, approvalState: nil) == formatted.summary)
+      #expect(BackupDiagnosticErrorFormatter.format(rawMessage: String(describing: error)) == formatted)
+    }
+  }
+
   @Test("Missing #atproto_kem maps to friendly unavailable summary for both OperationNotSupported and legacy Internal errors")
   func missingAtprotoKemFormatting() {
     let newRustErr = MlsError.OperationNotSupported(
@@ -81,6 +121,62 @@ struct MLSSyncUXFixesTests {
     #expect(!leafFormatted.summary.contains("storage backend error"))
     #expect(!leafFormatted.summary.contains("did:plc:"))
     #expect(leafFormatted.technicalDetail == leafMismatchRaw)
+  }
+
+  @Test("Unenrolled MLS device signer maps to consistent friendly copy for both Recovery Code and Passkey")
+  func unenrolledDeviceSignerFormatting() {
+    let rawRust = MlsError.InvalidState(message: "MLS device signer is not enrolled")
+    let formattedDirect = BackupDiagnosticErrorFormatter.format(error: rawRust)
+    #expect(formattedDirect.summary.contains("isn’t enrolled for encrypted chats yet"))
+    #expect(!formattedDirect.summary.contains("MLS device signer"))
+    #expect(formattedDirect.technicalDetail?.contains("MLS device signer is not enrolled") == true)
+
+    let wrappedPasskey = BackupPasskeyError.unreachableBackup(rawRust.localizedDescription)
+    let formattedPasskey = BackupDiagnosticErrorFormatter.format(error: wrappedPasskey)
+    #expect(formattedPasskey.summary == formattedDirect.summary)
+    #expect(!formattedPasskey.summary.contains("couldn’t finish right now"))
+  }
+
+  @Test("BackupHubViewModel retries once after enrolling when MLS device signer is not enrolled")
+  @MainActor
+  func retryAfterEnrollingDeviceSignerRetriesOnce() async throws {
+    var attempts = 0
+    var enrollCalls = 0
+    let result = try await BackupHubViewModel.retryAfterEnrollingDeviceSigner(
+      operation: {
+        attempts += 1
+        if attempts == 1 {
+          throw MlsError.InvalidState(message: "MLS device signer is not enrolled")
+        }
+        return "ok"
+      },
+      enroll: {
+        enrollCalls += 1
+        return .reenrolled
+      }
+    )
+    #expect(result == "ok")
+    #expect(attempts == 2)
+    #expect(enrollCalls == 1)
+
+    var failedEnrollCalls = 0
+    do {
+      _ = try await BackupHubViewModel.retryAfterEnrollingDeviceSigner(
+        operation: {
+          throw BackupPasskeyError.unreachableBackup(
+            MlsError.InvalidState(message: "MLS device signer is not enrolled").localizedDescription
+          )
+        },
+        enroll: {
+          failedEnrollCalls += 1
+          return .failed
+        }
+      )
+      Issue.record("Expected error when re-enrollment fails")
+    } catch {
+      #expect(AppState.isUnenrolledSignerError(error))
+      #expect(failedEnrollCalls == 1)
+    }
   }
 
   @Test("BackupHealthState reports .backupUnsupportedOnServer instead of .settingUp or .needsProtection when #atproto_kem is missing")

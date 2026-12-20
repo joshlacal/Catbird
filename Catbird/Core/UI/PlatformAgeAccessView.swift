@@ -73,7 +73,7 @@ extension View {
   }
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
   @Entry var platformAgePresenter: PlatformAgeScenePresenter? = nil
 }
 
@@ -293,7 +293,7 @@ private struct PlatformAgePresentationModifier: ViewModifier {
 /// window's prompt or the account's shared passive requirement lookup.
 @MainActor
 @Observable
-private final class PlatformAgeScenePresenter {
+final class PlatformAgeScenePresenter {
   @ObservationIgnored private weak var appState: AppState?
   @ObservationIgnored private weak var manager: AppStateManager?
   @ObservationIgnored private weak var context: SceneNavigationContext?

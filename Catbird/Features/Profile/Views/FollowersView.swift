@@ -12,9 +12,9 @@ struct FollowersView: View {
     let userDID: String
     @Environment(AppState.self) private var appState
     @State private var viewModel: FollowViewModel
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
 
-    init(userDID: String, client: ATProtoClient?, path: Binding<NavigationPath>) {
+  init(userDID: String, client: ATProtoClient?, path: Binding<CatbirdNavigationPath>) {
         self.userDID = userDID
         self._path = path
         _viewModel = State(initialValue: FollowViewModel(client: client, userDID: userDID))
@@ -86,10 +86,30 @@ struct FollowersView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.large)
     #endif
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Menu {
+          Picker(
+            "Sort by",
+            selection: Binding(
+              get: { viewModel.order ?? (appState.userDID == userDID ? .latest : .top) },
+              set: { viewModel.selectOrder($0) }
+            )
+          ) {
+            Text("Latest").tag(FollowViewModel.Sort.latest)
+            Text("Top").tag(FollowViewModel.Sort.top)
+          }
+        } label: {
+          Label("Sort by", systemImage: "arrow.up.arrow.down")
+        }
+        .disabled(viewModel.isLoadingMore)
+      }
+    }
         .refreshable {
             await viewModel.refreshFollowers()
         }
-        .task {            
+    .task(id: viewModel.order ?? (appState.userDID == userDID ? .latest : .top)) {
+      viewModel.setDefaultOrder(viewer: appState.userDID)
             // Then load followers
             if viewModel.followers.isEmpty && !viewModel.isLoadingMore {
                 await viewModel.loadFollowers()
@@ -103,14 +123,16 @@ struct FollowersView: View {
     }
 }
 
+#if DEBUG
 #Preview("FollowersView") {
   AsyncPreviewContent { appState in
     NavigationStack {
       FollowersView(
         userDID: appState.userDID,
         client: appState.atProtoClient,
-        path: .constant(NavigationPath())
+          path: .constant(CatbirdNavigationPath())
       )
     }
   }
 }
+#endif

@@ -1,5 +1,7 @@
 # MLSAPIClient Configuration Guide
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Overview
 
 The `MLSAPIClient` provides a robust interface for connecting to MLS (Message Layer Security) servers with support for multiple environments, automatic retry logic, and comprehensive error handling.

@@ -1,3 +1,4 @@
+import CatbirdShared
 import AVFoundation
 #if os(iOS)
 import BackgroundTasks
@@ -275,7 +276,7 @@ enum CatbirdSwiftDataStore {
   ]
 
   static let currentSchemaVersion = 4
-  static let appGroupIdentifier = "group.blue.catbird.shared"
+  static let appGroupIdentifier = AppGroupConstants.suiteName
   static let launchAttemptCountKey = "CatbirdLaunchAttemptCount"
   static let lastLaunchTimeKey = "CatbirdLastLaunchTime"
   static let crashLoopThreshold = 3
@@ -718,21 +719,17 @@ struct CatbirdApp: App {
       UNUserNotificationCenter.current().delegate = self
 
       // BGTask handlers MUST be registered before didFinishLaunchingWithOptions returns
-      if #available(iOS 13.0, *) {
-        BGTaskSchedulerManager.registerIfNeeded()
-        ChatBackgroundRefreshManager.registerIfNeeded()
-        BackgroundCacheRefreshManager.registerIfNeeded()
-      }
+      BGTaskSchedulerManager.registerIfNeeded()
+      ChatBackgroundRefreshManager.registerIfNeeded()
+      BackgroundCacheRefreshManager.registerIfNeeded()
 
       // Request widget updates and submit BGTask schedules after initial launch settles
       // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
-        if #available(iOS 13.0, *) {
-          BGTaskSchedulerManager.schedule()
-          ChatBackgroundRefreshManager.schedule()
-          BackgroundCacheRefreshManager.schedule()
-        }
+        BGTaskSchedulerManager.schedule()
+        ChatBackgroundRefreshManager.schedule()
+        BackgroundCacheRefreshManager.schedule()
         guard AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
@@ -885,16 +882,39 @@ struct CatbirdApp: App {
     }
 
     #if targetEnvironment(macCatalyst)
+    private var isAppLockWithholdingContent: Bool {
+      let manager = AppStateManager.shared
+      return manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+    }
+
+    override func validate(_ command: UICommand) {
+      super.validate(command)
+      switch command.action {
+      case #selector(handleTabShortcut(_:)),
+           #selector(handleRefreshShortcut),
+           #selector(handleComposeShortcut),
+           #selector(handleSettingsShortcut):
+        if isAppLockWithholdingContent {
+          command.attributes.insert(.disabled)
+        }
+      default:
+        break
+      }
+    }
+
     @objc func handleTabShortcut(_ sender: UIKeyCommand) {
+      guard !isAppLockWithholdingContent else { return }
       guard let index = sender.propertyList as? Int else { return }
       CatalystSceneDelegate.activeCoordinator?.onTabSelected?(index - 1)
     }
 
     @objc func handleRefreshShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onRefreshTapped?()
     }
 
     @objc func handleComposeShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       let coordinator = CatalystSceneDelegate.activeCoordinator
       if coordinator?.currentTab == 4 {
         coordinator?.onNewMessageTapped?()
@@ -904,6 +924,7 @@ struct CatbirdApp: App {
     }
 
     @objc func handleSettingsShortcut() {
+      guard !isAppLockWithholdingContent else { return }
       CatalystSceneDelegate.activeCoordinator?.onSettingsTapped?()
     }
     #endif
@@ -938,12 +959,9 @@ struct CatbirdApp: App {
   // Using @State in App structs is unreliable - iOS can recreate the struct on background/foreground
   // transitions and reset all @State to initial values.
   
-  // These biometric-related states stay as @State since they intentionally reset on app relaunch
-  // (security feature: require re-authentication after 5 minutes in background)
-  @State private var isAuthenticatedWithBiometric = false
-  @State private var showBiometricPrompt = false
-  @State private var hasBiometricCheck = false
-  
+  // App Lock state lives in `appStateManager.appLock` (AppLockCoordinator) and is enforced
+  // by CatbirdWindowRoot for every window.
+
   // MARK: - State Restoration
   @State private var restorationIdentifier = "CatbirdMainApp"
 
@@ -961,6 +979,11 @@ struct CatbirdApp: App {
     if !shouldDeferSupportTipStartupForLocalTesting && !isCatbirdCatalog && !isCatbirdKitGallery && !isCatbirdWebTilesQA && !isFixtureGallery {
       SupportTipStore.shared.start()
     }
+    #if os(iOS)
+    // The composer's glass menu over the keyboard can only cover the keys once the keyboard
+    // has come on screen while it was being followed, so that starts with the app.
+    KeyboardOverlayKeyboardTracker.shared.start()
+    #endif
     if isPresentationUIFixture { return }
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
     // transport before any client exists (and refuses to launch on an invalid config).
@@ -986,6 +1009,16 @@ struct CatbirdApp: App {
     // Removes the plaintext encrypted-chat drafts older builds left in the App Group defaults,
     // and Keychain drafts that expired unclaimed.
     ChatDraftHandoff.sweepStoredDraftsInBackground()
+    // Sweeps orphaned sensitive temporary voice recordings, chat exports, and legacy artifacts
+    // left behind after a crash or previous build.
+    SensitiveTempFileStore.purgeAllInBackground()
+    // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
+    ChatAvatarPrivacyMigration.runInBackground()
+    // One-time removal of the legacy unscoped Smart Reply global key without migrating consent.
+    LegacySmartReplyPreferenceMigration.runIfNeeded()
+    // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
+    // backup exclusion + file protection on the image cache root.
+    MLSImageCache.migrateLegacyCacheInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
@@ -1043,13 +1076,9 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     let open = Task.detached(priority: .userInitiated) {
       let state = CatbirdSwiftDataStore.openWithRecovery()
       if let container = state.container {
-        // Instantiate SwiftData @ModelActors off the main thread so DefaultSerialModelExecutor
-        // binds to a background serial queue rather than pinning feed/DB I/O to the main thread.
+        // Instantiate SwiftData @ModelActor off the main thread so DefaultSerialModelExecutor
+        // binds to a background serial queue rather than pinning feed I/O to the main thread.
         PersistentFeedStateManager.initializeOffMain(with: container)
-        let dbActor = DatabaseModelActor(modelContainer: container)
-        await MainActor.run {
-          DatabaseActorProvider.register(dbActor)
-        }
       }
       return state
     }
@@ -1085,13 +1114,11 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
   @MainActor
   private func registerBackgroundTasks() async {
     #if os(iOS)
-    if #available(iOS 13.0, *) {
-      logger.debug("📋 Registering background tasks")
-      BGTaskSchedulerManager.registerIfNeeded()
-      ChatBackgroundRefreshManager.registerIfNeeded()
-      BackgroundCacheRefreshManager.registerIfNeeded()
-      logger.debug("✅ Background tasks registered")
-    }
+    logger.debug("📋 Registering background tasks")
+    BGTaskSchedulerManager.registerIfNeeded()
+    ChatBackgroundRefreshManager.registerIfNeeded()
+    BackgroundCacheRefreshManager.registerIfNeeded()
+    logger.debug("✅ Background tasks registered")
     #endif
   }
 
@@ -1134,7 +1161,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             .platformAgeProtected(.generalContent)
             .frame(minWidth: 520, minHeight: 420)
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()
@@ -1166,7 +1193,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
             MacOSSettingsView()
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()
@@ -1204,7 +1231,6 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             }
             .environment(appStateManager)
             .modelContainer(container)
-            .modifier(BiometricAuthModifier(performCheck: performInitialBiometricCheck))
             .task(priority: .high) {
               await initializeApplicationIfNeeded()
             }
@@ -1220,7 +1246,6 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           }
           .environment(appStateManager)
           .modelContainer(container)
-          .modifier(BiometricAuthModifier(performCheck: performInitialBiometricCheck))
           .task(priority: .high) {
             await initializeApplicationIfNeeded()
           }
@@ -1429,7 +1454,7 @@ private extension CatbirdApp {
     // The share extension saved a draft to the app group and opened Catbird.
     // The import presents it in the composer once an account is ready, and
     // keeps any draft that was already open as a recoverable saved draft.
-    IncomingSharedDraftHandler.importIfAvailable()
+      IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
   } else if (scheme == "blue.catbird" || scheme == "catbird") && Self.widgetRouteHosts.contains(host) {
     handleWidgetURL(url, components: components, host: host, in: scene)
   } else if (url.scheme == "blue.catbird" || url.scheme == "catbird") && (url.host == "e2e" || url.host == "test") {
@@ -1578,16 +1603,20 @@ private extension CatbirdApp {
             .environment(appStateManager)
           }
       case .authenticated(let appState):
-        if shouldShowContentForAuthenticatedState,
-           let context = scene.context, !context.isInvalidated,
+        if let context = scene.context, !context.isInvalidated,
            context.accountDID == appState.userDID {
-          SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
+          SceneNavigationHost(
+            appState: appState,
+            appStateManager: appStateManager,
+            context: context,
+            usesSwiftUIModalSheets: Self.usesSwiftUIModalSheetsForContent
+          ) {
             ContentView()
               .modifier(MLSDirectDraftPresentation())
           }
           .id(context.activityRegistrationID)
         } else {
-          LoadingView()  // For biometric check
+          LoadingView()
         }
 
       case .deactivated(let appState):
@@ -1627,20 +1656,14 @@ private extension CatbirdApp {
         })
       )
     }
-    .overlay {
-      biometricOverlay()
-    }
   }
 
-  @ViewBuilder
-  func biometricOverlay() -> some View {
-    if showBiometricPrompt,
-       !isAuthenticatedWithBiometric {
-      BiometricAuthenticationOverlay(
-        isAuthenticated: $isAuthenticatedWithBiometric,
-        authManager: appStateManager.authentication
-      )
-    }
+  private static var usesSwiftUIModalSheetsForContent: Bool {
+    #if os(iOS)
+      false
+    #else
+      true
+    #endif
   }
 
   func handleSceneAppear(container: ModelContainer) {
@@ -1655,10 +1678,6 @@ private extension CatbirdApp {
     Task {
       await restoreApplicationState()
     }
-
-#if os(iOS)
-    setupBackgroundNotification()
-#endif
 
     PersistentFeedStateManager.initialize(with: container)
 
@@ -1702,6 +1721,10 @@ private extension CatbirdApp {
     if newPhase == .active && oldPhase != .active {
       // An encrypted-chat draft can pass its expiry while the app is suspended.
       ChatDraftHandoff.sweepStoredDraftsInBackground()
+      // Timed mutes can end while the app is suspended.
+      if let timedMutes = AppStateManager.shared.lifecycle.appState?.timedMuteManager {
+        Task { @MainActor in await timedMutes.handleForeground() }
+      }
     }
     let sceneTransitionToken = MLSSceneTransitionTracker.recordTransition(to: newPhase)
     #if os(iOS)
@@ -1773,6 +1796,13 @@ private extension CatbirdApp {
         logger.info("Rust CatbirdMlsClient checkpointed WAL and closed SQLite handle before suspension")
       } else if newPhase == .active && oldPhase != .active {
         await resumeMLSAfterReturningToForeground(transitionToken: sceneTransitionToken)
+        if let activeAppState = appStateManager.lifecycle.appState,
+           activeAppState.networkMonitor.isConnected,
+           ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) {
+          Task { @MainActor in
+            await ComposerOutbox.shared.processAll(appState: activeAppState)
+          }
+        }
       }
 
       if newPhase == .background {
@@ -1785,10 +1815,9 @@ private extension CatbirdApp {
         }
         #if os(iOS)
         if !otherScenesActive {
-          if #available(iOS 13.0, *) {
-            ChatBackgroundRefreshManager.schedule()
-            BackgroundCacheRefreshManager.schedule()
-          }
+          ChatBackgroundRefreshManager.schedule()
+          BackgroundCacheRefreshManager.schedule()
+          BGTaskSchedulerManager.schedule()
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }
         #endif
@@ -1885,17 +1914,15 @@ private extension CatbirdApp {
       }
     }
 
-    await performInitialBiometricCheck()
-
     Task { @MainActor in
-      let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+      let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
       if let appLanguage = defaults?.string(forKey: "appLanguage") {
         AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
         logger.info("Applied saved language preference: \(appLanguage)")
       }
     }
 
-    logger.info("🎉 initializeApplicationIfNeeded completed - hasBiometricCheck: \(hasBiometricCheck)")
+    logger.info("🎉 initializeApplicationIfNeeded completed")
   }
 
   private func routePendingLaunchURLIfNeeded(in scene: SceneWindowState) {
@@ -1907,45 +1934,21 @@ private extension CatbirdApp {
     let starterPackFlowID = scene.starterPackFlowID
     scene.clearPendingLaunchURL()
     handleSceneURL(url, in: scene)
-    // Only the window that owns this onboarding flow may finalize its pending context.
-    if appState.onboardingManager.hasCompletedWelcome(for: appState.userDID),
-       let pending = StarterPackOnboardingManager.shared.pendingContext,
+    // Only the window that owns this onboarding flow may finalize and display status for its pending context.
+    if let starterPackFlowID {
+      context.ownedStarterPackFlowID = starterPackFlowID
+    }
+    if let pending = StarterPackOnboardingManager.shared.pendingContext,
        pending.flowID == starterPackFlowID,
+       appState.onboardingManager.hasCompletedWelcome(for: appState.userDID)
+         || pending.entryIntent == .existingAccountLogin,
        let client = appState.atProtoClient {
-      Task {
-        _ = try? await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
-          client: client,
-          appState: appState,
-          context: pending
-        )
-      }
+      StarterPackOnboardingManager.shared.startCoordinatedFinalization(
+        client: client,
+        appState: appState,
+        context: pending
+      )
     }
-  }
-
-  var shouldShowContent: Bool {
-    let hasAppState = appState != nil
-    let biometricEnabled = appStateManager.authentication.biometricAuthEnabled
-    let authenticated = isAuthenticatedWithBiometric
-    let result = hasAppState && hasBiometricCheck && (!biometricEnabled || authenticated)
-
-    logger.info("🔍 shouldShowContent check: hasAppState=\(hasAppState), hasBiometricCheck=\(hasBiometricCheck), biometricEnabled=\(biometricEnabled), authenticated=\(authenticated) → result=\(result)")
-
-    guard hasAppState else {
-      logger.warning("⚠️ Not showing content: appState is nil")
-      return false
-    }
-    return hasBiometricCheck && (!biometricEnabled || authenticated)
-  }
-
-  var shouldShowContentForAuthenticatedState: Bool {
-    let biometricEnabled = appStateManager.authentication.biometricAuthEnabled
-    let authenticated = isAuthenticatedWithBiometric
-
-    guard biometricEnabled else {
-      return true  // No biometric check needed
-    }
-
-    return authenticated  // Show content only if biometric passed
   }
 
   /// Picks up where the static launch screen leaves off: the same 250pt
@@ -2034,7 +2037,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.blue)
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
 
@@ -2051,7 +2054,7 @@ private extension CatbirdApp {
           .frame(maxWidth: .infinity)
           .padding()
           .background(Color.orange.opacity(0.15))
-          .cornerRadius(12)
+          .catbirdClip(.md)
         }
         .padding(.horizontal, 32)
         .disabled(isResetting)
@@ -2096,7 +2099,7 @@ private extension CatbirdApp {
             #else
             .background(Color(.controlBackgroundColor))
             #endif
-            .cornerRadius(16)
+            .catbirdClip(.lg)
           }
           .ignoresSafeArea()
         }
@@ -2190,90 +2193,6 @@ private extension CatbirdApp {
       }
     }
   }
-
-  func performInitialBiometricCheck() async {
-    logger.info("🔐 Starting initial biometric check")
-    await checkBiometricAuthentication()
-    await MainActor.run {
-      logger.info("✅ Setting hasBiometricCheck = true")
-      hasBiometricCheck = true
-      logger.info("✅ hasBiometricCheck is now: \(hasBiometricCheck)")
-    }
-    logger.info("🔐 Completed initial biometric check")
-  }
-
-  func checkBiometricAuthentication() async {
-    logger.info("🔍 Checking biometric authentication - appState: \(appState != nil)")
-    guard appState != nil else {
-      logger.warning("⚠️ Skipping biometric check - appState is nil")
-      return
-    }
-    logger.info("🔍 Biometric enabled: \(appStateManager.authentication.biometricAuthEnabled), Already authenticated: \(isAuthenticatedWithBiometric)")
-    guard appStateManager.authentication.biometricAuthEnabled,
-          !isAuthenticatedWithBiometric else {
-      logger.info("ℹ️ Skipping biometric prompt - not needed")
-      return
-    }
-
-    await MainActor.run {
-      logger.info("🔓 Showing biometric prompt")
-      showBiometricPrompt = true
-    }
-  }
-
-#if os(iOS)
-  func setupBackgroundNotification() {
-    NotificationCenter.default.addObserver(
-      forName: UIApplication.didEnterBackgroundNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "backgroundTime")
-    }
-
-    NotificationCenter.default.addObserver(
-      forName: UIApplication.willEnterForegroundNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      let backgroundTime = UserDefaults.standard.double(forKey: "backgroundTime")
-      let timeInBackground = Date().timeIntervalSince1970 - backgroundTime
-
-      if timeInBackground > 300 {
-        Task { @MainActor in
-          isAuthenticatedWithBiometric = false
-          hasBiometricCheck = false
-        }
-      }
-    }
-  }
-#elseif os(macOS)
-  func setupBackgroundNotification() {
-    NotificationCenter.default.addObserver(
-      forName: NSApplication.didResignActiveNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "inactiveTime")
-    }
-
-    NotificationCenter.default.addObserver(
-      forName: NSApplication.willBecomeActiveNotification,
-      object: nil,
-      queue: .main
-    ) { _ in
-      let inactiveTime = UserDefaults.standard.double(forKey: "inactiveTime")
-      let timeInactive = Date().timeIntervalSince1970 - inactiveTime
-
-      if timeInactive > 300 {
-        Task { @MainActor in
-          isAuthenticatedWithBiometric = false
-          hasBiometricCheck = false
-        }
-      }
-    }
-  }
-#endif
 
 #if DEBUG
   // MARK: - E2E Testing URL Handlers
@@ -2445,6 +2364,26 @@ private extension CatbirdApp {
         sceneContext: sceneContext,
         logger: e2eLogger
       )
+
+    case "create-invite-link", "create_invite_link":
+      await handleCreateInviteLink(params: params, manager: manager, logger: e2eLogger)
+
+    case "redeem-invite-link", "redeem_invite_link":
+      await handleRedeemInviteLink(
+        params: params,
+        rawFragment: components.fragment,
+        manager: manager,
+        logger: e2eLogger
+      )
+
+    case "labyrinth-status", "labyrinth_status":
+      await handleLabyrinthStatus(params: params, manager: manager, logger: e2eLogger)
+
+    case "labyrinth-recovery-setup", "labyrinth_recovery_setup":
+      await handleLabyrinthRecoverySetup(params: params, manager: manager, logger: e2eLogger)
+
+    case "labyrinth-recovery-restore", "labyrinth_recovery_restore":
+      await handleLabyrinthRecoveryRestore(params: params, manager: manager, logger: e2eLogger)
 
     default:
       e2eLogger.warning("[E2E] Unknown command: \(command)")
@@ -3289,6 +3228,186 @@ private extension CatbirdApp {
     )
   }
 
+  private func handleCreateInviteLink(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let requestedConversationID = params["conversationId"] ?? params["convoId"] else {
+      await writeE2EResult(command: "create-invite-link", success: false, error: "Missing conversationId")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "create-invite-link", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let canonicalID = try await resolveE2EConversationID(requestedConversationID, coordinator: coordinator)
+      let modeRaw = (params["mode"] ?? "open").lowercased()
+      let mode: InviteLinkModeDto = (modeRaw == "approval_required" || modeRaw == "approvalrequired" || modeRaw == "approval")
+        ? .approvalRequired
+        : .open
+      let maxUses = params["maxUses"].flatMap(UInt32.init)
+      let allowedDids = params["allowedDids"].map {
+        $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      }
+      let input = CreateInviteLinkInput(
+        conversationId: canonicalID,
+        mode: mode,
+        allowedDids: allowedDids,
+        maxUses: maxUses,
+        expiresAt: params["expiresAt"],
+        replaceInviteLinkId: params["replaceInviteLinkId"],
+        previewTitle: params["previewTitle"] ?? params["title"],
+        previewDescription: params["previewDescription"] ?? params["description"],
+        inviterHandle: params["inviterHandle"] ?? appState.currentUserProfile?.handle.description
+      )
+      let created = try await coordinator.createInviteLink(input)
+      await writeE2EResult(command: "create-invite-link", success: true, data: [
+        "conversationId": created.conversationId,
+        "inviteLinkId": created.inviteLinkId,
+        "inviteUrl": created.inviteUrl ?? "",
+        "url": created.inviteUrl ?? "",
+        "mode": created.mode == .approvalRequired ? "approval_required" : "open",
+        "status": created.status
+      ])
+    } catch {
+      e2eLogger.error("[E2E] create-invite-link failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "create-invite-link", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleRedeemInviteLink(
+    params: [String: String],
+    rawFragment: String?,
+    manager: AppStateManager,
+    logger e2eLogger: Logger
+  ) async {
+    var rawLink = params["url"] ?? params["inviteUrl"] ?? params["link"] ?? params["fragment"]
+    if let base = rawLink, !base.contains("#"), let rawFragment, !rawFragment.isEmpty {
+      rawLink = "\(base)#\(rawFragment)"
+    } else if rawLink == nil, let rawFragment, !rawFragment.isEmpty {
+      rawLink = "#\(rawFragment)"
+    }
+    guard let inviteLink = rawLink, !inviteLink.isEmpty else {
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: "Missing url or inviteUrl")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let redeemed = try await coordinator.redeemInviteLink(inviteLink)
+      try? await coordinator.resumeFromBackground()
+      await appState.loadMLSConversations()
+      let outcomeString: String
+      switch redeemed.outcome {
+      case .joinedAwaitingLeaf: outcomeString = "joined_awaiting_leaf"
+      case .joinRequested: outcomeString = "join_requested"
+      case .alreadyParticipant: outcomeString = "already_participant"
+      }
+      await writeE2EResult(command: "redeem-invite-link", success: true, data: [
+        "conversationId": redeemed.conversationId,
+        "inviteLinkId": redeemed.inviteLinkId,
+        "sequencerDid": redeemed.sequencerDid,
+        "outcome": outcomeString,
+        "recoveryRequestId": redeemed.recoveryRequestId ?? "",
+        "joinRequestId": redeemed.joinRequest?.joinRequestId ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] redeem-invite-link failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "redeem-invite-link", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthStatus(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    _ = params
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-status", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let status = try await coordinator.labyrinthStatus()
+      await writeE2EResult(command: "labyrinth-status", success: true, data: [
+        "backupEnabled": String(status.backupEnabled),
+        "archiveEstablished": String(status.archiveEstablished),
+        "mailboxSpaceUri": status.mailboxSpaceUri ?? "",
+        "hasRecoveryCode": String(status.hasRecoveryCode),
+        "hasPasskeyPrf": String(status.hasPasskeyPrf),
+        "recoveryNeedsAttention": String(status.recoveryNeedsAttention),
+        "recoveryGeneration": String(status.recoveryGeneration),
+        "epochSeq": String(status.epochSeq),
+        "activeDeviceCount": String(status.activeDeviceIds.count),
+        "pendingDirectoryEpoch": status.pendingDirectoryEpoch.map(String.init) ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-status failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-status", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthRecoverySetup(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      if params["prepareArchive"] != "false" {
+        _ = try? await coordinator.prepareLabyrinthArchive()
+      }
+      let generated = try await coordinator.setupRecoveryCodeWithReceipt()
+      let shouldAcknowledge = params["acknowledge"] != "false"
+      let status: LabyrinthBackupStatus
+      if shouldAcknowledge {
+        status = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generated.recoveryGeneration)
+      } else {
+        status = try await coordinator.labyrinthStatus()
+      }
+      _ = try? await coordinator.flushLabyrinthQueue()
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: true, data: [
+        "recoveryCode": generated.code,
+        "code": generated.code,
+        "recoveryGeneration": String(generated.recoveryGeneration),
+        "hasRecoveryCode": String(status.hasRecoveryCode),
+        "archiveEstablished": String(status.archiveEstablished),
+        "epochSeq": String(status.epochSeq)
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-recovery-setup failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-recovery-setup", success: false, error: error.localizedDescription)
+    }
+  }
+
+  private func handleLabyrinthRecoveryRestore(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    guard let code = params["code"] ?? params["recoveryCode"], !code.isEmpty else {
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: "Missing code or recoveryCode")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: "MLS not initialized")
+      return
+    }
+    do {
+      let status = try await coordinator.restoreWithRecoveryCode(code)
+      _ = try? await coordinator.flushLabyrinthQueue()
+      let historyReport = try? await coordinator.restoreAllArchivedHistory()
+      await appState.reloadMLSConversations()
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: true, data: [
+        "archiveEstablished": String(status.archiveEstablished),
+        "recoveryGeneration": String(status.recoveryGeneration),
+        "epochSeq": String(status.epochSeq),
+        "restoredConversations": String(historyReport?.restoredConversations ?? 0),
+        "restoredMessages": String(historyReport?.restoredMessages ?? 0),
+        "pendingDirectoryEpoch": status.pendingDirectoryEpoch.map(String.init) ?? ""
+      ])
+    } catch {
+      e2eLogger.error("[E2E] labyrinth-recovery-restore failed: \(error.localizedDescription)")
+      await writeE2EResult(command: "labyrinth-recovery-restore", success: false, error: error.localizedDescription)
+    }
+  }
+
   /// Write E2E command result to a file the harness can read
   private func writeE2EResult(command: String, success: Bool, error: String? = nil, data: [String: String]? = nil) async {
     let e2eLogger = Logger(subsystem: "blue.catbird.e2e", category: "Results")
@@ -3302,7 +3421,7 @@ private extension CatbirdApp {
     let fixtureContainer: URL? = nil
     #endif
     guard let containerURL = fixtureContainer
-      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared") else {
+      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName) else {
       e2eLogger.error("[E2E] Cannot access app group container")
       return
     }
@@ -3338,115 +3457,6 @@ private extension CatbirdApp {
 #endif
 }
 
-// MARK: - Biometric Authentication Overlay
-struct BiometricAuthenticationOverlay: View {
-  @Binding var isAuthenticated: Bool
-  let authManager: AuthenticationManager
-  @State private var isAuthenticating = false
-  
-  var body: some View {
-    ZStack {
-      // Full screen background
-      Color.black
-        .platformIgnoresSafeArea()
-      
-      VStack(spacing: 30) {
-        BirdSpinner(size: AvatarSize.xxl, role: .companion)
-          .accessibilityHidden(true)
-        
-        Text("Catbird Locked")
-          .font(.largeTitle)
-          .fontWeight(.bold)
-          .foregroundColor(.white)
-        
-        Text("Unlock to continue")
-          .font(.subheadline)
-          .foregroundColor(.gray)
-        
-        if isAuthenticating {
-          ProgressView()
-            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-        } else {
-          Button {
-            Task {
-              await authenticateWithBiometrics()
-            }
-          } label: {
-            Label {
-              Text("Unlock with \(authManager.biometricType.displayName)", comment: "Button on lock screen to unlock app — variable is biometric method name such as Face ID or Touch ID.")
-            } icon: {
-              Image(systemName: biometricIcon)
-            }
-              .font(.headline)
-              .foregroundColor(.white)
-              .padding()
-              .background(Color.blue)
-              .cornerRadius(10)
-          }
-        }
-      }
-    }
-    .task {
-      // Automatically prompt for biometric authentication when view appears
-      await authenticateWithBiometrics()
-    }
-  }
-  
-  private var biometricIcon: String {
-    switch authManager.biometricType {
-    case .faceID:
-      return "faceid"
-    case .touchID:
-      return "touchid"
-    case .opticID:
-      return "opticid"
-    default:
-      return "lock.shield"
-    }
-  }
-  
-  private func authenticateWithBiometrics() async {
-    await MainActor.run {
-      isAuthenticating = true
-    }
-    
-    let success = await authManager.quickAuthenticationCheck()
-    
-    await MainActor.run {
-      isAuthenticating = false
-      if success {
-        isAuthenticated = true
-      }
-    }
-  }
-}
-
-// MARK: - BiometricAuthModifier
-
-private struct BiometricAuthModifier: ViewModifier {
-  let performCheck: () async -> Void
-  
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content
-      .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-        Task {
-          await performCheck()
-        }
-      }
-    #elseif os(macOS)
-    content
-      .onReceive(NotificationCenter.default.publisher(for: NSApplication.willBecomeActiveNotification)) { _ in
-        Task {
-          await performCheck()
-        }
-      }
-    #else
-    content
-    #endif
-  }
-}
-
 #if os(iOS)
 // MARK: - UNUserNotificationCenterDelegate
 extension CatbirdApp.AppDelegate {
@@ -3459,6 +3469,13 @@ extension CatbirdApp.AppDelegate {
     let userInfo = response.notification.request.content.userInfo
 
     logger.info("User tapped notification")
+
+    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
+      logger.info("Deferring notification tap until App Lock unlocks")
+      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      completionHandler()
+      return
+    }
 
     if let type = userInfo["type"] as? String,
        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {

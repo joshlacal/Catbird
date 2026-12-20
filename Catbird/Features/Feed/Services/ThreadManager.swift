@@ -220,21 +220,31 @@ final class ThreadManager {
         // Log the number of items in the thread response
         let parentCount = output.thread.filter { $0.depth < 0 }.count
         logger.debug(
-          "Initial thread load: Found \(parentCount) parent posts and \(output.thread.count) total items for thread: \(uri.uriString())")
+          "Initial thread load: Found \(parentCount) parent posts and \(output.thread.count) total items for thread: \(uri.uriString())"
+        )
+
+        let hydratedThread = await hydrateThreadSpamLabels(output.thread, client: client)
+        try Task.checkCancellation()
+        let hydratedOutput = AppBskyUnspeccedGetPostThreadV2.Output(
+          thread: hydratedThread,
+          threadgate: output.threadgate,
+          hasOtherReplies: output.hasOtherReplies
+        )
 
         // Store the thread data directly (no shadow merging needed with v2)
-        self.threadData = output
+        self.threadData = hydratedOutput
 
         // Detect a blocked anchor (200 with a blocked depth-0 item). This is a
         // valid state, not an error — the views render the anchor tombstone card.
         // The AppView returns no parents or replies alongside a blocked anchor.
-        self.blockedAnchor = Self.detectBlockedAnchor(in: output.thread)
+        self.blockedAnchor = Self.detectBlockedAnchor(in: hydratedOutput.thread)
 
         // Opening a thread is deliberate engagement: make its anchor post
         // findable in Spotlight. Non-public contexts stay out of the index.
         if visibilityContext == .public,
-           let anchor = output.thread.first(where: { $0.depth == 0 }),
-           case .appBskyUnspeccedDefsThreadItemPost(let anchorItem) = anchor.value {
+          let anchor = hydratedOutput.thread.first(where: { $0.depth == 0 }),
+          case .appBskyUnspeccedDefsThreadItemPost(let anchorItem) = anchor.value
+        {
           let anchorPost = anchorItem.post
           Task(priority: .utility) {
             await SpotlightEntityDonator.shared.donate(posts: [anchorPost])
@@ -318,7 +328,7 @@ final class ThreadManager {
 
       if responseCode == 200, let output = output {
         logger.debug("Loaded \(output.thread.count) hidden replies for thread: \(uri.uriString())")
-        self.hiddenReplies = output.thread
+        self.hiddenReplies = await hydrateOtherThreadSpamLabels(output.thread, client: client)
         return true
       } else {
         logger.warning("Failed to load hidden replies, response code: \(responseCode)")
@@ -350,6 +360,12 @@ final class ThreadManager {
 
     guard let currentData = threadData else {
       logger.warning("No thread data to load more parents for")
+      return false
+    }
+
+    // Do not request additional parents when the loaded parent chain is already cyclic or self-referential.
+    if ThreadRowBuilder.hasCyclicParentChain(in: currentData.thread.map(ThreadRowBuilder.Item.init)) {
+      logger.warning("Detected cyclic parent chain; skipping loadMoreParents")
       return false
     }
 
@@ -385,18 +401,20 @@ final class ThreadManager {
       let (responseCode, output) = try await client.app.bsky.unspecced.getPostThreadV2(input: params)
 
       if responseCode == 200, let output = output {
-        let newParentCount = output.thread.filter { $0.depth < 0 }.count
+        let hydratedParents = await hydrateThreadSpamLabels(output.thread, client: client)
+        let newParentCount = hydratedParents.filter { $0.depth < 0 }.count
         logger.debug("Loaded \(newParentCount) parent posts")
 
         // Merge the new parent posts with existing thread data
         var mergedThread = currentData.thread
+        var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
         var addedCount = 0
 
         // The new parents' depths are relative to the topmost parent we used as
         // the anchor, so rebase them onto the current thread's depth scale.
         let depthOffset = topmostParent.depth
-        for newItem in output.thread.filter({ $0.depth < 0 }) {
-          if !mergedThread.contains(where: { $0.uri == newItem.uri }) {
+        for newItem in hydratedParents.filter({ $0.depth < 0 }) {
+          if seenURIs.insert(newItem.uri.uriString()).inserted {
             mergedThread.append(
               AppBskyUnspeccedGetPostThreadV2.ThreadItem(
                 uri: newItem.uri,
@@ -429,17 +447,55 @@ final class ThreadManager {
     }
   }
 
+  /// Batch-hydrates Catbird anti-spam labels onto reply and parent post authors in a V2 thread.
+  private func hydrateThreadSpamLabels(
+    _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
+    client: ATProtoClient
+  ) async -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
+    let authorDIDs = items.compactMap { item -> String? in
+      guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else { return nil }
+      return itemPost.post.author.did.didString()
+    }
+    guard !authorDIDs.isEmpty else { return items }
+    let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
+    guard !labelsByDID.isEmpty else { return items }
+    return CatbirdSpamLabelHydrator.hydrateThreadItems(items, labelsByDID: labelsByDID)
+  }
+
+  /// Batch-hydrates Catbird anti-spam labels onto hidden/other replies loaded via `getPostThreadOtherV2`.
+  private func hydrateOtherThreadSpamLabels(
+    _ items: [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem],
+    client: ATProtoClient
+  ) async -> [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem] {
+    let authorDIDs = items.compactMap { item -> String? in
+      guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else { return nil }
+      return itemPost.post.author.did.didString()
+    }
+    guard !authorDIDs.isEmpty else { return items }
+    let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
+    guard !labelsByDID.isEmpty else { return items }
+    return CatbirdSpamLabelHydrator.hydrateOtherThreadItems(items, labelsByDID: labelsByDID)
+  }
+
   /// Flattens a hierarchical `AppBskyFeedDefs.ThreadViewPost` into a V2-style `[ThreadItem]`
   /// with explicit depth values (negative for parents, 0 for anchor, positive for replies).
-  public static func flattenThreadViewPost(_ root: AppBskyFeedDefs.ThreadViewPost) -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
+  public static func flattenThreadViewPost(
+    _ root: AppBskyFeedDefs.ThreadViewPost
+  ) -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
     var items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem] = []
+    var visitedURIs: Set<String> = [root.post.uri.uriString()]
 
-    // Parents (traverse parent chain upwards)
+    // Parents (traverse parent chain upwards with cycle protection)
     var parents: [AppBskyFeedDefs.PostView] = []
     var currentParent = root.parent
     while let p = currentParent {
       switch p {
       case .appBskyFeedDefsThreadViewPost(let parentThreadPost):
+        let parentURI = parentThreadPost.post.uri.uriString()
+        guard visitedURIs.insert(parentURI).inserted else {
+          currentParent = nil
+          break
+        }
         parents.append(parentThreadPost.post)
         currentParent = parentThreadPost.parent
       default:
@@ -488,12 +544,14 @@ final class ThreadManager {
       )
     )
 
-    // Replies (recursively traverse replies)
+    // Replies (recursively traverse replies with cycle protection)
     func addReplies(from replies: [AppBskyFeedDefs.ThreadViewPostRepliesUnion]?, currentDepth: Int) {
       guard let replies else { return }
       for replyUnion in replies {
         switch replyUnion {
         case .appBskyFeedDefsThreadViewPost(let replyPost):
+          let replyURI = replyPost.post.uri.uriString()
+          guard visitedURIs.insert(replyURI).inserted else { continue }
           let replyItemPost = AppBskyUnspeccedDefs.ThreadItemPost(
             post: replyPost.post,
             moreParents: false,

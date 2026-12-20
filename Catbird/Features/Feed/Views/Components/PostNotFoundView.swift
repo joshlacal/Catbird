@@ -10,7 +10,7 @@ import OSLog
 struct PostNotFoundView: View {
     private let uri: EquatableBox<ATProtocolURI>?
     let reason: PostNotFoundReason
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
     
     @State private var isRetrying = false
@@ -19,7 +19,7 @@ struct PostNotFoundView: View {
     
     private let logger = Logger(subsystem: "blue.catbird", category: "PostNotFoundView")
 
-    init(uri: ATProtocolURI?, reason: PostNotFoundReason, path: Binding<NavigationPath>) {
+  init(uri: ATProtocolURI?, reason: PostNotFoundReason, path: Binding<CatbirdNavigationPath>) {
         self.uri = uri.map { EquatableBox($0) }
         self.reason = reason
         self._path = path
@@ -28,7 +28,7 @@ struct PostNotFoundView: View {
     init(postURI: ATProtocolURI, postCID: CID? = nil, didTapAccount: ((DID) -> Void)? = nil) {
         self.uri = EquatableBox(postURI)
         self.reason = .notFound
-        self._path = .constant(NavigationPath())
+    self._path = .constant(CatbirdNavigationPath())
     }
     
     var body: some View {
@@ -183,7 +183,7 @@ extension PostNotFoundView {
 /// row's body type carries only the box rather than the post view built from it.
 private struct PostNotFoundRetriedPost: View {
     let post: EquatableBox<AppBskyFeedDefs.PostView>
-    @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
 
     var body: some View {
@@ -214,7 +214,9 @@ enum PostNotFoundReason {
     case temporarilyUnavailable // Server issues, rate limiting, etc.
 }
 
+#if DEBUG
 #Preview("PostNotFoundView") {
-  PostNotFoundView(uri: nil, reason: .deleted, path: .constant(NavigationPath()))
+    PostNotFoundView(uri: nil, reason: .deleted, path: .constant(CatbirdNavigationPath()))
     .previewWithAuthenticatedState()
 }
+#endif

@@ -13,26 +13,30 @@
 
 ## Project Overview
 
-Catbird is a production-ready cross-platform Bluesky client built with SwiftUI and Swift 6 patterns, supporting iOS and macOS. Uses Petrel for AT Protocol communication, CatbirdMLSCore for MLS encrypted messaging, and shared components across platforms (~95% code sharing).
+Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It uses `Petrel` and `PetrelCatbird` for AT Protocol and Catbird lexicon communication, and `CatbirdMLSCore` (the Swift wrapper for the Rust `catbird-mls` library) for end-to-end encrypted messaging, Partridge history backups, and private encrypted Circles. See the [build guide](README.md#build-the-apple-app) for the sibling package pins (`.github/ci/ios-dependencies.json`) and Xcode version used by CI.
 
-### Platform Support
-- **iOS 26.0+**: Full-featured mobile client with Liquid Glass design and UIKit feed optimizations (minimum iOS 18.0+ for legacy support).
-- **macOS Tahoe 26.0+**: Native macOS client with SwiftUI feed implementation and Liquid Glass (minimum macOS 13.0+ for legacy support).
-- **Widgets**: `CatbirdNotificationWidget` and `CatbirdFeedWidget` (shares data via App Groups).
+### Platform Support & Targets
+- **iPhone and iPad (`iOS 18+`)**: Uses direct UIKit navigation and collection-backed view controllers across primary scrolling and chat surfaces (Waves 3–4 UIKit shell cutover: `FeedCollectionViewControllerIntegrated`, `HomeFeed` / `FeedScreen` view controllers, `ThreadViewController`, `ProfileViewController`, `SearchViewController`, `ChatListHostViewController`, `DirectChatDraftViewController`, Bluesky and MLS chat controllers using native `keyboardLayoutGuide`, and `AgeProtectedContainerViewController` forwarding `navigationItem` and `contentScrollView`), adopting Liquid Glass on iOS 26 and later.
+- **Mac (`macOS 15.6+`)**: Uses a SwiftUI timeline (`FeedPostRow`) and adopts Liquid Glass on macOS 26 and later.
+- **Extensions & Local Packages**: `CatbirdNotificationWidget`, `CatbirdFeedWidget`, `NotificationServiceExtension`, and `SharedDraftImporter` share state via App Groups (`group.blue.catbird.shared`) and Keychain access groups; local Swift packages live under `Packages/CatbirdDependencies`, `Packages/CatbirdShared`, `Packages/CatbirdMacros`, and `tools/design-lint`.
+- **Build Phase Sandboxing**: Every Xcode target enforces `ENABLE_USER_SCRIPT_SANDBOXING = YES`. Any Run Script build phase must declare explicit input and output file lists.
 
 ## Build & Test
 
 ```bash
-# Build for iOS simulator
-xcodebuild -project Catbird.xcodeproj -scheme Catbird \
+# Verify pinned sibling revisions (Petrel, PetrelCatbird, CatbirdMLSCore) and the public v1.5.48 binary
+python3 scripts/verify_ios_ci_dependencies.py manifest
+
+# Build for iOS simulator (matches CI local-integration sibling mode)
+CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild -project Catbird.xcodeproj -scheme Catbird \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 
 # Run tests
-xcodebuild test -project Catbird.xcodeproj -scheme Catbird \
+CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild test -project Catbird.xcodeproj -scheme Catbird \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 
 # Single test
-xcodebuild test -project Catbird.xcodeproj -scheme Catbird \
+CATBIRD_MLS_LOCAL_INTEGRATION=1 xcodebuild test -project Catbird.xcodeproj -scheme Catbird \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
   -only-testing:CatbirdTests/<Suite>/<TestName>
 
@@ -45,20 +49,48 @@ swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk iphonesimulator) \
 
 # Full typecheck with macOS SDK
 swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk macosx) \
-  -target arm64-apple-macos13.0 <file.swift>
+  -target arm64-apple-macos15.6 <file.swift>
+
+# Install local git hooks once (runs swift format lint, design_lint.sh --file, and swiftlint in parallel)
+lefthook install
+
+# Manual pre-review hook check (required for jj users since jj does not trigger git hooks automatically)
+lefthook run pre-commit
+
+# Format check & auto-format using Apple's built-in swift format (.swift-format, 2-space indentation)
+xcrun swift format lint --strict --configuration .swift-format <file.swift>
+xcrun swift format --in-place --configuration .swift-format <file.swift>
 
 # Lint (strict design-system gate: SwiftLint design rules + SwiftSyntax AST + monotonic budget ratchet)
 ./scripts/design_lint.sh
 
-# Fast lint on changed files only (vs main)
+# Fast design lint on changed files only (vs main; also run on pre-push via lefthook)
 ./scripts/design_lint.sh --diff
 
-# Single-file lint (used by editor/agent hooks)
+# Single-file design lint (used by editor/agent/pre-commit hooks)
 ./scripts/design_lint.sh --file Catbird/Features/<Path>/<File>.swift
 
-# Legacy full style lint (informational)
-swiftlint lint --baseline .swiftlint-baseline.json
+# Lock in reduced design-lint counts after cleaning up an existing file (never raise ceilings without approval)
+./scripts/design_lint.sh --write-budget
+
+# Visual QA screen wall (Tier-2 CatbirdDesignCatalogUITests + CatbirdDesignInspector + accessibility audit)
+./scripts/visual-qa/screen-wall.sh
+
+# Enforced general SwiftLint (all Swift targets against grandfathered baseline; zero-growth ratchet in CI)
+swiftlint lint --strict --baseline .swiftlint-baseline.json
+python3 scripts/check_swiftlint_baseline.py
+
+# Supply-chain, entitlement, and workflow guardrails (Linux/macOS CI parity)
+python3 scripts/check_branch_pins.py
+python3 scripts/generate_open_source_licenses.py --check-metadata
+python3 scripts/check_workflow_guardrails.py
+./scripts/audit_entitlements.sh
 ```
+
+### CI Guardrails (`.github/workflows/`)
+- **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-baseline.json` zero-growth check), and `dead-code-lint.yml` / `periphery-dead-code.yml` (`.dead-code-baseline.json` / `.periphery-baseline.json`).
+- **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
+- **Linux Supply-Chain & Secret Checks**: `dependency-guardrails.yml` (rejects unallowlisted mutable branch pins via `check_branch_pins.py` and validates `OpenSourceLicenseCatalog.swift` against `Package.resolved`), `dependency-security.yml` (`osv-scanner` SARIF scan across `Package.resolved` lockfiles), `secret-scan.yml` (`gitleaks` commit scan), `workflow-lint.yml` (`actionlint` + 40-char Action SHA pin and permission checks), and `sibling-drift-check.yml`.
 
 ## Design System Contract (Mandatory for All UI Work)
 
@@ -69,82 +101,90 @@ Every SwiftUI, UIKit, and Widget change MUST adhere to Catbird's design system (
   - **Radii**: Always continuous squircles via `Radius.*` (4 / 8 / 12 / 16 / 24) with `.catbirdClip(.x)` or `Radius.x.shape`. Never use `.cornerRadius(...)`, `.clipShape(.rect(cornerRadius:))`, raw `RoundedRectangle(cornerRadius:)`, or raw UIKit `.layer.cornerRadius = N`.
   - **Sizes & Motion**: Use `ControlHeight` (32/40/48, `minHitTarget` 44), `AvatarSize` (24/32/40/48/64/96), `Elevation`, and `Motion.*` / `.catbirdAnimation(...)` / `Motion.withAnimation(...)` (Reduce Motion aware). Never use raw `.animation(...)`, `withAnimation(.spring/...)`, or `UIView.animate` without Reduce Motion.
   - **Legacy banned**: Never introduce new `DesignTokens.*`, `.spacingSM/Base/...`, `.cornerRadiusMD()`, `.designBody()`, or `.buttonStyle(.bordered/.borderedProminent)`.
-- **Kit Components (`Core/UI/Kit/`)**: Reuse `CatbirdButtonStyle` (`.buttonStyle(.catbird(...))`), `CatbirdIconButton`, `FollowButton`, `FeedLibraryButton`, `.catbirdCard(.embed/.panel/.notice(...))`, `CatbirdChip`, `CatbirdBadge`, `CatbirdNotice`, `CompactPostCard`, `CatbirdTextField`, `CatbirdAvatar`, `CatbirdSectionHeader`, `CatbirdHairline`, `CatbirdSheetChrome`, `BirdSpinner`, `CatbirdEmptyState`, and `ErrorStateView` instead of hand-rolling duplicates. Likes, reposts, follows, publishing, chat send/receive, a pull to refresh that brings new posts and poking the bird go through `CatbirdFeedback.play(...)` (paired haptic + bird-voice sound; rules in the workspace `docs/brand/10-delight.md`), never a hand-picked `PlatformHaptics` call or a new sound file. Push notification sounds are the `bird-notify-*.wav` files named in `Core/Settings/PushNotificationSound.swift`; the gateway sends the same names (nest `catbird/src/services/push/apns.rs`), so rename or add one in both places.
-- **Typography**: Use `.appFont(AppTextRole.*)` in SwiftUI and `AppUIFont.font(...)` in UIKit so user font family, scale, line spacing, and Dynamic Type apply everywhere. Never use `.font(.system(...))`, `.font(.body/.headline/...)`, standalone `.fontWeight`/`.bold()` without `.appFont`, or raw `UIFont.systemFont`.
+- **Kit Components & 3D Mascot (`Core/UI/Kit/`)**: Reuse `CatbirdButtonStyle` (`.buttonStyle(.catbird(...))`), `CatbirdIconButton`, `FollowButton`, `FeedLibraryButton`, `.catbirdCard(.embed/.panel/.notice(...))`, `CatbirdChip`, `CatbirdBadge`, `CatbirdNotice`, `CompactPostCard`, `CatbirdTextField`, `CatbirdAvatar`, `CatbirdSectionHeader`, `CatbirdHairline`, `CatbirdSheetChrome`, `BirdSpinner`, `CatbirdEmptyState`, and `ErrorStateView` instead of hand-rolling duplicates. The 3D RealityKit Gray Catbird mascot (`BirdSpinner`, `BirdRig`, `SignInPerch`, `Resources/Models/Catbird.usdz`, `Resources/Models/Perch.usdz`) and selectable 3D app icon variants are produced via `tools/bird-art/`. Likes, reposts, follows, publishing, chat send/receive, pull-to-refresh arming/landing, and poking the bird go through `CatbirdFeedback.play(...)` (paired haptic + toggleable bird-voice sound), never a raw `PlatformHaptics` call or unapproved sound file. Push notification sounds are the `bird-notify-*.wav` files named in `Core/Settings/PushNotificationSound.swift` (kept in sync with Nest's APNs payload names).
+- **Control Density & Toolbar Rules**:
+  - Never place more than 4 buttons or icons in a single horizontal row.
+  - Cap the inline post action bar at 4 actions (`Reply`, `Repost`, `Like`, `Share`); keep `Bookmark`, `Ask Catbird`, and moderation actions in the `...` overflow menu without duplicate toolbar buttons.
+  - Keep the top-trailing avatar menu strictly to `View Profile`, `Accounts`, and `Settings`, and avoid duplicating controls that already live in leading navigation or `...` menus.
+- **Typography**: Use `.appFont(AppTextRole.*)` in SwiftUI and `AppUIFont.font(...)` in UIKit so user font family, scale, line spacing, and Dynamic Type apply everywhere. Never use `.font(.system(...))`, `.font(.body/.headline/...)`, standalone `.fontWeight`/`.bold()` without `.appFont`, or raw `UIFont.systemFont`. Also break up deeply nested SwiftUI header/toolbar expressions into small subviews so Release builds do not hit Swift type-checker timeouts.
 - **Theme, Color & Liquid Glass**: Use `CatbirdTheme` (`@Environment(\.catbirdTheme)`) / `ThemeColors` semantic surfaces, text, borders, and accents (`accentChrome`, `accentText`, `onAccent`) across Light, Dim, and True Black modes. Never hardcode `Color.blue`/`.blue`/`UIColor.systemBlue`, raw `Color.white`/`Color.black`/`Color(red:/hex:)`, or magic `.opacity(...)`. Use `.catbirdGlass(...)` for glass surfaces (never legacy `.ultraThinMaterial`/`.regularMaterial`/`UIBlurEffect`).
 - **Accessibility**: Every interactive control MUST preserve a ≥44×44pt hit target (`ControlHeight.minHitTarget`), grow cleanly under Dynamic Type AX3, and honor Reduce Transparency & Reduce Motion.
 - **Ratchet Policy**: `.design-lint-budget.json` is strictly monotonic. New files must have **0** violations. If your changes reduce violations in an existing file, run `./scripts/design_lint.sh --write-budget` to lock in the improvement. Any budget ceiling increase requires explicit `DESIGN_DEBT_APPROVED` PR approval + a `docs/DECISIONS.md` entry, and any inline suppression (`// design-lint:ignore <rule> -- reason: <why> (<#issue|DECISIONS.md>)`) must include a reason and reference.
 
 ### Testing
 - **Frameworks**: Swift Testing (`@Test`) preferred for all new tests; XCTest for legacy suites.
-- **Unit tests**: `CatbirdTests/` mirroring module paths.
-- **UI tests**: `CatbirdUITests/`.
+- **Unit tests**: `CatbirdTests/` mirroring module paths; test plans under `TestPlans/`.
+- **UI & Visual QA tests**: `CatbirdUITests/` and `./scripts/visual-qa/screen-wall.sh`.
 - **Tooling**: Prefer `XcodeBuildMCP` for builds/tests and `snapshot_ui` / elementRef actions for simulator automation.
 
 ## Project Structure
 
 ```
 Catbird/
-├── App/                    # App entry point & lifecycle
+├── App/                    # App entry point, scene window host & UI fixtures
+├── AppIntents/             # Siri, Shortcuts & Spotlight intents (Petrel-generated + messaging)
 ├── Core/                   # Core infrastructure
 │   ├── Extensions/         # Cross-platform Swift extensions
 │   ├── Models/             # Shared data models
-│   ├── Navigation/         # AppNavigationManager & navigation handlers
-│   ├── Networking/         # URL handling & network utilities
-│   ├── Services/           # Core services (KeychainManager, ABTestingFramework)
-│   ├── State/              # AppState, AuthManager, PostShadowManager, GraphManager
-│   ├── UI/                 # Reusable UI components & Liquid Glass helpers
+│   ├── Moderation/         # Moderation policy, automated-funnel rules & CatbirdSpamLabelHydrator
+│   ├── Navigation/         # AppNavigationManager, CatbirdRoute & scene coordinators
+│   ├── Networking/         # URL handling, hardened fetchers & network utilities
+│   ├── Onboarding/         # Welcome onboarding, starter packs & NUX presenters
+│   ├── Services/           # Keychain, caches, account purgers, Ask Catbird & diagnostics
+│   ├── Settings/           # Feature flags, MLS preference keys & notification sounds
+│   ├── State/              # AppState, AppStateManager, AuthManager, PostShadowManager, GraphManager
+│   ├── UI/                 # Catbird Design System (Core/UI/Kit/), 3D mascot & Liquid Glass helpers
 │   └── Utilities/          # Helper utilities & platform abstractions
 ├── Features/               # Feature modules
-│   ├── Auth/               # Authentication & account switcher
-│   ├── Chat/               # MLS encrypted direct messaging
-│   ├── Feed/               # Timelines, FeedTuner, FeedModel, prefetching
+│   ├── Auth/               # Authentication, SignInPerch & account switcher
+│   ├── Chat/               # Bluesky DMs, ChatTabView & UIKit chat list/draft controllers
+│   ├── Feed/               # Timelines, FeedTuner, FeedModel, UIKit collection controllers & prefetching
 │   ├── Media/              # Image & video handling (ImageLoadingManager, VideoAssetManager)
-│   ├── Migration/          # Account data migration tools
-│   ├── Moderation/         # Content moderation & filtering
-│   ├── Notifications/      # Push notifications & notification list
-│   ├── Profile/            # User profiles & actor details
+│   ├── MLSChat/            # End-to-end encrypted MLS conversations, devices & Partridge backups
+│   ├── UnifiedChat/        # Shared transcript rendering and conversation data sources
+│   ├── Moderation/         # Content moderation, reporting & filtering UI
+│   ├── Notifications/      # Push notifications, spam/bot shielding & notification list
+│   ├── Profile/            # User profiles & actor details (UIKit ProfileViewController on iOS)
 │   ├── RepositoryBrowser/  # CAR file parsing and browsing (experimental)
-│   ├── Search/             # Search functionality & discover
+│   ├── Search/             # Search & discover (UIKit SearchViewController on iOS)
 │   └── Settings/           # App settings & preferences
-└── Resources/              # Assets, localization, and preview data
+└── Resources/              # Assets, 3D USDZ models (Catbird.usdz, Perch.usdz), and string catalogs
 ```
 
 ## Architecture & Key Patterns
 
 ### State Management
 ```
-AppState (@Observable)
-├── AuthManager (authentication & credentials)
-├── PostShadowManager (Actor — thread-safe post interactions)
-├── PreferencesManager (user preferences with server sync)
-├── GraphManager (social graph cache)
-├── NotificationManager (push notifications)
-└── ABTestingFramework (A/B testing & feature experiments)
+AppStateManager (per-account lifecycle & switching)
+└── AppState (@Observable, per authenticated account)
+    ├── AuthManager (OAuth / gateway sessions & Keychain credentials)
+    ├── PostShadowManager (Actor — thread-safe optimistic post interactions)
+    ├── PreferencesManager (user preferences with server sync)
+    ├── GraphManager (social graph cache)
+    └── NotificationManager (push registration, unread state & spam shielding)
 ```
 
 ### Key Patterns
 - **MVVM with `@Observable`**: Use the `@Observable` macro for ViewModels and state objects (NOT `ObservableObject` or Combine).
 - **Actors for thread-safe state**: Use `actor` for shared mutable state like `PostShadowManager` (optimistic likes, reposts, replies).
 - **Structured concurrency**: `async`/`await` throughout; adhere to Swift 6 strict concurrency.
-- **NavigationHandler protocol**: Central `AppNavigationManager` coordinates type-safe destinations (`NavigationDestination`).
-- **FeedTuner**: Intelligent thread consolidation and deduplication for timelines.
-- **A/B Testing**: `ABTestingFramework` with type-safe `ExperimentConfig` and user bucketing.
+- **Navigation & Native iOS Chrome**: Central `AppNavigationManager` coordinates type-safe routes (`CatbirdRoute` / `NavigationDestination`), pushing direct UIKit controllers on iOS with native `keyboardLayoutGuide` and scroll-edge integration rather than wrapping scrollable screens in nested hosting band-aids.
+- **FeedTuner & Cycle Guards**: Intelligent thread consolidation, deduplication, and self-URI cycle protection across timelines and thread views.
 
 ### Feed Implementation
-- **iOS**: `UICollectionView` via `FeedCollectionViewControllerIntegrated` (touch-optimized, fast scrolling, UIUpdateLink on iOS 18+).
+- **iOS**: `UICollectionView` via `FeedCollectionViewControllerIntegrated` pushed directly onto UIKit navigation (`HomeFeed` / `FeedScreen` view controllers, native FAB zoom, `UIUpdateLink` on iOS 18+).
 - **macOS**: SwiftUI `List` with `FeedPostRow` components (native macOS scrolling).
 - Both platforms share the underlying `FeedModel`, `FeedManager`, and `FeedPrefetchingManager`.
 
 ## Code Style
 
-- **Indentation**: 2 spaces (not tabs).
+- **Indentation**: 2 spaces (not tabs), enforced by `.swift-format`.
 - **Swift 6 Strict Concurrency**: All code must compile cleanly under Swift 6 strict concurrency checks.
 - **State**: `@Observable` macro for observable state (avoid `ObservableObject` unless required by external APIs).
 - **Actors**: Use actors for shared mutable state.
 - **Async/Await**: Native Swift concurrency for all async operations.
 - **Closure capture**: Explicit `self` capture semantics required by Swift 6.
-- **Logging**: `OSLog` with subsystem `"blue.catbird"` or `"Catbird"` and specific categories. Never log sensitive credentials or tokens.
+- **Logging**: `OSLog` with subsystem `"blue.catbird"` or `"Catbird"` and specific categories. Never log sensitive credentials, invite secrets, or tokens.
 - **Sectioning**: Use `// MARK: - <Section>` to organize files.
 
 ## Cross-Platform Development
@@ -200,7 +240,6 @@ Always include both platforms in `@available`:
 
 ### Platform Utilities (`Core/Extensions/`)
 - `CrossPlatformImage.swift`: Unified cross-platform image representation (`UIImage` / `NSImage`).
-- `CrossPlatformUI.swift`: Shared UI pattern aliases and color bridges.
 - `PlatformColors.swift`: Semantic platform color definitions.
 - `PlatformDeviceInfo.swift`: Idiom, model, and device capability detection.
 - `PlatformHaptics.swift`: Haptic feedback abstraction (no-op on macOS).
@@ -212,26 +251,33 @@ Always include both platforms in `@available`:
 Liquid Glass is the standard translucent material design system for controls, navigation, and overlays.
 
 ### Key APIs
-- `.glassEffect()`: Apply regular, clear, or interactive glass to any view (`.glassEffect(.regular.interactive())`).
+- `.catbirdGlass(...)` / `.glassEffect()`: Apply regular, clear, or interactive glass surfaces via Catbird's design-system wrappers.
 - `GlassEffectContainer`: Group multiple glass views for batch rendering and optimal performance.
 - `.glassEffectUnion(id:namespace:)`: Merge adjacent glass views into a unified fluid glass shape.
 - `.glassEffectID(_:in:)`: Morphing transitions between glass elements across state changes.
-- **Automatic adoption**: Standard SwiftUI navigation bars, tab bars, sidebars, sheets, and controls adopt Liquid Glass automatically.
-- **Custom backgrounds**: Remove legacy `Material.ultraThinMaterial` / `Material.regularMaterial` backgrounds in favor of automatic adoption or `.glassEffect()`.
+- **Automatic adoption**: Standard navigation bars, tab bars, sidebars, sheets, and controls adopt Liquid Glass automatically.
+- **Custom backgrounds**: Never use legacy `Material.ultraThinMaterial` / `Material.regularMaterial` / `UIBlurEffect` backgrounds.
 - **Accessibility**: Always verify layouts with "Reduce Transparency" and "Reduce Motion" enabled.
 
 ## Key Components & Subsystems
 
-- **AuthManager & KeychainManager**: Keychain credentials, OAuth PKCE + legacy authentication, DPoP key management, automatic token refresh.
-- **FeedModel & FeedManager**: Observable timeline pagination, cursor tracking, `FeedTuner` thread consolidation, and `FeedPrefetchingManager`.
-- **PostShadowManager** (Actor): Thread-safe optimistic post state (likes, reposts, thread replies) synced with server.
-- **Media Managers**: `ImageLoadingManager` for pipeline prefetching and caching; `VideoAssetManager` for video playback caching.
-- **AppNavigationManager**: Central coordinator for stack, tab, and split-view navigation.
-- **AT Protocol**: Models generated in `Petrel/Sources/Petrel/Generated/`. All network requests use `ATProtoClient` via async/await.
-- **Experimental Features**: CAR file repository browser and account data migration tools managed by `ExperimentalFeaturesCoordinator` (Settings > Advanced > Experimental Features).
+- **AuthManager & Gateway OAuth**: Confidential-client OAuth via Nest (`api.catbird.blue`), incremental permission upgrades (`GatewayPermission`), DPoP key management, and multi-account isolation via `AppStateManager`.
+- **Encrypted MLS Chat & Partridge Backups (`CatbirdMLSCore`)**:
+  - Uses Rust `catbird-mls` via UniFFI with OpenMLS `0.10.0-rc.1` hybrid post-quantum suite `0x0010` (`MLKEM768X25519`) and per-account SQLCipher databases.
+  - Opt-in per account: fresh sign-ins perform zero unsolicited MLS or Spaces network calls until the user enables encrypted features.
+  - Strict channel isolation: Catbird never silently falls back or routes messages between encrypted MLS conversations and plain Bluesky DMs.
+  - Non-destructive sign-out: signing out retains per-account encrypted SQLCipher chat databases on device (`AccountLocalDataPurger` / sign-out preflight preserves encrypted chat state across re-login) while unregistering push delivery for the signed-out account.
+  - Partridge history backups (`blue.catbird.partridge.*`, formerly Labyrinth) archive encrypted history to AT Protocol Spaces and support post-OAuth hybrid-PQ QR device pairing plus recovery-code / passkey restore.
+  - Background push enrichment (`NotificationServiceExtension`) checks `os_proc_available_memory()` headroom before running `CatbirdMLSCore.MLSPushExtensionProcessor` so low-memory wakes degrade cleanly to generic content without extension termination.
+- **Encrypted Circles (`blue.catbird.circle`)**: Audience-restricted encrypted social feeds gated per account by `AppState.circleCapability` (`com.atproto.space.listSpaces?type=blue.catbird.circle&limit=1` read probe + Circle AppView status after explicit `.circleSpaces` permission grant; see `docs/circles-capability-gating.md`). Private Circle drafts never silently downgrade to public posts if capability becomes unavailable.
+- **Anti-Spam & Moderation (`Core/Moderation/`)**: `CatbirdSpamLabelHydrator` and `AutomatedFunnelLabelPolicy` hydrate and display Catbird anti-spam labels across profiles, notifications, and threads, while frame-0 notification shielding filters automated-funnel and spam-labeled activity before display.
+- **FeedModel, FeedManager & PostShadowManager**: Observable timeline pagination, cursor tracking, `FeedTuner` consolidation, `ImageLoadingManager` / `VideoAssetManager` media pipelines, and actor-isolated optimistic post mutations.
+- **AT Protocol (`Petrel` & `PetrelCatbird`)**: Generated lexicon models and `ATProtoClient` async/await networking. Never hand-edit generated SDK sources.
+- **Experimental Features**: CAR file repository browser and account data tools managed under Settings > Advanced > Experimental Features.
 
 ## Debugging
 
-- **Network logging**: `ATProtoClient` logs all requests and responses via OSLog.
-- **Console filtering**: Filter Console.app / log streams by subsystem `"Catbird"` or category.
-- **Performance profiling**: Use Xcode Instruments (Time Profiler, Allocations) to check for retain cycles (`[weak self]`), excessive SwiftUI redraws, and view body evaluation overhead.
+- **Network logging**: `ATProtoClient` logs requests and responses via `OSLog` (redacting credentials and invite fragments).
+- **Console filtering**: Filter Console.app / log streams by subsystem `"blue.catbird"` or `"Catbird"` and category.
+- **Diagnostics bundles**: Support diagnostic exports route through `DiagnosticsBundleBuilder` and `SensitiveTempFileStore` with automatic secret redaction.
+- **Performance profiling**: Use Xcode Instruments (Time Profiler, Allocations) to check for retain cycles (`[weak self]`), main-thread hitches during UIKit cell sizing, and SwiftUI view body re-evaluation.

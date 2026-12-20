@@ -23,7 +23,7 @@ struct ScenePeekSheet: View {
   @Environment(\.catbirdTheme) private var theme
   /// Profiles opened from account rows push here, so the sheet (and every selection in it)
   /// stays put underneath and Back returns to the preview.
-  @State private var path = NavigationPath()
+  @State private var path = CatbirdNavigationPath()
 
   private var isPicked: Bool { selectionWeight >= 1 }
   private var isBoosted: Bool { selectionWeight >= 2 }
@@ -63,14 +63,13 @@ struct ScenePeekSheet: View {
             .accessibilityIdentifier("intel.peek.done")
         }
       }
-      .navigationDestination(for: NavigationDestination.self) { destination in
-        NavigationHandler.viewForDestination(
-          destination,
-          path: $path,
+      .modifier(
+        CatbirdRouteDestinationModifier(
           appState: appState,
+          path: $path,
           selectedTab: tabRoutingBinding
         )
-      }
+      )
     }
     .accessibilityIdentifier("intel.peek.sheet")
   }

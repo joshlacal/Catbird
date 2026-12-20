@@ -3,8 +3,8 @@
 //  Catbird
 //
 //  Tells a pull to refresh that changed what the reader sees from one that
-//  came back with the same posts. Only the first earns the bird's mew
-//  (`CatbirdFeedback.Moment.feedRefreshed`).
+//  came back with the same posts. Only the first earns the bird's chip
+//  (`CatbirdFeedback.Moment.feedRefreshed`, through `FeedRefreshFeedback`).
 //
 
 import Foundation

@@ -11,6 +11,7 @@
 //
 
 import AppIntents
+import CatbirdSharedIntents
 import Foundation
 import Petrel
 
@@ -52,7 +53,6 @@ enum CreatePostEmbedBuilder {
   }
 }
 
-@available(iOS 18.0, *)
 struct CreatePostIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Create Post",

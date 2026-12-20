@@ -1,18 +1,20 @@
 import CatbirdMLS
 import CatbirdMLSCore
 import CryptoKit
-import SwiftCBOR
 import Foundation
-@testable import Petrel
 import PetrelCatbird
 import Security
+import SwiftCBOR
 import SwiftData
 import Testing
 import UserNotifications
+
 @testable import Catbird
+@testable import Petrel
+
 #if os(iOS)
-import SwiftUI
-import UIKit
+  import SwiftUI
+  import UIKit
 #endif
 
 final class Wave0RecordingKeyStore: PlatformKeyStore, @unchecked Sendable {
@@ -94,14 +96,14 @@ private final class RevocationReceiptKeychainBackend: KeychainBackend, @unchecke
 
   private func key(from attributes: [String: Any]) -> Key? {
     guard let service = attributes[kSecAttrService as String] as? String,
-          let account = attributes[kSecAttrAccount as String] as? String
+      let account = attributes[kSecAttrAccount as String] as? String
     else { return nil }
     return Key(service: service, account: account)
   }
 
   func add(_ attributes: [String: Any]) -> OSStatus {
     guard let key = key(from: attributes),
-          let data = attributes[kSecValueData as String] as? Data
+      let data = attributes[kSecValueData as String] as? Data
     else { return errSecParam }
     lock.lock()
     defer { lock.unlock() }
@@ -122,7 +124,7 @@ private final class RevocationReceiptKeychainBackend: KeychainBackend, @unchecke
 
   func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
     guard let key = key(from: query),
-          let data = attributesToUpdate[kSecValueData as String] as? Data
+      let data = attributesToUpdate[kSecValueData as String] as? Data
     else { return errSecParam }
     lock.lock()
     defer { lock.unlock() }
@@ -165,7 +167,29 @@ struct MLSResurrectionWave0Tests {
     )
   }
 
-  @Test("LocalStateFormatUnsupported wipe removes SQLite DB/WAL/SHM/journal while preserving Keychain recovery keys (P0-6)")
+  @Test("An incompatible database pauses chat initialization and keeps the original diagnostic")
+  @MainActor
+  func unsupportedLocalFormatStopsPolling() throws {
+    let state = MLSServiceState()
+    state.recordOpenFailure(CatbirdMLS.MlsError.LocalStateFormatUnsupported(message: "unsupported fixture"))
+    guard case .databaseFailed(let message) = state.status else {
+      Issue.record("Opening an incompatible database must stop initialization")
+      return
+    }
+    #expect(!message.contains("unsupported fixture"))
+    #expect(state.status.shouldStopPolling)
+    #expect(state.isInDatabaseCooldown)
+    let error = try #require(state.lastError as? CatbirdMLS.MlsError)
+    guard case .LocalStateFormatUnsupported(let detail) = error else {
+      Issue.record("Expected the original database diagnostic")
+      return
+    }
+    #expect(detail == "unsupported fixture")
+    state.clearDatabaseFailure()
+    #expect(!state.isInDatabaseCooldown)
+  }
+
+  @Test("Explicit database removal clears SQLite DB/WAL/SHM/journal while preserving Keychain recovery keys (P0-6)")
   func wipeUnsupportedLocalMLSDatabasePreservesKeychain() throws {
     let tempRoot = try makeTempStorageRoot()
     defer { archiveTempDir(tempRoot) }
@@ -202,7 +226,9 @@ struct MLSResurrectionWave0Tests {
     #expect(try keystore.loadSignatureKeypair(keyId: "sig-\(didHash)") == Data([0xAA, 0xBB, 0xCC]))
   }
 
-  @Test("AccountDeletionCoordinator.eraseCatbirdData wipes SQLite DB and Keychain keys even when mlsCoordinator is nil (P0-2)")
+  @Test(
+    "AccountDeletionCoordinator.eraseCatbirdData wipes SQLite DB and Keychain keys even when mlsCoordinator is nil (P0-2)"
+  )
   @MainActor
   func eraseCatbirdDataOfflineMLSArtifactsWipe() async throws {
     let tempRoot = try makeTempStorageRoot()
@@ -256,7 +282,9 @@ struct MLSResurrectionWave0Tests {
     #expect(try keystore.loadOrCreateDbKey(accountDidHash: preservedHash) == initialPreservedKey)
   }
 
-  @Test("MLSConversationDataSource folds same-sender edits, rejects cross-sender edits, and folds reaction add/remove events (P1-2)")
+  @Test(
+    "MLSConversationDataSource folds same-sender edits, rejects cross-sender edits, and folds reaction add/remove events (P1-2)"
+  )
   @MainActor
   func dataSourceFoldsEditsAndReactionsWithSenderEnforcement() throws {
     let convoID = UUID().uuidString.lowercased()
@@ -395,7 +423,7 @@ struct MLSResurrectionWave0Tests {
         plaintextJson: aliceRemoveThumbsUp,
         createdAtMs: 1_700_000_007_000,
         isOwn: true
-      ),
+      )
     ]
 
     dataSource.ingestRowsForTesting(rows)
@@ -431,7 +459,8 @@ struct MLSResurrectionWave0Tests {
       unsend: { _, _ in },
       react: { convoID, messageID, emoji, action in
         if shouldFailSend {
-          throw NSError(domain: "Wave0Test", code: 503, userInfo: [NSLocalizedDescriptionKey: "Simulated transport failure"])
+          throw NSError(
+            domain: "Wave0Test", code: 503, userInfo: [NSLocalizedDescriptionKey: "Simulated transport failure"])
         }
         let encoded = try MLSMessagePayload.reaction(
           messageId: messageID,
@@ -610,27 +639,52 @@ struct MLSResurrectionWave0Tests {
       Data(rpHash + [flags, 0, 0, 0, 0])
     }
     func attestation(flags: UInt8) -> Data {
-      let key = CBOR.map([.unsignedInt(1): .unsignedInt(2), .unsignedInt(3): .negativeInt(6),
-                          .negativeInt(0): .unsignedInt(1), .negativeInt(1): .byteString([UInt8](repeating: 1, count: 32)),
-                          .negativeInt(2): .byteString([UInt8](repeating: 2, count: 32))]).encode()
+      let key = CBOR.map([
+        .unsignedInt(1): .unsignedInt(2), .unsignedInt(3): .negativeInt(6),
+        .negativeInt(0): .unsignedInt(1), .negativeInt(1): .byteString([UInt8](repeating: 1, count: 32)),
+        .negativeInt(2): .byteString([UInt8](repeating: 2, count: 32))
+      ]).encode()
       let attested = Array(authenticatorData(flags: flags)) + [UInt8](repeating: 0, count: 16) + [0, 1, 42] + key
-      return Data(CBOR.map([.utf8String("fmt"): .utf8String("none"), .utf8String("attStmt"): .map([:]),
-                            .utf8String("authData"): .byteString(attested)]).encode())
+      return Data(
+        CBOR.map([
+          .utf8String("fmt"): .utf8String("none"), .utf8String("attStmt"): .map([:]),
+          .utf8String("authData"): .byteString(attested)
+        ]).encode())
     }
     #expect(LabyrinthPasskeyPolicy.isBackupEligible(attestation: attestation(flags: 0x4d)))
-    #expect(LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x0d), registration: false))
+    #expect(
+      LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x0d), registration: false))
     #expect(!LabyrinthPasskeyPolicy.isBackupEligible(attestation: attestation(flags: 0x49)))
-    #expect(!LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x09), registration: false))
+    #expect(
+      !LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x09), registration: false))
     #expect(!LabyrinthPasskeyPolicy.isBackupEligible(attestation: attestation(flags: 0x45)))
-    #expect(!LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x4d), registration: true))
+    #expect(
+      !LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: authenticatorData(flags: 0x4d), registration: true))
     #expect(!LabyrinthPasskeyPolicy.isBackupEligible(attestation: Data([0xff])))
     #expect(!LabyrinthPasskeyPolicy.isBackupEligible(attestation: nil))
-    #expect(!LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: Data(repeating: 0, count: 37), registration: false))
+    #expect(
+      !LabyrinthPasskeyPolicy.isBackupEligible(authenticatorData: Data(repeating: 0, count: 37), registration: false))
     #expect(LabyrinthPasskeyPolicy.newUserHandle().count == 32)
     #expect(LabyrinthPasskeyPolicy.newUserHandle() != LabyrinthPasskeyPolicy.newUserHandle())
   }
 
-  @Test("Sign-out wipe rotates per-account deviceId and prefix-safely filters MLS sigkey and CircleKeyStore Keychain items")
+  @Test("Backup passkey replaces a stale entry only when no passkey is linked")
+  func backupPasskeyUserHandleIsAccountBoundOnlyWhenNothingIsLinked() {
+    let did = "did:plc:7nmnou7umkr46rp7u2hbd3nb"
+    let other = "did:plc:abcdefghijklmnopqrstuvwx"
+    let bound = LabyrinthPasskeyPolicy.userHandle(forAccountDid: did)
+    #expect(bound.count == 32)
+    #expect(bound == LabyrinthPasskeyPolicy.userHandle(forAccountDid: did))
+    #expect(bound != LabyrinthPasskeyPolicy.userHandle(forAccountDid: other))
+    #expect(bound != LabyrinthPasskeyPolicy.prfSalt(forAccountDid: did))
+    #expect(LabyrinthPasskeyPolicy.registrationUserHandle(accountDid: did, alreadyLinked: false) == bound)
+    let additional = LabyrinthPasskeyPolicy.registrationUserHandle(accountDid: did, alreadyLinked: true)
+    #expect(additional.count == 32)
+    #expect(additional != bound)
+  }
+
+  @Test(
+    "Erasing chats rotates per-account deviceId and prefix-safely filters MLS sigkey and CircleKeyStore Keychain items")
   func wipeLocalMLSArtifactsRotatesDeviceIdAndFiltersScopedKeychainResiduals() throws {
     let tempRoot = try makeTempStorageRoot()
     defer { archiveTempDir(tempRoot) }
@@ -681,7 +735,7 @@ struct MLSResurrectionWave0Tests {
 
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: aliceDID, backend: receipts) == nil)
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bobDID, backend: receipts) != nil)
-    // Subsequent sign-in for Alice mints a brand-new deviceId UUIDv4 while Bob stays untouched
+    // The next sign-in for Alice after erasing mints a brand-new deviceId UUIDv4 while Bob stays untouched
     let postReSignInAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(
       for: aliceDID, in: defaults, keystore: keystore, storageRoot: tempRoot
     )
@@ -703,13 +757,13 @@ struct MLSResurrectionWave0Tests {
         "sigkey:mls-signer:\(aliceHash):\(firstAliceDeviceID)",
         "sigkey:\(aliceHash):\(firstAliceDeviceID)",
         "sigkey:mls-signer:\(bobHash):\(bobDeviceID)",
-        "dbkey:\(aliceHash)",
+        "dbkey:\(aliceHash)"
       ],
       circleAccounts: [
         "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends",
         "\(aliceDID.uppercased())|at://\(aliceDID)/blue.catbird.circle/vip",
         "\(aliceDID)extra|at://\(aliceDID)extra/blue.catbird.circle/friends",
-        "\(bobDID)|at://\(bobDID)/blue.catbird.circle/friends",
+        "\(bobDID)|at://\(bobDID)/blue.catbird.circle/friends"
       ],
       accountDid: aliceDID,
       didHash: aliceHash,
@@ -732,7 +786,9 @@ struct MLSResurrectionWave0Tests {
     #expect(stopped.hasSuffix("HTTP 400"))
   }
 
-  @Test("NotificationService suppresses banner and sound for verified own-sibling-device pushes without silencing unverified pushes")
+  @Test(
+    "NotificationService suppresses banner and sound for verified own-sibling-device pushes without silencing unverified pushes"
+  )
   func notificationServiceSuppressesOwnSiblingDeviceAlertsAfterVerifiedReceipt() throws {
     let aliceDID = "did:plc:alicesibling01"
     let aliceHash = try MLSAppGroupStorage.accountDidHash(for: aliceDID)
@@ -843,7 +899,9 @@ struct MLSResurrectionWave0Tests {
     #expect(delivered.userInfo["suppressedForOwnSiblingDevice"] == nil)
   }
 
-  @Test("DeviceManagementView and LabyrinthSettingsAndRestoreView enforce self-revoke guard and surface active/dormant metadata")
+  @Test(
+    "DeviceManagementView and LabyrinthSettingsAndRestoreView enforce self-revoke guard and surface active/dormant metadata"
+  )
   @MainActor
   func deviceManagementAndLabyrinthEnforceSelfRevokeGuardAndMetadata() async {
     let now = Date(timeIntervalSince1970: 1_750_000_000)
@@ -896,13 +954,19 @@ struct MLSResurrectionWave0Tests {
     #expect(vm.deleteError?.localizedDescription == DeviceManagementViewModel.selfRevokeBlockedMessage)
 
     // LabyrinthSettingsAndRestoreView self-revoke guard blocks current device even when count > 1
-    #expect(!LabyrinthSettingsAndRestoreView.canRevokeDevice(currentID, currentDeviceId: currentID, totalActiveCount: 3))
-    #expect(!LabyrinthSettingsAndRestoreView.canRevokeDevice(currentID.uppercased(), currentDeviceId: currentID, totalActiveCount: 3))
-    #expect(LabyrinthSettingsAndRestoreView.canRevokeDevice(activeSiblingID, currentDeviceId: currentID, totalActiveCount: 3))
-    #expect(!LabyrinthSettingsAndRestoreView.canRevokeDevice(activeSiblingID, currentDeviceId: nil, totalActiveCount: 1))
+    #expect(
+      !LabyrinthSettingsAndRestoreView.canRevokeDevice(currentID, currentDeviceId: currentID, totalActiveCount: 3))
+    #expect(
+      !LabyrinthSettingsAndRestoreView.canRevokeDevice(
+        currentID.uppercased(), currentDeviceId: currentID, totalActiveCount: 3))
+    #expect(
+      LabyrinthSettingsAndRestoreView.canRevokeDevice(activeSiblingID, currentDeviceId: currentID, totalActiveCount: 3))
+    #expect(
+      !LabyrinthSettingsAndRestoreView.canRevokeDevice(activeSiblingID, currentDeviceId: nil, totalActiveCount: 1))
   }
 
-  @Test("DeviceRowModel parses canonical millisecond ISO-8601 timestamps for lastActiveAt, dormantAt, and pending_approval")
+  @Test(
+    "DeviceRowModel parses canonical millisecond ISO-8601 timestamps for lastActiveAt, dormantAt, and pending_approval")
   @MainActor
   func deviceRowModelParsesCanonicalFractionalTimestamps() throws {
     let now = try #require(DeviceRowModel.parseISO8601("2026-11-13T18:30:00.000Z"))
@@ -993,6 +1057,7 @@ struct MLSResurrectionWave0Tests {
               "keyId": "key-current",
               "signaturePublicKey": { "$bytes": "AQIDBA==" },
               "authGeneration": 1,
+              "verificationTier": "verified",
               "status": "active",
               "createdAt": "2026-11-01T10:00:00.000Z",
               "updatedAt": "2026-11-13T18:25:00.125Z",
@@ -1008,6 +1073,7 @@ struct MLSResurrectionWave0Tests {
               "keyId": "key-dormant",
               "signaturePublicKey": { "$bytes": "BQYHCA==" },
               "authGeneration": 1,
+              "verificationTier": "verified",
               "status": "active",
               "createdAt": "2026-11-01T10:00:00.000Z",
               "updatedAt": "2026-11-09T12:00:00.500Z",
@@ -1101,16 +1167,23 @@ struct MLSResurrectionWave0Tests {
   func pendingDeviceRemovalErrorIsExplained() {
     let now = Date(timeIntervalSince1970: 1_750_000_000)
     let currentID = "aaaaaaaa-1111-4222-8333-444444444444"
-    let thisDevice = DeviceRowModel(deviceId: currentID, activityState: .pendingApproval, currentDeviceId: currentID, now: now)
-    let approved = DeviceRowModel(deviceId: "bbbbbbbb-1111-4222-8333-555555555555", lastSeenAt: now, activityState: .active, now: now)
-    let leftover = DeviceRowModel(deviceId: "cccccccc-1111-4222-8333-666666666666", lastSeenAt: .distantPast, activityState: .leftoverRecord, now: now)
+    let thisDevice = DeviceRowModel(
+      deviceId: currentID, activityState: .pendingApproval, currentDeviceId: currentID, now: now)
+    let approved = DeviceRowModel(
+      deviceId: "bbbbbbbb-1111-4222-8333-555555555555", lastSeenAt: now, activityState: .active, now: now)
+    let leftover = DeviceRowModel(
+      deviceId: "cccccccc-1111-4222-8333-666666666666", lastSeenAt: .distantPast, activityState: .leftoverRecord,
+      now: now)
     let rows = [thisDevice, approved, leftover]
 
-    let explained = DeviceManagementViewModel.pendingCallerError(for: approved, devices: rows, currentDeviceId: currentID)
+    let explained = DeviceManagementViewModel.pendingCallerError(
+      for: approved, devices: rows, currentDeviceId: currentID)
     #expect(explained?.localizedDescription == DeviceManagementViewModel.pendingDeviceCannotRemoveMessage)
-    #expect(DeviceManagementViewModel.pendingCallerError(for: leftover, devices: rows, currentDeviceId: currentID) == nil)
+    #expect(
+      DeviceManagementViewModel.pendingCallerError(for: leftover, devices: rows, currentDeviceId: currentID) == nil)
 
-    let approvedThisDevice = DeviceRowModel(deviceId: currentID, activityState: .active, currentDeviceId: currentID, now: now)
+    let approvedThisDevice = DeviceRowModel(
+      deviceId: currentID, activityState: .active, currentDeviceId: currentID, now: now)
     #expect(
       DeviceManagementViewModel.pendingCallerError(
         for: approved,
@@ -1120,7 +1193,9 @@ struct MLSResurrectionWave0Tests {
     )
   }
 
-  @Test("DeviceManagementViewModel fails closed on revocation error and preserves the replacement recovery report on success")
+  @Test(
+    "DeviceManagementViewModel fails closed on revocation error and preserves the replacement recovery report on success"
+  )
   @MainActor
   func deviceManagementDeleteDeviceFailsClosedOnRevocationError() async {
     let now = Date(timeIntervalSince1970: 1_750_000_000)
@@ -1218,7 +1293,9 @@ struct MLSResurrectionWave0Tests {
     #expect(vm.recoveryNeedsAttention)
   }
 
-  @Test("D-3 / 5.1.1(v): eraseCatbirdData fails closed when remote deleteAccountData fails, preserving SQLite DB and Keychain keys until retry succeeds")
+  @Test(
+    "D-3 / 5.1.1(v): eraseCatbirdData fails closed when remote deleteAccountData fails, preserving SQLite DB and Keychain keys until retry succeeds"
+  )
   @MainActor
   func eraseCatbirdDataFailsClosedWhenRemoteDeleteAccountDataFails() async throws {
     let network = NativeArchiveMockNetwork.shared
@@ -1230,39 +1307,12 @@ struct MLSResurrectionWave0Tests {
     let deviceId = "dddddddd-1111-4222-8333-eeeeeeeeeeee"
     let keystore = Wave0RecordingKeyStore()
 
-    final class DeleteFaultGate: @unchecked Sendable {
-      let lock = NSLock()
-      var failRemoteDelete = false
-      func setFail(_ value: Bool) {
-        lock.lock()
-        failRemoteDelete = value
-        lock.unlock()
-      }
-      func shouldFail() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return failRemoteDelete
-      }
-    }
-    let faultGate = DeleteFaultGate()
-
     let transport = PetrelPlatformTransport(
       homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
       homeDsDid: NativeArchiveMockNetwork.dsDid,
       ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)),
       actorDeviceId: deviceId,
-      httpOverride: { req in
-        if faultGate.shouldFail(),
-           req.url.contains("deleteAccountData") || req.url.contains("deleteSpace")
-        {
-          return PlatformHttpResponse(
-            status: 503,
-            headers: [PlatformHttpHeader(name: "Content-Type", value: "application/json")],
-            body: Data(#"{"error":"ServiceUnavailable","message":"Simulated DS outage"}"#.utf8)
-          )
-        }
-        return network.handle(req)
-      }
+      httpOverride: { network.handle($0) }
     )
 
     let coordinator = try await MLSClientCoordinator.open(
@@ -1277,9 +1327,20 @@ struct MLSResurrectionWave0Tests {
       keystore: keystore,
       transport: transport
     )
-    _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
-
+    // Native enrollment resolves the DID through its own HTTP client. Keep
+    // the SQLite coordinator real and inject only the remote erasure result.
+    // The native transport retry is covered in wave2_unified.rs.
     let didHash = coordinator.accountDidHash
+    let keyID = "sig-\(didHash)"
+    let keyBytes = Data([0xAA, 0xBB, 0xCC])
+    try keystore.storeSignatureKeypair(keyId: keyID, keypairBytes: keyBytes)
+    enum SimulatedServiceError: Error { case unavailable }
+    var attempts: [String] = []
+    let erase: @MainActor @Sendable (String) async throws -> Void = { did in
+      attempts.append(did)
+      if attempts.count == 1 { throw SimulatedServiceError.unavailable }
+      await coordinator.close()
+    }
     let dbURL = try MLSAppGroupStorage.databaseURL(storageRoot: tempRoot, accountDid: accountDid)
     #expect(FileManager.default.fileExists(atPath: dbURL.path))
     #expect(keystore.hasDbKey(accountDidHash: didHash))
@@ -1291,14 +1352,13 @@ struct MLSResurrectionWave0Tests {
 
     // 1. Inject remote deleteAccountData failure: eraseCatbirdData MUST throw fail-closed
     //    BEFORE wiping <did_hash>.db or Keychain keys so the user can retry.
-    faultGate.setFail(true)
-    await #expect(throws: Error.self) {
+    await #expect(throws: SimulatedServiceError.unavailable) {
       try await AccountDeletionCoordinator.eraseCatbirdData(
         forDID: accountDid,
         storageRoot: tempRoot,
         keystore: keystore,
         modelContext: context,
-        coordinatorOverride: coordinator,
+        remoteMLSErasure: erase,
         accountRemovalOverride: { _ in }
       )
     }
@@ -1316,13 +1376,14 @@ struct MLSResurrectionWave0Tests {
     )
 
     // 2. Restore remote service and retry: remote deletion succeeds and local DB + keys are wiped.
-    faultGate.setFail(false)
+    #expect(attempts == [accountDid])
+    #expect(try keystore.loadSignatureKeypair(keyId: keyID) == keyBytes)
     try await AccountDeletionCoordinator.eraseCatbirdData(
       forDID: accountDid,
       storageRoot: tempRoot,
       keystore: keystore,
       modelContext: context,
-      coordinatorOverride: coordinator,
+      remoteMLSErasure: erase,
       accountRemovalOverride: { _ in }
     )
 
@@ -1333,7 +1394,7 @@ struct MLSResurrectionWave0Tests {
       )
     }
     #expect(!keystore.hasDbKey(accountDidHash: didHash))
-    await coordinator.close()
+    #expect(attempts == [accountDid, accountDid])
   }
 
   // MARK: - A2 & A6 Remediation Tests (`#159`)
@@ -1351,7 +1412,10 @@ struct MLSResurrectionWave0Tests {
     actor UncooperativeHangGate {
       private var continuation: CheckedContinuation<Void, Never>?
       func block(_ cont: CheckedContinuation<Void, Never>) { continuation = cont }
-      func release() { continuation?.resume(); continuation = nil }
+      func release() {
+        continuation?.resume()
+        continuation = nil
+      }
     }
     let hangGate = UncooperativeHangGate()
 
@@ -1373,7 +1437,8 @@ struct MLSResurrectionWave0Tests {
     await hangGate.release()
 
     #expect(!didSucceed)
-    #expect(elapsed < .milliseconds(900), "retireDeviceBounded must return promptly at timeout without blocking sign-out")
+    #expect(
+      elapsed < .milliseconds(900), "retireDeviceBounded must return promptly at timeout without blocking sign-out")
 
     let pending = AppState.pendingMLSDeviceRetirements(in: defaults)
     #expect(pending.count == 1)
@@ -1386,7 +1451,9 @@ struct MLSResurrectionWave0Tests {
     #expect(!rawJSON.contains(aliceDID), "Retry marker must store only SHA-256 accountDidHash, never plaintext DID")
   }
 
-  @Test("Account removal suppresses both receipts across restart until Keychain unlocks, without erasing new or sibling receipts")
+  @Test(
+    "Account removal suppresses both receipts across restart until Keychain unlocks, without erasing new or sibling receipts"
+  )
   func unavailableKeychainRetainsAccountScopedReceiptPurge() throws {
     let suite = "CatbirdReceiptPurge-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -1398,32 +1465,48 @@ struct MLSResurrectionWave0Tests {
     let bob = "did:plc:lockedreceiptbob"
     let aliceHash = try MLSAppGroupStorage.accountDidHash(for: alice)
     let bobHash = try MLSAppGroupStorage.accountDidHash(for: bob)
-    let old = AppState.PendingMLSRecoveryCodeReceipt(recoveryCode: "OLD", accountDidHash: aliceHash, recoveryGeneration: 1)
-    let fresh = AppState.PendingMLSRecoveryCodeReceipt(recoveryCode: "FRESH", accountDidHash: aliceHash, recoveryGeneration: 2)
-    let sibling = AppState.PendingMLSRecoveryCodeReceipt(recoveryCode: "SIBLING", accountDidHash: bobHash, recoveryGeneration: 1)
+    let old = AppState.PendingMLSRecoveryCodeReceipt(
+      recoveryCode: "OLD", accountDidHash: aliceHash, recoveryGeneration: 1)
+    let fresh = AppState.PendingMLSRecoveryCodeReceipt(
+      recoveryCode: "FRESH", accountDidHash: aliceHash, recoveryGeneration: 2)
+    let sibling = AppState.PendingMLSRecoveryCodeReceipt(
+      recoveryCode: "SIBLING", accountDidHash: bobHash, recoveryGeneration: 1)
     try AppState.storePendingMLSRecoveryCodeReceipt(old, backend: backend, purgeDefaults: defaults)
     try AppState.storePendingMLSRecoveryCodeReceipt(sibling, backend: backend, purgeDefaults: defaults)
-    let report = AppState.PendingMLSDeviceRevocationReceipt(report: DeviceRevocationReport(
-      targetDeviceId: UUID().uuidString, dsRevoked: true, groupsUpdated: 1, labyrinthRotated: true,
-      newEpochSeq: 1, pdsRecordDeleted: true, rekeyedRecoveryCode: "OLD", rekeyedPasskeyIds: []
-    ), accountDidHash: aliceHash)
+    let report = AppState.PendingMLSDeviceRevocationReceipt(
+      report: DeviceRevocationReport(
+        targetDeviceId: UUID().uuidString, dsRevoked: true, groupsUpdated: 1, labyrinthRotated: true,
+        newEpochSeq: 1, pdsRecordDeleted: true, rekeyedRecoveryCode: "OLD", rekeyedPasskeyIds: []
+      ), accountDidHash: aliceHash)
     try AppState.storePendingMLSDeviceRevocationReceipt(report, backend: backend, purgeDefaults: defaults)
     backend.setReceiptDeletionUnavailable(true)
-    AppState.wipeLocalMLSArtifacts(for: alice, storageRoot: root, keystore: Wave0RecordingKeyStore(),
+    AppState.wipeLocalMLSArtifacts(
+      for: alice, storageRoot: root, keystore: Wave0RecordingKeyStore(),
       sharedDefaults: defaults, legacyKeychainBackend: backend, receiptPurgeDefaults: defaults)
 
     let reopened = try #require(UserDefaults(suiteName: suite))
     #expect(reopened.persistentDomain(forName: suite)?.keys.sorted() == ["blue.catbird.mls.receipt-purge.\(aliceHash)"])
-    #expect(throws: Error.self) { try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: alice, backend: backend, purgeDefaults: reopened) }
-    #expect(throws: Error.self) { try AppState.loadPendingMLSDeviceRevocationReceipt(forDID: alice, backend: backend, purgeDefaults: reopened) }
-    #expect(throws: Error.self) { try AppState.storePendingMLSRecoveryCodeReceipt(fresh, backend: backend, purgeDefaults: reopened) }
-    #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bob, backend: backend, purgeDefaults: reopened) == sibling)
+    #expect(throws: Error.self) {
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: alice, backend: backend, purgeDefaults: reopened)
+    }
+    #expect(throws: Error.self) {
+      try AppState.loadPendingMLSDeviceRevocationReceipt(forDID: alice, backend: backend, purgeDefaults: reopened)
+    }
+    #expect(throws: Error.self) {
+      try AppState.storePendingMLSRecoveryCodeReceipt(fresh, backend: backend, purgeDefaults: reopened)
+    }
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bob, backend: backend, purgeDefaults: reopened) == sibling)
 
     backend.setReceiptDeletionUnavailable(false)
     try AppState.storePendingMLSRecoveryCodeReceipt(fresh, backend: backend, purgeDefaults: reopened)
-    #expect(try AppState.loadPendingMLSDeviceRevocationReceipt(forDID: alice, backend: backend, purgeDefaults: reopened) == nil)
-    #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: alice, backend: backend, purgeDefaults: reopened) == fresh)
-    #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bob, backend: backend, purgeDefaults: reopened) == sibling)
+    #expect(
+      try AppState.loadPendingMLSDeviceRevocationReceipt(forDID: alice, backend: backend, purgeDefaults: reopened)
+        == nil)
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: alice, backend: backend, purgeDefaults: reopened) == fresh)
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bob, backend: backend, purgeDefaults: reopened) == sibling)
     #expect(reopened.persistentDomain(forName: suite)?.isEmpty != false)
   }
 
@@ -1574,466 +1657,551 @@ struct MLSResurrectionWave0Tests {
   }
 
   #if os(iOS)
-  @Test("Hosted deletion renders the separate non-atomic backup-erasure warning before any request")
-  @MainActor
-  func hostedDeletionIrreversibleBoundaryHasSimulatorSurfaceProof() async throws {
-    let restoreAccessibility = AppAccessibility.enable()
-    defer { restoreAccessibility() }
-    try #require(ProcessInfo.processInfo.arguments.contains("--settings-ui-fixture"))
-    let manager = AppStateManager.shared
-    let startupIsIsolated =
-      manager.authentication.client == nil
-      && manager.authentication.state.userDID == nil
-      && !manager.authentication.state.isAuthenticating
-      && manager.lifecycle.appState == nil
-      && manager.lifecycle.userDID == nil
-    try #require(startupIsIsolated, "Settings fixture must not restore authentication or an app lifecycle")
-    try #require(SecuritySurfaceRefusalURLProtocol.install())
-    defer { SecuritySurfaceRefusalURLProtocol.uninstall() }
-    #if DEBUG
-    let previousNetworkProtocols = NetworkService.getNetworkTestProtocolClasses()
-    try #require(previousNetworkProtocols == nil)
-    NetworkService.setNetworkTestProtocolClasses([SecuritySurfaceRefusalURLProtocol.self])
-    defer { NetworkService.setNetworkTestProtocolClasses(previousNetworkProtocols) }
-    #endif
-    let priorLifecycle = manager.lifecycle
-    let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
-    let did = "did:plc:deletionsurfaceproof"
-    let appState = AppState(userDID: did, client: client)
-    manager.setLifecycleForTesting(.authenticated(appState))
-
-    var host: SecuritySurfaceHost?
-    defer {
-      host?.close()
-      manager.setLifecycleForTesting(priorLifecycle)
-      appState.cleanup()
-    }
-
-    let schema = Schema([AppSettingsModel.self, Preferences.self, DraftPost.self])
-    let container = try ModelContainer(
-      for: schema,
-      configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
-    )
-    let target = AccountDeletionTarget(
-      did: did,
-      handle: "surface-proof.test",
-      accountRevision: manager.settingsAccountContextRevision
-    )
-    let rendered = AccountDeletionSheet(target: target)
-      .environment(appState)
-      .modelContainer(container)
-    let surface = try makeSecuritySurfaceHost(rendered)
-    host = surface
-    await settleSecuritySurface(surface)
-    try captureSecuritySurface(
-      surface,
-      name: "hosted-deletion-initial",
-      detail: "Initial production account-deletion sheet before local fixture input or any destructive confirmation."
-    )
-
-    let password = try #require(
-      securityTextField(
-        identifier: "AccountDeletion.Password",
-        placeholder: "Account password",
-        in: surface
-      )
-    )
-    password.text = "local-fixture-password"
-    password.sendActions(for: .editingChanged)
-    await settleSecuritySurface(surface)
-
-    let manualCode = try #require(
-      await revealSecurityElement(identifier: "AccountDeletion.ToggleCodeEntry", in: surface)
-    )
-    #expect(manualCode.object.accessibilityActivate())
-    await settleSecuritySurface(surface)
-
-    _ = try #require(
-      await revealSecurityElement(identifier: "AccountDeletion.ConfirmationToken", in: surface)
-    )
-    let confirmationCode = try #require(
-      securityTextField(
-        identifier: "AccountDeletion.ConfirmationToken",
-        placeholder: "Email confirmation code",
-        in: surface
-      )
-    )
-    confirmationCode.text = "local-fixture-code"
-    confirmationCode.sendActions(for: .editingChanged)
-
-    _ = try #require(
-      await revealSecurityElement(identifier: "AccountDeletion.ConfirmDelete", in: surface)
-    )
-    let deleteButton = try #require(
-      await waitForSecurityElement(
-        identifier: "AccountDeletion.ConfirmDelete",
-        enabled: true,
-        in: surface
-      )
-    )
-    #expect(deleteButton.object.accessibilityActivate())
-
-    let warningVisible = await waitForSecuritySurface(in: surface) {
-      let warningText = securityLabels(in: surface).joined(separator: " ")
-      return warningText.localizedCaseInsensitiveContains("cannot validate the email code")
-        && warningText.localizedCaseInsensitiveContains("erase encrypted cloud backups first")
-    }
-    #expect(warningVisible)
-    let warningPresentationSettled = await waitForSecuritySurface(in: surface) {
-      guard let presented = surface.controller.presentedViewController else { return false }
-      return presented.viewIfLoaded?.window != nil
-        && !presented.isBeingPresented
-        && presented.transitionCoordinator == nil
-    }
-    #expect(warningPresentationSettled)
-    #expect(
-      securityLabels(in: surface).contains {
-        $0.localizedCaseInsensitiveContains("I Understand the Risk")
-      }
-    )
-    #expect(SecuritySurfaceRefusalURLProtocol.attemptedWrites == 0)
-    try captureSecuritySurface(
-      surface,
-      name: "hosted-deletion-non-atomic-warning",
-      detail: "Dedicated warning is visible before the irreversible action; the fixture activated no confirmation action and observed zero HTTP writes."
-    )
-  }
-
-  @Test("Recovery attention renders the durable code and becomes ready only after the real acknowledgement path")
-  @MainActor
-  func recoveryAttentionToSavedAcknowledgementHasSimulatorSurfaceProof() async throws {
-    let restoreAccessibility = AppAccessibility.enable()
-    defer { restoreAccessibility() }
-    try #require(ProcessInfo.processInfo.arguments.contains("--settings-ui-fixture"))
-    let startupManager = AppStateManager.shared
-    let startupIsIsolated =
-      startupManager.authentication.client == nil
-      && startupManager.authentication.state.userDID == nil
-      && !startupManager.authentication.state.isAuthenticating
-      && startupManager.lifecycle.appState == nil
-      && startupManager.lifecycle.userDID == nil
-    try #require(startupIsIsolated, "Settings fixture must not restore authentication or an app lifecycle")
-    try #require(SecuritySurfaceRefusalURLProtocol.install())
-    defer { SecuritySurfaceRefusalURLProtocol.uninstall() }
-    #if DEBUG
-    let previousNetworkProtocols = NetworkService.getNetworkTestProtocolClasses()
-    try #require(previousNetworkProtocols == nil)
-    NetworkService.setNetworkTestProtocolClasses([SecuritySurfaceRefusalURLProtocol.self])
-    defer { NetworkService.setNetworkTestProtocolClasses(previousNetworkProtocols) }
-    #endif
-
-    let network = NativeArchiveMockNetwork.shared
-    network.reset()
-    defer { network.reset() }
-    let tempRoot = try makeTempStorageRoot()
-    defer { archiveTempDir(tempRoot) }
-    let accountDid = "did:plc:recoverysurfaceproofaaaa"
-    let deviceId = UUID().uuidString.lowercased()
-    try? AppState.clearPendingMLSRecoveryCodeReceipt(forDID: accountDid)
-    defer { try? AppState.clearPendingMLSRecoveryCodeReceipt(forDID: accountDid) }
-
-    let transport = PetrelPlatformTransport(
-      homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
-      homeDsDid: NativeArchiveMockNetwork.dsDid,
-      ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)),
-      actorDeviceId: deviceId,
-      httpOverride: { request in network.handle(request) }
-    )
-    let coordinator = try await MLSClientCoordinator.open(
-      config: CatbirdMlsClientConfig(
-        storageRoot: tempRoot.path,
-        accountDid: accountDid,
-        deviceId: deviceId,
-        homeDsDid: NativeArchiveMockNetwork.dsDid,
-        homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
-        pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)
-      ),
-      keystore: Wave0RecordingKeyStore(),
-      transport: transport
-    )
-
-    do {
-      _ = try await coordinator.enrollDevice(
-        grantedScopes: MLSAppGroupStorage.requiredSpacesScopes
-      )
-      let earlierCode = try await coordinator.setupRecoveryCodeWithReceipt()
-      let earlierReceipt = AppState.PendingMLSRecoveryCodeReceipt(
-        recoveryCode: earlierCode.code, accountDidHash: coordinator.accountDidHash,
-        recoveryGeneration: earlierCode.recoveryGeneration
-      )
-      let recoveryCode = try await coordinator.setupRecoveryCodeWithReceipt()
-      await #expect(throws: Error.self) {
-        _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: earlierCode.recoveryGeneration)
-      }
-      let statusAfterMint = try await coordinator.labyrinthStatus()
-      #expect(statusAfterMint.recoveryGeneration == recoveryCode.recoveryGeneration)
-      #expect(!earlierReceipt.isCurrent(for: statusAfterMint))
-      #expect(statusAfterMint.recoveryNeedsAttention)
-
+    @Test("Hosted deletion renders the separate non-atomic backup-erasure warning before any request")
+    @MainActor
+    func hostedDeletionIrreversibleBoundaryHasSimulatorSurfaceProof() async throws {
+      let restoreAccessibility = AppAccessibility.enable()
+      defer { restoreAccessibility() }
+      try #require(ProcessInfo.processInfo.arguments.contains("--settings-ui-fixture"))
+      let manager = AppStateManager.shared
+      let startupIsIsolated =
+        manager.authentication.client == nil
+        && manager.authentication.state.userDID == nil
+        && !manager.authentication.state.isAuthenticating
+        && manager.lifecycle.appState == nil
+        && manager.lifecycle.userDID == nil
+      try #require(startupIsIsolated, "Settings fixture must not restore authentication or an app lifecycle")
+      try #require(SecuritySurfaceRefusalURLProtocol.install())
+      defer { SecuritySurfaceRefusalURLProtocol.uninstall() }
+      #if DEBUG
+        let previousNetworkProtocols = NetworkService.getNetworkTestProtocolClasses()
+        try #require(previousNetworkProtocols == nil)
+        NetworkService.setNetworkTestProtocolClasses([SecuritySurfaceRefusalURLProtocol.self])
+        defer { NetworkService.setNetworkTestProtocolClasses(previousNetworkProtocols) }
+      #endif
+      let priorLifecycle = manager.lifecycle
       let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
-      let appState = AppState(userDID: accountDid, client: client)
-      defer { appState.cleanup() }
-      _ = try appState.retainGeneratedMLSRecoveryCode(
-        recoveryCode,
-        requiresDeviceSafetyConfirmation: false
-      )
+      let did = "did:plc:deletionsurfaceproof"
+      let appState = AppState(userDID: did, client: client)
+      manager.setLifecycleForTesting(.authenticated(appState))
 
       var host: SecuritySurfaceHost?
-      defer { host?.close() }
-      let rendered = NavigationStack {
-        LabyrinthSettingsAndRestoreView(coordinator: coordinator)
+      defer {
+        host?.close()
+        manager.setLifecycleForTesting(priorLifecycle)
+        appState.cleanup()
       }
-      .environment(appState)
+
+      let schema = Schema([AppSettingsModel.self, Preferences.self, DraftPost.self])
+      let container = try ModelContainer(
+        for: schema,
+        configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+      )
+      let target = AccountDeletionTarget(
+        did: did,
+        handle: "surface-proof.test",
+        accountRevision: manager.settingsAccountContextRevision
+      )
+      let rendered = AccountDeletionSheet(target: target)
+        .environment(manager)
+        .environment(appState)
+        .modelContainer(container)
       let surface = try makeSecuritySurfaceHost(rendered)
       host = surface
-
-      let attentionVisible = await waitForSecuritySurface(in: surface) {
-        securityLabels(in: surface).contains {
-          $0.localizedCaseInsensitiveContains("Not Ready")
-        }
-      }
-      #expect(attentionVisible)
+      await settleSecuritySurface(surface)
       try captureSecuritySurface(
         surface,
-        name: "recovery-attention-not-ready",
-        detail: "The actual coordinator reports recovery attention and both recovery readiness rows render Not Ready."
+        name: "hosted-deletion-initial",
+        detail: "Initial production account-deletion sheet before local fixture input or any destructive confirmation."
       )
 
-      _ = try #require(
-        await revealSecurityElement(
-          identifier: "labyrinth-acknowledge-generated-recovery-code",
+      let password = try #require(
+        securityTextField(
+          identifier: "AccountDeletion.Password",
+          placeholder: "Account password",
           in: surface
         )
       )
-      #expect(
-        securityLabels(in: surface).contains {
-          $0.localizedCaseInsensitiveContains("Save this 40-character recovery code")
-        }
+      password.text = "local-fixture-password"
+      password.sendActions(for: .editingChanged)
+      await settleSecuritySurface(surface)
+
+      let manualCode = try #require(
+        await revealSecurityElement(identifier: "AccountDeletion.ToggleCodeEntry", in: surface)
       )
-      try captureSecuritySurface(
-        surface,
-        name: "recovery-code-saved-acknowledgement-ready",
-        detail: "The synthetic one-shot code is rendered by the production recovery view and the explicit save acknowledgement is enabled."
+      #expect(manualCode.object.accessibilityActivate())
+      await settleSecuritySurface(surface)
+
+      _ = try #require(
+        await revealSecurityElement(identifier: "AccountDeletion.ConfirmationToken", in: surface)
       )
-      let acknowledge = try #require(
+      let confirmationCode = try #require(
+        securityTextField(
+          identifier: "AccountDeletion.ConfirmationToken",
+          placeholder: "Email confirmation code",
+          in: surface
+        )
+      )
+      confirmationCode.text = "local-fixture-code"
+      confirmationCode.sendActions(for: .editingChanged)
+
+      _ = try #require(
+        await revealSecurityElement(identifier: "AccountDeletion.ConfirmDelete", in: surface)
+      )
+      let deleteButton = try #require(
         await waitForSecurityElement(
-          identifier: "labyrinth-acknowledge-generated-recovery-code",
+          identifier: "AccountDeletion.ConfirmDelete",
           enabled: true,
           in: surface
         )
       )
-      #expect(acknowledge.object.accessibilityActivate())
+      #expect(deleteButton.object.accessibilityActivate())
 
-      var becameReady = false
-      for _ in 0..<120 {
-        await settleSecuritySurface(surface, passes: 1)
-        let nativeStatus = try? await coordinator.labyrinthStatus()
-        if appState.pendingMLSRecoveryCodeReceipt == nil,
-           nativeStatus?.recoveryNeedsAttention == false
-        {
-          becameReady = true
-          break
-        }
+      let warningVisible = await waitForSecuritySurface(in: surface) {
+        let warningText = securityLabels(in: surface).joined(separator: " ")
+        return warningText.localizedCaseInsensitiveContains("cannot validate the email code")
+          && warningText.localizedCaseInsensitiveContains("erase encrypted cloud backups first")
       }
-      #expect(becameReady)
-      securityScrollView(in: surface)?.setContentOffset(.zero, animated: false)
-      await settleSecuritySurface(surface)
+      #expect(warningVisible)
+      let warningPresentationSettled = await waitForSecuritySurface(in: surface) {
+        guard let presented = surface.controller.presentedViewController else { return false }
+        return presented.viewIfLoaded?.window != nil
+          && !presented.isBeingPresented
+          && presented.transitionCoordinator == nil
+      }
+      #expect(warningPresentationSettled)
       #expect(
-        !securityLabels(in: surface).contains {
-          $0.localizedCaseInsensitiveContains("Not Ready")
+        securityLabels(in: surface).contains {
+          $0.localizedCaseInsensitiveContains("I Understand the Risk")
         }
       )
-      #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: accountDid) == nil)
       #expect(SecuritySurfaceRefusalURLProtocol.attemptedWrites == 0)
       try captureSecuritySurface(
         surface,
-        name: "recovery-ready-after-native-ack",
-        detail: "The production button completed native acknowledgement before Keychain clearing; native attention is false and the durable receipt is absent."
+        name: "hosted-deletion-non-atomic-warning",
+        detail:
+          "Dedicated warning is visible before the irreversible action; the fixture activated no confirmation action and observed zero HTTP writes."
       )
-    } catch {
-      await coordinator.close()
-      throw error
     }
-    await coordinator.close()
-  }
 
-  @MainActor
-  private func makeSecuritySurfaceHost<Content: View>(
-    _ content: Content
-  ) throws -> SecuritySurfaceHost {
-    let scene = try #require(
-      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    )
-    return SecuritySurfaceHost(scene: scene, content: AnyView(content))
-  }
+    @Test("Recovery attention renders the durable code and becomes ready only after the real acknowledgement path")
+    @MainActor
+    func recoveryAttentionToSavedAcknowledgementHasSimulatorSurfaceProof() async throws {
+      let restoreAccessibility = AppAccessibility.enable()
+      defer { restoreAccessibility() }
+      try #require(ProcessInfo.processInfo.arguments.contains("--settings-ui-fixture"))
+      let startupManager = AppStateManager.shared
+      let startupIsIsolated =
+        startupManager.authentication.client == nil
+        && startupManager.authentication.state.userDID == nil
+        && !startupManager.authentication.state.isAuthenticating
+        && startupManager.lifecycle.appState == nil
+        && startupManager.lifecycle.userDID == nil
+      try #require(startupIsIsolated, "Settings fixture must not restore authentication or an app lifecycle")
+      try #require(SecuritySurfaceRefusalURLProtocol.install())
+      defer { SecuritySurfaceRefusalURLProtocol.uninstall() }
+      #if DEBUG
+        let previousNetworkProtocols = NetworkService.getNetworkTestProtocolClasses()
+        try #require(previousNetworkProtocols == nil)
+        NetworkService.setNetworkTestProtocolClasses([SecuritySurfaceRefusalURLProtocol.self])
+        defer { NetworkService.setNetworkTestProtocolClasses(previousNetworkProtocols) }
+      #endif
 
-  @MainActor
-  private func settleSecuritySurface(
-    _ host: SecuritySurfaceHost,
-    passes: Int = 12
-  ) async {
-    for _ in 0..<passes {
-      host.window.setNeedsLayout()
-      host.window.layoutIfNeeded()
-      host.controller.view.layoutIfNeeded()
-      try? await Task.sleep(for: .milliseconds(25))
-    }
-  }
+      let network = NativeArchiveMockNetwork.shared
+      network.reset()
+      defer { network.reset() }
+      let tempRoot = try makeTempStorageRoot()
+      defer { archiveTempDir(tempRoot) }
+      let accountDid = "did:plc:recoverysurfaceproofaaaa"
+      let deviceId = UUID().uuidString.lowercased()
+      try? AppState.clearPendingMLSRecoveryCodeReceipt(forDID: accountDid)
+      defer { try? AppState.clearPendingMLSRecoveryCodeReceipt(forDID: accountDid) }
 
-  @MainActor
-  private func securityDescendants(of view: UIView) -> [UIView] {
-    [view] + view.subviews.flatMap { securityDescendants(of: $0) }
-  }
+      let transport = PetrelPlatformTransport(
+        homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
+        homeDsDid: NativeArchiveMockNetwork.dsDid,
+        ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)),
+        actorDeviceId: deviceId,
+        httpOverride: { request in network.handle(request) }
+      )
+      let coordinator = try await MLSClientCoordinator.open(
+        config: CatbirdMlsClientConfig(
+          storageRoot: tempRoot.path,
+          accountDid: accountDid,
+          deviceId: deviceId,
+          homeDsDid: NativeArchiveMockNetwork.dsDid,
+          homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
+          pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)
+        ),
+        keystore: Wave0RecordingKeyStore(),
+        transport: transport
+      )
 
-  @MainActor
-  private func securityTextField(
-    identifier: String,
-    placeholder: String,
-    in host: SecuritySurfaceHost
-  ) -> UITextField? {
-    let fields = securityDescendants(of: host.window).compactMap { $0 as? UITextField }
-    return fields.first { $0.accessibilityIdentifier == identifier }
-      ?? fields.first { $0.placeholder == placeholder }
-  }
-
-  @MainActor
-  private func securityElements(in host: SecuritySurfaceHost) -> [AppAccessibility.Element] {
-    AppAccessibility.elements(in: host.controller.view)
-  }
-
-  @MainActor
-  private func securityLabels(in host: SecuritySurfaceHost) -> [String] {
-    let accessibilityLabels = securityElements(in: host).compactMap(\.label)
-    let nativeLabels = securityDescendants(of: host.window).compactMap(\.accessibilityLabel)
-    return Array(Set(accessibilityLabels + nativeLabels)).sorted()
-  }
-
-  @MainActor
-  private func waitForSecuritySurface(
-    in host: SecuritySurfaceHost,
-    predicate: @MainActor () -> Bool
-  ) async -> Bool {
-    for _ in 0..<120 {
-      await settleSecuritySurface(host, passes: 1)
-      if predicate() { return true }
-    }
-    return false
-  }
-
-  @MainActor
-  private func waitForSecurityElement(
-    identifier: String,
-    enabled: Bool? = nil,
-    in host: SecuritySurfaceHost
-  ) async -> AppAccessibility.Element? {
-    for _ in 0..<120 {
-      await settleSecuritySurface(host, passes: 1)
-      if let element = securityElements(in: host).first(where: { $0.identifier == identifier }) {
-        let isEnabled = !element.traits.contains(.notEnabled)
-        if enabled.map({ $0 == isEnabled }) ?? true {
-          return element
+      do {
+        _ = try await coordinator.enrollDevice(
+          grantedScopes: MLSAppGroupStorage.requiredSpacesScopes
+        )
+        let earlierCode = try await coordinator.setupRecoveryCodeWithReceipt()
+        let earlierReceipt = AppState.PendingMLSRecoveryCodeReceipt(
+          recoveryCode: earlierCode.code, accountDidHash: coordinator.accountDidHash,
+          recoveryGeneration: earlierCode.recoveryGeneration
+        )
+        let recoveryCode = try await coordinator.setupRecoveryCodeWithReceipt()
+        await #expect(throws: Error.self) {
+          _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: earlierCode.recoveryGeneration)
         }
+        let statusAfterMint = try await coordinator.labyrinthStatus()
+        #expect(statusAfterMint.recoveryGeneration == recoveryCode.recoveryGeneration)
+        #expect(!earlierReceipt.isCurrent(for: statusAfterMint))
+        #expect(statusAfterMint.recoveryNeedsAttention)
+
+        let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
+        let appState = AppState(userDID: accountDid, client: client)
+        defer { appState.cleanup() }
+        _ = try appState.retainGeneratedMLSRecoveryCode(
+          recoveryCode,
+          requiresDeviceSafetyConfirmation: false
+        )
+
+        var host: SecuritySurfaceHost?
+        defer { host?.close() }
+        let rendered = NavigationStack {
+          LabyrinthSettingsAndRestoreView(coordinator: coordinator)
+        }
+        .environment(startupManager)
+        .environment(appState)
+        let surface = try makeSecuritySurfaceHost(rendered)
+        host = surface
+
+        let attentionVisible = await waitForSecuritySurface(in: surface) {
+          securityLabels(in: surface).contains {
+            $0.localizedCaseInsensitiveContains("Not Ready")
+          }
+        }
+        #expect(attentionVisible)
+        try captureSecuritySurface(
+          surface,
+          name: "recovery-attention-not-ready",
+          detail: "The actual coordinator reports recovery attention and both recovery readiness rows render Not Ready."
+        )
+
+        let initialAcknowledge = try #require(
+          await revealSecurityElement(
+            identifier: "labyrinth-acknowledge-generated-recovery-code",
+            in: surface
+          )
+        )
+        #expect(initialAcknowledge.traits.contains(.notEnabled))
+        #expect(
+          securityLabels(in: surface).contains {
+            $0.localizedCaseInsensitiveContains("Save this 40-character recovery code")
+          }
+        )
+        try captureSecuritySurface(
+          surface,
+          name: "recovery-code-display-ack-disabled",
+          detail:
+            "The synthetic one-shot code is rendered by the production recovery view and acknowledgement stays disabled until two-group spot-check verification completes."
+        )
+
+        let continueToVerify = try #require(
+          await revealSecurityElement(
+            identifier: "labyrinth-continue-to-verify-recovery-code",
+            in: surface
+          )
+        )
+        #expect(continueToVerify.object.accessibilityActivate())
+        await settleSecuritySurface(surface)
+
+        #expect(
+          !securityElements(in: surface).contains {
+            $0.identifier == "labyrinth-generated-recovery-code"
+          }
+        )
+
+        _ = await revealSecurityElement(
+          identifier: "labyrinth-verify-recovery-code-first",
+          in: surface
+        )
+        _ = await revealSecurityElement(
+          identifier: "labyrinth-verify-recovery-code-second",
+          in: surface
+        )
+        let fieldsReady = await waitForSecuritySurface(in: surface) {
+          self.spotCheckVerificationFields(in: surface).count == 2
+        }
+        #expect(fieldsReady)
+
+        let codeGroups = RecoveryCodeFormatting.format10x4Groups(recoveryCode.code)
+        let verificationFields = spotCheckVerificationFields(in: surface)
+        #expect(verificationFields.count == 2)
+        for (field, groupNumber) in verificationFields {
+          #expect(codeGroups.indices.contains(groupNumber - 1))
+          field.text = codeGroups[groupNumber - 1].lowercased()
+          field.sendActions(for: .editingChanged)
+        }
+        await settleSecuritySurface(surface)
+
+        _ = try #require(
+          await revealSecurityElement(
+            identifier: "labyrinth-acknowledge-generated-recovery-code",
+            in: surface
+          )
+        )
+        try captureSecuritySurface(
+          surface,
+          name: "recovery-code-saved-acknowledgement-ready",
+          detail: "After matching both spot-check groups, the explicit save acknowledgement is enabled."
+        )
+        let acknowledge = try #require(
+          await waitForSecurityElement(
+            identifier: "labyrinth-acknowledge-generated-recovery-code",
+            enabled: true,
+            in: surface
+          )
+        )
+        #expect(acknowledge.object.accessibilityActivate())
+
+        var becameReady = false
+        for _ in 0..<120 {
+          await settleSecuritySurface(surface, passes: 1)
+          let nativeStatus = try? await coordinator.labyrinthStatus()
+          if appState.pendingMLSRecoveryCodeReceipt == nil,
+            nativeStatus?.recoveryNeedsAttention == false
+          {
+            becameReady = true
+            break
+          }
+        }
+        #expect(becameReady)
+        securityScrollView(in: surface)?.setContentOffset(.zero, animated: false)
+        await settleSecuritySurface(surface)
+        #expect(
+          !securityLabels(in: surface).contains {
+            $0.localizedCaseInsensitiveContains("Not Ready")
+          }
+        )
+        #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: accountDid) == nil)
+        #expect(SecuritySurfaceRefusalURLProtocol.attemptedWrites == 0)
+        try captureSecuritySurface(
+          surface,
+          name: "recovery-ready-after-native-ack",
+          detail:
+            "The production button completed native acknowledgement before Keychain clearing; native attention is false and the durable receipt is absent."
+        )
+      } catch {
+        await coordinator.close()
+        throw error
+      }
+      await coordinator.close()
+    }
+
+    @MainActor
+    private func makeSecuritySurfaceHost<Content: View>(
+      _ content: Content
+    ) throws -> SecuritySurfaceHost {
+      let scene = try #require(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+      )
+      return SecuritySurfaceHost(scene: scene, content: AnyView(content))
+    }
+
+    @MainActor
+    private func settleSecuritySurface(
+      _ host: SecuritySurfaceHost,
+      passes: Int = 12
+    ) async {
+      for _ in 0..<passes {
+        host.window.setNeedsLayout()
+        host.window.layoutIfNeeded()
+        host.controller.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(25))
       }
     }
-    return nil
-  }
 
-  @MainActor
-  private func securityScrollView(in host: SecuritySurfaceHost) -> UIScrollView? {
-    securityDescendants(of: host.controller.view)
-      .compactMap { $0 as? UIScrollView }
-      .filter { $0.contentSize.height > $0.bounds.height + 1 }
-      .max { $0.contentSize.height < $1.contentSize.height }
-  }
-
-  @MainActor
-  private func revealSecurityElement(
-    identifier: String,
-    in host: SecuritySurfaceHost
-  ) async -> AppAccessibility.Element? {
-    if let visible = securityElements(in: host).first(where: {
-      $0.identifier == identifier && host.window.bounds.intersects($0.frame)
-    }) {
-      return visible
+    @MainActor
+    private func securityDescendants(of view: UIView) -> [UIView] {
+      [view] + view.subviews.flatMap { securityDescendants(of: $0) }
     }
-    guard let scrollView = securityScrollView(in: host) else { return nil }
-    let maxOffset = max(
-      0,
-      scrollView.contentSize.height - scrollView.bounds.height
-        + scrollView.adjustedContentInset.bottom
-    )
-    var offset: CGFloat = 0
-    while offset <= maxOffset + 1 {
-      scrollView.setContentOffset(
-        CGPoint(x: scrollView.contentOffset.x, y: min(offset, maxOffset)),
-        animated: false
-      )
-      await settleSecuritySurface(host, passes: 2)
+
+    @MainActor
+    private func securityTextField(
+      identifier: String,
+      placeholder: String,
+      in host: SecuritySurfaceHost
+    ) -> UITextField? {
+      let fields = securityDescendants(of: host.window).compactMap { $0 as? UITextField }
+      return fields.first { $0.accessibilityIdentifier == identifier }
+        ?? fields.first { $0.placeholder == placeholder }
+    }
+
+    @MainActor
+    private func parseSpotCheckGroupNumber(from textField: UITextField) -> Int? {
+      let candidates = [
+        textField.placeholder,
+        textField.attributedPlaceholder?.string,
+        textField.accessibilityLabel
+      ].compactMap { $0 }
+      for candidate in candidates {
+        guard let range = candidate.range(of: "Group ") else { continue }
+        let digits = candidate[range.upperBound...].prefix { $0.isNumber }
+        if let number = Int(digits), (1...10).contains(number) {
+          return number
+        }
+      }
+      return nil
+    }
+
+    @MainActor
+    private func spotCheckVerificationFields(
+      in host: SecuritySurfaceHost
+    ) -> [(UITextField, Int)] {
+      securityDescendants(of: host.window)
+        .compactMap { $0 as? UITextField }
+        .compactMap { field in
+          guard let groupNumber = parseSpotCheckGroupNumber(from: field) else { return nil }
+          return (field, groupNumber)
+        }
+    }
+
+    @MainActor
+    private func securityElements(in host: SecuritySurfaceHost) -> [AppAccessibility.Element] {
+      AppAccessibility.elements(in: host.controller.view)
+    }
+
+    @MainActor
+    private func securityLabels(in host: SecuritySurfaceHost) -> [String] {
+      let accessibilityLabels = securityElements(in: host).compactMap(\.label)
+      let nativeLabels = securityDescendants(of: host.window).compactMap(\.accessibilityLabel)
+      return Array(Set(accessibilityLabels + nativeLabels)).sorted()
+    }
+
+    @MainActor
+    private func waitForSecuritySurface(
+      in host: SecuritySurfaceHost,
+      predicate: @MainActor () -> Bool
+    ) async -> Bool {
+      for _ in 0..<120 {
+        await settleSecuritySurface(host, passes: 1)
+        if predicate() { return true }
+      }
+      return false
+    }
+
+    @MainActor
+    private func waitForSecurityElement(
+      identifier: String,
+      enabled: Bool? = nil,
+      in host: SecuritySurfaceHost
+    ) async -> AppAccessibility.Element? {
+      for _ in 0..<120 {
+        await settleSecuritySurface(host, passes: 1)
+        if let element = securityElements(in: host).first(where: { $0.identifier == identifier }) {
+          let isEnabled = !element.traits.contains(.notEnabled)
+          if enabled.map({ $0 == isEnabled }) ?? true {
+            return element
+          }
+        }
+      }
+      return nil
+    }
+
+    @MainActor
+    private func securityScrollView(in host: SecuritySurfaceHost) -> UIScrollView? {
+      securityDescendants(of: host.controller.view)
+        .compactMap { $0 as? UIScrollView }
+        .filter { $0.contentSize.height > $0.bounds.height + 1 }
+        .max { $0.contentSize.height < $1.contentSize.height }
+    }
+
+    @MainActor
+    private func revealSecurityElement(
+      identifier: String,
+      in host: SecuritySurfaceHost
+    ) async -> AppAccessibility.Element? {
       if let visible = securityElements(in: host).first(where: {
         $0.identifier == identifier && host.window.bounds.intersects($0.frame)
       }) {
         return visible
       }
-      offset += 120
-    }
-    return nil
-  }
-
-  @MainActor
-  private func captureSecuritySurface(
-    _ host: SecuritySurfaceHost,
-    name: String,
-    detail: String
-  ) throws {
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    var drewHierarchy = false
-    let image = UIGraphicsImageRenderer(bounds: host.window.bounds, format: format).image { _ in
-      drewHierarchy = host.window.drawHierarchy(
-        in: host.window.bounds,
-        afterScreenUpdates: true
+      guard let scrollView = securityScrollView(in: host) else { return nil }
+      let maxOffset = max(
+        0,
+        scrollView.contentSize.height - scrollView.bounds.height
+          + scrollView.adjustedContentInset.bottom
       )
-    }
-    #expect(drewHierarchy)
-    let png = try #require(image.pngData())
-    Attachment.record(Array(png), named: "security-surface-\(name).png")
-
-    let elements = securityElements(in: host)
-      .prefix(80)
-      .map {
-        "id=\($0.identifier ?? ""); label=\($0.label ?? ""); traits=\($0.traits.rawValue); frame=\($0.frame)"
+      var offset: CGFloat = 0
+      while offset <= maxOffset + 1 {
+        scrollView.setContentOffset(
+          CGPoint(x: scrollView.contentOffset.x, y: min(offset, maxOffset)),
+          animated: false
+        )
+        await settleSecuritySurface(host, passes: 2)
+        if let visible = securityElements(in: host).first(where: {
+          $0.identifier == identifier && host.window.bounds.intersects($0.frame)
+        }) {
+          return visible
+        }
+        offset += 120
       }
-      .joined(separator: "\n")
-    let receipt = """
-    \(detail)
-    window=\(host.window.bounds)
-    refusalRequests=\(SecuritySurfaceRefusalURLProtocol.requestCount)
-    refusalWrites=\(SecuritySurfaceRefusalURLProtocol.attemptedWrites)
-    accessibility:
-    \(elements)
-    """
-    Attachment.record(
-      Array(receipt.utf8),
-      named: "security-surface-\(name)-receipt.txt"
-    )
-
-    if let directory = ProcessInfo.processInfo.environment["CATBIRD_SECURITY_SURFACE_DIR"] {
-      let output = URL(fileURLWithPath: directory, isDirectory: true)
-      try FileManager.default.createDirectory(
-        at: output,
-        withIntermediateDirectories: true
-      )
-      try png.write(
-        to: output.appendingPathComponent("security-surface-\(name).png"),
-        options: .atomic
-      )
-      try receipt.write(
-        to: output.appendingPathComponent("security-surface-\(name)-receipt.txt"),
-        atomically: true,
-        encoding: .utf8
-      )
+      return nil
     }
-  }
+
+    @MainActor
+    private func captureSecuritySurface(
+      _ host: SecuritySurfaceHost,
+      name: String,
+      detail: String
+    ) throws {
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      var drewHierarchy = false
+      let image = UIGraphicsImageRenderer(bounds: host.window.bounds, format: format).image { _ in
+        drewHierarchy = host.window.drawHierarchy(
+          in: host.window.bounds,
+          afterScreenUpdates: true
+        )
+      }
+      #expect(drewHierarchy)
+      let png = try #require(image.pngData())
+      Attachment.record(Array(png), named: "security-surface-\(name).png")
+
+      let elements = securityElements(in: host)
+        .prefix(80)
+        .map {
+          "id=\($0.identifier ?? ""); label=\($0.label ?? ""); traits=\($0.traits.rawValue); frame=\($0.frame)"
+        }
+        .joined(separator: "\n")
+      let receipt = """
+        \(detail)
+        window=\(host.window.bounds)
+        refusalRequests=\(SecuritySurfaceRefusalURLProtocol.requestCount)
+        refusalWrites=\(SecuritySurfaceRefusalURLProtocol.attemptedWrites)
+        accessibility:
+        \(elements)
+        """
+      Attachment.record(
+        Array(receipt.utf8),
+        named: "security-surface-\(name)-receipt.txt"
+      )
+
+      if let directory = ProcessInfo.processInfo.environment["CATBIRD_SECURITY_SURFACE_DIR"] {
+        let output = URL(fileURLWithPath: directory, isDirectory: true)
+        try FileManager.default.createDirectory(
+          at: output,
+          withIntermediateDirectories: true
+        )
+        try png.write(
+          to: output.appendingPathComponent("security-surface-\(name).png"),
+          options: .atomic
+        )
+        try receipt.write(
+          to: output.appendingPathComponent("security-surface-\(name)-receipt.txt"),
+          atomically: true,
+          encoding: .utf8
+        )
+      }
+    }
   #endif
 
   @Test("Retirement failures persist a fixed reason instead of server or credential-bearing error text")
@@ -2133,7 +2301,7 @@ struct MLSResurrectionWave0Tests {
         labyrinthDeviceKeyHex: nil,
         isCurrentDevice: true,
         unrecognized: false
-      ),
+      )
     ]
 
     var attempted: [String] = []
@@ -2204,15 +2372,19 @@ struct MLSResurrectionWave0Tests {
       self.entries = Set(entries)
     }
 
-    func contains(service: String, account: String) -> Bool {
+    func contains(service: String, account: String, dataProtection: Bool? = nil) -> Bool {
       lock.lock()
       defer { lock.unlock() }
-      return entries.contains { $0.service == service && $0.account == account }
+      return entries.contains {
+        $0.service == service
+          && $0.account == account
+          && (dataProtection == nil || $0.dataProtection == dataProtection)
+      }
     }
 
     func add(_ attributes: [String: Any]) -> OSStatus {
       guard let service = attributes[kSecAttrService as String] as? String,
-            let account = attributes[kSecAttrAccount as String] as? String
+        let account = attributes[kSecAttrAccount as String] as? String
       else { return errSecParam }
       let group = attributes[kSecAttrAccessGroup as String] as? String
       let dp = (attributes[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
@@ -2267,7 +2439,8 @@ struct MLSResurrectionWave0Tests {
     preservingCircleKeys: Bool
   ) throws {
     let fm = FileManager.default
-    let tempRoot = fm.temporaryDirectory.appendingPathComponent("catbird-a6-legacy-\(UUID().uuidString)", isDirectory: true)
+    let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+      "catbird-a6-legacy-\(UUID().uuidString)", isDirectory: true)
     let mlsSubdir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: tempRoot)
     try fm.createDirectory(at: mlsSubdir, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: tempRoot) }
@@ -2277,7 +2450,7 @@ struct MLSResurrectionWave0Tests {
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let aliceDID = "did:plc:alice"
-    let aliceBobSiblingDID = "did:plc:alice_bob"
+    let aliceBobSiblingDID = "did:plc:alicebob"
     let aliceExtraSiblingDID = "did:plc:aliceextra"
     let aliceHash = try MLSAppGroupStorage.accountDidHash(for: aliceDID)
     let siblingHash = try MLSAppGroupStorage.accountDidHash(for: aliceBobSiblingDID)
@@ -2288,12 +2461,13 @@ struct MLSResurrectionWave0Tests {
       tempRoot.appendingPathComponent("mls-state-did_plc_alice.sqlite-shm"),
       tempRoot.appendingPathComponent("MLS-did:plc:alice.db"),
       tempRoot.appendingPathComponent("MLS-did:plc:alice.db-journal"),
-      mlsSubdir.appendingPathComponent("epoch-checkpoints-did_plc_alice.db"),
+      mlsSubdir.appendingPathComponent("epoch-checkpoints-did_plc_alice.db")
     ]
     let siblingFiles = [
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite"),
+      tempRoot.appendingPathComponent("mls-state-did_plc_alicebob.sqlite-wal"),
       tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite"),
-      tempRoot.appendingPathComponent("mls-state-did_plc_alice_bob.sqlite-wal"),
-      tempRoot.appendingPathComponent("MLS-did:plc:aliceextra.db"),
+      tempRoot.appendingPathComponent("MLS-did:plc:aliceextra.db")
     ]
 
     for url in aliceLegacyFiles + siblingFiles {
@@ -2308,14 +2482,30 @@ struct MLSResurrectionWave0Tests {
 
     let mockKeychain = MockLegacyKeychainBackend(entries: [
       .init(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice", accessGroup: nil, dataProtection: false),
-      .init(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob", accessGroup: nil, dataProtection: false),
+      .init(
+        service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob", accessGroup: nil, dataProtection: false),
       .init(service: "MLS-did:plc:alice", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "MLS-did:plc:aliceextra", account: "signing-key", accessGroup: nil, dataProtection: false),
       .init(service: "mls-state-did_plc_alice", account: "ratchet", accessGroup: nil, dataProtection: true),
-      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil, dataProtection: false),
-      .init(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil, dataProtection: false),
-      .init(service: "blue.catbird.circles.keys", account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
-      .init(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends", accessGroup: nil, dataProtection: true),
+      .init(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil,
+        dataProtection: true),
+      .init(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", accessGroup: nil,
+        dataProtection: false),
+      .init(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil,
+        dataProtection: true),
+      .init(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", accessGroup: nil,
+        dataProtection: false),
+      .init(
+        service: "blue.catbird.circles.keys", account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends",
+        accessGroup: nil, dataProtection: true),
+      .init(
+        service: "blue.catbird.circles.keys",
+        account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends", accessGroup: nil,
+        dataProtection: true)
     ])
 
     let keystore = Wave0RecordingKeyStore()
@@ -2343,91 +2533,203 @@ struct MLSResurrectionWave0Tests {
     #expect(!mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice"))
     #expect(!mockKeychain.contains(service: "MLS-did:plc:alice", account: "signing-key"))
     #expect(!mockKeychain.contains(service: "mls-state-did_plc_alice", account: "ratchet"))
-    #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)"))
-    #expect(mockKeychain.contains(
-      service: "blue.catbird.circles.keys",
-      account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"
-    ) == preservingCircleKeys)
+    #expect(
+      !mockKeychain.contains(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: true))
+    #expect(
+      !mockKeychain.contains(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)", dataProtection: false))
+    #expect(
+      mockKeychain.contains(
+        service: "blue.catbird.circles.keys",
+        account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"
+      ) == preservingCircleKeys)
 
     #expect(mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob"))
     #expect(mockKeychain.contains(service: "MLS-did:plc:aliceextra", account: "signing-key"))
-    #expect(mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)"))
-    #expect(mockKeychain.contains(service: "blue.catbird.circles.keys", account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends"))
+    #expect(
+      mockKeychain.contains(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: true))
+    #expect(
+      mockKeychain.contains(
+        service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(siblingHash)", dataProtection: false))
+    #expect(
+      mockKeychain.contains(
+        service: "blue.catbird.circles.keys",
+        account: "\(aliceExtraSiblingDID)|at://\(aliceExtraSiblingDID)/blue.catbird.circle/friends"))
 
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(aliceHash).pid") == nil)
     #expect(defaults.string(forKey: "blue.catbird.mls.database-owner.\(siblingHash).pid") == "owner-sibling")
   }
+
+  @Test("clearErasedMLSDeviceID removes device-id from both Data Protection and legacy partitions")
+  func clearErasedMLSDeviceIDRemovesBothDataProtectionAndLegacyPartitions() throws {
+    final class DualPartitionDataKeychainBackend: KeychainBackend, @unchecked Sendable {
+      struct Key: Hashable {
+        let service: String
+        let account: String
+        let dataProtection: Bool
+      }
+
+      private let lock = NSLock()
+      private var storage: [Key: Data] = [:]
+
+      private func makeKey(_ dict: [String: Any]) -> Key? {
+        guard let service = dict[kSecAttrService as String] as? String,
+          let account = dict[kSecAttrAccount as String] as? String
+        else { return nil }
+        let dp = (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+        return Key(service: service, account: account, dataProtection: dp)
+      }
+
+      func seed(service: String, account: String, data: Data, dataProtection: Bool) {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] = data
+        }
+      }
+
+      func contains(service: String, account: String, dataProtection: Bool) -> Bool {
+        lock.withLock {
+          storage[Key(service: service, account: account, dataProtection: dataProtection)] != nil
+        }
+      }
+
+      func add(_ attributes: [String: Any]) -> OSStatus {
+        guard let key = makeKey(attributes),
+          let data = attributes[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          if storage[key] != nil { return errSecDuplicateItem }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) {
+        lock.withLock {
+          guard let key = makeKey(query), let data = storage[key] else {
+            return (errSecItemNotFound, nil)
+          }
+          return (errSecSuccess, data as NSData)
+        }
+      }
+
+      func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query),
+          let data = attributesToUpdate[kSecValueData as String] as? Data
+        else { return errSecParam }
+        return lock.withLock {
+          guard storage[key] != nil else { return errSecItemNotFound }
+          storage[key] = data
+          return errSecSuccess
+        }
+      }
+
+      func delete(_ query: [String: Any]) -> OSStatus {
+        guard let key = makeKey(query) else { return errSecParam }
+        return lock.withLock {
+          storage.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
+        }
+      }
+    }
+
+    let suiteName = "blue.catbird.tests.clear-device-id.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let accountDid = "did:plc:aliceeraseddevice000000"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+    let deviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let service = "blue.catbird.mls.test.clear-device-id.\(UUID().uuidString)"
+    let account = KeychainPlatformKeyStore.deviceIdAccount(for: didHash)
+
+    let backend = DualPartitionDataKeychainBackend()
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: true)
+    backend.seed(service: service, account: account, data: Data(deviceId.utf8), dataProtection: false)
+
+    let keystore = KeychainPlatformKeyStore(service: service, accessGroup: nil, backend: backend)
+    AppState.clearErasedMLSDeviceID(
+      for: accountDid,
+      expected: deviceId,
+      in: defaults,
+      keystore: keystore,
+      keychainBackend: backend
+    )
+
+    #expect(!backend.contains(service: service, account: account, dataProtection: true))
+    #expect(!backend.contains(service: service, account: account, dataProtection: false))
+  }
 }
 
 #if os(iOS)
-@MainActor
-private final class SecuritySurfaceHost {
-  let window: UIWindow
-  let controller: UIHostingController<AnyView>
-  private let previousKeyWindow: UIWindow?
+  @MainActor
+  private final class SecuritySurfaceHost {
+    let window: UIWindow
+    let controller: UIHostingController<AnyView>
+    private let previousKeyWindow: UIWindow?
 
-  init(scene: UIWindowScene, content: AnyView) {
-    previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
-    window = UIWindow(windowScene: scene)
-    window.frame = scene.screen.bounds
-    controller = UIHostingController(rootView: content)
-    window.rootViewController = controller
-    window.backgroundColor = .systemBackground
-    window.makeKeyAndVisible()
-  }
-
-  func close() {
-    window.endEditing(true)
-    window.isHidden = true
-    window.rootViewController = nil
-    previousKeyWindow?.makeKey()
-  }
-}
-
-private final class SecuritySurfaceRefusalURLProtocol: URLProtocol, @unchecked Sendable {
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var requests = 0
-  nonisolated(unsafe) private static var writes = 0
-
-  static func install() -> Bool {
-    lock.withLock {
-      requests = 0
-      writes = 0
+    init(scene: UIWindowScene, content: AnyView) {
+      previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+      window = UIWindow(windowScene: scene)
+      window.frame = scene.screen.bounds
+      controller = UIHostingController(rootView: content)
+      window.rootViewController = controller
+      window.backgroundColor = .systemBackground
+      window.makeKeyAndVisible()
     }
-    return URLProtocol.registerClass(Self.self)
+
+    func close() {
+      window.endEditing(true)
+      window.isHidden = true
+      window.rootViewController = nil
+      previousKeyWindow?.makeKey()
+    }
   }
 
-  static func uninstall() {
-    URLProtocol.unregisterClass(Self.self)
-  }
+  private final class SecuritySurfaceRefusalURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var requests = 0
+    nonisolated(unsafe) private static var writes = 0
 
-  static var requestCount: Int {
-    lock.withLock { requests }
-  }
-
-  static var attemptedWrites: Int {
-    lock.withLock { writes }
-  }
-
-  override class func canInit(with request: URLRequest) -> Bool {
-    ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
-  }
-
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-    request
-  }
-
-  override func startLoading() {
-    let method = (request.httpMethod ?? "GET").uppercased()
-    Self.lock.withLock {
-      Self.requests += 1
-      if !["GET", "HEAD"].contains(method) {
-        Self.writes += 1
+    static func install() -> Bool {
+      lock.withLock {
+        requests = 0
+        writes = 0
       }
+      return URLProtocol.registerClass(Self.self)
     }
-    client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
-  }
 
-  override func stopLoading() {}
-}
+    static func uninstall() {
+      URLProtocol.unregisterClass(Self.self)
+    }
+
+    static var requestCount: Int {
+      lock.withLock { requests }
+    }
+
+    static var attemptedWrites: Int {
+      lock.withLock { writes }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+      ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+      request
+    }
+
+    override func startLoading() {
+      let method = (request.httpMethod ?? "GET").uppercased()
+      Self.lock.withLock {
+        Self.requests += 1
+        if !["GET", "HEAD"].contains(method) {
+          Self.writes += 1
+        }
+      }
+      client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+    }
+
+    override func stopLoading() {}
+  }
 #endif

@@ -87,13 +87,13 @@ extension UIMenu {
 }
 
 extension UIAction {
-  /// A menu action with an SF Symbol and an optional destructive style.
+  /// A menu action with an SF Symbol, optional subtitle, and optional destructive style.
   static func postOption(
-    _ title: String, systemImage: String, destructive: Bool = false,
+    _ title: String, systemImage: String, subtitle: String? = nil, destructive: Bool = false,
     identifier: String? = nil, handler: @escaping () -> Void
   ) -> UIAction {
     let action = UIAction(
-      title: title, image: UIImage(systemName: systemImage),
+      title: title, subtitle: subtitle, image: UIImage(systemName: systemImage),
       attributes: destructive ? .destructive : []
     ) { _ in handler() }
     if let identifier { action.accessibilityIdentifier = identifier }

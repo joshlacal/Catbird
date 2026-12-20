@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import CatbirdShared
 import Petrel
 import SwiftUI
 
@@ -27,7 +28,7 @@ struct ThreadRowView: View {
   /// Author of the row's parent, shown as "in reply to" when the parent is not
   /// the row directly above.
   private let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let measureRole: MeasureRole?
@@ -40,7 +41,7 @@ struct ThreadRowView: View {
     row: ThreadRow,
     threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem?,
     parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     measureRole: MeasureRole? = nil,
@@ -123,6 +124,17 @@ struct ThreadRowView: View {
     case .tombstone:
       tombstoneContent
 
+    case .collapsedCycle(let collapsedCount):
+      CatbirdNotice(
+        tone: .warning,
+        title: Text(
+          "Circular reply chain collapsed",
+          comment: "Notice title when a cyclic or self-referential parent chain in a thread is collapsed."
+        ),
+        message: collapsedCycleMessage(count: collapsedCount)
+      )
+      .accessibilityIdentifier("thread.collapsedCycleNotice")
+
     case .readMore(let count, let target):
       Button {
         switch visibilityContext {
@@ -155,6 +167,13 @@ struct ThreadRowView: View {
       actionButton(title: "Show More Replies", loadingTitle: "Loading replies…", alignment: .center)
         .frame(maxWidth: .infinity)
 
+    case .automatedFunnelDisclosure(let count, let isExpanded):
+      ThreadAutomatedFunnelDisclosureRow(
+        count: count,
+        isExpanded: isExpanded,
+        onToggle: { onAction?() }
+      )
+
     case .anchor:
       EmptyView()
     }
@@ -162,6 +181,19 @@ struct ThreadRowView: View {
 
   private var tombstoneContent: ThreadTombstoneRow {
     ThreadTombstoneRow(threadItem: threadItem, path: $path, appState: appState)
+  }
+
+  private func collapsedCycleMessage(count: Int) -> Text {
+    if count <= 1 {
+      return Text(
+        "A self-referential parent post was collapsed so this thread can be viewed safely.",
+        comment: "Notice body when a single self-referential parent post in a thread is collapsed."
+      )
+    }
+    return Text(
+      "\(count) circular parent posts were collapsed so this thread can be viewed safely.",
+      comment: "Notice body when multiple cyclic parent posts in a thread are collapsed."
+    )
   }
 
   /// Extra hit area around compact text controls so they reach the 44pt minimum.
@@ -225,30 +257,59 @@ private struct ThreadReplyPostRow: View {
   let isReply: Bool
   let usesTreeGeometry: Bool
   let indentLevel: Int
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
+  @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
+  @Environment(\.moderationPolicy) private var moderationPolicy
+
+  private var activeSpamWarningLabels: [String] {
+    guard isReply else { return [] }
+    return AutomatedFunnelLabelPolicy.activeThreadSpamLabels(
+      post: itemPost.value.post,
+      policy: moderationPolicy,
+      viewerDID: appState.userDID
+    )
+  }
 
   var body: some View {
     let rootURI = threadRootURI(for: itemPost.value.post)
-    return PostView(
-      post: itemPost.value.post,
-      grandparentAuthor: showsReplyTarget ? parentAuthor?.value : nil,
-      isParentPost: false,
-      isSelectable: false,
-      path: $path,
-      appState: appState,
-      hasVisibleThreadContext: true,
-      avatarScale: usesTreeGeometry ? .tree : .regular,
-      visibilityContext: visibilityContext,
-      rootPostURI: rootURI,
-      rootAuthorDID: rootURI?.authority,
-      isReplyHiddenByThreadgate: itemPost.value.hiddenByThreadgate,
-      opThreadPostIndex: itemPost.value.opThreadPostIndex,
-      opThreadPostCount: itemPost.value.opThreadPostCount
-    )
-    .contentShape(Rectangle())
-    .onTapGesture {
+    let spamLabels = activeSpamWarningLabels
+    return VStack(alignment: .leading, spacing: Space.xs) {
+      if !spamLabels.isEmpty {
+        HStack(spacing: Space.xs) {
+          ForEach(spamLabels.prefix(2), id: \.self) { labelVal in
+            CatbirdBadge(
+              Text(AccountLabelPresentation.builtInName(labelVal)),
+              systemImage: "shield.lefthalf.filled",
+              tone: .warning
+            )
+          }
+        }
+        .padding(.leading, ThreadReplyGeometry.postAvatarLeadingInset)
+        .accessibilityIdentifier("thread.replySpamWarningBadge")
+      }
+      PostView(
+        post: itemPost.value.post,
+        grandparentAuthor: showsReplyTarget ? parentAuthor?.value : nil,
+        isParentPost: false,
+        isSelectable: false,
+        path: $path,
+        appState: appState,
+        hasVisibleThreadContext: true,
+        avatarScale: usesTreeGeometry ? .tree : .regular,
+        visibilityContext: visibilityContext,
+        rootPostURI: rootURI,
+        rootAuthorDID: rootURI?.authority,
+        isReplyHiddenByThreadgate: itemPost.value.hiddenByThreadgate,
+        opThreadPostIndex: itemPost.value.opThreadPostIndex,
+        opThreadPostCount: itemPost.value.opThreadPostCount
+      )
+    }
+    .catbirdAccessibleContainerAction(
+      CatbirdAccessibilityCopy.openPost,
+      isEnabled: !isReadOnlyPreview
+    ) {
       switch visibilityContext {
       case .public:
         path.append(NavigationDestination.post(itemPost.value.post.uri))
@@ -273,7 +334,7 @@ private struct ThreadReplyPostRow: View {
 /// A blocked, missing or unreadable thread item in place of a post.
 private struct ThreadTombstoneRow: View {
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>?
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -342,7 +403,7 @@ private struct ThreadBlockedTombstone: View {
   let relationship: BlockRelationship
   let authorDID: String
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -360,7 +421,7 @@ private struct ThreadBlockedTombstone: View {
 /// The not-found tombstone, in its own view so the tombstone's branches stay small.
 private struct ThreadNotFoundTombstone: View {
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
 
   var body: some View {
@@ -445,7 +506,7 @@ struct ThreadAnchorPostView: View {
   /// otherwise carry a copy of it.
   private let post: EquatableBox<AppBskyFeedDefs.PostView>
   let showsLineFromParent: Bool
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let opThreadPostIndex: Int?
@@ -454,7 +515,7 @@ struct ThreadAnchorPostView: View {
   init(
     post: AppBskyFeedDefs.PostView,
     showsLineFromParent: Bool,
-    path: Binding<NavigationPath>,
+    path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,

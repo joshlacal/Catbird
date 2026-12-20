@@ -1,3 +1,4 @@
+import CatbirdShared
 import AVFoundation
 import ImageIO
 import os
@@ -327,7 +328,7 @@ extension PostComposerViewModel {
     func preparePendingAudioVideo(_ videoURL: URL) async throws -> PreparedPendingAudioVideo {
         try Task.checkCancellation()
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+            forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
         ) else { throw ComposerEditingError.persistenceUnavailable }
         let directory = container.appendingPathComponent("SharedDrafts", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

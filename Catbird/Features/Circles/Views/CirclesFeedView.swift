@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import Petrel
 import PetrelCatbird
 import SwiftUI
@@ -19,7 +20,7 @@ struct CirclesFeedView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Binding var path: NavigationPath
+  @Binding var path: CatbirdNavigationPath
   @State private var model: CircleFeedModel?
   @State private var circles: [CircleSummary] = []
   @State private var isLoadingCircles = false
@@ -28,12 +29,12 @@ struct CirclesFeedView: View {
   @State private var selectedMode: ViewMode = .feed
   @State private var errorMessage: String?
   @State private var showingCreateCircleSheet = false
-  @State private var authGeneration: Int = 0
+  @State private var accessRecovery = CircleAccessRecoveryHelper()
   @AppStorage("circles.explainerDismissed") private var explainerDismissed = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
-  init(path: Binding<NavigationPath>) {
+  init(path: Binding<CatbirdNavigationPath>) {
     self._path = path
   }
 
@@ -68,19 +69,21 @@ struct CirclesFeedView: View {
     .navigationTitle("Circles")
     .modifier(CirclesInlineTitleModifier())
     .toolbar {
-      if model?.accessState == .active && !circles.isEmpty {
+      if model?.accessState == .active {
+        if !circles.isEmpty {
+          ToolbarItem(placement: .primaryAction) {
+            composeToolbarButton
+          }
+        }
         ToolbarItem(placement: .primaryAction) {
-          composeToolbarButton
+          Button {
+            showingCreateCircleSheet = true
+          } label: {
+            Image(systemName: "plus")
+          }
+          .accessibilityLabel("Create Circle")
+          .accessibilityHint("Opens sheet to create a new named Circle")
         }
-      }
-      ToolbarItem(placement: .primaryAction) {
-        Button {
-          showingCreateCircleSheet = true
-        } label: {
-          Image(systemName: "plus")
-        }
-        .accessibilityLabel("Create Circle")
-        .accessibilityHint("Opens sheet to create a new named Circle")
       }
     }
     .sheet(isPresented: $showingCreateCircleSheet) {
@@ -125,19 +128,37 @@ struct CirclesFeedView: View {
         try await newModel.load()
       } catch {
         if newModel.accountDID == appState.userDID && !newModel.isInvalidated {
-          errorMessage = error.localizedDescription
+          let typed = error as? CircleError
+          if newModel.accessState == .needsAuthorization || newModel.accessState == .expired {
+            if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
+              !authCoordinator.needsAuthorization(for: currentDID)
+            {
+              errorMessage = CircleManagementCopy.feedConsentNotAccepted
+            } else {
+              errorMessage = nil
+            }
+          } else {
+            Logger(subsystem: "blue.catbird", category: "CirclesFeed")
+              .error("Failed to load Circles feed: \(error.localizedDescription, privacy: .public)")
+            errorMessage =
+              typed?.userFacingMessage(
+                action: String(
+                  localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+              )
+              ?? UserFacingError.message(
+                for: error,
+                action: String(
+                  localized: "load your Circles", comment: "Action phrase when loading the Circles feed fails")
+              )
+          }
         }
       }
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
       if newModel.accessState == .active {
         await loadCircles()
-        return
       }
-      guard newModel.accessState == .needsAuthorization else { return }
-      await authorizeCircles(model: newModel)
-      if newModel.accessState == .active {
-        await loadCircles()
-      }
+      // Keep browser consent on the Authorize action. Merely restoring a
+      // previously selected tab must not start another authorization.
     }
   }
 
@@ -269,7 +290,9 @@ struct CirclesFeedView: View {
     CatbirdNotice(
       tone: .info,
       title: Text("Private feed for close friends"),
-      message: Text("Posts shared in a Circle are visible only to members you invite — separate from public Lists and encrypted group chats."),
+      message: Text(
+        "Posts shared in a Circle are visible only to members you invite — separate from public Lists and encrypted group chats."
+      ),
       actionTitle: circles.isEmpty ? nil : Text("Got It"),
       action: circles.isEmpty ? nil : { explainerDismissed = true }
     )
@@ -480,7 +503,16 @@ struct CirclesFeedView: View {
       await resolveOwnerHandles(for: circles, expectedDID: currentDID)
     } catch {
       guard appState.userDID == currentDID else { return }
-      circlesErrorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "CirclesFeed")
+        .error("Failed to list Circles: \(error.localizedDescription, privacy: .public)")
+      circlesErrorMessage =
+        (error as? CircleError)?.userFacingMessage(
+          action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+        )
+        ?? UserFacingError.message(
+          for: error,
+          action: String(localized: "load your Circles", comment: "Action phrase when listing Circles fails")
+        )
     }
   }
 
@@ -559,11 +591,18 @@ struct CirclesFeedView: View {
     ContentUnavailableView {
       Label("Access Expired", systemImage: "lock.badge.clock")
     } description: {
-      Text("Your session or access token for this Circle has expired. Reauthorize to continue.")
+      if let errorMessage {
+        Text(errorMessage)
+      } else if case .failed(let message) = authCoordinator.state {
+        Text(message)
+      } else {
+        Text("Your session or access token for this Circle has expired. Reauthorize to continue.")
+      }
     } actions: {
       Button("Reauthorize") {
         Task {
-          try? await model.load()
+          errorMessage = nil
+          await recoverAccess(model: model)
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
@@ -580,129 +619,21 @@ struct CirclesFeedView: View {
   }
 
   @MainActor
-  private func authorizeCircles(model: CircleFeedModel) async {
-    let currentDID = appState.userDID
-    guard !currentDID.isEmpty,
-          currentDID == model.accountDID,
-          !model.isInvalidated,
-          let did = try? DID(didString: currentDID) else { return }
-
-    authGeneration += 1
-    let generation = authGeneration
-
-    // 1. Gateway progressive scope upgrade: ensure Circle Spaces permission on gateway session.
-    // If already granted, ensureGatewayPermission returns immediately without prompting.
-    do {
-      try await appStateManager.authentication.ensureGatewayPermission(.circleSpaces) { authURL in
-        if #available(iOS 17.4, macOS 14.4, *) {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-            preferredBrowserSession: .shared,
-            additionalHeaderFields: [:]
-          )
-        } else {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callbackURLScheme: "catbird",
-            preferredBrowserSession: .shared
-          )
-        }
-      }
-    } catch is CancellationError {
-      // User dismissed the consent sheet; leave retryable and do not mark as failure
-      return
-    } catch let error as GatewayPermissionError where error == .cancelled {
-      // User dismissed the consent sheet; leave retryable and do not mark as failure
-      return
-    } catch let error as GatewayPermissionError where error == .stateChanged {
-      // Account switched during flow; do not set error on stale account
-      return
-    } catch {
-      guard generation == authGeneration,
-            appState.userDID == currentDID,
-            AppStateManager.shared.lifecycle.userDID == currentDID,
-            !model.isInvalidated,
-            model.accountDID == currentDID else {
-        return
-      }
-      errorMessage = error.localizedDescription
-      return
-    }
-
-    // Account / generation fence check after gateway upgrade
-    guard generation == authGeneration,
-          appState.userDID == currentDID,
-          AppStateManager.shared.lifecycle.userDID == currentDID,
-          !model.isInvalidated,
-          model.accountDID == currentDID else {
-      return
-    }
-
-    // If gateway upgrade granted access, reload the model first to see if access is now active.
-    // If model reload succeeds, do NOT unnecessarily prompt AppView again.
-    do {
-      try await model.load()
-    } catch {
-      if generation == authGeneration,
-         appState.userDID == currentDID,
-         !model.isInvalidated,
-         model.accountDID == currentDID {
-        errorMessage = error.localizedDescription
-      }
-    }
-
-    // Account / generation fence check after model reload
-    guard generation == authGeneration,
-          appState.userDID == currentDID,
-          AppStateManager.shared.lifecycle.userDID == currentDID,
-          !model.isInvalidated,
-          model.accountDID == currentDID else {
-      return
-    }
-
-    // If reload succeeded and accessState is active, we are done!
-    guard model.accessState == .needsAuthorization else {
-      if model.accessState == .active {
-        errorMessage = nil
-      }
-      return
-    }
-
-    // 2. AppView authorization: if AppView still needs user consent, authorize it.
-    if authCoordinator.needsAuthorization(for: currentDID) {
-      await authCoordinator.authorize(did: did, using: webAuthenticationSession)
-    }
-
-    // Account / generation fence check after AppView authorization
-    guard generation == authGeneration,
-          appState.userDID == currentDID,
-          AppStateManager.shared.lifecycle.userDID == currentDID,
-          !model.isInvalidated,
-          model.accountDID == currentDID else {
-      return
-    }
-
-    if authCoordinator.state == .authorized {
-      do {
-        try await model.load()
-        if model.accessState == .active {
-          errorMessage = nil
-        }
-      } catch {
-        if generation == authGeneration,
-           appState.userDID == currentDID,
-           !model.isInvalidated,
-           model.accountDID == currentDID {
-          let typed = error as? CircleError
-          if (typed == .authRequired || typed == .notAuthorized),
-             !authCoordinator.needsAuthorization(for: currentDID) {
-            errorMessage = CircleManagementCopy.feedConsentNotAccepted
-          } else {
-            errorMessage = error.localizedDescription
-          }
-        }
-      }
+  private func recoverAccess(model: CircleFeedModel) async {
+    let outcome = await accessRecovery.recover(
+      model: model,
+      appState: appState,
+      appStateManager: appStateManager,
+      webAuthenticationSession: webAuthenticationSession
+    )
+    switch outcome {
+    case .recovered:
+      errorMessage = nil
+      await loadCircles()
+    case .failed(let message):
+      errorMessage = message
+    case .cancelled, .stale:
+      break
     }
   }
 
@@ -727,11 +658,10 @@ struct CirclesFeedView: View {
       Button("Authorize") {
         Task {
           errorMessage = nil
-          await authorizeCircles(model: model)
+          await recoverAccess(model: model)
         }
       }
       .buttonStyle(.catbird(.primary, size: .md))
-      .disabled(authCoordinator.state == .authorizing)
       .accessibilityIdentifier("circles.authorizeAppView")
     }
   }
@@ -746,7 +676,7 @@ struct CirclesFeedView: View {
 
   @ViewBuilder
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
-    errorBanner(message: error.localizedDescription, model: model)
+    errorBanner(message: error.userFacingMessage(), model: model)
   }
 
   @ViewBuilder
@@ -770,9 +700,9 @@ struct CirclesFeedView: View {
 private struct CirclesInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

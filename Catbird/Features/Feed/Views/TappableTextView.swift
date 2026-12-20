@@ -232,6 +232,7 @@ extension String {
     }
 }
 
+#if DEBUG
 #Preview("Tappable Text") {
   VStack(spacing: 16) {
     TappableTextView(attributedString: AttributedString("Hello world! This is a sample post with some text content."))
@@ -240,3 +241,4 @@ extension String {
   .padding()
   .previewWithAuthenticatedState()
 }
+#endif

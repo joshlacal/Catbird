@@ -1,5 +1,8 @@
 import CatbirdMLSCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - Request
 
@@ -11,6 +14,32 @@ struct MLSChatImageViewerRequest {
   let thumbnail: PlatformImage
   let imageEmbed: MLSImageEmbed
   let conversationID: String?
+  #if os(iOS)
+  /// Resolves the live UIKit view backing the tapped chat image for a zoom transition.
+  let zoomSource: NativeRowMediaZoomSource?
+
+  init(
+    thumbnail: PlatformImage,
+    imageEmbed: MLSImageEmbed,
+    conversationID: String?,
+    zoomSource: NativeRowMediaZoomSource? = nil
+  ) {
+    self.thumbnail = thumbnail
+    self.imageEmbed = imageEmbed
+    self.conversationID = conversationID
+    self.zoomSource = zoomSource
+  }
+  #else
+  init(
+    thumbnail: PlatformImage,
+    imageEmbed: MLSImageEmbed,
+    conversationID: String?
+  ) {
+    self.thumbnail = thumbnail
+    self.imageEmbed = imageEmbed
+    self.conversationID = conversationID
+  }
+  #endif
 }
 
 // MARK: - Tap Policy

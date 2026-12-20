@@ -3,8 +3,22 @@
 set -euo pipefail
 umask 077
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
-[[ $# == 3 && "$1" == --upload && "${CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD:-}" == 1 ]] ||
-  refuse 'Manual opt-in required: CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD=1 upload-glitchtip-symbols.sh --upload /Release/Catbird.app /matching.dSYM/Contents/Resources/DWARF/Catbird'
+mode=""
+app=""
+dwarf=""
+report_path=""
+if [[ $# -eq 3 && ( "$1" == "--upload" || "$1" == "--upload-and-verify" ) ]]; then
+  mode="$1"
+  app="$2"
+  dwarf="$3"
+elif [[ $# -eq 5 && "$1" == "--upload-and-verify" && "$4" == "--report" ]]; then
+  mode="$1"
+  app="$2"
+  dwarf="$3"
+  report_path="$5"
+fi
+[[ -n "$mode" && "${CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD:-}" == 1 ]] ||
+  refuse 'Manual opt-in required: CATBIRD_GLITCHTIP_MANUAL_SYMBOL_UPLOAD=1 upload-glitchtip-symbols.sh --upload|--upload-and-verify /Release/Catbird.app /matching.dSYM/Contents/Resources/DWARF/Catbird [--report /path/report.json]'
 [[ -z "${XCODE_VERSION_ACTUAL:-}${XCODE_PRODUCT_BUILD_VERSION:-}${PROJECT_FILE_PATH:-}${TARGET_BUILD_DIR:-}" ]] ||
   refuse 'Refusing an Xcode build environment; symbol upload is a separate manual action.'
 : "${SENTRY_URL:?Supply the approved GlitchTip base URL without credentials}"
@@ -88,6 +102,15 @@ unset SENTRY_DSN
 if ! sentry-cli --url "$SENTRY_URL" debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" \
   --type dsym --no-sources --wait "$dwarf" > "$scratch/upload.stdout" 2> "$scratch/upload.stderr"; then
   refuse 'Symbol upload failed. Command output is withheld because it may include sensitive routing details.'
+fi
+if [[ "$mode" == "--upload-and-verify" ]]; then
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  verify_args=(--dwarfdump-file "$scratch/symbols")
+  if [[ -n "$report_path" ]]; then
+    verify_args+=(--report "$report_path")
+  fi
+  python3 "$script_dir/verify_glitchtip_symbols.py" "${verify_args[@]}"
+  exit 0
 fi
 printf '%s\n' 'Upload command returned; server readiness remains UNVERIFIED. Independently confirm assembled UUID, architecture, and artifact identity before triggering any crash. No event was sent by this script.'
 # Deliberately nonzero: a successful CLI exit alone must never be treated as qualification.

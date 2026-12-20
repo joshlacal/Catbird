@@ -28,8 +28,7 @@ struct FeedProductPageView: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedProductPageView")
 
   private enum PreviewDisplayStyle: String, CaseIterable, Identifiable {
-    case grid
-    case list
+    case grid, list
     var id: String { rawValue }
   }
 
@@ -38,9 +37,7 @@ struct FeedProductPageView: View {
     return base + (liked ? 1 : 0)
   }
 
-  private var category: FeedDiscoveryCategory? {
-    FeedDiscoveryCategoryClassifier.primaryCategory(for: feed)
-  }
+  private var category: FeedDiscoveryCategory? { FeedDiscoveryCategoryClassifier.primaryCategory(for: feed) }
 
   private var shareURL: URL? {
     guard let rkey = feed.uri.recordKey else { return nil }
@@ -233,7 +230,7 @@ extension FeedProductPageView {
         )
         .padding(.horizontal, 16)
       case .failed(let message):
-        FeedDiscoveryRetryView(message: message) { retryGeneration += 1 }
+        ErrorStateView(message: message, style: .compact, retryAction: { retryGeneration += 1 })
           .padding(.horizontal, 16)
       case .loaded:
         switch previewStyle {
@@ -243,7 +240,11 @@ extension FeedProductPageView {
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(preview.posts, id: \.id) { post in
               VStack(spacing: 0) {
-                EnhancedFeedPost(feedViewPost: post, path: $path, isReadOnly: true)
+                EnhancedFeedPost(
+                  feedViewPost: post,
+                  path: CatbirdNavigationPath.bridging(to: $path),
+                  isReadOnly: true
+                )
                   .padding(.horizontal, 8)
                 Divider()
               }

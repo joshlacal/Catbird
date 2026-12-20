@@ -192,7 +192,12 @@ struct ChatCheckupView: View {
   private func perform(_ action: ChatCheckupAction) {
     switch action {
     case .turnOnChat:
-      Task { @MainActor in await model.turnOnChat(appState: appState) }
+      let session = webAuthenticationSession
+      Task { @MainActor in
+        await model.turnOnChat(appState: appState) { authURL in
+          try await session.presentEncryptedChatConsent(authURL)
+        }
+      }
     case .allowAccess:
       let session = webAuthenticationSession
       Task { @MainActor in
@@ -381,9 +386,11 @@ private struct InlineTitleModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("Chat Checkup") {
   NavigationStack {
     ChatCheckupView()
   }
   .previewWithAuthenticatedState()
 }
+#endif

@@ -112,7 +112,6 @@ struct AuthenticationManagerActualTests {
     func testBiometricProperties() {
         let authManager = createTestAuthManager()
         
-        #expect(!authManager.biometricAuthEnabled, "Biometric auth should be disabled initially")
         #expect(authManager.biometricType == .none, "Biometric type should be none initially")
         #expect(authManager.lastBiometricError == nil, "Should have no biometric error initially")
     }
@@ -156,7 +155,7 @@ struct AuthenticationManagerActualTests {
                     _ = authManager.handle
                     _ = authManager.availableAccounts
                     _ = authManager.isSwitchingAccount
-                    _ = authManager.biometricAuthEnabled
+                    _ = authManager.biometricType
                 }
             }
         }
@@ -193,18 +192,6 @@ struct AuthenticationManagerActualTests {
         // The actual biometric availability depends on the device/simulator
         // We just test that the method completes
         #expect(true, "Biometric configuration should complete")
-    }
-    
-    // MARK: - Quick Authentication Tests
-    
-    @Test("Quick authentication check works")
-    @MainActor
-    func testQuickAuthenticationCheck() async {
-        let authManager = createTestAuthManager()
-        
-        // Should return true if biometric auth is not enabled
-        let result = await authManager.quickAuthenticationCheck()
-        #expect(result == true, "Should allow access when biometric auth is disabled")
     }
     
     // MARK: - Current Account Info Tests

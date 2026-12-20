@@ -15,18 +15,32 @@ struct StreamplaceVideoListView: View {
         if service.isLoading && service.videos.isEmpty {
           ProgressView("Loading videos…")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage = service.errorMessage, service.videos.isEmpty {
-          ContentUnavailableStateView(
-            title: String(localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
-            description: errorMessage,
-            systemImage: "wifi.exclamationmark",
-            actionTitle: String(localized: "Try Again", comment: "Retry button title")
-          ) {
-            Task {
-              service.reset()
-              await service.loadVideos(forDID: userDID)
+        } else if let loadError = service.loadError, service.videos.isEmpty {
+          ErrorStateView(
+            error: loadError,
+            title: String(
+              localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
+            action: String(
+              localized: "load videos", comment: "Action phrase for error message when Streamplace videos fail to load"),
+            retryAction: {
+              Task {
+                service.reset()
+                await service.loadVideos(forDID: userDID)
+              }
             }
-          }
+          )
+        } else if let errorMessage = service.errorMessage, service.videos.isEmpty {
+          ErrorStateView(
+            message: errorMessage,
+            title: String(localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
+            style: .fullScreen,
+            retryAction: {
+              Task {
+                service.reset()
+                await service.loadVideos(forDID: userDID)
+              }
+            }
+          )
         } else if service.videos.isEmpty {
           emptyState
         } else {
@@ -57,9 +71,7 @@ struct StreamplaceVideoListView: View {
     #if os(iOS)
     .fullScreenCover(item: $selectedVideo) { video in
       StreamplaceVideoPlayerView(video: video)
-        .if_iOS18 { view in
-          view.navigationTransition(.zoom(sourceID: video.id, in: videoTransition))
-        }
+        .navigationTransition(.zoom(sourceID: video.id, in: videoTransition))
     }
     #else
     .sheet(item: $selectedVideo) { video in
@@ -77,9 +89,7 @@ struct StreamplaceVideoListView: View {
           .onTapGesture {
             selectedVideo = video
           }
-          .if_iOS18 { view in
-            view.matchedTransitionSource(id: video.id, in: videoTransition)
-          }
+          .matchedTransitionSource(id: video.id, in: videoTransition)
           .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
           .listRowBackground(Color.clear)
           .onAppear {
@@ -117,18 +127,5 @@ struct StreamplaceVideoListView: View {
       Spacer()
     }
     .frame(maxWidth: .infinity, minHeight: 300)
-  }
-}
-
-// MARK: - iOS 18 conditional modifier
-
-private extension View {
-  @ViewBuilder
-  func if_iOS18<Content: View>(@ViewBuilder transform: (Self) -> Content) -> some View {
-    if #available(iOS 18.0, *) {
-      transform(self)
-    } else {
-      self
-    }
   }
 }

@@ -89,7 +89,7 @@ struct ChatTranscriptRowMotion<Item: Hashable> {
     // No cross-fade picture while the person is scrolling: a still image of
     // the old position laid over moving rows reads as a ghost.
     let isScrolling = collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
-    let snapshot = UIAccessibility.isReduceMotionEnabled && collectionView.window != nil && !isScrolling
+    let snapshot = CatbirdUIMotion.isReduceMotionEnabled && collectionView.window != nil && !isScrolling
       ? collectionView.snapshotView(afterScreenUpdates: false)
       : nil
     return Self(positions: positions, crossfadeSnapshot: snapshot)

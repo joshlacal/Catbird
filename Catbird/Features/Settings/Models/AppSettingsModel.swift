@@ -1,3 +1,4 @@
+import CatbirdShared
 import CatbirdMacros
 import Foundation
 import SwiftData
@@ -24,7 +25,7 @@ final class AppSettingsModel {
     // Legacy singleton ID (used for migration from shared row)
     static let legacySharedId = "app_settings"
 
-    private static let appGroupSuiteName = "group.blue.catbird.shared"
+    private static let appGroupSuiteName = AppGroupConstants.suiteName
     private static let activeSettingsAccountDIDKey = "lastActiveSettingsAccountDID"
 
     /// Per-account settings ID
@@ -239,6 +240,7 @@ final class AppSettingsModel {
     var useInAppBrowser: Bool = true
     var showTrendingTopics: Bool = true
     var showTrendingVideos: Bool = true
+    var trendingTopicsSource: String = "communities"
     
     // Thread Preferences (local-only overrides)
     var threadSortOrder: String = "hot"

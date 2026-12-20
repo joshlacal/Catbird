@@ -574,7 +574,7 @@ struct CategoryCardView: View {
                     }
                 }
                 .frame(height: 100) // Slightly taller for better proportions
-                .cornerRadius(12)
+        .catbirdClip(.md)
                 .clipped()
                 
                 Text(category.name)

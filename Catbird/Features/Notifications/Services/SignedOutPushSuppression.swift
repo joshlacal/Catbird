@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import os.log
 
@@ -20,14 +21,14 @@ enum SignedOutPushSuppression {
     case signedIn(accountDID: String)
   }
 
-  static let appGroupSuiteName = "group.blue.catbird.shared"
+  static let appGroupSuiteName = AppGroupConstants.suiteName
   /// The active account as push suppression sees it, published only by `publish`. Kept apart
   /// from `activeAccountDID`, which the widgets and App Intents read as "an account is signed in"
   /// and which `writeAccountsToAppGroup` removes on sign-out.
-  static let pushActiveAccountDIDKey = "pushActiveAccountDID"
-  static let signedOutKey = "signedOutForPush"
-  static let sessionEndedAccountDIDsKey = "sessionEndedPushAccountDIDs"
-  static let sessionEndedAccountLimit = 16
+  static let pushActiveAccountDIDKey = SignedOutPushSuppressionKeys.pushActiveAccountDID
+  static let signedOutKey = SignedOutPushSuppressionKeys.signedOut
+  static let sessionEndedAccountDIDsKey = SignedOutPushSuppressionKeys.sessionEndedAccountDIDs
+  static let sessionEndedAccountLimit = SignedOutPushSuppressionKeys.sessionEndedAccountLimit
 
   private static let logger = Logger(
     subsystem: "blue.catbird", category: "SignedOutPushSuppression")

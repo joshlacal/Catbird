@@ -254,22 +254,38 @@ struct TileResourceLoaderAndResolverTests {
 
   @Test("Checks cross-author block before touching third-party PDS")
   func resolverChecksCrossAuthorBlockBeforeTouchingPDS() async throws {
+    // 1. Blocked did:plc author must perform zero third-party PDS fetches
+    //    and cancel any speculative in-flight did:plc PDS resolution.
     let pdsCounter = FetchCounter()
-    let didToPDSCounter = FetchCounter()
+    let plcCancelled = ToggleBox(false)
+    let plcStartedGate = TestAsyncGate()
 
-    let identity = MockTileIdentityResolver(
+    let plcIdentity = MockTileIdentityResolver(
       handleMap: [:],
       pdsMap: ["did:plc:tileauthor": URL(string: "https://pds.tileauthor.example")!],
-      onResolvePDS: { await didToPDSCounter.increment() }
+      onResolvePDS: {
+        plcStartedGate.enter()
+        do {
+          try await Task.sleep(for: .seconds(5))
+        } catch is CancellationError {
+          await plcCancelled.set(true)
+          throw CancellationError()
+        } catch {}
+      }
     )
-    let moderation = MockTileModerationChecker(result: .blocked(reason: "Tile from blocked account"))
+    let moderation = MockTileModerationChecker(
+      result: .blocked(reason: "Tile from blocked account"),
+      onCheck: {
+        await plcStartedGate.waitUntilEntered()
+      }
+    )
     let fetcher = MockTileRecordFetcher(
       record: makeSampleRecord(),
       onFetch: { await pdsCounter.increment() }
     )
 
     let resolver = TileRecordResolver(
-      identityResolver: identity,
+      identityResolver: plcIdentity,
       moderationChecker: moderation,
       recordFetcher: fetcher
     )
@@ -286,7 +302,36 @@ struct TileResourceLoaderAndResolverTests {
     }
 
     #expect(await pdsCounter.value() == 0)
-    #expect(await didToPDSCounter.value() == 0)
+    // Allow cancellation propagation on the background speculative task
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(await plcCancelled.get() == true)
+
+    // 2. Blocked did:web author must perform zero DID lookups AND zero PDS fetches.
+    let didWebRecordCounter = FetchCounter()
+    let didWebToPDSCounter = FetchCounter()
+    let didWebIdentity = MockTileIdentityResolver(
+      handleMap: [:],
+      pdsMap: ["did:web:blocked.example": URL(string: "https://pds.blocked.example")!],
+      onResolvePDS: { await didWebToPDSCounter.increment() }
+    )
+    let didWebResolver = TileRecordResolver(
+      identityResolver: didWebIdentity,
+      moderationChecker: MockTileModerationChecker(result: .blocked(reason: "Tile from blocked account")),
+      recordFetcher: MockTileRecordFetcher(record: makeSampleRecord(), onFetch: { await didWebRecordCounter.increment() })
+    )
+
+    let didWebRef = TileReference(authority: .did("did:web:blocked.example"), rkey: "3m124")
+    await #expect(throws: TileResolveError.blockedAuthor("Tile from blocked account")) {
+      _ = try await didWebResolver.resolve(
+        didWebRef,
+        client: nil,
+        moderationPolicy: .failClosed,
+        enclosingAuthorDID: "did:plc:postauthor",
+        bypassWarning: false
+      )
+    }
+    #expect(await didWebToPDSCounter.value() == 0)
+    #expect(await didWebRecordCounter.value() == 0)
 
     // Also verify DefaultTileAuthorModerationChecker.evaluate handles viewer.blocking & blockedBy
     let blockingProfile = AppBskyActorDefs.ProfileViewDetailed(
@@ -318,6 +363,273 @@ struct TileResourceLoaderAndResolverTests {
     } else {
       Issue.record("Expected .blocked for viewer.blockedBy == true")
     }
+  }
+
+  @Test("Overlaps moderation preflight with did:plc PDS resolution while keeping did:web sequential")
+  func resolverOverlapsDidPLCAndSerializesDidWeb() async throws {
+    // Part A: did:plc overlaps moderation preflight and resolveDIDToPDSURL.
+    let moderationGate = TestAsyncGate()
+    let pdsGate = TestAsyncGate()
+
+    let plcIdentity = MockTileIdentityResolver(
+      handleMap: [:],
+      pdsMap: ["did:plc:overlap": URL(string: "https://pds.overlap.example")!],
+      onResolvePDS: {
+        await pdsGate.wait()
+      }
+    )
+    let plcModeration = MockTileModerationChecker(
+      result: .allow,
+      onCheck: {
+        await moderationGate.wait()
+      }
+    )
+    let plcResolver = TileRecordResolver(
+      identityResolver: plcIdentity,
+      moderationChecker: plcModeration,
+      recordFetcher: MockTileRecordFetcher(record: makeSampleRecord())
+    )
+
+    let plcTask = Task {
+      try await plcResolver.resolve(
+        TileReference(authority: .did("did:plc:overlap"), rkey: "3m901"),
+        client: nil,
+        moderationPolicy: .failClosed,
+        enclosingAuthorDID: "did:plc:other"
+      )
+    }
+
+    // Both must enter before either is released, proving true concurrent execution.
+    await moderationGate.waitUntilEntered()
+    await pdsGate.waitUntilEntered()
+    moderationGate.open()
+    pdsGate.open()
+
+    let resolvedPLC = try await plcTask.value
+    #expect(resolvedPLC.authorDID == "did:plc:overlap")
+
+    // Part B: did:web must wait for moderation preflight to finish before resolving DID document.
+    let webModerationGate = TestAsyncGate()
+    let webPDSCounter = FetchCounter()
+    let webIdentity = MockTileIdentityResolver(
+      handleMap: [:],
+      pdsMap: ["did:web:serial.example": URL(string: "https://pds.serial.example")!],
+      onResolvePDS: {
+        await webPDSCounter.increment()
+      }
+    )
+    let webModeration = MockTileModerationChecker(
+      result: .allow,
+      onCheck: {
+        await webModerationGate.wait()
+      }
+    )
+    let webResolver = TileRecordResolver(
+      identityResolver: webIdentity,
+      moderationChecker: webModeration,
+      recordFetcher: MockTileRecordFetcher(record: makeSampleRecord())
+    )
+
+    let webTask = Task {
+      try await webResolver.resolve(
+        TileReference(authority: .did("did:web:serial.example"), rkey: "3m902"),
+        client: nil,
+        moderationPolicy: .failClosed,
+        enclosingAuthorDID: "did:plc:other"
+      )
+    }
+
+    await webModerationGate.waitUntilEntered()
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(await webPDSCounter.value() == 0, "did:web must not resolve DID document before moderation preflight completes")
+
+    webModerationGate.open()
+    let resolvedWeb = try await webTask.value
+    #expect(resolvedWeb.authorDID == "did:web:serial.example")
+    #expect(await webPDSCounter.value() == 1)
+  }
+
+  @Test("Memory hits complete immediately while slow disk read, SHA-256 verification, or disk write runs off-actor")
+  func loaderServesMemoryHitsConcurrentlyWithSlowDiskAndHashWork() async throws {
+    let cacheDir = try makeTempCacheDir()
+    defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+    let memBlob = Data("fast memory hit blob".utf8)
+    let readBlob = Data("slow disk read blob".utf8)
+    let hashBlob = Data("slow sha256 verify blob".utf8)
+    let writeBlob = Data("slow disk write blob".utf8)
+
+    let memCID = CID.fromBlob(memBlob).string
+    let readCID = CID.fromBlob(readBlob).string
+    let hashCID = CID.fromBlob(hashBlob).string
+    let writeCID = CID.fromBlob(writeBlob).string
+
+    let blobsByCID = [
+      memCID: memBlob,
+      readCID: readBlob,
+      hashCID: hashBlob,
+      writeCID: writeBlob
+    ]
+    let pdsURL = try #require(URL(string: "https://pds.example.com"))
+
+    let baseDisk = TileBlobDiskCache(directory: cacheDir)
+    await baseDisk.write(readBlob, cid: readCID)
+
+    let readGate = TestAsyncGate()
+    let writeGate = TestAsyncGate()
+    let verifyGate = TestAsyncGate()
+
+    let spyDisk = SpyTileBlobDiskStorage(
+      wrapping: baseDisk,
+      pausedReadCID: readCID,
+      readGate: readGate,
+      pausedWriteCID: writeCID,
+      writeGate: writeGate
+    )
+
+    let loader = TileResourceLoader(
+      cacheDirectory: cacheDir,
+      maxBlobBytes: 1024 * 1024,
+      maxCacheBytes: 1024 * 1024,
+      fetcher: { url in
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let cid = components?.queryItems?.first(where: { $0.name == "cid" })?.value ?? ""
+        guard let data = blobsByCID[cid] else { throw TileResourceError.fetchFailed(statusCode: 404) }
+        return data
+      },
+      diskStorage: spyDisk,
+      integrityVerifier: { data, cid, expectedSize in
+        if cid == hashCID {
+          await verifyGate.wait()
+        }
+        try TileResourceLoader.verifyIntegrity(data: data, expectedCID: cid, expectedSize: expectedSize)
+      }
+    )
+
+    // Warm memCID into memory cache
+    _ = try await loader.loadResource(cid: memCID, contentType: "text/plain", expectedSize: memBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+
+    // 1. Slow disk read for readCID must not block memory hit for memCID
+    let slowReadTask = Task {
+      try await loader.loadResource(cid: readCID, contentType: "text/plain", expectedSize: readBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    }
+    await readGate.waitUntilEntered()
+    let memDuringRead = try await loader.loadResource(cid: memCID, contentType: "text/plain", expectedSize: memBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    #expect(memDuringRead.data == memBlob)
+    readGate.open()
+    let readResult = try await slowReadTask.value
+    #expect(readResult.data == readBlob)
+
+    // 2. Slow SHA-256 verification for hashCID must not block memory hit for memCID
+    let slowHashTask = Task {
+      try await loader.loadResource(cid: hashCID, contentType: "text/plain", expectedSize: hashBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    }
+    await verifyGate.waitUntilEntered()
+    let memDuringHash = try await loader.loadResource(cid: memCID, contentType: "text/plain", expectedSize: memBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    #expect(memDuringHash.data == memBlob)
+    verifyGate.open()
+    let hashResult = try await slowHashTask.value
+    #expect(hashResult.data == hashBlob)
+
+    // 3. Slow disk write for writeCID must not block memory hit for memCID
+    let slowWriteTask = Task {
+      try await loader.loadResource(cid: writeCID, contentType: "text/plain", expectedSize: writeBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    }
+    await writeGate.waitUntilEntered()
+    let memDuringWrite = try await loader.loadResource(cid: memCID, contentType: "text/plain", expectedSize: memBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    #expect(memDuringWrite.data == memBlob)
+    writeGate.open()
+    let writeResult = try await slowWriteTask.value
+    #expect(writeResult.data == writeBlob)
+  }
+
+  @Test("Deduplicates concurrent cold disk reads and evicts oldest blobs without per-write directory scans")
+  func loaderDeduplicatesColdDiskReadsAndEvictsIncrementally() async throws {
+    let cacheDir = try makeTempCacheDir()
+    defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+    let pdsURL = try #require(URL(string: "https://pds.example.com"))
+    let coldBlob = Data("cold disk blob for dedup".utf8)
+    let coldCID = CID.fromBlob(coldBlob).string
+
+    let baseDisk = TileBlobDiskCache(directory: cacheDir)
+    await baseDisk.write(coldBlob, cid: coldCID)
+
+    let dedupGate = TestAsyncGate()
+    let verifyCounter = FetchCounter()
+    let spyDedupDisk = SpyTileBlobDiskStorage(
+      wrapping: baseDisk,
+      pausedReadCID: coldCID,
+      readGate: dedupGate
+    )
+
+    let coldLoader = TileResourceLoader(
+      cacheDirectory: cacheDir,
+      maxBlobBytes: 1024,
+      maxCacheBytes: 1024,
+      fetcher: { _ in throw TileResourceError.fetchFailed(statusCode: 500) },
+      diskStorage: spyDedupDisk,
+      integrityVerifier: { data, cid, expectedSize in
+        await verifyCounter.increment()
+        try TileResourceLoader.verifyIntegrity(data: data, expectedCID: cid, expectedSize: expectedSize)
+      }
+    )
+
+    let firstTask = Task {
+      try await coldLoader.loadResource(cid: coldCID, contentType: "text/plain", expectedSize: coldBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    }
+    await dedupGate.waitUntilEntered()
+    let secondTask = Task {
+      try await coldLoader.loadResource(cid: coldCID, contentType: "text/plain", expectedSize: coldBlob.count, authorDID: "did:plc:abc", pdsURL: pdsURL)
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    dedupGate.open()
+
+    let (first, second) = try await (firstTask.value, secondTask.value)
+    #expect(first.data == coldBlob)
+    #expect(second.data == coldBlob)
+    #expect(await spyDedupDisk.readCount(for: coldCID) == 1)
+    #expect(await verifyCounter.value() == 1)
+
+    // Incremental LRU eviction without scanning directory on every write
+    let evictDir = try makeTempCacheDir()
+    defer { try? FileManager.default.removeItem(at: evictDir) }
+
+    let blob1 = Data(repeating: 0x11, count: 90)
+    let blob2 = Data(repeating: 0x22, count: 90)
+    let blob3 = Data(repeating: 0x33, count: 90)
+    let blob4 = Data(repeating: 0x44, count: 90)
+    let cid1 = CID.fromBlob(blob1).string
+    let cid2 = CID.fromBlob(blob2).string
+    let cid3 = CID.fromBlob(blob3).string
+    let cid4 = CID.fromBlob(blob4).string
+    let blobsByCID = [cid1: blob1, cid2: blob2, cid3: blob3, cid4: blob4]
+
+    let spyEvictDisk = SpyTileBlobDiskStorage(wrapping: TileBlobDiskCache(directory: evictDir))
+    let evictLoader = TileResourceLoader(
+      cacheDirectory: evictDir,
+      maxBlobBytes: 200,
+      maxCacheBytes: 200,
+      fetcher: { url in
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let cid = components?.queryItems?.first(where: { $0.name == "cid" })?.value ?? ""
+        guard let data = blobsByCID[cid] else { throw TileResourceError.fetchFailed(statusCode: 404) }
+        return data
+      },
+      diskStorage: spyEvictDisk
+    )
+
+    for cid in [cid1, cid2, cid3, cid4] {
+      _ = try await evictLoader.loadResource(cid: cid, contentType: "application/octet-stream", expectedSize: 90, authorDID: "did:plc:abc", pdsURL: pdsURL)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+
+    #expect(await spyEvictDisk.scanCount() == 1, "Directory should be scanned only once for lazy seeding, not on every write")
+    let remainingFiles = Set(try FileManager.default.contentsOfDirectory(atPath: evictDir.path))
+    #expect(!remainingFiles.contains("\(cid1).blob"))
+    #expect(!remainingFiles.contains("\(cid2).blob"))
+    #expect(remainingFiles.contains("\(cid3).blob"))
+    #expect(remainingFiles.contains("\(cid4).blob"))
   }
 
   @Test("Gates muted or warned author behind explicit bypassWarning confirmation before touching PDS")
@@ -548,7 +860,7 @@ private actor ToggleBox {
 private struct MockTileIdentityResolver: TileIdentityResolving {
   let handleMap: [String: String]
   let pdsMap: [String: URL]
-  var onResolvePDS: (@Sendable () async -> Void)? = nil
+  var onResolvePDS: (@Sendable () async throws -> Void)? = nil
 
   func resolveHandleToDID(handle: String, client: ATProtoClient?) async throws -> String {
     guard let did = handleMap[handle] else {
@@ -558,7 +870,7 @@ private struct MockTileIdentityResolver: TileIdentityResolving {
   }
 
   func resolveDIDToPDSURL(did: String, client: ATProtoClient?) async throws -> URL {
-    await onResolvePDS?()
+    try await onResolvePDS?()
     guard let url = pdsMap[did] else {
       throw TileResolveError.recordNotFound
     }
@@ -568,13 +880,133 @@ private struct MockTileIdentityResolver: TileIdentityResolving {
 
 private struct MockTileModerationChecker: TileAuthorModerationChecking {
   let result: TileModerationGateResult
+  var onCheck: (@Sendable () async -> Void)? = nil
 
   func checkAuthor(
     did: String,
     client: ATProtoClient?,
     moderationPolicy: ModerationPolicy
   ) async throws -> TileModerationGateResult {
-    result
+    await onCheck?()
+    return result
+  }
+}
+
+private final class TestAsyncGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isOpen = false
+  private var entered = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+
+  func enter() {
+    let watchers = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+      entered = true
+      let pending = entryWaiters
+      entryWaiters = []
+      return pending
+    }
+    watchers.forEach { $0.resume() }
+  }
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      let (resumeNow, watchers) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+        entered = true
+        let pending = entryWaiters
+        entryWaiters = []
+        if isOpen { return (true, pending) }
+        waiters.append(continuation)
+        return (false, pending)
+      }
+      watchers.forEach { $0.resume() }
+      if resumeNow { continuation.resume() }
+    }
+  }
+
+  func waitUntilEntered() async {
+    await withCheckedContinuation { continuation in
+      let already = lock.withLock { () -> Bool in
+        if entered { return true }
+        entryWaiters.append(continuation)
+        return false
+      }
+      if already { continuation.resume() }
+    }
+  }
+
+  func open() {
+    let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+      isOpen = true
+      defer { waiters = [] }
+      return waiters
+    }
+    pending.forEach { $0.resume() }
+  }
+}
+
+private actor SpyTileBlobDiskStorage: TileBlobDiskStoring {
+  private let wrapped: any TileBlobDiskStoring
+  private let pausedReadCID: String?
+  private let readGate: TestAsyncGate?
+  private let pausedWriteCID: String?
+  private let writeGate: TestAsyncGate?
+
+  private var readsByCID: [String: Int] = [:]
+  private var scans: Int = 0
+
+  init(
+    wrapping wrapped: any TileBlobDiskStoring,
+    pausedReadCID: String? = nil,
+    readGate: TestAsyncGate? = nil,
+    pausedWriteCID: String? = nil,
+    writeGate: TestAsyncGate? = nil
+  ) {
+    self.wrapped = wrapped
+    self.pausedReadCID = pausedReadCID
+    self.readGate = readGate
+    self.pausedWriteCID = pausedWriteCID
+    self.writeGate = writeGate
+  }
+
+  func readCount(for cid: String) -> Int {
+    readsByCID[cid] ?? 0
+  }
+
+  func scanCount() -> Int {
+    scans
+  }
+
+  func read(cid: String) async -> Data? {
+    readsByCID[cid, default: 0] += 1
+    if cid == pausedReadCID, let readGate {
+      await readGate.wait()
+    }
+    return await wrapped.read(cid: cid)
+  }
+
+  func write(_ data: Data, cid: String) async {
+    if cid == pausedWriteCID, let writeGate {
+      await writeGate.wait()
+    }
+    await wrapped.write(data, cid: cid)
+  }
+
+  func touch(cid: String, at date: Date) async {
+    await wrapped.touch(cid: cid, at: date)
+  }
+
+  func remove(cid: String) async {
+    await wrapped.remove(cid: cid)
+  }
+
+  func clear() async {
+    await wrapped.clear()
+  }
+
+  func scanAll() async -> [DiskBlobMetadata] {
+    scans += 1
+    return await wrapped.scanAll()
   }
 }
 

@@ -89,7 +89,7 @@ struct AddFeedSheet: View {
       }
       .navigationDestination(for: FeedPreviewRoute.self) { route in
         FeedScreen(
-          path: $path,
+          path: CatbirdNavigationPath.bridging(to: $path),
           uri: route.feed.uri,
           initialGenerator: route.feed,
           onShowInHome: { showInHome(route.feed) }
@@ -98,7 +98,7 @@ struct AddFeedSheet: View {
       .navigationDestination(for: NavigationDestination.self) { destination in
         NavigationHandler.viewForDestination(
           destination,
-          path: $path,
+          path: CatbirdNavigationPath.bridging(to: $path),
           appState: appState,
           selectedTab: $selectedTab
         )
@@ -242,7 +242,9 @@ extension AppBskyFeedDefs.GeneratorView: Identifiable {
   public var id: String { uri.uriString() }
 }
 
+#if DEBUG
 #Preview("AddFeedSheet") {
   AddFeedSheet()
     .previewWithAuthenticatedState()
 }
+#endif

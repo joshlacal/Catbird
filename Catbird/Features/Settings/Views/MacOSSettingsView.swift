@@ -16,8 +16,6 @@ import SwiftUI
 enum MacOSSettingsPane: Hashable, Sendable {
   case screen(SettingsScreenID)
   case dataBackup
-  case devices
-  case diagnostics
 
   var title: String {
     switch self {
@@ -25,10 +23,6 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return id.title
     case .dataBackup:
       return String(localized: "Data & Backup", comment: "macOS Settings sidebar item for Data & Backup.")
-    case .devices:
-      return String(localized: "Devices", comment: "macOS Settings sidebar item for Devices.")
-    case .diagnostics:
-      return String(localized: "Diagnostics", comment: "macOS Settings sidebar item for Diagnostics.")
     }
   }
 
@@ -38,10 +32,6 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return Self.symbol(for: id)
     case .dataBackup:
       return "externaldrive.fill"
-    case .devices:
-      return "laptopcomputer.and.iphone"
-    case .diagnostics:
-      return "stethoscope"
     }
   }
 
@@ -49,10 +39,8 @@ enum MacOSSettingsPane: Hashable, Sendable {
     switch self {
     case .screen(let id):
       return Self.family(for: id)
-    case .dataBackup, .diagnostics:
+    case .dataBackup:
       return .advanced
-    case .devices:
-      return .account
     }
   }
 
@@ -72,7 +60,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.feedsDiscovery)
     case .askCatbird:
       return .screen(.askCatbird)
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts:
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
@@ -82,6 +70,8 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.appearance)
     case .accessibility, .textReadability:
       return .screen(.accessibility)
+    case .supportCatbird:
+      return .screen(.supportCatbird)
     case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses:
       return .screen(.helpAbout)
     case .advanced, .providers, .systemLogs, .cache, .troubleshooting:
@@ -109,6 +99,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
   static func symbol(for screen: SettingsScreenID) -> String {
     if screen == .messages { return "bubble.left.and.bubble.right" }
     if screen == .askCatbird { return "sparkles" }
+    if screen == .supportCatbird { return "heart.fill" }
     switch family(for: screen) {
     case .account: return "person.fill"
     case .privacy: return "hand.raised.fill"
@@ -131,12 +122,12 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .notifications, .activitySubscriptions: return .notifications
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language
     case .appearance, .appIcon: return .appearance
     case .accessibility, .textReadability: return .accessibility
-    case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
+    case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
     case .advanced, .providers, .systemLogs, .cache, .troubleshooting: return .advanced
     }
   }
@@ -268,13 +259,6 @@ struct MacOSSettingsView: View {
                   .accessibilityIdentifier("settings.category." + screen.rawValue)
               }
             }
-          }
-
-          Section("Encrypted Chat") {
-            sidebarRow(for: .devices)
-              .tag(MacOSSettingsPane.devices)
-            sidebarRow(for: .diagnostics)
-              .tag(MacOSSettingsPane.diagnostics)
           }
 
           #if DEBUG
@@ -417,10 +401,16 @@ struct MacOSSettingsView: View {
                   .appFont(AppTextRole.subheadline.weight(.medium))
                   .foregroundStyle(theme.text(.primary))
                   .lineLimit(1)
-                Text(entry.breadcrumb)
+                Text(
+                  SettingsSearchSummaryFormatter.summary(
+                    for: entry,
+                    appState: appState,
+                    appLockEnabled: appStateManager.appLock.isEnabled
+                  )
+                )
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
-                  .lineLimit(1)
+                  .lineLimit(2)
               }
               Spacer(minLength: 0)
             }
@@ -445,10 +435,6 @@ struct MacOSSettingsView: View {
             .id("\(appState.userDID)-\(screen.rawValue)-\(activeControlFocus?.rawValue ?? "none")")
         case .dataBackup:
           DataBackupSettingsView()
-        case .devices:
-          DeviceManagementView()
-        case .diagnostics:
-          DiagnosticsSettingsView()
         case nil:
           ContentUnavailableView {
             Label("Settings", systemImage: "gearshape")

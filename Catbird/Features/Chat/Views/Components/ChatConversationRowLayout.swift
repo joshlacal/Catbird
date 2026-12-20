@@ -10,6 +10,7 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
   let unreadCount: Int
   let date: Date?
   let draftText: String?
+  var hasFailedSend: Bool = false
   /// The preview line as plain text, for VoiceOver.
   let previewAccessibilityText: String
   @ViewBuilder let avatar: () -> Avatar
@@ -21,7 +22,9 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
   @Environment(\.locale) private var locale
 
   private var hasUnread: Bool { unreadCount > 0 }
-  private var previewLine: ChatListPreviewLine { .resolve(draftText: draftText) }
+  private var previewLine: ChatListPreviewLine {
+    .resolve(draftText: draftText, hasFailedSend: hasFailedSend)
+  }
   private var timestamp: String? {
     date.map { ChatListTimestampFormatter.label(for: $0, locale: locale) }
   }
@@ -90,6 +93,16 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
   private var previewView: some View {
     Group {
       switch previewLine {
+      case .notDelivered:
+        HStack(spacing: Space.xs) {
+          Image(systemName: "exclamationmark.circle.fill")
+            .accessibilityHidden(true)
+          Text(
+            "Not Delivered",
+            comment: "Conversation row alert when one or more outgoing messages failed to send"
+          )
+        }
+        .foregroundStyle(theme.semantic(.danger))
       case .draft(let text):
         let label = Text("Draft:", comment: "Prefix of a conversation row preview showing unsent composer text")
           .foregroundStyle(theme.semantic(.danger))
@@ -120,6 +133,16 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
       parts.append(String(localized: "Muted", comment: "VoiceOver status when a conversation is muted"))
     }
     switch previewLine {
+    case .notDelivered:
+      parts.append(
+        String(
+          localized: "Not Delivered",
+          comment: "VoiceOver status when a conversation has failed outgoing messages"
+        )
+      )
+      if !previewAccessibilityText.isEmpty {
+        parts.append(previewAccessibilityText)
+      }
     case .draft(let text):
       parts.append(String(localized: "Draft: \(text)", comment: "VoiceOver for a conversation row showing an unsent draft. %@ is the draft text."))
     case .lastMessage:

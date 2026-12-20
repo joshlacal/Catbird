@@ -98,6 +98,10 @@ actor MockCircleTransport: CircleTransport {
     self.nextCursor = cursor
   }
 
+  func setErrorToThrow(_ error: (any Error)?) {
+    self.errorToThrow = error
+  }
+
   func setOnGetFeed(_ action: (@Sendable () async -> Void)?) {
     self.onGetFeed = action
   }

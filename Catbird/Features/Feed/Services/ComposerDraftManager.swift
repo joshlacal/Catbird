@@ -6,10 +6,10 @@
 //
 
 import Foundation
+import OSLog
 import SwiftUI
 import SwiftData
 import Petrel
-import OSLog
 
 @MainActor
 @Observable
@@ -24,6 +24,7 @@ final class ComposerDraftManager {
   @ObservationIgnored private var draftSyncService: DraftSyncService?
   @ObservationIgnored private var accountObservation: Task<Void, Never>?
   @ObservationIgnored private var deferredLaunchLoadTask: Task<Void, Never>?
+  @ObservationIgnored private var pendingDraftImageCleanupTask: Task<Void, Never>?
   private struct SavedDraftClaimKey: Hashable {
     let accountDID: String
     let id: UUID
@@ -72,6 +73,7 @@ final class ComposerDraftManager {
     accountObservation = nil
     deferredLaunchLoadTask?.cancel()
     deferredLaunchLoadTask = nil
+    pendingDraftImageCleanupTask = nil
     draftSyncService?.cancelPendingWork()
     draftSyncService = nil
     draftSyncIssue = nil
@@ -103,6 +105,16 @@ final class ComposerDraftManager {
   func useDraftSyncServiceForTesting(_ service: DraftSyncService) {
     draftSyncService?.cancelPendingWork()
     draftSyncService = service
+  }
+
+  /// Waits for all scheduled background draft photo cleanups to finish.
+  func waitForPendingDraftImageCleanup() async {
+    while let task = pendingDraftImageCleanupTask {
+      await task.value
+      if pendingDraftImageCleanupTask == task {
+        break
+      }
+    }
   }
   #endif
 
@@ -207,6 +219,7 @@ final class ComposerDraftManager {
     }
     let draft = try model.decodeDraft()
     Self.savedDraftClaims[key] = claim
+    LiveDraftMediaReferences.recordMutation()
     return draft
   }
 
@@ -256,6 +269,7 @@ final class ComposerDraftManager {
       try model.apply(draftToSave)
       model.touch()
       try context.save()
+      LiveDraftMediaReferences.recordMutation()
       id = savedID
     } else {
       id = try persistence.saveDraft(snapshot.draft, accountDID: snapshot.claim.accountDID)
@@ -309,6 +323,7 @@ final class ComposerDraftManager {
     }
     context.insert(model)
     try context.save()
+    LiveDraftMediaReferences.recordMutation()
     reloadSavedDrafts()
     if effectiveReason == nil {
       scheduleRemotePush(draftId: model.id, accountDID: snapshot.claim.accountDID)
@@ -341,21 +356,27 @@ final class ComposerDraftManager {
 
   // MARK: - Draft photo files
 
-  /// Deletes draft photo files that a composition wrote and no longer uses, unless a live saved
-  /// draft of any account, a recovery envelope in `recoveryDefaults` (this manager's when nil),
-  /// the App Group handoff slot, the outbox, a legacy JSON draft, an open editor or a pending
-  /// account handoff still names them. Posting and saving a draft call this on the main actor,
-  /// so the pass is signposted ("DraftPhotoCleanup").
-  @discardableResult
+  /// Schedules background deletion of draft photo files that a composition wrote and no longer
+  /// uses.
+  ///
+  /// Files are kept if a live saved draft of any account, a recovery envelope in
+  /// `recoveryDefaults` (this manager's when nil), the App Group handoff slot, the outbox, a
+  /// legacy JSON draft, an open editor, or a pending account handoff still names them. Cleanup
+  /// requests are serialized off `@MainActor` so composer lifecycle and outbox callers return
+  /// without blocking. The main-actor scheduling step is signposted ("DraftPhotoCleanup").
   func removeUnreferencedDraftImageFiles(
     _ urlStrings: Set<String>,
     recoveryDefaults: UserDefaults? = nil
-  ) -> DraftImageFileJanitor.Outcome {
-    guard !urlStrings.isEmpty else { return DraftImageFileJanitor.Outcome() }
+  ) {
+    guard !urlStrings.isEmpty else { return }
     let signpost = PerformanceSignposts.beginInterval("DraftPhotoCleanup")
-    defer { PerformanceSignposts.endInterval("DraftPhotoCleanup", signpost) }
-    return draftImageFileJanitor(recoveryDefaults: recoveryDefaults ?? self.recoveryDefaults)
-      .removeUnreferenced(urlStrings)
+    let janitor = draftImageFileJanitor(recoveryDefaults: recoveryDefaults ?? self.recoveryDefaults)
+    let previousTask = pendingDraftImageCleanupTask
+    pendingDraftImageCleanupTask = Task.detached(priority: .utility) {
+      await previousTask?.value
+      _ = await janitor.removeUnreferenced(urlStrings)
+    }
+    PerformanceSignposts.endInterval("DraftPhotoCleanup", signpost)
   }
 
   /// A janitor over every draft store, honouring a test's stand-ins.
@@ -458,7 +479,14 @@ final class ComposerDraftManager {
   func createSavedDraft(_ draft: PostComposerDraft) {
     guard let accountDID = currentAccountDID else { return }
     do { _ = try createSavedDraft(draft, accountDID: accountDID) }
-    catch { draftSyncIssue = error.localizedDescription }
+    catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to save draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a composer draft fails")
+      )
+    }
   }
 
   @discardableResult
@@ -484,7 +512,14 @@ final class ComposerDraftManager {
       try persistence.markDeleted(id: draftId, accountDID: accountDID)
       reloadSavedDrafts()
       scheduleRemoteSync(accountDID: accountDID)
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to delete draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this draft", comment: "Action phrase when deleting a composer draft fails")
+      )
+    }
   }
 
   func enableDraftSync() async {
@@ -498,7 +533,14 @@ final class ComposerDraftManager {
     do {
       _ = try createSavedDraft(content, accountDID: account)
       await performRemoteSync()
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to save recovery copy of draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save a copy of this draft", comment: "Action phrase when saving a recovery copy of a draft fails")
+      )
+    }
   }
 
   var isDraftSyncEnabled: Bool { draftSyncService?.isEnabled ?? false }
@@ -545,7 +587,12 @@ final class ComposerDraftManager {
       loadedAccountDID = accountDID
       draftsLoaded = true
     } catch {
-      draftSyncIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
+        .error("Failed to load saved drafts: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your drafts", comment: "Action phrase when loading saved drafts fails")
+      )
       draftsLoaded = true
     }
   }
@@ -578,6 +625,7 @@ final class ComposerDraftManager {
       if state.isEmpty {
         model.syncMetadata = nil
         try? modelContext?.save()
+        LiveDraftMediaReferences.recordMutation()
       } else {
         try? persistence.saveSyncState(state, for: model)
       }
@@ -672,7 +720,7 @@ final class ComposerDraftManager {
 
           logger.debug("  Draft ID: \(savedDraft.id.uuidString), Created: \(savedDraft.createdDate)")
 
-          // Migrate to SwiftData using the actor
+          // Migrate to SwiftData
           try await persistence.migrateLegacyDraft(
             id: savedDraft.id,
             draft: savedDraft.draft,
@@ -722,6 +770,7 @@ struct DraftPostViewModel: Identifiable {
   let createdDate: Date
   let modifiedDate: Date
   let previewText: String
+  let hasPoll: Bool
   let hasBodyText: Bool
   let hasMedia: Bool
   let isReply: Bool
@@ -749,6 +798,7 @@ struct DraftPostViewModel: Identifiable {
     self.createdDate = draftPost.createdDate
     self.modifiedDate = draftPost.modifiedDate
     let content = try? draftPost.decodeDraft()
+    self.hasPoll = content?.poll != nil
     let storedPreview = draftPost.previewText
     if let content {
       let authoredText = !content.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

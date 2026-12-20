@@ -215,7 +215,7 @@ struct AskCatbirdInstructionsTests {
       #expect(text.contains("official Bluesky app"))
       #expect(text.contains("muteActor"))
       #expect(text.contains("for 5 minutes"))
-      #expect(text.contains("auto-expire") || text.contains("indefinite"))
+      #expect(text.contains("muteDuration"))
     }
   }
 

@@ -6,6 +6,38 @@ import UIKit
 /// `MotionIntent.animation(reduceMotion:)` does for SwiftUI.
 @MainActor
 enum CatbirdUIMotion {
+  private static var appReduceMotionEnabled = false
+  private static var appPrefersCrossfadeEnabled = false
+
+  /// Effective Reduce Motion state combining system `UIAccessibility.isReduceMotionEnabled`
+  /// with the in-app accessibility policy synchronized from `AppSettings`.
+  static var isReduceMotionEnabled: Bool {
+    AccessibilityAccommodationPolicy.isEnabled(
+      system: UIAccessibility.isReduceMotionEnabled,
+      app: appReduceMotionEnabled
+    )
+  }
+
+  /// Effective Prefer Crossfade state combining system and in-app policy.
+  static var prefersCrossfade: Bool {
+    isReduceMotionEnabled
+      && AccessibilityAccommodationPolicy.isEnabled(
+        system: UIAccessibility.prefersCrossFadeTransitions,
+        app: appPrefersCrossfadeEnabled
+      )
+  }
+
+  /// Synchronizes the in-app accessibility policy into the UIKit motion bridge.
+  static func updateAccessibilityPolicy(_ policy: CatbirdAccessibilityPolicy) {
+    appReduceMotionEnabled = policy.reduceMotion
+    appPrefersCrossfadeEnabled = policy.prefersCrossfade
+  }
+
+  /// Resets the in-app override back to system defaults.
+  static func resetAccessibilityPolicy() {
+    updateAccessibilityPolicy(.systemDefault)
+  }
+
   /// Timing for one intent. Springs carry a damping ratio; Reduce Motion turns
   /// every intent into a short non-overshooting ease-out.
   struct Timing: Equatable, Sendable {
@@ -50,7 +82,7 @@ enum CatbirdUIMotion {
     completion: (@MainActor () -> Void)? = nil
   ) {
     animate(
-      timing: timing(intent, reduceMotion: UIAccessibility.isReduceMotionEnabled),
+      timing: timing(intent, reduceMotion: isReduceMotionEnabled),
       animated: animated,
       changes: changes,
       completion: completion

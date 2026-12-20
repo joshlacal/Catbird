@@ -77,7 +77,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "p2",
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
 
     let recorded = await sink.proposal
@@ -127,7 +128,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u1",
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await sink.proposal == nil)
     #expect(await sink.targetInfo == nil)
@@ -139,7 +141,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u2",
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await sink.proposal == .followActor(actorDID: "did:plc:alice"))
     let info = try #require(await sink.targetInfo)
@@ -186,7 +189,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "f4",
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
 
     #expect(await sink.proposal == .pinFeed(uri: fourthFeedURI))
@@ -240,7 +244,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u1",
       secondaryTargetRef: "l1",
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await ownedSink.proposal == .addActorToSpecificList(actorDID: "did:plc:alice", listURI: l1.id))
     let ownedInfo = try #require(await ownedSink.targetInfo)
@@ -274,7 +279,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u1",
       secondaryTargetRef: "l1",
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     let attachedListInfo = try #require(await attachedListSink.targetInfo)
     #expect(attachedListInfo.origin == .discoveredInTurn)
@@ -298,7 +304,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u1",
       secondaryTargetRef: "l2",
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await foreignSink.proposal == .addActorToList(actorDID: "did:plc:alice"))
     #expect(await foreignSink.targetInfo?.secondaryTargetID == nil)
@@ -321,7 +328,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "u1",
       secondaryTargetRef: modList.uri.uriString(),
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await modSink.proposal == .addActorToList(actorDID: "did:plc:alice"))
     #expect(await modSink.targetInfo?.secondaryTargetID == nil)
@@ -362,7 +370,8 @@ struct CopilotProposalSecurityTests {
         targetRef: nil,
         secondaryTargetRef: nil,
         mutedWordTargets: targets,
-        mutedWordActorTarget: actorTarget
+        mutedWordActorTarget: actorTarget,
+        muteDuration: nil
       ))
       #expect(await sink.proposal == nil)
     }
@@ -385,7 +394,8 @@ struct CopilotProposalSecurityTests {
       targetRef: nil,
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await goodSink.proposal == .addMutedWord(value: "spoilers", targets: ["content", "tag"], actorTarget: nil, expiresAt: nil))
   }
@@ -413,7 +423,8 @@ struct CopilotProposalSecurityTests {
       targetRef: "did:plc:fromwebpage",
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await sink.proposal == nil)
 
@@ -459,7 +470,8 @@ struct CopilotProposalSecurityTests {
       targetRef: nil,
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     #expect(await flagSink.proposal == nil)
   }
@@ -505,7 +517,8 @@ struct CopilotProposalSecurityTests {
       targetRef: entity.ref,
       secondaryTargetRef: nil,
       mutedWordTargets: nil,
-      mutedWordActorTarget: nil
+      mutedWordActorTarget: nil,
+      muteDuration: nil
     ))
     let info = try #require(await sink.targetInfo)
     #expect(info.authorDID == "did:plc:labeled")

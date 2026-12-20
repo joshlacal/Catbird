@@ -9,7 +9,7 @@ struct BlueskyConversationTranscript: View {
   let dataSource: BlueskyConversationDataSource
   let convoId: String
   let accountDID: String
-  @Binding var navigationPath: NavigationPath
+    @Binding var navigationPath: CatbirdNavigationPath
   /// `false` while a blocked, locked or deleted-account footer replaces the composer.
   let showsComposer: Bool
   var onRequestEmojiPicker: (String) -> Void
@@ -64,7 +64,8 @@ struct BlueskyConversationTranscript: View {
           onDraftEmptied()
         }
       },
-      draftKey: ChatComposerDraftKey(accountDID: accountDID, conversationID: convoId)
+      draftKey: ChatComposerDraftKey(accountDID: accountDID, conversationID: convoId),
+      smartReply: ChatSmartReplyConversation(threadID: convoId, selfIDs: [accountDID])
     )
   }
 

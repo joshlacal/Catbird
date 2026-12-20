@@ -1,4 +1,5 @@
 import CatbirdMLSCore
+import CatbirdShared
 import CryptoKit
 import Foundation
 import Intents
@@ -13,14 +14,17 @@ import UserNotifications
 /// SQLite `BEGIN IMMEDIATE` commit + handle close, and `blue.catbird.mls.nseDidCommit`
 /// Darwin wakeup to `MLSPushExtensionProcessor.process(...)`.
 class NotificationService: UNNotificationServiceExtension {
-  private static let appGroupSuite = MLSAppGroupStorage.appGroupIdentifier
+  static let appGroupSuite = MLSAppGroupStorage.appGroupIdentifier
 
   /// App Group keys the main app publishes for push presence (`SignedOutPushSuppression`).
-  static let signedOutKey = "signedOutForPush"
-  static let pushActiveAccountDIDKey = "pushActiveAccountDID"
-  static let sessionEndedAccountDIDsKey = "sessionEndedPushAccountDIDs"
+  static let signedOutKey = SignedOutPushSuppressionKeys.signedOut
+  static let pushActiveAccountDIDKey = SignedOutPushSuppressionKeys.pushActiveAccountDID
+  static let sessionEndedAccountDIDsKey = SignedOutPushSuppressionKeys.sessionEndedAccountDIDs
 
-  private let appGroupDefaults: UserDefaults?
+  let appGroupDefaults: UserDefaults?
+  let appGroupContainerProvider: @Sendable () -> URL?
+  let memoryHeadroomGate: NSEMemoryHeadroomGate
+  let mlsPushProcessor: MLSPushProcessor
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
 
@@ -48,11 +52,22 @@ class NotificationService: UNNotificationServiceExtension {
 
   override init() {
     appGroupDefaults = UserDefaults(suiteName: Self.appGroupSuite)
+    appGroupContainerProvider = Self.defaultAppGroupContainerURL
+    memoryHeadroomGate = .default
+    mlsPushProcessor = Self.defaultMLSPushProcessor
     super.init()
   }
 
-  init(appGroupDefaults: UserDefaults?) {
+  init(
+    appGroupDefaults: UserDefaults?,
+    appGroupContainerProvider: @escaping @Sendable () -> URL? = NotificationService.defaultAppGroupContainerURL,
+    memoryHeadroomGate: NSEMemoryHeadroomGate = .default,
+    mlsPushProcessor: @escaping MLSPushProcessor = NotificationService.defaultMLSPushProcessor
+  ) {
     self.appGroupDefaults = appGroupDefaults
+    self.appGroupContainerProvider = appGroupContainerProvider
+    self.memoryHeadroomGate = memoryHeadroomGate
+    self.mlsPushProcessor = mlsPushProcessor
     super.init()
   }
 
@@ -73,6 +88,49 @@ class NotificationService: UNNotificationServiceExtension {
     }
     let endedDIDs = defaults.stringArray(forKey: sessionEndedAccountDIDsKey) ?? []
     return endedDIDs.contains(recipientDID)
+  }
+
+  /// Folds a social push carrying a spam label or structural reply-cloak signal into a
+  /// passive, silent, zero-attachment notification (or empty drop when the managed filtering
+  /// entitlement is provisioned) so spam bursts never wake the screen or show scammer copy.
+  static func suppressedForSpamCloak(
+    _ original: UNMutableNotificationContent,
+    verdict: NotificationSpamVerdict,
+    hasFilteringEntitlement: Bool = NotificationService.hasManagedNotificationFilteringEntitlement
+  ) -> UNNotificationContent {
+    if hasFilteringEntitlement {
+      return UNNotificationContent()
+    }
+    let content = UNMutableNotificationContent()
+    content.title = "Catbird"
+    content.subtitle = ""
+    content.body = String(
+      localized: "Filtered activity",
+      comment: "Passive notification body when a push notification is folded by local anti-spam protection."
+    )
+    content.sound = nil
+    content.badge = nil
+    content.interruptionLevel = .passive
+    content.relevanceScore = 0
+    content.attachments = []
+    content.threadIdentifier = NotificationSpamShield.foldedThreadIdentifier
+    content.categoryIdentifier = ""
+    content.targetContentIdentifier = nil
+    #if os(iOS)
+    content.launchImageName = ""
+    #endif
+
+    var userInfo: [AnyHashable: Any] = [
+      NotificationSpamShield.suppressedForSpamCloakKey: true,
+      "silentDropRequiresManagedFilteringEntitlement": true,
+    ]
+    if let reasonCode = verdict.reasonCode {
+      userInfo[NotificationSpamShield.spamCloakReasonKey] = reasonCode
+    }
+    if let reason = original.userInfo["reason"] as? String { userInfo["reason"] = reason }
+    if let type = original.userInfo["type"] as? String { userInfo["type"] = type }
+    content.userInfo = userInfo
+    return content
   }
 
   private static func neutralizedForSignedOutAccount(_ original: UNMutableNotificationContent)
@@ -161,11 +219,23 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     guard let wake else {
-      // A like, reply or other social push. The gateway marks it mutable only when it carries
-      // a picture, so the only work here is to fetch and attach that picture.
+      // A like, reply or other social push. Fold suspected spam labels or zero-latency
+      // structural reply cloaks before fetching any image attachment, avatar, or alerting the user.
+      let spamVerdict = NotificationSpamShield.evaluatePushUserInfo(
+        userInfo,
+        recipientDID: resolvedRecipientDID
+      )
+      if spamVerdict.isSuppressed {
+        contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict))
+        return
+      }
       Task {
-        await NotificationImageAttachment.attach(to: mutable, userInfo: userInfo)
-        contentHandler(mutable)
+        let enriched = await Self.enrichSocialPush(
+          mutable,
+          userInfo: userInfo,
+          resolvedRecipientDID: resolvedRecipientDID
+        )
+        contentHandler(enriched)
       }
       return
     }
@@ -184,15 +254,21 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     // A new device enrolled on this account. Always say so, even with chat notifications or
-    // previews off: the owner has an hour to remove it if it isn't theirs.
-    if wake.kind == Self.deviceAddedWakeKind {
-      contentHandler(Self.deviceAddedNotification(base: mutable, wake: wake))
+    // previews off, routed through the shared Rust `catbird-mls` push processor so every
+    // client shares one authoritative device-added alert path.
+    if MLSPushExtensionProcessor.isDeviceAddedWake(wake) {
+      let appGroupRoot = appGroupContainerProvider()
+      contentHandler(
+        Self.deviceAddedNotification(
+          base: mutable,
+          wake: wake,
+          storageRoot: appGroupRoot
+        )
+      )
       return
     }
 
-    guard let appGroupRoot = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: Self.appGroupSuite
-    ) else {
+    guard let appGroupRoot = appGroupContainerProvider() else {
       Self.applyFallback(to: mutable, wake: wake)
       contentHandler(mutable)
       return
@@ -216,54 +292,13 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
-    let homeDsURL = appGroupDefaults?
-      .string(forKey: "mlsHomeDsEndpoint_\(wake.recipientAccountHash)")
-      .flatMap(URL.init(string:)) ?? URL(string: "https://chat.catbird.blue")
-    let ownPdsURL = appGroupDefaults?
-      .string(forKey: "mlsPdsEndpoint_\(wake.recipientAccountHash)")
-      .flatMap(URL.init(string:))
-    let actorDeviceId = appGroupDefaults?
-      .string(forKey: "mlsDeviceId_\(wake.recipientAccountHash)")
-
-    let preview = MLSPushExtensionProcessor.process(
-      storageRoot: appGroupRoot,
-      accountDidHash: wake.recipientAccountHash,
-      keystore: MLSPushReadKeyStore(storageRoot: appGroupRoot),
-      transport: PetrelPlatformTransport(
-        homeDsEndpoint: homeDsURL,
-        ownPdsEndpoint: ownPdsURL,
-        actorDeviceId: actorDeviceId
-      ),
+    deliverEncryptedWakeNotification(
+      base: mutable,
       wake: wake,
-      postDarwinNotification: true
+      wakeRecipient: wakeRecipient,
+      appGroupRoot: appGroupRoot,
+      contentHandler: contentHandler
     )
-
-    Task {
-      let cachedSenderName = await Self.cachedSenderName(for: preview)
-      let senderAvatar = Self.savedSenderAvatar(for: preview, container: appGroupRoot)
-      if Self.presentsAsIncomingMessage(preview: preview, wake: wake, recipientAccountDID: wakeRecipient) {
-        let interaction = INInteraction(
-          intent: Self.incomingMessageIntent(
-            preview: preview,
-            senderName: Self.senderName(preview: preview, cachedSenderName: cachedSenderName),
-            senderAvatar: senderAvatar
-          ),
-          response: nil
-        )
-        interaction.direction = .incoming
-        try? await interaction.donate()
-      }
-      contentHandler(
-        Self.buildCommunicationNotification(
-          base: mutable,
-          preview: preview,
-          wake: wake,
-          recipientAccountDID: wakeRecipient,
-          cachedSenderName: cachedSenderName,
-          senderAvatar: senderAvatar
-        )
-      )
-    }
   }
 
   override func serviceExtensionTimeWillExpire() {
@@ -285,10 +320,19 @@ class NotificationService: UNNotificationServiceExtension {
     let convoId = userInfo["convoId"] as? String
     let messageText = userInfo["messageText"] as? String
 
-    var knownSenderName: String?
-    if let senderDid, let cached = await ProfileCacheDatabase.shared.read(did: senderDid) {
-      content.title = cached.displayName ?? cached.handle
-      knownSenderName = content.title
+    let cached: CachedProfileRow?
+    if let senderDid {
+      cached = await ProfileCacheDatabase.shared.read(accountDID: resolvedRecipientDID, did: senderDid)
+    } else {
+      cached = nil
+    }
+    let knownSenderName = Self.blueskyChatSenderName(
+      cachedDisplayName: cached?.displayName,
+      cachedHandle: cached?.handle,
+      pushTitle: content.title
+    )
+    if let knownSenderName {
+      content.title = knownSenderName
     } else if content.title.isEmpty {
       content.title = String(
         localized: "New Message",
@@ -319,23 +363,31 @@ class NotificationService: UNNotificationServiceExtension {
     // The picture of a post the message shares, when the gateway sent one.
     await NotificationImageAttachment.attach(to: content, userInfo: userInfo)
 
-    // Shown as a message from a person, with their picture, when the app knows who they are.
-    // The picture is one the app saved earlier; nothing about the sender is fetched here.
+    // Shown as a message from a person, with their picture, whenever the push names them. The
+    // picture is one the app saved earlier; nothing about the sender is fetched here.
     guard let senderDid, let convoId, let senderName = knownSenderName else {
       contentHandler(content)
       return
     }
     let appGroupRoot = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName)
+    let recipientAccountHash = Self.recipientAccountHash(
+      from: userInfo, resolvedRecipientDID: resolvedRecipientDID
+    )
     let intent = Self.incomingMessageIntent(
       senderID: Self.canonicalRootDID(senderDid),
       senderName: senderName,
       conversationID: convoId,
-      senderAvatar: appGroupRoot.flatMap { Self.savedAvatar(forDID: senderDid, container: $0) }
+      senderAvatar: appGroupRoot.flatMap {
+        Self.savedAvatar(forDID: senderDid, recipientAccountHash: recipientAccountHash, container: $0)
+      }
     )
-    let interaction = INInteraction(intent: intent, response: nil)
-    interaction.direction = .incoming
-    try? await interaction.donate()
+    let interaction = Self.incomingMessageInteraction(
+      intent: intent, recipientAccountHash: recipientAccountHash
+    )
+    if interaction.groupIdentifier != nil {
+      try? await interaction.donate()
+    }
     contentHandler((try? content.updating(from: intent)) ?? content)
   }
 
@@ -382,12 +434,109 @@ class NotificationService: UNNotificationServiceExtension {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
+  private static let speechSocialReasons: Set<String> = ["reply", "mention", "quote"]
+  private static let passiveReactionReasons: Set<String> = [
+    "like", "via_like", "like-via-repost", "repost", "via_repost", "repost-via-repost", "follow",
+  ]
+
+  static func isSpeechSocialReason(_ reason: String?) -> Bool {
+    guard let reason else { return false }
+    return speechSocialReasons.contains(reason)
+  }
+
+  static func isPassiveReactionReason(_ reason: String?) -> Bool {
+    guard let reason else { return false }
+    return passiveReactionReasons.contains(reason)
+  }
+
+  static func enrichSocialPush(
+    _ content: UNMutableNotificationContent,
+    userInfo: [AnyHashable: Any],
+    resolvedRecipientDID: String?,
+    appGroupContainer: URL? = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: appGroupSuite
+    ),
+    avatarLoader: ((URL) async -> Data?)? = nil,
+    interactionDonator: ((INInteraction) async throws -> Void)? = nil
+  ) async -> UNNotificationContent {
+    await NotificationImageAttachment.attach(to: content, userInfo: userInfo)
+
+    let reason = userInfo["reason"] as? String
+    if isPassiveReactionReason(reason) {
+      content.interruptionLevel = .passive
+      return content
+    }
+
+    guard isSpeechSocialReason(reason) else {
+      return content
+    }
+
+    content.interruptionLevel = .active
+
+    let actorDID = canonicalRootDID(userInfo["actorDid"] as? String)
+    guard !actorDID.isEmpty,
+          let senderName = nonEmpty(userInfo["actorLabel"] as? String) ?? nonEmpty(content.title)
+    else {
+      return content
+    }
+
+    let recipientAccountHash = recipientAccountHash(
+      from: userInfo,
+      resolvedRecipientDID: resolvedRecipientDID
+    )
+    var avatarData = appGroupContainer.flatMap {
+      savedAvatar(forDID: actorDID, recipientAccountHash: recipientAccountHash, container: $0)
+    }
+    if avatarData == nil,
+       let rawAvatarURL = userInfo["actorAvatarUrl"] as? String,
+       let avatarURL = NotificationImageAttachment.imageURL(
+         from: [NotificationImageAttachment.userInfoKey: rawAvatarURL]
+       )
+    {
+      if let avatarLoader {
+        let loaded = await avatarLoader(avatarURL)
+        avatarData = loaded?.isEmpty == false ? loaded : nil
+      } else {
+        avatarData = await NotificationImageAttachment.downloadData(from: rawAvatarURL)
+      }
+    }
+
+    let conversationID = nonEmpty(content.threadIdentifier)
+      ?? "social:\(reason ?? "speech"):\(actorDID)"
+    let intent = incomingMessageIntent(
+      senderID: actorDID,
+      senderName: senderName,
+      conversationID: conversationID,
+      groupTitle: nil,
+      senderAvatar: avatarData
+    )
+    let interaction = incomingMessageInteraction(
+      intent: intent,
+      recipientAccountHash: recipientAccountHash
+    )
+    if interaction.groupIdentifier != nil {
+      if let interactionDonator {
+        try? await interactionDonator(interaction)
+      } else {
+        try? await interaction.donate()
+      }
+    }
+    return (try? content.updating(from: intent)) ?? content
+  }
+
+  private static func mlsThreadIdentifier(
+    for wake: PushWakePayload,
+    conversationId: String
+  ) -> String {
+    "mls-\(wake.recipientAccountHash.lowercased().prefix(16))-\(conversationId)"
+  }
+
   private static func applyFallback(to content: UNMutableNotificationContent, wake: PushWakePayload) {
     content.title = wake.kind.contains("request")
       ? String(localized: "Message Request", comment: "Notification title for an incoming chat message request.")
       : "Catbird"
     content.body = MLSPushExtensionProcessor.genericFallbackBody
-    content.threadIdentifier = "mls-\(wake.conversationId)"
+    content.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: wake.conversationId)
     content.categoryIdentifier = "MLS_MESSAGE"
     // The wake carries no sound of its own, so an encrypted message would arrive silently.
     content.sound = PushNotificationSound.message.notificationSound
@@ -515,28 +664,98 @@ class NotificationService: UNNotificationServiceExtension {
   /// decrypted preview that carries none. A push names no sender, so the engine learns who
   /// wrote the message only by decrypting it and cannot have looked the name up beforehand.
   /// Local read only: the extension never asks the network who sent an encrypted message.
-  static func cachedSenderName(for preview: NotificationPreview) async -> String? {
+  static func cachedSenderName(for preview: NotificationPreview, recipientAccountDID: String?) async -> String? {
     guard !preview.fallbackGeneric, Self.nonEmpty(preview.senderDisplayName) == nil else { return nil }
     let senderDID = canonicalRootDID(preview.senderDid)
     guard !senderDID.isEmpty,
-          let profile = await ProfileCacheDatabase.shared.read(did: senderDID)
+          let profile = await ProfileCacheDatabase.shared.read(accountDID: recipientAccountDID, did: senderDID)
     else { return nil }
     return Self.nonEmpty(profile.displayName) ?? Self.nonEmpty(profile.handle).map { "@\($0)" }
   }
 
-  /// The sender's picture as the app saved it earlier, if it did. A file read only: the
-  /// extension never fetches a picture when a message arrives.
-  static func savedSenderAvatar(for preview: NotificationPreview, container: URL) -> Data? {
-    guard !preview.fallbackGeneric else { return nil }
-    return savedAvatar(forDID: preview.senderDid, container: container)
+  /// Resolves the canonical recipient account hash from a resolved recipient DID or push payload.
+  /// Returns `nil` when the recipient account cannot be identified, so callers fail closed.
+  static func recipientAccountHash(
+    from userInfo: [AnyHashable: Any],
+    resolvedRecipientDID: String?
+  ) -> String? {
+    if let resolvedRecipientDID,
+       let hash = ChatAvatarFiles.accountDidHash(for: resolvedRecipientDID)
+    {
+      return hash
+    }
+    if let rawHash = userInfo["recipient_account"] as? String {
+      return ChatAvatarFiles.normalizedAccountHash(rawHash)
+    }
+    return nil
   }
 
-  /// The picture the app saved for `did`, if it did. A file read only.
-  static func savedAvatar(forDID did: String, container: URL) -> Data? {
+  /// The sender's picture as the app saved it earlier for the recipient account, if it did.
+  /// A file read only: the extension never fetches a picture when a message arrives, and fails
+  /// closed when the recipient account is unknown.
+  static func savedSenderAvatar(
+    for preview: NotificationPreview,
+    recipientAccountHash: String?,
+    container: URL
+  ) -> Data? {
+    guard !preview.fallbackGeneric else { return nil }
+    return savedAvatar(
+      forDID: preview.senderDid,
+      recipientAccountHash: recipientAccountHash,
+      container: container
+    )
+  }
+
+  /// The picture the app saved for `did` under `recipientAccountHash`, if it did. A file read
+  /// only; fails closed (`nil`) when `recipientAccountHash` is missing or invalid.
+  static func savedAvatar(
+    forDID did: String,
+    recipientAccountHash: String?,
+    container: URL
+  ) -> Data? {
+    guard let recipientAccountHash,
+          let normalizedHash = ChatAvatarFiles.normalizedAccountHash(recipientAccountHash)
+    else { return nil }
     let senderDID = canonicalRootDID(did)
-    guard !senderDID.isEmpty else { return nil }
-    let data = try? Data(contentsOf: ChatAvatarFiles.fileURL(forDID: senderDID, container: container))
+    guard !senderDID.isEmpty,
+          let fileURL = ChatAvatarFiles.fileURL(
+            forDID: senderDID, accountHash: normalizedHash, container: container
+          )
+    else { return nil }
+    let data = try? Data(contentsOf: fileURL)
     return data?.isEmpty == false ? data : nil
+  }
+
+  /// Builds an incoming `INInteraction` tagged with the recipient account's hash as
+  /// `groupIdentifier` so `AccountLocalDataPurger` can revoke it per account on sign-out.
+  static func incomingMessageInteraction(
+    intent: INSendMessageIntent,
+    recipientAccountHash: String?
+  ) -> INInteraction {
+    let interaction = INInteraction(intent: intent, response: nil)
+    interaction.direction = .incoming
+    interaction.groupIdentifier = recipientAccountHash.flatMap(ChatAvatarFiles.normalizedAccountHash)
+    return interaction
+  }
+
+  /// The title the gateway gives a Bluesky chat push when it could not name the sender
+  /// (nest `services/push/decision.rs`, `build_chat_notification`).
+  static let gatewayUnnamedChatTitle = "New message"
+
+  /// Who a Bluesky direct message is from: the profile the app cached for the sender, else the
+  /// name the gateway already put in the alert title. `nil` when neither names anyone.
+  static func blueskyChatSenderName(
+    cachedDisplayName: String?,
+    cachedHandle: String?,
+    pushTitle: String
+  ) -> String? {
+    if let cachedName = nonEmpty(cachedDisplayName) ?? nonEmpty(cachedHandle) {
+      return cachedName
+    }
+    guard let title = nonEmpty(pushTitle),
+          title.caseInsensitiveCompare(gatewayUnnamedChatTitle) != .orderedSame
+    else { return nil }
+    return title
   }
 
   /// The name shown for a decrypted message: the engine's, else the cached profile's, else the app's.
@@ -613,20 +832,35 @@ class NotificationService: UNNotificationServiceExtension {
   /// approval. Its `conversationId` carries the new device's id.
   static let deviceAddedWakeKind = "deviceAdded"
 
-  /// "A new device signed in", with what the app needs to open the account's chats, where the
-  /// waiting device can be approved or removed.
+  /// "A new device signed in", produced via the shared Rust `catbird-mls` push processor
+  /// with what the app needs to open the account's chats, where the waiting device can be
+  /// approved or removed.
   static func deviceAddedNotification(
     base: UNMutableNotificationContent,
-    wake: PushWakePayload
+    wake: PushWakePayload,
+    storageRoot: URL? = nil
   ) -> UNNotificationContent {
-    base.title = String(
-      localized: "New device on your account",
-      comment: "Notification title when a new device signs in to the user's encrypted chats."
+    let resolvedRoot = storageRoot ?? FileManager.default.temporaryDirectory
+    let preview = MLSPushExtensionProcessor.process(
+      storageRoot: resolvedRoot,
+      accountDidHash: wake.recipientAccountHash,
+      keystore: MLSPushReadKeyStore(storageRoot: resolvedRoot),
+      transport: nil,
+      wake: wake,
+      postDarwinNotification: false
     )
-    base.body = String(
-      localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird and remove it within the hour.",
-      comment: "Notification body when a new device signs in to the user's encrypted chats."
-    )
+    base.title =
+      Self.nonEmpty(preview.groupTitle)
+      ?? String(
+        localized: "New device on your account",
+        comment: "Notification title when a new device signs in to the user's encrypted chats."
+      )
+    base.body =
+      Self.nonEmpty(preview.body)
+      ?? String(
+        localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird to remove it.",
+        comment: "Notification body when a new device signs in to the user's encrypted chats."
+      )
     base.subtitle = ""
     base.threadIdentifier = "mls-device-added"
     base.categoryIdentifier = ""
@@ -634,7 +868,7 @@ class NotificationService: UNNotificationServiceExtension {
     var info = base.userInfo
     info["type"] = "mls_device_added"
     info["protocol_version"] = "2"
-    info["device_id"] = wake.conversationId
+    info["device_id"] = preview.conversationId.isEmpty ? wake.conversationId : preview.conversationId
     info["recipient_account"] = wake.recipientAccountHash
     base.userInfo = info
     return base
@@ -698,7 +932,7 @@ class NotificationService: UNNotificationServiceExtension {
       base.subtitle = senderName
     }
     base.body = body
-    base.threadIdentifier = "mls-\(preview.conversationId)"
+    base.threadIdentifier = mlsThreadIdentifier(for: wake, conversationId: preview.conversationId)
     base.categoryIdentifier = "MLS_MESSAGE"
     base.sound = PushNotificationSound.message.notificationSound
     var info = base.userInfo

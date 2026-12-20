@@ -52,6 +52,13 @@ final class MediaUploadManager {
   @MainActor private var currentUploadTask: Task<Blob, Error>?
   @MainActor private var activeUploadID: UUID?
 
+  #if DEBUG
+  @ObservationIgnored
+  var captionUploadForTesting: (@Sendable (VideoCaption) async throws -> AppBskyEmbedVideo.Caption)?
+  @ObservationIgnored
+  var videoUploadForTesting: (@Sendable (URL, String?, VideoUploadOwner) async throws -> Blob)?
+  #endif
+
   // Video upload status enum
   enum VideoUploadStatus {
     case notStarted
@@ -88,6 +95,16 @@ final class MediaUploadManager {
 
   /// Upload a video caption (.vtt) blob to the repository with metadata stripping disabled
   func uploadCaptionBlob(_ caption: VideoCaption) async throws -> AppBskyEmbedVideo.Caption {
+    try Task.checkCancellation()
+
+    #if DEBUG
+    if let captionUploadForTesting {
+      let uploaded = try await captionUploadForTesting(caption)
+      try Task.checkCancellation()
+      return uploaded
+    }
+    #endif
+
     guard let data = caption.content.data(using: .utf8) else {
       logger.error("MediaUploadManager: Failed to encode caption text as UTF-8")
       throw VideoUploadError.uploadFailed
@@ -100,6 +117,7 @@ final class MediaUploadManager {
       mimeType: "text/vtt",
       stripMetadata: false
     )
+    try Task.checkCancellation()
 
     guard responseCode == 200, let blob = blobOutput?.blob else {
       logger.error("MediaUploadManager: Caption upload failed with response code \(responseCode)")
@@ -360,6 +378,11 @@ final class MediaUploadManager {
 
     // Own the complete operation so explicit cancellation also reaches URLSession and polling.
     let task = Task { @MainActor in
+      #if DEBUG
+      if let videoUploadForTesting = self.videoUploadForTesting {
+        return try await videoUploadForTesting(url, alt, owner)
+      }
+      #endif
       switch transportMode {
       case .multipart:
         return try await self.performMultipartVideoUpload(
@@ -822,14 +845,15 @@ final class MediaUploadManager {
     isVideoUploading = false
   }
 
-  /// Creates a video embed from the uploaded blob
+  /// Creates a video embed from an explicit uploaded blob (or falls back to `uploadedBlob`)
   func createVideoEmbed(
+    blob: Blob? = nil,
     aspectRatio: CGSize?,
     alt: String,
     presentation: String? = nil,
     captions: [AppBskyEmbedVideo.Caption]? = nil
   ) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-    guard let blob = uploadedBlob else {
+    guard let blob = blob ?? uploadedBlob else {
       return nil
     }
 

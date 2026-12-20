@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import os
 import PhotosUI
@@ -590,7 +591,7 @@ struct PickedMovie: Transferable, Sendable {
             SentTransferredFile(movie.url)
         } importing: { received in
             let directory = FileManager.default
-                .containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared")?
+                .containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName)?
                 .appendingPathComponent("SharedDrafts", isDirectory: true)
                 ?? FileManager.default.temporaryDirectory
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
