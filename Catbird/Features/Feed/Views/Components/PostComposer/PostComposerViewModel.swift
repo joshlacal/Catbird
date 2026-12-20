@@ -636,8 +636,8 @@ final class PostComposerViewModel {
           ) else { throw editingOwnershipError() }
   }
 
-  @discardableResult
   // periphery:ignore - called by DraftImageFileCleanupTests and PostComposerSceneEditingTests.
+  @discardableResult
   func unregisterLiveDraftProvider() -> Bool {
     guard let editingSession, let editingClaim else { return false }
     return editingSession.unregisterLiveDraftProvider(editorID: editingPresentationID, claim: editingClaim)
