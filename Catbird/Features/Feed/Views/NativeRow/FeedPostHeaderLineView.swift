@@ -37,17 +37,11 @@ final class FeedPostHeaderLineView: UIView {
   private var appliedTimeText: NSAttributedString?
   private var lastTimeAccessibilityLabel: String?
 
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var nameLabelForTesting: UILabel { nameLabel }
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var handleLabelForTesting: UILabel { handleLabel }
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var timeLabelForTesting: UILabel { timeLabel }
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var badgeViewForTesting: UIImageView { badgeView }
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var automationBadgeViewForTesting: UIImageView? { automationBadgeView }
-    // periphery:ignore - covered by FeedPostHeaderLineViewTests and NativeFeedPostCellTests.
   var pronounsLabelForTesting: UIView? { pronounsLabel }
 
   /// Custom actions VoiceOver offers on the name element, such as the row's "Open post".
@@ -81,7 +75,6 @@ final class FeedPostHeaderLineView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
   /// - Parameters:
   ///   - originX: The x position of this view's left edge in the coordinate space of `layout`'s
   ///     frames; `0` when the view spans the row's content view.
