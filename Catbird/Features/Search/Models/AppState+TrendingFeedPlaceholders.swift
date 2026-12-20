@@ -50,9 +50,9 @@ extension AppState {
     guard !trends.isEmpty else { return }
     seedTrendingFeedPlaceholders(trends)
     guard trendingTopicMediaStore.isActive,
-          !isAccountSwitchSuspended,
-          appSettings.showTrendingTopics,
-          let client = atProtoClient
+      !isAccountSwitchSuspended,
+      appSettings.showTrendingTopics,
+      let client = atProtoClient
     else { return }
 
     let candidateURIs = trends.compactMap { TrendingTopicPreviewPolicy.feedURI(for: $0.link) }
@@ -71,10 +71,10 @@ extension AppState {
         self?.trendingTopicMediaStore.finishGeneratorPrefetch(uris: missingURIs, taskID: taskID)
       }
       guard let self,
-            !Task.isCancelled,
-            self.trendingTopicMediaStore.isActive,
-            !self.isAccountSwitchSuspended,
-            self.userDID == viewerDID
+        !Task.isCancelled,
+        self.trendingTopicMediaStore.isActive,
+        !self.isAccountSwitchSuspended,
+        self.userDID == viewerDID
       else { return }
 
       await self.withTopicPreviewAccountOperation {
@@ -83,11 +83,11 @@ extension AppState {
             input: .init(feeds: missingURIs)
           )
           guard !Task.isCancelled,
-                self.trendingTopicMediaStore.isActive,
-                !self.isAccountSwitchSuspended,
-                self.userDID == viewerDID,
-                status == 200,
-                let feeds = output?.feeds
+            self.trendingTopicMediaStore.isActive,
+            !self.isAccountSwitchSuspended,
+            self.userDID == viewerDID,
+            status == 200,
+            let feeds = output?.feeds
           else { return }
           self.feedGeneratorInfoCache.store(feeds)
         } catch {

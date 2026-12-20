@@ -39,18 +39,18 @@ enum TrendTopicPreviewCandidates {
     let uris: [String]
   }
 
+  private struct OutputPost: Decodable {
+    let uri: String
+  }
+
+  private struct OutputPreview: Decodable {
+    let feed: String
+    let status: String
+    let posts: [OutputPost]
+  }
+
   private struct Output: Decodable {
-    struct Preview: Decodable {
-      struct Post: Decodable {
-        let uri: String
-      }
-
-      let feed: String
-      let status: String
-      let posts: [Post]
-    }
-
-    let previews: [Preview]
+    let previews: [OutputPreview]
   }
 
   /// The feed URI Nest serves for a trend link, or nil when Nest does not serve that link.
