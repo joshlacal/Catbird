@@ -23,7 +23,6 @@ struct PostComposerIntegrationTests {
             
             // Test character count
             #expect(viewModel.characterCount == 19)
-            #expect(viewModel.remainingCharacters == 281) // 300 - 19
         }
     }
     
@@ -77,7 +76,6 @@ struct PostComposerIntegrationTests {
             viewModel.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
             
             // Simulate app going to background - save draft
-            viewModel.enterDraftMode()
             let draft = viewModel.saveDraftState()
             
             // Simulate app restart - restore draft

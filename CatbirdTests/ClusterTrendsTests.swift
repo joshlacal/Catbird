@@ -296,6 +296,20 @@ struct ClusterTrendsTests {
     #expect(ClusterTrendVelocityFormatter.compactCount(2_300_000) == "2.3M")
     #expect(ClusterTrendVelocityFormatter.liftBadgeText(lift: 1.8, locale: enUS) == nil)
     #expect(ClusterTrendVelocityFormatter.liftBadgeText(lift: 3.45, locale: enUS) == "3.5× usual")
+    #expect(
+      ClusterTrendVelocityFormatter.postsLabel(count: 3)
+        != ClusterTrendVelocityFormatter.postsLabel(count: 51)
+    )
+    let anchorMetrics = ClusterTrendMetrics(
+      authors6h: 3,
+      posts6h: 3,
+      engagers6h: 60,
+      likes6h: 12,
+      reposts6h: 48,
+      quoteAuthors6h: 1,
+      replyAuthors6h: 1
+    )
+    #expect(ClusterTrendVelocityFormatter.postsLabel(count: anchorMetrics.posts6h) == "3 posts")
   }
 
   @Test("Parses scoped cluster trend feed URIs and rejects ordinary feed URIs")

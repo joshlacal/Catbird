@@ -139,7 +139,6 @@ struct FeedsStartPage: View {
   // Environment and State properties
   @Environment(AppState.self) private var appState
   @Environment(\.modelContext) private var modelContext
-  @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -152,9 +151,6 @@ struct FeedsStartPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.containerViewportSize) private var parentViewportSize
   @State private var measuredContainerSize = CGSize.zero
-  /// True once the banner has scrolled up under the drawer's top bar, when the
-  /// rows beneath it need the system scroll-edge fade.
-  @State private var hasScrolledPastBanner = false
   #if os(iOS)
   @Environment(\.inSideDrawer) private var inSideDrawer
   #else
@@ -187,10 +183,6 @@ struct FeedsStartPage: View {
   @State private var currentUserDID: String?  // Track current account for change detection
   @State private var showAddFeedSheet = false
   @State private var discoveryInitialQuery = ""
-  @State private var newFeedURI = ""
-  @State private var pinNewFeed = false
-  @State private var showProtectedSystemFeedAlert = false
-  @State private var lastProtectedFeedAction: String = ""
   @State private var showErrorAlert = false
   @State private var isEnablingCircles = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -280,6 +272,7 @@ struct FeedsStartPage: View {
   }
 
   // MARK: - Initialization
+  // periphery:ignore:parameters appState
   init(
     appState: AppState,
     selectedFeed: Binding<FetchType>,
@@ -379,11 +372,6 @@ struct FeedsStartPage: View {
       let filteredSaved = viewModel.filteredFeeds(savedFeeds, searchText: searchText)
       filteredSavedFeeds = filteredSaved.filter { !pinnedSet.contains($0) }
     }
-  }
-
-  @MainActor
-  private func updateFilteredFeeds() async {
-    await refreshFeedLists()
   }
 
   private func resetDragState() {
@@ -1325,8 +1313,6 @@ struct FeedsStartPage: View {
     .applyFeedsPageModifiers(
       viewModel: viewModel,
       appState: appState,
-      isEditingFeeds: $isEditingFeeds,
-      isDrawerOpen: $isDrawerOpen,
       showAddFeedSheet: $showAddFeedSheet,
       discoveryInitialQuery: discoveryInitialQuery,
       onOpenDiscoveredFeed: { feed in
@@ -1336,8 +1322,6 @@ struct FeedsStartPage: View {
         isDrawerOpen = false
       },
       isShowingAccountSwitcher: $isShowingAccountSwitcher,
-      showProtectedSystemFeedAlert: $showProtectedSystemFeedAlert,
-      lastProtectedFeedAction: lastProtectedFeedAction,
       showErrorAlert: $showErrorAlert,
       errorAlertMessage: $errorAlertMessage,
       onAppear: handleOnAppear,
@@ -1424,18 +1408,11 @@ struct FeedsStartPage: View {
       // Refreshes from the banner pull rather than `.refreshable`, whose control
       // holds the drawer down with the banner stretched while it runs.
       .flexibleHeaderScrollView(onRefresh: { await handleRefresh() })
-      .onScrollGeometryChange(for: Bool.self) { geometry in
-        // The top bar (status bar + close button) is roughly 56pt below the
-        // banner's top inset, so its bottom edge meets the account row here.
-        geometry.contentOffset.y + geometry.contentInsets.top > max(0, bannerHeight - 56)
-      } action: { _, scrolledPast in
-        hasScrolledPastBanner = scrolledPast
-      }
       .frame(width: contentWidth)
       .frame(maxWidth: drawerWidth)
       .clipped()
       .ignoresSafeArea(edges: [.top, .bottom])
-      .modifier(DrawerAwareScrollBackground(showsTopEdgeEffect: hasScrolledPastBanner))
+    .modifier(DrawerAwareScrollBackground())
   }
 
   private func handleRefresh() async {
@@ -2076,7 +2053,13 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
 
   @ViewBuilder
   private var heroContainer: some View {
-    heroLayout
+    if #available(iOS 26.0, macOS 26.0, *) {
+      GlassEffectContainer(spacing: Space.sm) {
+        heroLayout
+      }
+    } else {
+      heroLayout
+    }
   }
 
   @ViewBuilder
@@ -2361,13 +2344,6 @@ struct FeedsGridFeedLabel<Icon: View>: View {
   }
 }
 
-// Helper Extensions
-extension Optional where Wrapped == String {
-  var isNilOrEmpty: Bool {
-    self == nil || self?.isEmpty == true
-  }
-}
-
 // MARK: - State Invalidation Subscriber
 @MainActor
 final class FeedsStartPageStateSubscriber: StateInvalidationSubscriber {
@@ -2416,14 +2392,10 @@ extension View {
     func applyFeedsPageModifiers(
         viewModel: FeedsStartPageViewModel?,
         appState: AppState,
-        isEditingFeeds: Binding<Bool>,
-        isDrawerOpen: Binding<Bool>,
         showAddFeedSheet: Binding<Bool>,
         discoveryInitialQuery: String,
         onOpenDiscoveredFeed: @escaping (AppBskyFeedDefs.GeneratorView) -> Void,
         isShowingAccountSwitcher: Binding<Bool>,
-        showProtectedSystemFeedAlert: Binding<Bool>,
-        lastProtectedFeedAction: String,
         showErrorAlert: Binding<Bool>,
         errorAlertMessage: Binding<String>,
         onAppear: @escaping () -> Void,
@@ -2435,7 +2407,6 @@ extension View {
             .modifier(DrawerAwareThemedBackground(themeManager: appState.themeManager, appSettings: appState.appSettings))
             .configuredToolbar(
                 appState: appState,
-                isDrawerOpen: isDrawerOpen,
                 showErrorAlert: showErrorAlert,
                 errorAlertMessage: errorAlertMessage,
                 onAppear: onAppear,
@@ -2448,8 +2419,6 @@ extension View {
                 discoveryInitialQuery: discoveryInitialQuery,
                 onOpenDiscoveredFeed: onOpenDiscoveredFeed,
                 isShowingAccountSwitcher: isShowingAccountSwitcher,
-                showProtectedSystemFeedAlert: showProtectedSystemFeedAlert,
-                lastProtectedFeedAction: lastProtectedFeedAction
             )
             .configuredDataObservers(
                 viewModel: viewModel,
@@ -2480,7 +2449,6 @@ private struct DrawerAwareThemedBackground: ViewModifier {
 }
 
 private struct DrawerAwareScrollBackground: ViewModifier {
-    let showsTopEdgeEffect: Bool
     #if os(iOS)
     @Environment(\.inSideDrawer) private var inSideDrawer
     #else
@@ -2492,24 +2460,21 @@ private struct DrawerAwareScrollBackground: ViewModifier {
             content
                 .scrollContentBackground(.hidden)
                 .background(Color.clear)
-                .modifier(DrawerBannerScrollEdgeModifier(isHidden: !showsTopEdgeEffect))
+        .modifier(DrawerBannerScrollEdgeModifier(isHidden: true))
         } else {
             content
         }
     }
 }
 
-/// While the banner is on screen it supplies its own blur behind the top
-/// controls, and the system scroll edge effect would cover that artwork with the
-/// drawer's backdrop color. Once the banner has scrolled away the effect returns,
-/// so rows passing under the status bar and close button fade instead of
-/// colliding with them.
+/// Keep the system scroll edge pockets disabled inside the side drawer so scrolling
+/// past the banner never tears down or flashes the underlying `SideDrawerBackdropView` blur.
 private struct DrawerBannerScrollEdgeModifier: ViewModifier {
   let isHidden: Bool
 
   func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.scrollEdgeEffectHidden(isHidden, for: .top)
+      content.scrollEdgeEffectHidden(isHidden, for: .all)
     } else {
       content
     }
@@ -2542,7 +2507,6 @@ private struct DrawerBannerInset: ViewModifier {
 private extension View {
     func configuredToolbar(
         appState: AppState,
-        isDrawerOpen: Binding<Bool>,
         showErrorAlert: Binding<Bool>,
         errorAlertMessage: Binding<String>,
         onAppear: @escaping () -> Void,
@@ -2573,8 +2537,6 @@ private extension View {
         discoveryInitialQuery: String,
         onOpenDiscoveredFeed: @escaping (AppBskyFeedDefs.GeneratorView) -> Void,
         isShowingAccountSwitcher: Binding<Bool>, 
-        showProtectedSystemFeedAlert: Binding<Bool>,
-        lastProtectedFeedAction: String
     ) -> some View {
         self
             .sheet(isPresented: showAddFeedSheet) {
@@ -2593,11 +2555,6 @@ private extension View {
                         dragIndicator: .visible,
                         prefersLiquidGlass: true
                     )
-            }
-            .alert("System Feed Protected", isPresented: showProtectedSystemFeedAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("\(lastProtectedFeedAction) cannot be performed on system feeds like Timeline/Following as they are required for the app to function correctly.")
             }
     }
     

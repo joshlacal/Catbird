@@ -5,6 +5,7 @@ struct AdvancedSettingsView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
   @Environment(\.settingsDraftGuard) private var draftGuard
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   
   // Predefined AppView options
   enum AppViewOption: String, CaseIterable, Identifiable, Sendable {
@@ -492,6 +493,32 @@ struct AdvancedSettingsView: View {
       return false
     }
     
+    // A session signed in with granular permissions holds Bluesky app access for the
+    // Bluesky AppView only. Ask for the chosen preset before switching to it, so the
+    // switch never leaves the account unable to load anything.
+    if finalAppViewDID != (savedDraft.appView.did ?? savedDraft.customAppView),
+       let permission = GatewayPermission.appViewPermission(forServiceDID: finalAppViewDID),
+       case .gateway = await client.currentAuthMode {
+      do {
+        try await AppStateManager.shared.authentication.ensureGatewayPermission(permission) { authURL in
+          try await webAuthenticationSession.authenticateCatbird(
+            using: authURL,
+            callbackRoute: .permissionCallback,
+            preferredBrowserSession: .shared
+          )
+        }
+      } catch is CancellationError {
+        return false
+      } catch GatewayPermissionError.cancelled {
+        return false
+      } catch {
+        self.error = error
+        return false
+      }
+      guard SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision),
+            expectedAppState.userDID == expectedDID else { return false }
+    }
+
     let saveID = UUID()
     activeSaveID = saveID
     publishDraftGuard()
