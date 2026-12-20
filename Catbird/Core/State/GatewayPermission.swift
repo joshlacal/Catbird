@@ -26,9 +26,51 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
   /// Scope for publishing Web Tiles (`ing.dasl.masl` records) via progressive upgrade.
   case webTiles = "repo:ing.dasl.masl?action=create"
 
+  /// Bluesky app permissions for the Blacksky AppView preset. Sign-in grants the
+  /// Bluesky AppView only, because a permission set names one service audience.
+  case blackskyAppView = "include:app.bsky.authFullApp?aud=did:web:api.blacksky.community%23bsky_appview"
+
+  /// Bluesky app permissions for the Eurosky AppView preset.
+  case euroskyAppView = "include:app.bsky.authFullApp?aud=did:web:api.eurosky.network%23bsky_appview"
+
   /// The raw OAuth scope string requested from the authorization server.
   public var scopeString: String {
     rawValue
+  }
+
+  /// The permission an AppView service DID needs on a granular session, or nil when sign-in
+  /// already covers it (the Bluesky AppView) or no upgrade can grant it (a custom DID).
+  public static func appViewPermission(forServiceDID did: String) -> GatewayPermission? {
+    switch did {
+    case "did:web:api.blacksky.community#bsky_appview": .blackskyAppView
+    case "did:web:api.eurosky.network#bsky_appview": .euroskyAppView
+    default: nil
+    }
+  }
+
+  /// Whether `grantedScopes` covers this permission beyond an exact match. A
+  /// pre-permissions `transition:generic` session already reaches every AppView, and a
+  /// server may return a permission set expanded into concrete `rpc:` scopes for its
+  /// audience instead of the `include:` string that was requested.
+  public func isGranted(by grantedScopes: Set<String>) -> Bool {
+    if grantedScopes.contains(rawValue) { return true }
+    guard let audience = appViewAudience else { return false }
+    if grantedScopes.contains("transition:generic") { return true }
+    let encodedAudience = "aud=" + audience.replacingOccurrences(of: "#", with: "%23")
+    return grantedScopes.contains { scope in
+      scope.hasPrefix("rpc")
+        && scope.split(separator: "&").contains { $0.hasSuffix(encodedAudience) || $0.hasSuffix("aud=" + audience) }
+        && scope.contains("lxm=app.bsky.")
+    }
+  }
+
+  /// The AppView service DID an `include:app.bsky.authFullApp` permission is for.
+  private var appViewAudience: String? {
+    switch self {
+    case .blackskyAppView: "did:web:api.blacksky.community#bsky_appview"
+    case .euroskyAppView: "did:web:api.eurosky.network#bsky_appview"
+    default: nil
+    }
   }
 
   /// The fixed callback URL redirected by the Nest gateway on completion of scope upgrade.

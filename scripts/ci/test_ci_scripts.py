@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/ci/shard_tests.py and summarize_xcresult_coverage.py."""
+"""Unit tests for scripts/ci/shard_tests.py, summarize_xcresult_coverage.py and resolve_pr_base.sh."""
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -388,6 +390,81 @@ class SummarizeCoverageUnitTest(unittest.TestCase):
         self.assertEqual(report["coverage"]["executableLines"], 30)
         self.assertTrue(report["coverageAggregatedAcrossShards"])
         self.assertIn("aggregated across shards", md)
+
+
+class ResolvePrBaseTest(unittest.TestCase):
+    """The PR diff base must be the merge commit's first parent, not the stale event base SHA."""
+
+    SCRIPT = Path(__file__).resolve().parent / "resolve_pr_base.sh"
+
+    def _git(self, repo: Path, *args: str) -> str:
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "ci",
+            "GIT_AUTHOR_EMAIL": "ci@example.invalid",
+            "GIT_COMMITTER_NAME": "ci",
+            "GIT_COMMITTER_EMAIL": "ci@example.invalid",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    def _commit(self, repo: Path, name: str) -> str:
+        (repo / name).write_text(name)
+        self._git(repo, "add", name)
+        self._git(repo, "commit", "-q", "-m", name)
+        return self._git(repo, "rev-parse", "HEAD")
+
+    def _resolve(self, repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(self.SCRIPT), *args], cwd=repo, capture_output=True, text=True
+        )
+
+    def test_merge_commit_uses_first_parent_not_stale_event_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._git(repo, "init", "-q", "-b", "main")
+            stale_base = self._commit(repo, "base.txt")
+            self._git(repo, "checkout", "-q", "-b", "pr")
+            self._commit(repo, "pr.txt")
+            self._git(repo, "checkout", "-q", "main")
+            current_main = self._commit(repo, "landed-on-main.txt")
+            self._git(repo, "merge", "-q", "--no-ff", "-m", "synthetic merge", "pr")
+
+            result = self._resolve(repo, stale_base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), current_main)
+
+            changed = self._git(repo, "diff", "--name-only", f"{result.stdout.strip()}...HEAD")
+            self.assertEqual(changed.splitlines(), ["pr.txt"])
+            # The old behavior: the stale event base blames main's new commit on the PR.
+            stale_changed = self._git(repo, "diff", "--name-only", f"{stale_base}...HEAD")
+            self.assertIn("landed-on-main.txt", stale_changed.splitlines())
+
+    def test_non_merge_head_falls_back_to_merge_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._git(repo, "init", "-q", "-b", "main")
+            fork_point = self._commit(repo, "base.txt")
+            self._git(repo, "checkout", "-q", "-b", "pr")
+            self._commit(repo, "pr.txt")
+            self._git(repo, "checkout", "-q", "main")
+            later_main = self._commit(repo, "landed-on-main.txt")
+            self._git(repo, "checkout", "-q", "pr")
+
+            result = self._resolve(repo, later_main)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), fork_point)
+
+    def test_non_merge_head_without_event_base_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._git(repo, "init", "-q", "-b", "main")
+            self._commit(repo, "base.txt")
+            result = self._resolve(repo)
+            self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

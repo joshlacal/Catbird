@@ -56,7 +56,7 @@ struct GatewayPermissionTests {
     #expect(GatewayPermission.webTiles.rawValue == "repo:ing.dasl.masl?action=create")
     #expect(GatewayPermission.identityHandle.scopeString == "identity:handle")
     #expect(GatewayPermission.webTiles.scopeString == "repo:ing.dasl.masl?action=create")
-    #expect(GatewayPermission.allCases.count == 6)
+    #expect(GatewayPermission.allCases.count == 8)
     #expect(GatewayPermission.permissionCallbackURL == URL(string: "https://catbird.blue/oauth/permission-callback")!)
   }
 
