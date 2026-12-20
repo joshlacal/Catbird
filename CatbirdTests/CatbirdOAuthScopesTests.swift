@@ -251,14 +251,14 @@ struct CatbirdOAuthScopesTests {
     #expect(
       permission.isGranted(by: [
         "atproto",
-        "rpc?aud=did:web:api.blacksky.community%23bsky_appview&lxm=app.bsky.feed.getTimeline",
+        "rpc?aud=did:web:api.blacksky.community%23bsky_appview&lxm=app.bsky.feed.getTimeline"
       ])
     )
     #expect(
       !permission.isGranted(by: [
         "atproto",
         "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview",
-        "rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.feed.getTimeline",
+        "rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.feed.getTimeline"
       ])
     )
     #expect(!GatewayPermission.webTiles.isGranted(by: ["transition:generic"]))
