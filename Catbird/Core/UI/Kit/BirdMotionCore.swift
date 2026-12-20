@@ -1530,6 +1530,8 @@ struct BirdMotionCore: Sendable {
   /// How far the straightened legs lift the breast above standing height.
   static let hopStretch: Float = 0.020
 
+  // The hop, flutter and arrival curves keep the short names of their equations (t, u, dt).
+  // swiftlint:disable identifier_name large_tuple
   /// Sinking over the feet and driving off them, up to `hopLiftOff`. The
   /// tail cocks as he sinks and snaps down as the legs straighten.
   private static func launch(at t: Float) -> BirdHopFrame {
@@ -1713,6 +1715,7 @@ struct BirdMotionCore: Sendable {
     frame.pitchRad = 0.03 * spring.wave
     return frame
   }
+  // swiftlint:enable identifier_name large_tuple
 
   static func smoothstep(_ edge0: Float, _ edge1: Float, _ value: Float) -> Float {
     let t = min(max((value - edge0) / (edge1 - edge0), 0), 1)
