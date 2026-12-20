@@ -17,6 +17,7 @@ struct CatbirdPollDraft: Codable, Hashable, Sendable {
     }
   }
 
+  static let isFeatureEnabled = false
   static let minOptions = 2
   static let maxOptions = 6
   static let maxGraphemes = 25
@@ -54,6 +55,7 @@ struct CatbirdPollDraft: Codable, Hashable, Sendable {
       && options.allSatisfy(\.isValid)
   }
 
+  // periphery:ignore - covered by CatbirdPollTests; no composer path calls it while polls are disabled.
   func isReady(question: String, now: Date = Date()) -> Bool {
     isValid && Self.hasVisibleText(question) && (endsAt.map { $0 > now } ?? true)
   }

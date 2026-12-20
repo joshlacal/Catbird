@@ -79,10 +79,6 @@ struct Post: View, Equatable {
 
     }
     
-    // Typography configuration
-    private var postTextDesign: Font.Design = .default
-    private var postTextWeight: Font.Weight = .regular
-    
     private var sourceLanguages: [Locale.Language] {
         post.langs?.map { $0.lang } ?? []
     }
@@ -268,30 +264,7 @@ struct Post: View, Equatable {
                             .fill(Color.red.opacity(0.1))
                     )
             }
-            
-            // Tags with enhanced styling
-            if let tags = post.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text(verbatim: "#\(tag)")
-                                .customScaledFont(size: 13, weight: .medium, relativeTo: .footnote, design: .rounded)
-                                .foregroundColor(Color.accentColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.accentColor.opacity(0.1))
-                                )
-                                .onTapGesture {
-                                    path.append(NavigationDestination.hashtag(tag))
-                                }
-                                .accessibilityAddTraits(.isButton)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
+    // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
     
     private var sourceLanguageNames: String {
@@ -300,6 +273,7 @@ struct Post: View, Equatable {
             .joined(separator: ", ")
     }
 
+  // periphery:ignore:parameters key
     private func displayAttributedString(
         base: AttributedString,
         key: PostStyledTextKey
@@ -675,27 +649,38 @@ enum PostLanguageIndicators {
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
 /// the output of `facetsAsAttributedString.applyingPostBodyLinkAccent`.
 private struct PostStyledTextKey: Hashable, Sendable {
-    let text: String
-    let facets: [AppBskyRichtextFacet]?
-    let highlightLinks: Bool
-    let linkStyle: String
-    let fontGeneration: Int
-    let dynamicTypeSize: DynamicTypeSize
-    let colorScheme: ColorScheme
-    let darkThemeMode: String
-    let accentColor: String
-    let isBoldText: Bool
-    let textSize: CGFloat?
-    let textStyle: Font.TextStyle
-    let textDesign: Font.Design
-    let textWeight: Font.Weight
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let text: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let facets: [AppBskyRichtextFacet]?
+  let highlightLinks: Bool
+  let linkStyle: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let fontGeneration: Int
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let dynamicTypeSize: DynamicTypeSize
+  let colorScheme: ColorScheme
+  let darkThemeMode: String
+  let accentColor: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let isBoldText: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textSize: CGFloat?
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textStyle: Font.TextStyle
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textDesign: Font.Design
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let textWeight: Font.Weight
 }
 
 /// Task identity for Bluemoji enrichment, combining the facet-styled text key
 /// with the user's adult-content policy preference.
 private struct BluemojiTaskKey: Hashable, Sendable {
-    let styledTextKey: PostStyledTextKey
-    let adultContentEnabled: Bool
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let styledTextKey: PostStyledTextKey
+  // periphery:ignore - read only through the synthesized Hashable conformance.
+  let adultContentEnabled: Bool
 }
 /// Thread-safe in-memory cache for facet-styled post text (P074 / P278).
 private final class PostStyledTextCache: @unchecked Sendable {
@@ -758,18 +743,6 @@ private final class PostStyledTextCache: @unchecked Sendable {
             cache.removeAll(keepingCapacity: true)
             keys.removeAll(keepingCapacity: true)
         }
-    }
-}
-
-// MARK: - Typography Configuration
-
-extension Post {
-    /// Sets the typography configuration for the post text
-    func postTypography(design: Font.Design, weight: Font.Weight) -> Self {
-        var view = self
-        view.postTextDesign = design
-        view.postTextWeight = weight
-        return view
     }
 }
 

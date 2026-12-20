@@ -10,15 +10,6 @@ struct SceneExplorerBeatView: View {
 
   @Environment(\.catbirdTheme) private var theme
 
-  private static let quickSearchSuggestions = [
-    "interior decorators",
-    "chicken news",
-    "Netflix",
-    "houseplants",
-    "Bake Off",
-    "SwiftUI",
-  ]
-
   private let gridColumns = [
     GridItem(.adaptive(minimum: 296, maximum: 460), spacing: Space.md, alignment: .top),
   ]
@@ -98,7 +89,7 @@ struct SceneExplorerBeatView: View {
           set: { viewModel.updateSearchQuery($0) }
         ),
         prompt: String(
-          localized: "Search or add any topic: interior design, chickens, Netflix, SwiftUI…",
+          localized: "Search or add any topic…",
           comment: "Search and free-text topic prompt in Choose Topics step."
         ),
         leadingSystemImage: "magnifyingglass",
@@ -112,14 +103,14 @@ struct SceneExplorerBeatView: View {
 
       if !viewModel.trimmedSearchQuery.isEmpty {
         instantTopicMatchCard
-      } else {
+      } else if !viewModel.quickSearchSuggestions.isEmpty {
         ScrollView(.horizontal) {
           HStack(spacing: Space.sm) {
-            Text("Examples:")
+            Text("Suggested:")
               .appFont(AppTextRole.caption.weight(.semibold))
               .foregroundStyle(theme.text(.secondary))
 
-            ForEach(Self.quickSearchSuggestions, id: \.self) { term in
+            ForEach(viewModel.quickSearchSuggestions, id: \.self) { term in
               CatbirdChip(
                 title: Text(verbatim: term),
                 size: .sm,
