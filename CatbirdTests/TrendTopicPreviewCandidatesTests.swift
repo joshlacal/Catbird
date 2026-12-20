@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Catbird
 
 @Suite("Trend topic preview candidates from Nest")
@@ -79,7 +80,7 @@ struct TrendTopicPreviewCandidatesTests {
     var posts = [
       #"{"uri":"https://example.com/not-a-post"}"#,
       #"{"uri":"\#(post("a"))"}"#,
-      #"{"uri":"\#(post("a"))"}"#,
+      #"{"uri":"\#(post("a"))"}"#
     ]
     posts += (0..<12).map { index in #"{"uri":"\#(post("p\(index)"))"}"# }
     let json = #"{"previews":[{"feed":"\#(blueskyFeed)","status":"ok","posts":[\#(posts.joined(separator: ","))]}]}"#
@@ -109,7 +110,7 @@ struct TrendTopicPreviewCandidatesTests {
     let globalLink = "/profile/trending.bsky.app/feed/665497821"
     let requests = [
       TrendTopicPreviewCandidates.Request(link: localizedFeed, feed: localizedFeed),
-      TrendTopicPreviewCandidates.Request(link: globalLink, feed: blueskyFeed),
+      TrendTopicPreviewCandidates.Request(link: globalLink, feed: blueskyFeed)
     ]
     let served = TrendTopicPreviewCandidates.servedLinks(
       requests,
