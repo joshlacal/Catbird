@@ -4,6 +4,8 @@ import simd
 
 @testable import Catbird
 
+// These scenario tests drive the rig frame by frame, so each one reads top to bottom.
+// swiftlint:disable type_body_length function_body_length
 @Suite("Full-body Catbird")
 struct BirdBodyRigTests {
   @Test("A flutter leaves the perch once on spread wings and folds them at rest")
@@ -296,3 +298,4 @@ struct BirdBodyRigTests {
     #expect(wood.transformMatrix(relativeTo: nil) == rest)
   }
 }
+// swiftlint:enable type_body_length function_body_length
