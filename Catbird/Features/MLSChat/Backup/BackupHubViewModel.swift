@@ -485,7 +485,7 @@ struct BackupConversationOption: Identifiable, Equatable, Hashable, Sendable {
 final class BackupHubViewModel {
   let coordinator: MLSClientCoordinator?
   let currentDeviceId: String?
-  let explicitDeviceMetadataByID: [String: DeviceRowModel]
+  @ObservationIgnored private let explicitDeviceMetadataByID: [String: DeviceRowModel]
   @ObservationIgnored private let keychainBackend: any KeychainBackend
   @ObservationIgnored private let purgeDefaults: UserDefaults
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "EncryptedChatBackups")
@@ -1137,7 +1137,7 @@ final class BackupHubViewModel {
           mapped[key] = row
         }
       }
-      fetchedDeviceMetadataByID = mapped
+      fetchedDeviceMetadataByID = mapped.merging(explicitDeviceMetadataByID) { _, explicit in explicit }
     } catch {
       guard !Task.isCancelled else { return }
       if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision { return }
