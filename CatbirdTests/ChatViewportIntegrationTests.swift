@@ -680,9 +680,9 @@ final class ChatViewportIntegrationTests: XCTestCase {
       let chatVC = try XCTUnwrap(bskyVC.collectionViewController)
 
       let host = try XCTUnwrap(chatVC.composerHostForTesting)
-      let bottomConstraint = try XCTUnwrap(host.bottomConstraint)
-      XCTAssertTrue(bottomConstraint.secondAnchor === chatVC.view.keyboardLayoutGuide.topAnchor)
-      XCTAssertEqual(bottomConstraint.relation, .equal)
+      let guideConstraint = try XCTUnwrap(host.guideConstraint)
+      XCTAssertTrue(guideConstraint.secondAnchor === chatVC.view.keyboardLayoutGuide.topAnchor)
+      XCTAssertEqual(guideConstraint.relation, .equal)
 
       if #available(iOS 26.0, *) {
         let composerContainer = try XCTUnwrap(chatVC.composerContainerView)

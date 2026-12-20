@@ -59,10 +59,20 @@ struct CatbirdPollTests {
     #expect(poll.isReady(question: "Ready?", now: now.addingTimeInterval(-1)))
   }
 
+  @Test("Poll draft creation is disabled in composer until rollout")
+  func pollCreationDisabledUntilRollout() async {
+    #expect(!CatbirdPollDraft.isFeatureEnabled)
+    let state = await appState()
+    let model = PostComposerViewModel(appState: state)
+    #expect(!model.canAttachPoll)
+  }
+
   @Test("Unfinished polls survive local save, clear and restore without being synced as plain text")
   func roundTrip() async throws {
     let state = await appState()
     let model = PostComposerViewModel(appState: state)
+    #expect(!model.canAttachPoll)
+    model.isPollFeatureEnabled = true
     #expect(model.canAttachPoll)
     var poll = CatbirdPollDraft()
     poll.options[0].text = "First"

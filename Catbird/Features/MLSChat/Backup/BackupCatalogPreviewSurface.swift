@@ -26,16 +26,16 @@ struct BackupCatalogPreviewSurface: View {
     case linkApprove = "link-approve"
     case recoveryMethods = "recovery-methods"
     case advanced = "advanced"
-    case onboardingProtect = "onboarding-protect"
-    case onboardingExisting = "onboarding-existing"
-    case onboardingPending = "onboarding-pending"
+      case onboardingProtect = "onboarding-protect"
+      case onboardingExisting = "onboarding-existing"
+      case onboardingPending = "onboarding-pending"
 
     var id: String { rawValue }
 
     var label: String {
       switch self {
       case .healthy: return "Hub · Healthy"
-      case .settingUp: return "Hub · Not Protected Yet"
+        case .settingUp: return "Hub · Not Protected Yet"
       case .statusUnavailable: return "Hub · Status Unavailable"
       case .needsProtection: return "Hub · Needs Protection"
       case .attentionRequired: return "Hub · Action Required"
@@ -49,9 +49,9 @@ struct BackupCatalogPreviewSurface: View {
       case .linkApprove: return "Link · Approve Device"
       case .recoveryMethods: return "Recovery Methods"
       case .advanced: return "Advanced & Diagnostics"
-      case .onboardingProtect: return "Setup · Protect"
-      case .onboardingExisting: return "Setup · Existing Backup"
-      case .onboardingPending: return "Setup · Pending Device"
+        case .onboardingProtect: return "Setup · Protect"
+        case .onboardingExisting: return "Setup · Existing Backup"
+        case .onboardingPending: return "Setup · Pending Device"
       }
     }
 
@@ -193,12 +193,12 @@ struct BackupCatalogPreviewSurface: View {
           onOpenManualPairing: {}
         )
       }
-    case .onboardingProtect:
-      FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .protect)
-    case .onboardingExisting:
-      FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .existingBackup)
-    case .onboardingPending:
-      FirstInstallBackupStepView(previewViewModel: Self.makePendingRestoreViewModel(), route: .pendingDevice)
+      case .onboardingProtect:
+        FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .protect)
+      case .onboardingExisting:
+        FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .existingBackup)
+      case .onboardingPending:
+        FirstInstallBackupStepView(previewViewModel: Self.makePendingRestoreViewModel(), route: .pendingDevice)
     }
   }
 

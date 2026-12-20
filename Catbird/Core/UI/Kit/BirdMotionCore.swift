@@ -81,22 +81,61 @@ struct BirdAttentionTarget: Equatable, Hashable, Sendable {
 
 // MARK: - Output Pose & Side-Effect Requests
 
-/// Vertical travel of the chest includes a rebound after the toes land.
+/// One frame of a hop, a flutter or the flight in to the perch. Distances
+/// are in bird heights and angles in radians.
 struct BirdHopFrame: Sendable {
-  var offsetY: Float = 0
   var scaleY: Float = 1
+  /// Extra pitch of the head alone.
   var pitchRad: Float = 0
   var rise: Float = 0
+  var travel: Float = 0
+  var depth: Float = 0
+  var heading: Float = 0
+  var crouch: Float = 0
+  var lean: Float = 0
+  var airborne: Float = 0
+  var tuck: Float = 0
+  var reach: Float = 0
+  var wing: Float = 0
+  var tail: Float = 0
+  var spread: Float = 0
+  var stroke: Float = 0
+  var wingBend: Float = 0
 }
 
-/// The feet only travel when the bird leaves the ground. Chest and feather
-/// motion are independent of the rigid face. Distances are in bird heights.
+/// The breast rides on jointed legs, so it can sink and spring while the
+/// toes stay on the perch. Chest and feather motion are independent of the
+/// rigid face. Distances are in bird heights.
 struct BirdBodyPose: Equatable, Sendable {
+  /// Height of the whole bird above his standing place.
   var rise: Float = 0
+  /// How far the folded wings lift off the flanks, 0 to 1.
   var wingLift: Float = 0
   var tailPitch: Float = 0
   var tailSwing: Float = 0
   var turn: Float = 0
+  /// How far the breast sinks over the feet. Negative stretches the legs.
+  var crouch: Float = 0
+  /// Pitch of the body under a level head. Positive lifts the bill.
+  var pitch: Float = 0
+  /// 0 with the toes on the perch, 1 with the legs free of it.
+  var airborne: Float = 0
+  /// Free legs fold against the belly at 1 and hang at 0.
+  var legTuck: Float = 0
+  /// Free legs thrown forward to meet the perch.
+  var legReach: Float = 0
+  /// Travel of the whole bird toward the viewer's right.
+  var travel: Float = 0
+  /// Travel of the whole bird toward the viewer.
+  var depth: Float = 0
+  /// Turn of the whole bird into his line of flight.
+  var heading: Float = 0
+  /// 0 with the wings folded, 1 with the flight wings spread.
+  var spread: Float = 0
+  /// Wingbeat: 1 at the top of the upstroke, −1 at the bottom of the downstroke.
+  var stroke: Float = 0
+  /// The wingtips trail the stroke: 1 lagging high, −1 trailing low.
+  var wingBend: Float = 0
 }
 
 /// Complete frame pose produced by `BirdMotionCore` and consumed by `BirdRig`.
@@ -561,6 +600,7 @@ struct BirdMotionCore: Sendable {
     didSet {
       // The renderer stops ticking immediately on this transition.
       if reduceMotion && !oldValue {
+        pendingArrival = nil
         resetVolatileTransientsForRest()
         lastPose = .rest
       }
@@ -647,11 +687,17 @@ struct BirdMotionCore: Sendable {
   private struct HopState: Sendable {
     var age: Float = 0
     let height: Float
-    let secondHeight: Float?
+    /// A flutter leaves the perch on spread wings and hovers before landing.
+    var isFlutter = false
     let rollWiggleRad: Float
 
-    var isDouble: Bool { secondHeight != nil }
-    var totalDuration: Float { isDouble ? 0.68 : 0.58 }
+    var totalDuration: Float { isFlutter ? BirdMotionCore.flutterEnd : BirdMotionCore.hopEnd }
+  }
+
+  private struct ArrivalState: Sendable {
+    var age: Float = 0
+    var beat: Float = 0
+    let distance: Float
   }
 
   private struct SquintState: Sendable {
@@ -713,6 +759,9 @@ struct BirdMotionCore: Sendable {
   private var tapRollDecayIn: Float?
 
   private var activeHop: HopState?
+  private var activeArrival: ArrivalState?
+  /// Set while the bird waits off stage for `wake()` to fly him in.
+  private var pendingArrival: Float?
   private var activeSquint: SquintState?
   private var activeChirp: ChirpState?
   private var smoothedBeakOpen: Float = 0
@@ -753,7 +802,33 @@ struct BirdMotionCore: Sendable {
 
   mutating func wake() {
     isAwake = true
+    if let distance = pendingArrival, !reduceMotion, pinnedPose == nil {
+      activeArrival = ArrivalState(distance: distance)
+      targetYaw = BirdPose.restYaw
+      targetPitch = 0
+      holdRemaining = Self.arrivalEnd
+    }
+    pendingArrival = nil
   }
+
+  /// Holds the bird out of sight until `wake()`, which flies him in from
+  /// `distance` bird heights to the viewer's left to land on his perch.
+  mutating func awaitArrival(from distance: Float) {
+    guard !isAwake, !reduceMotion, pinnedPose == nil, distance > 0 else { return }
+    pendingArrival = distance
+    lastPose = idlePose
+  }
+
+  /// The pose held before `wake()` and under Reduce Motion.
+  var idlePose: BirdPose {
+    guard let distance = pendingArrival, !reduceMotion else { return .rest }
+    var pose = BirdPose.rest
+    pose.body = Self.carried(by: Self.evaluateArrival(age: 0, beat: 0, distance: distance))
+    return pose
+  }
+
+  /// True from `wake()` until the bird has landed and settled.
+  var isArriving: Bool { activeArrival != nil }
 
   mutating func setMood(_ newMood: BirdMood) {
     guard newMood != mood else { return }
@@ -785,19 +860,19 @@ struct BirdMotionCore: Sendable {
 
   /// Schedules the silent companion hello hop right after the stillness window.
   mutating func triggerGreet() {
-    guard !reduceMotion else { return }
+    guard !reduceMotion, activeArrival == nil, pendingArrival == nil else { return }
     greetingIn = Self.stillness
   }
 
   /// Triggers a warm `◠ ◠` happy squint + gentle hop, optionally synced to a
   /// `BirdVoice.Sound` jaw curve (e.g. `.follow` for Support Catbird).
   mutating func triggerHappy(chirpSound: BirdVoice.Sound? = nil) {
-    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    guard isAwake, !reduceMotion, pinnedPose == nil, activeArrival == nil else { return }
     noteActivity(triggerRuffleIfSleeping: true)
     activeSquint = .happy
     activeBlink = nil
     pendingDoubleBlinkIn = nil
-    activeHop = HopState(height: 0.085, secondHeight: nil, rollWiggleRad: 0)
+    activeHop = HopState(height: 0.085, rollWiggleRad: 0)
     targetYaw = 0
     targetPitch = -0.04
     targetRoll = lastTapRollSign * (6 * .pi / 180)
@@ -813,7 +888,7 @@ struct BirdMotionCore: Sendable {
   /// playful 3-tap double-hop flutter (caller can prefer 2-syllable `.peep3`).
   @discardableResult
   mutating func registerPokeTap() -> Bool {
-    guard isAwake, !reduceMotion, pinnedPose == nil else { return false }
+    guard isAwake, !reduceMotion, pinnedPose == nil, activeArrival == nil else { return false }
     noteActivity(triggerRuffleIfSleeping: true)
     recentPokeTimes.append(clock)
     recentPokeTimes.removeAll { clock - $0 > Self.pokeEscalationWindow }
@@ -828,24 +903,20 @@ struct BirdMotionCore: Sendable {
   /// Executes the tap animation (normal bounce or escalated playful flutter)
   /// synchronized to the exact `BirdVoice.Sound` selected by `CatbirdFeedback`.
   mutating func triggerPoke(escalatedToFlutter: Bool, chirpSound: BirdVoice.Sound?) {
-    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    guard isAwake, !reduceMotion, pinnedPose == nil, activeArrival == nil else { return }
     doubleTake = nil
     targetYaw = 0
     targetPitch = 0
     holdRemaining = 1.4
 
     if escalatedToFlutter {
-      activeHop = HopState(
-        height: 0.135,
-        secondHeight: 0.105,
-        rollWiggleRad: 14 * .pi / 180
-      )
+      activeHop = HopState(height: 0.20, isFlutter: true, rollWiggleRad: 9 * .pi / 180)
       activeSquint = .flutter
       activeBlink = nil
       pendingDoubleBlinkIn = nil
       targetRoll = 0
     } else {
-      activeHop = HopState(height: 0.11, secondHeight: nil, rollWiggleRad: 0)
+      activeHop = HopState(height: 0.11, rollWiggleRad: 0)
       if activeBlink == nil && activeSquint == nil {
         activeBlink = .reflex
       }
@@ -861,7 +932,7 @@ struct BirdMotionCore: Sendable {
 
   /// A tap near the tail earns a short double flick with a glance back.
   mutating func flickTail() {
-    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    guard isAwake, !reduceMotion, pinnedPose == nil, activeArrival == nil else { return }
     tailFlickAge = 0
     targetYaw = -idleYaw
     targetRoll = -0.14
@@ -1039,8 +1110,8 @@ struct BirdMotionCore: Sendable {
     // Strict rest-pose invariant for LaunchIcon handoff and Reduce Motion.
     if reduceMotion || !isAwake {
       resetVolatileTransientsForRest()
-      lastPose = .rest
-      return (.rest, effects)
+      lastPose = idlePose
+      return (lastPose, effects)
     }
 
     if let manual = debugManualPose {
@@ -1066,7 +1137,7 @@ struct BirdMotionCore: Sendable {
         greetingIn = wait - delta
       } else {
         greetingIn = nil
-        activeHop = HopState(height: 0.105, secondHeight: nil, rollWiggleRad: 0)
+        activeHop = HopState(height: 0.105, rollWiggleRad: 0)
         targetYaw = 0
         targetPitch = 0
         targetRoll = 0
@@ -1277,33 +1348,44 @@ struct BirdMotionCore: Sendable {
       if smoothedBeakOpen < 0.004 { smoothedBeakOpen = 0 }
     }
 
-    // 4-phase anticipation / launch / apex hang / cushioned landing hop.
-    var wingLift: Float = 0
-    var hopRise: Float = 0
-    var hopOffsetY: Float = 0
-    var hopScaleY: Float = 1
-    var hopPitch: Float = 0
+    // The flight in to the perch, then crouch, spring, tuck and landing hops.
+    var flight = BirdHopFrame()
     var hopRoll: Float = 0
-    if var hop = activeHop {
+    if var arrival = activeArrival {
+      let before = arrival.age
+      arrival.age += delta
+      if arrival.age >= Self.arrivalEnd {
+        activeArrival = nil
+      } else {
+        arrival.beat += 2 * .pi * Self.arrivalBeatRate(age: arrival.age) * delta
+        flight = Self.evaluateArrival(
+          age: arrival.age, beat: arrival.beat, distance: arrival.distance)
+        // Once the wings are folded he looks up at whoever is there.
+        let settled = Self.arrivalFlight + 0.5
+        if before < settled && arrival.age >= settled {
+          targetYaw = 0
+          targetPitch = -0.05
+          targetRoll = 0
+          holdRemaining = 1.6
+        }
+        activeArrival = arrival
+      }
+    } else if var hop = activeHop {
       hop.age += delta
       if hop.age >= hop.totalDuration {
         activeHop = nil
       } else {
-        let eval = Self.evaluateHop(hop)
-        // The landing spring moves the breast alone. Keep the toes planted
-        // and the wings folded during the little rebound after touchdown.
-        hopRise = eval.rise
-        let airborne = hopRise / hop.height
-        wingLift = hop.isDouble ? 0.92 * airborne : 0.34 * airborne
-        hopOffsetY = eval.offsetY
-        hopScaleY = eval.scaleY
-        hopPitch = eval.pitchRad
+        flight = Self.evaluateHop(hop)
         if hop.rollWiggleRad != 0 {
           hopRoll = hop.rollWiggleRad * exp(-4.8 * hop.age) * sin(2 * .pi * 4.2 * hop.age)
         }
         activeHop = hop
       }
     }
+    var wingLift = flight.wing
+    let hopRise = flight.rise
+    let hopScaleY = flight.scaleY
+    let hopPitch = flight.pitchRad
 
     // Wake ruffle (230 ms silent feather-shake + brief puff).
     var ruffleYaw: Float = 0
@@ -1361,12 +1443,12 @@ struct BirdMotionCore: Sendable {
     let targetDroopMax: Float = isAutoSleepyLoaf ? 53.0 : 46.0
     let lidDroopDeg = targetDroopMax * sleepBlend
 
-    let plumage = bodyPose(delta: delta, time: activeTime, hop: hopRise, lift: wingLift)
+    let plumage = bodyPose(delta: delta, time: activeTime, flight: flight, lift: wingLift)
     let pose = BirdPose(
       yaw: yaw + ruffleYaw,
       pitch: pitch + hopPitch + sleepChinTuck + chirpHeadLift,
       roll: roll + hopRoll + ruffleRoll,
-      offsetY: bob + hopOffsetY + sleepOffsetY,
+      offsetY: bob + hopRise + sleepOffsetY,
       scale: dynamicScale,
       blinkL: blinkValue,
       blinkR: blinkValue,
@@ -1383,7 +1465,7 @@ struct BirdMotionCore: Sendable {
   // MARK: Kinematics & Helpers
 
   private mutating func bodyPose(
-    delta: Float, time: Float, hop: Float, lift: Float
+    delta: Float, time: Float, flight: BirdHopFrame, lift: Float
   ) -> BirdBodyPose {
     // The head leads a change of direction. The breast follows only partway.
     let turn = min(0.10, max(-0.34, (yaw - BirdPose.restYaw) * 0.23))
@@ -1400,79 +1482,240 @@ struct BirdMotionCore: Sendable {
       tail += 0.34 * Self.flick(at: age) + 0.23 * Self.flick(at: age - 0.32)
       tailFlickAge = age < 0.90 ? age + delta : nil
     }
-    tail += 0.11 * petBlend + 0.08 * smoothedBeakOpen - 1.5 * hop - 0.09 * sleepBlend
-    return BirdBodyPose(
-      rise: hop,
-      wingLift: min(1, lift + 0.085 * petBlend),
-      tailPitch: min(0.43, max(-0.27, tail)),
-      tailSwing: min(0.09, max(-0.09, bodyTurnRate * 0.075)),
-      turn: bodyTurn
-    )
+    tail += 0.11 * petBlend + 0.08 * smoothedBeakOpen + flight.tail - 0.09 * sleepBlend
+    var body = Self.carried(by: flight)
+    body.wingLift = min(1, lift + 0.085 * petBlend)
+    body.tailPitch = min(0.43, max(-0.30, tail))
+    body.tailSwing = min(0.09, max(-0.09, bodyTurnRate * 0.075))
+    body.turn = bodyTurn
+    return body
+  }
+
+  /// The part of the body pose that a hop or flight frame sets outright.
+  private static func carried(by frame: BirdHopFrame) -> BirdBodyPose {
+    var body = BirdBodyPose()
+    body.rise = frame.rise
+    body.travel = frame.travel
+    body.depth = frame.depth
+    body.heading = frame.heading
+    body.crouch = frame.crouch
+    body.pitch = frame.lean
+    body.airborne = frame.airborne
+    body.legTuck = frame.tuck
+    body.legReach = frame.reach
+    body.spread = frame.spread
+    body.stroke = frame.stroke
+    body.wingBend = frame.wingBend
+    body.wingLift = frame.wing
+    body.tailPitch = frame.tail
+    return body
   }
 
   private static func flick(at time: Float) -> Float {
     smoothstep(0, 0.11, time) * (1 - smoothstep(0.11, 0.52, time))
   }
 
-  /// 4-phase Pixar anticipation + parabolic ascent/apex hang + descent +
-  /// C0-continuous cushioned landing settle (`0.58 s` single, `0.68 s` double).
+  // MARK: Hops
+
+  /// The breast has sunk over the feet by here and the legs start to drive.
+  static let hopCrouchEnd: Float = 0.14
+  /// The legs are straight and the toes leave the perch.
+  static let hopLiftOff: Float = 0.20
+  /// The toes meet the perch again. The top of the arc is halfway there.
+  static let hopLand: Float = 0.48
+  static let hopEnd: Float = 0.74
+  /// A flutter stays up on its wings for longer before it lands.
+  static let flutterLand: Float = 0.94
+  static let flutterEnd: Float = 1.20
+  /// How far the straightened legs lift the breast above standing height.
+  static let hopStretch: Float = 0.020
+
+  // The hop, flutter and arrival curves keep the short names of their equations (t, u, dt).
+  // swiftlint:disable identifier_name large_tuple
+  /// Sinking over the feet and driving off them, up to `hopLiftOff`. The
+  /// tail cocks as he sinks and snaps down as the legs straighten.
+  private static func launch(at t: Float) -> BirdHopFrame {
+    var frame = BirdHopFrame()
+    if t < hopCrouchEnd {
+      let u = smoothstep(0, hopCrouchEnd, t)
+      frame.crouch = 0.052 * u
+      frame.lean = -0.10 * u
+      frame.tail = 0.20 * u
+      frame.wing = 0.10 * u
+      frame.scaleY = 1 - 0.05 * u
+      frame.pitchRad = -0.03 * u
+    } else {
+      let u = (t - hopCrouchEnd) / (hopLiftOff - hopCrouchEnd)
+      // The legs straighten faster than they folded, and faster as they go.
+      frame.crouch = 0.052 - (0.052 + hopStretch) * pow(u, 1.6)
+      frame.lean = -0.10 + 0.18 * u
+      frame.tail = 0.20 - 0.35 * u
+      frame.wing = 0.10 + 0.20 * u
+      frame.scaleY = 0.95 + 0.09 * u
+      frame.pitchRad = -0.03
+    }
+    return frame
+  }
+
+  /// The breast sinks onto the legs after the toes land, rebounds once and
+  /// is still by `duration`. `wave` is the same motion without its size.
+  private static func landing(
+    at dt: Float, duration: Float, stretch: Float, depth: Float
+  ) -> (crouch: Float, wave: Float, fade: Float) {
+    let u = min(1, max(0, dt / duration))
+    let wave = exp(-7 * dt) * sin(dt * .pi / 0.12) * (1 - smoothstep(0.55, 1, u))
+    return (depth * wave - stretch * exp(-26 * dt) * (1 - u), wave, 1 - u)
+  }
+
+  /// A hop in place: he sinks and cocks his tail, drives off both legs,
+  /// tucks them at the top, reaches for the perch and lands into bent legs
+  /// with a flick of the tail. `height` is the top of the arc.
   static func evaluateSingleHop(
     age t: Float,
     height: Float
   ) -> BirdHopFrame {
-    let crouchEnd: Float = 0.048
-    let apexTime: Float = 0.210
-    let landTime: Float = 0.365
-    let settleEnd: Float = 0.580
-    if t <= 0 || t >= settleEnd { return BirdHopFrame() }
-
-    if t < crouchEnd {
-      let u = smoothstep(0, crouchEnd, t)
-      return BirdHopFrame(offsetY: -0.022 * u, scaleY: 1 - 0.13 * u, pitchRad: 0.06 * u)
-    } else if t < apexTime {
-      let u = (t - crouchEnd) / (apexTime - crouchEnd)
-      let arc = 1 - (1 - u) * (1 - u)
-      let y = -0.022 * (1 - smoothstep(0, 0.25, u)) + height * arc
-      let stretch = 0.87 + 0.26 * smoothstep(0, 0.28, u) - 0.11 * smoothstep(0.28, 1.0, u)
-      let pitch = 0.06 * (1 - smoothstep(0, 0.35, u)) - 0.05 * smoothstep(0.15, 0.7, u)
-      return BirdHopFrame(offsetY: y, scaleY: stretch, pitchRad: pitch, rise: max(0, y))
-    } else if t < landTime {
-      let u = (t - apexTime) / (landTime - apexTime)
-      let y = height * (1 - u * u)
-      let stretch = 1.02 + 0.04 * smoothstep(0.3, 0.92, u)
-      let pitch = -0.05 * (1 - u)
-      return BirdHopFrame(offsetY: y, scaleY: stretch, pitchRad: pitch, rise: max(0, y))
+    if t <= 0 || t >= hopEnd { return BirdHopFrame() }
+    if t < hopLiftOff { return launch(at: t) }
+    var frame = BirdHopFrame()
+    if t < hopLand {
+      let u = (t - hopLiftOff) / (hopLand - hopLiftOff)
+      frame.rise = height * 4 * u * (1 - u)
+      frame.crouch = -hopStretch
+      frame.airborne = min(1, frame.rise / 0.03)
+      frame.tuck = 0.85 * sin(.pi * u)
+      frame.lean = 0.08 - 0.14 * smoothstep(0.2, 0.9, u)
+      frame.tail = -0.15 + 0.40 * smoothstep(0.15, 0.85, u)
+      frame.wing = 0.30 + 0.25 * sin(.pi * u) - 0.10 * u
+      frame.scaleY = 1.04 - 0.02 * u
+      frame.pitchRad = -0.03 * (1 - u)
     } else {
-      let dt = t - landTime
-      let dur = settleEnd - landTime
-      let u = dt / dur
-      let env = (1 - u) * (1 - u) * exp(-4.5 * dt)
-      let wave = sin(dt * .pi / 0.095)
-      let y = -0.014 * env * wave
-      // Smoothly cushions from pre-landing stretch `1.06` into `0.92` squash, then rebounds to `1.00`.
-      let carry = 0.06 * exp(-22 * dt) * cos(dt * .pi / 0.045)
-      let sy = 1 + carry - 0.10 * env * wave
-      let pitch = 0.035 * env * wave
-      return BirdHopFrame(offsetY: y, scaleY: sy, pitchRad: pitch)
+      let dt = t - hopLand
+      let spring = landing(
+        at: dt, duration: hopEnd - hopLand, stretch: hopStretch, depth: 0.06 + 0.12 * height)
+      frame.crouch = spring.crouch
+      frame.lean = -0.06 * exp(-14 * dt) * spring.fade + 0.05 * spring.wave
+      frame.tail = (0.25 * exp(-16 * dt) + 0.26 * flick(at: dt - 0.06)) * spring.fade
+      frame.wing = 0.20 * exp(-15 * dt) * spring.fade
+      frame.scaleY = 1 + 0.02 * exp(-22 * dt) * spring.fade - 0.06 * spring.wave
+      frame.pitchRad = 0.03 * spring.wave
     }
+    return frame
+  }
+
+  /// Three quick taps: he springs up, opens his wings, hangs on a few fast
+  /// beats and drops back onto the perch.
+  static func evaluateFlutter(
+    age t: Float,
+    height: Float
+  ) -> BirdHopFrame {
+    if t <= 0 || t >= flutterEnd { return BirdHopFrame() }
+    var frame = t < hopLiftOff ? launch(at: t) : BirdHopFrame()
+    let opened = smoothstep(hopLiftOff - 0.03, hopLiftOff + 0.07, t)
+    let folded = smoothstep(flutterLand - 0.02, flutterLand + 0.12, t)
+    let beat = 2 * Float.pi * 11 * (t - (hopLiftOff - 0.03))
+    let beating = 1 - smoothstep(flutterLand, flutterLand + 0.10, t)
+    frame.spread = opened * (1 - folded)
+    frame.stroke = cos(beat) * beating
+    frame.wingBend = sin(beat) * beating
+    frame.wing *= 1 - frame.spread
+    if t >= hopLiftOff && t < flutterLand {
+      let a = t - hopLiftOff
+      let span = flutterLand - hopLiftOff
+      // Up fast off the legs, then let down slowly on the wings.
+      let climb = 1 - pow(1 - min(1, a / 0.26), 2)
+      let hang = climb * (1 - smoothstep(span - 0.28, span, a))
+      frame.rise = (height + 0.012 * sin(beat)) * hang
+      frame.crouch = -hopStretch
+      frame.airborne = min(1, frame.rise / 0.03)
+      frame.tuck = 0.9 * hang
+      frame.reach = 0.5 * smoothstep(span - 0.2, span - 0.05, a) * (1 - smoothstep(span - 0.05, span, a))
+      frame.lean = 0.08 + 0.16 * hang
+      frame.tail = -0.15 - 0.10 * hang
+      frame.scaleY = 1.04
+    } else if t >= flutterLand {
+      let dt = t - flutterLand
+      let spring = landing(
+        at: dt, duration: flutterEnd - flutterLand, stretch: hopStretch, depth: 0.08)
+      frame.crouch = spring.crouch
+      frame.lean = 0.08 * exp(-12 * dt) * spring.fade + 0.05 * spring.wave
+      frame.tail = (-0.15 * exp(-14 * dt) + 0.30 * flick(at: dt - 0.05)) * spring.fade
+      frame.scaleY = 1 + 0.04 * exp(-22 * dt) * spring.fade - 0.06 * spring.wave
+      frame.pitchRad = 0.03 * spring.wave
+    }
+    return frame
   }
 
   private static func evaluateHop(
     _ hop: HopState
   ) -> BirdHopFrame {
-    guard let secondHeight = hop.secondHeight else {
-      return evaluateSingleHop(age: hop.age, height: hop.height)
-    }
-    // Double-hop flutter: brisk Hop 1 (`0...0.26 s`) flows into Hop 2 (`0.26...0.68 s`).
-    let split: Float = 0.26
-    if hop.age < split {
-      let mapped = hop.age * (0.365 / split)
-      return evaluateSingleHop(age: mapped, height: hop.height)
-    } else {
-      let mapped = (hop.age - split) * (0.580 / (0.68 - split))
-      return evaluateSingleHop(age: mapped, height: secondHeight)
-    }
+    hop.isFlutter
+      ? evaluateFlutter(age: hop.age, height: hop.height)
+      : evaluateSingleHop(age: hop.age, height: hop.height)
   }
+
+  // MARK: Arrival
+
+  /// Seconds from the edge of the stage to the toes meeting the perch.
+  static let arrivalFlight: Float = 1.45
+  /// The wings are folded, the tail has flicked twice and he is still.
+  static let arrivalEnd: Float = 2.45
+
+  /// Wingbeats a second: steady on the way in, hurried in the flare.
+  static func arrivalBeatRate(age: Float) -> Float {
+    let flare = smoothstep(0.58, 0.9, age / arrivalFlight)
+    let landed = smoothstep(arrivalFlight, arrivalFlight + 0.3, age)
+    return 8.5 + 3 * flare - 5 * landed
+  }
+
+  /// He comes in low from the viewer's left with his legs tucked, swoops up
+  /// and flares over the perch with his tail down and feet thrown forward,
+  /// drops onto it, folds his wings and flicks his tail twice.
+  static func evaluateArrival(age t: Float, beat: Float, distance: Float) -> BirdHopFrame {
+    if t >= arrivalEnd { return BirdHopFrame() }
+    var frame = BirdHopFrame()
+    guard t >= arrivalFlight else {
+      let p = max(0, t) / arrivalFlight
+      let flare = smoothstep(0.58, 0.9, p)
+      // Most of the ground is covered early. He is braking by the perch.
+      frame.travel = -distance * pow(1 - p, 2.4)
+      let glide = 0.30 - 0.23 * smoothstep(0, 0.62, p)
+      let swoop = 0.09 * sin(.pi * min(1, max(0, (p - 0.55) / 0.45)))
+      frame.rise = (glide + swoop) * (1 - smoothstep(0.84, 1, p))
+      // He passes in front of the leaves that grow beside his perch.
+      frame.depth = 0.34 * (1 - smoothstep(0.45, 0.94, p))
+      frame.heading = 0.42 * (1 - smoothstep(0.5, 0.97, p))
+      frame.spread = 1
+      frame.stroke = cos(beat)
+      frame.wingBend = sin(beat)
+      frame.lean = -0.30 + 0.60 * flare
+      frame.tail = -0.10 - 0.17 * flare
+      frame.crouch = -0.012 * flare
+      frame.airborne = 1 - smoothstep(0.93, 1, p)
+      frame.tuck = 1 - smoothstep(0.55, 0.85, p)
+      frame.reach = smoothstep(0.6, 0.88, p)
+      return frame
+    }
+    let dt = t - arrivalFlight
+    let spring = landing(at: dt, duration: 0.5, stretch: 0.012, depth: 0.085)
+    let stilled = 1 - smoothstep(0.75, arrivalEnd - arrivalFlight, dt)
+    frame.crouch = spring.crouch
+    // He tips forward over his feet and the tail swings up to hold him.
+    frame.lean = 0.30 * exp(-10 * dt) * spring.fade - 0.10 * spring.wave
+    frame.tail =
+      -0.27 * exp(-12 * dt)
+      + (0.20 * flick(at: dt - 0.03) + 0.30 * flick(at: dt - 0.46) + 0.22 * flick(at: dt - 0.72))
+      * stilled
+    // Two smaller beats for balance, then the wings close and shuffle home.
+    let closing = smoothstep(0.10, 0.34, dt)
+    frame.spread = 1 - closing
+    frame.stroke = cos(beat) * exp(-5 * dt) * (1 - closing)
+    frame.wingBend = sin(beat) * exp(-5 * dt) * (1 - closing)
+    frame.wing = 0.20 * sin(.pi * min(1, max(0, (dt - 0.40) / 0.24)))
+    frame.scaleY = 1 - 0.06 * spring.wave
+    frame.pitchRad = 0.03 * spring.wave
+    return frame
+  }
+  // swiftlint:enable identifier_name large_tuple
 
   static func smoothstep(_ edge0: Float, _ edge1: Float, _ value: Float) -> Float {
     let t = min(max((value - edge0) / (edge1 - edge0), 0), 1)
@@ -1506,6 +1749,7 @@ struct BirdMotionCore: Sendable {
     activeBlink = nil
     pendingDoubleBlinkIn = nil
     activeHop = nil
+    activeArrival = nil
     activeSquint = nil
     activeChirp = nil
     smoothedBeakOpen = 0

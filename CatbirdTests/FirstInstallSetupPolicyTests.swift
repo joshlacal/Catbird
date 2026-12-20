@@ -1047,10 +1047,10 @@ private struct FirstInstallSetupSheetSnapshotHost: View {
       .fontManager(fontManager)
       .sheet(isPresented: $isPresented) {
         FirstInstallSetupSheet(
-          options: options,
-          onContinue: { _, _ in .finished },
-          onNotNow: { _ in },
-          onFinishBackup: {}
+            options: options,
+            onContinue: { _, _ in .finished },
+            onNotNow: { _ in },
+            onFinishBackup: {}
         )
         .environment(\.catbirdTheme, theme)
         .environment(\.colorScheme, colorScheme)

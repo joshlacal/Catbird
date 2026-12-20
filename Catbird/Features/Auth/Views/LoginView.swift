@@ -24,7 +24,6 @@ struct LoginView: View {
     @Environment(AppStateManager.self) private var appStateManager
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @Environment(\.scenePhase) private var scenePhase
@@ -198,6 +197,8 @@ struct LoginView: View {
                   emote: loginBirdEmote,
                   attention: loginBirdAttention,
                   greetsOnAppear: !arrivesFromLoadingScreen,
+                  // The launch art already shows him perched. Otherwise he flies in.
+                  arrival: arrivesFromLoadingScreen ? .perched : .fliesIn,
                   onAwake: {
                     signInBirdIsLive = true
                     finishLaunchHandoffIfReady()
@@ -216,7 +217,9 @@ struct LoginView: View {
                                     .font(catbirdTitleFont(geometry: geometry))
                                     .foregroundStyle(.primary)
                                 
-                                Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen.")
+                  Text(
+                    "\(Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen."))*"
+                  )
                                     .font(catbirdSubtitleFont(geometry: geometry))
                                     // Vibrant .secondary turns muddy over the sky.
                                     .foregroundStyle(.primary.opacity(0.7))
@@ -947,6 +950,17 @@ struct LoginView: View {
                 HStack(spacing: Space.lg) { legalLinks }
                 VStack(spacing: 0) { legalLinks }
             }
+      Text(
+        """
+        * Catbird is an independent client for the Bluesky social network. \
+        It is neither developed by nor affiliated with Bluesky Social, PBC.
+        """,
+        comment: "Sign-in footnote explaining the asterisk after Bluesky. Keep the company name unchanged."
+      )
+      .appFont(AppTextRole.caption)
+      .frame(maxWidth: 400)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("login.independentClientDisclosure")
         }
         .appFont(AppTextRole.footnote)
         .multilineTextAlignment(.center)
@@ -1293,43 +1307,6 @@ struct LoginView: View {
                 }
             }
         )
-    }
-    
-    private var deepBlueSkyBackground: some View {
-        ZStack {
-            // Deep fall blue sky - the intense blue of autumn skies
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: colorScheme == .dark ? [
-                            Color(red: 0.05, green: 0.08, blue: 0.20),  // Deep midnight blue
-                            Color(red: 0.08, green: 0.12, blue: 0.30),  // Rich blue
-                            Color(red: 0.03, green: 0.06, blue: 0.15)   // Very dark bottom
-                        ] : [
-                            Color(red: 0.12, green: 0.25, blue: 0.65),  // Deep fall blue at zenith
-                            Color(red: 0.25, green: 0.40, blue: 0.75),  // Medium blue
-                            Color(red: 0.35, green: 0.50, blue: 0.80)   // Lighter blue at horizon
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            
-            // Atmospheric perspective with subtle radial gradient
-            Rectangle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.05 : 0.10),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.7, y: 0.3),
-                        startRadius: 50,
-                        endRadius: 400
-                    )
-                )
-        }
-        .ignoresSafeArea()
     }
     
     // MARK: - View Functions
@@ -2271,6 +2248,7 @@ private struct LoginNavigationContainer: ViewModifier {
 /// `GeometryReader`, which has none, so a modal sign-in sheet would collapse.
 /// Give it an explicit size there; the full-window sign-in screen and iOS are unchanged.
 private struct LoginSheetFrame: ViewModifier {
+  // periphery:ignore - read only on macOS; the iOS build sizes sheets itself.
     let isPresentedModally: Bool
 
     @ViewBuilder

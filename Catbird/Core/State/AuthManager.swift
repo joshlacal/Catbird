@@ -1188,6 +1188,61 @@ final class AuthenticationManager: AuthProgressDelegate {
     }
   #endif
 
+  // MARK: - Callback progress
+
+  /// The sign-in state from before the first of the callbacks being handled now.
+  ///
+  /// Callbacks can overlap (a link opened twice, a stale callback beside a real one), and each
+  /// shows progress while it runs. They share one baseline so that a later callback never takes an
+  /// earlier one's progress for the sign-in it has to leave alone.
+  private struct CallbackProgressBaseline {
+    let state: AuthState
+    var callbacksInFlight: Int
+    /// `authenticationContinuityEpoch` after the last progress a callback showed. If it has moved
+    /// since, something else (a sign-in, an error, a sign-out) owns the state.
+    var progressEpoch: UInt64
+  }
+
+  @ObservationIgnored
+  @MainActor private var callbackProgressBaseline: CallbackProgressBaseline?
+
+  @MainActor
+  private func beginCallbackProgress() {
+    if var baseline = callbackProgressBaseline {
+      baseline.callbacksInFlight += 1
+      callbackProgressBaseline = baseline
+    } else {
+      callbackProgressBaseline = CallbackProgressBaseline(
+        state: state,
+        callbacksInFlight: 1,
+        progressEpoch: authenticationContinuityEpoch
+      )
+    }
+  }
+
+  @MainActor
+  private func showCallbackProgress(_ progress: AuthProgress) {
+    updateState(.authenticating(progress: progress))
+    callbackProgressBaseline?.progressEpoch = authenticationContinuityEpoch
+  }
+
+  /// Ends one callback's progress. When the last callback in flight never matched a sign-in, the
+  /// state from before the first one comes back, unless something other than callback progress
+  /// has changed it since.
+  @MainActor
+  private func endCallbackProgress(restoringBaseline: Bool) {
+    guard var baseline = callbackProgressBaseline else { return }
+    baseline.callbacksInFlight -= 1
+    guard baseline.callbacksInFlight == 0 else {
+      callbackProgressBaseline = baseline
+      return
+    }
+    callbackProgressBaseline = nil
+    if restoringBaseline, authenticationContinuityEpoch == baseline.progressEpoch {
+      updateState(baseline.state)
+    }
+  }
+
   @MainActor
   private var canAcceptOAuthCallback: Bool {
     if hasActiveOAuthFlow {
@@ -1940,18 +1995,20 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw AuthError.invalidCallbackURL
     }
 
-    let previousState = state
     logger.info(.callbackProcessingStarted)
     logger.debug(.callbackURLDetails)
 
-    if case .authenticating = previousState {
+    if case .authenticating = state {
       logger.debug(.callbackStateVerified)
     } else {
       logger.warning(.callbackUnexpectedState)
     }
 
     cancelInFlightPermissionUpgrade()
-    updateState(.authenticating(progress: .exchangingTokens))
+    beginCallbackProgress()
+    var leftSignInAlone = false
+    defer { endCallbackProgress(restoringBaseline: leftSignInAlone) }
+    showCallbackProgress(.exchangingTokens)
 
     guard let client = client else {
       logger.error(.callbackClientUnavailable)
@@ -1985,7 +2042,7 @@ final class AuthenticationManager: AuthProgressDelegate {
           self.logger.error(.callbackImmediateAPIFailed)
         }
 
-        await self.updateState(.authenticating(progress: .creatingSession))
+        await self.showCallbackProgress(.creatingSession)
 
         self.logger.debug(.callbackSessionValid)
         let hasValidSession = await client.hasValidSession()
@@ -1994,7 +2051,7 @@ final class AuthenticationManager: AuthProgressDelegate {
           throw AuthError.invalidSession
         }
         self.logger.debug(.callbackSessionValid)
-        await self.updateState(.authenticating(progress: .finalizing))
+        await self.showCallbackProgress(.finalizing)
 
         self.logger.debug(.callbackDIDResolved)
         let did = try self.validatedUserDID(
@@ -2046,7 +2103,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
       if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid OAuth callback without cancelling in-flight login.")
-        updateState(previousState)
+        leftSignInAlone = true
         throw finalError
       }
 
@@ -2117,11 +2174,13 @@ final class AuthenticationManager: AuthProgressDelegate {
       }
     }
 
-    let previousState = state
-    updateState(.authenticating(progress: .exchangingTokens))
+    beginCallbackProgress()
+    var leftSignInAlone = false
+    defer { endCallbackProgress(restoringBaseline: leftSignInAlone) }
+    showCallbackProgress(.exchangingTokens)
 
     do {
-      updateState(.authenticating(progress: .creatingSession))
+      showCallbackProgress(.creatingSession)
 
       guard let activeClient = client else {
         throw AuthError.clientNotInitialized
@@ -2133,7 +2192,7 @@ final class AuthenticationManager: AuthProgressDelegate {
       }
       advanceAuthSessionRevision()
 
-      updateState(.authenticating(progress: .finalizing))
+      showCallbackProgress(.finalizing)
 
       let accountInfo = await activeClient.getActiveAccountInfo()
       guard let resolvedUserDID = accountInfo.did else {
@@ -2171,7 +2230,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
       if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid gateway callback without cancelling in-flight login.")
-        updateState(previousState)
+        leftSignInAlone = true
         throw finalError
       }
 
@@ -2475,7 +2534,8 @@ final class AuthenticationManager: AuthProgressDelegate {
     let currentScopes = try await currentGatewayGrants(for: snapshot)
 
     // 3. Skip browser if grant present
-    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did) {
+    if GatewayScopeGrantMatching.grants(currentScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: currentScopes) {
       logger.info("Gateway permission \(permission.rawValue) is already granted for \(snapshot.did)")
       return
     }
@@ -2575,7 +2635,8 @@ final class AuthenticationManager: AuthProgressDelegate {
     )
 
     // Verify actual returned grant contains requested permission
-    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did) else {
+    guard GatewayScopeGrantMatching.grants(grantedScopes, cover: permission.rawValue, accountDID: snapshot.did)
+      || permission.isGranted(by: grantedScopes) else {
       logger.error("Returned scopes missing requested permission \(permission.rawValue): \(grantedScopes)")
       throw GatewayPermissionError.missingGrantedScope(permission)
     }

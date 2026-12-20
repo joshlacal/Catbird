@@ -1,5 +1,6 @@
 """Render the sign-in rig for Icon Composer, alternate icons and Settings."""
 
+import math
 import shutil
 import sys
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,6 +45,7 @@ def pose(turn=0, nod=0, lean=0, joy=0, blink=0, chirp=0, smile=0):
         root[n] = float(v)
     root.update_tag()
     bpy.context.view_layer.update()
+    aim()
 
 
 def render(tag, res, samples):
@@ -54,36 +56,57 @@ def render(tag, res, samples):
     bpy.ops.render.render(write_still=True)
 
 
-# Saved camera transform from the portrait study, frame 69 (+21° orbit, 6° up).
-# Keep the same viewpoint for every expression. Cropping changes the sensor
-# window, never the position of the bird or the camera.
-cam.matrix_world = Matrix((
-    (0.37609234, -0.14311978,  0.91546226,  8.08192348),
-    (0.91862112, -0.07164323, -0.38859040, -3.02324176),
-    (0.12120166,  0.98710889,  0.10452837,  1.82856703),
-    (0, 0, 0, 1),
-))
+# The viewpoint of the portrait study, frame 69: a 21° orbit, 6° up. The camera
+# aims at the midpoint between his eyes, so his head stays centred when the
+# pose turns or nods. Cropping changes the sensor window, never the viewpoint.
+ORBIT = math.radians(-20.5095)
+RISE = math.radians(6)
+LENS = 135
+DISTANCE = 9.75
+# His head measured at that distance, in scene units: the diameter of the
+# circle round it, and where its centre sits relative to the aim point.
+HEAD_WIDTH = 1.1107
+HEAD_RIGHT = 0.0112
+HEAD_BELOW = 0.0699
+# The outer circle of Apple's icon grid is 0.802 of the icon's width. His head
+# fills it, which is the largest the grid allows.
+HEAD_SHARE = 0.802
+
+
+def aim():
+    eyes = []
+    for name in ("EyeL", "EyeR"):
+        corners = [ob[name].matrix_world @ Vector(c) for c in ob[name].bound_box]
+        eyes.append(sum(corners, Vector()) / 8)
+    back = Vector((
+        math.cos(RISE) * math.cos(ORBIT),
+        math.cos(RISE) * math.sin(ORBIT),
+        math.sin(RISE),
+    ))
+    turn = (-back).to_track_quat("-Z", "Y").to_matrix().to_4x4()
+    cam.matrix_world = Matrix.Translation((eyes[0] + eyes[1]) / 2 + back * DISTANCE) @ turn
+
+
 cam.data.type = "PERSP"
 cam.data.sensor_fit = "HORIZONTAL"
-cam.data.lens = 135
+cam.data.lens = LENS
 cam.data.dof.use_dof = False
 sc.cycles.use_denoising = True
-root["Tail flick"] = -68.0
+root["Tail flick"] = -47.0
 
 
 def frame(master=False):
-    # The viewer scales around 58% from the left and 37% from the top.
-    # Blender measures shift in frame widths with positive Y pointing up.
-    crop = 1.15
-    x = -0.039 * crop + (0.58 - 0.5) * (crop - 1)
-    y = -0.0690582767 * crop + (0.5 - 0.37) * (crop - 1)
+    # Shifts are in frame widths, with positive Y pointing up.
+    width = HEAD_WIDTH / HEAD_SHARE
+    x = HEAD_RIGHT / width
+    y = -HEAD_BELOW / width
     scale = 1.0
     if master:
         # Invert the nested layer transforms in AppIcon.icon on its 1024pt canvas.
         scale = 1.408
         x -= 5.645257 / 1024
         y -= 120.0572 / 1024
-    cam.data.sensor_width = 36 * scale / crop
+    cam.data.sensor_width = width * LENS / DISTANCE * scale
     cam.data.shift_x = x / scale
     cam.data.shift_y = y / scale
 

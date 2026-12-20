@@ -187,7 +187,7 @@
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
-      "raw_color" : 16,
+      "raw_color" : 9,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
       "raw_spacing" : 16,
@@ -702,11 +702,10 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Post.swift" : {
-      "deprecated_foreground_color" : 1,
-      "off_grid_spacing" : 5,
-      "raw_color" : 3,
+      "off_grid_spacing" : 4,
+      "raw_color" : 2,
       "raw_corner_radius" : 1,
-      "raw_spacing" : 5,
+      "raw_spacing" : 2,
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Post/EnhancedFeedPost.swift" : {
@@ -715,11 +714,8 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/PostHeaderView.swift" : {
-      "deprecated_foreground_color" : 1,
       "raw_color" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_text_style_font" : 1
+      "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/PostView.swift" : {
       "deprecated_foreground_color" : 3,
@@ -1366,13 +1362,13 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 356,
-    "off_grid_spacing" : 185,
+    "deprecated_foreground_color" : 354,
+    "off_grid_spacing" : 184,
     "raw_animation" : 58,
-    "raw_color" : 725,
+    "raw_color" : 717,
     "raw_corner_radius" : 114,
-    "raw_font" : 308,
-    "raw_spacing" : 1201,
+    "raw_font" : 307,
+    "raw_spacing" : 1198,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
@@ -1380,9 +1376,9 @@
     "swiftlint.no_raw_corner_radius" : 90,
     "swiftlint.no_raw_system_font_size" : 53,
     "swiftlint.no_raw_system_text_style_font" : 3,
-    "swiftlint.no_raw_text_style_font" : 138,
+    "swiftlint.no_raw_text_style_font" : 137,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3278
+  "totalViolations" : 3262
 }

@@ -717,6 +717,9 @@ final class BackupHubViewModel {
     )
   }
 
+  /// True once the server has said this device was removed from the account.
+  var isDeviceRemoved: Bool { approvalState == .revoked }
+
   var approvalCopy: DeviceApprovalCopy? {
     guard let approvalState, approvalState.isPending else { return nil }
     return DeviceApprovalCopy.make(
@@ -782,7 +785,10 @@ final class BackupHubViewModel {
       )
     case .settingUp:
       return String(
-        localized: "Add a passkey or recovery code so you can restore your chats on a new device. Backups start with your first encrypted chat, or as soon as you add one."
+        localized: """
+          Add a passkey or recovery code so you can restore your chats on a new device. \
+          Backups start with your first encrypted chat, or as soon as you add one.
+          """
       )
     case .needsProtection:
       return String(localized: "Add a passkey or recovery code so you can restore your chats on a new device.")
@@ -1168,7 +1174,7 @@ final class BackupHubViewModel {
     }
     if AppState.isSignedDeviceReadAuthError(error) {
       if AppState.isDeviceRevokedError(error) {
-        errorMessage = String(localized: "This device was removed from encrypted chat. Open Settings > Messages > Chat Checkup to set it up again.")
+        errorMessage = Self.removedDeviceMessage
       } else if AppState.isDeviceNotRegisteredError(error) {
         errorMessage = String(localized: "The chat server doesn’t recognize this device right now. Open Settings > Messages > Chat Checkup to reconnect.")
       } else {
@@ -1767,6 +1773,7 @@ final class BackupHubViewModel {
       guard !(error is CancellationError) else { return nil }
       Logger(subsystem: "blue.catbird", category: "BackupHub")
         .error("Failed to restore backup with passkey: \(error.localizedDescription, privacy: .public)")
+      await refreshApprovalStateAfterRefusal(error, appState: appState)
       errorMessage = backupErrorMessage(for: error)
       return nil
     }
@@ -1792,6 +1799,7 @@ final class BackupHubViewModel {
       guard !(error is CancellationError) else { return nil }
       Logger(subsystem: "blue.catbird", category: "BackupHub")
         .error("Failed to restore backup with recovery code: \(error.localizedDescription, privacy: .public)")
+      await refreshApprovalStateAfterRefusal(error, appState: appState)
       errorMessage = backupErrorMessage(for: error)
       return nil
     }
@@ -1833,6 +1841,40 @@ final class BackupHubViewModel {
 
   /// Plain copy for a backup step the chat server refused, or `nil` when `error` is not a refusal.
   ///
+  /// What a removed device is told wherever a backup step is refused.
+  nonisolated static var removedDeviceMessage: String {
+    String(
+      localized:
+        "This device was removed from encrypted chat. Open Settings > Messages > Chat Checkup to set it up again."
+    )
+  }
+
+  /// True when `error` is the chat server or the PDS Space turning a backup step away,
+  /// as opposed to a network failure or a wrong recovery code.
+  nonisolated static func isBackupRefusal(_ error: Error) -> Bool {
+    let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    let refusalTerms = [
+      "store refused access",
+      "notauthorized",
+      "not authorized",
+      "forbidden",
+      "pendingdeviceaccess",
+      "devicependingapproval",
+      "devicerevoked",
+      "devicetombstoned",
+    ]
+    return refusalTerms.contains(where: { raw.contains($0) })
+  }
+
+  /// Asks the server where this device stands after a refused backup step, so the message
+  /// that follows describes the device as the server sees it and not as it last saw itself.
+  private func refreshApprovalStateAfterRefusal(_ error: Error, appState: AppState?) async {
+    guard approvalState != .revoked, Self.isBackupRefusal(error) else { return }
+    if let latest = await appState?.loadDeviceApprovalState() {
+      approvalState = latest
+    }
+  }
+
   /// The chat library reports every refusal (HTTP 401/403 from the chat server or the PDS Space)
   /// as "store refused access" and drops the server's reason. On a device that is still waiting
   /// for approval the usual cause is the one-hour deny window, so say when setup can finish.
@@ -1842,15 +1884,13 @@ final class BackupHubViewModel {
     isPendingDeviceApproval: Bool
   ) -> String? {
     let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
-    let refusalTerms = [
-      "store refused access",
-      "notauthorized",
-      "not authorized",
-      "forbidden",
-      "pendingdeviceaccess",
-      "devicependingapproval",
-    ]
-    guard refusalTerms.contains(where: { raw.contains($0) }) else { return nil }
+    if raw.contains("devicerevoked") || raw.contains("devicetombstoned") {
+      return removedDeviceMessage
+    }
+    guard isBackupRefusal(error) else { return nil }
+    // A device removed while it waited keeps its local "pending" flag, so the server's
+    // answer wins: a removed device is never told to wait for an approval that cannot come.
+    if approvalState == .revoked { return removedDeviceMessage }
 
     let isPending = approvalState?.isPending == true || isPendingDeviceApproval
     guard isPending else {
