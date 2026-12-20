@@ -57,7 +57,7 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var inFlightGeneratorPrefetchURIs: Set<String> = []
   @ObservationIgnored private var generatorPrefetchTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var clusterTrendSampleURIs: [String: [ATProtocolURI]] = [:]
-  @ObservationIgnored private var clusterBatchInFlight: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var previewBatchInFlight: [String: Task<Void, Never>] = [:]
   @ObservationIgnored let prefetchCoordinator = TopicPreviewPrefetchCoordinator()
   /// Trend art is above-the-fold discovery content; warm it ahead of ordinary low-priority prefetch.
   @ObservationIgnored private let imagePrefetcher: ImagePrefetcher = {
@@ -140,7 +140,7 @@ final class TrendingTopicMediaStore {
   deinit {
     for request in requests.values { request.cancel() }
     for task in generatorPrefetchTasks.values { task.cancel() }
-    for task in clusterBatchInFlight.values { task.cancel() }
+    for task in previewBatchInFlight.values { task.cancel() }
     if let graphObserver { NotificationCenter.default.removeObserver(graphObserver) }
     if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
     if let inactivityObserver { NotificationCenter.default.removeObserver(inactivityObserver) }
@@ -217,10 +217,10 @@ final class TrendingTopicMediaStore {
   private func cancelRequests() {
     for request in requests.values { request.cancel() }
     for task in generatorPrefetchTasks.values { task.cancel() }
-    for task in clusterBatchInFlight.values { task.cancel() }
+    for task in previewBatchInFlight.values { task.cancel() }
     generatorPrefetchTasks.removeAll()
     inFlightGeneratorPrefetchURIs.removeAll()
-    clusterBatchInFlight.removeAll()
+    previewBatchInFlight.removeAll()
   }
 
   func registerClusterTrendSampleURIs(_ uris: [ATProtocolURI], for key: String) {
@@ -254,19 +254,19 @@ final class TrendingTopicMediaStore {
     clusterTrendSampleURIs[key] ?? []
   }
 
-  func clusterBatchTask(for cacheKey: String) -> Task<Void, Never>? {
-    clusterBatchInFlight[cacheKey]
+  func previewBatchTask(for cacheKey: String) -> Task<Void, Never>? {
+    previewBatchInFlight[cacheKey]
   }
 
-  func setClusterBatchTask(_ task: Task<Void, Never>, for cacheKeys: [String]) {
+  func setPreviewBatchTask(_ task: Task<Void, Never>, for cacheKeys: [String]) {
     for key in cacheKeys {
-      clusterBatchInFlight[key] = task
+      previewBatchInFlight[key] = task
     }
   }
 
-  func clearClusterBatchTask(for cacheKeys: [String]) {
+  func clearPreviewBatchTask(for cacheKeys: [String]) {
     for key in cacheKeys {
-      clusterBatchInFlight.removeValue(forKey: key)
+      previewBatchInFlight.removeValue(forKey: key)
     }
   }
 
@@ -620,7 +620,7 @@ extension AppState {
     let labelers = topicPreviewLabelers
     let viewerDID = userDID
     let cacheKey = labelers + "|" + link
-    if clusterTrendID != nil, let inFlightBatch = trendingTopicMediaStore.clusterBatchTask(for: cacheKey) {
+    if let inFlightBatch = trendingTopicMediaStore.previewBatchTask(for: cacheKey) {
       await inFlightBatch.value
     }
     if trendingTopicMediaStore.labelDefinitions(for: labelers) != nil,
@@ -860,7 +860,7 @@ extension AppState {
       let batchKeys = uncachedWithSamples.map { labelers + "|" + $0.resolvedFeedURIString }
       let batchTask = Task { @MainActor [weak self] in
         guard let self else { return }
-        defer { self.trendingTopicMediaStore.clearClusterBatchTask(for: batchKeys) }
+        defer { self.trendingTopicMediaStore.clearPreviewBatchTask(for: batchKeys) }
         await self.hydrateClusterTrendBatch(
           uncachedWithSamples,
           client: client,
@@ -869,8 +869,10 @@ extension AppState {
           revision: revision
         )
       }
-      trendingTopicMediaStore.setClusterBatchTask(batchTask, for: batchKeys)
+      trendingTopicMediaStore.setPreviewBatchTask(batchTask, for: batchKeys)
     }
+    // Trends without sample posts ask Nest for moderated candidates instead of reading each trend feed.
+    startServerTopicPreviewBatch(links: links, client: client, viewerDID: viewerDID, labelers: labelers, revision: revision)
 
     let coordinator = trendingTopicMediaStore.prefetchCoordinator
     let started = coordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
@@ -922,7 +924,7 @@ extension AppState {
         && trendingTopicMediaStore.hasFreshEntry(for: cacheKey)
       return !hasFresh
         && !trend.resolvedSamplePostURIs.isEmpty
-        && trendingTopicMediaStore.clusterBatchTask(for: cacheKey) == nil
+        && trendingTopicMediaStore.previewBatchTask(for: cacheKey) == nil
     }
   }
 
@@ -984,6 +986,109 @@ extension AppState {
     }
   }
 
+  /// Asks Nest once for moderated preview candidates for every visible trend that has no fresh,
+  /// in-flight or sample-backed preview. A trend Nest cannot serve keeps its own per-trend path,
+  /// because `loadTopicPreview` waits for this batch and then finds no cached entry.
+  @MainActor
+  private func startServerTopicPreviewBatch(
+    links: [String],
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String,
+    revision: Int
+  ) {
+    let requests = serverTopicPreviewRequests(links: links, labelers: labelers)
+    guard !requests.isEmpty else { return }
+    let batchKeys = requests.map { labelers + "|" + $0.link }
+    let batchTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.trendingTopicMediaStore.clearPreviewBatchTask(for: batchKeys) }
+      await self.hydrateServerTopicPreviewBatch(
+        requests,
+        client: client,
+        viewerDID: viewerDID,
+        labelers: labelers,
+        revision: revision
+      )
+    }
+    trendingTopicMediaStore.setPreviewBatchTask(batchTask, for: batchKeys)
+  }
+
+  /// Bounded, de-duplicated trend links Nest serves and this account has no fresh or in-flight preview for.
+  @MainActor
+  private func serverTopicPreviewRequests(links: [String], labelers: String) -> [TrendTopicPreviewCandidates.Request] {
+    var requests: [TrendTopicPreviewCandidates.Request] = []
+    var seenFeeds = Set<String>()
+    for link in links {
+      guard let feed = TrendTopicPreviewCandidates.requestFeedURI(for: link), seenFeeds.insert(feed).inserted else {
+        continue
+      }
+      let cacheKey = labelers + "|" + link
+      guard !trendingTopicMediaStore.hasFreshEntry(for: cacheKey),
+        trendingTopicMediaStore.previewBatchTask(for: cacheKey) == nil
+      else { continue }
+      // Localized trends with known sample posts hydrate those samples directly.
+      if ClusterTrendItem.parseTrendFeedURI(link) != nil, !trendingTopicMediaStore.sampleURIs(for: link).isEmpty {
+        continue
+      }
+      requests.append(TrendTopicPreviewCandidates.Request(link: link, feed: feed))
+      if requests.count == TrendTopicPreviewCandidates.maxFeedsPerRequest { break }
+    }
+    return requests
+  }
+
+  /// Fetches Nest's candidates, hydrates all of them under the viewer's session in batched
+  /// `getPosts` calls, and caches each served trend's ordered preview. Nothing is cached for a
+  /// trend Nest marks unavailable, or when Nest or hydration fails, so those trends fall back.
+  @MainActor
+  private func hydrateServerTopicPreviewBatch(
+    _ requests: [TrendTopicPreviewCandidates.Request],
+    client: ATProtoClient,
+    viewerDID: String,
+    labelers: String,
+    revision: Int
+  ) async {
+    guard topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
+    await loadTopicPreviewLabelDefinitions(client: client)
+    guard topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
+
+    await withTopicPreviewAccountOperation {
+      guard
+        let outcomes = try? await TrendTopicPreviewCandidates.fetch(feeds: requests.map(\.feed), client: client),
+        self.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision)
+      else { return }
+      let served = TrendTopicPreviewCandidates.servedLinks(requests, outcomes: outcomes)
+      guard !served.isEmpty else { return }
+      let candidateURIs = served.flatMap(\.uris).compactMap { try? ATProtocolURI(uriString: $0) }
+      guard
+        let postsByURI = try? await self.fetchHydratedPostsByURI(
+          uris: candidateURIs,
+          client: client,
+          viewerDID: viewerDID,
+          labelers: labelers
+        )
+      else { return }
+      for entry in served {
+        guard self.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else {
+          return
+        }
+        let cacheKey = labelers + "|" + entry.link
+        guard !self.trendingTopicMediaStore.hasFreshEntry(for: cacheKey) else { continue }
+        let assembled = LiveCatbirdIntelligenceService.assembleOrderedFeedViewPosts(
+          orderedURIs: entry.uris,
+          hydratedPostsByURI: postsByURI
+        )
+        await self.trendingTopicMediaStore.load(
+          key: cacheKey,
+          hydrate: { posts in
+            await self.hydrateQuotedPreviewPosts(in: posts, client: client, viewerDID: viewerDID, labelers: labelers)
+          },
+          fetch: { assembled }
+        )
+      }
+    }
+  }
+
   @MainActor
   func prefetchTopicPreviews(
     links: [String],
@@ -997,6 +1102,9 @@ extension AppState {
     let labelers = topicPreviewLabelers
     let revision = trendingTopicMediaStore.revision
     let identity = topicPreviewPrefetchIdentity(links: links)
+    if (try? preferencesManager.getLocalPreferences()) != nil, let client = atProtoClient {
+      startServerTopicPreviewBatch(links: links, client: client, viewerDID: viewerDID, labelers: labelers, revision: revision)
+    }
     let started = trendingTopicMediaStore.prefetchCoordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
       guard let self, self.trendingTopicMediaStore.isActive, !Task.isCancelled else { return }
       await self.loadTopicPreview(for: link)
