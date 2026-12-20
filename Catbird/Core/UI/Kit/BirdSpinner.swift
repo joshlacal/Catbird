@@ -1309,6 +1309,8 @@ final class BirdSpinnerMotion {
     func setManualPose(_ pose: BirdPose?) { motion?.debugSetManualPose(pose) }
   }
 
+  // The debug playground lists every tuning control in one screen.
+  // swiftlint:disable type_body_length
   /// Debug screen for tuning the 3D bird's moods, emotes, lip-sync, and rig joints.
   struct BirdSpinnerPlayground: View {
     @Environment(\.catbirdTheme) private var theme
@@ -1602,6 +1604,7 @@ final class BirdSpinnerMotion {
       .catbirdCard(.panel)
     }
   }
+  // swiftlint:enable type_body_length
 
   #Preview("Bird spinner") {
     BirdSpinnerPlayground()
