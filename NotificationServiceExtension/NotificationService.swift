@@ -270,6 +270,22 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
+    deliverChatWake(
+      base: mutable,
+      wake: wake,
+      wakeRecipient: wakeRecipient,
+      contentHandler: contentHandler
+    )
+  }
+
+  /// Delivers an encrypted chat wake that passed the account checks: decrypted when the
+  /// account's settings and memory allow it, otherwise as a generic or quiet notification.
+  private func deliverChatWake(
+    base mutable: UNMutableNotificationContent,
+    wake: PushWakePayload,
+    wakeRecipient: String?,
+    contentHandler: @escaping (UNNotificationContent) -> Void
+  ) {
     // A commit, device add or leaf recovery carries no message. On every path that does not
     // decrypt, it is delivered quietly instead of as "New encrypted message".
     let isControlOnly = Self.isControlOnlyWake(wake)
@@ -617,12 +633,11 @@ class NotificationService: UNNotificationServiceExtension {
       groupTitle: preview.groupTitle,
       conversationId: preview.conversationId,
       messageId: preview.messageId,
-      body: String(
-        localized: "Synced message from your other device",
-        comment: "Passive notification body when an encrypted message was sent from another device on the same account."
+      copy: QuietCopy(
+        body: ownSiblingDeviceBody,
+        threadIdentifier: "catbird-own-device-suppressed",
+        reasonKey: "suppressedForOwnSiblingDevice"
       ),
-      threadIdentifier: "catbird-own-device-suppressed",
-      reasonKey: "suppressedForOwnSiblingDevice",
       hasFilteringEntitlement: hasFilteringEntitlement
     )
   }
@@ -640,9 +655,7 @@ class NotificationService: UNNotificationServiceExtension {
       groupTitle: preview.groupTitle,
       conversationId: preview.conversationId,
       messageId: preview.messageId,
-      body: controlUpdateBody,
-      threadIdentifier: "catbird-control-message-suppressed",
-      reasonKey: "suppressedForControlMessage",
+      copy: controlUpdateCopy,
       hasFilteringEntitlement: hasFilteringEntitlement
     )
   }
@@ -661,20 +674,36 @@ class NotificationService: UNNotificationServiceExtension {
       groupTitle: groupTitle,
       conversationId: wake.conversationId,
       messageId: nil,
-      body: controlUpdateBody,
-      threadIdentifier: "catbird-control-message-suppressed",
-      reasonKey: "suppressedForControlMessage",
+      copy: controlUpdateCopy,
       hasFilteringEntitlement: hasFilteringEntitlement
     )
   }
 
-  /// The body of a quiet notification for an encrypted chat change that carries no new message,
-  /// such as an edit, a removed reaction or a group change.
-  private static var controlUpdateBody: String {
+  private static var ownSiblingDeviceBody: String {
     String(
-      localized: "Encrypted chat updated",
-      comment: "Passive notification body for an encrypted chat change that is not a new message."
+      localized: "Synced message from your other device",
+      comment: "Passive notification body when an encrypted message was sent from another device on the same account."
     )
+  }
+
+  /// A quiet notification for an encrypted chat change that carries no new message, such as an
+  /// edit, a removed reaction or a group change.
+  private static var controlUpdateCopy: QuietCopy {
+    QuietCopy(
+      body: String(
+        localized: "Encrypted chat updated",
+        comment: "Passive notification body for an encrypted chat change that is not a new message."
+      ),
+      threadIdentifier: "catbird-control-message-suppressed",
+      reasonKey: "suppressedForControlMessage"
+    )
+  }
+
+  /// What a quiet notification says, and the keys that mark why it was quieted.
+  private struct QuietCopy {
+    let body: String
+    let threadIdentifier: String
+    let reasonKey: String
   }
 
   private static func quietedNotification(
@@ -682,9 +711,7 @@ class NotificationService: UNNotificationServiceExtension {
     groupTitle: String?,
     conversationId: String,
     messageId: String?,
-    body: String,
-    threadIdentifier: String,
-    reasonKey: String,
+    copy: QuietCopy,
     hasFilteringEntitlement: Bool
   ) -> UNNotificationContent {
     if hasFilteringEntitlement {
@@ -693,20 +720,20 @@ class NotificationService: UNNotificationServiceExtension {
     let content = UNMutableNotificationContent()
     content.title = groupTitle ?? "Catbird"
     content.subtitle = ""
-    content.body = body
+    content.body = copy.body
     content.sound = nil
     content.badge = nil
     content.interruptionLevel = .passive
     content.relevanceScore = 0
     content.attachments = []
-    content.threadIdentifier = threadIdentifier
+    content.threadIdentifier = copy.threadIdentifier
     content.categoryIdentifier = ""
     content.targetContentIdentifier = nil
     #if os(iOS)
     content.launchImageName = ""
     #endif
     var info: [AnyHashable: Any] = [
-      reasonKey: true,
+      copy.reasonKey: true,
       "silentDropRequiresManagedFilteringEntitlement": true,
       "convo_id": conversationId,
       "recipient_account": wake.recipientAccountHash,
