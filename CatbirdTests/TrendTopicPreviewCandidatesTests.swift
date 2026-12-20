@@ -33,7 +33,8 @@ struct TrendTopicPreviewCandidatesTests {
   @Test("Feeds Nest does not serve are left to the app")
   func unservedLinks() {
     #expect(TrendTopicPreviewCandidates.requestFeedURI(for: "/profile/did:plc:someoneelse/feed/whatever") == nil)
-    #expect(TrendTopicPreviewCandidates.requestFeedURI(for: "https://example.com/profile/trending.bsky.app/feed/1") == nil)
+    let foreignHost = "https://example.com/profile/trending.bsky.app/feed/1"
+    #expect(TrendTopicPreviewCandidates.requestFeedURI(for: foreignHost) == nil)
     #expect(TrendTopicPreviewCandidates.requestFeedURI(for: " \(localizedFeed)") == nil)
     #expect(TrendTopicPreviewCandidates.requestFeedURI(for: "") == nil)
   }
@@ -80,7 +81,7 @@ struct TrendTopicPreviewCandidatesTests {
       #"{"uri":"\#(post("a"))"}"#,
       #"{"uri":"\#(post("a"))"}"#,
     ]
-    posts += (0..<12).map { #"{"uri":"\#(post("p\#($0)"))"}"# }
+    posts += (0..<12).map { index in #"{"uri":"\#(post("p\(index)"))"}"# }
     let json = #"{"previews":[{"feed":"\#(blueskyFeed)","status":"ok","posts":[\#(posts.joined(separator: ","))]}]}"#
     let outcomes = try TrendTopicPreviewCandidates.outcomes(from: Data(json.utf8), requestedFeeds: [blueskyFeed])
 

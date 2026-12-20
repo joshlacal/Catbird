@@ -872,7 +872,13 @@ extension AppState {
       trendingTopicMediaStore.setPreviewBatchTask(batchTask, for: batchKeys)
     }
     // Trends without sample posts ask Nest for moderated candidates instead of reading each trend feed.
-    startServerTopicPreviewBatch(links: links, client: client, viewerDID: viewerDID, labelers: labelers, revision: revision)
+    startServerTopicPreviewBatch(
+      links: links,
+      client: client,
+      viewerDID: viewerDID,
+      labelers: labelers,
+      revision: revision
+    )
 
     let coordinator = trendingTopicMediaStore.prefetchCoordinator
     let started = coordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
@@ -1103,7 +1109,13 @@ extension AppState {
     let revision = trendingTopicMediaStore.revision
     let identity = topicPreviewPrefetchIdentity(links: links)
     if (try? preferencesManager.getLocalPreferences()) != nil, let client = atProtoClient {
-      startServerTopicPreviewBatch(links: links, client: client, viewerDID: viewerDID, labelers: labelers, revision: revision)
+      startServerTopicPreviewBatch(
+        links: links,
+        client: client,
+        viewerDID: viewerDID,
+        labelers: labelers,
+        revision: revision
+      )
     }
     let started = trendingTopicMediaStore.prefetchCoordinator.start(owner: owner, identity: identity, links: links) { [weak self] link in
       guard let self, self.trendingTopicMediaStore.isActive, !Task.isCancelled else { return }
