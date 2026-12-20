@@ -17,6 +17,7 @@ struct ProfileHeader: View {
     let appState: AppState
     @Binding var isEditingProfile: Bool
   @Binding var path: CatbirdNavigationPath
+  // periphery:ignore - part of the initializer every profile screen passes.
     let screenWidth: CGFloat
     let hideAvatar: Bool
     var requestUnblock: (@MainActor () -> Void)? = nil
@@ -176,8 +177,11 @@ struct ProfileHeader: View {
     }
 
     private struct SubscriptionSnapshot: Equatable {
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let id: String
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let post: Bool
+    // periphery:ignore - read only through the synthesized Equatable conformance.
         let reply: Bool
     }
 
@@ -713,33 +717,39 @@ struct ProfileHeader: View {
             
             // Display name and handle
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(profile.displayName.flatMap {
-                        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-                    } ?? profile.handle.description)
-                        .appFont(AppTextRole.profileDisplayName)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
+        // Pronouns sit on the name's first baseline; the badges stay centered on the name.
+        HStack(alignment: .nameBaseline, spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
+            Text(
+              profile.displayName.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+              } ?? profile.handle.description
+            )
+            .appFont(AppTextRole.profileDisplayName)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .nameBaselineAnchor()
 
-                    if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
-                        VerificationBadgeView(kind: badgeKind) {
-                            verificationInfoKind = badgeKind
+            if let badgeKind = VerificationBadge.kind(for: profile.verification, did: profile.did) {
+              VerificationBadgeView(kind: badgeKind) {
+                verificationInfoKind = badgeKind
+              }
+              .appFont(AppTextRole.title3)
+            }
+            if AutomationBadge.isSelfDeclared(labels: profile.labels, authorDID: profile.did) {
+              AutomationBadgeView(size: 18, relativeTo: .title2)
+                .layoutPriority(1)
                         }
-                        .appFont(AppTextRole.title3)
                     }
-                    if AutomationBadge.isSelfDeclared(labels: profile.labels, authorDID: profile.did) {
-                        AutomationBadgeView(size: 18, relativeTo: .title2)
-                            .layoutPriority(1)
-                    }
-                    
+
                     if let pronouns = profile.pronouns, !pronouns.isEmpty {
                         Text(pronouns)
                             .appFont(AppTextRole.subheadline)
                             .foregroundStyle(.secondary)
                             .opacity(0.9)
                             .textScale(.secondary)
+              .nameBaselineAnchor()
                     }
-
                 }
                 HStack(spacing: 8) {
                     Text(verbatim: "@\(profile.handle)")
@@ -1071,10 +1081,15 @@ struct ProfileHeader: View {
     // MARK: - Bio Helpers
 
     private struct BioCacheKey: Hashable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let description: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let highlightLinks: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let linkStyle: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let effectiveScheme: ColorScheme
+    // periphery:ignore - read only through the synthesized Hashable conformance.
         let darkThemeMode: ThemeManager.DarkThemeMode
         let accentColor: AccentColorOption
     }

@@ -232,6 +232,7 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let frame: CGRect
     /// All sub-frames below are in local coordinates of `frame`.
     let avatarFrame: CGRect
+      // periphery:ignore - read only through the synthesized Equatable conformance.
     let headerFrame: CGRect
     let nameFrame: CGRect
     let badgeFrame: CGRect?
@@ -574,6 +575,8 @@ enum FeedRowLayoutEngine {
       automationBadgeFrame = badge
       cursor = badge.maxX
     }
+      // The header line view moves the pronouns label vertically onto the display name's baseline;
+      // this frame gives its place along the line and reserves its height in the header.
     var pronounsFrame: CGRect?
     if let pronounSize, pronounsWidth > 0 {
       let pronounsH = ceil(pronounSize.height)
