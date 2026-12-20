@@ -245,8 +245,8 @@ final class BirdBodyRig {
     }
   }
 
-  private static func angle(from a: SIMD3<Float>, to b: SIMD3<Float>) -> Float {
-    let cosine = simd_dot(simd_normalize(a), simd_normalize(b))
+  private static func angle(from start: SIMD3<Float>, to end: SIMD3<Float>) -> Float {
+    let cosine = simd_dot(simd_normalize(start), simd_normalize(end))
     return acos(min(1, max(-1, cosine)))
   }
 
