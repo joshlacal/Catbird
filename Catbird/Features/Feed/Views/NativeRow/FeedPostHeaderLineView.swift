@@ -81,7 +81,7 @@ final class FeedPostHeaderLineView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
+    // periphery:ignore - the layout-driven entry point used by FeedPostHeaderLineViewTests.
   /// - Parameters:
   ///   - originX: The x position of this view's left edge in the coordinate space of `layout`'s
   ///     frames; `0` when the view spans the row's content view.
