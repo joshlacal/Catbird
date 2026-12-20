@@ -294,7 +294,7 @@ struct ChatNotificationPreviewTests {
       // The engine could not render it (the 2026-12-20 case), and when it could.
       for preview in [
         decryptedPreview(conversationId: conversationId, fallbackGeneric: true),
-        decryptedPreview(conversationId: conversationId, groupTitle: "Weekend"),
+        decryptedPreview(conversationId: conversationId, groupTitle: "Weekend")
       ] {
         let content = NotificationService.buildCommunicationNotification(
           base: UNMutableNotificationContent(), preview: preview, wake: wake,
@@ -306,14 +306,15 @@ struct ChatNotificationPreviewTests {
         #expect(content.userInfo["suppressedForControlMessage"] as? Bool == true)
         #expect(content.userInfo["type"] == nil)
         #expect(content.userInfo["convo_id"] as? String == conversationId)
-        #expect(!NotificationService.presentsAsIncomingMessage(
-          preview: preview, wake: wake, recipientAccountDID: Self.accountDID))
+        let presentsAsMessage = NotificationService.presentsAsIncomingMessage(
+          preview: preview, wake: wake, recipientAccountDID: Self.accountDID)
+        #expect(!presentsAsMessage)
       }
-      #expect(NotificationService.buildCommunicationNotification(
+      let titled = NotificationService.buildCommunicationNotification(
         base: UNMutableNotificationContent(),
         preview: decryptedPreview(conversationId: conversationId, groupTitle: "Weekend"),
-        wake: wake, recipientAccountDID: Self.accountDID
-      ).title == "Weekend")
+        wake: wake, recipientAccountDID: Self.accountDID)
+      #expect(titled.title == "Weekend")
 
       // Previews off, notifications off and no app group take this path without decrypting.
       let undecrypted = NotificationService.controlTransitionNotification(wake: wake)
@@ -328,28 +329,28 @@ struct ChatNotificationPreviewTests {
       #expect(dropped.body.isEmpty && dropped.title.isEmpty)
 
       // In the foreground the app shows no banner for it either.
-      #expect(NotificationManager.foregroundPresentationOptions(
+      let foregroundOptions = NotificationManager.foregroundPresentationOptions(
         userInfo: undecrypted.userInfo,
         recipientDID: Self.accountDID,
         presence: .signedIn(accountDID: Self.accountDID),
         sessionEndedAccountDIDs: [],
-        openConversationID: nil
-      ).isEmpty)
+        openConversationID: nil)
+      #expect(foregroundOptions.isEmpty)
     }
 
     // A real message is still a message.
     let message = wake(recipientHash: hash)
     #expect(!NotificationService.isControlOnlyWake(message))
-    #expect(NotificationService.buildCommunicationNotification(
+    let rendered = NotificationService.buildCommunicationNotification(
       base: UNMutableNotificationContent(),
       preview: decryptedPreview(conversationId: message.conversationId),
-      wake: message, recipientAccountDID: Self.accountDID
-    ).body == "Running ten minutes late")
-    #expect(NotificationService.buildCommunicationNotification(
+      wake: message, recipientAccountDID: Self.accountDID)
+    #expect(rendered.body == "Running ten minutes late")
+    let undecryptable = NotificationService.buildCommunicationNotification(
       base: UNMutableNotificationContent(),
       preview: decryptedPreview(conversationId: message.conversationId, fallbackGeneric: true),
-      wake: message, recipientAccountDID: Self.accountDID
-    ).body == MLSPushExtensionProcessor.genericFallbackBody)
+      wake: message, recipientAccountDID: Self.accountDID)
+    #expect(undecryptable.body == MLSPushExtensionProcessor.genericFallbackBody)
   }
 }
 

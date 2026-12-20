@@ -27,6 +27,8 @@ class NotificationService: UNNotificationServiceExtension {
   let mlsPushProcessor: MLSPushProcessor
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
+  /// The wake being handled when it is a group change, so the expiry fallback stays quiet too.
+  private var bestAttemptControlWake: PushWakePayload?
 
   /// Hands content to the system at most once. The expiry callback and the async enrichment
   /// paths can both finish, and the system requires exactly one delivery per request.
@@ -271,6 +273,9 @@ class NotificationService: UNNotificationServiceExtension {
     // A commit, device add or leaf recovery carries no message. On every path that does not
     // decrypt, it is delivered quietly instead of as "New encrypted message".
     let isControlOnly = Self.isControlOnlyWake(wake)
+    if isControlOnly {
+      bestAttemptControlWake = wake
+    }
 
     guard let appGroupRoot = appGroupContainerProvider() else {
       if isControlOnly {
@@ -315,6 +320,11 @@ class NotificationService: UNNotificationServiceExtension {
 
   override func serviceExtensionTimeWillExpire() {
     guard let handler = contentHandler, let content = bestAttemptContent else { return }
+    // Running out of time while applying a group change must not turn it into a message alert.
+    if let controlWake = bestAttemptControlWake {
+      handler(Self.controlTransitionNotification(wake: controlWake))
+      return
+    }
     if content.body.isEmpty {
       content.title = "Catbird"
       content.body = MLSPushExtensionProcessor.genericFallbackBody
@@ -630,10 +640,7 @@ class NotificationService: UNNotificationServiceExtension {
       groupTitle: preview.groupTitle,
       conversationId: preview.conversationId,
       messageId: preview.messageId,
-      body: String(
-        localized: "Encrypted chat updated",
-        comment: "Passive notification body for an encrypted chat update that is not a new message, such as an edit or a removed reaction."
-      ),
+      body: controlUpdateBody,
       threadIdentifier: "catbird-control-message-suppressed",
       reasonKey: "suppressedForControlMessage",
       hasFilteringEntitlement: hasFilteringEntitlement
@@ -654,13 +661,19 @@ class NotificationService: UNNotificationServiceExtension {
       groupTitle: groupTitle,
       conversationId: wake.conversationId,
       messageId: nil,
-      body: String(
-        localized: "Encrypted chat updated",
-        comment: "Passive notification body for an encrypted chat update that is not a new message, such as an edit or a removed reaction."
-      ),
+      body: controlUpdateBody,
       threadIdentifier: "catbird-control-message-suppressed",
       reasonKey: "suppressedForControlMessage",
       hasFilteringEntitlement: hasFilteringEntitlement
+    )
+  }
+
+  /// The body of a quiet notification for an encrypted chat change that carries no new message,
+  /// such as an edit, a removed reaction or a group change.
+  private static var controlUpdateBody: String {
+    String(
+      localized: "Encrypted chat updated",
+      comment: "Passive notification body for an encrypted chat change that is not a new message."
     )
   }
 
