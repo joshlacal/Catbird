@@ -30,7 +30,6 @@ struct NotificationsView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private let hostsNavigationStack: Bool
-  private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
 
   init(appState: AppState, hostsNavigationStack: Bool = true) {
     self.hostsNavigationStack = hostsNavigationStack
@@ -228,14 +227,6 @@ struct NotificationsView: View {
   private var notificationsLeadingPlacement: ToolbarItemPlacement {
     #if os(iOS)
     .topBarLeading
-    #else
-    .automatic
-    #endif
-  }
-
-  private var notificationsTrailingPlacement: ToolbarItemPlacement {
-    #if os(iOS)
-    .topBarTrailing
     #else
     .automatic
     #endif
@@ -1594,7 +1585,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: isGif ? .gif : .image,
-            totalCount: images.images.count
           ))
         }
       }
@@ -1609,7 +1599,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .image,
-            totalCount: galleryImages.count
           ))
         }
       }
@@ -1621,7 +1610,6 @@ struct NotificationCard: View, Equatable {
         thumbnails.append(MediaThumbnailInfo(
           url: thumbURL,
           mediaType: .video,
-          totalCount: 1
         ))
       }
       
@@ -1632,7 +1620,6 @@ struct NotificationCard: View, Equatable {
         thumbnails.append(MediaThumbnailInfo(
           url: thumbURL,
           mediaType: .external,
-          totalCount: 1
         ))
       }
       
@@ -1648,7 +1635,6 @@ struct NotificationCard: View, Equatable {
             thumbnails.append(MediaThumbnailInfo(
               url: thumbURL,
               mediaType: isGif ? .gif : .image,
-              totalCount: images.images.count
             ))
           }
         }
@@ -1662,7 +1648,6 @@ struct NotificationCard: View, Equatable {
             thumbnails.append(MediaThumbnailInfo(
               url: thumbURL,
               mediaType: .image,
-              totalCount: galleryImages.count
             ))
           }
         }
@@ -1673,7 +1658,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .video,
-            totalCount: 1
           ))
         }
         
@@ -1683,7 +1667,6 @@ struct NotificationCard: View, Equatable {
           thumbnails.append(MediaThumbnailInfo(
             url: thumbURL,
             mediaType: .external,
-            totalCount: 1
           ))
         }
         
@@ -1722,7 +1705,6 @@ struct NotificationIcon: View {
 struct MediaThumbnailInfo {
   let url: URL
   let mediaType: MediaType
-  let totalCount: Int
   
   enum MediaType {
     case image
@@ -1859,7 +1841,6 @@ struct AvatarStack: View {
   }
   let notifications: [AppBskyNotificationListNotifications.Notification]
   var onInspectActors: (() -> Void)? = nil
-  @Environment(AppState.self) private var appState: AppState
   @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
@@ -1988,18 +1969,77 @@ private struct InlineTitleDisplayModifier: ViewModifier {
 private struct NotificationFeedPicker: View {
   @Binding var selection: NotificationsViewModel.NotificationFilter
 
+  @Environment(\.catbirdTheme) private var theme
+  @Namespace private var glassNamespace
+
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: Space.sm) {
-        ForEach(NotificationsViewModel.NotificationFilter.allCases, id: \.self) { feed in
-          CatbirdChip(title: feed.title, isSelected: feed == selection) {
-            selection = feed
-          }
-          .accessibilityIdentifier("notifications.feed.\(feed.rawValue)")
-        }
-      }
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.vertical, Space.xs)
+      filterTabsRow
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.xs)
     }
+    .catbirdAnimation(.instant, value: selection)
+  }
+
+  @ViewBuilder
+  private var filterTabsRow: some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      GlassEffectContainer(spacing: Space.sm) {
+        tabsContent
+      }
+    } else {
+      tabsContent
+    }
+  }
+
+  private var tabsContent: some View {
+    HStack(spacing: Space.sm) {
+      ForEach(NotificationsViewModel.NotificationFilter.allCases, id: \.self) { feed in
+        let isSelected = feed == selection
+        Button {
+          triggerSelectionHaptic()
+          selection = feed
+        } label: {
+          filterPill(feed: feed, isSelected: isSelected)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("notifications.feed.\(feed.rawValue)")
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func filterPill(feed: NotificationsViewModel.NotificationFilter, isSelected: Bool) -> some View {
+    let label = Text(feed.title)
+      .appFont(AppTextRole.footnote.weight(.semibold))
+      .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
+      .lineLimit(1)
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.sm)
+
+    if isSelected {
+      label.catbirdGlass(
+        .prominent,
+        in: Capsule(style: .continuous),
+        interactive: true,
+        tinted: true,
+        glassEffectID: (id: "selected-notification-filter", namespace: glassNamespace)
+      )
+    } else {
+      label.catbirdGlass(
+        .regular,
+        in: Capsule(style: .continuous),
+        interactive: true
+      )
+    }
+  }
+
+  private func triggerSelectionHaptic() {
+    #if os(iOS)
+      PlatformHaptics.selection()
+    #endif
   }
 }

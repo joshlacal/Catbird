@@ -328,10 +328,10 @@
 
       XCTAssertFalse(drawer.isOpen)
       XCTAssertFalse(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
-
       drawer.setOpen(true, animated: false)
       XCTAssertTrue(drawer.isOpen)
       XCTAssertTrue(drawer.view.point(inside: CGPoint(x: 200, y: 400), with: nil))
+      XCTAssertEqual(drawer.drawerNavigationController.view.bounds.width, 390, accuracy: 0.5, "Full width on iPhone")
     }
 
     func testCatbirdSideDrawerControllerGestureGateFollowsHomeRoot() async {

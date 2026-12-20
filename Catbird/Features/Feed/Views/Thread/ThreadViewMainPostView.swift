@@ -16,7 +16,7 @@ struct ThreadViewMainPostView: View, Equatable {
   }
 
   let post: EquatableBox<AppBskyFeedDefs.PostView>
-  // periphery:ignore - part of the initializer every thread row passes.
+  // periphery:ignore - kept so callers share the thread row initializer; the anchor post draws no line.
   let showLine: Bool
   let appState: AppState
   let visibilityContext: PostVisibilityContext
@@ -485,9 +485,16 @@ private struct ThreadMainPostLayout: View {
   /// The record fields this layout branches on, or `nil` when the record did
   /// not decode as a post. Read in a plain property so the decoded record
   /// never sits in the body's frame.
-  private var recordSummary: (hasText: Bool, createdAt: Date)? {
+  private var recordSummary: RecordSummary? {
     guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
-    return (!feedPost.text.isEmpty, feedPost.createdAt.date)
+    return RecordSummary(
+      hasText: !feedPost.text.isEmpty, createdAt: feedPost.createdAt.date, topic: feedPost.displayTopicValue)
+  }
+
+  private struct RecordSummary {
+    let hasText: Bool
+    let createdAt: Date
+    let topic: String?
   }
 
   private var hasEmbed: Bool {
@@ -516,6 +523,18 @@ private struct ThreadMainPostLayout: View {
             postState: postState,
             concealsAvatar: moderation.concealsAvatar
           )
+
+          if visibilityContext == .public, let topicValue = summary.topic {
+            PostTopicBreadcrumb(
+              topic: topicValue,
+              isInteractive: true,
+              accessibilityIdentifier: "threadMainPost.topicBadge"
+            ) {
+              path.append(NavigationDestination.topic(topicValue))
+            }
+            .padding(.horizontal, ThreadViewMainPostView.baseUnit * 3)
+            .padding(.bottom, Space.xs)
+          }
 
           if case .circle(let circle) = visibilityContext {
             Button {
@@ -757,7 +776,7 @@ private struct ThreadMainPostOptionsMenu: View {
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
-  // periphery:ignore - read only by the macOS options menu.
+  // periphery:ignore - read by the macOS build of this menu.
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
 
