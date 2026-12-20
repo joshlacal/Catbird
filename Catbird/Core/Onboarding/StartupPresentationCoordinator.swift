@@ -452,6 +452,11 @@ struct StartupPresentationQueueModifier: ViewModifier {
           if coordinator.activeSheet?.accountDID == accountDID {
             coordinator.dismissActiveSheet(appState: appState)
           }
+        },
+        onFinishBackup: {
+          if coordinator.activeSheet?.accountDID == accountDID {
+            coordinator.dismissActiveSheet(appState: appState)
+          }
         }
       )
       .applyAppStateEnvironment(appState)

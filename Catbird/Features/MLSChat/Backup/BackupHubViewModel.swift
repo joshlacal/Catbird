@@ -446,7 +446,7 @@ enum BackupHealthState: Equatable, Sendable {
     case .backupUnsupportedOnServer:
       return String(localized: "Backups Unavailable for This Account")
     case .settingUp:
-      return String(localized: "Ready to Back Up")
+      return String(localized: "Backup Not Protected Yet")
     case .needsProtection:
       return String(localized: "Backup Is On, Not Protected Yet")
     case .refreshRecommended:
@@ -485,7 +485,7 @@ struct BackupConversationOption: Identifiable, Equatable, Hashable, Sendable {
 final class BackupHubViewModel {
   let coordinator: MLSClientCoordinator?
   let currentDeviceId: String?
-  let explicitDeviceMetadataByID: [String: DeviceRowModel]
+  @ObservationIgnored private let explicitDeviceMetadataByID: [String: DeviceRowModel]
   @ObservationIgnored private let keychainBackend: any KeychainBackend
   @ObservationIgnored private let purgeDefaults: UserDefaults
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "EncryptedChatBackups")
@@ -785,7 +785,10 @@ final class BackupHubViewModel {
       )
     case .settingUp:
       return String(
-        localized: "Backups start with your first encrypted chat, or as soon as you add a passkey or recovery code."
+        localized: """
+          Add a passkey or recovery code so you can restore your chats on a new device. \
+          Backups start with your first encrypted chat, or as soon as you add one.
+          """
       )
     case .needsProtection:
       return String(localized: "Add a passkey or recovery code so you can restore your chats on a new device.")
@@ -1134,7 +1137,7 @@ final class BackupHubViewModel {
           mapped[key] = row
         }
       }
-      fetchedDeviceMetadataByID = mapped
+      fetchedDeviceMetadataByID = mapped.merging(explicitDeviceMetadataByID) { _, explicit in explicit }
     } catch {
       guard !Task.isCancelled else { return }
       if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision { return }

@@ -26,27 +26,33 @@ struct BackupCatalogPreviewSurface: View {
     case linkApprove = "link-approve"
     case recoveryMethods = "recovery-methods"
     case advanced = "advanced"
+      case onboardingProtect = "onboarding-protect"
+      case onboardingExisting = "onboarding-existing"
+      case onboardingPending = "onboarding-pending"
 
     var id: String { rawValue }
 
     var label: String {
-      switch self {
-      case .healthy: return "Hub · Healthy"
-      case .settingUp: return "Hub · Ready to Back Up"
-      case .statusUnavailable: return "Hub · Status Unavailable"
-      case .needsProtection: return "Hub · Needs Protection"
-      case .attentionRequired: return "Hub · Action Required"
-      case .deviceMismatch: return "Hub · Device Mismatch"
-      case .protect: return "Protect · Choose"
-      case .protectCode: return "Protect · Save Code"
-      case .restore: return "Restore · Choose"
-      case .restorePending: return "Restore · Pending + Start Fresh"
-      case .restoreCode: return "Restore · Enter Code"
-      case .linkQR: return "Link · New Device QR"
-      case .linkApprove: return "Link · Approve Device"
-      case .recoveryMethods: return "Recovery Methods"
-      case .advanced: return "Advanced & Diagnostics"
-      }
+        switch self {
+        case .healthy: return "Hub · Healthy"
+        case .settingUp: return "Hub · Not Protected Yet"
+        case .statusUnavailable: return "Hub · Status Unavailable"
+        case .needsProtection: return "Hub · Needs Protection"
+        case .attentionRequired: return "Hub · Action Required"
+        case .deviceMismatch: return "Hub · Device Mismatch"
+        case .protect: return "Protect · Choose"
+        case .protectCode: return "Protect · Save Code"
+        case .restore: return "Restore · Choose"
+        case .restorePending: return "Restore · Pending + Start Fresh"
+        case .restoreCode: return "Restore · Enter Code"
+        case .linkQR: return "Link · New Device QR"
+        case .linkApprove: return "Link · Approve Device"
+        case .recoveryMethods: return "Recovery Methods"
+        case .advanced: return "Advanced & Diagnostics"
+        case .onboardingProtect: return "Setup · Protect"
+        case .onboardingExisting: return "Setup · Existing Backup"
+        case .onboardingPending: return "Setup · Pending Device"
+        }
     }
 
     static func fromLaunchArguments(
@@ -110,84 +116,90 @@ struct BackupCatalogPreviewSurface: View {
 
   @ViewBuilder
   private var renderedFixture: some View {
-    switch selectedFixture {
-    case .healthy:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeHealthyViewModel())
-      }
-    case .settingUp:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeSettingUpViewModel())
-      }
-    case .statusUnavailable:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeStatusUnavailableViewModel())
-      }
-    case .needsProtection:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeNeedsProtectionViewModel())
-      }
-    case .attentionRequired:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeAttentionRequiredViewModel())
-      }
-    case .deviceMismatch:
-      NavigationStack {
-        EncryptedChatBackupsHubView(viewModel: Self.makeDeviceMismatchViewModel())
-      }
-    case .protect:
-      ProtectBackupSheet(
-        viewModel: Self.makeNeedsProtectionViewModel(),
-        onOpenRestore: {},
-        initialStep: .chooseMethod
-      )
-    case .protectCode:
-      ProtectBackupSheet(
-        viewModel: Self.makeAttentionRequiredViewModel(),
-        onOpenRestore: {},
-        initialStep: .recoveryCodeDisplay(Self.sampleRecoveryCodeReceipt)
-      )
-    case .restore:
-      RestoreBackupSheet(
-        viewModel: Self.makeSettingUpViewModel(),
-        initialStep: .chooseMethod
-      )
-    case .restorePending:
-      RestoreBackupSheet(
-        viewModel: Self.makePendingRestoreViewModel(),
-        initialStep: .chooseMethod
-      )
-    case .restoreCode:
-      RestoreBackupSheet(
-        viewModel: Self.makeSettingUpViewModel(),
-        initialStep: .enterCode
-      )
-    case .linkQR:
-      LinkDeviceWizardSheet(
-        viewModel: Self.makeHealthyViewModel(),
-        initialRouteOverride: .newDevice,
-        previewPairing: Self.sampleInitiatedPairing
-      )
-    case .linkApprove:
-      LinkDeviceWizardSheet(
-        viewModel: Self.makeHealthyViewModel(),
-        initialRouteOverride: .authorizedDevice
-      )
-    case .recoveryMethods:
-      NavigationStack {
-        RecoveryMethodsView(
-          viewModel: Self.makeRecoveryMethodsViewModel(),
-          onOpenProtect: {}
+      switch selectedFixture {
+      case .healthy:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeHealthyViewModel())
+        }
+      case .settingUp:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeSettingUpViewModel())
+        }
+      case .statusUnavailable:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeStatusUnavailableViewModel())
+        }
+      case .needsProtection:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeNeedsProtectionViewModel())
+        }
+      case .attentionRequired:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeAttentionRequiredViewModel())
+        }
+      case .deviceMismatch:
+        NavigationStack {
+          EncryptedChatBackupsHubView(viewModel: Self.makeDeviceMismatchViewModel())
+        }
+      case .protect:
+        ProtectBackupSheet(
+          viewModel: Self.makeNeedsProtectionViewModel(),
+          onOpenRestore: {},
+          initialStep: .chooseMethod
         )
-      }
-    case .advanced:
-      NavigationStack {
-        BackupAdvancedDiagnosticsView(
+      case .protectCode:
+        ProtectBackupSheet(
+          viewModel: Self.makeAttentionRequiredViewModel(),
+          onOpenRestore: {},
+          initialStep: .recoveryCodeDisplay(Self.sampleRecoveryCodeReceipt)
+        )
+      case .restore:
+        RestoreBackupSheet(
+          viewModel: Self.makeSettingUpViewModel(),
+          initialStep: .chooseMethod
+        )
+      case .restorePending:
+        RestoreBackupSheet(
+          viewModel: Self.makePendingRestoreViewModel(),
+          initialStep: .chooseMethod
+        )
+      case .restoreCode:
+        RestoreBackupSheet(
+          viewModel: Self.makeSettingUpViewModel(),
+          initialStep: .enterCode
+        )
+      case .linkQR:
+        LinkDeviceWizardSheet(
           viewModel: Self.makeHealthyViewModel(),
-          onOpenManualPairing: {}
+          initialRouteOverride: .newDevice,
+          previewPairing: Self.sampleInitiatedPairing
         )
+      case .linkApprove:
+        LinkDeviceWizardSheet(
+          viewModel: Self.makeHealthyViewModel(),
+          initialRouteOverride: .authorizedDevice
+        )
+      case .recoveryMethods:
+        NavigationStack {
+          RecoveryMethodsView(
+            viewModel: Self.makeRecoveryMethodsViewModel(),
+            onOpenProtect: {}
+          )
+        }
+      case .advanced:
+        NavigationStack {
+          BackupAdvancedDiagnosticsView(
+            viewModel: Self.makeHealthyViewModel(),
+            onOpenManualPairing: {}
+          )
+        }
+      case .onboardingProtect:
+        FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .protect)
+      case .onboardingExisting:
+        FirstInstallBackupStepView(previewViewModel: Self.makeSettingUpViewModel(), route: .existingBackup)
+      case .onboardingPending:
+        FirstInstallBackupStepView(previewViewModel: Self.makePendingRestoreViewModel(), route: .pendingDevice)
       }
-    }
   }
 
   // MARK: - Deterministic Preview Fixtures
