@@ -19,6 +19,9 @@ struct DeviceApprovalCard: View {
       if let alert = model.securityAlert {
         securityAlertBanner(alert)
       }
+      if !model.recoveryAddedDeviceIds.isEmpty {
+        recoveryAddedNotice
+      }
       if let copy = model.copy {
         card(copy)
       }
@@ -67,6 +70,51 @@ struct DeviceApprovalCard: View {
     .catbirdCard(.notice(.danger))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("device-security-alert-banner")
+  }
+
+  /// Says that this device added a new device with the recovery code, until acknowledged.
+  private var recoveryAddedNotice: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      Label {
+        Text(
+          String(localized: "New Device Added", comment: "Title of the in-app notice for a device added with the recovery code.")
+        )
+        .appFont(AppTextRole.headline)
+        .foregroundStyle(catbirdTheme.text(.primary))
+      } icon: {
+        Image(systemName: "key.horizontal")
+          .foregroundStyle(catbirdTheme.semantic(.warning))
+          .accessibilityHidden(true)
+      }
+      Text(
+        String(
+          localized:
+            "A new device was added to your encrypted chats using your recovery code. If it isn’t yours, remove it in Devices.",
+          comment: "Body of the in-app notice for a device added with the recovery code."
+        )
+      )
+      .appFont(AppTextRole.subheadline)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: Space.sm) {
+        Button("Review Devices") {
+          model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
+          model.presentedSheet = .devices
+        }
+        .buttonStyle(.catbird(.primary, size: .sm))
+        .accessibilityIdentifier("recovery-device-notice-review")
+        Button("Dismiss") {
+          model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+        .accessibilityIdentifier("recovery-device-notice-dismiss")
+      }
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.notice(.warning))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("recovery-device-notice")
   }
 
   private func card(_ copy: DeviceApprovalCopy) -> some View {
@@ -201,6 +249,11 @@ struct DeviceApprovalTracking: ViewModifier {
         Task { @MainActor in
           await model.refresh(appState: appState)
         }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: RecoveryDeviceNotifier.openDevicesNotification)) { _ in
+        guard isActive else { return }
+        model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
+        model.presentedSheet = .devices
       }
       .signOutPreflight(coordinator: model.signOutPreflight)
       .sheet(item: $model.presentedSheet, onDismiss: {

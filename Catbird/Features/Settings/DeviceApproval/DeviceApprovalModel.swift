@@ -13,7 +13,9 @@ extension DeviceSecurityRow {
       deviceName: registered.deviceName,
       status: registered.status,
       isCurrentDevice: registered.isCurrentDevice,
-      unrecognized: registered.unrecognized
+      unrecognized: registered.unrecognized,
+      predatesThisDevice: registered.predatesThisDevice,
+      admittedThisDevice: registered.admittedThisDevice
     )
   }
 
@@ -128,6 +130,9 @@ final class DeviceApprovalModel {
   /// Persistent non-dismissible security alert whenever any sibling is unrecognized,
   /// `pds_only`, `witness_only`, or `pending_approval`.
   private(set) var securityAlert: DeviceSecurityAlert?
+  /// Devices this device added to the account's encrypted chats on the strength of the
+  /// recovery code alone, not yet acknowledged by the person.
+  private(set) var recoveryAddedDeviceIds: [String] = []
   var presentedSheet: Sheet?
   let signOutPreflight = SignOutPreflightCoordinator()
   private(set) var restoreQueued = false
@@ -152,7 +157,13 @@ final class DeviceApprovalModel {
   /// True when either the persistent device security banner or the device approval card
   /// should be shown at the top of Messages.
   var hasVisibleBanner: Bool {
-    securityAlert != nil || copy != nil
+    securityAlert != nil || copy != nil || !recoveryAddedDeviceIds.isEmpty
+  }
+
+  /// Hides the recovery-code notice once the person opened Devices or dismissed it.
+  func acknowledgeRecoveryAddedDevices(accountDID: String) {
+    RecoveryDeviceNoticeStore().acknowledge(accountDID: accountDID)
+    recoveryAddedDeviceIds = []
   }
 
   /// Restarts the self-approval wait whenever the due date or the queued restore changes.
@@ -168,8 +179,10 @@ final class DeviceApprovalModel {
       state = nil
       securityAlert = nil
       restoreQueued = false
+      recoveryAddedDeviceIds = []
       return
     }
+    recoveryAddedDeviceIds = RecoveryDeviceNoticeStore().pendingDeviceIds(accountDID: appState.userDID)
 
     let snapshot: (state: DeviceApprovalState?, alert: DeviceSecurityAlert?)
     var queued = false

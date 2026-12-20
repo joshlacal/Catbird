@@ -10,13 +10,20 @@ struct DeviceSecurityRow: Equatable, Sendable {
   let status: String
   let isCurrentDevice: Bool
   let unrecognized: Bool
+  /// The chat library's hint that this sibling was already on the account when this device
+  /// joined it. Set only for an active sibling whose keys agree.
+  let predatesThisDevice: Bool
+  /// The chat library's hint that this sibling added this device to its encrypted chats.
+  let admittedThisDevice: Bool
 
   init(
     deviceId: String,
     deviceName: String? = nil,
     status: String,
     isCurrentDevice: Bool = false,
-    unrecognized: Bool = false
+    unrecognized: Bool = false,
+    predatesThisDevice: Bool = false,
+    admittedThisDevice: Bool = false
   ) {
     self.deviceId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmed = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -24,6 +31,14 @@ struct DeviceSecurityRow: Equatable, Sendable {
     self.status = status.trimmingCharacters(in: .whitespacesAndNewlines)
     self.isCurrentDevice = isCurrentDevice
     self.unrecognized = unrecognized
+    self.predatesThisDevice = predatesThisDevice
+    self.admittedThisDevice = admittedThisDevice
+  }
+
+  /// Unrecognized with no sign that the device belongs to the account. A sibling that only
+  /// awaits confirmation here is listed on the Devices screen without this alert.
+  var isUnrecognizedWithoutHint: Bool {
+    unrecognized && !predatesThisDevice && !admittedThisDevice
   }
 
   var displayName: String {
@@ -142,7 +157,8 @@ struct DeviceSecurityAlert: Equatable, Sendable {
       let isWitness = row.status == "witness_only"
       let isPdsOnly = row.status == "pds_only"
       let isPending = row.status == "pending_approval"
-      guard isWitness || isPdsOnly || isPending || row.unrecognized else { return }
+      let isUnrecognized = row.isUnrecognizedWithoutHint
+      guard isWitness || isPdsOnly || isPending || isUnrecognized else { return }
 
       if seenIds.insert(idKey).inserted {
         affectedIds.append(row.deviceId)
@@ -151,7 +167,7 @@ struct DeviceSecurityAlert: Equatable, Sendable {
       if isWitness { witnessAnomalyCount += 1 }
       if isPdsOnly { pdsOnlyCount += 1 }
       if isPending { pendingApprovalCount += 1 }
-      if row.unrecognized { unrecognizedCount += 1 }
+      if isUnrecognized { unrecognizedCount += 1 }
     }
   }
 
