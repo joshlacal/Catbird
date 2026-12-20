@@ -21,6 +21,12 @@ struct Post: View, Equatable {
     
     private static let logger = Logger(subsystem: "blue.catbird", category: "Translation")
 
+    /// Inset the text view keeps on every side of the post body. The native feed row
+    /// mirrors it as `FeedRowMetrics.textHorizontal`. The translation row, the language
+    /// label and the original text under a translation share it, so they start on the
+    /// same leading edge as the body text.
+    private static let bodyTextInset: CGFloat = 3
+
     let post: AppBskyFeedPost
     let isSelectable: Bool
     let useUIKitSelectableText: Bool
@@ -153,7 +159,7 @@ struct Post: View, Equatable {
                             letterSpacing: letterSpacing
                         )
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(3)
+                        .padding(Self.bodyTextInset)
                         .transition(.opacity)
                         .layoutPriority(1)
                     } else {
@@ -169,7 +175,7 @@ struct Post: View, Equatable {
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SelectableModifier(isSelectable: isSelectable))
-                    .padding(3)
+                    .padding(Self.bodyTextInset)
                     .transition(.opacity)
                     .layoutPriority(1)
                     .modifier(TranslationPresentationIfAvailable(isPresented: $showTranslationPopover, text: post.text))
@@ -186,7 +192,7 @@ struct Post: View, Equatable {
                         letterSpacing: letterSpacing
                     )
                     .modifier(SelectableModifier(isSelectable: isSelectable))
-                    .padding(3)
+                    .padding(Self.bodyTextInset)
                     .transition(.opacity)
                     .layoutPriority(1)
                 #endif
@@ -199,6 +205,7 @@ struct Post: View, Equatable {
                             .appFont(AppTextRole.caption2)
                             .foregroundStyle(catbirdTheme.text(.secondary))
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, Self.bodyTextInset)
                             .postRevealFade(isEnabled: true)
                     }
 
@@ -208,6 +215,7 @@ struct Post: View, Equatable {
                         Text(languageName(for: indicatorLanguage))
                             .appFont(AppTextRole.caption2)
                             .foregroundStyle(catbirdTheme.text(.secondary))
+                            .padding(.horizontal, Self.bodyTextInset)
                     }
                 }
             }
@@ -363,6 +371,7 @@ struct Post: View, Equatable {
         }
         .appFont(AppTextRole.footnote)
         .padding(.top, Space.xs)
+        .padding(.horizontal, Self.bodyTextInset)
         .accessibilityLabel(
             isTranslating
                 ? Text("Translating…")

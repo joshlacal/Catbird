@@ -585,6 +585,9 @@ private struct ThreadMainPostLayout: View {
               }
               .appFont(AppTextRole.subheadline)
               .frame(minHeight: ControlHeight.minHitTarget)
+              // Same leading edge as the post text (6pt column + 3pt text inset)
+              // and the timestamp below it.
+              .padding(.horizontal, ThreadViewMainPostView.baseUnit * 3)
             }
           #endif
           Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
