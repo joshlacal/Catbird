@@ -11,6 +11,10 @@ import UIKit
 @Suite("TileRuntimeAndBridgeTests", .serialized)
 @MainActor
 struct TileRuntimeAndBridgeTests {
+  /// How long a live tile may take to load. A local run needs about a second; a hosted CI
+  /// runner can take most of a minute to start WebKit's processes. The waits end as soon as the
+  /// tile is ready, so a long limit costs nothing on a passing run.
+  private static let liveLoadTimeout: TimeInterval = 90
 
   // MARK: - Test Fixtures
 
@@ -499,7 +503,7 @@ struct TileRuntimeAndBridgeTests {
       hostVC.view.removeFromSuperview()
     }
 
-    let deadline = Date().addingTimeInterval(15.0)
+      let deadline = Date().addingTimeInterval(Self.liveLoadTimeout)
     while (!observedStates.contains(.ready) || observedSizes.isEmpty) && Date() < deadline {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }
@@ -695,7 +699,7 @@ struct TileRuntimeAndBridgeTests {
     fixedHostVC.view.layoutIfNeeded()
     defer { fixedHostVC.view.removeFromSuperview() }
 
-    let fixedDeadline = Date().addingTimeInterval(15.0)
+      let fixedDeadline = Date().addingTimeInterval(Self.liveLoadTimeout)
     while (!fixedStates.contains(.ready) || (fixedWebView?.scrollView.zoomScale ?? 1.0) >= 0.99) && Date() < fixedDeadline {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }
@@ -781,7 +785,7 @@ struct TileRuntimeAndBridgeTests {
     responsiveHostVC.view.layoutIfNeeded()
     defer { responsiveHostVC.view.removeFromSuperview() }
 
-    let responsiveDeadline = Date().addingTimeInterval(15.0)
+      let responsiveDeadline = Date().addingTimeInterval(Self.liveLoadTimeout)
     while (!responsiveStates.contains(.ready) || responsiveWebView == nil) && Date() < responsiveDeadline {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }

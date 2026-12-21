@@ -27,6 +27,32 @@ struct ContentWarningCellResizeTests {
       return isCoverageInstrumented ? 8.33 * 3 : 8.33
     }()
 
+    /// CPU budget for one Debug (-Onone) resize with accessibility on: 35 ms on the reference
+    /// machine, scaled up on a slower one by how long a fixed workload takes there. A hosted CI
+    /// runner measured 45 ms on code that passes on a developer Mac, so a fixed number failed
+    /// on machine speed and not on a regression.
+    private static let debugResizeCPUBudgetMs: Double = 35.0 * machineSlowdown
+
+    /// Thread CPU time of `calibrationWorkload` on this machine over the same on the reference
+    /// machine (an M4 Max), never below 1.
+    private static let machineSlowdown: Double = {
+      let samples = (0..<5).map { _ in measureThreadCPUMs { calibrationWorkload() } }
+      return max(1.0, (samples.min() ?? calibrationReferenceMs) / calibrationReferenceMs)
+    }()
+
+    private static let calibrationReferenceMs: Double = 3.1
+
+    @inline(never)
+    private static func calibrationWorkload() {
+      var words: [String: Int] = [:]
+      for index in 0..<20_000 {
+        words["key-\(index % 512)", default: 0] += index
+      }
+      blackHole = words.count
+    }
+
+    nonisolated(unsafe) private static var blackHole = 0
+
   /// Measures actual CPU milliseconds executed on the calling thread via `CLOCK_THREAD_CPUTIME_ID`,
   /// avoiding false spikes from host OS scheduler preemption when parallel builds share the machine.
   private static func measureThreadCPUMs(_ body: () -> Void) -> Double {
@@ -770,8 +796,9 @@ struct ContentWarningCellResizeTests {
       "MainPostCell must shrink back synchronously on Hide")
     #expect(abs((mainCell.frame.minY - collectionView.contentOffset.y) - mainAnchorViewportY) < 0.05,
       "Partially tucked MainPostCell top must remain anchored at 0.0pt jump on Hide")
-    #expect(lastMainResizeCPUMs < 35.0,
-      "Debug -Onone + AX MainPostCell Hide (\(lastMainResizeCPUMs)ms CPU) must stay bounded")
+      #expect(
+        lastMainResizeCPUMs < Self.debugResizeCPUBudgetMs,
+        "Debug -Onone + AX MainPostCell Hide (\(lastMainResizeCPUMs)ms CPU) must stay bounded")
     #expect(Self.nonFadeAnimationKeys(in: collectionView.layer).isEmpty)
 
     let mainWarmShowButton = try #require(
@@ -781,8 +808,9 @@ struct ContentWarningCellResizeTests {
     )
     #expect(mainWarmShowButton.object.accessibilityActivate())
     #expect(mainPostInvalidateCount == 3)
-    #expect(lastMainResizeCPUMs < 35.0,
-      "Debug -Onone + AX MainPostCell Show materialization (\(lastMainResizeCPUMs)ms CPU) must stay bounded")
+      #expect(
+        lastMainResizeCPUMs < Self.debugResizeCPUBudgetMs,
+        "Debug -Onone + AX MainPostCell Show materialization (\(lastMainResizeCPUMs)ms CPU) must stay bounded")
     #expect(abs((mainCell.frame.minY - collectionView.contentOffset.y) - mainAnchorViewportY) < 0.05)
 
     // 2. ThreadRowCell: genuinely activate ModerationContentGate Show & Hide while partially tucked under top inset.
@@ -815,8 +843,9 @@ struct ContentWarningCellResizeTests {
       "ThreadRowCell must shrink back synchronously on Hide")
     #expect(abs((replyCell.frame.minY - collectionView.contentOffset.y) - replyAnchorViewportY) < 0.05,
       "Partially tucked ThreadRowCell top must remain anchored at 0.0pt jump on Hide")
-    #expect(lastReplyResizeCPUMs < 35.0,
-      "Debug -Onone + AX ThreadRowCell Hide (\(lastReplyResizeCPUMs)ms CPU) must stay bounded")
+      #expect(
+        lastReplyResizeCPUMs < Self.debugResizeCPUBudgetMs,
+        "Debug -Onone + AX ThreadRowCell Hide (\(lastReplyResizeCPUMs)ms CPU) must stay bounded")
     #expect(Self.nonFadeAnimationKeys(in: collectionView.layer).isEmpty)
 
     let replyWarmShowButton = try #require(
@@ -826,8 +855,9 @@ struct ContentWarningCellResizeTests {
     )
     #expect(replyWarmShowButton.object.accessibilityActivate())
     #expect(threadRowInvalidateCount == 3)
-    #expect(lastReplyResizeCPUMs < 35.0,
-      "Debug -Onone + AX ThreadRowCell Show materialization (\(lastReplyResizeCPUMs)ms CPU) must stay bounded")
+      #expect(
+        lastReplyResizeCPUMs < Self.debugResizeCPUBudgetMs,
+        "Debug -Onone + AX ThreadRowCell Show materialization (\(lastReplyResizeCPUMs)ms CPU) must stay bounded")
     #expect(abs((replyCell.frame.minY - collectionView.contentOffset.y) - replyAnchorViewportY) < 0.05)
 
     // 3. BlockedAnchorCell: verify hydration task + custom action ("Show identifier") invoke onInvalidateHeight cleanly.
@@ -1393,6 +1423,9 @@ struct ContentWarningCellResizeTests {
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
         .environment(\.invalidateFeedRowHeight, invalidate)
+          // This test measures the player's frame. Loading the real YouTube page held the test
+          // host's main thread for minutes on a slow CI runner and stalled the tests after it.
+          .environment(\.externalMediaLoadsContent, false)
         .fixedSize(horizontal: false, vertical: true)
       }
       .margins(.all, 0)
