@@ -77,7 +77,10 @@ struct DeviceApprovalCard: View {
     VStack(alignment: .leading, spacing: Space.md) {
       Label {
         Text(
-          String(localized: "New Device Added", comment: "Title of the in-app notice for a device added with the recovery code.")
+          String(
+            localized: "New Device Added",
+            comment: "Title of the in-app notice for a device added with the recovery code."
+          )
         )
         .appFont(AppTextRole.headline)
         .foregroundStyle(catbirdTheme.text(.primary))

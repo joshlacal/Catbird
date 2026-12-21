@@ -202,13 +202,13 @@ struct DeviceManagementView: View {
                                     }
                                 }
                                 : nil,
-                            onConfirm: device.trustState.canConfirm
-                                ? {
-                                    Task {
-                                        await viewModel.approveDevice(device)
-                                    }
-                                }
-                                : nil,
+              onConfirm: device.trustState.canConfirm
+                ? {
+                  Task {
+                    await viewModel.approveDevice(device)
+                  }
+                }
+                : nil,
                             onDelete: {
                                 guard device.canRevoke(currentDeviceId: viewModel.currentDeviceId) else { return }
                                 viewModel.deviceToDelete = device
@@ -818,11 +818,12 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
         // A row the chat server didn't report has no activity time. Sort it last instead of
         // showing it as "Last seen just now".
-        // The device in use is active now. The chat server records `lastActiveAt` only on
-        // some requests, so its value for this device can be hours old right after a restore.
-        let effectiveLastSeen = isCurrent
-            ? now
-            : serverListed ? (parsedLastActive ?? parsedCreated) : Date.distantPast
+    // The device in use is active now. The chat server records `lastActiveAt` only on
+    // some requests, so its value for this device can be hours old right after a restore.
+    let effectiveLastSeen =
+      isCurrent
+      ? now
+      : serverListed ? (parsedLastActive ?? parsedCreated) : Date.distantPast
 
     let resolvedState: MLSDeviceActivityState
     switch registered.status {
