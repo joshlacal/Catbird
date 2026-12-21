@@ -433,7 +433,11 @@ jobs:
 
           # Reset Catbird.app sandbox state written by the unit test shard and
           # re-apply keyboard stabilization so InlineReplyComposerUITests starts
-          # with a clean app container and settled software keyboard.
+          # with a clean app container and settled software keyboard. The unit
+          # shard's xcodebuild shuts down the simulator it booted, so boot it for
+          # these simctl calls, then shut it down again and let xcodebuild boot
+          # it, as the unit shard does.
+          xcrun simctl bootstatus "$simulator_id" -b
           app_plist="$products_dir/Debug-iphonesimulator/Catbird.app/Info.plist"
           if [[ -f "$app_plist" ]]; then
             bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null || true)"
@@ -449,6 +453,7 @@ jobs:
             xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
             xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
           done
+          xcrun simctl shutdown "$simulator_id"
 
           ui_result_bundle="$VALIDATION_DIR/critical-ui.xcresult"
           set +e
