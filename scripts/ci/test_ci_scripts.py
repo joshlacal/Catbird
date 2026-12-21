@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/ci/shard_tests.py, summarize_xcresult_coverage.py and resolve_pr_base.sh."""
+"""Unit tests for scripts/ci/shard_tests.py, summarize_xcresult_coverage.py, resolve_pr_base.sh and xcodebuild_stall_watchdog.sh."""
 
 from __future__ import annotations
 
@@ -465,6 +465,49 @@ class ResolvePrBaseTest(unittest.TestCase):
             self._commit(repo, "base.txt")
             result = self._resolve(repo)
             self.assertNotEqual(result.returncode, 0)
+
+
+class XcodebuildStallWatchdogTest(unittest.TestCase):
+    """xcodebuild_stall_watchdog.sh reports memory and flags a log that stops growing."""
+
+    SCRIPT = Path(__file__).resolve().parent / "xcodebuild_stall_watchdog.sh"
+
+    def test_requires_log_simulator_output_and_a_process(self) -> None:
+        result = subprocess.run(
+            ["bash", str(self.SCRIPT), "log", "sim", "out"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 64)
+        self.assertIn("usage:", result.stderr)
+
+    def test_flags_a_log_that_stopped_growing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_file = Path(directory) / "shard.log"
+            log_file.write_text("started\n")
+            env = dict(os.environ, WATCHDOG_INTERVAL_SECONDS="1")
+            process = subprocess.Popen(
+                [
+                    "bash",
+                    str(self.SCRIPT),
+                    str(log_file),
+                    "SIMULATOR-ID",
+                    directory,
+                    "catbird-watchdog-test-no-such-process",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env=env,
+            )
+            try:
+                output, _ = process.communicate(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                output, _ = process.communicate()
+            self.assertIn("no watched process running", output)
+            self.assertIn("::group::No xcodebuild output", output)
+            self.assertIn("::endgroup::", output)
 
 
 if __name__ == "__main__":

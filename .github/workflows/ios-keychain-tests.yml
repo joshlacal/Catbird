@@ -220,7 +220,7 @@ jobs:
             --test-plan TestPlans/PRUnitTests.xctestplan \
             --dedicated-shard "critical:${critical_csv}" \
             --suite-override "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()" \
-            --general-shards 2 \
+            --general-shards 4 \
             --general-prefix unit \
             --min-suites 350 \
             --output "$VALIDATION_DIR/shards.json"
@@ -276,7 +276,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        shard: [critical, unit-1, unit-2]
+        shard: [critical, unit-1, unit-2, unit-3, unit-4]
     defaults:
       run:
         shell: bash
@@ -308,6 +308,9 @@ jobs:
           cp "$RUNNER_TEMP/test-products-bundle/shards.json" "$VALIDATION_DIR/shards.json"
 
       - name: Run sharded tests via test-without-building
+        # A stalled shard fails here instead of at the job limit, where GitHub
+        # keeps no log, so the later steps still upload its logs and results.
+        timeout-minutes: 70
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
@@ -320,13 +323,24 @@ jobs:
           echo "Using destination: $destination"
           printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
 
-          xcrun simctl bootstatus "$simulator_id" -b
+          # Write the keyboard preferences into the simulator's own
+          # preference files while it is shut down, then let xcodebuild boot
+          # it. Booting it here and writing through `simctl spawn` left every
+          # shard silent for 38-80 minutes before the test host launched,
+          # while the enumeration step, which lets xcodebuild boot the
+          # simulator, reaches the test host in minutes.
+          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
           for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
           done
 
           xctestrun="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*PRUnitTests*.xctestrun' | head -n 1)"
@@ -347,6 +361,15 @@ jobs:
           echo "Running ${#only_testing[@]} suites in shard '$SHARD_NAME'"
 
           result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          shard_log="$VALIDATION_DIR/${SHARD_NAME}.log"
+          : > "$shard_log"
+
+          # While xcodebuild runs, report memory every 10 minutes and, when
+          # the shard log stops growing, where the test host is stuck.
+          bash scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$shard_log" "$simulator_id" "$VALIDATION_DIR" Catbird &
+          watchdog_pid=$!
+
           set +e
           xcodebuild test-without-building \
             -xctestrun "$xctestrun" \
@@ -354,10 +377,14 @@ jobs:
             -resultBundlePath "$result_bundle" \
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 900 \
             "${only_testing[@]}" \
-            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+            2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$result_bundle" ]]; then
             echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
@@ -383,6 +410,9 @@ jobs:
 
       - name: Run PR UI smoke tests (critical shard)
         if: matrix.shard == 'critical'
+        # A stalled UI run fails here instead of at the job limit, so the
+        # later steps still upload its logs and the remaining shards start.
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           destination="$(cat "$VALIDATION_DIR/destination.txt")"
@@ -396,24 +426,52 @@ jobs:
 
           # Reset Catbird.app sandbox state written by the unit test shard and
           # re-apply keyboard stabilization so InlineReplyComposerUITests starts
-          # with a clean app container and settled software keyboard.
+          # with a clean app container and settled software keyboard. Do both
+          # on the shut-down simulator's files and let xcodebuild boot it, as
+          # the unit shard does: booting it with `simctl` on these runners
+          # stalls for over an hour.
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_data="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data"
           app_plist="$products_dir/Debug-iphonesimulator/Catbird.app/Info.plist"
+          bundle_id=""
           if [[ -f "$app_plist" ]]; then
             bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null || true)"
-            if [[ -n "$bundle_id" ]]; then
-              xcrun simctl terminate "$simulator_id" "$bundle_id" >/dev/null 2>&1 || true
-              xcrun simctl uninstall "$simulator_id" "$bundle_id" >/dev/null 2>&1 || true
-            fi
           fi
+          for container_root in "$simulator_data/Containers/Data/Application" "$simulator_data/Containers/Shared/AppGroup"; do
+            [[ -d "$container_root" ]] || continue
+            for container in "$container_root"/*/; do
+              metadata="${container}.com.apple.mobile_container_manager.metadata.plist"
+              [[ -f "$metadata" ]] || continue
+              identifier="$(/usr/libexec/PlistBuddy -c 'Print :MCMMetadataIdentifier' "$metadata" 2>/dev/null || true)"
+              if [[ ( -n "$bundle_id" && "$identifier" == "$bundle_id" ) || "$identifier" == group.blue.catbird.* ]]; then
+                echo "Removing container for $identifier"
+                rm -rf "${container%/}"
+              fi
+            done
+          done
+          simulator_preferences="$simulator_data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
           for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
           done
 
           ui_result_bundle="$VALIDATION_DIR/critical-ui.xcresult"
+          ui_log="$VALIDATION_DIR/critical-ui.log"
+          : > "$ui_log"
+          WATCHDOG_INTERVAL_SECONDS=300 bash scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$ui_log" "$simulator_id" "$VALIDATION_DIR" Catbird CatbirdUITests-Runner &
+          watchdog_pid=$!
+          echo "Starting UI xcodebuild at $(date -u +%H:%M:%SZ)"
           set +e
           xcodebuild test-without-building \
             -xctestrun "$ui_xctestrun" \
@@ -421,9 +479,11 @@ jobs:
             -resultBundlePath "$ui_result_bundle" \
             -enableCodeCoverage NO \
             -parallel-testing-enabled NO \
-            2>&1 | tee "$VALIDATION_DIR/critical-ui.log"
+            2>&1 | tee "$ui_log"
           ui_xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$ui_result_bundle" ]]; then
             echo "xcodebuild produced no UI xcresult bundle at $ui_result_bundle" >&2
