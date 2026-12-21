@@ -308,6 +308,9 @@ jobs:
           cp "$RUNNER_TEMP/test-products-bundle/shards.json" "$VALIDATION_DIR/shards.json"
 
       - name: Run sharded tests via test-without-building
+        # A stalled shard fails here instead of at the job limit, where GitHub
+        # keeps no log, so the later steps still upload its logs and results.
+        timeout-minutes: 70
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
@@ -374,6 +377,8 @@ jobs:
             -resultBundlePath "$result_bundle" \
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -maximum-test-execution-time-allowance 900 \
             "${only_testing[@]}" \
             2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}

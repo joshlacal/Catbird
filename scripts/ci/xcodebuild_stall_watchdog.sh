@@ -5,8 +5,9 @@
 #
 # Every 10 minutes it prints the resident memory of each named process and
 # the system memory pressure. When LOG_FILE did not grow during those 10
-# minutes, it also prints the test processes, the main thread of each named
-# process, the simulator state, and the simulator's recent test-manager log.
+# minutes, it also prints the last test lines of the log, the test processes,
+# the main thread of each named process, the simulator state, and the
+# simulator's recent test-manager log.
 # Every command is bounded, because a stalled simulator also stalls `simctl`,
 # and an unbounded diagnostic hides everything printed after it. Run it in the
 # background and kill it when xcodebuild returns.
@@ -47,6 +48,10 @@ while sleep "$interval"; do
 
   if [[ "$size" == "$last_size" ]]; then
     echo "::group::No xcodebuild output for $(( interval / 60 )) minutes ($(date -u +%H:%M:%SZ))"
+    echo "Last test lines in $log_file:"
+    grep -E "Test (Case|Suite) |Test .* (started|passed|failed)" "$log_file" 2>/dev/null \
+      | tail -n 8 | cut -c1-300 || true
+    tail -n 15 "$log_file" 2>/dev/null | cut -c1-300 || true
     bounded 30 pgrep -lf 'xcodebuild|testmanagerd|xctest|Catbird' || true
     while read -r name pid; do
       [[ -n "${pid:-}" ]] || continue
