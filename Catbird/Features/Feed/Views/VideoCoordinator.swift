@@ -83,6 +83,7 @@ final class VideoCoordinator {
 
   // MARK: - Picture in Picture
   private var pipActiveVideoIDs: Set<String> = []
+  private var remutesOnPictureInPictureStop: Set<String> = []
   // Strong references that keep the presenting AVPlayerViewController and its
   // delegate alive after the fullscreen cover is dismantled, so an active PiP
   // session (and its delegate callbacks) survives leaving the source view.
@@ -708,6 +709,7 @@ final class VideoCoordinator {
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)
     lastVisibleTimes.removeValue(forKey: modelId)
+    remutesOnPictureInPictureStop.remove(modelId)
     updateAudioSessionOwnership()
 
     signposter.emitEvent("PlayerUnregistered", "count: \(self.activeVideos.count), visible: \(self.visibleVideoIDs.count)")
@@ -906,6 +908,26 @@ final class VideoCoordinator {
     updateAudioSessionOwnership()
   }
 
+  /// Point a PiP-active registration at the model of a view recreated while PiP runs, so the
+  /// new row's mute and playback controls drive the same model the coordinator updates.
+  func adoptModelDuringPictureInPicture(_ model: VideoModel) {
+    guard pipActiveVideoIDs.contains(model.id),
+      let existing = activeVideos[model.id],
+      existing.model !== model
+    else { return }
+    activeVideos[model.id] = (model, existing.player, existing.lastPlaybackTime)
+  }
+
+  /// Mark whether a video that entered fullscreen while muted should restore
+  /// its muted feed state once Picture in Picture stops.
+  func setRemutesWhenPictureInPictureStops(_ remute: Bool, for modelId: String) {
+    if remute {
+      remutesOnPictureInPictureStop.insert(modelId)
+    } else {
+      remutesOnPictureInPictureStop.remove(modelId)
+    }
+  }
+
   /// Mark a video as having left PiP and run any teardown that was deferred
   /// while the session was active.
   func pictureInPictureDidStop(for modelId: String) {
@@ -913,6 +935,10 @@ final class VideoCoordinator {
     logger.debug("📺 PiP stopped for \(modelId)")
     pipActiveVideoIDs.remove(modelId)
     pipRetainedObjects.removeValue(forKey: modelId)
+
+    if remutesOnPictureInPictureStop.remove(modelId) != nil {
+      setUnmuted(modelId, unmuted: false)
+    }
 
     // The source view may have gone away while PiP was running; reschedule
     // the cleanup that was skipped to keep the session alive.

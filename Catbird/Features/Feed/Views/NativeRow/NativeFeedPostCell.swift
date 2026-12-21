@@ -38,6 +38,10 @@
     private var actions: NativeFeedRowActions?
     /// The last width reported through `layoutWidthChanged` for the current configuration.
     private var reportedMismatchWidth: CGFloat?
+    /// Last AppIntents entity URI applied to `appEntityIdentifier`, so reconfiguring a cell for the
+    /// same post skips rebuilding the `EntityIdentifier` and mutating UIKit's annotation storage.
+    var appliedEntityURI: String?
+    var hasAppliedEntityAnnotation = false
 
     /// Cell-owned reusable forwarding closure so `configure` allocates zero closures per dequeue.
     private lazy var repostTapHandler: () -> Void = { [weak self] in

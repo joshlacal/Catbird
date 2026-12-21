@@ -81,18 +81,41 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     }
   }
 
-  func configure(
-    images: [AppBskyEmbedImages.ViewImage],
-    height: CGFloat,
-    typography: FeedRowTypography,
-    colors: NativeFeedRowCardColors
-  ) {
+    /// The caller's pre-parsed thumbnail URL for `index`, or `nil` when the caller supplied none for it.
+    private static func preParsedThumbURL(in thumbURLs: [URL?]?, at index: Int) -> URL?? {
+      guard let thumbURLs, index < thumbURLs.count else { return nil }
+      return thumbURLs[index]
+    }
+
+    /// Identity of the gallery's contents, keyed on the pre-parsed thumbnails when there is one per image.
+    private static func galleryIdentity(
+      images: [AppBskyEmbedImages.ViewImage],
+      thumbURLs: [URL?]?
+    ) -> String {
+      let count = images.count
+      if let thumbURLs, thumbURLs.count == count, count > 0 {
+        let first = thumbURLs[0]?.absoluteString ?? ""
+        let last = thumbURLs[count - 1]?.absoluteString ?? ""
+        return "\(count)|\(first)|\(last)"
+      }
+      let first = images.first?.thumb.uriString() ?? ""
+      let last = images.last?.thumb.uriString() ?? ""
+      return "\(count)|\(first)|\(last)"
+    }
+
+    func configure(
+      images: [AppBskyEmbedImages.ViewImage],
+      thumbURLs: [URL?]? = nil,
+      height: CGFloat,
+      typography: FeedRowTypography,
+      colors: NativeFeedRowCardColors
+    ) {
     currentImages = images
     let safeHeight = max(1, height)
     let count = images.count
     activeCount = 0
     loadedTileCount = 0
-    let identity = "\(count)|\(images.first?.thumb.uriString() ?? "")|\(images.last?.thumb.uriString() ?? "")"
+      let identity = Self.galleryIdentity(images: images, thumbURLs: thumbURLs)
     if lastGalleryIdentity != identity {
       lastGalleryIdentity = identity
       if scrollView.contentOffset != .zero {
@@ -122,6 +145,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
           || (targetFrame.maxX >= preloadMinX && targetFrame.minX <= preloadMaxX)
         tile.configure(
           image: image,
+            preParsedThumbURL: Self.preParsedThumbURL(in: thumbURLs, at: index),
           index: index,
           totalCount: count,
           targetSize: targetFrame.size,
@@ -313,15 +337,16 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       applyCatbirdCornerRadius(radius)
     }
 
-    func configure(
-      image: AppBskyEmbedImages.ViewImage,
-      index: Int,
-      totalCount: Int,
-      targetSize: CGSize,
-      counterFont: UIFont,
-      colors: NativeFeedRowCardColors,
-      loadImmediately: Bool
-    ) {
+      func configure(
+        image: AppBskyEmbedImages.ViewImage,
+        preParsedThumbURL: URL?? = nil,
+        index: Int,
+        totalCount: Int,
+        targetSize: CGSize,
+        counterFont: UIFont,
+        colors: NativeFeedRowCardColors,
+        loadImmediately: Bool
+      ) {
       if backgroundColor !== colors.mediaPlaceholder {
         backgroundColor = colors.mediaPlaceholder
       }
@@ -365,7 +390,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       hasRequestedImage = false
       if let errorGlyph, !errorGlyph.isHidden { errorGlyph.isHidden = true }
 
-      pendingThumbURL = URL(string: image.thumb.uriString())
+        pendingThumbURL = preParsedThumbURL ?? URL(string: image.thumb.uriString())
       pendingTargetSize = targetSize
 
       if loadImmediately {

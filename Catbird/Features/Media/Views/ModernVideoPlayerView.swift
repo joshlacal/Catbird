@@ -275,6 +275,7 @@ struct ModernVideoPlayerView: View {
         // For GIFs, VideoCoordinator handles looping manually to ensure it works even if the view is recycled
         // For HLS, we let the layer handle it
         shouldLoop: !model.type.isGif,
+        pausesOnDismantle: false,
         onLayerReady: nil
       )
       // The layer is transparent until its first frame, so the poster shows instead of black.
@@ -287,25 +288,7 @@ struct ModernVideoPlayerView: View {
         }
 
     } else if loadFailed {
-      ZStack {
-        if let thumbnailURL = model.thumbnailURL {
-          VideoThumbnailView(thumbnailURL: thumbnailURL, aspectRatio: model.aspectRatio)
-        } else {
-          Rectangle()
-            .fill(Color.gray.opacity(0.3))
-        }
-        VStack(spacing: Space.sm) {
-          Label(model.type.isGif ? "GIF Unavailable" : "Video Unavailable", systemImage: "exclamationmark.triangle")
-            .appFont(AppTextRole.subheadline)
-          Button("Try Again") {
-            Task { await self.setupPlayer() }
-          }
-          .buttonStyle(.catbird(.glass, size: .sm))
-        }
-        .padding(Space.lg)
-        .catbirdGlass(.regular, in: Radius.md.shape)
-      }
-      .catbirdClip(embedCornerRadius)
+      loadFailedView
     } else {
       videoPoster
         .overlay {
@@ -323,6 +306,28 @@ struct ModernVideoPlayerView: View {
         }
         .catbirdClip(embedCornerRadius)
     }
+  }
+
+  private var loadFailedView: some View {
+    ZStack {
+      if let thumbnailURL = model.thumbnailURL {
+        VideoThumbnailView(thumbnailURL: thumbnailURL, aspectRatio: model.aspectRatio)
+      } else {
+        Rectangle()
+          .fill(Color.gray.opacity(0.3))
+      }
+      VStack(spacing: Space.sm) {
+        Label(model.type.isGif ? "GIF Unavailable" : "Video Unavailable", systemImage: "exclamationmark.triangle")
+          .appFont(AppTextRole.subheadline)
+        Button("Try Again") {
+          Task { await self.setupPlayer() }
+        }
+        .buttonStyle(.catbird(.glass, size: .sm))
+      }
+      .padding(Space.lg)
+      .catbirdGlass(.regular, in: Radius.md.shape)
+    }
+    .catbirdClip(embedCornerRadius)
   }
 
   /// Fit on black matches `.resizeAspect`, so the first frame replaces the poster without a jump.
@@ -470,12 +475,7 @@ struct ModernVideoPlayerView: View {
 
     // Create player
     do {
-      let newPlayer: AVPlayer
-      if let preparePlayer {
-        newPlayer = try await preparePlayer(model)
-      } else {
-        newPlayer = try await VideoAssetManager.shared.preparePlayer(for: model)
-      }
+      let newPlayer = try await makePlayer()
       await MainActor.run {
         self.player = newPlayer
         registerPreparedPlayer(newPlayer)
@@ -508,7 +508,37 @@ struct ModernVideoPlayerView: View {
     }
   }
 
+  private func makePlayer() async throws -> AVPlayer {
+    if let preparePlayer {
+      return try await preparePlayer(model)
+    }
+    if let pictureInPicturePlayer = adoptPictureInPicturePlayer() {
+      return pictureInPicturePlayer
+    }
+    return try await VideoAssetManager.shared.preparePlayer(for: model)
+  }
+
+  /// Reuses the player Picture in Picture is already showing for this video, copying its playback
+  /// state onto `model`, so returning to the post doesn't restart playback. `nil` when there is none.
+  private func adoptPictureInPicturePlayer() -> AVPlayer? {
+    guard registerPlayer == nil,
+      VideoCoordinator.shared.isPictureInPictureActive(model.id),
+      let existing = VideoCoordinator.shared.activeVideos[model.id],
+      existing.player.currentItem != nil,
+      existing.player.status != .failed
+    else { return nil }
+    model.isMuted = existing.model.isMuted
+    model.volume = existing.model.volume
+    model.isPlaying = existing.model.isPlaying
+    return existing.player
+  }
+
   private func registerPreparedPlayer(_ player: AVPlayer) {
+    if registerPlayer == nil, VideoCoordinator.shared.isPictureInPictureActive(model.id) {
+      VideoCoordinator.shared.appSettings = appState.appSettings
+      VideoCoordinator.shared.adoptModelDuringPictureInPicture(model)
+      return
+    }
     // A new model supplies the muted default. Recreating a player for an
     // existing model must retain the user's current mute and volume choices.
     player.isMuted = model.isMuted

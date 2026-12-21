@@ -24,7 +24,9 @@
     ) -> NativePostEmbedFlags {
       switch (embed, layout) {
       case (.images(let imgContent)?, .images(let imgLayout)?):
-        showImageGrid(images: imgContent.images, layout: imgLayout, content: content, context: context)
+        showImageGrid(
+          images: imgContent.images, thumbURLs: imgContent.thumbURLs, layout: imgLayout,
+          content: content, context: context)
         return NativePostEmbedFlags(hasImageGrid: true)
 
       case (.external(let extContent)?, .external(let extLayout)?):
@@ -36,7 +38,9 @@
         return NativePostEmbedFlags(hasQuoteCard: true)
 
       case (.recordWithMedia(let mediaContent, let quoteContent)?, .recordWithMedia(let mediaLayout, let quoteLayout)?):
-        showImageGrid(images: mediaContent.images, layout: mediaLayout, content: content, context: context)
+        showImageGrid(
+          images: mediaContent.images, thumbURLs: mediaContent.thumbURLs, layout: mediaLayout,
+          content: content, context: context)
         showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
         return NativePostEmbedFlags(hasImageGrid: true, hasQuoteCard: true)
 
@@ -57,14 +61,18 @@
         return NativePostEmbedFlags(hasExternalEmbed: true, hasQuoteCard: true)
 
       case (.galleryCarousel(let galleryContent)?, .galleryCarousel(let galleryFrame)?):
-        showGalleryCarousel(images: galleryContent.images, frame: galleryFrame, content: content, context: context)
+        showGalleryCarousel(
+          images: galleryContent.images, thumbURLs: galleryContent.thumbURLs, frame: galleryFrame,
+          content: content, context: context)
         return NativePostEmbedFlags(hasGalleryCarousel: true)
 
       case (
         .recordWithGallery(let galleryContent, let quoteContent)?,
         .recordWithGallery(let galleryFrame, let quoteLayout)?
       ):
-        showGalleryCarousel(images: galleryContent.images, frame: galleryFrame, content: content, context: context)
+        showGalleryCarousel(
+          images: galleryContent.images, thumbURLs: galleryContent.thumbURLs, frame: galleryFrame,
+          content: content, context: context)
         showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
         return NativePostEmbedFlags(hasQuoteCard: true, hasGalleryCarousel: true)
 
@@ -75,6 +83,7 @@
 
     private func showImageGrid(
       images: [AppBskyEmbedImages.ViewImage],
+      thumbURLs: [URL?],
       layout: FeedRowEmbedLayout.ImagesLayout,
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
@@ -83,7 +92,7 @@
       currentPrimaryImages = images
       setFrame(grid, to: layout.frame, origin: context.origin)
       grid.configure(
-        images: images, layout: layout, typography: context.typography,
+        images: images, thumbURLs: thumbURLs, layout: layout, typography: context.typography,
         colors: content.cardColors, largerAltTextBadges: content.largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
@@ -143,6 +152,7 @@
 
     private func showGalleryCarousel(
       images: [AppBskyEmbedImages.ViewImage],
+      thumbURLs: [URL?],
       frame: CGRect,
       content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
@@ -151,7 +161,7 @@
       currentPrimaryImages = images
       setFrame(carousel, to: frame, origin: context.origin)
       carousel.configure(
-        images: images, height: frame.height,
+        images: images, thumbURLs: thumbURLs, height: frame.height,
         typography: context.typography, colors: content.cardColors)
       carousel.onSelectImage = primaryGallerySelectHandler
       if carousel.isHidden { carousel.isHidden = false }

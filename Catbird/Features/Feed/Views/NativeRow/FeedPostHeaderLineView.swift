@@ -120,6 +120,10 @@ final class FeedPostHeaderLineView: UIView {
       return line?.labelFrame(textFrame: frame) ?? frame
     }
 
+      let resolvedNameFrame = local(nameFrame, typography.nameLine)
+      if nameLabel.frame != resolvedNameFrame {
+        nameLabel.frame = resolvedNameFrame
+      }
     let resolvedName = nameAttributedText ?? NSAttributedString(
       string: displayName,
       attributes: typography.nameHeaderAttributes)
@@ -127,12 +131,12 @@ final class FeedPostHeaderLineView: UIView {
       appliedNameText = resolvedName
       nameLabel.attributedText = resolvedName
     }
-    let resolvedNameFrame = local(nameFrame, typography.nameLine)
-    if nameLabel.frame != resolvedNameFrame {
-      nameLabel.frame = resolvedNameFrame
-    }
 
     if let handleFrame {
+        let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
+        if handleLabel.frame != resolvedHandleFrame {
+          handleLabel.frame = resolvedHandleFrame
+        }
       let resolvedHandle = handleAttributedText ?? NSAttributedString(
         string: handle,
         attributes: Self.attributes(
@@ -142,15 +146,15 @@ final class FeedPostHeaderLineView: UIView {
         appliedHandleText = resolvedHandle
         handleLabel.attributedText = resolvedHandle
       }
-      let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
-      if handleLabel.frame != resolvedHandleFrame {
-        handleLabel.frame = resolvedHandleFrame
-      }
       if handleLabel.isHidden { handleLabel.isHidden = false }
     } else if !handleLabel.isHidden {
       handleLabel.isHidden = true
     }
 
+      let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
+      if timeLabel.frame != resolvedTimeFrame {
+        timeLabel.frame = resolvedTimeFrame
+      }
     let resolvedTime = timeAttributedText ?? NSAttributedString(
       string: "·  " + timeText,
       attributes: Self.attributes(
@@ -163,10 +167,6 @@ final class FeedPostHeaderLineView: UIView {
     if lastTimeAccessibilityLabel != timeAccessibilityLabel {
       lastTimeAccessibilityLabel = timeAccessibilityLabel
       timeLabel.accessibilityLabel = timeAccessibilityLabel
-    }
-    let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
-    if timeLabel.frame != resolvedTimeFrame {
-      timeLabel.frame = resolvedTimeFrame
     }
 
     if let badgeFrame, let verification, !hideVerificationBadges {
