@@ -263,26 +263,31 @@ struct DeviceApprovalTracking: ViewModifier {
         Task { @MainActor in await model.refresh(appState: appState) }
       }) { sheet in
         NavigationStack {
-          switch sheet {
-          case .restore:
-            LabyrinthSettingsAndRestoreView(
-              coordinator: appState.mlsCoordinator,
-              currentDeviceId: appState.resolvedMLSDeviceID(),
-              initialPresentation: .restore
-            )
-            .id(appState.mlsCoordinator?.accountDidHash)
-            .toolbar {
-              ToolbarItem(placement: .cancellationAction) {
-                Button("Done") {
-                  model.presentedSheet = nil
-                }
-              }
-            }
-          case .devices:
-            DeviceManagementView(showsModalDoneButton: true)
-          }
+          sheetContent(sheet)
         }
         .environment(appState)
       }
+  }
+
+  @ViewBuilder
+  private func sheetContent(_ sheet: DeviceApprovalModel.Sheet) -> some View {
+    switch sheet {
+    case .restore:
+      LabyrinthSettingsAndRestoreView(
+        coordinator: appState.mlsCoordinator,
+        currentDeviceId: appState.resolvedMLSDeviceID(),
+        initialPresentation: .restore
+      )
+      .id(appState.mlsCoordinator?.accountDidHash)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") {
+            model.presentedSheet = nil
+          }
+        }
+      }
+    case .devices:
+      DeviceManagementView(showsModalDoneButton: true)
+    }
   }
 }

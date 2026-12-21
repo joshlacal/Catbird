@@ -27,6 +27,8 @@ class NotificationService: UNNotificationServiceExtension {
   let mlsPushProcessor: MLSPushProcessor
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
+  /// The wake being handled when it is a group change, so the expiry fallback stays quiet too.
+  private var bestAttemptControlWake: PushWakePayload?
 
   /// Hands content to the system at most once. The expiry callback and the async enrichment
   /// paths can both finish, and the system requires exactly one delivery per request.
@@ -268,7 +270,34 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
+    deliverChatWake(
+      base: mutable,
+      wake: wake,
+      wakeRecipient: wakeRecipient,
+      contentHandler: contentHandler
+    )
+  }
+
+  /// Delivers an encrypted chat wake that passed the account checks: decrypted when the
+  /// account's settings and memory allow it, otherwise as a generic or quiet notification.
+  private func deliverChatWake(
+    base mutable: UNMutableNotificationContent,
+    wake: PushWakePayload,
+    wakeRecipient: String?,
+    contentHandler: @escaping (UNNotificationContent) -> Void
+  ) {
+    // A commit, device add or leaf recovery carries no message. On every path that does not
+    // decrypt, it is delivered quietly instead of as "New encrypted message".
+    let isControlOnly = Self.isControlOnlyWake(wake)
+    if isControlOnly {
+      bestAttemptControlWake = wake
+    }
+
     guard let appGroupRoot = appGroupContainerProvider() else {
+      if isControlOnly {
+        contentHandler(Self.controlTransitionNotification(wake: wake))
+        return
+      }
       Self.applyFallback(to: mutable, wake: wake)
       contentHandler(mutable)
       return
@@ -279,7 +308,7 @@ class NotificationService: UNNotificationServiceExtension {
     ) as? Bool,
        !enabled
     {
-      contentHandler(mutable)
+      contentHandler(isControlOnly ? Self.controlTransitionNotification(wake: wake) : mutable)
       return
     }
 
@@ -288,7 +317,11 @@ class NotificationService: UNNotificationServiceExtension {
       accountHash: wake.recipientAccountHash,
       defaults: appGroupDefaults
     ) else {
-      contentHandler(Self.genericChatNotification(base: mutable, wake: wake))
+      contentHandler(
+        isControlOnly
+          ? Self.controlTransitionNotification(wake: wake)
+          : Self.genericChatNotification(base: mutable, wake: wake)
+      )
       return
     }
 
@@ -303,6 +336,11 @@ class NotificationService: UNNotificationServiceExtension {
 
   override func serviceExtensionTimeWillExpire() {
     guard let handler = contentHandler, let content = bestAttemptContent else { return }
+    // Running out of time while applying a group change must not turn it into a message alert.
+    if let controlWake = bestAttemptControlWake {
+      handler(Self.controlTransitionNotification(wake: controlWake))
+      return
+    }
     if content.body.isEmpty {
       content.title = "Catbird"
       content.body = MLSPushExtensionProcessor.genericFallbackBody
@@ -585,81 +623,6 @@ class NotificationService: UNNotificationServiceExtension {
   /// empty `UNNotificationContent()` (which iOS would otherwise render as a blank banner).
   static let hasManagedNotificationFilteringEntitlement = false
 
-  private static func quietedForOwnSiblingDevice(
-    wake: PushWakePayload,
-    preview: NotificationPreview,
-    hasFilteringEntitlement: Bool
-  ) -> UNNotificationContent {
-    quietedNotification(
-      wake: wake,
-      preview: preview,
-      body: String(
-        localized: "Synced message from your other device",
-        comment: "Passive notification body when an encrypted message was sent from another device on the same account."
-      ),
-      threadIdentifier: "catbird-own-device-suppressed",
-      reasonKey: "suppressedForOwnSiblingDevice",
-      hasFilteringEntitlement: hasFilteringEntitlement
-    )
-  }
-
-  /// A decrypted control message (a removed reaction, an edit, a read receipt, a delivery ack)
-  /// that nobody should be alerted about. Without the managed filtering entitlement the
-  /// extension must still deliver something, so it is passive, silent and out of the way.
-  private static func quietedForControlMessage(
-    wake: PushWakePayload,
-    preview: NotificationPreview,
-    hasFilteringEntitlement: Bool
-  ) -> UNNotificationContent {
-    quietedNotification(
-      wake: wake,
-      preview: preview,
-      body: String(
-        localized: "Encrypted chat updated",
-        comment: "Passive notification body for an encrypted chat update that is not a new message, such as an edit or a removed reaction."
-      ),
-      threadIdentifier: "catbird-control-message-suppressed",
-      reasonKey: "suppressedForControlMessage",
-      hasFilteringEntitlement: hasFilteringEntitlement
-    )
-  }
-
-  private static func quietedNotification(
-    wake: PushWakePayload,
-    preview: NotificationPreview,
-    body: String,
-    threadIdentifier: String,
-    reasonKey: String,
-    hasFilteringEntitlement: Bool
-  ) -> UNNotificationContent {
-    if hasFilteringEntitlement {
-      return UNNotificationContent()
-    }
-    let content = UNMutableNotificationContent()
-    content.title = preview.groupTitle ?? "Catbird"
-    content.subtitle = ""
-    content.body = body
-    content.sound = nil
-    content.badge = nil
-    content.interruptionLevel = .passive
-    content.relevanceScore = 0
-    content.attachments = []
-    content.threadIdentifier = threadIdentifier
-    content.categoryIdentifier = ""
-    content.targetContentIdentifier = nil
-    #if os(iOS)
-    content.launchImageName = ""
-    #endif
-    content.userInfo = [
-      reasonKey: true,
-      "silentDropRequiresManagedFilteringEntitlement": true,
-      "convo_id": preview.conversationId,
-      "message_id": preview.messageId,
-      "recipient_account": wake.recipientAccountHash,
-    ]
-    return content
-  }
-
   /// The sender's name from the profiles the app has already cached on this device, for a
   /// decrypted preview that carries none. A push names no sender, so the engine learns who
   /// wrote the message only by decrypting it and cannot have looked the name up beforehand.
@@ -777,7 +740,8 @@ class NotificationService: UNNotificationServiceExtension {
     wake: PushWakePayload,
     recipientAccountDID: String?
   ) -> Bool {
-    !preview.fallbackGeneric
+    !isControlOnlyWake(wake)
+      && !preview.fallbackGeneric
       && !isOwnSiblingSender(preview: preview, wake: wake, recipientAccountDID: recipientAccountDID)
       && MLSChatPayloadPreview.notificationBody(forEngineBody: preview.body) != .silent
   }
@@ -831,6 +795,21 @@ class NotificationService: UNNotificationServiceExtension {
   /// The chat server's wake for a device that just enrolled on the account and waits for
   /// approval. Its `conversationId` carries the new device's id.
   static let deviceAddedWakeKind = "deviceAdded"
+
+  /// The chat server's wake for an entry that is not an application message: a commit, device
+  /// add, leaf recovery or other group change (`controlTransition` in `blue.catbird.push.deliver`).
+  static let controlTransitionWakeKind = "controlTransition"
+
+  /// Whether a wake is for a group change rather than a message, in any spelling the gateway or
+  /// an older client has used for it.
+  static func isControlOnlyWake(_ wake: PushWakePayload) -> Bool {
+    switch wake.kind.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case controlTransitionWakeKind, "control_transition", "control-transition":
+      return true
+    default:
+      return false
+    }
+  }
 
   /// "A new device signed in", produced via the shared Rust `catbird-mls` push processor
   /// with what the app needs to open the account's chats, where the waiting device can be
@@ -903,6 +882,14 @@ class NotificationService: UNNotificationServiceExtension {
     // DID-rooted device key. `receiptVerified` is false when that message came from the wake
     // alone, with no sequencer receipt fetched: it is shown, and the app syncs it for real on
     // open. Anything the engine could not decrypt arrives as a generic fallback.
+    // A control wake never carries a message, whatever the engine made of it.
+    if Self.isControlOnlyWake(wake) {
+      return Self.controlTransitionNotification(
+        wake: wake,
+        groupTitle: preview.fallbackGeneric ? nil : preview.groupTitle,
+        hasFilteringEntitlement: hasFilteringEntitlement
+      )
+    }
     guard !preview.fallbackGeneric else {
       return Self.genericChatNotification(base: base, wake: wake)
     }

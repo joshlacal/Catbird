@@ -3366,6 +3366,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return []
     }
 
+    // The extension already quieted it: a group change with no message, or a message this
+    // account sent from its other device. Showing it as a banner would undo that.
+    if (userInfo["suppressedForControlMessage"] as? Bool) == true
+      || (userInfo["suppressedForOwnSiblingDevice"] as? Bool) == true
+    {
+      return []
+    }
+
     if let type = userInfo["type"] as? String,
        type == "chat" || type == "chat_message",
        let convoId = chatConversationID(fromUserInfo: userInfo),

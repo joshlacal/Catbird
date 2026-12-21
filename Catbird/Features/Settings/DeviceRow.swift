@@ -20,14 +20,22 @@ struct DeviceRow: View {
   }
 
   /// The primary action shown as a button; Remove then moves into the row's menu.
-  private var primaryAction: (title: String, identifier: String, perform: () -> Void)? {
+  private var primaryAction: PrimaryAction? {
     if let onApprove {
-      return ("Approve", "device-approve-\(device.deviceId)", onApprove)
+      return PrimaryAction(
+        title: "Approve", identifier: "device-approve-\(device.deviceId)", perform: onApprove)
     }
     if let onConfirm {
-      return ("Confirm", "device-confirm-\(device.deviceId)", onConfirm)
+      return PrimaryAction(
+        title: "Confirm", identifier: "device-confirm-\(device.deviceId)", perform: onConfirm)
     }
     return nil
+  }
+
+  private struct PrimaryAction {
+    let title: String
+    let identifier: String
+    let perform: () -> Void
   }
 
   var body: some View {

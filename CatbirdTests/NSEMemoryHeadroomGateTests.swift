@@ -147,6 +147,26 @@ struct NSEMemoryHeadroomGateTests {
     )
   }
 
+  @Test("NotificationService keeps a group-change wake quiet under low headroom")
+  func notificationServiceKeepsControlWakeQuietUnderLowHeadroom() async throws {
+    let threshold = NSEMemoryHeadroomGate.defaultMinimumHeadroomBytes
+    let result = try await runWakeThroughNotificationService(
+      availableBytes: threshold - 1,
+      minimumRequiredBytes: threshold,
+      wakeKind: "controlTransition"
+    )
+
+    #expect(result.processorInvocations == 0)
+    #expect(result.content.title == "Catbird")
+    #expect(result.content.body == "Encrypted chat updated")
+    #expect(result.content.body != MLSPushExtensionProcessor.genericFallbackBody)
+    #expect(result.content.sound == nil)
+    #expect(result.content.interruptionLevel == .passive)
+    #expect(result.content.userInfo["suppressedForControlMessage"] as? Bool == true)
+    #expect(result.content.userInfo["type"] == nil)
+    #expect(result.content.userInfo["convo_id"] as? String == Self.conversationID)
+  }
+
   @Test("NotificationService defers message-request wake with request fallback under low headroom")
   func notificationServiceDefersMessageRequestWakeUnderLowHeadroom() async throws {
     let threshold = NSEMemoryHeadroomGate.defaultMinimumHeadroomBytes
