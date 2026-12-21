@@ -35,7 +35,6 @@
     var fabHostView: CatbirdFABHostView?
 
     var libraryButtonHost: UIHostingController<CatbirdLeafRootView<FeedLibraryButton>>?
-    var quickFilterToolbarHost: UIHostingController<CatbirdLeafRootView<HomeQuickFilterToolbarButton>>?
     var settingsAvatarToolbarHost: UIHostingController<CatbirdLeafRootView<SettingsAvatarToolbarButton>>?
     var quickFilterBarButtonItem: UIBarButtonItem?
     var overflowBarButtonItem: UIBarButtonItem?

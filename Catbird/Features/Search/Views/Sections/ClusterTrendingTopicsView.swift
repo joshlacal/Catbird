@@ -66,16 +66,6 @@ struct ClusterTrendSourceBar: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: Space.sm) {
         CatbirdChip(
-          title: LocalizedStringKey("Your Communities"),
-          systemImage: "sparkles",
-          isSelected: selectedSource == .communities,
-          size: .sm
-        ) {
-          Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
-            onSelect(.communities)
-          }
-        }
-        CatbirdChip(
           title: LocalizedStringKey("Global"),
           systemImage: "globe",
           isSelected: selectedSource == .global,
@@ -83,6 +73,16 @@ struct ClusterTrendSourceBar: View {
         ) {
           Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
             onSelect(.global)
+          }
+        }
+        CatbirdChip(
+          title: LocalizedStringKey("Your Communities"),
+          systemImage: "sparkles",
+          isSelected: selectedSource == .communities,
+          size: .sm
+        ) {
+          Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
+            onSelect(.communities)
           }
         }
       }

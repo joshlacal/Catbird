@@ -4,175 +4,100 @@ import Petrel
 struct SettingsAvatarToolbarButton: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
-  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.scenePhase) private var scenePhase
   @MainActor private static var lastKnownAccountDIDs: Set<String> = []
   @MainActor private static var lastProfileRefreshTime: Date?
   private static let refreshThrottleInterval: TimeInterval = 600 // 10 minutes
   private static let menuAvatarSize: CGFloat = AvatarSize.sm
+  /// The accounts and avatars the menu shows. Re-rendering an open menu scrolls it back to
+  /// the top, and SwiftUI does not say when a menu closes. So once the menu has been opened,
+  /// changes wait for a moment it is certainly closed: an item was chosen, the button
+  /// came back on screen, or the app became active.
+  @State private var menuRows: [AccountMenuRow] = []
   @State private var avatarImages: [String: PlatformImage] = [:]
-  @State private var showingFallbackAccountSwitcher = false
+  @State private var menuPresence = AccountMenuPresence()
+  @State private var activeFilterCount: Int = 0
 
   let action: () -> Void
   let onOpenProfile: (() -> Void)?
+  let onOpenQuickFilters: (() -> Void)?
 
+  /// - Parameter onOpenQuickFilters: Pass it on feed screens to list Quick Filters under View Profile.
   init(
     onOpenProfile: (() -> Void)? = nil,
+    onOpenQuickFilters: (() -> Void)? = nil,
     action: @escaping () -> Void
   ) {
     self.onOpenProfile = onOpenProfile
+    self.onOpenQuickFilters = onOpenQuickFilters
     self.action = action
   }
 
   var body: some View {
     let accounts = appStateManager.authentication.availableAccounts
+    let rows = accounts.map(AccountMenuRow.init)
 
-    Menu {
-      navigationSection()
-
-      Divider()
-
-      accountsSection(accounts: accounts)
-
-      Divider()
-
-      Button(action: action) {
-        Label("Settings", systemImage: "gearshape")
-      }
-      .accessibilityIdentifier("toolbar.accountMenu.settings")
-    } label: {
-      cleanAvatarLabel
-    }
-    .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
-    .accessibilityHint(
-      Text(
-        "Opens Profile, account switching, and Settings.",
-        comment: "Accessibility hint for the toolbar avatar menu button."
-      )
+    // Equatable, so live account and avatar updates read here never re-render the menu
+    // unless the snapshot it shows has changed.
+    AccountMenu(
+      rows: menuRows,
+      avatars: avatarImages,
+      activeFilterCount: activeFilterCount,
+      presence: menuPresence,
+      onOpenProfile: onOpenProfile,
+      onOpenQuickFilters: onOpenQuickFilters,
+      onOpenSettings: action,
+      onItemChosen: applyHeldChanges
     )
-    .accessibilityIdentifier("toolbar.accountMenu")
+    .equatable()
+    .onAppear(perform: applyHeldChanges)
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { applyHeldChanges() }
+    }
+    .onChange(of: rows, initial: true) { _, latest in
+      showRows(latest)
+    }
     .task(id: accountsTaskID(accounts)) {
       await refreshAccountProfiles(for: accounts)
       await loadAvatars(for: appStateManager.authentication.availableAccounts)
     }
-    .sheet(isPresented: $showingFallbackAccountSwitcher) {
-      AccountSwitcherView()
-        .applyAppStateEnvironment(appState)
-        .environment(appStateManager)
-        .catbirdSheetChrome(detents: [.medium, .large])
-    }
-  }
-
-  @ViewBuilder
-  private func navigationSection() -> some View {
-    Button(action: openProfile) {
-      Label("View Profile", systemImage: "person.crop.circle")
-    }
-    .accessibilityIdentifier("toolbar.accountMenu.profile")
-  }
-
-  @ViewBuilder
-  private func accountsSection(accounts: [AuthenticationManager.AccountInfo]) -> some View {
-    if accounts.count > 1 {
-      Section("Accounts") {
-        ForEach(accounts) { account in
-          Button {
-            guard !account.isActive else { return }
-            let manager = appStateManager
-            Task { @MainActor in
-              let outcome = await manager.switchAccount(to: account.did)
-              manager.presentAccountSwitchOutcome(outcome)
-            }
-          } label: {
-            let labels = AccountMenuLabels(account: account)
-            Label {
-              Text(labels.title)
-                .appFont(AppTextRole.body)
-                .foregroundStyle(catbirdTheme.text(.primary))
-                .lineLimit(1)
-            } icon: {
-              accountMenuIcon(for: account)
-            }
-            if let handle = labels.subtitle {
-              Text(handle)
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(catbirdTheme.text(.secondary))
-                .lineLimit(1)
-            }
-          }
-          .disabled(account.isActive)
-          .accessibilityIdentifier("account.switch.\(account.did)")
-        }
-
-        Button(action: openAccountSwitcher) {
-          Label("Switch or Add Account", systemImage: "person.2")
-        }
-        .accessibilityIdentifier("toolbar.accountMenu.manageAccounts")
-      }
-    } else {
-      Button(action: openAccountSwitcher) {
-        Label("Add Account", systemImage: "person.badge.plus")
-      }
-      .accessibilityIdentifier("toolbar.accountMenu.addAccount")
-    }
-  }
-
-  private func openProfile() {
-    if let onOpenProfile {
-      onOpenProfile()
-      return
-    }
-    sceneContext?.navigationManager.navigate(to: .profile(appState.userDID))
-  }
-
-  private func openAccountSwitcher() {
-    if let sceneContext {
-      sceneContext.presentAccountSwitcher()
-    } else {
-      showingFallbackAccountSwitcher = true
-    }
-  }
-
-  private var cleanAvatarLabel: some View {
-    // Only trust a loaded profile that belongs to the account being shown.
-    let profile = appState.currentUserProfile.flatMap {
-      $0.did.description == appState.userDID ? $0 : nil
-    }
-    let avatarURL = profile?.finalAvatarURL()
-      ?? appStateManager.authentication.availableAccounts
-        .first(where: { $0.did == appState.userDID })?.cachedAvatarURL
-
-    return AvatarView(
-      did: appState.userDID,
-      client: appState.atProtoClient,
-      size: AvatarSize.sm,
-      avatarURL: avatarURL
+    .modifier(
+      QuickFilterCountObserverModifier(
+        isEnabled: onOpenQuickFilters != nil,
+        activeFilterCount: $activeFilterCount
+      )
     )
-    .scaledToFit()
-    .frame(width: AvatarSize.sm, height: AvatarSize.sm)
-    .clipShape(Circle())
-    .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
   }
-  @ViewBuilder
-  private func accountMenuIcon(for account: AuthenticationManager.AccountInfo) -> some View {
-    if let image = avatarImages[account.did]
-      ?? AvatarImageLoader.shared.cachedAvatar(
-        did: account.did, avatarURL: account.cachedAvatarURL, size: Self.menuAvatarSize)
-    {
-      #if os(iOS)
-        Image(uiImage: image)
-          .resizable()
-      #elseif os(macOS)
-        Image(nsImage: image)
-          .resizable()
-      #endif
-    } else if account.isActive {
-      Image(systemName: "checkmark.circle.fill")
-    } else {
-      Image(systemName: "person.circle")
+
+  // MARK: - Menu Stability
+
+  private func showRows(_ rows: [AccountMenuRow]) {
+    if menuPresence.mayBeOpen {
+      menuPresence.heldRows = rows
+    } else if menuRows != rows {
+      menuRows = rows
     }
   }
 
+  private func showAvatars(_ avatars: [String: PlatformImage]) {
+    if menuPresence.mayBeOpen {
+      menuPresence.heldAvatars.merge(avatars) { current, _ in current }
+    } else {
+      avatarImages.merge(avatars) { current, _ in current }
+    }
+  }
+
+  private func applyHeldChanges() {
+    menuPresence.mayBeOpen = false
+    if let rows = menuPresence.heldRows {
+      menuPresence.heldRows = nil
+      if menuRows != rows { menuRows = rows }
+    }
+    if !menuPresence.heldAvatars.isEmpty {
+      avatarImages.merge(menuPresence.heldAvatars) { current, _ in current }
+      menuPresence.heldAvatars = [:]
+    }
+  }
 
   /// Re-runs when the saved accounts or the active account change.
   private func accountsTaskID(_ accounts: [AuthenticationManager.AccountInfo]) -> [String] {
@@ -199,11 +124,17 @@ struct SettingsAvatarToolbarButton: View {
     await appStateManager.authentication.refreshCachedAccountProfiles(using: client)
   }
 
-  /// Loads every missing avatar concurrently and publishes them in one state update.
-  /// Updating per image rebuilds the open menu each time, which scrolls it back to the top.
+  /// Shows already-cached avatars at once, then loads the rest concurrently and publishes
+  /// them in one update, held back until the menu closes if it is open.
   @MainActor
   private func loadAvatars(for accounts: [AuthenticationManager.AccountInfo]) async {
-    let missing = accounts.filter { avatarImages[$0.did] == nil }
+    var cached: [String: PlatformImage] = [:]
+    for account in accounts where avatarImages[account.did] == nil {
+      cached[account.did] = AvatarImageLoader.shared.cachedAvatar(
+        did: account.did, avatarURL: account.cachedAvatarURL, size: Self.menuAvatarSize)
+    }
+    if !cached.isEmpty { showAvatars(cached) }
+    let missing = accounts.filter { avatarImages[$0.did] == nil && cached[$0.did] == nil }
     guard !missing.isEmpty else { return }
     let client = appState.atProtoClient
     let size = Self.menuAvatarSize
@@ -228,86 +159,7 @@ struct SettingsAvatarToolbarButton: View {
       return results
     }
     guard !Task.isCancelled, !loaded.isEmpty else { return }
-    avatarImages.merge(loaded) { current, _ in current }
-  }
-}
-
-// MARK: - Home Quick Filter Toolbar Button
-
-struct HomeQuickFilterToolbarButton: View {
-  @Environment(\.catbirdTheme) private var catbirdTheme
-  @State private var activeFilterCount: Int = 0
-
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Image(
-        systemName: activeFilterCount > 0
-          ? "line.3.horizontal.decrease.circle.fill"
-          : "line.3.horizontal.decrease.circle"
-      )
-      .foregroundStyle(activeFilterCount > 0 ? catbirdTheme.accentChrome : catbirdTheme.text(.primary))
-    }
-    .accessibilityLabel(Text("Quick Filters", comment: "Accessibility label for the Home feed quick filters toolbar button."))
-    .accessibilityValue(
-      activeFilterCount > 0
-        ? Text("\(activeFilterCount) active", comment: "Accessibility value showing how many feed quick filters are active.")
-        : Text("")
-    )
-    .accessibilityIdentifier("home.quickFilter")
-    .modifier(
-      QuickFilterCountObserverModifier(
-        isEnabled: true,
-        activeFilterCount: $activeFilterCount
-      )
-    )
-  }
-}
-
-// MARK: - Quick Filter Count Observer
-
-private struct QuickFilterCountObserverModifier: ViewModifier {
-  @Environment(AppState.self) private var appState
-
-  let isEnabled: Bool
-  @Binding var activeFilterCount: Int
-
-  func body(content: Content) -> some View {
-    if isEnabled {
-      content
-        .task(id: appState.userDID) {
-          refresh()
-        }
-        .onChange(of: appState.feedFilterSettings.activeFilterSignature) { _, _ in
-          refresh()
-        }
-        .onChange(of: appState.appSettings.hideNonPreferredLanguages) { _, _ in
-          refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedFiltersChanged"))) { _ in
-          refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedPreferencesChanged"))) { _ in
-          refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LanguagePreferencesChanged"))) { _ in
-          refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AppSettingsChanged"))) { _ in
-          refresh()
-        }
-    } else {
-      content
-    }
-  }
-
-  @MainActor
-  private func refresh() {
-    let count = QuickFilterSheet.activeFilterCount(in: appState)
-    if activeFilterCount != count {
-      activeFilterCount = count
-    }
+    showAvatars(loaded)
   }
 }
 

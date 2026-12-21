@@ -39,7 +39,6 @@
     let topBannerContainer = UIView()
     var topBannerHostingController: UIHostingController<CatbirdLeafRootView<HomeTopBannerView>>?
     var didInstallTopEdgeInteraction = false
-    var quickFilterToolbarHost: UIHostingController<CatbirdLeafRootView<HomeQuickFilterToolbarButton>>?
     var settingsAvatarToolbarHost: UIHostingController<CatbirdLeafRootView<SettingsAvatarToolbarButton>>?
     var drawerBarButtonItem: UIBarButtonItem?
     private var traitRegistration: (any UITraitChangeRegistration)?
@@ -238,22 +237,18 @@
         navigationItem.leftBarButtonItems = nil
         navigationItem.rightBarButtonItems = nil
       #else
-        if self.traitCollection.horizontalSizeClass != .regular {
-          let drawerItem = self.drawerBarButtonItem ?? self.makeDrawerBarButtonItem()
-          self.drawerBarButtonItem = drawerItem
-          drawerItem.isEnabled = self.feedState.isRootView
-          drawerItem.tintColor =
-            self.feedState.isRootView
-            ? UIColor(self.shellEnvironment.catbirdTheme.accentChrome)
-            : UIColor(self.shellEnvironment.catbirdTheme.text(.secondary))
-          navigationItem.leftBarButtonItems = [drawerItem]
-        } else {
-          navigationItem.leftBarButtonItems = nil
-        }
+        // Shown at every width: on a wide iPad the sidebar lists only pinned and saved
+        // feeds and can be hidden, so the Feeds drawer stays one tap away.
+        let drawerItem = self.drawerBarButtonItem ?? self.makeDrawerBarButtonItem()
+        self.drawerBarButtonItem = drawerItem
+        drawerItem.isEnabled = self.feedState.isRootView
+        drawerItem.tintColor =
+          self.feedState.isRootView
+          ? UIColor(self.shellEnvironment.catbirdTheme.accentChrome)
+          : UIColor(self.shellEnvironment.catbirdTheme.text(.secondary))
+        navigationItem.leftBarButtonItems = [drawerItem]
 
-        let settingsItem = self.makeSettingsAvatarBarButtonItem()
-        let filterItem = self.makeQuickFilterBarButtonItem()
-        navigationItem.rightBarButtonItems = [settingsItem, filterItem]
+        navigationItem.rightBarButtonItems = [self.makeSettingsAvatarBarButtonItem()]
       #endif
     }
 

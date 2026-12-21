@@ -173,7 +173,7 @@
       self.gateIsHomeSelected = isHomeSelected
       self.gateIsHomeAtRoot = isHomeAtRoot
       self.syncPanGestureState()
-      if (!isEnabled || !isHomeSelected) && self.isOpen { self.setOpen(false, animated: true) }
+      if !isHomeSelected && self.isOpen { self.setOpen(false, animated: true) }
     }
 
     func attachPanGesture(to hostView: UIView) {
