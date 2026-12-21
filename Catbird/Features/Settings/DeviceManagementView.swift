@@ -813,9 +813,7 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         let parsedLastActive = Self.parseISO8601(registered.lastActiveAt)
         let parsedCreated = Self.parseISO8601(registered.createdAt) ?? now
         let parsedDormantAt = Self.parseISO8601(registered.dormantAt)
-        let serverListed = registered.status != MLSDeviceActivityState.leftoverRecord.rawValue
-      && registered.status != MLSDeviceActivityState.witnessOnly.rawValue
-            && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
+    let serverListed = Self.isServerListed(status: registered.status)
         // A row the chat server didn't report has no activity time. Sort it last instead of
         // showing it as "Last seen just now".
     // The device in use is active now. The chat server records `lastActiveAt` only on
@@ -867,6 +865,14 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             now: now
         )
     }
+
+  /// Whether the chat server itself reported this row, as opposed to a row built from the
+  /// account's own records or from another device's witness.
+  static func isServerListed(status: String) -> Bool {
+    status != MLSDeviceActivityState.leftoverRecord.rawValue
+      && status != MLSDeviceActivityState.witnessOnly.rawValue
+      && status != MLSDeviceActivityState.unconfirmed.rawValue
+  }
 
     static func matchesDeviceID(_ lhs: String?, _ rhs: String?) -> Bool {
         guard let lhs = lhs?.trimmingCharacters(in: .whitespacesAndNewlines),

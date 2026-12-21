@@ -158,9 +158,14 @@ extension NotificationService {
     contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
     // Gate before opening Rust SQLCipher / OpenMLS storage to stay safely inside Apple's 24 MiB
-    // NSE Jetsam ceiling; low-headroom wakes fall back cleanly to the generic wake notification.
+    // NSE Jetsam ceiling; low-headroom wakes fall back cleanly to the generic wake notification,
+    // or to the quiet group-change notification for a wake that carries no message.
     guard memoryHeadroomGate.checkAndLogIfDeferred() else {
-      contentHandler(Self.genericChatNotification(base: mutable, wake: wake))
+      contentHandler(
+        Self.isControlOnlyWake(wake)
+          ? Self.controlTransitionNotification(wake: wake)
+          : Self.genericChatNotification(base: mutable, wake: wake)
+      )
       return
     }
 

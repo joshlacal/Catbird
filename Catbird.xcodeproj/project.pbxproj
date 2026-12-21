@@ -185,6 +185,7 @@
 			membershipExceptions = (
 				NSEMemoryHeadroomGate.swift,
 				NotificationImageAttachment.swift,
+				"NotificationService+QuietNotifications.swift",
 				NotificationService.swift,
 				ProfileCacheDatabase.swift,
 			);
