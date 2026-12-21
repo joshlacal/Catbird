@@ -195,7 +195,7 @@ struct ProfileSectionLoadingTests {
     // Another copy opens, or the section is pulled to refresh. Its first load neither waits for
     // that page nor takes it as its own content.
     let copy = Self.start { try await Self.refresh(section, on: viewModel) }
-    await withKnownIssue(Self.uncancellableRequests) {
+    await withKnownIssue(Self.uncancellableRequests, isIntermittent: true) {
       try await Self.waitUntil(
         "the first load's request while the next page is held", timeout: Self.knownIssueTimeout
       ) { server.heldRequestCount == 2 }
@@ -356,8 +356,12 @@ extension ProfileSectionLoadingTests {
   /// The Petrel this app builds against shares a GET among its callers in a task that no
   /// caller's cancellation stops, so a cancelled load's request runs on until the server answers
   /// it. Petrel 38a76729f makes that request stop with its last caller. Once the Petrel pin
-  /// includes it, these issues stop recurring and Swift Testing fails each test that expects
-  /// them, so the `withKnownIssue` wrappers go with the pin bump.
+  /// includes it, these issues stop recurring, so the `withKnownIssue` wrappers go with the pin
+  /// bump.
+  ///
+  /// The issue is marked intermittent because with the current pin the request sometimes does
+  /// stop in time. That happened on a CI runner and failed a test for an expected issue that
+  /// was absent.
   private static let uncancellableRequests: Comment =
     "Petrel's request deduplication lets a cancelled request run until it is answered"
 
@@ -370,7 +374,7 @@ extension ProfileSectionLoadingTests {
   /// current Petrel pin (see `uncancellableRequests`), then answers whatever is still held, so
   /// the cancelled load ends either way.
   private static func expectHeldRequestToStop(_ server: ProfileSectionStubServer) async {
-    await withKnownIssue(uncancellableRequests) {
+    await withKnownIssue(uncancellableRequests, isIntermittent: true) {
       try await waitUntil("the cancelled request to stop", timeout: knownIssueTimeout) {
         server.cancelledHeldRequestCount == 1
       }

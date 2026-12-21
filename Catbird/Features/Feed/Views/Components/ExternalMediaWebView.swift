@@ -52,6 +52,24 @@ struct ExternalMediaWebView: Equatable {
   }
 }
 
+extension EnvironmentValues {
+  /// Whether an external media web view loads its page. A layout test turns this off to
+  /// measure the player's frame without starting WebKit content processes or reaching the network.
+  @Entry var externalMediaLoadsContent: Bool = true
+}
+
+extension ExternalMediaWebView {
+  @MainActor
+  fileprivate func loadContent(into webView: WKWebView, environment: EnvironmentValues) {
+    guard environment.externalMediaLoadsContent else { return }
+    if let html = htmlString {
+      webView.loadHTMLString(html, baseURL: url)
+    } else {
+      webView.load(URLRequest(url: url))
+    }
+  }
+}
+
 // MARK: - Media Presentation Observation & PiP Lifecycle
 
 #if os(iOS)
@@ -668,11 +686,7 @@ final class ExternalMediaPiPCoordinator {
       container.attach(webView)
 
       // Load content once at creation
-      if let html = htmlString {
-        webView.loadHTMLString(html, baseURL: url)
-      } else {
-        webView.load(URLRequest(url: url))
-      }
+      loadContent(into: webView, environment: context.environment)
       context.coordinator.loadedURL = url
 
       return container
@@ -685,11 +699,7 @@ final class ExternalMediaPiPCoordinator {
       context.coordinator.loadedURL = url
       webView.sessionURL = url
       webView.resetPresentationState()
-      if let html = htmlString {
-        webView.loadHTMLString(html, baseURL: url)
-      } else {
-        webView.load(URLRequest(url: url))
-      }
+      loadContent(into: webView, environment: context.environment)
     }
 
     static func dismantleUIView(_ container: ExternalMediaWebViewContainer, coordinator: Coordinator) {
@@ -805,11 +815,7 @@ final class ExternalMediaPiPCoordinator {
       webView.setValue(NSColor.clear, forKey: "backgroundColor")
 
       // Load content once at creation
-      if let html = htmlString {
-        webView.loadHTMLString(html, baseURL: url)
-      } else {
-        webView.load(URLRequest(url: url))
-      }
+      loadContent(into: webView, environment: context.environment)
       context.coordinator.loadedURL = url
 
       return webView
@@ -821,11 +827,7 @@ final class ExternalMediaPiPCoordinator {
       context.coordinator.loadedURL = url
       webView.sessionURL = url
       webView.resetPresentationState()
-      if let html = htmlString {
-        webView.loadHTMLString(html, baseURL: url)
-      } else {
-        webView.load(URLRequest(url: url))
-      }
+      loadContent(into: webView, environment: context.environment)
     }
 
     static func dismantleNSView(_ nsView: MacExternalMediaWKWebView, coordinator: Coordinator) {
