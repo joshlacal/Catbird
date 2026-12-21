@@ -1128,7 +1128,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       return !(hasResolvedConsent && !isPendingRequest && conversationRecoveryState == .healthy)
     case .groupMetadataUpdated, .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded,
       .inviteLinksUpdated, .joinRequestsUpdated, .unrecognizedOwnDeviceDetected,
-      .unexpectedOwnLeafAdded, .peerDeviceAdded, .peerIdentityKeyChanged:
+      .unexpectedOwnLeafAdded, .peerDeviceAdded, .peerIdentityKeyChanged, .ownDeviceAddedWithRecoveryCode:
       return nil
     case .conversationsUpdated, .requestsUpdated, .resumed:
       return true

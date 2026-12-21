@@ -2423,7 +2423,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
-    if userInfo["type"] as? String == Self.deviceAddedNotificationType {
+    if userInfo["type"] as? String == Self.deviceAddedNotificationType
+      || userInfo["type"] as? String == RecoveryDeviceNotifier.notificationType
+    {
       // A new device on the account: always shown, so the owner can remove it in time.
       completionHandler([.banner, .list, .sound])
       return
@@ -3122,7 +3124,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     // A new device enrolled on the account: open its chats, where the waiting device can be
     // approved or removed.
-    if typeString == Self.deviceAddedNotificationType {
+    if typeString == Self.deviceAddedNotificationType || typeString == RecoveryDeviceNotifier.notificationType {
+      let opensDevices = typeString == RecoveryDeviceNotifier.notificationType
       guard let recipientDid = resolveRecipientDID(from: userInfo) else {
         completionHandler()
         return
@@ -3144,6 +3147,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           command: .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
           preferredSceneID: target.preferredSceneID
         ))
+        if opensDevices {
+          // Messages presents Devices, where the new device can be removed.
+          NotificationCenter.default.post(name: RecoveryDeviceNotifier.openDevicesNotification, object: nil)
+        }
         completionHandler()
       }
       return

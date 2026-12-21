@@ -30,6 +30,8 @@ struct DeviceManagementView: View {
           .accessibilityIdentifier("device-management-witness-anomaly-banner")
         }
       } else if !viewModel.unrecognizedOrUnverifiedDevices.isEmpty {
+        // Only devices with no sign that they belong to the account. Siblings that predate
+        // this device, or that added it, show a neutral badge with Confirm instead.
         Section {
           CatbirdNotice(
             tone: .danger,
@@ -200,6 +202,13 @@ struct DeviceManagementView: View {
                                     }
                                 }
                                 : nil,
+              onConfirm: device.trustState.canConfirm
+                ? {
+                  Task {
+                    await viewModel.approveDevice(device)
+                  }
+                }
+                : nil,
                             onDelete: {
                                 guard device.canRevoke(currentDeviceId: viewModel.currentDeviceId) else { return }
                                 viewModel.deviceToDelete = device
@@ -639,6 +648,22 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
     let keyPackageCount: Int
     let activityState: MLSDeviceActivityState
   let unrecognized: Bool
+  /// Already on the account, by its signed records, when this device joined it.
+  let predatesThisDevice: Bool
+  /// Added this device to its encrypted chats (a verified admission by this sibling).
+  let admittedThisDevice: Bool
+  private let isCurrentRow: Bool
+
+  /// How the row presents this device's trust; see `DeviceTrustState`.
+  var trustState: DeviceTrustState {
+    DeviceTrustState.evaluate(
+      isCurrentDevice: isCurrentRow,
+      activityState: activityState,
+      unrecognized: unrecognized,
+      predatesThisDevice: predatesThisDevice,
+      admittedThisDevice: admittedThisDevice
+    )
+  }
 
     var id: String { deviceId }
 
@@ -670,6 +695,8 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
     keyPackageCount: Int = 0,
     activityState: MLSDeviceActivityState? = nil,
     unrecognized: Bool = false,
+    predatesThisDevice: Bool = false,
+    admittedThisDevice: Bool = false,
     currentDeviceId: String? = nil,
     now: Date = Date()
   ) {
@@ -688,6 +715,9 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         self.lastSeenAt = lastSeenAt
         self.keyPackageCount = keyPackageCount
     self.unrecognized = isCurrent ? false : unrecognized
+    self.predatesThisDevice = isCurrent ? false : predatesThisDevice
+    self.admittedThisDevice = isCurrent ? false : admittedThisDevice
+    self.isCurrentRow = isCurrent
         if let activityState {
             self.activityState = activityState
         } else if isCurrent {
@@ -788,9 +818,12 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
         // A row the chat server didn't report has no activity time. Sort it last instead of
         // showing it as "Last seen just now".
-        let effectiveLastSeen = serverListed || isCurrent
-            ? (parsedLastActive ?? parsedCreated)
-            : Date.distantPast
+    // The device in use is active now. The chat server records `lastActiveAt` only on
+    // some requests, so its value for this device can be hours old right after a restore.
+    let effectiveLastSeen =
+      isCurrent
+      ? now
+      : serverListed ? (parsedLastActive ?? parsedCreated) : Date.distantPast
 
     let resolvedState: MLSDeviceActivityState
     switch registered.status {
@@ -828,6 +861,8 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
             keyPackageCount: keyPackageCount,
             activityState: resolvedState,
       unrecognized: registered.unrecognized,
+      predatesThisDevice: registered.predatesThisDevice,
+      admittedThisDevice: registered.admittedThisDevice,
             currentDeviceId: isCurrent ? registered.deviceId : currentDeviceId,
             now: now
         )
@@ -850,171 +885,6 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
 
     func canRevoke(currentDeviceId: String?) -> Bool {
         !isCurrentDevice(currentDeviceId: currentDeviceId) && activityState != .revoked
-    }
-}
-
-struct DeviceRow: View {
-    @Environment(\.catbirdTheme) private var catbirdTheme
-    let device: DeviceRowModel
-    let isCurrentDevice: Bool
-    var onApprove: (() -> Void)? = nil
-    let onDelete: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            HStack {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    HStack(spacing: Space.sm) {
-                        Text(device.deviceName)
-                            .appFont(AppTextRole.headline)
-                        if isCurrentDevice {
-                            CatbirdBadge("This Device", tone: .accent)
-                                .accessibilityIdentifier("device-this-device-badge")
-                        }
-                        CatbirdBadge(Text(device.activityState.badgeTitle), tone: device.activityState.badgeTone)
-                            .accessibilityIdentifier("device-status-badge-\(device.activityState.rawValue)")
-            if device.unrecognized && !isCurrentDevice
-              && device.activityState != .witnessOnly
-            {
-              CatbirdBadge(
-                Text(String(localized: "Unrecognized", comment: "Danger badge for an unrecognized sibling device.")),
-                tone: .danger
-              )
-              .accessibilityIdentifier("device-unrecognized-badge")
-            }
-                    }
-
-                    Text(verbatim: device.activityState.unknownActivityCaption ?? formatDate(device.lastSeenAt))
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(catbirdTheme.text(.secondary))
-
-                    if isCurrentDevice {
-                        Text("To remove this device, sign out from Account.")
-                            .appFont(AppTextRole.caption2)
-                            .foregroundStyle(catbirdTheme.text(.secondary))
-                    }
-                }
-
-                Spacer()
-
-                HStack(spacing: Space.xs) {
-                    if let onApprove {
-                        Button("Approve") {
-                            onApprove()
-                        }
-                        .buttonStyle(.catbird(.primary, size: .sm))
-                        .accessibilityIdentifier("device-approve-\(device.deviceId)")
-                    }
-
-                    if !isCurrentDevice && device.activityState != .revoked {
-                        if onApprove != nil {
-                            Menu {
-                                Button(role: .destructive) {
-                                    onDelete()
-                                } label: {
-                                    Label("Remove Device", systemImage: "trash")
-                                }
-                                Button {
-                                    copyDeviceID()
-                                } label: {
-                                    Label("Copy Device ID", systemImage: "doc.on.doc")
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .foregroundStyle(catbirdTheme.text(.secondary))
-                                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel(
-                                Text(
-                                    "More actions for \(device.deviceName)",
-                                    comment: "Accessibility label for per-row device actions menu"
-                                )
-                            )
-                            .accessibilityIdentifier("device-actions-\(device.deviceId)")
-                        } else {
-                            Button("Remove", role: .destructive) {
-                                onDelete()
-                            }
-                            .buttonStyle(.catbird(.tonal, size: .sm))
-                            .frame(minHeight: ControlHeight.minHitTarget)
-                            .accessibilityLabel(
-                                Text(
-                                    "Remove \(device.deviceName)",
-                                    comment: "Accessibility label for per-row device remove button"
-                                )
-                            )
-                            .accessibilityIdentifier("device-remove-\(device.deviceId)")
-                        }
-                    }
-                }
-            }
-
-        }
-        .padding(.vertical, Space.xs)
-        .swipeActions(edge: .trailing) {
-            if let onApprove {
-                Button {
-                    onApprove()
-                } label: {
-                    Label("Approve", systemImage: "checkmark.shield")
-                }
-                .tint(catbirdTheme.semantic(.success))
-            }
-            if !isCurrentDevice && device.activityState != .revoked {
-                Button(role: .destructive) {
-                    onDelete()
-                } label: {
-                    Label("Remove", systemImage: "trash")
-                }
-            }
-        }
-        .contextMenu {
-            if let onApprove {
-                Button {
-                    onApprove()
-                } label: {
-                    Label("Approve Device", systemImage: "checkmark.shield")
-                }
-            }
-            if !isCurrentDevice && device.activityState != .revoked {
-                Button(role: .destructive) {
-                    onDelete()
-                } label: {
-                    Label("Remove Device", systemImage: "trash")
-                }
-            }
-
-            Button {
-                copyDeviceID()
-            } label: {
-                Label("Copy Device ID", systemImage: "doc.on.doc")
-            }
-        }
-    }
-
-    private func copyDeviceID() {
-        #if os(iOS)
-        UIPasteboard.general.string = device.deviceId
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(device.deviceId, forType: .string)
-        #endif
-    }
-
-    private func formatDate(_ date: Date) -> String {
-        let now = Date()
-        let components = Calendar.current.dateComponents([.day, .hour, .minute], from: date, to: now)
-
-        if let days = components.day, days > 0 {
-            return String(localized: "Last seen \(days) days ago", comment: "Relative timestamp showing how many days ago a device was last active.")
-        } else if let hours = components.hour, hours > 0 {
-            return String(localized: "Last seen \(hours) hours ago", comment: "Relative timestamp showing how many hours ago a device was last active.")
-        } else if let minutes = components.minute, minutes > 0 {
-            return String(localized: "Last seen \(minutes) minutes ago", comment: "Relative timestamp showing how many minutes ago a device was last active.")
-        } else {
-            return String(localized: "Last seen just now", comment: "Relative timestamp showing a device was active moments ago.")
-        }
     }
 }
 
@@ -1079,7 +949,7 @@ final class DeviceManagementViewModel {
     devices.filter {
       !$0.isCurrentDevice(currentDeviceId: currentDeviceId)
         && $0.activityState != .revoked
-        && ($0.unrecognized
+        && ($0.trustState.isAlarming
           || $0.activityState == .leftoverRecord
           || $0.activityState == .witnessOnly)
     }

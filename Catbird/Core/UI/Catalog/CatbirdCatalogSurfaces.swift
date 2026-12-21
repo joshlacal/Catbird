@@ -57,6 +57,8 @@ struct CatbirdCatalogSurfaceView: View {
         CatalogWidgetsSurface()
       case .encryptedBackups:
         BackupCatalogPreviewSurface(showsControls: !config.hideChrome)
+        case .devices:
+          CatalogDevicesSurface()
       case .encryptedGroupInvite:
         MLSEncryptedGroupInviteSheet(debugFixture: .preview(
           InviteLinkPreviewInfo(

@@ -2533,6 +2533,10 @@ final class AppState {
         }
         coordinator.onChangeCallback = { [weak self] event in
           self?.mlsSummaryCache.handlePlatformChange(event)
+          if case .ownDeviceAddedWithRecoveryCode(let deviceId) = event {
+            // Recorded before the security revision bump, so the Messages notice sees it.
+            RecoveryDeviceNotifier.handleDeviceAdded(deviceId: deviceId, accountDID: coordinator.accountDid)
+          }
           Task { @MainActor [weak self] in
             guard let self else { return }
             switch event {
