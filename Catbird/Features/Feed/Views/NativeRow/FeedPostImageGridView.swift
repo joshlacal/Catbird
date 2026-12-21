@@ -77,13 +77,20 @@ final class FeedPostImageGridView: UIView {
     }
   }
 
-  func configure(
-    images: [AppBskyEmbedImages.ViewImage],
-    layout: FeedRowEmbedLayout.ImagesLayout,
-    typography: FeedRowTypography,
-    colors: NativeFeedRowCardColors,
-    largerAltTextBadges: Bool
-  ) {
+    /// The caller's pre-parsed thumbnail URL for `index`, or `nil` when the caller supplied none for it.
+    private static func preParsedThumbURL(in thumbURLs: [URL?]?, at index: Int) -> URL?? {
+      guard let thumbURLs, index < thumbURLs.count else { return nil }
+      return thumbURLs[index]
+    }
+
+    func configure(
+      images: [AppBskyEmbedImages.ViewImage],
+      thumbURLs: [URL?]? = nil,
+      layout: FeedRowEmbedLayout.ImagesLayout,
+      typography: FeedRowTypography,
+      colors: NativeFeedRowCardColors,
+      largerAltTextBadges: Bool
+    ) {
     currentImages = images
     currentLayout = layout
     let count = min(images.count, min(layout.slotFrames.count, Self.maxSlots))
@@ -103,6 +110,7 @@ final class FeedPostImageGridView: UIView {
         if slot.isHidden { slot.isHidden = false }
         slot.configure(
           image: image,
+            preParsedThumbURL: Self.preParsedThumbURL(in: thumbURLs, at: index),
           index: index,
           totalCount: count,
           targetSize: slotFrame.size,
@@ -307,16 +315,17 @@ final class FeedPostImageGridView: UIView {
       return button
     }
 
-    func configure(
-      image: AppBskyEmbedImages.ViewImage,
-      index: Int,
-      totalCount: Int,
-      targetSize: CGSize,
-      altFont: UIFont,
-      largerAltBadge: Bool,
-      altInset: CGFloat,
-      colors: NativeFeedRowCardColors
-    ) {
+      func configure(
+        image: AppBskyEmbedImages.ViewImage,
+        preParsedThumbURL: URL?? = nil,
+        index: Int,
+        totalCount: Int,
+        targetSize: CGSize,
+        altFont: UIFont,
+        largerAltBadge: Bool,
+        altInset: CGFloat,
+        colors: NativeFeedRowCardColors
+      ) {
       let altParamsChanged = self.largerAltBadge != largerAltBadge || self.altInset != altInset
       self.largerAltBadge = largerAltBadge
       self.altInset = altInset
@@ -369,7 +378,7 @@ final class FeedPostImageGridView: UIView {
       let token = requestToken
       if let errorGlyph, !errorGlyph.isHidden { errorGlyph.isHidden = true }
 
-      guard let thumbURL = URL(string: image.thumb.uriString()),
+        guard let thumbURL = preParsedThumbURL ?? URL(string: image.thumb.uriString()),
             targetSize.width > 0, targetSize.height > 0 else {
         if imageView.image != nil { imageView.image = nil }
         if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }

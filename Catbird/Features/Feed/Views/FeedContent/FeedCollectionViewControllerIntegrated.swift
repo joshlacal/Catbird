@@ -2204,6 +2204,7 @@ import os
       guard let typography = nativeRows.typography, let content = nativeRows.content(for: row, width: width) else {
         controllerLogger.fault("Native feed row \(row.postID, privacy: .public) configured without row settings")
         cell.clearContent()
+        annotateNativeCell(cell, entityURI: nil)
         return
       }
       updateDiagnostics?.postConfigurations += 1
@@ -2211,15 +2212,22 @@ import os
         content, typography: typography, actions: nativeRows.sharedActions(),
         shadowUpdates: nil)
 
-      annotateNativeCell(cell, postURI: row.postURIString)
+      annotateNativeCell(cell, entityURI: row.entityURIString)
       cell.configurationUpdateHandler = nil
     }
 
     /// The same annotation is exercised on an offscreen cell during idle first-use preparation.
     private func annotateNativeCell(_ cell: NativeFeedPostCell, postURI: String?) {
+      annotateNativeCell(cell, entityURI: postURI.flatMap(AppEntityAnnotationIdentifiers.postURI))
+    }
+
+    private func annotateNativeCell(_ cell: NativeFeedPostCell, entityURI: String?) {
 #if compiler(>=6.4)
       if #available(anyAppleOS 26.0, *) {
-        if let postURI, let entityURI = AppEntityAnnotationIdentifiers.postURI(postURI) {
+          guard !cell.hasAppliedEntityAnnotation || cell.appliedEntityURI != entityURI else { return }
+          cell.hasAppliedEntityAnnotation = true
+          cell.appliedEntityURI = entityURI
+          if let entityURI {
           cell.appEntityIdentifier = EntityIdentifier(for: PostEntity.self, identifier: entityURI)
         } else {
           cell.appEntityIdentifier = nil
