@@ -702,7 +702,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Post.swift" : {
-      "off_grid_spacing" : 4,
+      "off_grid_spacing" : 1,
       "raw_color" : 2,
       "raw_corner_radius" : 1,
       "raw_spacing" : 2,
