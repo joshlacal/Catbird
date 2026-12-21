@@ -361,49 +361,10 @@ jobs:
           shard_log="$VALIDATION_DIR/${SHARD_NAME}.log"
           : > "$shard_log"
 
-          # While xcodebuild runs, report every 10 minutes in which the shard
-          # log did not grow: the test processes, the main thread of each
-          # Catbird test host, the simulator state, and the simulator's recent
-          # test-manager log, so a stall shows where it is. Every command is
-          # bounded, because a stalled simulator also stalls `simctl`, and an
-          # unbounded diagnostic hides everything printed after it.
-          (
-            bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
-            last_size=-1
-            while sleep 600; do
-              size=$(wc -c < "$shard_log" | tr -d ' ')
-              host_rss=""
-              for host_pid in $(bounded 30 pgrep -x Catbird || true); do
-                rss_kb="$(ps -o rss= -p "$host_pid" 2>/dev/null | tr -d ' ' || true)"
-                host_rss+=" pid ${host_pid} $(( ${rss_kb:-0} / 1024 )) MB"
-              done
-              echo "Memory at $(date -u +%H:%M:%SZ): Catbird test host${host_rss:- not running};" \
-                "$(bounded 30 memory_pressure 2>/dev/null | tail -n 1 || true)"
-              if [[ "$size" == "$last_size" ]]; then
-                echo "::group::No xcodebuild output for 10 minutes ($(date -u +%H:%M:%SZ))"
-                bounded 30 pgrep -lf 'xcodebuild|testmanagerd|xctest|Catbird' || true
-                for host_pid in $(bounded 30 pgrep -x Catbird || true); do
-                  sample_file="$VALIDATION_DIR/stall-sample-${host_pid}-$(date -u +%H%M%S).txt"
-                  echo "Main thread of Catbird test host $host_pid:"
-                  bounded 90 sample "$host_pid" 3 -mayDie -file "$sample_file" >/dev/null 2>&1 || true
-                  if [[ -s "$sample_file" ]]; then
-                    awk '/^Call graph:/ {in_graph = 1; next}
-                      in_graph && /^[[:space:]]*$/ {exit}
-                      in_graph && /Thread_/ {threads++}
-                      in_graph && threads == 1' "$sample_file" | cut -c1-220 | head -n 160
-                  else
-                    echo "sample produced no output for $host_pid"
-                  fi
-                done
-                bounded 30 xcrun simctl list devices | grep "$simulator_id" || true
-                bounded 60 xcrun simctl spawn "$simulator_id" log show --last 10m --style compact \
-                  --predicate 'process == "testmanagerd" OR subsystem BEGINSWITH "com.apple.dt"' 2>/dev/null \
-                  | tail -n 40 || true
-                echo "::endgroup::"
-              fi
-              last_size="$size"
-            done
-          ) &
+          # While xcodebuild runs, report memory every 10 minutes and, when
+          # the shard log stops growing, where the test host is stuck.
+          bash scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$shard_log" "$simulator_id" "$VALIDATION_DIR" Catbird &
           watchdog_pid=$!
 
           set +e
@@ -444,6 +405,9 @@ jobs:
 
       - name: Run PR UI smoke tests (critical shard)
         if: matrix.shard == 'critical'
+        # A stalled UI run fails here instead of at the job limit, so the
+        # later steps still upload its logs and the remaining shards start.
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           destination="$(cat "$VALIDATION_DIR/destination.txt")"
@@ -461,9 +425,12 @@ jobs:
           # on the shut-down simulator's files and let xcodebuild boot it, as
           # the unit shard does: booting it with `simctl` on these runners
           # stalls for over an hour.
-          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
             '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
-            xcrun simctl shutdown "$simulator_id"
+            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
           fi
           simulator_data="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data"
           app_plist="$products_dir/Debug-iphonesimulator/Catbird.app/Info.plist"
@@ -494,6 +461,12 @@ jobs:
           done
 
           ui_result_bundle="$VALIDATION_DIR/critical-ui.xcresult"
+          ui_log="$VALIDATION_DIR/critical-ui.log"
+          : > "$ui_log"
+          WATCHDOG_INTERVAL_SECONDS=300 bash scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$ui_log" "$simulator_id" "$VALIDATION_DIR" Catbird CatbirdUITests-Runner &
+          watchdog_pid=$!
+          echo "Starting UI xcodebuild at $(date -u +%H:%M:%SZ)"
           set +e
           xcodebuild test-without-building \
             -xctestrun "$ui_xctestrun" \
@@ -501,9 +474,11 @@ jobs:
             -resultBundlePath "$ui_result_bundle" \
             -enableCodeCoverage NO \
             -parallel-testing-enabled NO \
-            2>&1 | tee "$VALIDATION_DIR/critical-ui.log"
+            2>&1 | tee "$ui_log"
           ui_xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$ui_result_bundle" ]]; then
             echo "xcodebuild produced no UI xcresult bundle at $ui_result_bundle" >&2
