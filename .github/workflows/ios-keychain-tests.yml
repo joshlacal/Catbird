@@ -320,13 +320,24 @@ jobs:
           echo "Using destination: $destination"
           printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
 
-          xcrun simctl bootstatus "$simulator_id" -b
+          # Write the keyboard preferences into the simulator's own
+          # preference files while it is shut down, then let xcodebuild boot
+          # it. Booting it here and writing through `simctl spawn` left every
+          # shard silent for 38-80 minutes before the test host launched,
+          # while the enumeration step, which lets xcodebuild boot the
+          # simulator, reaches the test host in minutes.
+          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
           for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
           done
 
           xctestrun="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*PRUnitTests*.xctestrun' | head -n 1)"
@@ -347,6 +358,30 @@ jobs:
           echo "Running ${#only_testing[@]} suites in shard '$SHARD_NAME'"
 
           result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          shard_log="$VALIDATION_DIR/${SHARD_NAME}.log"
+          : > "$shard_log"
+
+          # While xcodebuild runs, report every 10 minutes in which the shard
+          # log did not grow: the simulator state, the test processes, and the
+          # simulator's recent test-manager log, so a stall shows where it is.
+          (
+            last_size=-1
+            while sleep 600; do
+              size=$(wc -c < "$shard_log" | tr -d ' ')
+              if [[ "$size" == "$last_size" ]]; then
+                echo "::group::No xcodebuild output for 10 minutes ($(date -u +%H:%M:%SZ))"
+                xcrun simctl list devices | grep "$simulator_id" || true
+                pgrep -lf 'xcodebuild|testmanagerd|xctest|Catbird' || true
+                xcrun simctl spawn "$simulator_id" log show --last 10m --style compact \
+                  --predicate 'process == "testmanagerd" OR subsystem BEGINSWITH "com.apple.dt"' 2>/dev/null \
+                  | tail -n 40 || true
+                echo "::endgroup::"
+              fi
+              last_size="$size"
+            done
+          ) &
+          watchdog_pid=$!
+
           set +e
           xcodebuild test-without-building \
             -xctestrun "$xctestrun" \
@@ -355,9 +390,11 @@ jobs:
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
             "${only_testing[@]}" \
-            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+            2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$result_bundle" ]]; then
             echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
