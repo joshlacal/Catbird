@@ -53,29 +53,16 @@
       return item
     }
 
-    func makeQuickFilterBarButtonItem() -> UIBarButtonItem {
-      if let existing = self.quickFilterToolbarHost {
-        let size = existing.sizeThatFits(in: CGSize(width: 120, height: ControlHeight.minHitTarget))
-        existing.view.frame = CGRect(origin: .zero, size: size)
-        return UIBarButtonItem(customView: existing.view)
-      }
-      let view = HomeQuickFilterToolbarButton { [weak self] in
-        self?.presentQuickFilterSheet()
-      }
-      let host = self.makeToolbarHostingController(rootView: view)
-      self.quickFilterToolbarHost = host
-      return UIBarButtonItem(customView: host.view)
-    }
-
     func makeSettingsAvatarBarButtonItem() -> UIBarButtonItem {
       if let existing = self.settingsAvatarToolbarHost {
         let size = existing.sizeThatFits(in: CGSize(width: 120, height: ControlHeight.minHitTarget))
         existing.view.frame = CGRect(origin: .zero, size: size)
         return UIBarButtonItem(customView: existing.view)
       }
-      let view = SettingsAvatarToolbarButton { [weak self] in
-        self?.sceneContext.presentSettings(.home)
-      }
+      let view = SettingsAvatarToolbarButton(
+        onOpenQuickFilters: { [weak self] in self?.presentQuickFilterSheet() },
+        action: { [weak self] in self?.sceneContext.presentSettings(.home) }
+      )
       let host = self.makeToolbarHostingController(rootView: view)
       self.settingsAvatarToolbarHost = host
       return UIBarButtonItem(customView: host.view)
