@@ -362,17 +362,34 @@ jobs:
           : > "$shard_log"
 
           # While xcodebuild runs, report every 10 minutes in which the shard
-          # log did not grow: the simulator state, the test processes, and the
-          # simulator's recent test-manager log, so a stall shows where it is.
+          # log did not grow: the test processes, the main thread of each
+          # Catbird test host, the simulator state, and the simulator's recent
+          # test-manager log, so a stall shows where it is. Every command is
+          # bounded, because a stalled simulator also stalls `simctl`, and an
+          # unbounded diagnostic hides everything printed after it.
           (
+            bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
             last_size=-1
             while sleep 600; do
               size=$(wc -c < "$shard_log" | tr -d ' ')
               if [[ "$size" == "$last_size" ]]; then
                 echo "::group::No xcodebuild output for 10 minutes ($(date -u +%H:%M:%SZ))"
-                xcrun simctl list devices | grep "$simulator_id" || true
-                pgrep -lf 'xcodebuild|testmanagerd|xctest|Catbird' || true
-                xcrun simctl spawn "$simulator_id" log show --last 10m --style compact \
+                bounded 30 pgrep -lf 'xcodebuild|testmanagerd|xctest|Catbird' || true
+                for host_pid in $(bounded 30 pgrep -x Catbird || true); do
+                  sample_file="$VALIDATION_DIR/stall-sample-${host_pid}-$(date -u +%H%M%S).txt"
+                  echo "Main thread of Catbird test host $host_pid:"
+                  bounded 90 sample "$host_pid" 3 -mayDie -file "$sample_file" >/dev/null 2>&1 || true
+                  if [[ -s "$sample_file" ]]; then
+                    awk '/^Call graph:/ {in_graph = 1; next}
+                      in_graph && /^[[:space:]]*$/ {exit}
+                      in_graph && /Thread_/ {threads++}
+                      in_graph && threads == 1' "$sample_file" | cut -c1-220 | head -n 160
+                  else
+                    echo "sample produced no output for $host_pid"
+                  fi
+                done
+                bounded 30 xcrun simctl list devices | grep "$simulator_id" || true
+                bounded 60 xcrun simctl spawn "$simulator_id" log show --last 10m --style compact \
                   --predicate 'process == "testmanagerd" OR subsystem BEGINSWITH "com.apple.dt"' 2>/dev/null \
                   | tail -n 40 || true
                 echo "::endgroup::"
