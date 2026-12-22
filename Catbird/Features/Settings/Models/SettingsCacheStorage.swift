@@ -107,7 +107,7 @@ enum SettingsCacheStorage {
     return await Task.detached(priority: .utility) {
       if flushPendingImageWrites {
         for cache in dataCaches {
-          cache.flush()
+          await cache.flush()
         }
       }
       let imageBytes = totalDirectorySize(at: imageDirs)
@@ -134,7 +134,7 @@ enum SettingsCacheStorage {
     await Task.detached(priority: .utility) {
       for cache in dataCaches {
         cache.removeAll()
-        cache.flush()
+        await cache.flush()
       }
       URLCache.shared.removeAllCachedResponses()
     }.value

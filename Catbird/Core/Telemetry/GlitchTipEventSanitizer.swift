@@ -51,7 +51,7 @@ enum GlitchTipEventSanitizer {
     for exception in event.exceptions ?? [] {
       exception.value = "[Redacted]"
       let nativeTypes = ["EXC_BAD_ACCESS", "EXC_BAD_INSTRUCTION", "EXC_BREAKPOINT", "EXC_CRASH", "SIGABRT", "SIGSEGV", "SIGTRAP", "NSInternalInconsistencyException", "NSInvalidArgumentException"]
-      if !nativeTypes.contains(exception.type) { exception.type = "CatbirdException" }
+        if !nativeTypes.contains(exception.type ?? "") { exception.type = "CatbirdException" }
       exception.module = nil
       exception.mechanism?.data = nil
       exception.mechanism?.desc = nil
@@ -65,7 +65,6 @@ enum GlitchTipEventSanitizer {
     }
     for image in event.debugMeta ?? [] {
       image.codeFile = image.codeFile.map { URL(fileURLWithPath: $0).lastPathComponent }
-      image.name = image.name.map { URL(fileURLWithPath: $0).lastPathComponent }
     }
     return event
   }

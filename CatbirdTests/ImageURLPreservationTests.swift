@@ -30,7 +30,7 @@ struct ImageURLPreservationTests {
 
     #expect(request.url?.absoluteString == suppliedURL)
     #expect(request.urlRequest?.url?.absoluteString == suppliedURL)
-    #expect(request.imageId == suppliedURL)
+    #expect(request.imageID == suppliedURL)
   }
 
   @Test(arguments: suppliedImageURLs)
@@ -40,7 +40,7 @@ struct ImageURLPreservationTests {
 
     #expect(request.url?.absoluteString == suppliedURL)
     #expect(request.urlRequest?.url?.absoluteString == suppliedURL)
-    #expect(request.imageId == suppliedURL)
+    #expect(request.imageID == suppliedURL)
   }
 
   @Test func missingAvatarDoesNotCreateRequest() {
@@ -67,7 +67,7 @@ struct ImageURLPreservationTests {
     #expect(feed.processors.count == 1)
     #expect(feed.processors.first?.identifier == feedResize.identifier)
     #expect(feed.priority == .high)
-    #expect(feed.userInfo[.thumbnailKey] == nil)
+    #expect(feed.thumbnail == nil)
     #expect(ImageLoadingManager.imageRequest(for: url, targetSize: CGSize(width: 320, height: 320)).priority == .normal)
     #expect(ImageLoadingManager.imageRequest(for: url, targetSize: CGSize(width: 1000, height: 1000)).priority == .low)
 
@@ -77,7 +77,7 @@ struct ImageURLPreservationTests {
     #expect(avatar.processors.count == 1)
     #expect(avatar.processors.first?.identifier == avatarResize.identifier)
     #expect(avatar.priority == .high)
-    #expect(avatar.userInfo[.thumbnailKey] == nil)
+    #expect(avatar.thumbnail == nil)
   }
 
   @Test(arguments: suppliedImageURLs)
@@ -94,7 +94,7 @@ struct ImageURLPreservationTests {
     #expect(pipeline.cache.makeDataCacheKey(for: feed) == pipeline.cache.makeDataCacheKey(for: direct))
     // Raw prefetch and display requests keep the same original-resource identity.
     // Resized image cache entries still include the processor and remain separate.
-    #expect(feed.imageId == prefetch.imageId)
+    #expect(feed.imageID == prefetch.imageID)
     #expect(feed.urlRequest == prefetch.urlRequest)
     #expect(pipeline.cache.makeImageCacheKey(for: feed) != pipeline.cache.makeImageCacheKey(for: prefetch))
   }

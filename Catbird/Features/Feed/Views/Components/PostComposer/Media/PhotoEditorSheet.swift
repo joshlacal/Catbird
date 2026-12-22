@@ -109,16 +109,17 @@ private struct MantisWrapper: UIViewControllerRepresentable {
     var config = Mantis.Config()
 
     // Enable rotation dial
-    config.showRotationDial = true
+      config.cropViewConfig.showAttachedRotationControlView = true
+      config.cropViewConfig.builtInRotationControlViewType = .rotationDial()
 
     // Allow user to pick from preset ratios; defaultRatio: 0 = free aspect
     config.presetFixedRatioType = .canUseMultiplePresetFixedRatio(defaultRatio: 0)
 
-    // Use the customizable variant so Mantis's built-in Cancel/Done bar is suppressed
-    // (cropToolbarConfig.mode becomes .simple in customizable mode). We supply our
-    // own Cancel/Done buttons via the SwiftUI overlay, while Mantis still shows the
-    // rotation dial + ratio/reset option buttons.
-    let cropViewController = Mantis.cropCustomizableViewController(image: image, config: config)
+      // Use embedded toolbar mode so Mantis's built-in Cancel/Done bar is suppressed.
+      // We supply our own Cancel/Done buttons via the SwiftUI overlay, while Mantis still
+      // shows the rotation dial + ratio/reset option buttons.
+      config.cropToolbarConfig.mode = .embedded
+      let cropViewController = Mantis.cropViewController(image: image, config: config)
     cropViewController.delegate = context.coordinator
     controller.cropViewController = cropViewController
 

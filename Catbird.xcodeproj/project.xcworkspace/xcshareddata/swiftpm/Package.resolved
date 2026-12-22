@@ -1,5 +1,5 @@
 {
-  "originHash" : "e2e23850e0543a43d12c1d817661180a070edd49820e83d9e9859be696131984",
+  "originHash" : "39782b6b47f301b43418eb8036d07c5c3bb3db490a15f1aa7db21a4c442975ce",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -32,8 +32,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/danielsaidi/EmojiKit.git",
       "state" : {
-        "revision" : "e615f635e0b45f852c37b3f7a42e17a2ce1857a9",
-        "version" : "2.5.0"
+        "revision" : "fcb0279274ea2de8f54b7647e33e12fa98ec3b84",
+        "version" : "3.1.0"
       }
     },
     {
@@ -50,8 +50,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/guoyingtao/Mantis",
       "state" : {
-        "revision" : "d6880eb97267248f89e6cef2dd52785d50627639",
-        "version" : "1.9.0"
+        "revision" : "89764f30f1b39693f4671731cb3c981a6cf4bf42",
+        "version" : "3.1.1"
       }
     },
     {
@@ -59,8 +59,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/kean/Nuke.git",
       "state" : {
-        "revision" : "83e19143355b02e9261edb2323b3e1e93287ebb9",
-        "version" : "12.9.0"
+        "revision" : "e548f7a430834410469ca4fb76d2b2bbb761f28d",
+        "version" : "14.0.2"
       }
     },
     {
@@ -95,8 +95,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/getsentry/sentry-cocoa",
       "state" : {
-        "revision" : "f196cbb98e0388381d57908f2f5a9bdc385cde68",
-        "version" : "8.58.4"
+        "revision" : "a7327a15685df1013bca6ed516bdb9ee44dcb186",
+        "version" : "9.37.1"
       }
     },
     {

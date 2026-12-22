@@ -32,10 +32,10 @@ struct TopicPreviewImageRequestIdentityTests {
     changed.options = .reloadIgnoringCachedData
     #expect(identity(changed) != identity(base))
     changed = base
-    changed.userInfo[.scaleKey] = NSNumber(value: 2)
+    changed.scale = 2
     #expect(identity(changed) != identity(base))
     changed = base
-    changed.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(maxPixelSize: 100)
+    changed.thumbnail = ImageRequest.ThumbnailOptions(maxPixelSize: 100)
     #expect(identity(changed) != identity(base))
     let avatar = TrendingTopicImageRequests.request(url, size: CGSize(width: 26, height: 26), displayScale: 3)
     changed = base

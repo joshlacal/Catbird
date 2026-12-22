@@ -730,7 +730,7 @@ struct NativeFeedRowCoordinatorTests {
     let imgRequests = NativeFeedRowCoordinator.imagePrefetchRequests(
       for: imgRow, layout: imgContent.layout, scale: 3)
     #expect(imgRequests.count >= 2)
-    #expect(imgRequests.allSatisfy { !$0.processors.isEmpty || $0.userInfo[.thumbnailKey] != nil })
+      #expect(imgRequests.allSatisfy { !$0.processors.isEmpty || $0.thumbnail != nil })
   }
 
   @Test("A prefetched cell receives engagement changes when it is about to display")
