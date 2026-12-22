@@ -74,7 +74,7 @@ xcrun swift format --in-place --configuration .swift-format <file.swift>
 ./scripts/design_lint.sh --write-budget
 
 # Visual QA screen wall (Tier-2 CatbirdDesignCatalogUITests + CatbirdDesignInspector + accessibility audit)
-./scripts/visual-qa/screen-wall.sh
+../scripts/visual-qa/screen-wall.sh
 
 # Enforced general SwiftLint (all Swift targets against grandfathered baseline; zero-growth ratchet in CI)
 swiftlint lint --strict --baseline .swiftlint-baseline.json
@@ -89,7 +89,7 @@ python3 scripts/check_workflow_guardrails.py
 
 ### CI Guardrails (`.github/workflows/`)
 - **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-baseline.json` zero-growth check), and `dead-code-lint.yml` / `periphery-dead-code.yml` (`.dead-code-baseline.json` / `.periphery-baseline.json`).
-- **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
+- **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
 - **Linux Supply-Chain & Secret Checks**: `dependency-guardrails.yml` (rejects unallowlisted mutable branch pins via `check_branch_pins.py` and validates `OpenSourceLicenseCatalog.swift` against `Package.resolved`), `dependency-security.yml` (`osv-scanner` SARIF scan across `Package.resolved` lockfiles), `secret-scan.yml` (`gitleaks` commit scan), `workflow-lint.yml` (`actionlint` + 40-char Action SHA pin and permission checks), and `sibling-drift-check.yml`.
 
 ## Design System Contract (Mandatory for All UI Work)
@@ -114,7 +114,7 @@ Every SwiftUI, UIKit, and Widget change MUST adhere to Catbird's design system (
 ### Testing
 - **Frameworks**: Swift Testing (`@Test`) preferred for all new tests; XCTest for legacy suites.
 - **Unit tests**: `CatbirdTests/` mirroring module paths; test plans under `TestPlans/`.
-- **UI & Visual QA tests**: `CatbirdUITests/` and `./scripts/visual-qa/screen-wall.sh`.
+- **UI & Visual QA tests**: `CatbirdUITests/` and `../scripts/visual-qa/screen-wall.sh`.
 - **Tooling**: Prefer `XcodeBuildMCP` for builds/tests and `snapshot_ui` / elementRef actions for simulator automation.
 
 ## Project Structure
