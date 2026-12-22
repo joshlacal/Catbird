@@ -1393,6 +1393,47 @@ struct CircleNotificationTests {
   }
 }
 
+extension CircleNotificationTests {
+  // 20. Switching accounts keeps the previous account's unsent chat messages
+  @Test("Account switch Alice -> Bob -> Alice keeps Alice's unsent chat messages", .isolatesSharedAccountState)
+  @MainActor
+  func accountSwitchKeepsUnsentChatMessages() async throws {
+    try await withSwitchFixture { fixture in
+      let manager = fixture.manager
+      let alice = E2EConstants.aliceDIDString
+      let bob = E2EConstants.bobDIDString
+      let store = ChatPendingSendStore.shared
+      let key = ChatPendingSendKey(accountDID: alice, conversationID: "switch-unsent-\(UUID().uuidString)")
+      let mlsSend = PersistedMLSPendingSend(
+        id: "switch-mls", clientMessageID: "client-switch-mls", text: "Unsent MLS",
+        createdAt: Date(), state: .failed("Offline"))
+      let blueskySend = PersistedBlueskyPendingSend(
+        id: "switch-bluesky", text: "Unsent Bluesky", sentAt: Date(), state: .failed("Offline"))
+
+      try await manager.transitionToAuthenticated(userDID: alice)
+      await store.ensureHydrated(accountDID: alice)
+      store.replaceMLSPendingSends([mlsSend], for: key)
+      store.replaceBlueskyPendingSends([blueskySend], for: key)
+      await store.flush(accountDID: alice)
+      #expect(FileManager.default.fileExists(atPath: store.mlsFileURL(for: alice).path))
+      #expect(FileManager.default.fileExists(atPath: store.blueskyFileURL(for: alice).path))
+
+      let toBob = await manager.switchAccount(to: bob)
+      #expect(toBob == .switched(accountDID: bob, reopenID: nil))
+      let toAlice = await manager.switchAccount(to: alice)
+      #expect(toAlice == .switched(accountDID: alice, reopenID: nil))
+
+      #expect(store.mlsPendingSends(for: key) == [mlsSend])
+      #expect(store.blueskyPendingSends(for: key) == [blueskySend])
+      #expect(FileManager.default.fileExists(atPath: store.mlsFileURL(for: alice).path))
+      #expect(FileManager.default.fileExists(atPath: store.blueskyFileURL(for: alice).path))
+
+      // Nothing above throws after the sends are written, so this runs even when expectations fail.
+      await store.removeAllAndWait(accountDID: alice)
+    }
+  }
+}
+
 private final class SwitchProfileProtocol: URLProtocol, @unchecked Sendable {
   static let alicePDS = URL(string: "https://127.0.0.1:1")!
   static let bobPDS = URL(string: "https://127.0.0.1:2")!

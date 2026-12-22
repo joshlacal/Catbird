@@ -1281,7 +1281,7 @@ final class AppStateManager {
     try await previousState.retireAfterAccountSwitch()
     authenticatedStates.removeValue(forKey: previousDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: previousDID)
-    await ChatPendingSendStore.shared.removeAllAndWait(accountDID: previousDID)
+    await ChatPendingSendStore.shared.settleInterruptedSends(accountDID: previousDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: previousDID)
     accessOrder.removeAll { $0 == previousDID }
   }

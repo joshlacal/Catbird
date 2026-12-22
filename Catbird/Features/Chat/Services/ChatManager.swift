@@ -1724,7 +1724,13 @@ final class ChatManager: StateInvalidationSubscriber {
       logger.debug("Sending message to conversation \(convoId)\(embed != nil ? " with embed" : "")")
       try await requireMessagingAccess(source: source, client: client, ticket: ticket, convoId: convoId)
       let (responseCode, response) = try await client.chat.bsky.convo.sendMessage(input: input)
-      guard isCurrentPollingOperation(ticket, client: client), appState === source else { return false }
+      guard isCurrentPollingOperation(ticket, client: client), appState === source else {
+        // The account was suspended while the server accepted this message. Report the delivery, or
+        // the pending send stays as Not Delivered and Retry posts it twice. Shared state is left alone.
+        guard (200..<300).contains(responseCode), let messageView = response else { return false }
+        onConfirmedMessage?(messageView)
+        return true
+      }
 
       guard responseCode >= 200 && responseCode < 300 else {
         // `ConvoLocked` / `ConvoLockedByModeration` are the lexicon 400s for group
