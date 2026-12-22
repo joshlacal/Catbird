@@ -36,6 +36,7 @@ struct GenmojiData {
 }
 
 struct RichTextEditor: UIViewRepresentable {
+    @Environment(\.fontManager) private var fontManager
     @Binding var attributedText: NSAttributedString
     var placeholder: String = String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer")
     var onImagePasted: ((UIImage) -> Void)?
@@ -45,7 +46,12 @@ struct RichTextEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> RichTextView {
         let textView = RichTextView()
         textView.delegate = context.coordinator
-        textView.font = UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+      textView.font = AppUIFont.font(
+        fontManager,
+        size: Typography.Size.body,
+        weight: .regular,
+        textStyle: .body
+      )
         textView.isEditable = true
         textView.isSelectable = true
         textView.allowsEditingTextAttributes = true
@@ -68,6 +74,15 @@ struct RichTextEditor: UIViewRepresentable {
     }
     
     func updateUIView(_ uiView: RichTextView, context: Context) {
+      let newFont = AppUIFont.font(
+        fontManager,
+        size: Typography.Size.body,
+        weight: .regular,
+        textStyle: .body
+      )
+      if uiView.font != newFont {
+        uiView.font = newFont
+      }
         if uiView.attributedText != attributedText {
             let selectedRange = uiView.selectedRange
             uiView.attributedText = attributedText

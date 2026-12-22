@@ -97,9 +97,15 @@ class LinkEditableTextView: UITextView {
     }
 }
 
-// MARK: - Enhanced Rich Text Editor with Link Support
+  // MARK: - Enhanced Rich Text Editor with Link Support
 
-struct EnhancedRichTextEditor: UIViewRepresentable {
+  @MainActor
+  private func composerDefaultBodyFont(_ fontManager: FontManager = .environmentDefault) -> UIFont {
+    AppUIFont.font(fontManager, size: Typography.Size.body, weight: .regular, textStyle: .body)
+  }
+
+  struct EnhancedRichTextEditor: UIViewRepresentable {
+    @Environment(\.fontManager) private var fontManager
   @Binding var attributedText: NSAttributedString
   @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
   // Optional: when set, the editor will move the caret to this range, then clear it.
@@ -140,7 +146,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     let sanitized = textView.attributedText.ctb_keepOnlyLinkAttribute()
     if sanitized != textView.attributedText {
       let previousSelectedRange = textView.selectedRange
-      let font = textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+        let font = textView.font ?? composerDefaultBodyFont()
       let withFont = applyDefaultFontIfMissing(sanitized, defaultFont: font)
       textView.attributedText = withFont
       if previousSelectedRange.location <= textView.text.count {
@@ -189,7 +195,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     }
       textView.linkCreationDelegate = textOnly ? nil : context.coordinator
     textView.requestFocusOnAttach = focusOnAppear
-    textView.font = getAppropriateFont()
+      let defaultFont = getAppropriateFont(fontManager)
+      textView.font = defaultFont
+      context.coordinator.defaultFont = defaultFont
     // The placeholder is a subview VoiceOver doesn't read, so it also names the field.
     textView.accessibilityLabel = placeholder
     // Ensure newly typed text uses the desired font and text color
@@ -270,10 +278,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     return textView
   }
   
-  private func getAppropriateFont() -> UIFont {
-    // Use the same approach as RichTextEditor for consistency
-    return UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
-  }
+    private func getAppropriateFont(_ fontManager: FontManager) -> UIFont {
+      composerDefaultBodyFont(fontManager)
+    }
   
   func updateUIView(_ uiView: UITextView, context: Context) {
     context.coordinator.onMediaPasted = onMediaPasted
@@ -283,14 +290,16 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         uiView.isEditable = enabled
         uiView.isUserInteractionEnabled = enabled
       }
-    // Update font if needed
-    var fontChanged = false
-    let newFont = getAppropriateFont()
-    if uiView.font != newFont {
-      uiView.font = newFont
-      context.coordinator.updateFontRelatedSettings(in: uiView)
-      fontChanged = true
-    }
+      // Update font if needed
+      var fontChanged = false
+      let newFont = getAppropriateFont(fontManager)
+      let previousFont = uiView.font
+      context.coordinator.defaultFont = newFont
+      if uiView.font != newFont {
+        uiView.font = newFont
+        context.coordinator.updateFontRelatedSettings(in: uiView)
+        fontChanged = true
+      }
     
     // CRITICAL: Skip ALL updates during IME composition (markedTextRange != nil)
     // IME is used by Chinese, Japanese, Korean, and other input methods that require
@@ -309,10 +318,11 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     // This ensures draft restoration works correctly
     if needsFullUpdate {
       let previousSelectedRange = uiView.selectedRange
-      let displayText = context.coordinator.applyingDefaultFontIfMissing(
-        attributedText,
-        defaultFont: newFont
-      )
+        let displayText = context.coordinator.applyingDefaultFont(
+          attributedText,
+          defaultFont: newFont,
+          replacing: fontChanged ? previousFont : nil
+        )
       
       // Only update attributed text if not currently editing to avoid disrupting typing
       // Exception: Always update if text content differs (e.g., draft restoration)
@@ -336,8 +346,10 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
           context.coordinator.hasPerformedInitialCursorPositioning = true
         }
       }
-      context.coordinator.needsAttributeSync = false
-    }
+        context.coordinator.needsAttributeSync = false
+      } else if fontChanged {
+        context.coordinator.refreshFont(in: uiView, from: previousFont, to: newFont)
+      }
 
     // Update placeholder
     context.coordinator.updatePlaceholder(placeholder, in: uiView)
@@ -371,7 +383,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       let safeLen = max(0, min(requested.length, total - safeLoc))
       uiView.selectedRange = NSRange(location: safeLoc, length: safeLen)
       // Ensure typing attributes are reset to standard (non-link) after moving the caret
-      let font = uiView.font ?? getAppropriateFont()
+        let font = uiView.font ?? getAppropriateFont(fontManager)
       uiView.typingAttributes = [
         .font: font,
         .foregroundColor: UIColor.label
@@ -408,6 +420,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   #endif
 
     private var placeholderLabel: UILabel?
+      var defaultFont: UIFont?
     var needsAttributeSync = false
     var lastTextSnapshot: String = ""
     var hasPerformedInitialCursorPositioning = false
@@ -614,7 +627,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       if sanitized != textView.attributedText {
         isSanitizing = true
         let previousSelectedRange = textView.selectedRange
-        let font = textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+          let font = textView.font ?? defaultFont ?? composerDefaultBodyFont()
         let withFont = applyingDefaultFontIfMissing(sanitized, defaultFont: font)
         textView.attributedText = withFont
         if previousSelectedRange.location <= textView.text.count {
@@ -727,13 +740,13 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     }
     
     func updateFontRelatedSettings(in textView: UITextView) {
-      // Update placeholder font when textView font or typing attributes change
-      let typingFont = (textView.typingAttributes[.font] as? UIFont) ?? textView.font
-      placeholderLabel?.font = typingFont
-      if let font = textView.font {
-        textView.typingAttributes[.font] = font
-        textView.typingAttributes[.foregroundColor] = UIColor.label
-      }
+        // Update typing attributes first so placeholder matches the new font
+        if let font = textView.font {
+          textView.typingAttributes[.font] = font
+          textView.typingAttributes[.foregroundColor] = UIColor.label
+        }
+        let typingFont = (textView.typingAttributes[.font] as? UIFont) ?? textView.font
+        placeholderLabel?.font = typingFont
     }
 
     // Apply facet highlighting (mentions, hashtags, links) from the view model's
@@ -863,7 +876,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     /// Sets the default typing attributes only when they differ, so a keystroke
     /// does not needlessly reset the input state.
     func setDefaultTypingAttributesIfNeeded(_ textView: UITextView) {
-      let font = textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+        let font = textView.font ?? defaultFont ?? composerDefaultBodyFont()
       let currentFont = textView.typingAttributes[.font] as? UIFont
       let currentColor = textView.typingAttributes[.foregroundColor] as? UIColor
       let hasExtras = textView.typingAttributes.keys.contains { $0 != .font && $0 != .foregroundColor }
@@ -871,8 +884,30 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       textView.typingAttributes = [.font: font, .foregroundColor: UIColor.label]
     }
 
-    // Apply a default font and text color to any ranges that lack these attributes.
-    func applyingDefaultFontIfMissing(_ source: NSAttributedString, defaultFont: UIFont) -> NSAttributedString {
+      func refreshFont(in textView: UITextView, from previousFont: UIFont?, to newFont: UIFont) {
+        guard textView.textStorage.length > 0 else { return }
+        let previousSelectedRange = textView.selectedRange
+        textView.attributedText = applyingDefaultFont(
+          textView.attributedText, defaultFont: newFont, replacing: previousFont)
+        clearHighlightRenderingAttributes(in: textView)
+        lastAppliedSource = nil
+        if previousSelectedRange.location <= (textView.text as NSString).length {
+          textView.selectedRange = previousSelectedRange
+        }
+      }
+
+      // Apply a default font and text color to any ranges that lack these attributes.
+      func applyingDefaultFontIfMissing(_ source: NSAttributedString, defaultFont: UIFont) -> NSAttributedString {
+        applyingDefaultFont(source, defaultFont: defaultFont, replacing: nil)
+      }
+
+      // Apply a default font (and optionally replace a prior default font when app font settings change)
+      // and ensure text color is set for dark mode support.
+      func applyingDefaultFont(
+        _ source: NSAttributedString,
+        defaultFont: UIFont,
+        replacing previousFont: UIFont?
+      ) -> NSAttributedString {
       let mutable = NSMutableAttributedString(attributedString: source)
       var location = 0
       while location < mutable.length {
@@ -880,8 +915,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         let attrs = mutable.attributes(at: location, effectiveRange: &range)
         var needsUpdate = false
         var newAttrs = attrs
-        
-        if attrs[.font] == nil {
+
+          let existingFont = attrs[.font] as? UIFont
+          if existingFont == nil || (previousFont != nil && existingFont == previousFont) {
           newAttrs[.font] = defaultFont
           needsUpdate = true
         }

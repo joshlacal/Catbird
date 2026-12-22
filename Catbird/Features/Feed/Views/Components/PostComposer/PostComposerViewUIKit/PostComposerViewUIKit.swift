@@ -28,6 +28,7 @@ struct PostComposerViewUIKit: View {
   @Environment(\.undoManager) var undoManager
   @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.catbirdTheme) var catbirdTheme
   
@@ -628,10 +629,14 @@ struct PostComposerViewUIKit: View {
         }
       }
       .catbirdAnimation(Motion.enter, value: isImageDropTargeted)
-      .safeAreaInset(edge: .bottom) {
+      .safeAreaInset(edge: .bottom, spacing: 0) {
         composerAccessoryStack(vm: vm)
-          .background {
-            if vm.isEditingPollPost { catbirdTheme.surface(.elevated) }
+          .padding(.top, Space.xs)
+          .background(
+            vm.isEditingPollPost ? catbirdTheme.surface(.elevated) : catbirdTheme.surface(.canvas)
+          )
+          .overlay(alignment: .top) {
+            Divider()
           }
       }
       .onDrop(
@@ -688,9 +693,11 @@ struct PostComposerViewUIKit: View {
   }
 
   func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
-    ComposerAttachmentScrollPolicy.editorMinHeight(
-      hasAttachments: vm.isEditingPollPost || hasActiveAttachments(vm: vm),
-      isCompactReply: usesCompactReplyLayout(vm: vm)
+    let hasAttachments = vm.isEditingPollPost || hasActiveAttachments(vm: vm)
+    let isCompactReply = usesCompactReplyLayout(vm: vm)
+    return ComposerAttachmentScrollPolicy.editorMinHeight(
+      hasAttachments: hasAttachments || dynamicTypeSize.isAccessibilitySize,
+      isCompactReply: isCompactReply
     )
   }
 
