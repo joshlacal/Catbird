@@ -1,3 +1,4 @@
+import Synchronization
 import Testing
 
 @testable import Catbird
@@ -42,5 +43,50 @@ struct PostTranslationGateTests {
       userReadableLangs: ["en"]
     )
     #expect(result == nil)
+  }
+}
+
+@Suite("PostTranslationCache")
+struct PostTranslationCacheTests {
+  private final class Calls: Sendable {
+    let count = Mutex(0)
+  }
+
+  private func makeCache(capacity: Int = 8, calls: Calls, result: String?) -> PostTranslationCache {
+    PostTranslationCache(capacity: capacity) { _, _, _ in
+      calls.count.withLock { $0 += 1 }
+      return result
+    }
+  }
+
+  @Test("Asks once for the same post, including when there is nothing to translate", arguments: ["fr", nil])
+  func detectsOnce(result: String?) {
+    let calls = Calls()
+    let cache = makeCache(calls: calls, result: result)
+    for _ in 0..<3 {
+      #expect(cache.sourceLanguage(text: "a", declaredLangs: ["fr"], userReadableLangs: ["en"]) == result)
+    }
+    #expect(calls.count.withLock { $0 } == 1)
+  }
+
+  @Test("Text, declared languages and readable languages each get their own answer")
+  func keysOnEveryInput() {
+    let calls = Calls()
+    let cache = makeCache(calls: calls, result: nil)
+    _ = cache.sourceLanguage(text: "a", declaredLangs: ["fr"], userReadableLangs: ["en"])
+    _ = cache.sourceLanguage(text: "b", declaredLangs: ["fr"], userReadableLangs: ["en"])
+    _ = cache.sourceLanguage(text: "a", declaredLangs: ["de"], userReadableLangs: ["en"])
+    _ = cache.sourceLanguage(text: "a", declaredLangs: ["fr"], userReadableLangs: ["en", "fr"])
+    #expect(calls.count.withLock { $0 } == 4)
+  }
+
+  @Test("Stays within its capacity")
+  func isBounded() {
+    let calls = Calls()
+    let cache = makeCache(capacity: 4, calls: calls, result: nil)
+    for index in 0..<50 {
+      _ = cache.sourceLanguage(text: "\(index)", declaredLangs: [], userReadableLangs: ["en"])
+      #expect(cache.count <= 4)
+    }
   }
 }

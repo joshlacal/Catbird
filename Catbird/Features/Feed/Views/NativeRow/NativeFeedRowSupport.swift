@@ -48,6 +48,7 @@ enum NativeFeedRowSupport: Equatable {
     let showReadingTimeEstimates: Bool
     fileprivate let lowercasedDeviceLanguageCode: String
     fileprivate let lowercasedPreferredLanguages: Set<String>
+    fileprivate let readableLanguages: Set<String>
 
     init(
       isEnabled: Bool,
@@ -63,6 +64,7 @@ enum NativeFeedRowSupport: Equatable {
       self.showReadingTimeEstimates = showReadingTimeEstimates
       self.lowercasedDeviceLanguageCode = deviceLanguageCode.lowercased()
       self.lowercasedPreferredLanguages = Set(preferredContentLanguages.map { $0.lowercased() })
+      self.readableLanguages = lowercasedPreferredLanguages.union([lowercasedDeviceLanguageCode])
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
@@ -255,12 +257,12 @@ extension NativeFeedRowSupport {
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
     if hasCustomFacet(feedPost) { return .customFacet }
 
-    if let langs = feedPost.langs, !langs.isEmpty {
-      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
-      if offersTranslation(text: feedPost.text, languages: languages, settings: settings) {
-        return .translationOffered
-      }
-      if showsLanguageIndicator(languages: languages, settings: settings) { return .languageIndicator }
+    let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
+    if offersTranslation(text: feedPost.text, languages: languages, settings: settings) {
+      return .translationOffered
+    }
+    if !languages.isEmpty, showsLanguageIndicator(languages: languages, settings: settings) {
+      return .languageIndicator
     }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
@@ -479,15 +481,15 @@ extension NativeFeedRowSupport {
     author.viewer?.blockedBy == true
   }
 
-  /// `Post.shouldShowTranslationButton`: a non-blank post with any language
-  /// whose base code differs from the device's. A language with no base code
-  /// counts as different.
+  /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
+  /// the button cannot disagree. The language comes from the text itself, so an
+  /// untagged or mistagged post is judged by what it says.
   private static func offersTranslation(text: String, languages: [String?], settings: Settings) -> Bool {
-    guard text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) else {
-      return false
-    }
-    let device = settings.lowercasedDeviceLanguageCode
-    return languages.contains { ($0 ?? "") != device }
+    PostTranslationCache.shared.sourceLanguage(
+      text: text,
+      declaredLangs: languages.compactMap { $0 },
+      userReadableLangs: settings.readableLanguages
+    ) != nil
   }
 
   /// `Post.indicatorLanguage`: a language that is neither the device's nor one

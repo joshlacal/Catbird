@@ -410,27 +410,38 @@ struct NativeFeedRowSupportTests {
 
   // MARK: - Language
 
+  private static let frenchText = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
+  private static let englishText = "Good morning everyone, I am very happy to see you all again today."
+
   @Test("Posts offering translation are hosted")
   func translationHosts() throws {
-    let post = try FeedRowTestPosts.cachedPost(text: "bonjour", langs: ["fr"])
+    let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: ["fr"])
     #expect(classify(post) == .hosted(.translationOffered))
   }
 
-  @Test("Any declared language that differs from the device offers translation")
-  func mixedLanguagesOfferTranslation() throws {
-    let post = try FeedRowTestPosts.cachedPost(text: "hello bonjour", langs: ["en", "fr"])
+  @Test("Readable text tagged with another language stays native")
+  func mistaggedReadableTextStaysNative() throws {
+    let post = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: ["de"])
+    #expect(classify(post) == .native)
+    let mixed = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: ["en", "fr"])
+    #expect(classify(mixed) == .native)
+  }
+
+  @Test("Foreign text is hosted when its tag is readable or missing", arguments: [["en"], []])
+  func foreignTextHostsWhateverItsTag(langs: [String]) throws {
+    let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: langs)
     #expect(classify(post) == .hosted(.translationOffered))
   }
 
-  @Test("The device language decides, not the account's content languages")
-  func deviceLanguageDecidesTranslation() throws {
+  @Test("The device language and the account's content languages are both readable")
+  func readableLanguagesOfferNoTranslation() throws {
     let french = NativeFeedRowSupport.Settings(
-      isEnabled: true, deviceLanguageCode: "fr", preferredContentLanguages: ["en"],
+      isEnabled: true, deviceLanguageCode: "fr", preferredContentLanguages: ["EN"],
       showLanguageIndicators: false, showReadingTimeEstimates: false)
-    let post = try FeedRowTestPosts.cachedPost(text: "bonjour", langs: ["fr-CA"])
+    let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: ["fr-CA"])
     #expect(classify(post, settings: french) == .native)
-    let english = try FeedRowTestPosts.cachedPost(text: "hello", langs: ["en"])
-    #expect(classify(english, settings: french) == .hosted(.translationOffered))
+    let english = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: ["en"])
+    #expect(classify(english, settings: french) == .native)
   }
 
   @Test("A blank post offers no translation")

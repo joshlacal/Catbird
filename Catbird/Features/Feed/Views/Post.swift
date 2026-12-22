@@ -101,7 +101,7 @@ struct Post: View, Equatable {
     }
 
     private var resolvedTranslationSourceCode: String? {
-        PostTranslationGate.translatableSourceLanguage(
+        PostTranslationCache.shared.sourceLanguage(
             text: post.text,
             declaredLangs: sourceLanguages.compactMap { $0.baseLanguageCode?.lowercased() },
             userReadableLangs: userReadableLanguageCodes
