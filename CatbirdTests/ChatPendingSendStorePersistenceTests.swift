@@ -5,7 +5,7 @@ import Testing
 @testable import Catbird
 
 /// Thread-safe fake Keychain that records operation counts and supports simulated latency/errors.
-private final class CountingChatPendingSendKeychain: ChatPendingSendKeychain, @unchecked Sendable {
+final class CountingChatPendingSendKeychain: ChatPendingSendKeychain, @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [String: Data] = [:]
   private var storedReadCount = 0
@@ -74,14 +74,14 @@ private final class CountingChatPendingSendKeychain: ChatPendingSendKeychain, @u
 @MainActor
 @Suite("ChatPendingSendStore Async Persistence")
 struct ChatPendingSendStorePersistenceTests {
-  private func makeTempDirectory() throws -> URL {
+  func makeTempDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("catbird-pending-sends-async-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
   }
 
-  private func makeMLSSend(
+  func makeMLSSend(
     id: String,
     text: String,
     createdAt: Date = Date(timeIntervalSince1970: 1_750_000_000)
@@ -95,7 +95,7 @@ struct ChatPendingSendStorePersistenceTests {
     )
   }
 
-  private func makeBlueskySend(
+  func makeBlueskySend(
     id: String,
     text: String,
     sentAt: Date = Date(timeIntervalSince1970: 1_750_000_000)

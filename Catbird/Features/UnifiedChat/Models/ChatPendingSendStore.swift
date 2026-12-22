@@ -617,6 +617,59 @@ final class ChatPendingSendStore {
 // MARK: - Cold-Launch Hydration & Coalesced Ordered Persistence
 
 extension ChatPendingSendStore {
+  /// Marks the in-progress sends of a retired account as Not Delivered and awaits the write.
+  ///
+  /// Entries stay loaded on purpose: a send that finishes late removes its item through
+  /// `replaceBlueskyPendingSends` or `replaceMLSPendingSends`, and an unloaded account would merge
+  /// the delivered message back from disk as Not Delivered.
+  func settleInterruptedSends(accountDID: String) async {
+    let canonical = ChatPendingSendKey.canonicalAccountDID(accountDID)
+    guard !canonical.isEmpty else { return }
+    await flush(accountDID: canonical)
+
+    let failed = PersistedPendingSendState.failed(Self.coldLaunchNotDeliveredReason)
+    var changedBluesky: Set<String> = []
+    var changedMLS: Set<String> = []
+    for (key, entry) in entries where key.accountDID == canonical {
+      let bluesky = entry.blueskySends.map { send in
+        var settled = send
+        if settled.state.isStaleOnColdLaunch { settled.state = failed }
+        return settled
+      }
+      if bluesky != entry.blueskySends {
+        entry.blueskySends = bluesky
+        changedBluesky.insert(key.conversationID)
+      }
+      let mls = entry.mlsSends.map { send in
+        var settled = send
+        if settled.state.isStaleOnColdLaunch { settled.state = failed }
+        return settled
+      }
+      if mls != entry.mlsSends {
+        entry.mlsSends = mls
+        changedMLS.insert(key.conversationID)
+      }
+    }
+
+    if !changedBluesky.isEmpty {
+      if loadedBlueskyAccounts.contains(canonical) {
+        enqueueWrite(accountDID: canonical, bluesky: true, mls: false)
+      } else {
+        dirtyBlueskyConversations[canonical, default: []].formUnion(changedBluesky)
+        deferredBlueskyWriteAccounts.insert(canonical)
+      }
+    }
+    if !changedMLS.isEmpty {
+      if loadedMLSAccounts.contains(canonical) {
+        enqueueWrite(accountDID: canonical, bluesky: false, mls: true)
+      } else {
+        dirtyMLSConversations[canonical, default: []].formUnion(changedMLS)
+        deferredMLSWriteAccounts.insert(canonical)
+      }
+    }
+    await flush(accountDID: canonical)
+  }
+
   private func hasAttemptedHydration(for accountDID: String) -> Bool {
     loadedBlueskyAccounts.contains(accountDID)
       && (loadedMLSAccounts.contains(accountDID) || mlsKeyUnavailableAccounts.contains(accountDID))
