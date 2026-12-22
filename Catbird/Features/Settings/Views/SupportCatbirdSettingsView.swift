@@ -3,6 +3,7 @@ import SwiftUI
 /// Dedicated Support Catbird settings screen for optional one-time tips.
 struct SupportCatbirdSettingsView: View {
   let initialFocus: SettingsControlID?
+  @Environment(\.scenePhase) private var scenePhase
   @State private var supportStore: SupportTipStore
 
   @MainActor init(
@@ -19,8 +20,19 @@ struct SupportCatbirdSettingsView: View {
     }
     .navigationTitle(SettingsScreenID.supportCatbird.title)
     .modifier(InlineNavigationTitleModifier())
-    .task { await supportStore.loadProducts() }
-    .refreshable { await supportStore.loadProducts(forceReload: true) }
+    .task {
+      await supportStore.loadProducts()
+      await supportStore.reconcileEntitlements()
+    }
+    .refreshable {
+      await supportStore.loadProducts(forceReload: true)
+      await supportStore.reconcileEntitlements()
+    }
+    .onChange(of: scenePhase) { _, newPhase in
+      if newPhase == .active {
+        Task { await supportStore.reconcileEntitlements() }
+      }
+    }
   }
 }
 
