@@ -38,6 +38,18 @@ final class PostTranslationCache: Sendable {
     let text: String
     let declaredLangs: [String]
     let userReadableLangs: Set<String>
+
+    static func == (lhs: Key, rhs: Key) -> Bool {
+      lhs.text == rhs.text
+        && lhs.declaredLangs == rhs.declaredLangs
+        && lhs.userReadableLangs == rhs.userReadableLangs
+    }
+
+    func hash(into hasher: inout Hasher) {
+      hasher.combine(text)
+      hasher.combine(declaredLangs)
+      hasher.combine(userReadableLangs)
+    }
   }
 
   /// Two generations: when `recent` fills up it becomes `older`, and the previous `older` is
@@ -56,6 +68,7 @@ final class PostTranslationCache: Sendable {
     self.detect = detect
   }
 
+  // periphery:ignore - read by PostTranslationCacheTests.isBounded.
   var count: Int {
     storage.withLock { $0.recent.count + $0.older.count }
   }

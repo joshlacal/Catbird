@@ -113,7 +113,6 @@ extension NativeFeedRowSupport {
 // MARK: - Classification
 
 extension NativeFeedRowSupport {
-    // periphery:ignore - the classifier's entry point for tests that build CachedFeedViewPost rows.
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
   /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
   /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
