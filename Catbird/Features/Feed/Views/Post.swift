@@ -657,7 +657,8 @@ enum PostLanguageIndicators {
     /// The declared language to name under a post, or `nil` for no label.
     ///
     /// Authors often post in one language with another one's tag, so text the reader can read gets
-    /// no label. `decision` is only evaluated when a declared language is foreign.
+    /// no label, and neither does a post with no words. `decision` is only evaluated when a declared
+    /// language is foreign.
     static func labelIndex(
         declaredLangs: [String?],
         userReadableLangs: Set<String>,
@@ -667,10 +668,12 @@ enum PostLanguageIndicators {
         guard shouldShow(isEnabled: isEnabled, languageCount: declaredLangs.count),
               let index = declaredLangs.firstIndex(where: { code in
                   code.map { !userReadableLangs.contains($0) } ?? false
-              }),
-              decision() != .readable
+              })
         else { return nil }
-        return index
+        switch decision() {
+        case .readable, .wordless: return nil
+        case .translate, .undetermined: return index
+        }
     }
 }
 
@@ -878,6 +881,7 @@ enum PostTranslationGate {
     ) -> PostTranslationDecision {
         let cleaned = stripNoise(from: text)
         let letterCount = cleaned.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        guard letterCount > 0 else { return .wordless }
         guard letterCount >= 4 else { return .undetermined }
 
         let declaredPrimary = declaredLangs?

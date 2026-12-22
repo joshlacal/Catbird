@@ -54,7 +54,9 @@ struct PostTranslationGateTests {
     #expect(decide(english, "de") == .readable)
     #expect(decide("space is kinda fucked up imo", "ru") == .readable)
     #expect(decide("ok", "de") == .undetermined)
-    #expect(decide("", "de") == .undetermined)
+    for wordless in ["", " \n", "👏👏👏😭😭", "#mawile", "@josh.uno https://catbird.blue 2026"] {
+      #expect(decide(wordless, "ja") == .wordless)
+    }
     #expect(decide("Привет, как дела сегодня? Погода отличная.", "ru") == .translate(from: "ru"))
   }
 }
@@ -68,10 +70,11 @@ struct PostLanguageIndicatorsTests {
       declaredLangs: declared, userReadableLangs: ["en"], isEnabled: isEnabled, decision: decision)
   }
 
-  @Test("Names the first foreign language unless the text is readable")
+  @Test("Names the first foreign language unless the text is readable or has no words")
   func namesForeignLanguage() {
     #expect(label(["en", nil, "fr", "de"], decision: .undetermined) == 2)
     #expect(label(["fr"], decision: .readable) == nil)
+    #expect(label(["fr"], decision: .wordless) == nil)
     #expect(label(["en"], decision: .undetermined) == nil)
     #expect(label([], decision: .undetermined) == nil)
     #expect(label(["fr"], isEnabled: false, decision: .undetermined) == nil)
@@ -107,7 +110,7 @@ struct PostTranslationCacheTests {
 
   @Test(
     "Asks once for the same post, including when there is nothing to translate",
-    arguments: [PostTranslationDecision.translate(from: "fr"), .readable, .undetermined])
+    arguments: [PostTranslationDecision.translate(from: "fr"), .readable, .wordless, .undetermined])
   func detectsOnce(result: PostTranslationDecision) {
     let calls = Calls()
     let cache = makeCache(calls: calls, result: result)

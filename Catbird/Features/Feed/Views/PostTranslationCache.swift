@@ -7,6 +7,8 @@ enum PostTranslationDecision: Sendable, Equatable {
   case translate(from: String)
   /// The text is in a language the reader can read, whatever the post declares.
   case readable
+  /// There are no words to read: the text is blank, or only emoji, hashtags, mentions or links.
+  case wordless
   /// The text is too short, or its language too uncertain, to say either way.
   case undetermined
 
