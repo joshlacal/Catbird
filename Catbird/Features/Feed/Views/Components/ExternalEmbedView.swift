@@ -36,7 +36,6 @@ struct ExternalEmbedView: View {
     @State private var consentSaveFailed = false
     @Environment(\.appSettings) private var appSettings
     @Environment(AppState.self) private var appState
-    @Environment(\.openURL) private var openURL
     @Environment(\.containerViewportSize) private var containerViewportSize
     @Environment(\.displayScale) private var displayScale
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -66,6 +65,7 @@ struct ExternalEmbedView: View {
     @State private var inlineImageURL: URL?
     @State private var retryAttempt: Int = 0
 
+  // periphery:ignore - compared as a whole through Hashable
     private struct ValidationIdentity: Hashable {
         let url: URL?
         let isAllowed: Bool
@@ -74,6 +74,7 @@ struct ExternalEmbedView: View {
         let attempt: Int
     }
 
+  // periphery:ignore - compared as a whole through Hashable
     private struct ExternalModerationIdentity: Hashable {
         let uri: URI
         let labels: [ComAtprotoLabelDefs.Label]

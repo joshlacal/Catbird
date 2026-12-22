@@ -145,6 +145,7 @@ enum TrendingTopicPreviewPolicy {
     return result
   }
 
+  // periphery:ignore - entry point for the policy tests
   static func permits(_ item: AppBskyFeedDefs.FeedViewPost, context: Context) -> Bool {
     permits(item, context: context, mutedWords: context.preparedMutedWords ?? PreparedMutedWords(context.mutedWords))
   }
