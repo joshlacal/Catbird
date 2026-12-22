@@ -1,6 +1,20 @@
 import Foundation
 import Synchronization
 
+/// What language detection concluded about a post's text.
+enum PostTranslationDecision: Sendable, Equatable {
+  /// The reader cannot read the text. Translate is offered from this base language code.
+  case translate(from: String)
+  /// The text is in a language the reader can read, whatever the post declares.
+  case readable
+  /// The text is too short, or its language too uncertain, to say either way.
+  case undetermined
+
+  var sourceLanguage: String? {
+    if case .translate(let code) = self { code } else { nil }
+  }
+}
+
 /// Remembers what `PostTranslationGate` decided for a post, including "nothing to translate".
 ///
 /// Language detection takes most of a millisecond, `Post` needs the answer several times per body
@@ -11,10 +25,10 @@ final class PostTranslationCache: Sendable {
   typealias Detector =
     @Sendable (
       _ text: String, _ declaredLangs: [String], _ userReadableLangs: Set<String>
-    ) -> String?
+    ) -> PostTranslationDecision
 
   static let shared = PostTranslationCache(capacity: 1024) { text, declaredLangs, userReadableLangs in
-    PostTranslationGate.translatableSourceLanguage(
+    PostTranslationGate.decision(
       text: text, declaredLangs: declaredLangs, userReadableLangs: userReadableLangs)
   }
 
@@ -24,20 +38,11 @@ final class PostTranslationCache: Sendable {
     let userReadableLangs: Set<String>
   }
 
-  private enum Answer {
-    case translatable(from: String)
-    case notTranslatable
-
-    var sourceLanguage: String? {
-      if case .translatable(let code) = self { code } else { nil }
-    }
-  }
-
   /// Two generations: when `recent` fills up it becomes `older`, and the previous `older` is
   /// dropped. An answer still in use moves back to `recent` when it is read.
   private struct Storage {
-    var recent: [Key: Answer] = [:]
-    var older: [Key: Answer] = [:]
+    var recent: [Key: PostTranslationDecision] = [:]
+    var older: [Key: PostTranslationDecision] = [:]
   }
 
   private let generationCapacity: Int
@@ -53,25 +58,25 @@ final class PostTranslationCache: Sendable {
     storage.withLock { $0.recent.count + $0.older.count }
   }
 
-  /// The base code of the language to translate the post from, or `nil` when Translate is not offered.
-  func sourceLanguage(text: String, declaredLangs: [String], userReadableLangs: Set<String>) -> String? {
+  func decision(
+    text: String, declaredLangs: [String], userReadableLangs: Set<String>
+  ) -> PostTranslationDecision {
     let key = Key(text: text, declaredLangs: declaredLangs, userReadableLangs: userReadableLangs)
-    let known: Answer? = storage.withLock { storage in
+    let known: PostTranslationDecision? = storage.withLock { storage in
       if let answer = storage.recent[key] { return answer }
       guard let answer = storage.older.removeValue(forKey: key) else { return nil }
       insert(answer, for: key, into: &storage)
       return answer
     }
-    if let known { return known.sourceLanguage }
+    if let known { return known }
 
     // Detection runs outside the lock. Two threads may both do it for a new post; they agree.
-    let code = detect(text, declaredLangs, userReadableLangs)
-    let answer: Answer = code.map { .translatable(from: $0) } ?? .notTranslatable
+    let answer = detect(text, declaredLangs, userReadableLangs)
     storage.withLock { insert(answer, for: key, into: &$0) }
-    return code
+    return answer
   }
 
-  private func insert(_ answer: Answer, for key: Key, into storage: inout Storage) {
+  private func insert(_ answer: PostTranslationDecision, for key: Key, into storage: inout Storage) {
     if storage.recent.count >= generationCapacity, storage.recent[key] == nil {
       storage.older = storage.recent
       storage.recent = [:]

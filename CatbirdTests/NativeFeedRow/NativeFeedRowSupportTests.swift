@@ -460,6 +460,17 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .native, "with indicators off the blank post shows nothing")
   }
 
+  @Test("Readable text shows no indicator for a foreign tag", arguments: [["de"], ["en", "fr"]])
+  func readableTextShowsNoIndicator(langs: [String]) throws {
+    let indicators = NativeFeedRowSupport.Settings(
+      isEnabled: true, deviceLanguageCode: "en", preferredContentLanguages: ["en"],
+      showLanguageIndicators: true, showReadingTimeEstimates: false)
+    let post = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: langs)
+    #expect(classify(post, settings: indicators) == .native)
+    let tooShort = try FeedRowTestPosts.cachedPost(text: "ok", langs: langs)
+    #expect(classify(tooShort, settings: indicators) == .hosted(.languageIndicator))
+  }
+
   @Test("A language the account reads shows no indicator")
   func preferredLanguageShowsNoIndicator() throws {
     let indicators = NativeFeedRowSupport.Settings(
