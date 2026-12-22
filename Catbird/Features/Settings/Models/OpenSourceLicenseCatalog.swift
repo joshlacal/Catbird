@@ -16,14 +16,14 @@ struct OpenSourceLicense: Identifiable, Hashable, Sendable {
 enum OpenSourceLicenseCatalog {
   static let all: [OpenSourceLicense] = [
     OpenSourceLicense(name: "AdaptiveGlyphKit", author: "Josh LaCalamito", version: "0.1.0", url: URL(string: "https://github.com/joshlacal/AdaptiveGlyphKit")!, license: "MIT", text: text0),
-    OpenSourceLicense(name: "EmojiKit", author: "Daniel Saidi", version: "2.5.0", url: URL(string: "https://github.com/danielsaidi/EmojiKit")!, license: "MIT", text: text1),
+    OpenSourceLicense(name: "EmojiKit", author: "Daniel Saidi", version: "3.1.0", url: URL(string: "https://github.com/danielsaidi/EmojiKit")!, license: "MIT", text: text1),
     OpenSourceLicense(name: "GRDB", author: "Gwendal Roué", version: "7.11.1", url: URL(string: "https://github.com/groue/GRDB.swift")!, license: "MIT", text: text2),
-    OpenSourceLicense(name: "Mantis", author: "Yingtao Guo", version: "1.9.0", url: URL(string: "https://github.com/guoyingtao/Mantis")!, license: "MIT", text: text3),
-    OpenSourceLicense(name: "Nuke", author: "Alexander Grebenyuk", version: "12.9.0", url: URL(string: "https://github.com/kean/Nuke")!, license: "MIT", text: text4),
+    OpenSourceLicense(name: "Mantis", author: "Yingtao Guo", version: "3.1.1", url: URL(string: "https://github.com/guoyingtao/Mantis")!, license: "MIT", text: text3),
+    OpenSourceLicense(name: "Nuke", author: "Alexander Grebenyuk", version: "14.0.2", url: URL(string: "https://github.com/kean/Nuke")!, license: "MIT", text: text4),
     OpenSourceLicense(name: "Petrel", author: "Josh LaCalamito", version: nil, url: URL(string: "https://github.com/joshlacal/Petrel")!, license: "MIT", text: text5),
     OpenSourceLicense(name: "Pkl Swift", author: "Apple Inc.", version: "0.10.0", url: URL(string: "https://github.com/apple/pkl-swift")!, license: "Apache 2.0", text: text6),
     OpenSourceLicense(name: "SemanticVersion", author: "Swift Package Index", version: "0.5.3", url: URL(string: "https://github.com/SwiftPackageIndex/SemanticVersion")!, license: "Apache 2.0", text: text7),
-    OpenSourceLicense(name: "Sentry", author: "Sentry", version: "8.58.4", url: URL(string: "https://github.com/getsentry/sentry-cocoa")!, license: "MIT", text: text8),
+    OpenSourceLicense(name: "Sentry", author: "Sentry", version: "9.37.1", url: URL(string: "https://github.com/getsentry/sentry-cocoa")!, license: "MIT", text: text8),
     OpenSourceLicense(name: "SQLCipher.swift", author: "Zetetic", version: "4.21.0", url: URL(string: "https://github.com/sqlcipher/SQLCipher.swift")!, license: "BSD", text: text9),
     OpenSourceLicense(name: "Swift ASN.1", author: "Apple Inc.", version: "1.7.4", url: URL(string: "https://github.com/apple/swift-asn1")!, license: "Apache 2.0", text: text10),
     OpenSourceLicense(name: "Swift Async DNS Resolver", author: "Apple Inc.", version: "0.8.1", url: URL(string: "https://github.com/apple/swift-async-dns-resolver")!, license: "Apache 2.0", text: text11),

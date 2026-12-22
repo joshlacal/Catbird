@@ -538,11 +538,12 @@ enum TrendingTopicImageRequests {
 
   static func identity(_ request: ImageRequest) -> Identity {
     let resource = request.urlRequest
-    return Identity(imageID: request.imageId,
+    return Identity(
+      imageID: request.imageID,
       cachePolicy: resource?.cachePolicy ?? .useProtocolCachePolicy,
       allowsCellularAccess: resource?.allowsCellularAccess ?? true,
-      scale: (request.userInfo[.scaleKey] as? NSNumber)?.floatValue ?? 1,
-      thumbnail: request.userInfo[.thumbnailKey] as? ImageRequest.ThumbnailOptions,
+      scale: Float(request.scale),
+      thumbnail: request.thumbnail,
       options: request.options, processors: request.processors.map(\.hashableIdentifier))
   }
 

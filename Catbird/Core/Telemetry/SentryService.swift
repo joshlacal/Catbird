@@ -40,11 +40,8 @@ enum SentryService {
 
         // GlitchTip receives minimized failure reports, without session/performance envelopes.
         options.tracesSampleRate = 0
-        options.profilesSampleRate = 0
         options.enableAutoPerformanceTracing = false
-        options.enablePerformanceV2 = false
         options.enablePersistingTracesWhenCrashing = false
-        options.enableAppLaunchProfiling = false
         options.enableAutoSessionTracking = false
         options.enableWatchdogTerminationTracking = false
         options.enableAutoBreadcrumbTracking = false
@@ -199,7 +196,7 @@ enum SentryService {
         event.user = nil
         event.breadcrumbs = event.breadcrumbs?.map { redactBreadcrumb($0) }
         event.exceptions?.forEach { exception in
-            exception.value = redactingAccountIdentifiers(exception.value)
+        exception.value = exception.value.map { redactingAccountIdentifiers($0) }
         }
         if let request = event.request {
             if let url = request.url {

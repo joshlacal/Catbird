@@ -74,7 +74,7 @@ actor ImageLoadingManager {
         var sized: [ImageRequest] = []
         var raw: [ImageRequest] = []
         for req in requests {
-            if !req.processors.isEmpty || req.userInfo[.thumbnailKey] != nil {
+      if !req.processors.isEmpty || req.thumbnail != nil {
                 sized.append(req)
             } else {
                 raw.append(req)
@@ -144,37 +144,18 @@ actor ImageLoadingManager {
         config.dataCachePolicy = .storeOriginalData
         config.isTaskCoalescingEnabled = true
 
-        let decodingQueue = OperationQueue()
-        decodingQueue.name = "blue.catbird.nuke.decoding"
-        decodingQueue.qualityOfService = .userInitiated
-        decodingQueue.maxConcurrentOperationCount = 2
-        config.imageDecodingQueue = decodingQueue
+    config.imageDecodingQueue = TaskQueue(maxConcurrentTaskCount: 2)
+    config.imageEncodingQueue = TaskQueue(maxConcurrentTaskCount: 1)
+    config.imageProcessingQueue = TaskQueue(maxConcurrentTaskCount: 2)
 
-        let encodingQueue = OperationQueue()
-        encodingQueue.name = "blue.catbird.nuke.encoding"
-        encodingQueue.qualityOfService = .utility
-        encodingQueue.maxConcurrentOperationCount = 1
-        config.imageEncodingQueue = encodingQueue
-
-        let processingQueue = OperationQueue()
-        processingQueue.name = "blue.catbird.nuke.processing"
-        processingQueue.qualityOfService = .userInitiated
-        processingQueue.maxConcurrentOperationCount = 2
-        config.imageProcessingQueue = processingQueue
-
-        // Force bitmap decompression off the main thread at `.utility` QoS so CoreAnimation
-        // never decodes JPEGs/WebPs during an 8.33ms 120Hz commit and decompression never
-        // preempts main-thread frame rendering or `.userInitiated` row preparation.
+    // Force bitmap decompression off the main thread so CoreAnimation never decodes
+    // JPEGs/WebPs during an 8.33ms 120Hz commit.
         #if canImport(UIKit)
         config.isDecompressionEnabled = true
       #if os(iOS) || os(tvOS) || os(visionOS)
         config.isUsingPrepareForDisplay = true
       #endif
-        let decompressionQueue = OperationQueue()
-        decompressionQueue.name = "blue.catbird.nuke.decompression"
-        decompressionQueue.qualityOfService = .utility
-        decompressionQueue.maxConcurrentOperationCount = 2
-        config.imageDecompressingQueue = decompressionQueue
+      config.imageDecompressingQueue = TaskQueue(maxConcurrentTaskCount: 2)
         #endif
 
         config.isStoringPreviewsInMemoryCache = true
@@ -183,7 +164,7 @@ actor ImageLoadingManager {
         let defaultMakeDecoder = config.makeImageDecoder
         config.makeImageDecoder = { context in
             guard let base = defaultMakeDecoder(context) else { return nil }
-      let isThumbnail = context.request.userInfo[.thumbnailKey] != nil
+      let isThumbnail = context.request.thumbnail != nil
       return SignpostingImageDecoder(base: base, prepareThumbnailForDisplay: isThumbnail)
         }
 
@@ -193,7 +174,7 @@ actor ImageLoadingManager {
 
 /// Wraps Nuke's active decoder with a zero-PII `os_signpost` interval so Instruments tracks
 /// off-main image decode and ImageIO thumbnail downsampling alongside row configuration and layout.
-/// For `.thumbnailKey` requests (which Nuke marks `.isThumbnailKey` and skips on `imageDecompressingQueue`),
+/// For `.thumbnail` requests (which Nuke skips on `imageDecompressingQueue`),
 /// prepares the downsampled bitmap for display off the main thread via `UIImage.preparingForDisplay()`
 /// so CoreAnimation never performs `CGSImageData DepthMismatch` pixel conversion during commits.
 private struct SignpostingImageDecoder: ImageDecoding {
@@ -204,8 +185,6 @@ private struct SignpostingImageDecoder: ImageDecoding {
         self.base = base
     self.prepareThumbnailForDisplay = prepareThumbnailForDisplay
     }
-
-    var isAsynchronous: Bool { base.isAsynchronous }
 
     func decode(_ data: Data) throws -> ImageContainer {
         let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
@@ -272,11 +251,12 @@ extension ImageLoadingManager {
             priority = .low
         }
 
-        return ImageRequest(
-            url: url,
-            priority: priority,
-            userInfo: [.thumbnailKey: options]
-        )
+    var request = ImageRequest(
+      url: url,
+      priority: priority
+    )
+    request.thumbnail = options
+    return request
     }
 
     /// Create a request with optimized caching key for the given size
