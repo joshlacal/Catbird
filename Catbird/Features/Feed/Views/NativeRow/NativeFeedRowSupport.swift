@@ -46,7 +46,7 @@ enum NativeFeedRowSupport: Equatable {
     let preferredContentLanguages: Set<String>
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
-    fileprivate let readableLanguages: Set<String>
+      fileprivate let readableLanguages: Set<String>
 
     init(
       isEnabled: Bool,
@@ -60,7 +60,7 @@ enum NativeFeedRowSupport: Equatable {
       self.preferredContentLanguages = preferredContentLanguages
       self.showLanguageIndicators = showLanguageIndicators
       self.showReadingTimeEstimates = showReadingTimeEstimates
-      self.readableLanguages = Set((preferredContentLanguages + [deviceLanguageCode]).map { $0.lowercased() })
+        self.readableLanguages = Set((preferredContentLanguages + [deviceLanguageCode]).map { $0.lowercased() })
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
@@ -253,12 +253,12 @@ extension NativeFeedRowSupport {
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
     if hasCustomFacet(feedPost) { return .customFacet }
 
-    let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
-    if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
-      return .translationOffered
-    }
-    if showsLanguageIndicator(text: feedPost.text, languages: languages, settings: settings) {
-      return .languageIndicator
+      let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
+      if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
+        return .translationOffered
+      }
+      if showsLanguageIndicator(text: feedPost.text, languages: languages, settings: settings) {
+        return .languageIndicator
     }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
@@ -477,30 +477,30 @@ extension NativeFeedRowSupport {
     author.viewer?.blockedBy == true
   }
 
-  /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
-  /// the button cannot disagree. The language comes from the text itself, so an
-  /// untagged or mistagged post is judged by what it says.
-  private static func translationDecision(
-    text: String, languages: [String?], settings: Settings
-  ) -> PostTranslationDecision {
-    PostTranslationCache.shared.decision(
-      text: text,
-      declaredLangs: languages.compactMap { $0 },
-      userReadableLangs: settings.readableLanguages
-    )
+    /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
+    /// the button cannot disagree. The language comes from the text itself, so an
+    /// untagged or mistagged post is judged by what it says.
+    private static func translationDecision(
+      text: String, languages: [String?], settings: Settings
+    ) -> PostTranslationDecision {
+      PostTranslationCache.shared.decision(
+        text: text,
+        declaredLangs: languages.compactMap { $0 },
+        userReadableLangs: settings.readableLanguages
+      )
   }
 
-  /// `Post.indicatorLanguage`: a declared language the account does not read, on text it may not
-  /// be able to read either.
-  private static func showsLanguageIndicator(
-    text: String, languages: [String?], settings: Settings
-  ) -> Bool {
-    PostLanguageIndicators.labelIndex(
-      declaredLangs: languages,
-      userReadableLangs: settings.readableLanguages,
-      isEnabled: settings.showLanguageIndicators,
-      decision: translationDecision(text: text, languages: languages, settings: settings)
-    ) != nil
+    /// `Post.indicatorLanguage`: a declared language the account does not read, on text it may not
+    /// be able to read either.
+    private static func showsLanguageIndicator(
+      text: String, languages: [String?], settings: Settings
+    ) -> Bool {
+      PostLanguageIndicators.labelIndex(
+        declaredLangs: languages,
+        userReadableLangs: settings.readableLanguages,
+        isEnabled: settings.showLanguageIndicators,
+        decision: translationDecision(text: text, languages: languages, settings: settings)
+      ) != nil
   }
 }
 #endif
