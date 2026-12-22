@@ -16,15 +16,22 @@ struct ComposerKeyboardMenuButton: View {
   @State private var menu = KeyboardMenuController()
   @State private var isOpen = false
 
-  @Environment(\.catbirdTheme) private var theme
-  @Environment(\.fontManager) private var fontManager
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.fontManager) private var fontManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-  private static var glyphName: String { "paperclip" }
-
-  var body: some View {
-    Button(action: toggle) {
-      CatbirdIconCircleLabel(systemImage: Self.glyphName, kind: .glass, size: .lg)
+    private var buttonSize: CatbirdButtonSize {
+      dynamicTypeSize.isAccessibilitySize ? .md : .lg
     }
+
+    private static var glyphName: String { "paperclip" }
+
+    var body: some View {
+      Button(action: toggle) {
+        CatbirdIconCircleLabel(systemImage: Self.glyphName, kind: .glass, size: buttonSize)
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+          .contentShape(Circle())
+      }
     .buttonStyle(.plain)
     // The button becomes the panel: it steps aside while the panel is open.
     .opacity(isOpen ? 0 : 1)
@@ -44,8 +51,8 @@ struct ComposerKeyboardMenuButton: View {
   private func toggle() {
     menu.toggle(
       sections: sections,
-      glyph: Image(systemName: Self.glyphName)
-        .appFont(size: CatbirdButtonSize.lg.iconGlyphSize, weight: .semibold, relativeTo: .body)
+        glyph: Image(systemName: Self.glyphName)
+          .appFont(size: buttonSize.iconGlyphSize, weight: .semibold, relativeTo: .body)
         .foregroundStyle(theme.text(.primary)),
       theme: theme,
       fontManager: fontManager,

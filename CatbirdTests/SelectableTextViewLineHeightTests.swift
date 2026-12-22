@@ -1,7 +1,8 @@
 #if os(iOS)
-import Testing
-import UIKit
-@testable import Catbird
+  import SwiftUI
+  import Testing
+  import UIKit
+  @testable import Catbird
 
 /// The thread's main post draws in a `UITextView`. At Tight its lines have a constant line height,
 /// shorter than the font's, and the text view must still hold the first line's accents and emoji
@@ -146,5 +147,36 @@ struct SelectableTextViewLineHeightTests {
     #expect(uninsetTop > uninsetExpectedTop + 1,
       "without the inset the first line should be clipped: drawn from row \(uninsetTop), its ink from \(uninsetExpectedTop)")
   }
+
+    @Test("Emoji-only posts preserve 3x enlargement and font family under default Dynamic Type cap")
+    func emojiOnlyPreservesThreeXEnlargementUnderDefaultCap() {
+      let manager = FontManager()
+      manager.applyFontSettings(
+        fontStyle: "monospaced",
+        fontSize: "default",
+        lineSpacing: "normal",
+        letterSpacing: "normal",
+        dynamicTypeEnabled: true,
+        maxDynamicTypeSize: "accessibility1",
+        notify: false
+      )
+      let baseFont = SelectableTextView.resolvedFont(
+        fontManager: manager,
+        baseSize: Typography.Size.body,
+        weight: .regular,
+        textStyle: .body,
+        isEmojiOnly: false
+      )
+      let emojiFont = SelectableTextView.resolvedFont(
+        fontManager: manager,
+        baseSize: Typography.Size.body,
+        weight: .regular,
+        textStyle: .body,
+        isEmojiOnly: true
+      )
+      #expect(abs(emojiFont.pointSize - baseFont.pointSize * 3) < 0.01)
+      #expect(emojiFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+      #expect(baseFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+    }
 }
 #endif

@@ -83,6 +83,7 @@ struct CommunityStandardsAgreementView: View {
   var declineTitle: LocalizedStringKey = "Cancel"
   let onAgree: () -> Void
   let onCancel: () -> Void
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   var body: some View {
     NavigationStack {
@@ -118,14 +119,20 @@ struct CommunityStandardsAgreementView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
       }
-      .safeAreaInset(edge: .bottom) {
+      .safeAreaInset(edge: .bottom, spacing: 0) {
         Button(action: onAgree) {
           Text("Agree")
         }
         .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-        .padding()
         .accessibilityIdentifier("agreement.agree")
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(catbirdTheme.surface(.canvas))
+        .overlay(alignment: .top) {
+          Divider()
+        }
       }
+      .background(catbirdTheme.surface(.canvas))
       .navigationTitle("Community Standards")
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)

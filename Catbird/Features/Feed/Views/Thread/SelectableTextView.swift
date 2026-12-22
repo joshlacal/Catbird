@@ -418,24 +418,31 @@ struct SelectableTextView: UIViewRepresentable {
   ) -> (text: NSAttributedString, linePlacement: AppLineHeightPlacement?) {
     let nsAttributedString = NSMutableAttributedString(attributedString)
     
-    // Calculate effective font size
-    let baseSize = textSize ?? Typography.Size.body
-    let effectiveSize = isEmojiOnly ? baseSize * 3 : baseSize
-    let scaledSize = dynamicTypeScaledSize(fontManager.scaledSize(effectiveSize))
-    
-    // Create default font with FontManager integration
-    let defaultFont = createUIFont(size: scaledSize, weight: textWeight, design: textDesign)
-    
-    // Enumerate existing attributes and preserve formatting while updating font sizes
-    nsAttributedString.enumerateAttributes(in: NSRange(location: 0, length: nsAttributedString.length), options: []) { attributes, range, _ in
-      var newAttributes = attributes
-      
-      // Update font while preserving weight/traits if they exist
-      if let existingFont = attributes[.font] as? UIFont {
-        // Preserve existing font traits (bold, italic, etc.) but update size
-        let newFont = existingFont.withSize(scaledSize)
-        newAttributes[.font] = newFont
-      } else {
+      // Calculate effective font size: resolve the capped body font first so emoji-only
+      // posts keep their 3x enlargement instead of clamping to the Dynamic Type cap.
+      let baseSize = textSize ?? Typography.Size.body
+      let defaultFont = Self.resolvedFont(
+        fontManager: fontManager,
+        baseSize: baseSize,
+        weight: textWeight,
+        textStyle: uiTextStyle,
+        isEmojiOnly: isEmojiOnly
+      )
+
+      // Enumerate existing attributes and preserve formatting while updating font family and size
+      let fullRange = NSRange(location: 0, length: nsAttributedString.length)
+      nsAttributedString.enumerateAttributes(in: fullRange, options: []) { attributes, range, _ in
+        var newAttributes = attributes
+
+        // Preserve existing font traits (bold, italic, etc.) while applying the chosen app font
+        if let existingFont = attributes[.font] as? UIFont {
+          let traits = existingFont.fontDescriptor.symbolicTraits
+          if let descriptor = defaultFont.fontDescriptor.withSymbolicTraits(traits) {
+            newAttributes[.font] = UIFont(descriptor: descriptor, size: defaultFont.pointSize)
+          } else {
+            newAttributes[.font] = defaultFont
+          }
+        } else {
         // No existing font, use default
         newAttributes[.font] = defaultFont
       }
@@ -446,7 +453,7 @@ struct SelectableTextView: UIViewRepresentable {
     // Apply line spacing and paragraph style
     let linePlacement = fontManager.lineHeightFactor.map { AppLineHeightPlacement.resolve(font: defaultFont, factor: $0) }
     let paragraphStyle = NSMutableParagraphStyle()
-    paragraphStyle.lineSpacing = fontManager.getLineSpacing(for: scaledSize) * lineSpacing
+      paragraphStyle.lineSpacing = fontManager.getLineSpacing(for: defaultFont.pointSize) * lineSpacing
     linePlacement?.apply(to: paragraphStyle)
     paragraphStyle.lineBreakMode = .byWordWrapping
     paragraphStyle.alignment = .natural
@@ -459,18 +466,6 @@ struct SelectableTextView: UIViewRepresentable {
     return (nsAttributedString, linePlacement)
   }
   
-  /// Applies the system text size on top of the in-app size setting, so this
-  /// text scales with Dynamic Type like the rest of the thread.
-  private func dynamicTypeScaledSize(_ size: CGFloat) -> CGFloat {
-    guard fontManager.dynamicTypeEnabled else { return size }
-    var category = UIContentSizeCategory(dynamicTypeSize)
-    if let limit = fontManager.dynamicTypeLimit?.uiContentSizeCategory, category > limit {
-      category = limit
-    }
-    let traits = UITraitCollection(preferredContentSizeCategory: category)
-    return UIFontMetrics(forTextStyle: uiTextStyle).scaledValue(for: size, compatibleWith: traits)
-  }
-
   private var uiTextStyle: UIFont.TextStyle {
     switch textStyle {
     case .largeTitle: return .largeTitle
@@ -487,35 +482,35 @@ struct SelectableTextView: UIViewRepresentable {
     }
   }
 
-  private func createUIFont(size: CGFloat, weight: Font.Weight, design: Font.Design) -> UIFont {
-    let fontWeight: UIFont.Weight
-    switch weight {
-    case .ultraLight: fontWeight = .ultraLight
-    case .thin: fontWeight = .thin  
-    case .light: fontWeight = .light
-    case .regular: fontWeight = .regular
-    case .medium: fontWeight = .medium
-    case .semibold: fontWeight = .semibold
-    case .bold: fontWeight = .bold
-    case .heavy: fontWeight = .heavy
-    case .black: fontWeight = .black
-    default: fontWeight = .regular
+    static func resolvedFont(
+      fontManager: FontManager,
+      baseSize: CGFloat,
+      weight: Font.Weight,
+      textStyle: UIFont.TextStyle,
+      isEmojiOnly: Bool
+    ) -> UIFont {
+      let cappedFont = AppUIFont.font(
+        fontManager,
+        size: baseSize,
+        weight: uiFontWeight(for: weight),
+        textStyle: textStyle
+      )
+      return isEmojiOnly ? cappedFont.withSize(cappedFont.pointSize * 3) : cappedFont
     }
-    
-    let fontDesign: UIFontDescriptor.SystemDesign
-    switch design {
-    case .default: fontDesign = .default
-    case .serif: fontDesign = .serif
-    case .monospaced: fontDesign = .monospaced
-    case .rounded: fontDesign = .rounded
-    default: fontDesign = .default
+
+    private static func uiFontWeight(for weight: Font.Weight) -> UIFont.Weight {
+      switch weight {
+      case .ultraLight: .ultraLight
+      case .thin: .thin
+      case .light: .light
+      case .regular: .regular
+      case .medium: .medium
+      case .semibold: .semibold
+      case .bold: .bold
+      case .heavy: .heavy
+      case .black: .black
+      default: .regular
+      }
     }
-    
-    if let descriptor = UIFont.systemFont(ofSize: size, weight: fontWeight).fontDescriptor.withDesign(fontDesign) {
-      return UIFont(descriptor: descriptor, size: size)
-    }
-    
-    return UIFont.systemFont(ofSize: size, weight: fontWeight)
-  }
 }
 #endif
