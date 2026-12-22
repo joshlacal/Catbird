@@ -16,16 +16,16 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.8.0"),
-    .package(url: "https://github.com/kean/Nuke.git", from: "14.0.1"),
-    .package(url: "https://github.com/getsentry/sentry-cocoa", from: "9.37.1"),
-    .package(url: "https://github.com/guoyingtao/Mantis", from: "3.1.1"),
+    .package(url: "https://github.com/kean/Nuke.git", from: "12.8.0"),
+    .package(url: "https://github.com/getsentry/sentry-cocoa", from: "8.56.1"),
+    .package(url: "https://github.com/guoyingtao/Mantis", from: "1.7.5"),
     .package(url: "https://github.com/joshlacal/CatbirdBrand.git", from: "0.2.1"),
     .package(
       url: "https://github.com/joshlacal/BluemojiKit",
       revision: "b816b25fdcbed70359979f1ae57ef6e7843334e9"
     ),
     .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.4"),
-    .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "3.1.0"),
+    .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "2.2.1"),
     .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.20.0")
   ],
   targets: [
