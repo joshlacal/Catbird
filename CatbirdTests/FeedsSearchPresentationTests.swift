@@ -1005,10 +1005,61 @@ private final class PresentationHost {
 
   /// One rendered line whose painted ink a capture measures: Vision reads it as one of `readings`
   /// (compared normalized), drawn in `foreground`.
-  struct InkTarget {
+    /// `InkTarget` values are immutable data passed across isolation to run Vision off `@MainActor`.
+    struct InkTarget: Sendable {
     let readings: [String]
     let foreground: InkForeground
   }
+
+    private struct OCRResult: Sendable {
+      let lines: [Line]
+      let measuredWordRect: CGRect?
+      let inkSeeds: [(text: String, rect: CGRect)]
+    }
+
+    nonisolated private static func recognizeText(
+      in cgImage: CGImage,
+      pointSize: CGSize,
+      measuringWord: String?,
+      inkTarget: InkTarget?
+    ) throws -> OCRResult {
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      request.recognitionLanguages = ["en-US"]
+      request.usesLanguageCorrection = false
+      try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+      var measuredWordRect: CGRect?
+      var inkSeeds: [(text: String, rect: CGRect)] = []
+      let lines = (request.results ?? []).compactMap { observation -> Line? in
+        guard let candidate = observation.topCandidates(1).first else { return nil }
+        let text = candidate.string
+        let bounds = observation.boundingBox
+        let rect = CGRect(
+          x: bounds.minX * pointSize.width,
+          y: (1 - bounds.maxY) * pointSize.height,
+          width: bounds.width * pointSize.width,
+          height: bounds.height * pointSize.height
+        )
+        if let inkTarget,
+          inkTarget.readings.contains(where: { Self.normalized($0) == Self.normalized(text) })
+        {
+          inkSeeds.append((text, rect))
+        }
+        if let measuringWord, let range = text.range(of: measuringWord),
+          let word = try? candidate.boundingBox(for: range)
+        {
+          let wordBounds = word.boundingBox
+          measuredWordRect = CGRect(
+            x: wordBounds.minX * pointSize.width,
+            y: (1 - wordBounds.maxY) * pointSize.height,
+            width: wordBounds.width * pointSize.width,
+            height: wordBounds.height * pointSize.height
+          )
+        }
+        return Line(text: text, rect: rect)
+      }
+      return OCRResult(lines: lines, measuredWordRect: measuredWordRect, inkSeeds: inkSeeds)
+    }
 
   private struct InkFailure: Error, CustomStringConvertible {
     let description: String
@@ -1186,6 +1237,7 @@ private final class PresentationHost {
     var inkError = ""
     repeat {
       try await Task.sleep(for: .milliseconds(80))
+        await Task.yield()
       window.layoutIfNeeded()
       controller.view.layoutIfNeeded()
       let format = UIGraphicsImageRendererFormat()
@@ -1199,43 +1251,29 @@ private final class PresentationHost {
       }
       png = image.pngData() ?? Data()
       do {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: try #require(image.cgImage), options: [:]).perform([request])
-        var measuredWordRect: CGRect?
-        var inkSeeds: [(text: String, rect: CGRect)] = []
-        receipt = Receipt(lines: (request.results ?? []).compactMap { observation in
-          guard let candidate = observation.topCandidates(1).first else { return nil }
-          let text = candidate.string
-          if let inkTarget, inkTarget.readings.contains(where: { Self.normalized($0) == Self.normalized(text) }) {
-            // Each target renders on one otherwise empty line.
-            // Do not accept an observation that also includes unrelated content.
-            let bounds = observation.boundingBox
-            inkSeeds.append((text, CGRect(x: bounds.minX * image.size.width, y: (1 - bounds.maxY) * image.size.height,
-              width: bounds.width * image.size.width, height: bounds.height * image.size.height)))
-          }
-          if let measuringWord, let range = text.range(of: measuringWord),
-            let word = try? candidate.boundingBox(for: range) {
-            let bounds = word.boundingBox
-            measuredWordRect = CGRect(x: bounds.minX * image.size.width, y: (1 - bounds.maxY) * image.size.height,
-              width: bounds.width * image.size.width, height: bounds.height * image.size.height)
-          }
-          let bounds = observation.boundingBox
-          return Line(text: text, rect: CGRect(x: bounds.minX * image.size.width,
-            y: (1 - bounds.maxY) * image.size.height, width: bounds.width * image.size.width, height: bounds.height * image.size.height))
-        })
-        receipt.measuredWordRect = measuredWordRect
+          let cgImage = try #require(image.cgImage)
+          let pointSize = image.size
+          // Run Vision off @MainActor so CoreML/ANE inference cannot starve CA commits or scroll layout.
+          let ocr = try await Task.detached(priority: .userInitiated) {
+            try Self.recognizeText(
+              in: cgImage,
+              pointSize: pointSize,
+              measuringWord: measuringWord,
+              inkTarget: inkTarget
+            )
+          }.value
+          receipt = Receipt(lines: ocr.lines)
+          receipt.measuredWordRect = ocr.measuredWordRect
         if let inkTarget {
           inkError = ""
-          if inkSeeds.count == 1 {
+            if ocr.inkSeeds.count == 1 {
             do {
               receipt.measuredTextInk = try Self.measureTextInk(
-                image: image, text: inkSeeds[0].text, seed: inkSeeds[0].rect, foreground: inkTarget.foreground)
+                  image: image, text: ocr.inkSeeds[0].text,
+                  seed: ocr.inkSeeds[0].rect, foreground: inkTarget.foreground)
             } catch { inkError = String(describing: error) }
           } else {
-            inkError = "Expected one complete text observation; found \(inkSeeds.count)"
+              inkError = "Expected one complete text observation; found \(ocr.inkSeeds.count)"
           }
         }
       } catch { errorText = String(describing: error) }

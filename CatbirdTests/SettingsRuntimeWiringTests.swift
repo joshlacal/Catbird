@@ -418,11 +418,13 @@ struct SettingsRuntimeWiringTests {
     #expect(accountSource.contains("rawValue: \"account.handle\""))
   }
 
-  @Test("Launch account Settings offers web options without native status actions")
+  @Test("Launch account Settings wires intentional deactivation and in-app deletion without legacy status editors")
   func accountDeactivationWiring() throws {
     let source = try settingsSource(named: "AccountSecuritySettingsView.swift")
 
-    #expect(!source.contains("Button(\"Deactivate Account\""))
+    #expect(source.contains("Button(\"Deactivate Account\""))
+    #expect(source.contains("rawValue: \"account.deactivate\""))
+    #expect(source.contains("AccountDeletionCoordinator.deactivateHostedAccount("))
     #expect(!source.contains("Text(\"Reactivate Account\""))
     #expect(!source.contains("emailSection"))
     #expect(!source.contains("isShowingEmailSheet"))

@@ -1,9 +1,10 @@
-import Foundation
 import CatbirdMLS
 import CatbirdMLSCore
-import os
+import Foundation
+import Petrel
 import SwiftData
 import Testing
+import os
 @testable import Catbird
 
 
@@ -87,8 +88,39 @@ struct AccountDeletionCoordinatorTests {
     #expect(try context.fetch(preservedDraftDesc).count == 1)
   }
 
-  private final class DirectPDSMockURLProtocol: URLProtocol {
-    nonisolated(unsafe) static var handler: ((URLRequest, Data) throws -> (Int, Data))?
+  private struct NoOpCircleAccountErasureTransport: CircleAccountErasureTransport {
+    func grantedSpaceTypes() async throws -> Set<String>? { [] }
+    func listSpaces(
+      spaceType: String, cursor: String?
+    ) async throws -> (spaces: [SpaceRef], cursor: String?) { ([], nil) }
+    func deleteSpace(_ space: SpaceRef) async throws {}
+    func clearRecords(space: SpaceRef, repo: String) async throws {}
+  }
+
+  private final class DirectPDSMockURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let testIDHeader = "X-Catbird-DirectPDS-Test-ID"
+    private static let handlers = OSAllocatedUnfairLock(
+      initialState: [String: @Sendable (URLRequest, Data) throws -> (Int, Data)]()
+    )
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    static func makeSession(
+      handler: @escaping @Sendable (URLRequest, Data) throws -> (Int, Data)
+    ) -> (session: URLSession, testID: String) {
+      let testID = UUID().uuidString
+      handlers.withLock { $0[testID] = handler }
+      let config = URLSessionConfiguration.ephemeral
+      config.httpCookieStorage = nil
+      config.urlCache = nil
+      config.urlCredentialStorage = nil
+      config.httpAdditionalHeaders = [testIDHeader: testID]
+      config.protocolClasses = [DirectPDSMockURLProtocol.self]
+      return (URLSession(configuration: config), testID)
+    }
+
+    static func unregister(testID: String) {
+      handlers.withLock { _ = $0.removeValue(forKey: testID) }
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -109,13 +141,18 @@ struct AccountDeletionCoordinatorTests {
     }
 
     override func startLoading() {
-      guard let handler = Self.handler else {
+      guard !cancelled.withLock({ $0 }) else { return }
+      let handler = request.value(forHTTPHeaderField: Self.testIDHeader).flatMap { testID in
+        Self.handlers.withLock { $0[testID] }
+      }
+      guard let handler else {
         client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
         return
       }
       do {
         let body = Self.readBody(request)
         let (status, responseData) = try handler(request, body)
+        guard !cancelled.withLock({ $0 }) else { return }
         let response = HTTPURLResponse(
           url: request.url ?? URL(string: "https://pds.example")!,
           statusCode: status,
@@ -129,11 +166,14 @@ struct AccountDeletionCoordinatorTests {
         client?.urlProtocol(self, didLoad: responseData)
         client?.urlProtocolDidFinishLoading(self)
       } catch {
+        guard !cancelled.withLock({ $0 }) else { return }
         client?.urlProtocol(self, didFailWithError: error)
       }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+      cancelled.withLock { $0 = true }
+    }
   }
 
   private final class InMemoryPendingErasureStore: PendingLabyrinthErasureStoring, @unchecked Sendable {
@@ -158,22 +198,14 @@ struct AccountDeletionCoordinatorTests {
     let targetDID = "did:plc:a3a4hosteddelete01"
     let pdsURL = URL(string: "https://morel.us-east.host.bsky.network")!
     let pendingStore = InMemoryPendingErasureStore()
+    let circleTransport = NoOpCircleAccountErasureTransport()
 
-    let config = URLSessionConfiguration.ephemeral
-    config.httpCookieStorage = nil
-    config.urlCache = nil
-    config.urlCredentialStorage = nil
-    config.protocolClasses = [DirectPDSMockURLProtocol.self]
-    let mockSession = URLSession(configuration: config)
-    defer { mockSession.finishTasksAndInvalidate() }
-    let directClient = PDSDirectDeletionClient(session: mockSession)
-
-    var events: [String] = []
-    DirectPDSMockURLProtocol.handler = { request, body in
+    let events = OSAllocatedUnfairLock(initialState: [String]())
+    let (mockSession, testID) = DirectPDSMockURLProtocol.makeSession { request, body in
       let path = request.url?.path ?? ""
       switch path {
       case "/xrpc/com.atproto.server.createSession":
-        events.append("createSession")
+        events.withLock { $0.append("createSession") }
         let json = (try? JSONSerialization.jsonObject(with: body) as? [String: String]) ?? [:]
         guard json["identifier"] == targetDID, json["password"] == "correct-horse-battery" else {
           return (
@@ -186,7 +218,7 @@ struct AccountDeletionCoordinatorTests {
           Data(#"{"did":"\#(targetDID)","handle":"alice.bsky.social","accessJwt":"ephemeral-pds-jwt-123","refreshJwt":"discarded-refresh-jwt"}"#.utf8)
         )
       case "/xrpc/com.atproto.server.requestAccountDelete":
-        events.append("requestAccountDelete")
+        events.withLock { $0.append("requestAccountDelete") }
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer ephemeral-pds-jwt-123" else {
           return (
             403,
@@ -195,7 +227,7 @@ struct AccountDeletionCoordinatorTests {
         }
         return (200, Data())
       case "/xrpc/com.atproto.server.deleteAccount":
-        events.append("deleteAccount")
+        events.withLock { $0.append("deleteAccount") }
         let json = (try? JSONSerialization.jsonObject(with: body) as? [String: String]) ?? [:]
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer ephemeral-pds-jwt-123",
               json["did"] == targetDID,
@@ -214,6 +246,11 @@ struct AccountDeletionCoordinatorTests {
         return (404, Data())
       }
     }
+    defer {
+      mockSession.invalidateAndCancel()
+      DirectPDSMockURLProtocol.unregister(testID: testID)
+    }
+    let directClient = PDSDirectDeletionClient(session: mockSession)
 
     // 1. A3: requestHostedAccountDeletionCode obtains ephemeral Bearer JWT via createSession (bypassing OAuth 403)
     try await AccountDeletionCoordinator.requestHostedAccountDeletionCode(
@@ -222,12 +259,12 @@ struct AccountDeletionCoordinatorTests {
       pdsURL: pdsURL,
       directClient: directClient
     )
-    #expect(events == ["createSession", "requestAccountDelete"])
+    #expect(events.withLock { $0 } == ["createSession", "requestAccountDelete"])
     #expect(mockSession.configuration.httpCookieStorage == nil)
     #expect(mockSession.configuration.urlCache == nil)
 
     // 2. A4 Regression: Mistyped password MUST fail at createSession BEFORE capability minting or remoteMLSErasure runs!
-    events.removeAll()
+    events.withLock { $0.removeAll() }
     var remoteEraseCount = 0
     var localEraseCount = 0
     var revokedCount = 0
@@ -240,21 +277,22 @@ struct AccountDeletionCoordinatorTests {
         pendingErasureStore: pendingStore,
         remoteMLSErasure: { _ in
           remoteEraseCount += 1
-          events.append("remoteMLSErasure")
+          events.withLock { $0.append("remoteMLSErasure") }
         },
         localErasureOverride: { _ in
           localEraseCount += 1
-          events.append("localErasure")
+          events.withLock { $0.append("localErasure") }
         },
+        circleErasureTransport: circleTransport,
         directClient: directClient
       )
     }
     #expect(remoteEraseCount == 0, "A4: Encrypted Labyrinth/MLS server backups MUST NOT be wiped when password validation fails")
     #expect(localEraseCount == 0)
-    #expect(events == ["createSession"])
+    #expect(events.withLock { $0 } == ["createSession"])
 
     // 3. Missing approved device fails during capability minting BEFORE deleteAccount runs
-    events.removeAll()
+    events.withLock { $0.removeAll() }
     await #expect(throws: AccountErasureRecoveryRequired.self) {
       try await AccountDeletionCoordinator.performHostedAccountDeletion(
         forDID: targetDID,
@@ -262,14 +300,18 @@ struct AccountDeletionCoordinatorTests {
         confirmationToken: "EMAIL-99999",
         pdsURL: pdsURL,
         pendingErasureStore: pendingStore,
-        localErasureOverride: { _ in events.append("localErasure") },
+        localErasureOverride: { _ in events.withLock { $0.append("localErasure") } },
+        circleErasureTransport: circleTransport,
         directClient: directClient
       )
     }
-    #expect(events == ["createSession"], "The provider account and local receipts must remain usable for recovery")
+    #expect(
+      events.withLock { $0 } == ["createSession"],
+      "The provider account and local receipts must remain usable for recovery"
+    )
 
     // 4. InvalidToken MUST NOT erase remote encrypted backups; unused capability is revoked cleanly.
-    events.removeAll()
+    events.withLock { $0.removeAll() }
     await #expect(throws: PDSDirectDeletionError.invalidToken(message: "Bad confirmation code")) {
       try await AccountDeletionCoordinator.performHostedAccountDeletion(
         forDID: targetDID,
@@ -279,16 +321,17 @@ struct AccountDeletionCoordinatorTests {
         pendingErasureStore: pendingStore,
         revokeRemoteErasureCapability: { _ in
           revokedCount += 1
-          events.append("revokeCapability")
+          events.withLock { $0.append("revokeCapability") }
         },
         remoteMLSErasure: { _ in
           remoteEraseCount += 1
-          events.append("remoteMLSErasure")
+          events.withLock { $0.append("remoteMLSErasure") }
         },
         localErasureOverride: { _ in
           localEraseCount += 1
-          events.append("localErasure")
+          events.withLock { $0.append("localErasure") }
         },
+        circleErasureTransport: circleTransport,
         directClient: directClient
       )
     }
@@ -296,10 +339,10 @@ struct AccountDeletionCoordinatorTests {
     #expect(localEraseCount == 0)
     #expect(revokedCount == 1)
     #expect(pendingStore.loadAll().isEmpty)
-    #expect(events == ["createSession", "deleteAccount", "revokeCapability"])
+    #expect(events.withLock { $0 } == ["createSession", "deleteAccount", "revokeCapability"])
 
     // 5. ExpiredToken MUST NOT erase remote encrypted backups either.
-    events.removeAll()
+    events.withLock { $0.removeAll() }
     await #expect(throws: PDSDirectDeletionError.expiredToken(message: "Expired confirmation code")) {
       try await AccountDeletionCoordinator.performHostedAccountDeletion(
         forDID: targetDID,
@@ -309,16 +352,17 @@ struct AccountDeletionCoordinatorTests {
         pendingErasureStore: pendingStore,
         revokeRemoteErasureCapability: { _ in
           revokedCount += 1
-          events.append("revokeCapability")
+          events.withLock { $0.append("revokeCapability") }
         },
         remoteMLSErasure: { _ in
           remoteEraseCount += 1
-          events.append("remoteMLSErasure")
+          events.withLock { $0.append("remoteMLSErasure") }
         },
         localErasureOverride: { _ in
           localEraseCount += 1
-          events.append("localErasure")
+          events.withLock { $0.append("localErasure") }
         },
+        circleErasureTransport: circleTransport,
         directClient: directClient
       )
     }
@@ -326,10 +370,10 @@ struct AccountDeletionCoordinatorTests {
     #expect(localEraseCount == 0)
     #expect(revokedCount == 2)
     #expect(pendingStore.loadAll().isEmpty)
-    #expect(events == ["createSession", "deleteAccount", "revokeCapability"])
+    #expect(events.withLock { $0 } == ["createSession", "deleteAccount", "revokeCapability"])
 
     // 6. Valid code deletes the hosted account FIRST, then redeems remote backup erasure, then wipes local data.
-    events.removeAll()
+    events.withLock { $0.removeAll() }
     let outcome = try await AccountDeletionCoordinator.performHostedAccountDeletion(
       forDID: targetDID,
       password: "correct-horse-battery",
@@ -338,19 +382,20 @@ struct AccountDeletionCoordinatorTests {
       pendingErasureStore: pendingStore,
       remoteMLSErasure: { _ in
         remoteEraseCount += 1
-        events.append("remoteMLSErasure")
+        events.withLock { $0.append("remoteMLSErasure") }
       },
       localErasureOverride: { _ in
         localEraseCount += 1
-        events.append("localErasure")
+        events.withLock { $0.append("localErasure") }
       },
+      circleErasureTransport: circleTransport,
       directClient: directClient
     )
     #expect(outcome == .completed)
     #expect(remoteEraseCount == 1)
     #expect(localEraseCount == 1)
     #expect(pendingStore.loadAll().isEmpty)
-    #expect(events == ["createSession", "deleteAccount", "remoteMLSErasure", "localErasure"])
+    #expect(events.withLock { $0 } == ["createSession", "deleteAccount", "remoteMLSErasure", "localErasure"])
   }
 
   @Test("Pending post-deletion erasure capability is persisted on redemption failure, retried on next launch, and cleared once confirmed")
@@ -359,15 +404,9 @@ struct AccountDeletionCoordinatorTests {
     let targetDID = "did:plc:pendingerasure0001"
     let pdsURL = URL(string: "https://morel.us-east.host.bsky.network")!
     let pendingStore = InMemoryPendingErasureStore()
+    let circleTransport = NoOpCircleAccountErasureTransport()
 
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [DirectPDSMockURLProtocol.self]
-    let session = URLSession(configuration: config)
-    defer {
-      session.invalidateAndCancel()
-      DirectPDSMockURLProtocol.handler = nil
-    }
-    DirectPDSMockURLProtocol.handler = { request, _ in
+    let (session, testID) = DirectPDSMockURLProtocol.makeSession { request, _ in
       switch request.url?.lastPathComponent {
       case "com.atproto.server.createSession":
         return (200, Data(#"{"accessJwt":"synthetic-ephemeral"}"#.utf8))
@@ -376,6 +415,10 @@ struct AccountDeletionCoordinatorTests {
       default:
         throw URLError(.unsupportedURL)
       }
+    }
+    defer {
+      session.invalidateAndCancel()
+      DirectPDSMockURLProtocol.unregister(testID: testID)
     }
 
     let expectedCapability = LabyrinthErasureCapability(
@@ -397,6 +440,7 @@ struct AccountDeletionCoordinatorTests {
       mintRemoteErasureCapability: { _ in expectedCapability },
       remoteMLSErasure: { _ in throw URLError(.notConnectedToInternet) },
       localErasureOverride: { _ in localErased = true },
+      circleErasureTransport: circleTransport,
       directClient: PDSDirectDeletionClient(session: session)
     )
 
@@ -430,9 +474,11 @@ struct AccountDeletionCoordinatorTests {
     let device = UUID().uuidString.lowercased()
     let root = FileManager.default.temporaryDirectory.appending(path: "hosted-peer-proof-\(device)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
     let network = NativeArchiveMockNetwork()
     let keys = Wave0RecordingKeyStore()
     let pendingStore = InMemoryPendingErasureStore()
+    let circleTransport = NoOpCircleAccountErasureTransport()
     let reply = OSAllocatedUnfairLock(initialState: (status: 202, body: "{}"))
     let dsErasureCalls = OSAllocatedUnfairLock(initialState: 0)
     let transport = PetrelPlatformTransport(
@@ -465,17 +511,16 @@ struct AccountDeletionCoordinatorTests {
         pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: did)),
       keystore: keys, transport: transport
     )
+    var didCloseCoordinator = false
+    defer {
+      if !didCloseCoordinator && !coordinator.isHandleClosed {
+        Task { await coordinator.close() }
+      }
+    }
     _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     let accountDB = try MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: did)
     let calls = OSAllocatedUnfairLock(initialState: 0)
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [DirectPDSMockURLProtocol.self]
-    let session = URLSession(configuration: config)
-    defer {
-      session.invalidateAndCancel()
-      DirectPDSMockURLProtocol.handler = nil
-    }
-    DirectPDSMockURLProtocol.handler = { request, data in
+    let (session, testID) = DirectPDSMockURLProtocol.makeSession { request, data in
       switch request.url?.lastPathComponent {
       case "com.atproto.server.createSession":
         return (200, Data(#"{"accessJwt":"synthetic-ephemeral"}"#.utf8))
@@ -487,6 +532,10 @@ struct AccountDeletionCoordinatorTests {
         throw URLError(.unsupportedURL)
       }
     }
+    defer {
+      session.invalidateAndCancel()
+      DirectPDSMockURLProtocol.unregister(testID: testID)
+    }
     let provider = PDSDirectDeletionClient(session: session)
     var localErasureCount = 0
     func deleteHostedAccount(token: String) async throws -> HostedAccountDeletionOutcome {
@@ -495,7 +544,9 @@ struct AccountDeletionCoordinatorTests {
         pdsURL: URL(string: "https://hosted.example.org")!,
         storageRoot: root, keystore: keys, coordinatorOverride: coordinator,
         pendingErasureStore: pendingStore,
-        localErasureOverride: { _ in localErasureCount += 1 }, directClient: provider
+        localErasureOverride: { _ in localErasureCount += 1 },
+        circleErasureTransport: circleTransport,
+        directClient: provider
       )
     }
 
@@ -517,6 +568,7 @@ struct AccountDeletionCoordinatorTests {
     #expect(dsErasureCalls.withLock { $0 } == 1)
     #expect(localErasureCount == 1)
     #expect(coordinator.isHandleClosed)
+    didCloseCoordinator = true
     #expect(pendingStore.loadAll().count == 1)
 
     // Once the delivery service confirms erasure, retry clears the receipt.
