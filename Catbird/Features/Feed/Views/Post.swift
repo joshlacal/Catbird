@@ -101,7 +101,11 @@ struct Post: View, Equatable {
     }
 
     private var resolvedTranslationSourceCode: String? {
-        PostTranslationGate.translatableSourceLanguage(
+    translationDecision.sourceLanguage
+  }
+
+  private var translationDecision: PostTranslationDecision {
+    PostTranslationCache.shared.decision(
             text: post.text,
             declaredLangs: sourceLanguages.compactMap { $0.baseLanguageCode?.lowercased() },
             userReadableLangs: userReadableLanguageCodes
@@ -117,16 +121,12 @@ struct Post: View, Equatable {
     }
 
     private var indicatorLanguage: Locale.Language? {
-        guard PostLanguageIndicators.shouldShow(
+    PostLanguageIndicators.labelIndex(
+      declaredLangs: sourceLanguages.map { $0.baseLanguageCode?.lowercased() },
+      userReadableLangs: userReadableLanguageCodes,
             isEnabled: appState.appSettings.showLanguageIndicators,
-            languageCount: sourceLanguages.count
-        ) else { return nil }
-        let deviceCode = targetLanguage.baseLanguageCode?.lowercased()
-        let preferredCodes = Set(appState.appSettings.contentLanguages.map { $0.lowercased() })
-        return sourceLanguages.first { language in
-            guard let code = language.baseLanguageCode?.lowercased() else { return false }
-            return code != deviceCode && !preferredCodes.contains(code)
-        }
+      decision: translationDecision
+    ).map { sourceLanguages[$0] }
     }
     
     var body: some View {
@@ -653,6 +653,28 @@ enum PostLanguageIndicators {
     static func shouldShow(isEnabled: Bool, languageCount: Int) -> Bool {
         isEnabled && languageCount > 0
     }
+
+  /// The declared language to name under a post, or `nil` for no label.
+  ///
+  /// Authors often post in one language with another one's tag, so text the reader can read gets
+  /// no label, and neither does a post with no words. `decision` is only evaluated when a declared
+  /// language is foreign.
+  static func labelIndex(
+    declaredLangs: [String?],
+    userReadableLangs: Set<String>,
+    isEnabled: Bool,
+    decision: @autoclosure () -> PostTranslationDecision
+  ) -> Int? {
+    guard shouldShow(isEnabled: isEnabled, languageCount: declaredLangs.count),
+      let index = declaredLangs.firstIndex(where: { code in
+        code.map { !userReadableLangs.contains($0) } ?? false
+      })
+    else { return nil }
+    switch decision() {
+    case .readable, .wordless: return nil
+    case .translate, .undetermined: return index
+    }
+  }
 }
 
 /// Cache key for `Post`'s facet-styled base string. Changing any field changes
@@ -851,15 +873,16 @@ enum PostTranslationGate {
         "el", "th", "hi", "bn", "ta", "hy", "ka"
     ]
 
-    /// Returns the resolved source language code (e.g. "ru") if translate UI should show, or `nil` to hide it.
-    static func translatableSourceLanguage(
-        text: String,
-        declaredLangs: [String]?,
-        userReadableLangs: Set<String> = [Locale.current.language.languageCode?.identifier ?? "en"]
-    ) -> String? {
+  /// Decides from the text itself, falling back to the declared language when detection is unsure.
+  static func decision(
+    text: String,
+    declaredLangs: [String]?,
+    userReadableLangs: Set<String>
+  ) -> PostTranslationDecision {
         let cleaned = stripNoise(from: text)
         let letterCount = cleaned.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
-        guard letterCount >= 4 else { return nil }
+    guard letterCount > 0 else { return .wordless }
+    guard letterCount >= 4 else { return .undetermined }
 
         let declaredPrimary = declaredLangs?
             .compactMap { Locale(identifier: $0).language.languageCode?.identifier.lowercased() }
@@ -882,27 +905,27 @@ enum PostTranslationGate {
         // Lower threshold when declared tag is Cyrillic/CJK/etc. but actual characters are Latin.
         let suppressionThreshold = (declaredExpectsNonLatin && isPureLatinOrASCII) ? 0.45 : 0.72
         if readableScore >= suppressionThreshold {
-            return nil
+      return .readable
         }
 
         if let (topLang, topConfidence) = hypotheses.max(by: { $0.value < $1.value }) {
             let detectedCode = topLang.rawValue.components(separatedBy: "-").first?.lowercased() ?? topLang.rawValue
             if userReadableLangs.contains(detectedCode) && topConfidence >= 0.55 {
-                return nil
+        return .readable
             }
             if topConfidence >= 0.85 && detectedCode != "und" {
-                return detectedCode
+        return .translate(from: detectedCode)
             }
         }
 
         if let declared = declaredPrimary, !userReadableLangs.contains(declared) {
             if declaredExpectsNonLatin && isPureLatinOrASCII {
-                return nil
+        return .undetermined
             }
-            return declared
+      return .translate(from: declared)
         }
 
-        return nil
+    return .undetermined
     }
 
     private static func stripNoise(from text: String) -> String {

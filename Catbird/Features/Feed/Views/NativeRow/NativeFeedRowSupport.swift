@@ -46,8 +46,7 @@ enum NativeFeedRowSupport: Equatable {
     let preferredContentLanguages: Set<String>
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
-    fileprivate let lowercasedDeviceLanguageCode: String
-    fileprivate let lowercasedPreferredLanguages: Set<String>
+      fileprivate let readableLanguages: Set<String>
 
     init(
       isEnabled: Bool,
@@ -61,8 +60,7 @@ enum NativeFeedRowSupport: Equatable {
       self.preferredContentLanguages = preferredContentLanguages
       self.showLanguageIndicators = showLanguageIndicators
       self.showReadingTimeEstimates = showReadingTimeEstimates
-      self.lowercasedDeviceLanguageCode = deviceLanguageCode.lowercased()
-      self.lowercasedPreferredLanguages = Set(preferredContentLanguages.map { $0.lowercased() })
+        self.readableLanguages = Set((preferredContentLanguages + [deviceLanguageCode]).map { $0.lowercased() })
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
@@ -115,7 +113,6 @@ extension NativeFeedRowSupport {
 // MARK: - Classification
 
 extension NativeFeedRowSupport {
-    // periphery:ignore - the classifier's entry point for tests that build CachedFeedViewPost rows.
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
   /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
   /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
@@ -255,12 +252,12 @@ extension NativeFeedRowSupport {
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
     if hasCustomFacet(feedPost) { return .customFacet }
 
-    if let langs = feedPost.langs, !langs.isEmpty {
-      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
-      if offersTranslation(text: feedPost.text, languages: languages, settings: settings) {
+      let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
+      if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
         return .translationOffered
       }
-      if showsLanguageIndicator(languages: languages, settings: settings) { return .languageIndicator }
+      if showsLanguageIndicator(text: feedPost.text, languages: languages, settings: settings) {
+        return .languageIndicator
     }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
@@ -479,29 +476,30 @@ extension NativeFeedRowSupport {
     author.viewer?.blockedBy == true
   }
 
-  /// `Post.shouldShowTranslationButton`: a non-blank post with any language
-  /// whose base code differs from the device's. A language with no base code
-  /// counts as different.
-  private static func offersTranslation(text: String, languages: [String?], settings: Settings) -> Bool {
-    guard text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) else {
-      return false
-    }
-    let device = settings.lowercasedDeviceLanguageCode
-    return languages.contains { ($0 ?? "") != device }
+    /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
+    /// the button cannot disagree. The language comes from the text itself, so an
+    /// untagged or mistagged post is judged by what it says.
+    private static func translationDecision(
+      text: String, languages: [String?], settings: Settings
+    ) -> PostTranslationDecision {
+      PostTranslationCache.shared.decision(
+        text: text,
+        declaredLangs: languages.compactMap { $0 },
+        userReadableLangs: settings.readableLanguages
+      )
   }
 
-  /// `Post.indicatorLanguage`: a language that is neither the device's nor one
-  /// of the account's content languages.
-  private static func showsLanguageIndicator(languages: [String?], settings: Settings) -> Bool {
-    guard
-      PostLanguageIndicators.shouldShow(isEnabled: settings.showLanguageIndicators, languageCount: languages.count)
-    else { return false }
-    let device = settings.lowercasedDeviceLanguageCode
-    let preferred = settings.lowercasedPreferredLanguages
-    return languages.contains { code in
-      guard let code else { return false }
-      return code != device && !preferred.contains(code)
-    }
+    /// `Post.indicatorLanguage`: a declared language the account does not read, on text it may not
+    /// be able to read either.
+    private static func showsLanguageIndicator(
+      text: String, languages: [String?], settings: Settings
+    ) -> Bool {
+      PostLanguageIndicators.labelIndex(
+        declaredLangs: languages,
+        userReadableLangs: settings.readableLanguages,
+        isEnabled: settings.showLanguageIndicators,
+        decision: translationDecision(text: text, languages: languages, settings: settings)
+      ) != nil
   }
 }
 #endif
