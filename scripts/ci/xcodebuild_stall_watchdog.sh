@@ -5,9 +5,10 @@
 #
 # Every 10 minutes it prints the resident memory of each named process and
 # the system memory pressure. When LOG_FILE did not grow during those 10
-# minutes, it also prints the last test lines of the log, the test processes,
-# the main thread of each named process, the simulator state, and the
-# simulator's recent test-manager log.
+# minutes, it also prints the last test lines of the log, host load/disk/CPU
+# snapshots (`uptime`, `df -h`, `top`), the test processes, the main thread
+# of each named process, the simulator state, and the simulator's recent
+# test-manager log.
 # Every command is bounded, because a stalled simulator also stalls `simctl`,
 # and an unbounded diagnostic hides everything printed after it. Run it in the
 # background and kill it when xcodebuild returns.
@@ -48,6 +49,13 @@ while sleep "$interval"; do
 
   if [[ "$size" == "$last_size" ]]; then
     echo "::group::No xcodebuild output for $(( interval / 60 )) minutes ($(date -u +%H:%M:%SZ))"
+    echo "Host uptime / load:"
+    bounded 15 uptime 2>/dev/null || echo "uptime unavailable or timed out"
+    echo "Disk usage:"
+    bounded 15 df -h 2>/dev/null || echo "df unavailable or timed out"
+    echo "Top processes (CPU):"
+    bounded 30 top -l 2 -s 1 -n 15 -o cpu -stats pid,command,cpu,mem,state 2>/dev/null \
+      | awk '/^Processes:/{n++} n==2' || echo "top unavailable or timed out"
     echo "Last test lines in $log_file:"
     grep -E "Test (Case|Suite) |Test .* (started|passed|failed)" "$log_file" 2>/dev/null \
       | tail -n 8 | cut -c1-300 || true
