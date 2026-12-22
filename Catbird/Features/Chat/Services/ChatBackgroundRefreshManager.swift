@@ -2,117 +2,126 @@ import Foundation
 import OSLog
 
 #if os(iOS)
-import BackgroundTasks
-import UIKit
-enum ChatBackgroundRefreshManager {
-  private static let taskIdentifier = "blue.catbird.chat.refresh"
-  private static let logger = Logger(subsystem: "blue.catbird", category: "ChatBackgroundRefresh")
-  private static var didRegister = false
-  private static var lastScheduleTime: Date?
+  import BackgroundTasks
+  import UIKit
+  enum ChatBackgroundRefreshManager {
+    private static let taskIdentifier = "blue.catbird.chat.refresh"
+    private static let logger = Logger(subsystem: "blue.catbird", category: "ChatBackgroundRefresh")
+    private static var didRegister = false
+    private static var lastScheduleTime: Date?
 
-  @MainActor
-  static func registerIfNeeded() {
-    guard !didRegister else {
-      logger.debug("Chat BGTask already registered")
-      return
-    }
-
-    guard let identifiers = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String],
-          identifiers.contains(taskIdentifier) else {
-      logger.error("Missing chat BGTask identifier in Info.plist")
-      return
-    }
-
-    BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
-      guard let refreshTask = task as? BGAppRefreshTask else {
-        logger.error("Received unexpected task type: \(type(of: task))")
-        task.setTaskCompleted(success: false)
+    @MainActor
+    static func registerIfNeeded() {
+      guard !didRegister else {
+        logger.debug("Chat BGTask already registered")
         return
       }
-      handle(task: refreshTask)
+
+      guard
+        let identifiers = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String],
+        identifiers.contains(taskIdentifier)
+      else {
+        logger.error("Missing chat BGTask identifier in Info.plist")
+        return
+      }
+
+      BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
+        guard let refreshTask = task as? BGAppRefreshTask else {
+          logger.error("Received unexpected task type: \(type(of: task))")
+          task.setTaskCompleted(success: false)
+          return
+        }
+        handle(task: refreshTask)
+      }
+
+      didRegister = true
+      logger.info("Registered chat background refresh task")
+    }
+    @MainActor
+    static func cancel() {
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
     }
 
-    didRegister = true
-    logger.info("Registered chat background refresh task")
-  }
-  @MainActor
-  static func cancel() {
-    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
-  }
-
-  @MainActor
-  static func schedule() {
+    @MainActor
+    static func schedule() {
       if !didRegister {
         logger.info("Lazily registering chat BGTask before scheduling")
         registerIfNeeded()
+      }
+
+      let now = Date()
+      if let lastSubmission = lastScheduleTime, now.timeIntervalSince(lastSubmission) < 60 {
+        logger.debug("Skipping chat BGTask reschedule due to throttle window")
+        return
+      }
+
+      lastScheduleTime = now
+
+      let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+      request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+
+      do {
+        try BGTaskScheduler.shared.submit(request)
+        logger.debug("Scheduled chat background refresh task")
+      } catch {
+        logger.error("Failed to submit chat BGTask: \(error.localizedDescription)")
+      }
     }
 
-    let now = Date()
-    if let lastSubmission = lastScheduleTime, now.timeIntervalSince(lastSubmission) < 60 {
-      logger.debug("Skipping chat BGTask reschedule due to throttle window")
-      return
-    }
+    private static func handle(task: BGAppRefreshTask) {
+      logger.info("Chat BGTask started")
 
-    lastScheduleTime = now
+      // While running in background, ensure GRDB connections are resumed for the duration
+      // of this task, and re-suspended once it completes to avoid 0xdead10cc termination.
+      GRDBSuspensionCoordinator.beginBackgroundWork(reason: "Chat BGTask \(taskIdentifier)")
 
-    let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
-    request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+      // RAII background task assertion — auto-released on scope exit
+      let bgTask = CatbirdBackgroundTask(name: "BGTask-\(taskIdentifier)")
 
-    do {
-      try BGTaskScheduler.shared.submit(request)
-      logger.debug("Scheduled chat background refresh task")
-    } catch {
-      logger.error("Failed to submit chat BGTask: \(error.localizedDescription)")
-    }
-  }
+      Task { @MainActor in
+        schedule()
+      }
 
-  private static func handle(task: BGAppRefreshTask) {
-    logger.info("Chat BGTask started")
+      let refreshWork = Task<Bool, Never> {
+        guard let activeState = await BackgroundTaskReadiness.restoredAppState(),
+          activeState.isAuthenticated
+        else {
+          logger.info("Skipping chat refresh - user not authenticated")
+          return true
+        }
 
-    // While running in background, ensure GRDB connections are resumed for the duration
-    // of this task, and re-suspended once it completes to avoid 0xdead10cc termination.
-    GRDBSuspensionCoordinator.beginBackgroundWork(reason: "Chat BGTask \(taskIdentifier)")
+        let appState = activeState
 
-    // RAII background task assertion — auto-released on scope exit
-    let bgTask = CatbirdBackgroundTask(name: "BGTask-\(taskIdentifier)")
+        // After a cold launch, push registration can finish shortly after the account.
+        _ = await BackgroundTaskReadiness.waitUntil(timeout: .seconds(8)) {
+          appState.notificationManager.status == .registered
+        }
 
-    Task { @MainActor in
-      schedule()
-    }
+        // P186: In-memory chat conversations are discarded on background task completion;
+        // only persistable state (notifications/badges) is updated in background.
+        if Task.isCancelled { return false }
+        if appState.notificationManager.notificationsEnabled,
+          appState.notificationManager.status == .registered
+        {
+          await appState.notificationManager.checkUnreadNotifications()
+        }
 
-    let refreshWork = Task<Bool, Never> {
-      guard let activeState = await AppStateManager.shared.lifecycle.appState,
-            activeState.isAuthenticated else {
-        logger.info("Skipping chat refresh - user not authenticated")
+        if Task.isCancelled { return false }
+        logger.info("Chat BGTask finished successfully")
         return true
       }
 
-      let appState = activeState
-
-      // P186: In-memory chat conversations are discarded on background task completion;
-      // only persistable state (notifications/badges) is updated in background.
-      if Task.isCancelled { return false }
-      if appState.notificationManager.notificationsEnabled,
-         appState.notificationManager.status == .registered {
-        await appState.notificationManager.checkUnreadNotifications()
+      task.expirationHandler = {
+        logger.warning("Chat BGTask expired")
+        refreshWork.cancel()
       }
 
-      if Task.isCancelled { return false }
-      logger.info("Chat BGTask finished successfully")
-      return true
-    }
-
-    task.expirationHandler = {
-      logger.warning("Chat BGTask expired")
-      refreshWork.cancel()
-    }
-
-    Task {
-      let success = await refreshWork.value
-      GRDBSuspensionCoordinator.endBackgroundWork(reason: "Chat BGTask \(taskIdentifier)")
-      bgTask.end()
-      task.setTaskCompleted(success: success)
+      Task {
+        let success = await refreshWork.value
+        GRDBSuspensionCoordinator.endBackgroundWork(reason: "Chat BGTask \(taskIdentifier)")
+        bgTask.end()
+        task.setTaskCompleted(success: success)
+      }
     }
   }
-}
 #endif
