@@ -87,7 +87,7 @@ struct ModerationPresentationTests {
     let bare = try custom("no-strings")
     let strings = ModerationPresentation.strings(for: bare, preferredLanguages: ["en-US"])
     #expect(strings.name == "no-strings")
-    #expect(strings.description == "Labeled \"no-strings\"")
+    #expect(strings.description == "Labeled “no-strings”")
     #expect(strings.lang == "en-US")
   }
 

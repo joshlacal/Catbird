@@ -683,7 +683,7 @@ enum TrendingTopicExternalMediaPolicy {
     if let type = ExternalMediaType.detect(from: url) { return type.provider }
     let host = url.host?.lowercased() ?? ""
     if host.contains("youtube.com") || host.contains("youtu.be") {
-      return host.contains("shorts") ? .youtubeShorts : .youtube
+      return .youTubeProvider(for: url)
     }
     let hosts: [(String, ExternalMediaProvider)] = [
       ("tenor.com", .tenor), ("giphy.com", .giphy), ("klipy.com", .klipy),

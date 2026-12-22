@@ -21,6 +21,10 @@ final class CatbirdCatalogSession {
   let appState: AppState
   let sceneContext: SceneNavigationContext
   let modelContainer: ModelContainer
+    #if os(iOS)
+      /// The app-wide animation setting before this session changed it.
+      private var animationsWereEnabled: Bool?
+    #endif
 
   init(appState: AppState, sceneContext: SceneNavigationContext, modelContainer: ModelContainer) {
     self.appState = appState
@@ -33,10 +37,21 @@ final class CatbirdCatalogSession {
     CatbirdCatalogEnvironment.apply(config: config, to: appState)
   }
 
+    /// Turns UIKit animations off until `cleanup()`.
+    func disableAnimations() {
+      #if os(iOS)
+        animationsWereEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+      #endif
+    }
+
   func cleanup() {
     sceneContext.invalidate()
     appState.cleanup()
     OfflineFixtureURLProtocol.uninstall()
+      #if os(iOS)
+        if let animationsWereEnabled { UIView.setAnimationsEnabled(animationsWereEnabled) }
+      #endif
   }
 }
 
@@ -50,12 +65,6 @@ enum CatbirdCatalogEnvironment {
     strictOffline: Bool = true
   ) async throws -> CatbirdCatalogSession {
     PetrelCatbirdLexicons.register()
-
-    #if os(iOS)
-    if config.disableAnimations {
-      UIView.setAnimationsEnabled(false)
-    }
-    #endif
 
     let did = PreviewContainer.fixtureUserDID
     let configuration = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
@@ -101,11 +110,13 @@ enum CatbirdCatalogEnvironment {
     await OfflineFixtureURLProtocol.install(strict: strictOffline)
 
     let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    return CatbirdCatalogSession(
+      let session = CatbirdCatalogSession(
       appState: appState,
       sceneContext: sceneContext,
       modelContainer: container
     )
+      if config.disableAnimations { session.disableAnimations() }
+      return session
   }
 
   /// Synchronizes `ThemeManager`, `FontManager`, and `AppSettings` to match `config`.

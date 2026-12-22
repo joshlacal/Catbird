@@ -108,7 +108,9 @@ struct MLSCleanSlateDataSourceAndGateTests {
     )
   }
 
-  @Test("MLSConversationDataSource loads, sends, reconciles, and closes cleanly on background (I8, I9, I11)")
+  @Test(
+    "MLSConversationDataSource loads, sends, reconciles, and closes cleanly on background (I8, I9, I11)",
+    .requiresFixturePublicReads)
   @MainActor
   func dataSourceRoundtripAndLifecycle() async throws {
     let network = NativeArchiveMockNetwork.shared
@@ -253,7 +255,9 @@ struct MLSCleanSlateDataSourceAndGateTests {
     #expect(eligible.blueskyDmsAvailable)
   }
 
-  @Test("Labyrinth backup is enabled by default with optional recovery code and PQ OTC pairing (D4, I16)")
+  @Test(
+    "Labyrinth backup is enabled by default with optional recovery code and PQ OTC pairing (D4, I16)",
+    .requiresFixturePublicReads)
   @MainActor
   func labyrinthRecoveryAndPqOtcPairing() async throws {
     let network = NativeArchiveMockNetwork.shared
@@ -531,7 +535,9 @@ struct MLSCleanSlateDataSourceAndGateTests {
     await coordinator.close()
   }
 
-  @Test("T7-SEND-RETRY-1: retryFailedSend preserves identical clientMessageID across failure and recovery")
+  @Test(
+    "T7-SEND-RETRY-1: retryFailedSend preserves identical clientMessageID across failure and recovery",
+    .requiresFixturePublicReads)
   @MainActor
   func retryFailedSendPreservesIdempotentClientMessageID() async throws {
     let network = NativeArchiveMockNetwork.shared

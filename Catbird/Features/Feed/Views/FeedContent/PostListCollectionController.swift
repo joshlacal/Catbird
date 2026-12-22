@@ -252,6 +252,9 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   /// The pin offset and the bounds size at the end of the last layout pass.
   private var laidOutPinOffset: CGFloat?
   private var laidOutSize: CGSize = .zero
+    /// The first row that starts below the pin line, and how far below it, when the list last
+    /// scrolled.
+    private var readersPlace: (item: Item, distance: CGFloat)?
   /// The bars' height the pinned header views were last given.
   private var pinnedHeaderBarHeight: CGFloat = 0
   /// Lets the first row (a profile banner) sit under a transparent navigation
@@ -1103,6 +1106,7 @@ extension PostListCollectionController {
     // to new content) says nothing about whether the header should stay pinned; the end of the
     // pass decides.
     guard pinOffset == laidOutPinOffset, collectionView.bounds.size == laidOutSize else { return }
+      defer { recordReadersPlace(in: layout) }
     let offset = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
     let isPinned = pinOffset.map { offset >= $0 - PostListPinnedScrollRestoration.pinTolerance } ?? false
     // The bars' height matters for the backing before iOS 26, which reaches up behind them.
@@ -1121,6 +1125,39 @@ extension PostListCollectionController {
     }
   }
 
+    private func recordReadersPlace(in layout: PostListPinnedHeaderLayout) {
+      readersPlace = nil
+      guard isHeaderPinned, let collectionView else { return }
+      let pinLine = collectionView.contentOffset.y + layout.pinInset
+      var place: (indexPath: IndexPath, top: CGFloat)?
+      for cell in collectionView.visibleCells {
+        let top = cell.frame.minY
+        guard top >= pinLine, top < place?.top ?? .infinity,
+          let indexPath = collectionView.indexPath(for: cell)
+        else { continue }
+        place = (indexPath, top)
+      }
+      // With one row filling the screen, there is none to go by: the place is left to UIKit.
+      guard let place, let item = dataSource.itemIdentifier(for: place.indexPath) else { return }
+      readersPlace = (item, place.top - pinLine)
+    }
+
+    /// Puts the reader's row back where it was under the bars after a resize. Rows above it change
+    /// height with the width, and UIKit does not always move the offset by that: iOS 27.0 did on the
+    /// way back to portrait, iOS 27.2 does not.
+    private func restoreReadersPlace() {
+      guard let readersPlace, let layout = pinnedLayout, let collectionView,
+        !collectionView.isTracking, !collectionView.isDecelerating,
+        let indexPath = dataSource.indexPath(for: readersPlace.item),
+        let top = layout.layoutAttributesForItem(at: indexPath)?.frame.minY
+      else { return }
+      let visibleHeight = collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+      let maximum = layout.collectionViewContentSize.height - visibleHeight
+      let target = min(top - layout.pinInset - readersPlace.distance, maximum)
+      guard abs(target - collectionView.contentOffset.y) >= 0.5 else { return }
+      collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+    }
+
   /// Runs after each layout pass. A pass that moved the pin offset changed the height of the
   /// content above the header: more profile information, larger text, or rewrapping after a
   /// rotation. A pass that resized the list (a rotation, a resized iPad window) can leave a
@@ -1132,9 +1169,11 @@ extension PostListCollectionController {
     let pinOffset = pinnedLayout?.pinOffset
     let size = collectionView.bounds.size
     guard pinOffset != laidOutPinOffset || size != laidOutSize else { return }
+      let isResized = size != laidOutSize
     laidOutPinOffset = pinOffset
     laidOutSize = size
     if isHeaderPinned, pendingScrollOffset == nil, let pinOffset {
+        if isResized { restoreReadersPlace() }
       let inset = collectionView.adjustedContentInset.top
       if collectionView.contentOffset.y + inset < pinOffset - PostListPinnedScrollRestoration.pinTolerance {
         collectionView.setContentOffset(CGPoint(x: 0, y: pinOffset - inset), animated: false)

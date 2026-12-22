@@ -133,6 +133,19 @@ struct ConcentricCornerRadiusMathTests {
 @MainActor
 struct ConcentricCornerRadiusTests {
 
+    /// Left off, every later test in the process ran its animations straight to the end.
+    @Test("A catalog session turns animations off only until its cleanup")
+    func catalogSessionRestoresAnimations() async throws {
+      let wereEnabled = UIView.areAnimationsEnabled
+      UIView.setAnimationsEnabled(true)
+      defer { UIView.setAnimationsEnabled(wereEnabled) }
+      let config = CatbirdCatalogLaunchConfig(disableAnimations: true)
+      let session = try await CatbirdCatalogEnvironment.makeSession(for: config, strictOffline: true)
+      #expect(!UIView.areAnimationsEnabled)
+      session.cleanup()
+      #expect(UIView.areAnimationsEnabled)
+    }
+
   @Test("Quote+external and quote+images render with zero cornerRadius inspector violations in Light and Dark")
   func nestedEmbedsHaveZeroCornerRadiusViolations() async throws {
     let initialConfig = CatbirdCatalogLaunchConfig(

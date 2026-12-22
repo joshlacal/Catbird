@@ -230,7 +230,8 @@ struct AskCatbirdWave4UITests {
     let listURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.graph.list/3list"))
     let packURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.graph.starterpack/3pack"))
     let didURL = try #require(URL(string: "did:plc:alice"))
-    let webURL = try #require(URL(string: "https://bsky.app/profile/alice.bsky.social"))
+    let profileURL = try #require(URL(string: "https://bsky.app/profile/alice.bsky.social"))
+    let webURL = try #require(URL(string: "https://example.com/profile/alice.bsky.social"))
 
     if case .post(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(for: postURL) {
       #expect(uri.uriString() == postURL.absoluteString)
@@ -263,6 +264,11 @@ struct AskCatbirdWave4UITests {
       #expect(did == "did:plc:alice")
     } else {
       Issue.record("Expected .profile destination for did: URL")
+    }
+    if case .profile(let actor) = AskCatbirdThreadDigestPolicy.navigationDestination(for: profileURL) {
+      #expect(actor == "alice.bsky.social")
+    } else {
+      Issue.record("Expected .profile destination for a bsky.app profile URL")
     }
     #expect(AskCatbirdThreadDigestPolicy.navigationDestination(for: webURL) == nil)
 

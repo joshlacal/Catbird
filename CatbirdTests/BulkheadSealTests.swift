@@ -145,7 +145,9 @@ struct BulkheadSealTests {
     #expect(try producer.loadCachedChatDpopToken(accountDidHash: hash) == nil)
   }
 
-  @Test("T7-BULKHEAD-FD: prepareForBackground closes 100% of SQLite file descriptors (<did_hash>.db*) before 0xdead10cc suspension")
+  @Test(
+    "T7-BULKHEAD-FD: prepareForBackground closes 100% of SQLite file descriptors (<did_hash>.db*) before 0xdead10cc suspension",
+    .requiresFixturePublicReads)
   func testBulkheadPrepareForBackgroundClosesAllSQLiteFileDescriptors() async throws {
     let network = NativeArchiveMockNetwork.shared
     network.reset()
@@ -215,7 +217,9 @@ struct BulkheadSealTests {
     await coordinator.close()
   }
 
-  @Test("T7-CANARY-120HZ: @MainActor scheduling jitter stays below 8.3ms (120Hz frame budget) during 64 concurrent coordinator ops")
+  @Test(
+    "T7-CANARY-120HZ: @MainActor scheduling jitter stays below 8.3ms (120Hz frame budget) during 64 concurrent coordinator ops",
+    .requiresFixturePublicReads)
   func testMainActorCanaryStaysUnder120HzFrameBudgetDuring64ConcurrentOps() async throws {
     let network = NativeArchiveMockNetwork.shared
     network.reset()
@@ -349,7 +353,9 @@ struct BulkheadSealTests {
     await coordinator.close()
   }
 
-  @Test("T7-NSE-DATAVERSION: NSE SQLite commit while host coordinator is open wakes host and invalidates SQLite cache via PRAGMA data_version")
+  @Test(
+    "T7-NSE-DATAVERSION: NSE SQLite commit while host coordinator is open wakes host and invalidates SQLite cache via PRAGMA data_version",
+    .requiresFixturePublicReads)
   func testNseCommitInvalidatesHostConnectionCacheViaDataVersionAndDarwinWake() async throws {
     let network = NativeArchiveMockNetwork.shared
     network.reset()

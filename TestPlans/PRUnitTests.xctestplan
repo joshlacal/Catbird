@@ -16,23 +16,7 @@
     {
       "parallelizable" : false,
       "skippedTests" : [
-        "AskCatbirdWave4UITests",
-        "BulkheadSealTests",
-        "CachedFeedViewPostIdentityTests",
-        "ConcentricLiquidGlassDrawerTests",
-        "FeedRefreshCompletionTests",
-        "MLSChatPerformanceTests",
-        "MLSCleanSlateDataSourceAndGateTests",
-        "MLSDefaultOnConsentTests",
-        "MLSResurrectionWave0Tests",
-        "ModerationPresentationTests",
-        "NotificationPreferencesPersistenceTests",
-        "NotificationUnreadReconciliationTests",
-        "ProfileCacheBatchReadTests",
-        "SettingsRuntimeWiringTests",
-        "SocialComponentLayoutTests",
-        "TrendingTopicListCacheTests",
-        "TrendingTopicPreviewPolicyTests"
+        "SocialComponentLayoutTests"
       ],
       "target" : {
         "containerPath" : "container:Catbird.xcodeproj",

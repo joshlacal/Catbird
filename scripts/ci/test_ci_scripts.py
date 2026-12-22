@@ -225,13 +225,13 @@ class ShardTestsUnitTest(unittest.TestCase):
         self.assertTrue(all(count > 0 for count in ui_suites.values()))
 
     def test_test_plan_skipped_tests_and_exclude_suites(self) -> None:
-        pr_plan = REPO_ROOT / "TestPlans" / "PRUnitTests.xctestplan"
-        skipped = shard_tests.load_skipped_suites_from_test_plan(pr_plan, "CatbirdTests")
-        self.assertIn("CatbirdTests/BulkheadSealTests", skipped)
-        self.assertIn("CatbirdTests/MLSResurrectionWave0Tests", skipped)
-        self.assertGreaterEqual(len(skipped), 17)
-
         with tempfile.TemporaryDirectory() as tmpdir:
+            pr_plan = Path(tmpdir) / "Plan.xctestplan"
+            target = {"name": "CatbirdTests"}
+            skips = ["BulkheadSealTests", "CatbirdTests/MLSResurrectionWave0Tests", "MLSSendBlockingTests/oneTest()"]
+            pr_plan.write_text(json.dumps({"testTargets": [{"target": target, "skippedTests": skips}]}))
+            skipped = shard_tests.load_skipped_suites_from_test_plan(pr_plan, "CatbirdTests")
+            self.assertEqual(skipped, {"CatbirdTests/BulkheadSealTests", "CatbirdTests/MLSResurrectionWave0Tests"})
             out_path = Path(tmpdir) / "shards.json"
             rc = shard_tests.main(
                 [

@@ -119,7 +119,7 @@ struct ExternalEmbedView: View {
             return .klipy
         }
         if host.contains("youtube.com") || host.contains("youtu.be") {
-            return host.contains("shorts") ? .youtubeShorts : .youtube
+      return .youTubeProvider(for: url)
         }
         if host.contains("vimeo.com") {
             return .vimeo

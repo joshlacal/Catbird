@@ -1443,6 +1443,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
+					TestRequirements.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -1468,6 +1469,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
+					TestRequirements.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;

@@ -30,6 +30,7 @@ struct MacOSChatContentView: View {
     ChatTabSessionBehavior(
       userInitiatedBlueskyLoad: false,
       reloadBeforeMLSFallbackPoll: true,
+        reloadMLSOnAccountChange: true,
       clearStaleMLSSelection: true
     )
   }
