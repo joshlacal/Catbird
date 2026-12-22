@@ -63,10 +63,19 @@
     }
 
     static func parse(_ raw: String) -> CatbirdCatalogSurface? {
-      let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      if normalized == "askcatbird" { return .askCatbird }
-      if normalized == "encryptedbackups" || normalized == "backups" { return .encryptedBackups }
-      return CatbirdCatalogSurface(rawValue: normalized)
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      let normalized = trimmed.lowercased()
+      if normalized == "backups" { return .encryptedBackups }
+      if let exact = allCases.first(where: { $0.rawValue.lowercased() == normalized }) {
+        return exact
+      }
+      let compact =
+        normalized
+        .replacingOccurrences(of: "-", with: "")
+        .replacingOccurrences(of: "_", with: "")
+      return allCases.first {
+        $0.rawValue.replacingOccurrences(of: "-", with: "").lowercased() == compact
+      }
     }
   }
 

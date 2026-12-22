@@ -2,6 +2,7 @@
 import AVFoundation
 import Nuke
 import OSLog
+  import os
 import Petrel
 import UIKit
 
@@ -35,6 +36,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
   private var videoModel: VideoModel?
   private var activePlayer: AVPlayer?
   private var timeObserverToken: Any?
+    private var observedPlaybackTime: OSAllocatedUnfairLock<Double?>?
   private var settleTask: Task<Void, Never>?
   private var setupTask: Task<Void, Never>?
   private var posterTask: ImageTask?
@@ -78,6 +80,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       player.removeTimeObserver(token)
       timeObserverToken = nil
     }
+      observedPlaybackTime = nil
     playerContainer?.player = nil
   }
 
@@ -462,6 +465,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       existingPlayer.removeTimeObserver(token)
       timeObserverToken = nil
     }
+      observedPlaybackTime = nil
     player.currentItem?.preferredForwardBufferDuration = 2
     player.actionAtItemEnd = .none
 
@@ -485,12 +489,15 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     }
 
     let positionKeys = [video.postID, model.id, video.cid.string]
+      let observedTime = OSAllocatedUnfairLock<Double?>(initialState: nil)
+      observedPlaybackTime = observedTime
     let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
     timeObserverToken = player.addPeriodicTimeObserver(
       forInterval: interval, queue: Self.positionObserverQueue
-    ) { [positionKeys] time in
+      ) { [positionKeys, observedTime] time in
       let seconds = time.seconds
       guard seconds.isFinite, seconds >= 0 else { return }
+        observedTime.withLock { $0 = seconds }
       for key in positionKeys {
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
       }
@@ -511,18 +518,19 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private func detachPlayer(preserveIfEngaged: Bool) {
     guard let player = activePlayer else { return }
-    if let video = content {
-      let seconds = player.currentTime().seconds
-      if seconds.isFinite, seconds >= 0 {
+      if let video = content,
+        let seconds = observedPlaybackTime?.withLock({ $0 }),
+        seconds.isFinite, seconds >= 0
+      {
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.postID)
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.modelID)
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.cid.string)
       }
-    }
     if let token = timeObserverToken {
       player.removeTimeObserver(token)
       timeObserverToken = nil
     }
+      observedPlaybackTime = nil
     if let model = videoModel {
       if preserveIfEngaged && (
         VideoCoordinator.shared.isPictureInPictureActive(model.id)

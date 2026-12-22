@@ -159,6 +159,7 @@ struct MessagesNavigationFixture: View {
       state.preferencesManager.setModelContext(memory.mainContext)
       let preferences = try await state.preferencesManager.getPreferences()
       preferences.nuxStates = []
+        CommunityStandards.recordAcceptance(for: Self.accountDID)
       state.onboardingManager.showWelcomeSheet = false
       if !mlsDetailScenario {
         ExperimentalSettings.shared.disableMLSChat(for: Self.accountDID)

@@ -507,11 +507,12 @@ private struct VideoFeedScrollEdges: ViewModifier {
 struct VideoFeedNavigationModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content
-      .navigationBarBackButtonHidden(true)
-      .toolbar(.hidden, for: .navigationBar)
+      content
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .tabBar)
     #else
-    content.toolbar(.hidden, for: .windowToolbar)
+      content.toolbar(.hidden, for: .windowToolbar)
     #endif
   }
 }

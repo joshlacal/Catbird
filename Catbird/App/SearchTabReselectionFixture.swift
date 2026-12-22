@@ -160,6 +160,7 @@ struct SearchTabReselectionFixture: View {
           throw URLError(.cannotDecodeContentData)
         }
       }
+        CommunityStandards.recordAcceptance(for: Self.accountDID)
       state.onboardingManager.showWelcomeSheet = false
       // The live feed's initial load intentionally requires an authenticated
       // session. Restore local rows through its production cache API instead.

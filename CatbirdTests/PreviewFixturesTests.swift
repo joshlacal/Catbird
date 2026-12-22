@@ -189,6 +189,26 @@ struct PreviewFixturesTests {
     #expect(routed.darkThemeMode == "dim")
     #expect(!routed.inspectorEnabled)
   }
+
+    @Test("CatbirdCatalogSurface.parse matches raw values and case names case-insensitively")
+    func catalogSurfaceParsing() {
+      #expect(CatbirdCatalogSurface.parse("encryptedGroupInvite") == .encryptedGroupInvite)
+      #expect(CatbirdCatalogSurface.parse("EncryptedGroupInvite") == .encryptedGroupInvite)
+      #expect(CatbirdCatalogSurface.parse("encrypted-group-invite") == .encryptedGroupInvite)
+      #expect(CatbirdCatalogSurface.parse("encrypted_group_invite") == .encryptedGroupInvite)
+      #expect(CatbirdCatalogSurface.parse("  ENCRYPTEDGROUPINVITE  ") == .encryptedGroupInvite)
+      #expect(CatbirdCatalogSurface.parse("askCatbird") == .askCatbird)
+      #expect(CatbirdCatalogSurface.parse("ask-catbird") == .askCatbird)
+      #expect(CatbirdCatalogSurface.parse("encryptedBackups") == .encryptedBackups)
+      #expect(CatbirdCatalogSurface.parse("encrypted-backups") == .encryptedBackups)
+      #expect(CatbirdCatalogSurface.parse("backups") == .encryptedBackups)
+      for surface in CatbirdCatalogSurface.allCases {
+        #expect(CatbirdCatalogSurface.parse(surface.rawValue) == surface)
+        #expect(CatbirdCatalogSurface.parse(surface.rawValue.uppercased()) == surface)
+        #expect(CatbirdCatalogSurface.parse(String(describing: surface)) == surface)
+      }
+      #expect(CatbirdCatalogSurface.parse("does-not-exist") == nil)
+    }
 }
 
 #endif
