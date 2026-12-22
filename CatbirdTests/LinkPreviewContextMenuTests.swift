@@ -134,21 +134,35 @@ struct LinkPreviewContextMenuTests {
     #expect(handler.makeLinkPreview(for: try #require(URL(string: "mention://did%3Aplc%3Aabc"))) == nil)
   }
 
-  @Test func committingPresentsThePreviewItself() async throws {
+    private final class RecordingPresenterViewController: UIViewController {
+      var presented: [(controller: UIViewController, animated: Bool)] = []
+
+      override func present(
+        _ viewControllerToPresent: UIViewController,
+        animated flag: Bool,
+        completion: (() -> Void)? = nil
+      ) {
+        presented.append((viewControllerToPresent, flag))
+        completion?()
+      }
+    }
+
+    @Test func committingPresentsThePreviewItself() throws {
     let handler = URLHandler()
+      let presenter = RecordingPresenterViewController()
     let window = makeWindow()
+      window.rootViewController = presenter
+      window.layoutIfNeeded()
     defer { window.isHidden = true }
     handler.registerPresentationWindow(window)
     let preview = try #require(handler.makeLinkPreview(for: webURL))
 
+      // Intercept at the presenter boundary so CI never spins up SafariViewService
+      // or blocks waiting for a real SFSafariViewController dismissal completion.
     #expect(handler.commitLinkPreview(preview, for: webURL))
-    for _ in 0..<50 where window.rootViewController?.presentedViewController == nil {
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    #expect(window.rootViewController?.presentedViewController === preview)
-    await withCheckedContinuation { continuation in
-      preview.dismiss(animated: false) { continuation.resume() }
-    }
+      #expect(presenter.presented.count == 1)
+      #expect(presenter.presented.first?.controller === preview)
+      #expect(presenter.presented.first?.animated == true)
   }
 
   @Test func commitDeclinesBlueskyLinksAndTheSystemBrowserSetting() throws {

@@ -3,12 +3,26 @@ import XCTest
 /// Staged native journeys; these must run against the combined inline composer.
 @MainActor
 final class InlineReplyComposerUITests: XCTestCase {
+  private var launchedApp: XCUIApplication?
+
   override func setUpWithError() throws {
     continueAfterFailure = false
-    XCUIDevice.shared.orientation = .portrait
+    if XCUIDevice.shared.orientation != .portrait {
+      XCUIDevice.shared.orientation = .portrait
+    }
   }
 
-  override func tearDownWithError() throws { XCUIDevice.shared.orientation = .portrait }
+  override func tearDownWithError() throws {
+    if let app = launchedApp {
+      if app.state != .notRunning {
+        app.terminate()
+      }
+      launchedApp = nil
+    }
+    if XCUIDevice.shared.orientation != .portrait {
+      XCUIDevice.shared.orientation = .portrait
+    }
+  }
 
   func testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder() throws {
     let app = launch(pasteImage: true)
@@ -244,6 +258,7 @@ final class InlineReplyComposerUITests: XCTestCase {
                            accessibilityLarge ? "UICTContentSizeCategoryAccessibilityL" : "UICTContentSizeCategoryL"]
     if pasteImage { app.launchArguments.append("--inline-reply-test-image-paste") }
     app.launch()
+    launchedApp = app
     let open = app.buttons["inline-reply.open"]
     XCTAssertTrue(open.waitForExistence(timeout: 12), app.debugDescription)
     open.tap()
@@ -271,24 +286,42 @@ final class InlineReplyComposerUITests: XCTestCase {
     return editor
   }
 
-  private func probe(_ app: XCUIApplication) throws -> [String: Any] {
-    let element = app.descendants(matching: .any)["inline-reply.probe"].firstMatch
-    XCTAssertTrue(element.waitForExistence(timeout: 5))
-    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(element.label.utf8)) as? [String: Any])
+  private func probeElement(_ app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any)["inline-reply.probe"].firstMatch
+  }
+
+  private func decodeProbe(_ element: XCUIElement) -> [String: Any]? {
+    try? JSONSerialization.jsonObject(with: Data(element.label.utf8)) as? [String: Any]
+  }
+
+  private func probe(
+    _ app: XCUIApplication,
+    element: XCUIElement? = nil,
+    waitForExistence: Bool = true
+  ) throws -> [String: Any] {
+    let target = element ?? probeElement(app)
+    if waitForExistence {
+      XCTAssertTrue(target.waitForExistence(timeout: 5))
+    }
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(target.label.utf8)) as? [String: Any])
   }
 
   /// The default allows for hosted CI runners, where one accessibility snapshot
   /// takes seconds; a passing wait still returns as soon as the predicate holds.
   private func waitProbe(_ app: XCUIApplication, timeout: TimeInterval = 30,
                          predicate: @escaping ([String: Any]) -> Bool) throws -> [String: Any] {
-    let element = app.descendants(matching: .any)["inline-reply.probe"].firstMatch
+    let element = probeElement(app)
     XCTAssertTrue(element.waitForExistence(timeout: 5))
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      guard let data = try? JSONSerialization.jsonObject(with: Data(element.label.utf8)) as? [String: Any] else { return false }
-      return predicate(data)
-    }, object: element)
+    var matched: [String: Any]?
+    let ready = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        guard let data = self.decodeProbe(element), predicate(data) else { return false }
+        matched = data
+        return true
+      }, object: element)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed, element.label)
-    return try probe(app)
+    if let matched { return matched }
+    return try probe(app, element: element, waitForExistence: false)
   }
 
   private func assertSameEditor(_ app: XCUIApplication, before: [String: Any]) throws {
@@ -569,10 +602,12 @@ final class InlineReplyComposerUITests: XCTestCase {
   /// Reads the probe until two reads a refresh apart agree on the editor's frame and viewport,
   /// so no measurement comes from the middle of a drag or a rotation.
   private func settledProbe(_ app: XCUIApplication) throws -> [String: Any] {
-    var previous = try probe(app)
+    let element = probeElement(app)
+    XCTAssertTrue(element.waitForExistence(timeout: 5))
+    var previous = try probe(app, element: element, waitForExistence: false)
     for _ in 0..<6 {
       Thread.sleep(forTimeInterval: 0.25)
-      let current = try probe(app)
+      let current = try probe(app, element: element, waitForExistence: false)
       if (current["editorFrame"] as? String) == (previous["editorFrame"] as? String),
          (current["editorReadingViewport"] as? String) == (previous["editorReadingViewport"] as? String) {
         return current
@@ -650,13 +685,16 @@ final class InlineReplyComposerUITests: XCTestCase {
   /// locally and has taken 7 s on a hosted CI runner, where a seconds budget ran
   /// out between reads of a screen that had already settled.
   private func capture(_ app: XCUIApplication, _ name: String) throws {
+    let element = probeElement(app)
+    XCTAssertTrue(element.waitForExistence(timeout: 5))
+    let window = app.windows.firstMatch
     var previous: [String: Any]?
     var previousFrame: CGRect?
     var stableSamples = 0
     for _ in 0..<24 {
       let started = Date()
-      let current = try probe(app)
-      let currentFrame = app.windows.firstMatch.frame
+      let current = try probe(app, element: element, waitForExistence: false)
+      let currentFrame = window.frame
       let keys = ["identity", "text", "claim", "editorFrame", "editorReadingViewport"]
       let same = previousFrame == currentFrame
         && (previous?["interfaceOrientation"] as? Int) == (current["interfaceOrientation"] as? Int)
@@ -672,8 +710,8 @@ final class InlineReplyComposerUITests: XCTestCase {
       if spare > 0 { Thread.sleep(forTimeInterval: spare) }
     }
     XCTAssertGreaterThanOrEqual(stableSamples, 2, "The composer never settled: \(previous ?? [:])")
-    let before = try probe(app)
-    let frame = app.windows.firstMatch.frame
+    let before = try XCTUnwrap(previous)
+    let frame = try XCTUnwrap(previousFrame)
     let orientation = XCUIDevice.shared.orientation
     let appImage = app.screenshot()
     let screenshot = XCTAttachment(screenshot: appImage)
@@ -687,8 +725,9 @@ final class InlineReplyComposerUITests: XCTestCase {
     deviceImage.name = name + "-device-screen"
     deviceImage.lifetime = .keepAlways
     add(deviceImage)
-    let after = try probe(app)
-    XCTAssertEqual(app.windows.firstMatch.frame, frame)
+    let afterLabel = element.label
+    let after = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(afterLabel.utf8)) as? [String: Any])
+    XCTAssertEqual(window.frame, frame)
     XCTAssertEqual(XCUIDevice.shared.orientation, orientation)
     for key in ["identity", "text", "claim", "editorReadingViewport"] {
       XCTAssertEqual(before[key] as? String, after[key] as? String, "Capture state changed: " + key)
@@ -728,8 +767,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     tree.name = "\(name)-accessibility"
     tree.lifetime = .keepAlways
     add(tree)
-    let metrics = app.descendants(matching: .any)["inline-reply.probe"].firstMatch.label
-    let oracle = XCTAttachment(string: metrics)
+    let oracle = XCTAttachment(string: afterLabel)
     oracle.name = "\(name)-native-probe"
     oracle.lifetime = .keepAlways
     add(oracle)
