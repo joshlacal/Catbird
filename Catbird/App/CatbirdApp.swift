@@ -180,6 +180,20 @@ private var isModerationUIFixture: Bool {
   #endif
 }
 
+/// Tells whether this process hosts the unit test bundle. UI tests run the app in its own process,
+/// without this variable, so they still get the real screens.
+enum UnitTestHost {
+  static func isActive(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> Bool {
+    #if DEBUG
+      environment["XCTestConfigurationFilePath"] != nil
+    #else
+      false
+    #endif
+  }
+}
+
 private var isSettingsUIFixture: Bool {
   #if DEBUG
   ProcessInfo.processInfo.arguments.contains("--settings-ui-fixture")
@@ -1586,22 +1600,8 @@ private extension CatbirdApp {
         LoadingView()
 
       case .unauthenticated:
-        LoginView(arrivesFromLoadingScreen: appStateManager.signInFollowsLoadingScreen)
-          .environment(appStateManager)
-          .sheet(item: $scene.unauthenticatedStarterPackItem, onDismiss: {
-            if !appStateManager.lifecycle.isAuthenticated {
-              scene.dismissStarterPackIfOwned()
-            }
-            scene.unauthenticatedStarterPackItem = nil
-          }) { item in
-            StarterPackLandingView(flowID: item.flowID, starterPackURI: item.uri) {
-              if !appStateManager.lifecycle.isAuthenticated {
-                scene.dismissStarterPackIfOwned()
-              }
-              scene.unauthenticatedStarterPackItem = nil
-            }
-            .environment(appStateManager)
-          }
+        signedOutRoot(in: scene)
+
       case .authenticated(let appState):
         if let context = scene.context, !context.isInvalidated,
            context.accountDID == appState.userDID {
@@ -1656,6 +1656,36 @@ private extension CatbirdApp {
         })
       )
     }
+  }
+
+  /// The sign-in screen, or nothing when this process hosts unit tests. They run behind this window,
+  /// and the screen's 3D bird renders constantly, which takes processor time from every test.
+  @ViewBuilder
+  private func signedOutRoot(in scene: SceneWindowState) -> some View {
+    @Bindable var scene = scene
+    if UnitTestHost.isActive() {
+      Color.clear
+    } else {
+      LoginView(arrivesFromLoadingScreen: appStateManager.signInFollowsLoadingScreen)
+        .environment(appStateManager)
+        .sheet(
+          item: $scene.unauthenticatedStarterPackItem,
+          onDismiss: { dismissSignedOutStarterPack(in: scene) },
+          content: { item in
+            StarterPackLandingView(flowID: item.flowID, starterPackURI: item.uri) {
+              dismissSignedOutStarterPack(in: scene)
+            }
+            .environment(appStateManager)
+          }
+        )
+    }
+  }
+
+  private func dismissSignedOutStarterPack(in scene: SceneWindowState) {
+    if !appStateManager.lifecycle.isAuthenticated {
+      scene.dismissStarterPackIfOwned()
+    }
+    scene.unauthenticatedStarterPackItem = nil
   }
 
   private static var usesSwiftUIModalSheetsForContent: Bool {
