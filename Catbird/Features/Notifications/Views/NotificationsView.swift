@@ -1976,7 +1976,9 @@ private struct NotificationFeedPicker: View {
     ScrollView(.horizontal, showsIndicators: false) {
       filterTabsRow
         .padding(.horizontal, Space.screenMargin)
-        .padding(.vertical, Space.xs)
+        // Extra room on top keeps the chips below the navigation bar's scroll-edge blur.
+        .padding(.top, Space.lg)
+        .padding(.bottom, Space.xs)
     }
     .catbirdAnimation(.instant, value: selection)
   }
