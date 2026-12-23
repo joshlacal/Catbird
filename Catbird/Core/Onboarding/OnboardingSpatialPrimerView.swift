@@ -92,7 +92,13 @@ public struct OnboardingSpatialPrimerView: View {
                 .scaledToFill()
             } else if let urlStr = appState.currentUserProfile?.avatar?.uriString(),
                       let url = URL(string: urlStr) {
-              AsyncProfileImage(url: url, size: 36, did: appState.userDID)
+              AsyncProfileImage(
+                url: url,
+                displayName: appState.currentUserProfile?.displayName,
+                handle: appState.currentUserProfile?.handle.description,
+                size: 36,
+                did: appState.userDID
+              )
             } else {
               Circle()
                 .fill(catbirdTheme.surface(.elevated))

@@ -457,8 +457,13 @@ struct StarterPackView: View {
                 path.append(NavigationDestination.profile(pack.creator.did.didString()))
             } label: {
                 AsyncProfileImage(
-                    url: URL(string: pack.creator.avatar?.uriString() ?? ""), size: AvatarSize.lg,
-                    did: pack.creator.did.didString(), labels: pack.creator.labels)
+          url: URL(string: pack.creator.avatar?.uriString() ?? ""),
+          displayName: pack.creator.displayName,
+          handle: pack.creator.handle.description,
+          size: AvatarSize.lg,
+          did: pack.creator.did.didString(),
+          labels: pack.creator.labels
+        )
             }
             .buttonStyle(.plain)
             .accessibilityLabel("View @\(pack.creator.handle.description)")
@@ -752,8 +757,13 @@ struct StarterPackView: View {
                 } label: {
                     HStack(spacing: 12) {
                         AsyncProfileImage(
-                            url: URL(string: subject.avatar?.uriString() ?? ""), size: 44,
-                            did: didString, labels: subject.labels)
+              url: URL(string: subject.avatar?.uriString() ?? ""),
+              displayName: subject.displayName,
+              handle: subject.handle.description,
+              size: 44,
+              did: didString,
+              labels: subject.labels
+            )
                         
                         VStack(alignment: .leading, spacing: 4) {
                             Text(subject.displayName ?? "@\(subject.handle)")

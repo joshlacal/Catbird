@@ -125,8 +125,13 @@ struct ContextualSuggestedFollowsSheet: View {
             } label: {
                 HStack(spacing: 12) {
                     AsyncProfileImage(
-                        url: URL(string: profile.avatar?.uriString() ?? ""), size: 44,
-                        did: profile.did.didString(), labels: profile.labels)
+            url: URL(string: profile.avatar?.uriString() ?? ""),
+            displayName: profile.displayName,
+            handle: profile.handle.description,
+            size: 44,
+            did: profile.did.didString(),
+            labels: profile.labels
+          )
                     
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: profile.displayName ?? "@\(profile.handle)")

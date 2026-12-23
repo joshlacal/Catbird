@@ -230,14 +230,13 @@ struct UnifiedReactionDetailsSheet<Source: UnifiedChatDataSource>: View {
   private func reactorRow(_ reaction: UnifiedReaction) -> some View {
     let profile = profiles[MLSProfileEnricher.canonicalDID(reaction.senderDID)]
     return HStack(spacing: 12) {
-      AsyncImage(url: profile?.avatarURL) { image in
-        image.resizable().scaledToFill()
-      } placeholder: {
-        Image(systemName: "person.crop.circle.fill")
-          .resizable().foregroundStyle(.secondary)
-      }
-      .frame(width: 40, height: 40)
-      .clipShape(Circle())
+      CatbirdAvatar(
+        url: profile?.avatarURL,
+        displayName: profile?.displayName,
+        handle: profile?.handle,
+        size: AvatarSize.md,
+        did: MLSProfileEnricher.canonicalDID(reaction.senderDID)
+      )
       .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(profile?.displayName.flatMap { $0.isEmpty ? nil : $0 }

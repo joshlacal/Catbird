@@ -920,7 +920,14 @@ struct ListDetailView: View {
 
   private func memberRowContent(member: AppBskyActorDefs.ProfileView, showChevron: Bool) -> some View {
     HStack(alignment: .center, spacing: Space.md) {
-      AsyncProfileImage(url: member.finalAvatarURL(), size: ControlHeight.minHitTarget, did: member.did.didString(), labels: member.labels)
+      AsyncProfileImage(
+        url: member.finalAvatarURL(),
+        displayName: member.displayName,
+        handle: member.handle.description,
+        size: ControlHeight.minHitTarget,
+        did: member.did.didString(),
+        labels: member.labels
+      )
         .accessibilityHidden(true)
       
       VStack(alignment: .leading, spacing: Space.hairline) {

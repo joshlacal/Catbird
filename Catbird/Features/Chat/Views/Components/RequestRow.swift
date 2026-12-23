@@ -591,7 +591,7 @@ struct RequestAvatar: View {
 
   var body: some View {
     if let sender = item.sender {
-      AsyncProfileImage(url: sender.avatarURL, size: size)
+      AsyncProfileImage(url: sender.avatarURL, displayName: sender.name, size: size, did: sender.did)
         .overlay(alignment: .bottomTrailing) { encryptedBadge }
         .accessibilityHidden(true)
     } else if !item.participants.isEmpty {

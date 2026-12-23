@@ -1801,27 +1801,18 @@ struct NotificationAuthorAvatar: View {
   let author: AppBskyActorDefs.ProfileView
   let size: CGFloat
   @Environment(\.moderationPolicy) private var moderationPolicy
-  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
     if NotificationModeration.concealsAvatar(of: author, policy: moderationPolicy) {
       ModeratedAvatarPlaceholder(size: size)
     } else {
-      let request = ImageRequestFactory.avatar(author.finalAvatarURL(), pointSize: size, scale: displayScale)
-      LazyImage(request: request) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          Image(systemName: "person.crop.circle")
-            .resizable()
-            .scaledToFit()
-            .foregroundStyle(.gray)
-        }
-      }
-      .frame(width: size, height: size)
-      .clipShape(Circle())
+      CatbirdAvatar(
+        url: author.finalAvatarURL(),
+        displayName: author.displayName,
+        handle: author.handle.description,
+        size: size,
+        did: author.did.didString()
+      )
     }
   }
 }
