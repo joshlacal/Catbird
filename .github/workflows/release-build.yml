@@ -38,7 +38,7 @@ jobs:
   release-build:
     name: Release Build (${{ matrix.label }})
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -94,6 +94,7 @@ jobs:
             -destination "${{ matrix.destination }}" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" > "$settings_file"
@@ -127,6 +128,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
