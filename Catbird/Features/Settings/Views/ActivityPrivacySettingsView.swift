@@ -137,7 +137,7 @@ struct ActivityPrivacySettingsView: View {
             ActivitySubscriptionsView()
           } label: {
             SettingsNavigationRow(
-              title: SettingsScreenID.activitySubscriptions.title,
+              localizedTitle: SettingsScreenID.activitySubscriptions.title,
               summary: String(
                 localized: "Manage accounts you get post alerts from",
                 comment: "Summary for Activity Alerts link in privacy settings"

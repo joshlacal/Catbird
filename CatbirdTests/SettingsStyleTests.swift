@@ -83,7 +83,7 @@
         switch list {
         case .app:
           InterfaceLanguageSelectionView(
-            selectedLanguage: .constant("system"), preferences: InterfaceLanguagePreferences(apply: { _ in }))
+            selectedLanguage: .constant("system"), preferences: InterfaceLanguagePreferences())
         case .primary:
           List { LanguageRow(language: german, isSelected: true, onSelect: {}) }
         case .reading:
@@ -113,6 +113,20 @@
       }
 
       #expect((black.left == 0) == isPrimary, "\(black.left) black pixels")
+    }
+
+    @Test("A row's title is translated, also beside a summary that already is")
+    func rowTitleIsTranslated() throws {
+      let summary = "Deutsch"
+      let row = SettingsNavigationRow(title: "App Language", summary: summary, systemImage: "globe", family: .language)
+
+      func picture(_ language: String) -> Data? {
+        ImageRenderer(content: row.environment(\.locale, Locale(identifier: language))).uiImage?.pngData()
+      }
+
+      let english = try #require(picture("en"))
+      #expect(try #require(picture("fr")) != english)
+      #expect(picture("en") == english, "The same row draws the same picture")
     }
 
     @Test("A loading row is one line, with the spinner beside its text")

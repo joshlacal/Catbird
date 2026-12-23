@@ -60,21 +60,20 @@ struct SettingsNavigationRow: View {
         self.family = family
     }
 
-    @_disfavoredOverload
-    init(title: String, summary: LocalizedStringKey, systemImage: String, family: SettingsIconFamily) {
-        self.titleText = Text(title)
-        self.summaryText = Text(summary)
-        self.systemImage = systemImage
-        self.family = family
-    }
+  init(localizedTitle: String, summary: LocalizedStringKey, systemImage: String, family: SettingsIconFamily) {
+    self.titleText = Text(localizedTitle)
+    self.summaryText = Text(summary)
+    self.systemImage = systemImage
+    self.family = family
+  }
 
-    @_disfavoredOverload
-    init(title: String, summary: String? = nil, systemImage: String, family: SettingsIconFamily) {
-        self.titleText = Text(title)
-        self.summaryText = (summary?.isEmpty == false) ? summary.map { Text($0) } : nil
-        self.systemImage = systemImage
-        self.family = family
-    }
+  @_disfavoredOverload
+  init(localizedTitle: String, summary: String? = nil, systemImage: String, family: SettingsIconFamily) {
+    self.titleText = Text(localizedTitle)
+    self.summaryText = (summary?.isEmpty == false) ? summary.map { Text($0) } : nil
+    self.systemImage = systemImage
+    self.family = family
+  }
 
     var body: some View {
         HStack(alignment: .center, spacing: Space.md) {

@@ -117,15 +117,18 @@ struct SettingsLink: View {
         self.control = control
     }
 
-    var body: some View {
-        NavigationLink(value: SettingsTarget(screen: screen, control: control)) {
-            if let customTitleText {
-                SettingsNavigationRow(title: customTitleText, summary: summaryKey, systemImage: systemImage, family: family)
-            } else if let summaryKey, customTitleString == nil {
-                SettingsNavigationRow(title: screen.title, summary: summaryKey, systemImage: systemImage, family: family)
-            } else {
-                SettingsNavigationRow(title: customTitleString ?? screen.title, summary: summaryString, systemImage: systemImage, family: family)
-            }
-        }
+  var body: some View {
+    NavigationLink(value: SettingsTarget(screen: screen, control: control)) {
+      if let customTitleText {
+        SettingsNavigationRow(title: customTitleText, summary: summaryKey, systemImage: systemImage, family: family)
+      } else if let summaryKey, customTitleString == nil {
+        SettingsNavigationRow(
+          localizedTitle: screen.title, summary: summaryKey, systemImage: systemImage, family: family)
+      } else {
+        SettingsNavigationRow(
+          localizedTitle: customTitleString ?? screen.title, summary: summaryString,
+          systemImage: systemImage, family: family)
+      }
     }
+  }
 }
