@@ -2644,7 +2644,7 @@ final class AppState {
         guard try await activeClient.getDid() == account else { return nil }
         let (code, output) = try await activeClient.com.atproto.server.getServiceAuth(
           input: .init(
-            aud: environment.bareServiceDID, exp: nil, lxm: try NSID(nsidString: method)
+            aud: environment.chatServiceAuthAudience, exp: nil, lxm: try NSID(nsidString: method)
           ))
         return code == 200 ? output?.token : nil
       }
@@ -2653,7 +2653,7 @@ final class AppState {
         mlsCoordinator === coordinator, client === activeClient
       else { return }
       let keyStore = try MLSPushReadKeyStore(storageRoot: MLSAppGroupStorage.defaultStorageRoot())
-      try keyStore.reserve(token, accountDid: account, audience: environment.bareServiceDID)
+      try keyStore.reserve(token, accountDid: account, audience: environment.chatServiceAuthAudience)
     } catch {
       logger.debug("MLS notification read credential unavailable")
     }
@@ -4039,7 +4039,7 @@ final class AppState {
               resolvingAgainstBaseURL: false
             )
             components?.queryItems = [
-              URLQueryItem(name: "aud", value: strippedHomeDid),
+              URLQueryItem(name: "aud", value: MLSEnvironment.chatAudience(for: strippedHomeDid)),
               URLQueryItem(name: "lxm", value: nsid)
             ]
             guard let authURL = components?.url else {
