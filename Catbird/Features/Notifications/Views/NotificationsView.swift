@@ -1694,7 +1694,7 @@ struct NotificationIcon: View {
   var body: some View {
     Image(systemName: type.icon)
       .foregroundColor(type.color)
-      .appFont(size: 28)
+      .appFont(fixedSize: 28)
       .frame(width: 44, height: 44, alignment: .trailing)
       .contentShape(Rectangle())
   }

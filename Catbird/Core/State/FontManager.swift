@@ -1438,47 +1438,47 @@ struct AppFontModifier: ViewModifier {
 }
 
 struct CustomAppFontModifier: ViewModifier {
-    @Environment(\.fontManager) private var fontManager
-    @Environment(\.legibilityWeight) private var legibilityWeight
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.legibilityWeight) private var legibilityWeight
 
-    let size: CGFloat
-    let weight: Font.Weight
-    let textStyle: Font.TextStyle?
+  let size: CGFloat
+  let weight: Font.Weight
+  let textStyle: Font.TextStyle?
+  var isFixedSize = false
 
-    func body(content: Content) -> some View {
-        let snap = fontManager.activeTypographySnapshot
-        let bold = legibilityWeight == .bold || snap.effectiveBoldText
-        let adjustedWeight = adjustFontWeight(baseWeight: weight, boldText: bold)
-        let sizeLineSpacing = max(0, size * (snap.lineSpacingMultiplier - 1.0))
-        
-        content
-            .font(fontManager.scaledFont(
-                size: size,
-                weight: adjustedWeight,
-                relativeTo: textStyle ?? .body
-            ))
-            .lineSpacing(sizeLineSpacing)
-            .tracking(snap.letterSpacingValue)
-            .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
+  func body(content: Content) -> some View {
+    let snap = fontManager.activeTypographySnapshot
+    let bold = legibilityWeight == .bold || snap.effectiveBoldText
+    let adjustedWeight = adjustFontWeight(baseWeight: weight, boldText: bold)
+    let sizeLineSpacing = max(0, size * (snap.lineSpacingMultiplier - 1.0))
+
+    content
+      .font(
+        isFixedSize
+          ? Font.system(size: size, weight: adjustedWeight, design: snap.design)
+          : fontManager.scaledFont(size: size, weight: adjustedWeight, relativeTo: textStyle ?? .body)
+      )
+      .lineSpacing(sizeLineSpacing)
+      .tracking(snap.letterSpacingValue)
+      .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
+  }
+
+  private func adjustFontWeight(baseWeight: Font.Weight, boldText: Bool) -> Font.Weight {
+    guard boldText else { return baseWeight }
+
+    // Increase font weight for accessibility
+    switch baseWeight {
+    case .ultraLight: return .light
+    case .thin: return .regular
+    case .light: return .medium
+    case .regular: return .semibold
+    case .medium: return .semibold
+    case .semibold: return .bold
+    case .bold: return .heavy
+    case .heavy: return .black
+    default: return .semibold
     }
-    
-    
-    private func adjustFontWeight(baseWeight: Font.Weight, boldText: Bool) -> Font.Weight {
-        guard boldText else { return baseWeight }
-        
-        // Increase font weight for accessibility
-        switch baseWeight {
-        case .ultraLight: return .light
-        case .thin: return .regular
-        case .light: return .medium
-        case .regular: return .semibold
-        case .medium: return .semibold
-        case .semibold: return .bold
-        case .bold: return .heavy
-        case .heavy: return .black
-        default: return .semibold
-        }
-    }
+  }
 }
 
 struct DirectFontModifier: ViewModifier {
@@ -1525,6 +1525,13 @@ extension View {
     ) -> some View {
         self.modifier(CustomAppFontModifier(size: size, weight: weight, textStyle: textStyle))
     }
+
+  /// Apply the user's font at exactly `fixedSize`, for a letter or symbol inside artwork that sets
+  /// its own size, such as an avatar or an icon tile. Neither Dynamic Type nor the app's text size
+  /// setting changes it.
+  func appFont(fixedSize: CGFloat, weight: Font.Weight = .regular) -> some View {
+    self.modifier(CustomAppFontModifier(size: fixedSize, weight: weight, textStyle: nil, isFixedSize: true))
+  }
     
     /// Apply app font with a Font object (compatibility layer)
     func appFont(_ font: Font) -> some View {
