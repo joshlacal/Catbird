@@ -194,8 +194,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
     
     // MARK: - Private Properties
     
-    /// Cached ViewModels keyed by post ID
-    private var viewModelCache: [String: FeedPostViewModel] = [:]
+  // Rows observe their own models. A cache insertion must not invalidate already visible rows.
+  @ObservationIgnored private var viewModelCache: [String: FeedPostViewModel] = [:]
     
     /// Dependencies
     let appState: AppState
@@ -1967,7 +1967,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         latestNewPostURI = nil
     }
     
-  private var newPostsDismissDistance: CGFloat {
+  var newPostsDismissDistance: CGFloat {
     guard insertedPostsAreVisible else { return Self.scrollDismissNewPostsThreshold }
     return usesFollowingV2 ? FollowingRefreshPolicy.settledDistance : 1
   }

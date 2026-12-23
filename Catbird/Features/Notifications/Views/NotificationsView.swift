@@ -257,7 +257,7 @@ struct NotificationsView: View {
       notificationContent(navigationPath: navigationPath)
       .safeAreaInset(edge: .top, spacing: 0) {
         if !viewModel.useClassicNotifications {
-          NotificationFeedPicker(selection: $selectedFilter)
+          NotificationFeedPicker(selection: $selectedFilter).macOSFeedColumn()
         }
       }
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -300,9 +300,9 @@ struct NotificationsView: View {
           }
         }
       } label: {
-        Image(systemName: "gearshape")
-          .imageScale(.medium)
+        Image(systemName: "gearshape").imageScale(.medium).platformToolbarHitTarget()
       }
+      .platformToolbarMenu()
       .accessibilityLabel("Notification Options")
       .nuxNudge(id: .activitySubscriptions)
     }
@@ -540,8 +540,8 @@ struct NotificationsView: View {
             if !viewModel.useClassicNotifications, selectedFilter != .followers,
               let heading = notificationSection(index: index, groups: indexedGroups)
             {
-              Text(heading)
-                .appFont(AppTextRole.headline)
+              CatbirdSectionHeader(title: Text(heading))
+                .macOSFeedColumn(inset: Space.screenMargin)
                 .listRowSeparator(.hidden)
                 .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
@@ -1986,9 +1986,7 @@ private struct NotificationFeedPicker: View {
   @ViewBuilder
   private var filterTabsRow: some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: Space.sm) {
-        tabsContent
-      }
+      GlassEffectContainer(spacing: Space.sm) { tabsContent }
     } else {
       tabsContent
     }
@@ -2003,7 +2001,7 @@ private struct NotificationFeedPicker: View {
           selection = feed
         } label: {
           filterPill(feed: feed, isSelected: isSelected)
-            .frame(minHeight: ControlHeight.minHitTarget)
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

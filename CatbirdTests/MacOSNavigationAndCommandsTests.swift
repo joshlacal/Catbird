@@ -283,3 +283,35 @@ struct MacOSNavigationAndCommandsTests {
   }
   #endif
 }
+
+#if os(macOS)
+  extension MacOSNavigationAndCommandsTests {
+    @Test("Sidebar hints and the Navigate menu share one shortcut map, with Profile in the header")
+    func navigationShortcuts() {
+      let destinations: [SidebarItem] = [.feed(.timeline), .search, .notifications, .chat, .profile, .bookmarks]
+      #expect(MacOSNavigationShortcut.allCases.map(\.item) == destinations)
+      #expect(MacOSNavigationShortcut.allCases.map(\.rawValue) == Array("123456"))
+      #expect(MacOSNavigationShortcut.sidebarRows.map(\.item) == destinations.filter { $0 != .profile })
+    }
+
+    @Test("Custom feed and list links keep their destinations, even with timeline-like names")
+    func sidebarDestinations() throws {
+      let generator = try ATProtocolURI(uriString: "at://did:plc:one/app.bsky.feed.generator/following-plus")
+      let list = try ATProtocolURI(uriString: "at://did:plc:one/app.bsky.graph.list/timeline")
+      #expect(MacOSUnifiedSidebar.feedType(for: generator) == .feed(generator))
+      #expect(MacOSUnifiedSidebar.feedType(for: list) == .list(list))
+    }
+
+    @Test("Refresh reaches one visible destination, including a thread opened from a root tab")
+    func refreshRouting() {
+      #expect(MacOSRefreshScope.route(for: .search, hasDetail: false) == .search)
+      #expect(MacOSRefreshScope.route(for: .notifications, hasDetail: false) == .notifications)
+      for item in MacOSNavigationShortcut.allCases.map(\.item) {
+        #expect(MacOSRefreshScope.route(for: item, hasDetail: true) == .activeContent)
+        if item != .search && item != .notifications {
+          #expect(MacOSRefreshScope.route(for: item, hasDetail: false) == .activeContent)
+        }
+      }
+    }
+  }
+#endif

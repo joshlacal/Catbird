@@ -110,7 +110,7 @@ struct FeedPostRow: View, Identifiable {
                 .frame(height: 0.5)
         }
         #if os(macOS)
-        // macOS uses SwiftUI List - add swipe actions here
+      // Feed generators use a native List so these swipe actions remain available.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if let feedInteractionTarget {
                 VStack {
@@ -178,7 +178,8 @@ struct FeedPostRow: View, Identifiable {
             }
         })
         #if os(macOS)
-        .id("\(feedTypeIdentifier)-\(viewModel.post.id)-feedback:\(feedInteractionTarget != nil)")
+      // Other feeds need the same ID for visibility, restoration and scroll-to-top.
+      .id(feedInteractionTarget == nil ? viewModel.post.id : "\(feedTypeIdentifier)-\(viewModel.post.id)-feedback")
         #endif
         .onChange(of: viewModel.post.id) { _, _ in
             isSmartFilterRevealed = false

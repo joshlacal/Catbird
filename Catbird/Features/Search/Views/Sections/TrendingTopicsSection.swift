@@ -13,9 +13,7 @@ struct TrendingTopicsSection: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.locale) private var locale
 
   let topics: [AppBskyUnspeccedDefs.TrendView]
   let isLoading: Bool
@@ -96,26 +94,12 @@ struct TrendingTopicsSection: View {
     VStack(alignment: .leading, spacing: Space.md) {
       DiscoverySectionHeader(headerTitle) {
         HStack(spacing: Space.sm) {
-          if hasMoreTopics {
-            Button(action: onSeeAll) {
-              Label("All Topics", systemImage: "chevron.forward")
-                .labelStyle(DisclosureLinkLabelStyle())
-                .appFont(size: Typography.Size.subheadline, weight: .medium, relativeTo: .subheadline)
-                .frame(minHeight: ControlHeight.minHitTarget)
-            }
-          }
-          Menu {
-            Button { showHideConfirmation = true } label: {
-              Label("Hide Trending Topics…", systemImage: "eye.slash")
-            }
-          } label: {
-            Image(systemName: "ellipsis")
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(catbirdTheme.text(.secondary))
-              .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
-              .contentShape(Rectangle())
-          }
-          .accessibilityLabel("Trending topic options")
+          if hasMoreTopics { allTopicsButton }
+          #if os(macOS)
+            topicOptions.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+          #else
+            topicOptions
+          #endif
         }
       }
 
@@ -175,6 +159,36 @@ struct TrendingTopicsSection: View {
     }
   }
 
+  private var allTopicsButton: some View {
+    Button(action: onSeeAll) {
+      Label("All Topics", systemImage: "chevron.forward")
+        .labelStyle(DisclosureLinkLabelStyle())
+        .appFont(AppTextRole.subheadline.weight(.medium))
+        .frame(minHeight: ControlHeight.minHitTarget)
+    }
+  }
+
+  private var topicOptions: some View {
+    Menu {
+      Button {
+        showHideConfirmation = true
+      } label: {
+        Label("Hide Trending Topics…", systemImage: "eye.slash")
+      }
+    } label: {
+      #if os(macOS)
+        CatbirdIconCircleLabel(systemImage: "ellipsis", size: .sm, style: .muted)
+      #else
+        Image(systemName: "ellipsis")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+      #endif
+    }
+    .accessibilityLabel("Trending topic options")
+  }
+
   private var loadingView: some View {
     HStack(spacing: Space.sm) {
       ProgressView()
@@ -212,7 +226,7 @@ struct TrendingTopicsSection: View {
     Button {
       handleSelection(item)
     } label: {
-      topicLabel(item)
+      TrendingTopicRowLabel(item: item)
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
@@ -253,130 +267,6 @@ struct TrendingTopicsSection: View {
         onSelect(topic.displayName.isEmpty ? topic.topic : topic.displayName)
       }
     }
-  }
-
-  /// The leading column holds the category mark (top) and media stack (bottom); title,
-  /// description, metadata and "who is chatting" avatars share one leading text edge beside it.
-  @ViewBuilder
-  private func topicLabel(_ item: TrendingTopicDisplayItem) -> some View {
-    Group {
-      if dynamicTypeSize.isAccessibilitySize {
-        VStack(alignment: .leading, spacing: Space.sm) {
-          topicMedia(item)
-          topicText(item)
-        }
-      } else {
-        HStack(alignment: .top, spacing: Space.md) {
-          topicMedia(item)
-          topicText(item)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.forward")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(catbirdTheme.text(.tertiary))
-            .accessibilityHidden(true)
-            .padding(.top, Space.xs)
-        }
-      }
-    }
-    .padding(.vertical, Space.md)
-    .padding(.horizontal, Space.screenMargin)
-    .contentShape(Rectangle())
-  }
-
-  private func topicMedia(_ item: TrendingTopicDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      TrendingTopicCategoryMark(category: item.category, diameter: AvatarSize.md)
-      TrendingTopicArtwork(link: item.previewKey, actors: item.seedActors, showParticipants: false)
-    }
-  }
-
-  private func topicText(_ item: TrendingTopicDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      TrendingTopicHeading(
-        title: item.title,
-        category: item.category,
-        eyebrowOverride: item.eyebrowText,
-        showsMark: false
-      )
-      if item.isHot {
-        Label("Trending", systemImage: "flame.fill")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.semantic(.warning))
-      }
-      topicDetails(item)
-      TrendingTopicParticipants(link: item.previewKey, actors: item.seedActors)
-    }
-  }
-
-  private func topicDetails(_ item: TrendingTopicDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      if let description = item.description {
-        Text(description)
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(nil)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.md) { topicMetadata(item) }
-        VStack(alignment: .leading, spacing: Space.xs) { topicMetadata(item) }
-      }
-      .appFont(AppTextRole.caption)
-      .foregroundStyle(catbirdTheme.text(.secondary))
-    }
-  }
-
-  @ViewBuilder
-  private func topicMetadata(_ item: TrendingTopicDisplayItem) -> some View {
-    if item.isCommunity {
-      Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: item.postCount, locale: locale))
-        .fixedSize()
-      if let authors = item.authorsCount {
-        Text(verbatim: ClusterTrendVelocityFormatter.authorsLabel(count: authors, locale: locale))
-          .fixedSize()
-      }
-      if let lift = item.lift,
-         let liftText = ClusterTrendVelocityFormatter.liftBadgeText(lift: lift, locale: locale) {
-        Label {
-          Text(verbatim: liftText)
-        } icon: {
-          Image(systemName: "arrow.up.right")
-            .accessibilityHidden(true)
-        }
-        .foregroundStyle(catbirdTheme.accentText)
-        .fixedSize()
-      }
-    } else {
-      Text(formatPostCount(item.postCount)).fixedSize()
-      if let startedAt = item.startedAt {
-        Text(formatTimeSince(startedAt)).fixedSize()
-      }
-    }
-  }
-
-  private func formatPostCount(_ count: Int) -> String {
-    if count >= 1_000 {
-      let compact = count >= 1_000_000
-        ? String(format: "%.1fM", Double(count) / 1_000_000.0)
-        : String(format: "%.1fK", Double(count) / 1_000.0)
-      var resource = LocalizedStringResource(
-        "\(compact) posts",
-        comment: "Compact post count (e.g. 1.2K) for a trending topic."
-      )
-      resource.locale = locale
-      return String(localized: resource)
-    } else {
-      var resource = LocalizedStringResource(
-        "\(count) posts",
-        comment: "Post count for a trending topic."
-      )
-      resource.locale = locale
-      return String(localized: resource)
-    }
-  }
-
-  private func formatTimeSince(_ date: Date) -> String {
-    TrendStartedLabel.text(since: date)
   }
 }
 
@@ -419,11 +309,11 @@ struct DiscoverySectionHeader<Actions: View>: View {
         HStack(alignment: .center, spacing: Space.md) {
           heading.fixedSize(horizontal: true, vertical: false)
           Spacer(minLength: 0)
-          actions.fixedSize(horizontal: true, vertical: false)
+          headerActions.fixedSize(horizontal: true, vertical: false)
         }
         VStack(alignment: .leading, spacing: Space.xs) {
           heading
-          actions
+          headerActions
         }
       }
       if let subtitleText {
@@ -435,6 +325,14 @@ struct DiscoverySectionHeader<Actions: View>: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, Space.screenMargin)
+  }
+
+  private var headerActions: some View {
+    #if os(macOS)
+      actions.buttonStyle(.catbird(.tonal, size: .sm))
+    #else
+      actions
+    #endif
   }
 
   private var heading: some View {

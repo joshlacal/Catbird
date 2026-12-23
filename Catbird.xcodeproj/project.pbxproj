@@ -1444,6 +1444,7 @@
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
 					TestRequirements.swift,
+					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -1470,6 +1471,7 @@
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
 					TestRequirements.swift,
+					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;

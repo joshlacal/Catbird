@@ -35,6 +35,7 @@ The app targets iOS and iPadOS 18 or later and macOS 15.6 or later. To match the
 ## Contributor guides
 
 - [Contribution and testing guide](CONTRIBUTING.md)
+- [Profile the Mac timeline offline](scripts/perf/mac-feed.md)
 - [Architecture, design system and repository rules](AGENTS.md)
 - [Encrypted messaging in the Apple app](Catbird/Features/MLSChat/MLS_README.md)
 - [Notification service extension](NotificationServiceExtension/README.md)

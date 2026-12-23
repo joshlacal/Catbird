@@ -141,18 +141,18 @@ struct ThreadViewMainPostView: View, Equatable {
     }
     await viewModel.start(post: currentPost)
     guard !Task.isCancelled else { return }
-    // Set up report callback
-    contextMenuViewModel.onReportPost = {
+    // The view owns the menu through @State. Capture only the objects each action uses.
+    contextMenuViewModel.onReportPost = { [postState] in
       postState.showingReportView = true
     }
 
     // Set up add to list callback
-    contextMenuViewModel.onAddAuthorToList = {
+    contextMenuViewModel.onAddAuthorToList = { [postState] in
       postState.showingAddToListSheet = true
     }
 
     // Set up bookmark callback
-    contextMenuViewModel.onToggleBookmark = {
+    contextMenuViewModel.onToggleBookmark = { [viewModel, toastManager = appState.toastManager] in
       let wasBookmarked = viewModel.isBookmarked
       Task {
         do {
@@ -162,7 +162,7 @@ struct ThreadViewMainPostView: View, Equatable {
             for: error,
             action: wasBookmarked ? "remove this bookmark" : "bookmark this post"
           ) {
-            appState.toastManager.show(
+            toastManager.show(
               ToastItem(message: message, icon: "exclamationmark.triangle.fill")
             )
           }
@@ -1071,9 +1071,9 @@ private struct ThreadMainPostOptionsMenu: View {
         }
       }
     } label: {
-      optionsGlyph
-        .accessibilityLabel("Post Options")
-        .accessibilityAddTraits(.isButton)
+        optionsGlyph
+          .postOptionsMenuLabel()
+          .accessibilityIdentifier("threadMainPost.options")
     }
     .platformBorderlessIconMenu()
   }

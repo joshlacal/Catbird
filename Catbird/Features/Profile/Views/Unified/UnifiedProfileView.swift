@@ -702,7 +702,7 @@ struct UnifiedProfileView: View {
     .toolbarTitleDisplayMode(.inline)
     .toolbarBackground(.hidden, for: .navigationBar)
     #else
-    .toolbarBackground(.hidden, for: .automatic)
+      .toolbarBackground(isHeaderScrolledPast ? .visible : .hidden, for: .automatic)
     #endif
     .modifier(ProfileNavigationDestinationModifier(appState: appState, path: $navigationPath))
   }
@@ -844,24 +844,24 @@ struct UnifiedProfileView: View {
       )
       .toolbar {
         if let profile = loadedProfile {
-          ToolbarItem(placement: .principal) {
-            Text(profile.displayName.flatMap {
-              $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-            } ?? profile.handle.description)
-              .appFont(AppTextRole.inlineNavigationTitle)
-              .lineLimit(1)
-              .opacity(isHeaderScrolledPast ? 1 : 0)
-              .animation(.easeInOut(duration: 0.2), value: isHeaderScrolledPast)
-              .accessibilityHidden(!isHeaderScrolledPast)
-          }
+          ProfileToolbarTitle(
+            isVisible: isHeaderScrolledPast,
+            title: Text(
+              profile.displayName.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+              } ?? profile.handle.description
+            )
+            .appFont(AppTextRole.inlineNavigationTitle)
+            .lineLimit(1)
+          )
           
           if viewModel.isCurrentUser {
             ToolbarItem(placement: .primaryAction) {
-              currentUserMenu
+              currentUserMenu.platformToolbarMenu()
             }
           } else {
             ToolbarItem(placement: .primaryAction) {
-              otherUserMenu
+              otherUserMenu.platformToolbarMenu()
             }
           }
         }
@@ -984,7 +984,7 @@ struct UnifiedProfileView: View {
       }
       .disabled(signOutPreflight.isBusy)
     } label: {
-      Image(systemName: "ellipsis")
+      Image(systemName: "ellipsis").platformToolbarHitTarget()
         .accessibilityLabel("More Options")
     }
   }
@@ -1156,7 +1156,7 @@ struct UnifiedProfileView: View {
         }
       }
     } label: {
-      Image(systemName: "ellipsis")
+      Image(systemName: "ellipsis").platformToolbarHitTarget()
         .accessibilityLabel("More Options")
     }
   }

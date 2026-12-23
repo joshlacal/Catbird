@@ -70,7 +70,7 @@ struct AccountMenu: View, Equatable {
       }
       .accessibilityIdentifier("toolbar.accountMenu.settings")
     } label: {
-      AccountMenuAvatarLabel()
+      AccountMenuAvatarLabel().platformToolbarHitTarget()
     }
     .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
     .accessibilityHint(

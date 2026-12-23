@@ -109,7 +109,7 @@ struct NavigationHandler {
 
     case .post(let uri):
       ThreadView(postURI: uri, path: path)
-        .ignoresSafeArea()
+        .platformFeedDestination()
         #if os(iOS)
         .toolbarTitleDisplayMode(.inline)
         #endif
@@ -134,7 +134,7 @@ struct NavigationHandler {
         appState: appState,
         navigationPath: path
       )
-      .ignoresSafeArea()
+      .platformFeedDestination()
       .id("timeline")
       .navigationTitle(Text("Timeline", comment: "Navigation bar title for the Following timeline."))
       #if os(iOS)
@@ -156,7 +156,7 @@ struct NavigationHandler {
         initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
         initialDescription: cachedGenerator?.description ?? placeholder?.description
       )
-      .ignoresSafeArea()
+      .platformFeedDestination()
       .id(feedURI)
 
     case .list(let uri):
@@ -219,7 +219,7 @@ struct NavigationHandler {
     case .circlePost(let uri, let circle):
       if appState.circlesEnabled {
         ThreadView(postURI: uri, path: path, visibilityContext: .circle(circle))
-          .ignoresSafeArea()
+          .platformFeedDestination()
           #if os(iOS)
           .toolbarTitleDisplayMode(.inline)
           #endif

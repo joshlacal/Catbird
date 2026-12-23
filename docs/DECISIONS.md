@@ -183,3 +183,11 @@ Use the standalone PerchedLaunch PNGs for UILaunchScreen and keep the matching L
 ### Frame 69 app icons
 
 Josh selected the +21° orbit, 6° elevation and 135 mm perspective view at 115% crop. Use that camera for the default icon, five character alternates and their Settings previews. Preserve the original crop anchor so both eyes and the wing stay in frame. Chirp and Sleepy keep their expression controls. The Classic pair and full-body launch artwork are independent of this crop.
+
+## 2026-12-23 · Mac timeline · Keep the visible post in its window
+
+The Mac timeline lost the reader’s place when a sidebar selection recreated the detail view. The provisional fix keeps the first substantially visible post in the existing feed viewport for that window and account. On return, Catbird aligns the post with the top of the reading area. Returning to the beginning clears the anchor. There is no new disk storage or change to the mobile reading preference.
+
+The timeline and other feeds without generator feedback use a lazy stack. The native table reported reentrant delegate operations while scrolling, including with plain text rows. A generator feed keeps its native list so swipe feedback remains available and loading feed metadata cannot replace the scrolling surface.
+
+This choice is reversible before merge. To change the policy, adjust the scrolling surface and reading position modifier in `MacOSFeedList.swift`, then repeat the [Mac timeline comparison](../scripts/perf/mac-feed.md) and the sidebar round trip.

@@ -97,32 +97,32 @@ struct ThreadView: View {
         .onChange(of: supportsInspectorOffer) { _, _ in
             updateInspectorOffer()
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker(selection: sortSelection) {
-                        Text("Top", comment: "Thread reply sort option: highest-ranked replies first").tag("top")
-                        Text("Latest", comment: "Thread reply sort option: newest replies first").tag("newest")
-                        Text("Oldest", comment: "Thread reply sort option: oldest replies first").tag("oldest")
-                    } label: {
-                        Text("Default Reply Order", comment: "Menu picker title clarifying that choosing an order updates the user's default reply sort preference")
-                    }
-                    .pickerStyle(.inline)
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Menu {
+          Picker(selection: sortSelection) {
+            Text("Top", comment: "Thread reply sort option: highest-ranked replies first").tag("top")
+            Text("Latest", comment: "Thread reply sort option: newest replies first").tag("newest")
+            Text("Oldest", comment: "Thread reply sort option: oldest replies first").tag("oldest")
+          } label: {
+            Text("Default Reply Order", comment: "Changes the default sorting preference for thread replies")
+          }
+          .pickerStyle(.inline)
 
-                    Picker(selection: threadedRepliesSelection) {
-                        Text("Linear", comment: "Thread layout option: flat chronological list").tag(false)
-                        Text("Threaded", comment: "Thread layout option: nested tree replies").tag(true)
-                    } label: {
-                        Text("Layout", comment: "Menu picker title for thread display layout")
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .accessibilityLabel("Thread options")
-                }
-            }
+          Picker(selection: threadedRepliesSelection) {
+            Text("Linear", comment: "Thread layout option: flat chronological list").tag(false)
+            Text("Threaded", comment: "Thread layout option: nested tree replies").tag(true)
+          } label: {
+            Text("Layout", comment: "Menu picker title for thread display layout")
+          }
+          .pickerStyle(.inline)
+        } label: {
+          Image(systemName: "line.3.horizontal.decrease").platformToolbarHitTarget()
         }
+        .platformToolbarMenu().accessibilityLabel("Thread options")
+      }
     }
+  }
 
     private var threadCopilotContext: CopilotContext {
         let evidence = anchorPost.flatMap { post in
@@ -360,38 +360,38 @@ private struct SwiftUIThreadView: View {
     }
 
     private var modernThreadView: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(rows) { row in
-                    rowView(row)
-                        .id(row.kind == .anchor ? SwiftUIThreadView.mainPostID : row.id)
-                }
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(rows) { row in
+            rowView(row)
+              .id(row.kind == .anchor ? SwiftUIThreadView.mainPostID : row.id)
+          }
 
-                if mainPost == nil && blockedAnchorItem == nil && mainItemIsNotFound {
-                    CatbirdNotice(
-                        tone: .warning,
-                        title: Text("Post not found", comment: "Notice title when a thread anchor post was deleted."),
-                        message: Text("This post may have been deleted.", comment: "Notice body when a thread anchor post was deleted.")
-                    )
-                    .padding(.horizontal, ThreadReplyGeometry.rowInset)
-                    .id(SwiftUIThreadView.mainPostID)
-                }
-
-                Spacer(minLength: 200)
-            }
-            .catbirdMeasure(.feed)
+          if mainPost == nil && blockedAnchorItem == nil && mainItemIsNotFound {
+            CatbirdNotice(
+              tone: .warning,
+              title: Text("Post not found", comment: "Notice title when a thread anchor post was deleted."),
+              message: Text(
+                "This post may have been deleted.", comment: "Notice body when a thread anchor post was deleted.")
+            )
+            .padding(.horizontal, ThreadReplyGeometry.rowInset)
+            .id(SwiftUIThreadView.mainPostID)
+          }
         }
-        .contentMargins(.top, Space.sm, for: .scrollContent)
-        .scrollPosition($scrollPosition, anchor: .top)
-        .safeAreaInset(edge: .bottom) {
-            if let post = mainPost {
-                ThreadComposePrompt(
-                    post: post,
-                    appState: appState,
-                    visibilityContext: visibilityContext
-                )
-            }
+        .catbirdMeasure(.feed)
+      }
+      // The reply inset reserves its own space. Extra scrollable rows push short threads under the toolbar.
+      .contentMargins(.vertical, Space.sm, for: .scrollContent)
+      .scrollPosition($scrollPosition, anchor: .top)
+      .safeAreaInset(edge: .bottom) {
+        if let post = mainPost {
+          ThreadComposePrompt(
+            post: post,
+            appState: appState,
+            visibilityContext: visibilityContext
+          )
         }
+      }
     }
 
     @ViewBuilder

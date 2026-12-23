@@ -440,7 +440,7 @@ struct UnifiedProfileContentView: View {
       } action: { _, isPast in
         onHeaderScrolledPastChange(isPast)
       }
-      .refreshable { await refreshAllContent() }
+        .modifier(MacOSRefreshAction(refresh: refreshAllContent))
       .ignoresSafeArea(edges: .top)
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     }
