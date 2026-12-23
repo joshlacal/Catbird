@@ -331,7 +331,7 @@ private struct SystemLogLoadingView: View {
 
 // MARK: - Log Filter View
 
-private struct LogFilterView: View {
+private struct LogFilterView: SettingsFormContent {
   @Environment(\.dismiss) private var dismiss
   @Bindable var logService: SystemLogService
   @State private var filterSettings: LogFilterSettings

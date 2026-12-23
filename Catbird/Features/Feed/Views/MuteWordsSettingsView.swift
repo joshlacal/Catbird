@@ -737,7 +737,7 @@ struct MuteWordsSettingsView: View {
 }
 #endif
 
-private struct EditMutedWordSheet: View {
+private struct EditMutedWordSheet: SettingsFormContent {
   enum DurationChoice: String, CaseIterable, Identifiable {
     case keepCurrent
     case forever

@@ -384,21 +384,22 @@ struct InterfaceLanguageSelectionView: View {
         #endif
     }
 
-    private func languageRow(_ code: String, title: String) -> some View {
-        Button {
-            preferences.select(code)
-            selectedLanguage = code
-        } label: {
-            HStack {
-                Text(title).foregroundStyle(.primary)
-                Spacer()
-                if selectedLanguage == code { Image(systemName: "checkmark").accessibilityHidden(true) }
-            }
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(selectedLanguage == code ? .isSelected : [])
+  private func languageRow(_ code: String, title: String) -> some View {
+    Button {
+      preferences.select(code)
+      selectedLanguage = code
+    } label: {
+      HStack {
+        Text(title)
+        Spacer()
+        if selectedLanguage == code { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
     }
+    .foregroundStyle(.primary)  // On the button, so a name that can't be chosen turns gray.
+    .accessibilityAddTraits(selectedLanguage == code ? .isSelected : [])
+  }
 }
 
 // MARK: - Enhanced Language Selection View
@@ -535,43 +536,42 @@ struct EnhancedLanguageSelectionView: View {
 }
 
 struct LanguageRow: View {
-    @Environment(\.locale) private var locale
-    let language: Language
-    let isSelected: Bool
-    let onSelect: () -> Void
-    
-    var body: some View {
-        let localizedName = language.localizedName(in: locale)
-        Button(action: onSelect) {
-            HStack {
-                Text(verbatim: language.flag)
-                    .appFont(AppTextRole.title3)
-                    .accessibilityHidden(true)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(localizedName)
-                        .foregroundStyle(.primary)
-                    if localizedName != language.nativeName {
-                        Text(verbatim: language.nativeName)
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
-                Spacer()
-                
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
-                        .fontWeight(.semibold)
-                        .accessibilityHidden(true)
-                }
-            }
-            .frame(minHeight: ControlHeight.minHitTarget)
+  @Environment(\.locale) private var locale
+  let language: Language
+  let isSelected: Bool
+  let onSelect: () -> Void
+
+  var body: some View {
+    let localizedName = language.localizedName(in: locale)
+    Button(action: onSelect) {
+      HStack {
+        Text(verbatim: language.flag)
+          .appFont(AppTextRole.title3)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: 2) {
+          Text(localizedName)
+          if localizedName != language.nativeName {
+            Text(verbatim: language.nativeName).appFont(AppTextRole.caption)
+              .foregroundStyle(.secondary)
+          }
         }
-        .contentShape(Rectangle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+        Spacer()
+
+        if isSelected {
+          Image(systemName: "checkmark")
+            .foregroundStyle(.tint)
+            .fontWeight(.semibold)
+            .accessibilityHidden(true)
+        }
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
     }
+    .foregroundStyle(.primary)  // On the button, so a name that can't be chosen turns gray.
+    .contentShape(Rectangle())
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
 }
 
 // MARK: - Enhanced Content Languages View
@@ -702,48 +702,48 @@ struct EnhancedContentLanguagesView: View {
 }
 
 struct ContentLanguageRow: View {
-    @Environment(\.locale) private var locale
-    let language: Language
-    let isSelected: Bool
-    let isPrimary: Bool
-    let onToggle: () -> Void
-    
-    var body: some View {
-        let localizedName = language.localizedName(in: locale)
-        Button(action: onToggle) {
-            HStack {
-                Text(verbatim: language.flag)
-                    .appFont(AppTextRole.title3)
-                    .accessibilityHidden(true)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(localizedName)
-                            .foregroundStyle(.primary)
-                        if isPrimary {
-                            CatbirdBadge(Text("Primary", comment: "Badge indicating the user's primary reading language."), tone: .accent)
-                        }
-                    }
-                    if localizedName != language.nativeName {
-                        Text(verbatim: language.nativeName)
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
-                Spacer()
-                
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    .appFont(AppTextRole.title3)
-                    .accessibilityHidden(true)
+  @Environment(\.locale) private var locale
+  let language: Language
+  let isSelected: Bool
+  let isPrimary: Bool
+  let onToggle: () -> Void
+
+  var body: some View {
+    let localizedName = language.localizedName(in: locale)
+    Button(action: onToggle) {
+      HStack {
+        Text(verbatim: language.flag)
+          .appFont(AppTextRole.title3)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: 2) {
+          HStack {
+            Text(localizedName)
+            if isPrimary {
+              CatbirdBadge(
+                Text("Primary", comment: "Badge indicating the user's primary reading language."), tone: .accent)
             }
-            .frame(minHeight: ControlHeight.minHitTarget)
+          }
+          if localizedName != language.nativeName {
+            Text(verbatim: language.nativeName).appFont(AppTextRole.caption)
+              .foregroundStyle(.secondary)
+          }
         }
-        .contentShape(Rectangle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .disabled(isPrimary && isSelected) // Can't deselect primary language
+
+        Spacer()
+
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+          .appFont(AppTextRole.title3)
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
     }
+    .foregroundStyle(.primary)  // On the button, so a name that can't be chosen turns gray.
+    .contentShape(Rectangle())
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .disabled(isPrimary && isSelected)  // Can't deselect primary language
+  }
 }
 
 #if DEBUG
