@@ -150,9 +150,9 @@ actor MLSSpaceBlobFetcher {
     }
   }
 
+  // periphery:ignore - conversation-entry pre-warm entry point; not called from the app yet.
   /// Pre-warms a single-use `relaySpaceRead` service-auth token for conversation entry
   /// using a live `ATProtoClient`.
-  // periphery:ignore - conversation-entry pre-warm entry point; not called from the app yet.
   func warmReadServiceAuth(
     using client: ATProtoClient,
     authorizedAccountDID: String,
@@ -166,10 +166,10 @@ actor MLSSpaceBlobFetcher {
     )
   }
 
+  // periphery:ignore - called by MLSImageAttachmentPipelineTests and the live-client overload.
   /// Pre-warms a single-use `relaySpaceRead` service-auth token using an injectable transport.
   /// Coalesces concurrent warm calls for the same `(accountDID, bareServiceDID)` and
   /// respects `invalidateAllCredentials()` generation fencing.
-  // periphery:ignore - called by MLSImageAttachmentPipelineTests and the live-client overload.
   func warmReadServiceAuth(
     accountDID: String? = nil,
     environment: MLSEnvironment,
