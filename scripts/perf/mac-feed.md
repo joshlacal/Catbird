@@ -64,3 +64,7 @@ open -n --env HOME="$run/home" --env CFFIXED_USER_HOME="$run/home" \
 ```
 
 Resize the window to 900 points wide and then to 1,350. Drag the sidebar to its narrowest width. Refresh, New Post, the account menu, Search options and the magnifying glass should each be visible. Open Search options and dismiss it. Activate the magnifying glass and verify the search field receives focus. Switch to Timeline and Notifications and check that the account menu appears once on each screen.
+
+Hide the sidebar and check that Search options and the search field still fit inside the window. Open both controls, then show the sidebar again. Toolbar items can remain in the accessibility tree even when they are outside the visible window, so check their frames against the window bounds. Repeat the sidebar toggle partway down Timeline. The same post should stay at the same height. Repeat both checks with an English window.
+
+Test both Mac title bar directions. On an English Mac the command above keeps the window buttons on the left while the page reads right to left. Repeat with `-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES` immediately after `--args` to put the buttons and sidebar on the right for this process. Confirm the sidebar follows the window buttons, the page and sidebar labels retain their reading direction, and Search works after reopening the window with its sidebar hidden. Leave system preferences unchanged.

@@ -11,6 +11,13 @@
     @Environment(\.openWindow) private var openWindow
     @Environment(\.layoutDirection) private var layoutDirection
 
+    // AppKit positions the toolbar divider using the system title bar, which can
+    // differ from Catbird’s language. Only the split follows the window chrome.
+    private static let splitDirection: LayoutDirection = {
+      let direction = NSApp.windows.first?.windowTitlebarLayoutDirection ?? NSApp.userInterfaceLayoutDirection
+      return direction == .rightToLeft ? .rightToLeft : .leftToRight
+    }()
+
     @State private var selectedItem: SidebarItem? = .feed(.timeline)
     @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
     @State private var showingResumableLensTuner = false
@@ -31,7 +38,7 @@
         .macOSThemedWindowSurface()
         .onKeyPress(.escape) { handleEscape() }
         .focusedSceneValue(\.macOSWindowActions, isContentConcealedByAppLock ? nil : windowActions)
-        .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
+        .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem))
         .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
           guard let targetDID = note.object as? String, targetDID == appState.userDID else { return }
           selectedItem = .feed(.feed(EditorialCalmFeedGenerator.defaultURI))
@@ -120,17 +127,15 @@
     }
 
     private var mainSplitView: some View {
-      let mirrored = layoutDirection == .rightToLeft
-      let windowToolbar = MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
-      return NavigationSplitView {
+      NavigationSplitView {
         MacOSUnifiedSidebar(
           selection: $selectedItem,
           resolvedFeedTitles: $resolvedFeedTitles,
           onSwitchAccount: { showingAccountSwitcher = true },
           onOpenSettings: { openWindow(id: "settings") }
         )
-        // AppKit places Search and its options over the sidebar in a mirrored window.
-        .navigationSplitViewColumnWidth(min: mirrored ? 296 : 224, ideal: mirrored ? 304 : 256, max: 320)
+        .environment(\.layoutDirection, layoutDirection)
+        .navigationSplitViewColumnWidth(min: 224, ideal: 256, max: 320)
       } detail: {
         MacOSDetailRouter(
           selection: $selectedItem,
@@ -138,17 +143,14 @@
           resolvedFeedTitles: resolvedFeedTitles,
           onNewConversation: { showingNewConversationSheet = true }
         )
+        .environment(\.layoutDirection, layoutDirection)
         .navigationTitle(windowTitle)
         .environment(\.macOSSearchCommand, $searchCommand)
         .toolbar {
-          if !mirrored { windowToolbar }
+          MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
         }
       }
       .navigationSplitViewStyle(.balanced)
-      // In a mirrored split, detail toolbar items compete with the sidebar title.
-      .toolbar {
-        if mirrored { windowToolbar }
-      }
       .inspector(isPresented: copilotInspectorPresented) {
         Group {
           if let request = sceneContext.copilotRequest {
@@ -174,8 +176,10 @@
             .toastContainer(using: appState.toastManager)
           }
         }
+        .environment(\.layoutDirection, layoutDirection)
         .inspectorColumnWidth(min: 340, ideal: 380, max: 480)
       }
+      .environment(\.layoutDirection, Self.splitDirection)
     }
 
     private var canUseAskCatbird: Bool {
@@ -374,12 +378,9 @@
     }
   }
 
-  // MARK: - Deep Link Handlers Modifier
-
   private struct MacOSDeepLinkHandlers: ViewModifier {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Binding var selectedItem: SidebarItem?
-    let appState: AppState
 
     func body(content: Content) -> some View {
       content
