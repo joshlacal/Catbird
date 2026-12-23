@@ -130,10 +130,10 @@ struct RepositoryTimelineView: View {
     private var emptyTimelineView: some View {
         if let errorMessage = viewModel.errorMessage {
             ErrorStateView(
-                error: NSError(
-                    domain: "RepositoryBrowser", code: 0,
-                    userInfo: [NSLocalizedDescriptionKey: errorMessage]),
-                context: errorMessage,
+        message: errorMessage,
+        title: String(
+          localized: "Couldn’t Load Posts", comment: "Error state title when repository posts fail to load."),
+        style: .fullScreen,
                 retryAction: { viewModel.loadPosts() })
         } else {
             emptyTimelineContent

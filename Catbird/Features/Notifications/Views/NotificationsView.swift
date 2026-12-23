@@ -357,8 +357,8 @@ struct NotificationsView: View {
       if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
         ErrorStateView(
           error: error,
-          context: String(
-            localized: "Couldn’t load notifications",
+          title: String(
+            localized: "Couldn’t Load Notifications",
             comment: "Error state title when notifications fail to load"
           ),
           retryAction: { Task { await retryLoadNotifications() } }
@@ -472,10 +472,11 @@ struct NotificationsView: View {
         if let error = viewModel.error, viewModel.groupedNotifications.isEmpty, appState.circlesEnabled {
           ErrorStateView(
             error: error,
-            context: String(
-              localized: "Couldn’t load public notifications",
+            title: String(
+              localized: "Couldn’t Load Public Notifications",
               comment: "Error state title when public Bluesky notifications fail to load"
             ),
+            style: .overlay,
             retryAction: { Task { await retryLoadNotifications() } }
           )
           .listRowSeparator(.hidden)

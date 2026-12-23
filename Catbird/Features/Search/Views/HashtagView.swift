@@ -213,18 +213,16 @@ struct HashtagView: View {
         Task { await loadPosts() }
     }
 
-    private var loadFailedState: some View {
-        ContentUnavailableView {
-            Label("Couldn’t Load Posts", systemImage: "wifi.exclamationmark")
-        } description: {
-            Text("Check your connection and try again.")
-        } actions: {
-            Button("Try Again") {
-                Task { await loadPosts() }
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
-        }
-        .padding(.vertical, 24)
+  private var loadFailedState: some View {
+    ErrorStateView(
+      message: String(
+        localized: "Check your connection and try again.",
+        comment: "Error state message when hashtag posts fail to load."),
+      title: String(localized: "Couldn’t Load Posts", comment: "Error state title when hashtag posts fail to load."),
+      systemImage: "wifi.exclamationmark",
+      style: .overlay,
+      retryAction: { Task { await loadPosts() } }
+    )
     }
     
     private var emptyState: some View {

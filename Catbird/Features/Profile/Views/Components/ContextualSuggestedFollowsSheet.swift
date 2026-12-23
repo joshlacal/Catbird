@@ -51,16 +51,13 @@ struct ContextualSuggestedFollowsSheet: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMessage, suggestions.isEmpty {
-                    ContentUnavailableView {
-                        Label("Couldn’t Load Suggestions", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button("Try Again") {
-                            Task { await loadSuggestions() }
-                        }
-                        .buttonStyle(.catbird(.primary, size: .md))
-                    }
+          ErrorStateView(
+            message: errorMessage,
+            title: String(
+              localized: "Couldn’t Load Suggestions", comment: "Error state title when suggested follows fail to load."),
+            style: .overlay,
+            retryAction: { Task { await loadSuggestions() } }
+          )
                 } else if suggestions.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "person.2.slash")

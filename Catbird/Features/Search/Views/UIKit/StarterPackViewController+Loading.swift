@@ -229,31 +229,18 @@
     let isLoading: Bool
     let errorMessage: String?
     let onRetry: @MainActor () -> Void
-    @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
       if let errorMessage {
-        ContentUnavailableView {
-          Label {
-            Text(
-              "Couldn’t Open Starter Pack",
-              comment: "Error title when a short starter pack link cannot be resolved."
-            )
-          } icon: {
-            Image(systemName: "exclamationmark.triangle")
-              .foregroundStyle(theme.text(.secondary))
-          }
-        } description: {
-          Text(errorMessage)
-        } actions: {
-          Button {
-            onRetry()
-          } label: {
-            Text("Try Again", comment: "Button retrying opening a starter pack link.")
-          }
-          .buttonStyle(.catbird(.primary, size: .md))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ErrorStateView(
+          message: errorMessage,
+          title: String(
+            localized: "Couldn’t Open Starter Pack",
+            comment: "Error title when a short starter pack link cannot be resolved."
+          ),
+          style: .overlay,
+          retryAction: onRetry
+        )
       } else {
         ProgressView {
           Text("Opening starter pack…", comment: "Progress message while resolving a starter pack link.")

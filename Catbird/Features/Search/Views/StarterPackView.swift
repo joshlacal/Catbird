@@ -296,42 +296,23 @@ struct StarterPackView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     
-    private func errorView(_ error: Error) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle")
-                .appFont(size: 48)
-                .foregroundColor(.orange)
-            
-            Text("Couldn’t Load Starter Pack")
-                .appFont(AppTextRole.headline)
-            
-            Text(
-                UserFacingError.message(
-                    for: error,
-                    action: String(localized: "load this starter pack", comment: "Action phrase when loading a starter pack fails")
-                ) ?? String(localized: "Try again.", comment: "Generic retry prompt")
-            )
-                .appFont(AppTextRole.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-            
-            Button {
-                Task {
-                    isLoading = true
-                    self.error = nil
-                    await fetchStarterPack()
-                }
-            } label: {
-                Text("Try Again")
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
-            .padding(.top, 8)
+  private func errorView(_ error: Error) -> some View {
+    ErrorStateView(
+      error: error,
+      title: String(
+        localized: "Couldn’t Load Starter Pack", comment: "Error state title when a starter pack fails to load."),
+      style: .overlay,
+      retryAction: {
+        Task {
+          isLoading = true
+          self.error = nil
+          await fetchStarterPack()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    
-    private var notFoundView: some View {
+      }
+    )
+  }
+
+  private var notFoundView: some View {
         VStack(spacing: 16) {
             Image(systemName: "questionmark.circle")
                 .appFont(size: 48)
