@@ -4637,7 +4637,8 @@ final class AppState {
       lineSpacing: appSettings.lineSpacing,
       letterSpacing: appSettings.letterSpacing,
       dynamicTypeEnabled: appSettings.dynamicTypeEnabled,
-      maxDynamicTypeSize: appSettings.maxDynamicTypeSize
+      maxDynamicTypeSize: appSettings.maxDynamicTypeSize,
+      effectiveBoldText: appSettings.effectiveBoldText
     )
     if appliedFontSignature == nil { appliedFontSignature = currentFontSignature }
     if appliedThemeSignature == nil { appliedThemeSignature = currentThemeSignature }
@@ -4762,7 +4763,8 @@ final class AppState {
           lineSpacing: self.appSettings.lineSpacing,
           letterSpacing: self.appSettings.letterSpacing,
           dynamicTypeEnabled: self.appSettings.dynamicTypeEnabled,
-          maxDynamicTypeSize: self.appSettings.maxDynamicTypeSize
+          maxDynamicTypeSize: self.appSettings.maxDynamicTypeSize,
+          effectiveBoldText: self.appSettings.effectiveBoldText
         )
 
         // Trigger SwiftUI updates only when theme or font settings actually moved.

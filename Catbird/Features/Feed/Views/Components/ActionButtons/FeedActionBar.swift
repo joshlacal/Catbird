@@ -69,22 +69,14 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
 
   @MainActor private static var cache: (key: CacheKey, fonts: FeedActionBarFonts)?
 
-  @MainActor private init(fontManager: FontManager, boldText: Bool) {
-    icon = Self.font(
-      fontManager, size: Typography.Size.callout, weight: boldText ? .bold : .semibold,
-      textStyle: .callout, monospacedDigits: false)
-    count = Self.font(
-      fontManager, size: Typography.Size.caption, weight: boldText ? .heavy : .bold,
-      textStyle: .caption1, monospacedDigits: true)
-    countKerning = fontManager.letterSpacingValue
-  }
-
-  @MainActor private static func font(
-    _ fontManager: FontManager, size: CGFloat, weight: UIFont.Weight,
-    textStyle: UIFont.TextStyle, monospacedDigits: Bool
-  ) -> UIFont {
-    AppUIFont.font(fontManager, size: size, weight: weight, textStyle: textStyle, monospacedDigits: monospacedDigits)
-  }
+    @MainActor private init(fontManager: FontManager, boldText: Bool) {
+      icon = AppUIFont.font(
+        fontManager, size: Typography.Size.callout, weight: .semibold, textStyle: .callout, boldText: boldText)
+      count = AppUIFont.font(
+        fontManager, size: Typography.Size.caption, weight: .bold, textStyle: .caption1, monospacedDigits: true,
+        boldText: boldText)
+      countKerning = fontManager.letterSpacingValue
+    }
 }
 
 /// A count as a button of the row draws it: the label's text and its measured size. Measuring
@@ -538,6 +530,7 @@ final class FeedActionBarButton: UIButton {
   /// measuring the label's text.
   private var countText: FeedActionBarCountText?
   private var hasCount: Bool { countText != nil }
+    // periphery:ignore - read by FeedActionBarCountTests
   var countLabelForTesting: UILabel { ensureCountLabel() }
 
   override var accessibilityLabel: String? {

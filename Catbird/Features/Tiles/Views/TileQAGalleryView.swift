@@ -48,7 +48,8 @@ struct TileQAGalleryView: View {
       lineSpacing: "normal",
       letterSpacing: "normal",
       dynamicTypeEnabled: true,
-      maxDynamicTypeSize: "accessibility3"
+        maxDynamicTypeSize: "accessibility3",
+        effectiveBoldText: false
     )
     let themeMgr = ThemeManager(fontManager: fontMgr)
     themeMgr.applyTheme(

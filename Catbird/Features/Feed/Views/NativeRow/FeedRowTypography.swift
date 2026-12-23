@@ -567,19 +567,19 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     if let cached = cache, cached.generationKey == key { return cached }
 
     let body = AppUIFont.font(
-      fontManager, size: Typography.Size.body, weight: boldText ? .semibold : .regular, textStyle: .body)
-    let name = AppUIFont.font(
-      fontManager, size: Typography.Size.headline, weight: boldText ? .bold : .semibold, textStyle: .headline)
-    let metadata = AppUIFont.font(
-      fontManager, size: Typography.Size.body, weight: boldText ? .semibold : .regular, textStyle: .body)
-    let subheadline = AppUIFont.font(
-      fontManager, size: Typography.Size.subheadline, weight: boldText ? .semibold : .medium, textStyle: .subheadline)
-    let caption = AppUIFont.font(
-      fontManager, size: Typography.Size.caption, weight: boldText ? .semibold : .medium, textStyle: .caption1)
-    let altBadgeRegular = AppUIFont.font(
-      fontManager, size: Typography.Size.micro, weight: boldText ? .bold : .semibold, textStyle: .caption2)
-    let altBadgeLarge = AppUIFont.font(
-      fontManager, size: Typography.Size.subheadline, weight: boldText ? .bold : .semibold, textStyle: .subheadline)
+        fontManager, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
+      let name = AppUIFont.font(
+        fontManager, size: Typography.Size.headline, weight: .semibold, textStyle: .headline, boldText: boldText)
+      let metadata = AppUIFont.font(
+        fontManager, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
+      let subheadline = AppUIFont.font(
+        fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
+      let caption = AppUIFont.font(
+        fontManager, size: Typography.Size.caption, weight: .medium, textStyle: .caption1, boldText: boldText)
+      let altBadgeRegular = AppUIFont.font(
+        fontManager, size: Typography.Size.micro, weight: .semibold, textStyle: .caption2, boldText: boldText)
+      let altBadgeLarge = AppUIFont.font(
+        fontManager, size: Typography.Size.subheadline, weight: .semibold, textStyle: .subheadline, boldText: boldText)
     let lineMult = fontManager.lineSpacingMultiplier
     let lineHeightFactor = fontManager.lineHeightFactor
     let resolved = FeedRowTypography(

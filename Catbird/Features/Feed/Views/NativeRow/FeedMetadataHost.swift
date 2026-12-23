@@ -170,8 +170,9 @@ enum SecondaryTextScaleFont {
         fontManager ?? .environmentDefault,
         size: baseRoleSize,
         weight: UIFont.Weight(rawValue: CGFloat(suffixWeightRaw)),
-        textStyle: textStyle
-      )
+          textStyle: textStyle,
+          boldText: false  // The measured weight already includes Bold Text.
+        )
       resolvedFont = weighted.withSize(targetSize)
     } else {
       resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, nil) as UIFont
