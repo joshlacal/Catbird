@@ -111,7 +111,8 @@
       do {
         let created = try await CatbirdCatalogEnvironment.makeSession(for: config, strictOffline: true)
         do {
-          if initialSelection == .notifications { try installNotificationPreview(viewer: created.appState.userDID) }
+          // The sidebar can open Notifications from any initial destination.
+          try installNotificationPreview(viewer: created.appState.userDID)
           try await MacOSFeedFixture.seedIfRequested(in: created.appState)
           session = created
         } catch {

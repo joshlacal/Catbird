@@ -9,6 +9,7 @@
     @Environment(AppStateManager.self) private var appStateManager
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.layoutDirection) private var layoutDirection
 
     @State private var selectedItem: SidebarItem? = .feed(.timeline)
     @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
@@ -119,14 +120,17 @@
     }
 
     private var mainSplitView: some View {
-      NavigationSplitView {
+      let mirrored = layoutDirection == .rightToLeft
+      let windowToolbar = MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
+      return NavigationSplitView {
         MacOSUnifiedSidebar(
           selection: $selectedItem,
           resolvedFeedTitles: $resolvedFeedTitles,
           onSwitchAccount: { showingAccountSwitcher = true },
           onOpenSettings: { openWindow(id: "settings") }
         )
-        .navigationSplitViewColumnWidth(min: 224, ideal: 256, max: 320)
+        // AppKit places Search and its options over the sidebar in a mirrored window.
+        .navigationSplitViewColumnWidth(min: mirrored ? 296 : 224, ideal: mirrored ? 304 : 256, max: 320)
       } detail: {
         MacOSDetailRouter(
           selection: $selectedItem,
@@ -137,10 +141,14 @@
         .navigationTitle(windowTitle)
         .environment(\.macOSSearchCommand, $searchCommand)
         .toolbar {
-          MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
+          if !mirrored { windowToolbar }
         }
       }
       .navigationSplitViewStyle(.balanced)
+      // In a mirrored split, detail toolbar items compete with the sidebar title.
+      .toolbar {
+        if mirrored { windowToolbar }
+      }
       .inspector(isPresented: copilotInspectorPresented) {
         Group {
           if let request = sceneContext.copilotRequest {

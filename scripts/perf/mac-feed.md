@@ -51,3 +51,16 @@ Allow the app to settle after each return. The number of menu models depends on 
 2. Switch to Search, then return to Timeline. The first visible post should return at the top. Scroll to the start, visit Bookmarks and return. The timeline should stay at the start.
 3. In Accessibility Inspector, check that the post menu, reply, repost, like and share controls each occupy at least 44 by 44 points. Open the menus without selecting an action.
 4. Open Quick Filters from the account menu. Verify Done closes it and the window stays on Timeline. Check Search and Notifications again at the minimum width and a large text size.
+
+## Check a mirrored window
+
+To exercise right-to-left layout and Arabic localization together, quit the previous sample and open the same Debug build with these arguments.
+
+```sh
+open -n --env HOME="$run/home" --env CFFIXED_USER_HOME="$run/home" \
+  "$app" --args -ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO \
+  --macos-shell-qa --catbird-profile=resizability-wide-rtl \
+  -AppleLanguages '(ar)' -AppleLocale ar --macos-shell-tab=search
+```
+
+Resize the window to 900 points wide and then to 1,350. Drag the sidebar to its narrowest width. Refresh, New Post, the account menu, Search options and the magnifying glass should each be visible. Open Search options and dismiss it. Activate the magnifying glass and verify the search field receives focus. Switch to Timeline and Notifications and check that the account menu appears once on each screen.
