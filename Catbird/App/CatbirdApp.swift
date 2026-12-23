@@ -1944,14 +1944,6 @@ private extension CatbirdApp {
       }
     }
 
-    Task { @MainActor in
-      let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
-      if let appLanguage = defaults?.string(forKey: "appLanguage") {
-        AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
-        logger.info("Applied saved language preference: \(appLanguage)")
-      }
-    }
-
     logger.info("🎉 initializeApplicationIfNeeded completed")
   }
 
