@@ -169,6 +169,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }()
 
   private var pillBottomConstraint: NSLayoutConstraint?
+    weak var placeholderView: ChatTranscriptPlaceholderView?
 
   // MARK: - Inline Composer
 
@@ -1050,9 +1051,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         collectionView.contentOffset.y = -top
       }
     }
-    pillBottomConstraint?.constant = composerTopAnchor == nil
-      ? -(effectiveBottomSafeAreaInset() + transcriptBottomInset + 12)
-      : -12
+      placeholderView?.contentInset = insets
+      pillBottomConstraint?.constant = composerTopAnchor == nil ? -(bottom + 12) : -12
   }
 
     /// Bottom safe area clearance from the view's native safe area insets.
