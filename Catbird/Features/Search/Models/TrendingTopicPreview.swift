@@ -145,6 +145,7 @@ enum TrendingTopicPreviewPolicy {
     return result
   }
 
+  // periphery:ignore - entry point for the policy tests
   static func permits(_ item: AppBskyFeedDefs.FeedViewPost, context: Context) -> Bool {
     permits(item, context: context, mutedWords: context.preparedMutedWords ?? PreparedMutedWords(context.mutedWords))
   }
@@ -683,7 +684,7 @@ enum TrendingTopicExternalMediaPolicy {
     if let type = ExternalMediaType.detect(from: url) { return type.provider }
     let host = url.host?.lowercased() ?? ""
     if host.contains("youtube.com") || host.contains("youtu.be") {
-      return host.contains("shorts") ? .youtubeShorts : .youtube
+      return .youTubeProvider(for: url)
     }
     let hosts: [(String, ExternalMediaProvider)] = [
       ("tenor.com", .tenor), ("giphy.com", .giphy), ("klipy.com", .klipy),

@@ -131,8 +131,10 @@ struct ProfileCacheBatchReadTests {
     #expect(results[missing] == nil)
   }
 
-  @Test("Batched read returns empty while suspended and recovers on resume")
-  func suspendedDatabaseReturnsEmptyAndRecoversOnResume() async throws {
+  /// GRDB lets a WAL database keep reading while suspended: a read takes no lock that iOS would
+  /// terminate the app for. A database that is not open yet stays closed.
+  @Test("While suspended, an open cache still reads and an unopened one stays closed until resume")
+  func suspendedDatabaseReadsOnlyIfAlreadyOpen() async throws {
     let directory = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     GRDBSuspensionCoordinator.setLifecycleSuspended(false, reason: "test setup")
@@ -148,7 +150,7 @@ struct ProfileCacheBatchReadTests {
     let deferredCache = Catbird.ProfileCacheDatabase(databaseURL: deferredURL)
 
     GRDBSuspensionCoordinator.setLifecycleSuspended(true, reason: "test background")
-    #expect(await cache.read(accountDID: accountA, dids: [alice]).isEmpty)
+    #expect(await cache.read(accountDID: accountA, dids: [alice])[alice]?.handle == "alice.test")
     #expect(await deferredCache.read(accountDID: accountA, dids: [alice]).isEmpty)
     #expect(!FileManager.default.fileExists(atPath: deferredURL.path))
 

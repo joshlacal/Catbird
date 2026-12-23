@@ -519,7 +519,9 @@ struct MLSChatPerformanceTests {
     #expect(progress.readThrough == newest)
   }
 
-  @Test("MLSConversationDataSource coalesces concurrent loadMessages and deduplicates acknowledgeEntriesUpTo")
+  @Test(
+    "MLSConversationDataSource coalesces concurrent loadMessages and deduplicates acknowledgeEntriesUpTo",
+    .requiresFixturePublicReads)
   func dataSourceCoalescesLoadsAndDeduplicatesRemoteReadAcks() async throws {
     let network = NativeArchiveMockNetwork()
     let counter = CountingMockTransport()
@@ -842,12 +844,21 @@ struct MLSChatPerformanceTests {
   @Test("The chat tab requests full conversation discovery only for pull to refresh")
   func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    let source = try String(contentsOf: root.appendingPathComponent("Catbird/Features/Chat/Views/ChatTabView.swift"), encoding: .utf8)
+      let chat = root.appendingPathComponent("Catbird/Features/Chat")
+      let source = try String(contentsOf: chat.appendingPathComponent("Views/ChatTabView.swift"), encoding: .utf8)
+      let controller = chat.appendingPathComponent("Models/ChatTabSessionController.swift")
+      let session = try String(contentsOf: controller, encoding: .utf8)
     let refresh = try #require(source.range(of: ".refreshable {"))
     let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
     let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
-    #expect(manualRefresh.contains("await appState.reloadMLSConversations()"))
-    #expect(source.components(separatedBy: "appState.reloadMLSConversations(").count == 2)
+      #expect(manualRefresh.contains("await session.refreshAllConversations(appState: appState)"))
+      #expect(!source.contains("appState.reloadMLSConversations("))
+      // The other reload runs only for an account change, which the iOS chat tab does not ask for.
+      let reloads = session.components(separatedBy: "appState.reloadMLSConversations(")
+      #expect(reloads.count == 3)
+      #expect(reloads[0].hasSuffix("if behavior.reloadMLSOnAccountChange {\n          await "))
+      #expect(!ChatTabSessionBehavior().reloadMLSOnAccountChange)
+      #expect(!source.contains("ChatTabSessionBehavior("))
     #expect(!source.contains("appState.syncMLS("))
     #expect(!source.contains("mlsCoordinator.sync("))
   }

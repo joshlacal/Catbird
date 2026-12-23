@@ -49,6 +49,11 @@ public enum ExternalMediaProvider: String, Codable, Sendable, CaseIterable, Iden
         }
     }
     
+  /// The provider for a YouTube link no video ID could be read from.
+  static func youTubeProvider(for url: URL) -> ExternalMediaProvider {
+    url.pathComponents.dropFirst().first?.lowercased() == "shorts" ? .youtubeShorts : .youtube
+  }
+
     public var hostDescription: String {
         switch self {
         case .youtube: return "youtube.com, youtu.be"

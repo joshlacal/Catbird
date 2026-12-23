@@ -16,6 +16,9 @@ enum ChatContactRouteOutcome: Equatable, Sendable {
 struct ChatTabSessionBehavior: Equatable, Sendable {
   var userInitiatedBlueskyLoad: Bool = true
   var reloadBeforeMLSFallbackPoll: Bool = false
+  /// Ask the server for every conversation when the account changes. When false, the list shows
+  /// what is stored and full discovery waits for pull to refresh.
+  var reloadMLSOnAccountChange: Bool = false
   var clearStaleMLSSelection: Bool = false
 }
 
@@ -209,8 +212,10 @@ extension ChatTabSessionController {
       self.coordinator.blueskyConversations = appState.chatManager.acceptedConversations
       self.syncBlueskyLoadState(from: appState)
       if appState.isMLSRuntimeAllowed {
-        await appState.reloadMLSConversations()
-        guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
+        if behavior.reloadMLSOnAccountChange {
+          await appState.reloadMLSConversations()
+          guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
+        }
         await self.loadMLSConversations(
           appState: appState,
           clearStaleSelection: behavior.clearStaleMLSSelection
