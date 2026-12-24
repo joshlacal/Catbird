@@ -130,7 +130,7 @@
       } else {
         knownLikersControl?.clear()
       }
-      if optionsButton.makeItems == nil {
+      if !hasOptionsMenu {
         optionsButton.makeItems = optionsMenuProvider
       }
     }

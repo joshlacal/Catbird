@@ -116,7 +116,7 @@ struct FeedActionBarCountTests {
       for counts in [prepared, nil] {
         let bar = bar(in: host, state: state, counts: counts)
         for button in try buttons(of: bar) {
-          let label = button.countLabelForTesting
+            let label = try #require(button.countLabel)
           #expect(label.frame.size == label.intrinsicContentSize)
           #expect(label.frame.midY == button.bounds.midY)
         }
@@ -132,7 +132,7 @@ struct FeedActionBarCountTests {
     let fonts = fontsList()[0]
     let bar = bar(in: host, state: state(reply: 0, repost: 0, like: 7, fonts: fonts), counts: nil)
     let like = try buttons(of: bar)[2]
-    let label = like.countLabelForTesting
+      let label = try #require(like.countLabel)
     let configured = label.frame.size
     // Text the label was not configured with: layout keeps the configured count's size.
     label.attributedText = NSAttributedString(string: "1,234,567,890", attributes: [.font: fonts.count])
@@ -156,16 +156,17 @@ struct FeedActionBarCountTests {
     // A live count that changed since the counts were measured is measured again.
     let bar = bar(in: host, state: state(reply: 1, repost: 2, like: 30, fonts: fonts), counts: prepared)
     let buttons = try buttons(of: bar)
-    #expect(buttons.map { $0.countLabelForTesting.attributedText?.string } == ["1", "2", "30"])
+      #expect(buttons.map { $0.countLabel?.attributedText?.string } == ["1", "2", "30"])
     for button in buttons {
-      #expect(button.countLabelForTesting.frame.size == button.countLabelForTesting.intrinsicContentSize)
+        let label = try #require(button.countLabel)
+        #expect(label.frame.size == label.intrinsicContentSize)
     }
 
     // So are counts in other fonts.
     bar.apply(state(reply: 1, repost: 2, like: 30, fonts: bold), counts: prepared)
     bar.layoutIfNeeded()
     for button in buttons {
-      let label = button.countLabelForTesting
+        let label = try #require(button.countLabel)
       #expect(label.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont == bold.count)
       #expect(label.frame.size == label.intrinsicContentSize)
     }
