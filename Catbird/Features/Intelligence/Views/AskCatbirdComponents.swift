@@ -2063,7 +2063,8 @@ struct AskCatbirdComposer: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, Space.md)
           .padding(.vertical, Space.xs)
-          .catbirdGlass(.regular, in: Radius.md.shape)
+          .catbirdCard(.panel, radius: .md)
+          .accessibilityElement(children: .combine)
           .accessibilityIdentifier("ask-catbird-proposal-hint")
       }
 

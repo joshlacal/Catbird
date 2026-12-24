@@ -12,15 +12,28 @@
       let restore = AppAccessibility.enable()
       defer { restore() }
       let windowScene = try await activeWindowScene()
+      let expectedHint = String(localized: "Review the proposed action above, or send a message to dismiss it.")
 
       let shownElements = try await composerElements(hasUnresolvedProposal: true, in: windowScene)
-      let shownHint = try #require(shownElements.first { $0.identifier == "ask-catbird-proposal-hint" })
+      let shownHint = try #require(
+        shownElements.first {
+          $0.identifier == "ask-catbird-proposal-hint" || $0.label == expectedHint
+        }
+      )
       #expect(shownHint.frame.height > 0)
       #expect(shownHint.frame.width > 0)
 
       let hiddenElements = try await composerElements(hasUnresolvedProposal: false, in: windowScene)
-      #expect(hiddenElements.contains { $0.identifier == "ask-catbird-input" })
-      #expect(!hiddenElements.contains { $0.identifier == "ask-catbird-proposal-hint" })
+      #expect(
+        hiddenElements.contains {
+          $0.identifier == "ask-catbird-send" || $0.label == String(localized: "Send message")
+        }
+      )
+      #expect(
+        !hiddenElements.contains {
+          $0.identifier == "ask-catbird-proposal-hint" || $0.label == expectedHint
+        }
+      )
     }
 
     private func composerElements(
@@ -48,11 +61,13 @@
 
       let deadline = ContinuousClock.now.advanced(by: .seconds(4))
       var elements: [AppAccessibility.Element] = []
+      let sendLabel = String(localized: "Send message")
       repeat {
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(25))
         elements = AppAccessibility.elements(in: host.view)
-      } while !elements.contains(where: { $0.identifier == "ask-catbird-input" }) && ContinuousClock.now < deadline
+      } while !elements.contains(where: { $0.identifier == "ask-catbird-send" || $0.label == sendLabel })
+        && ContinuousClock.now < deadline
       return elements
     }
 
