@@ -25,26 +25,12 @@ struct ProfileSectionView: View {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = loadError {
-                ContentUnavailableView {
-                    Label {
-                        Text(sectionLoadFailureTitle(for: tab))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                } description: {
-                    Text(
-                        UserFacingError.message(for: error, action: sectionLoadAction(for: tab))
-                            ?? String(
-                                localized: "Check your connection and try again.",
-                                comment: "Fallback recovery suggestion when loading a profile section fails."
-                            )
-                    )
-                } actions: {
-                    Button("Try Again") {
-                        Task { await loadContent() }
-                    }
-                    .buttonStyle(.catbird(.primary, size: .md))
-                }
+        ErrorStateView(
+          error: error,
+          title: String(localized: sectionLoadFailureTitle(for: tab)),
+          style: .overlay,
+          retryAction: { Task { await loadContent() } }
+        )
             } else {
                 // Main content view once loading is complete
                 contentForTab
@@ -449,17 +435,6 @@ private func sectionLoadFailureTitle(for tab: ProfileTab) -> LocalizedStringReso
     }
 }
 
-private func sectionLoadAction(for tab: ProfileTab) -> String {
-    switch tab {
-    case .likes: return "load likes"
-    case .lists: return "load lists"
-    case .starterPacks: return "load starter packs"
-    case .feeds: return "load feeds"
-    case .videos: return "load videos"
-    default: return "load this section"
-    }
-}
-
 // MARK: - Row Layout
 
 /// Lays a Lists, Starter Packs or Feeds row out like a feed row: screen-margin sides, no extra
@@ -534,22 +509,14 @@ struct ProfileSectionHostView: View {
             if viewModel.profile != nil {
                 ProfileSectionView(viewModel: viewModel, tab: tab, path: $path)
             } else if let error = viewModel.error {
-                ContentUnavailableView {
-                    Label {
-                        Text(sectionLoadFailureTitle(for: tab))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                } description: {
-                    Text((error as? ProfileError)?.errorDescription
-                        ?? UserFacingError.message(for: error, action: "load this profile")
-                        ?? String(localized: "Try again.", comment: "Generic retry prompt when loading a profile section fails."))
-                } actions: {
-                    Button("Try Again") {
-                        Task { await viewModel.loadProfile() }
-                    }
-                    .buttonStyle(.catbird(.primary, size: .md))
-                }
+        ErrorStateView(
+          message: (error as? ProfileError)?.errorDescription
+            ?? UserFacingError.message(for: error, action: "load this profile")
+            ?? String(localized: "Try again.", comment: "Generic retry prompt when loading a profile section fails."),
+          title: String(localized: sectionLoadFailureTitle(for: tab)),
+          style: .overlay,
+          retryAction: { Task { await viewModel.loadProfile() } }
+        )
                 .navigationTitle(tab.title)
             } else {
                 ProgressView("Loading…")

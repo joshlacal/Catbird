@@ -34,7 +34,6 @@ struct QuotesView: View {
         ErrorStateView(
           error: initialError,
           title: String(localized: "Couldn’t Load Quotes", comment: "Error state title when quotes fail to load"),
-          action: String(localized: "load quotes", comment: "Action phrase for error message when quotes fail to load"),
           retryAction: {
             Task { await loadQuotes() }
           }

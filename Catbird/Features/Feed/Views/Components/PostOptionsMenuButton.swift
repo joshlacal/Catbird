@@ -32,6 +32,16 @@ struct PostOptionsMenuButton: UIViewRepresentable {
     view.accessibilityIdentifier = accessibilityIdentifier
   }
 
+    // Feed and thread headers offer this overlay just the padded glyph's size.
+    // Keep the surrounding layout intact while giving the button a full target.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PostOptionsMenuButtonView, context: Context) -> CGSize? {
+      let size = proposal.replacingUnspecifiedDimensions(by: uiView.intrinsicContentSize)
+      return CGSize(
+        width: max(size.width, ControlHeight.minHitTarget),
+        height: max(size.height, ControlHeight.minHitTarget)
+      )
+    }
+
   static func dismantleUIView(_ view: PostOptionsMenuButtonView, coordinator: ()) {
     PostOptionsMenuButtonView.enqueueForReuse(view)
   }

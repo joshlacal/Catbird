@@ -59,7 +59,10 @@ struct KnownFollowersView: View {
             } else if let error = error {
                 ErrorStateView(
                     error: error,
-                    context: String(localized: "Failed to load followers you know", comment: "Error context shown when loading mutual followers fails."),
+          title: String(
+            localized: "Couldn’t Load Followers You Know",
+            comment: "Error state title when mutual followers fail to load."),
+          style: .overlay,
                     retryAction: { Task { await loadKnownFollowers() } }
                 )
                 .listRowSeparator(.hidden)

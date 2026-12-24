@@ -11,6 +11,13 @@ private let pcThreadLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "
 
 extension PostComposerViewUIKit {
 
+  func addToThread(_ model: PostComposerViewModel) {
+    guard model.allowsThreads, !hasPendingMediaIntent else { return }
+    model.enterThreadMode()
+    model.addNewThreadEntry()
+    activeEditorFocusID = UUID()
+  }
+
   @ViewBuilder
   func threadEntriesSection(vm: PostComposerViewModel) -> some View {
     if vm.isThreadMode && vm.threadEntries.count > 1 {
@@ -36,13 +43,11 @@ extension PostComposerViewUIKit {
             .padding(.top, index == 0 ? Space.md : Space.xs)
             .contentShape(Rectangle())
             .onTapGesture {
-              guard !hasPendingMediaIntent else { return }
-              pcThreadLogger.info("PostComposerThread: Switching to thread entry at index \(index)")
-              Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
-                vm.updateCurrentThreadEntry()
-                vm.currentThreadIndex = index
-                vm.loadEntryState()
-              }
+              guard !hasPendingMediaIntent, index != vm.currentThreadIndex else { return }
+              // Both editors read the same binding. An animated transition would
+              // briefly draw the new text in the outgoing editor.
+              vm.switchToThreadPost(at: index)
+              activeEditorFocusID = UUID()
             }
 
             if index == vm.currentThreadIndex {
@@ -68,9 +73,7 @@ extension PostComposerViewUIKit {
             } else {
               if index == 0, let poll = vm.poll {
                 Button {
-                  vm.updateCurrentThreadEntry()
-                  vm.currentThreadIndex = 0
-                  vm.loadEntryState()
+                  vm.switchToThreadPost(at: 0)
                   activeEditorFocusID = UUID()
                 } label: {
                   Label("Poll draft · \(poll.options.count) choices", systemImage: "chart.bar")
@@ -201,23 +204,7 @@ extension PostComposerViewUIKit {
       onLabelsAction: { showingLabelSelector = true },
       onThreadgateAction: { showingThreadgate = true },
       onLanguageAction: { showingLanguagePicker = true },
-      onThreadAction: {
-        guard vm.allowsThreads, !hasPendingMediaIntent else { return }
-        if vm.isThreadMode {
-          pcThreadLogger.info("PostComposerThread: Adding new thread entry to existing thread")
-          withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            vm.addNewThreadEntry()
-            activeEditorFocusID = UUID()
-          }
-        } else {
-          pcThreadLogger.info("PostComposerThread: Entering thread mode from active entry")
-          withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            vm.enterThreadMode()
-            vm.addNewThreadEntry()
-            activeEditorFocusID = UUID()
-          }
-        }
-      },
+      onThreadAction: { addToThread(vm) },
       onLinkAction: {
         presentLinkCreation(vm: vm)
       },

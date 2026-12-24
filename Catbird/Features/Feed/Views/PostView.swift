@@ -1400,10 +1400,10 @@ struct AuthorAvatarColumn: View {
                 .contentShape(Circle())
                 .overlay(liveStatusRing)
                 .onAppear { isAvatarLoaded = true }
-            } else if state.isLoading {
-              avatarPlaceholder
-            } else {
+            } else if state.error != nil {
               noAvatarView
+            } else {
+              avatarPlaceholder
             }
           }
           .pipeline(ImageLoadingManager.shared.pipeline)
@@ -1452,24 +1452,27 @@ struct AuthorAvatarColumn: View {
     path.append(NavigationDestination.profile(author.did))
   }
 
-  // Default avatar placeholder
+  /// Deleted and unavailable posts keep the person symbol: their stand-in handle is not a name.
   private var noAvatarView: some View {
-    Image(systemName: "person.crop.circle")
-      .resizable()
-      .aspectRatio(1, contentMode: .fit)
-      .frame(width: avatarSize, height: avatarSize)
-      .foregroundColor(.gray)
-      .overlay(liveStatusRing)
-      .onTapGesture {
-        openProfile()
-      }
+    CatbirdAvatarFallback(
+      did: author.did,
+      displayName: author.displayName,
+      handle: isPlaceholderAuthor ? nil : author.handle,
+      size: avatarSize
+    )
+    .frame(width: avatarSize, height: avatarSize)
+    .clipShape(Circle())
+    .overlay(liveStatusRing)
+    .onTapGesture {
+      openProfile()
+    }
   }
 
   // Placeholder view for loading state (lightweight static fill — avoids spinning UIActivityIndicatorView in every cell)
   private var avatarPlaceholder: some View {
-    Circle()
-      .fill(Color.gray.opacity(0.2))
+    CatbirdAvatarLoadingFill()
       .frame(width: avatarSize, height: avatarSize)
+      .clipShape(Circle())
       .overlay(liveStatusRing)
   }
 

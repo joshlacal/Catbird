@@ -60,11 +60,11 @@ struct CatbirdSymbolTile: View {
     case .symbol(let name):
       Image(systemName: name)
         .symbolRenderingMode(.hierarchical)
-        .appFont(size: side * 0.46, weight: .semibold)
+        .appFont(fixedSize: side * 0.46, weight: .semibold)
         .foregroundStyle(theme.accentText)
     case .monogram(let letter):
       Text(letter)
-        .appFont(size: side * 0.44, weight: .bold)
+        .appFont(fixedSize: side * 0.44, weight: .bold)
         .foregroundStyle(theme.accentText)
     }
   }

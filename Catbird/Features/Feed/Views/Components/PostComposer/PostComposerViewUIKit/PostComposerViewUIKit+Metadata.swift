@@ -5,7 +5,6 @@
 
 import SwiftUI
 import Petrel
-import NukeUI
 import os
 
 private let pcMetadataLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerMetadata")
@@ -97,57 +96,35 @@ extension PostComposerViewUIKit {
   @ViewBuilder
   func quotedPostView(quoted: AppBskyFeedDefs.PostView, vm: PostComposerViewModel) -> some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        if let avatarURL = quoted.author.finalAvatarURL() {
-          LazyImage(request: ImageLoadingManager.imageRequest(
-            for: avatarURL,
-            targetSize: CGSize(width: 20, height: 20)
-          )) { state in
-            if let image = state.image {
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            } else {
-              Image(systemName: "person.circle.fill")
-                .foregroundStyle(.secondary)
-            }
-          }
-          .pipeline(ImageLoadingManager.shared.pipeline)
-          .frame(width: 20, height: 20)
-          .clipShape(Circle())
-        }
+      HStack(alignment: .top, spacing: Space.sm) {
+        CatbirdAvatar(
+          url: quoted.author.finalAvatarURL(),
+          displayName: quoted.author.displayName,
+          handle: quoted.author.handle.description,
+          size: AvatarSize.xs,
+          did: quoted.author.did.didString(),
+          labels: quoted.author.labels
+        )
+        .accessibilityHidden(true)
 
-        EmbeddedAuthorNameView(
-          name: quoted.author.displayName ?? quoted.author.handle.description,
+        ComposerQuoteAuthor(
+          name: quoted.author.displayName,
+          handle: quoted.author.handle.description,
           verification: quoted.author.verification
         )
-        .appFont(AppTextRole.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
-        .lineLimit(1)
-        .layoutPriority(1)
-
-        Text(verbatim: "@\(quoted.author.handle.description)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
       }
-      .padding(.trailing, Space.x3l + Space.xs)
+      .padding(.trailing, ControlHeight.minHitTarget - Space.md + Space.xs)
 
       if let post = quoted.record.decoded(AppBskyFeedPost.self) {
         Text(post.text)
           .appFont(AppTextRole.body)
           .lineLimit(3)
-          .foregroundColor(.primary)
+          .foregroundStyle(catbirdTheme.text(.primary))
       }
     }
     .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color(platformColor: .platformSecondarySystemBackground))
-    .clipShape(RoundedRectangle(cornerRadius: 18))
-    .overlay(
-      RoundedRectangle(cornerRadius: 18)
-        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
-    )
+    .catbirdCard(.embed)
     .overlay(alignment: .topTrailing) {
       Button(action: {
         pcMetadataLogger.info("PostComposerMetadata: Removing quoted post")
@@ -157,9 +134,9 @@ extension PostComposerViewUIKit {
         }
       }) {
         Image(systemName: "xmark.circle.fill")
-          .foregroundColor(.secondary)
-          .appFont(AppTextRole.body)
-          .frame(width: 44, height: 44)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .catbirdSymbol(.row)
+          .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
       }
       .buttonStyle(PlainButtonStyle())
@@ -167,4 +144,41 @@ extension PostComposerViewUIKit {
     }
   }
   // Note: legacy inline link card view replaced by ComposeURLCardView.
+}
+
+/// Keep the verified name and the handle readable even next to the remove button.
+struct ComposerQuoteAuthor: View {
+  let name: String?
+  let handle: String
+  let verification: AppBskyActorDefs.VerificationState?
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.sm) {
+        authorName
+        authorHandle
+      }
+      .fixedSize(horizontal: true, vertical: false)
+
+      VStack(alignment: .leading, spacing: Space.xs) {
+        authorName
+        authorHandle
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var authorName: some View {
+    EmbeddedAuthorNameView(name: name ?? handle, verification: verification)
+      .appFont(AppTextRole.subheadline.weight(.semibold))
+      .foregroundStyle(theme.text(.primary))
+  }
+
+  private var authorHandle: some View {
+    Text(verbatim: "@\(handle)")
+      .appFont(AppTextRole.caption)
+      .foregroundStyle(theme.text(.secondary))
+  }
 }

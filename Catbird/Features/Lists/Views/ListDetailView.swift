@@ -309,10 +309,11 @@ struct ListDetailView: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
-  @State private var vm: ListDetailViewModel?
+  @State private var ownedModel: ListDetailViewModel?
+  private let hostedMembers: ListDetailViewModel?
+  private var model: ListDetailViewModel? { hostedMembers ?? ownedModel }
   @State private var didAttemptInit = false
   @State private var localDestination: ListLocalDestination?
-  @State private var feedSelectedTab: Int = 0
   @State private var isConfirmingListMute = false
   @State private var isConfirmingListUnmute = false
   @State private var isConfirmingListBlock = false
@@ -330,11 +331,19 @@ struct ListDetailView: View {
   init(listURIString: String, path: Binding<CatbirdNavigationPath>) {
     self.listURIString = listURIString
     self._path = path
+    self.hostedMembers = nil
+  }
+
+  /// The navigation controller owns the tab picker, the active list and the Posts feed.
+  init(membersOf model: ListDetailViewModel, path: Binding<CatbirdNavigationPath>) {
+    listURIString = model.listURI.description
+    _path = path
+    hostedMembers = model
   }
   
   var body: some View {
     Group {
-      if let viewModel = vm {
+      if let viewModel = model {
         contentView(viewModel: viewModel)
       } else if !didAttemptInit {
         ProgressView()
@@ -346,17 +355,22 @@ struct ListDetailView: View {
     .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
     .listLocalNavigationDestination($localDestination)
     .task {
-      if vm == nil {
-        let listDetailViewModel = ListDetailViewModel(listURIString: listURIString, appState: appState)
-        vm = listDetailViewModel
+      if let hostedMembers {
+        if hostedMembers.hasPostsFeed, !hostedMembers.isLoading, hostedMembers.members.isEmpty,
+          hostedMembers.hasMoreMembers
+        {
+          await hostedMembers.loadInitialMembers()
+        }
+      } else if ownedModel == nil {
+        ownedModel = ListDetailViewModel(listURIString: listURIString, appState: appState)
         didAttemptInit = true
-        await listDetailViewModel?.loadInitialData()
+        await ownedModel?.loadInitialData()
       }
     }
     .onAppear {
       // Pick up edits made on the Edit List screen.
-      if let vm {
-        Task { await vm.reloadDetailsFromCache() }
+      if let model {
+        Task { await model.reloadDetailsFromCache() }
       }
     }
   }
@@ -420,8 +434,7 @@ struct ListDetailView: View {
           .padding()
       }
       
-      if usesLocalNavigation || (viewModel.listDetails != nil && !viewModel.hasPostsFeed) {
-        // Settings manages the list here, and moderation lists have no feed, so show people only.
+      if hostedMembers != nil || usesLocalNavigation || (viewModel.listDetails != nil && !viewModel.hasPostsFeed) {
         membersView(viewModel: viewModel)
       } else {
         tabPickerAndContent(viewModel: viewModel)
@@ -849,10 +862,12 @@ struct ListDetailView: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       } else if let error = viewModel.errorMessage, viewModel.members.isEmpty {
-        ContentUnavailableView(
-          "Could Not Load Members",
-          systemImage: "exclamationmark.triangle",
-          description: Text(error)
+        ErrorStateView(
+          message: error,
+          title: String(
+            localized: "Couldn’t Load Members", comment: "Error state title when list members fail to load."),
+          style: .overlay,
+          retryAction: { Task { await viewModel.loadInitialMembers() } }
         )
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -920,7 +935,14 @@ struct ListDetailView: View {
 
   private func memberRowContent(member: AppBskyActorDefs.ProfileView, showChevron: Bool) -> some View {
     HStack(alignment: .center, spacing: Space.md) {
-      AsyncProfileImage(url: member.finalAvatarURL(), size: ControlHeight.minHitTarget, did: member.did.didString(), labels: member.labels)
+      AsyncProfileImage(
+        url: member.finalAvatarURL(),
+        displayName: member.displayName,
+        handle: member.handle.description,
+        size: ControlHeight.minHitTarget,
+        did: member.did.didString(),
+        labels: member.labels
+      )
         .accessibilityHidden(true)
       
       VStack(alignment: .leading, spacing: Space.hairline) {
@@ -934,7 +956,7 @@ struct ListDetailView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(1)
 
-        if vm?.optedOutDIDs.contains(member.did) == true {
+        if model?.optedOutDIDs.contains(member.did) == true {
           CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
         }
 
@@ -969,11 +991,7 @@ struct ListDetailView: View {
   
   @ViewBuilder
   private func feedView(viewModel: ListDetailViewModel) -> some View {
-    FeedView(
-      fetch: .list(viewModel.listURI),
-      path: $path,
-      selectedTab: $feedSelectedTab
-    )
+    FeedView(fetch: .list(viewModel.listURI), path: $path)
   }
 
   @MainActor

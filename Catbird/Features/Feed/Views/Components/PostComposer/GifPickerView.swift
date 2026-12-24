@@ -249,17 +249,15 @@ struct GifPickerView: View {
         }
     }
     
-    private func loadErrorView(retry: @escaping @MainActor () async -> Void) -> some View {
-        ContentUnavailableView {
-            Label("Couldn’t Load GIFs", systemImage: "wifi.exclamationmark")
-        } description: {
-            Text("Check your connection and try again.")
-        } actions: {
-            Button("Try Again") {
-                Task { await retry() }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+  private func loadErrorView(retry: @escaping @MainActor () async -> Void) -> some View {
+    ErrorStateView(
+      message: String(
+        localized: "Check your connection and try again.", comment: "Error state message when GIFs fail to load."),
+      title: String(localized: "Couldn’t Load GIFs", comment: "Error state title when GIFs fail to load."),
+      systemImage: "wifi.exclamationmark",
+      style: .overlay,
+      retryAction: { Task { await retry() } }
+    )
     }
 
     // MARK: - Suggestions Section
