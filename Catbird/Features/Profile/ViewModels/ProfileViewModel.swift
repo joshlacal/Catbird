@@ -259,7 +259,7 @@ import AppKit
   /// Called when the first load finishes. Ends ProfileOpen if the screen will show no post row;
   /// a tab with rows waits for its first row to appear (it may be below a long header).
   func endOpenSignpostIfNothingToShow() {
-    guard openSignpost != nil else { return }
+    guard isOpenSignpostActive else { return }
     let outcome = Self.openOutcomeWithoutRows(
       hasProfile: profile != nil, tab: selectedProfileTab, tabIsEmpty: selectedTabIsEmpty
     )
