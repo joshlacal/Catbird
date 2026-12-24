@@ -117,9 +117,19 @@ final class ShareSheetUITests: SocialActionsUITestCase {
   }
 
   func testShareSheetAtLargeText() {
-    let app = launch(largeText: true)
+    // The sheet follows the system text size, not the size the fixture sets on its own content.
+    let app = launch(contentSizeCategory: "UICTContentSizeCategoryAccessibilityXL")
     app.buttons["shareButton"].tap()
-    XCTAssertTrue(app.buttons["Maya Okafor, encrypted chat"].waitForExistence(timeout: 5))
+    let maya = app.buttons["Maya Okafor, encrypted chat"]
+    let theo = app.buttons["Theo Lindqvist"]
+    XCTAssertTrue(maya.waitForExistence(timeout: 5))
+    XCTAssertGreaterThanOrEqual(theo.frame.minY, maya.frame.maxY - 1, "Chats are one per row at large text")
+    XCTAssertGreaterThan(maya.frame.width, app.frame.width / 2)
     attach(app, name: "share-sheet-large-text")
+    maya.tap()
+    XCTAssertTrue(app.buttons["postShareSend"].waitForExistence(timeout: 5))
+    attach(app, name: "share-sheet-large-text-selected")
+    app.buttons["postShareSend"].tap()
+    XCTAssertTrue(app.staticTexts["Sent to Maya Okafor"].waitForExistence(timeout: 5))
   }
 }

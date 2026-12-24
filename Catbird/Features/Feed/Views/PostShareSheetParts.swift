@@ -54,6 +54,8 @@
     var body: some View {
       Image(systemName: systemImage)
         .catbirdSymbol(.inline, weight: .bold)
+        // The picture it sits on keeps its size, and the row says "Encrypted chat" in words that do grow.
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
         .frame(width: AvatarSize.xs, height: AvatarSize.xs)
         .background(isSelected ? theme.accentChrome : theme.surface(.elevated), in: .circle)
