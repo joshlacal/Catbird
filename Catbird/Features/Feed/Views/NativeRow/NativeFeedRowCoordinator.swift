@@ -1210,15 +1210,6 @@ final class NativeFeedRowCoordinator {
         toggleLike: { [weak self] in
           self?.toggleLike(for: post, postID: postID)
         },
-        shortcuts: { [weak self] in
-          guard let self, self.isValidShareOrigin else { return nil }
-          let displayed = self.displayedPost(uri: uri, fallback: post)
-          return PostShareShortcuts(post: displayed, appState: self.appState, scene: self.sceneContext) { [weak self] in
-            guard let self, self.isValidShareOrigin else { return }
-            self.presentationModel.share(
-              displayed, destination: PostShareDestination(kind: .messages, sceneContext: self.sceneContext))
-          }
-        },
         sendViaChat: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
           self.presentationModel.share(
@@ -1233,12 +1224,11 @@ final class NativeFeedRowCoordinator {
           guard let self, self.isValidShareOrigin else { return false }
           return PostImagePolicy.canShare(self.displayedPost(uri: uri, fallback: post), appState: self.appState)
         },
-        shareImage: { [weak self] format in
+        shareImage: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
           self.presentationModel.share(
             self.displayedPost(uri: uri, fallback: post),
-            destination: PostShareDestination(kind: format == .story ? .story : .image, sceneContext: self.sceneContext)
-          )
+            destination: PostShareDestination(kind: .image, sceneContext: self.sceneContext))
         },
         moreSharing: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }

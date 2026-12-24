@@ -323,46 +323,44 @@ final class SocialComponentLayoutTests: XCTestCase {
     }
   }
 
-  func testShareRecipientSearchRetainsQueryAndResultsAcrossSizes() async throws {
+  func testShareSheetSearchRetainsQueryAndResultsAcrossSizes() async throws {
     try await withFixture { state, _ in
       var queries: [String] = []
-      var resolvedRecipients: [String] = []
-      var selectedConversations: [String] = []
-      var dismissCount = 0
-      let sceneContext = SceneNavigationContext(appState: state, sceneID: UUID())
-      let model = ShareRecipientSelectionModel(
+      var announcements: [String] = []
+      var doneCount = 0
+      let people = ShareRecipientSelectionModel(
         accountDID: state.userDID,
-        originSceneID: sceneContext.sceneID,
-        isOriginValid: { !sceneContext.isInvalidated && sceneContext.accountDID == state.userDID },
+        originSceneID: UUID(),
+        isOriginValid: { true },
         search: { query in queries.append(query); return [SocialActionsFixtureData.post.author] },
-        resolve: { recipient in resolvedRecipients.append(recipient); return "fixtureconversation" }
+        resolve: { _ in XCTFail("Searching must not start a chat"); return "fixtureconversation" }
       )
-      let picker = ModernChatSelectionView(
-        post: SocialActionsFixtureData.post, appState: state, sceneContext: sceneContext, model: model,
-        conversations: [], onSelectConversation: { selectedConversations.append($0) },
-        onDismiss: { dismissCount += 1 }
+      let model = PostShareUIFixture.makeModel { announcements.append($0) }
+      let sheet = PostShareSheet(
+        model: model, directory: PostShareDirectory(targets: PostShareUIFixture.targets), people: people,
+        quickActions: PostShareQuickAction.allCases, showEncryptedChats: {}, onQuickAction: { _ in },
+        onDone: { doneCount += 1 }
       )
       try await self.captureSizes(
-        component: "share-recipients", state: state, content: picker,
-        expectedText: { _ in ["Sharing as", "viewer.test"] },
+        component: "share-sheet", state: state, content: sheet,
+        expectedText: { _ in ["River"] },
         prepare: { hostView in
           let searchField = try XCTUnwrap(self.descendants(of: hostView).compactMap { $0 as? UITextField }.first)
           searchField.text = "river"
           searchField.sendActions(for: .editingChanged)
           try await self.eventually {
-            queries == ["river"] && !model.isSearching && model.searchResults.count == 1
+            queries == ["river"] && !people.isSearching && people.searchResults.count == 1
           }
         }
       ) { hostView in
         let searchField = try XCTUnwrap(self.descendants(of: hostView).compactMap { $0 as? UITextField }.first)
         XCTAssertEqual(searchField.text, "river")
         XCTAssertEqual(queries, ["river"], "Changing geometry must not restart the search")
-        XCTAssertEqual(model.searchResults.map(\.did), [SocialActionsFixtureData.post.author.did])
-        XCTAssertTrue(model.isCurrent)
-        XCTAssertFalse(model.isSelecting)
-        XCTAssertTrue(resolvedRecipients.isEmpty, "A resize must not start a chat")
-        XCTAssertTrue(selectedConversations.isEmpty)
-        XCTAssertEqual(dismissCount, 0)
+        XCTAssertEqual(people.searchResults.map(\.did), [SocialActionsFixtureData.post.author.did])
+        XCTAssertTrue(people.isCurrent)
+        XCTAssertNil(model.selected)
+        XCTAssertTrue(announcements.isEmpty)
+        XCTAssertEqual(doneCount, 0)
       }
     }
   }

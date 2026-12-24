@@ -323,16 +323,6 @@
     "Catbird/Features/Feed/Services/PostHeightCalculator.swift" : {
       "raw_font" : 2
     },
-    "Catbird/Features/Feed/Services/ShareToChatActivity.swift" : {
-      "deprecated_foreground_color" : 2,
-      "off_grid_spacing" : 5,
-      "raw_color" : 7,
-      "raw_font" : 19,
-      "raw_spacing" : 31,
-      "raw_transition" : 6,
-      "swiftlint.no_raw_system_font_size" : 2,
-      "swiftlint.no_raw_text_style_font" : 14
-    },
     "Catbird/Features/Feed/Views/BluemojiVisualTestView.swift" : {
       "raw_font" : 7,
       "raw_spacing" : 1,

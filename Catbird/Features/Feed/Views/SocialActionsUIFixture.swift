@@ -13,9 +13,6 @@ struct SocialActionsUIFixture: View {
   @State private var result = "No action selected"
   @State private var showingRecipients = false
   @State private var inspectingOwnLabels: Bool?
-  @State private var stagedPost: ChatSharedPostPreview?
-  @State private var message = ""
-  @State private var fixtureSendCount = 0
     @State private var preview: Preview?
     private enum Preview: String, Identifiable {
       case edit, image, history, poll
@@ -61,16 +58,6 @@ struct SocialActionsUIFixture: View {
                 .appFont(AppTextRole.callout)
               .textSelection(.enabled)
               .accessibilityIdentifier("socialFixtureResult")
-            if stagedPost != nil {
-              ChatComposerFixtureView(
-                text: $message,
-                attachedPost: $stagedPost,
-                onSend: {
-                  fixtureSendCount += 1
-                  result = "Fixture Send tapped \(fixtureSendCount) time"
-                }
-              )
-            }
             Divider()
             Button { showingDrafts = true } label: { Text(verbatim: "Saved drafts") }
               .accessibilityIdentifier("fixtureSavedDrafts")
@@ -120,27 +107,18 @@ struct SocialActionsUIFixture: View {
           .environment(sceneContext)
         }
         .sheet(isPresented: $showingRecipients) {
-          ModernChatSelectionView(
-            post: SocialActionsFixtureData.post,
-            appState: appState,
-            sceneContext: sceneContext,
-            model: ShareRecipientSelectionModel(
-              accountDID: SocialActionsFixtureData.viewerDID,
-              originSceneID: sceneContext.sceneID,
-              isOriginValid: { !sceneContext.isInvalidated },
-              search: { query in
-                if query.lowercased().contains("fail") { throw URLError(.notConnectedToInternet) }
-                return [SocialActionsFixtureData.post.author]
-              },
-              resolve: { _ in "fixtureconversation" }
-            ),
-            conversations: [],
-            onSelectConversation: { _ in
-              stagedPost = PendingChatShare.makePreviewEmbed(from: SocialActionsFixtureData.post)
-              result = "Post staged. No message sent."
+          PostShareUIFixture(
+            sceneID: sceneContext.sceneID,
+            report: { result = $0 },
+            onQuickAction: { action in
+              switch action {
+              case .copyLink: result = PostSharePolicy.publicLink(for: SocialActionsFixtureData.post)?.absoluteString ?? ""
+              case .image: result = "Image selected"
+              case .more: result = "More selected"
+              }
               showingRecipients = false
             },
-            onDismiss: { showingRecipients = false }
+            onDone: { showingRecipients = false }
           )
           .environment(appState)
           .environment(sceneContext)
