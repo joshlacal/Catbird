@@ -1,6 +1,5 @@
 import SwiftUI
 import Petrel
-import NukeUI
 
 /// Sheet for confirming blocking an account, with mutual group chat inspection, member removal, and leave actions.
 struct BlockAccountView: View {
@@ -101,24 +100,14 @@ struct BlockAccountView: View {
     private var profileHeaderSection: some View {
         Section {
             HStack(spacing: 12) {
-                if let avatarURL = profile.avatar?.url {
-                    LazyImage(url: avatarURL) { state in
-                        if let image = state.image {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Circle().fill(Color.secondary.opacity(0.2))
-                        }
-                    }
-                    .frame(width: 48, height: 48)
-                    .clipShape(Circle())
-                } else {
-                    Circle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(width: 48, height: 48)
-                        .overlay(Image(systemName: "person.fill").foregroundStyle(.secondary))
-                }
+        CatbirdAvatar(
+          url: profile.finalAvatarURL(),
+          displayName: profile.displayName,
+          handle: profile.handle.description,
+          size: AvatarSize.lg,
+          did: profile.did.didString(),
+          labels: profile.labels
+        )
                 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.displayName ?? "@\(profile.handle.description)")

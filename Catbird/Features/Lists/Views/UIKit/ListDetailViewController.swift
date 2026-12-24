@@ -17,7 +17,7 @@
     let pathBinding: Binding<CatbirdNavigationPath>
 
     let viewModel: ListDetailViewModel?
-    private var selectedTab: ListDetailTab = .feed
+    private var selectedTab: ListDetailTab { self.viewModel?.selectedTab ?? .feed }
     private(set) var activeFeedCollectionController: FeedCollectionViewControllerIntegrated?
     private var hostedContentController: CatbirdHostingController<AnyView>?
     private var segmentedControl: UISegmentedControl?
@@ -119,7 +119,7 @@
     @objc private func handleSegmentChanged(_ sender: UISegmentedControl) {
       let tabs = ListDetailTab.allCases
       guard tabs.indices.contains(sender.selectedSegmentIndex) else { return }
-      self.selectedTab = tabs[sender.selectedSegmentIndex]
+      self.viewModel?.selectedTab = tabs[sender.selectedSegmentIndex]
       self.reconcileContent()
     }
 
@@ -205,9 +205,12 @@
 
     private func mountHostedDetailView() {
       self.removeDirectFeedController()
-      let rootView = AnyView(
-        ListDetailView(listURIString: self.listURIString, path: self.pathBinding)
-      )
+      let rootView: AnyView
+      if let viewModel {
+        rootView = AnyView(ListDetailView(membersOf: viewModel, path: self.pathBinding))
+      } else {
+        rootView = AnyView(ListDetailView(listURIString: self.listURIString, path: self.pathBinding))
+      }
       if let hosted = self.hostedContentController {
         hosted.rootView = CatbirdLeafRootView(
           appState: self.appState,

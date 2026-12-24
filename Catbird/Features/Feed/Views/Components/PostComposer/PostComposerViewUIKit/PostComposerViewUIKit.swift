@@ -26,7 +26,6 @@ struct PostComposerViewUIKit: View {
   @Environment(\.dismiss) var dismiss
   @Environment(\.locale) var locale
   @Environment(\.undoManager) var undoManager
-  @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -77,7 +76,6 @@ struct PostComposerViewUIKit: View {
   @State var videoPickerItems: [PhotosPickerItem] = []
   @State var pendingPasteCount = 0
   @State var isImageDropTargeted = false
-  @State var showingEmojiPicker = false
   @State var showingAudioRecorder = false
   @State var showingAudioVisualizerPreview = false
   @State var showingAccountSwitcher = false
@@ -107,7 +105,9 @@ struct PostComposerViewUIKit: View {
   @State private var scrollVisibleMinY: CGFloat = 0
   @State private var scrollVisibleMaxY: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
+  // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourcePath = CatbirdNavigationPath()
+  // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourceSelectedTab = 0
   @State var mentionOverlayCooldownUntil: Date = .distantPast
   @State private var attachmentScrollRevision = 0
@@ -778,18 +778,7 @@ struct PostComposerViewUIKit: View {
           onLanguage: { showingLanguagePicker = true },
           onTags: { showingOutlineTagsEditor = true },
           onLabels: { showingLabelSelector = true },
-          onAddToThread: {
-            guard vm.allowsThreads else { return }
-            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-              if vm.isThreadMode {
-                vm.addNewThreadEntry()
-              } else {
-                vm.enterThreadMode()
-                vm.addNewThreadEntry()
-              }
-              activeEditorFocusID = UUID()
-            }
-          }
+          onAddToThread: { addToThread(vm) }
         )
       )
       .disabled(hasPendingMediaIntent)
@@ -968,26 +957,8 @@ struct PostComposerViewUIKit: View {
           pcUIKitLogger.info("PostComposerViewUIKit: Language action triggered")
           showingLanguagePicker = true 
         },
-        onThreadAction: { 
-          guard !hasPendingMediaIntent else { return }
-          pcUIKitLogger.info("PostComposerViewUIKit: Thread action triggered - isThreadMode: \(viewModel?.isThreadMode ?? false)")
-          guard let vm = viewModel, vm.allowsThreads else { return }
-          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-            // Properly enter thread mode and add a new entry,
-            // mirroring the legacy behavior.
-            if vm.isThreadMode {
-              pcUIKitLogger.debug("PostComposerViewUIKit: Adding new thread entry to existing thread")
-              vm.addNewThreadEntry()
-              activeEditorFocusID = UUID()
-            } else {
-              pcUIKitLogger.debug("PostComposerViewUIKit: Entering thread mode and adding first entry")
-              vm.enterThreadMode()
-              if vm.isThreadMode {
-                vm.addNewThreadEntry()
-                activeEditorFocusID = UUID()
-              }
-            }
-          }
+        onThreadAction: {
+          if let vm = viewModel { addToThread(vm) }
         },
         onLinkAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Link action triggered")
@@ -1047,7 +1018,7 @@ struct ComposerPostToolbarButton: View {
 
   private var canSubmitPost: Bool {
     guard vm.canPostToDestination else { return false }
-    return vm.submitValidationState.canSubmit && !isSubmitting && !hasPendingMediaIntent
+    return vm.canSubmitPost && !isSubmitting && !hasPendingMediaIntent
   }
 
   var body: some View {
