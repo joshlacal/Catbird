@@ -10,7 +10,6 @@ struct ModerationInboxMessage: View {
   let systemImage: String
   let title: String
   let message: String
-  var retry: (() -> Void)?
 
   var body: some View {
     VStack(spacing: Space.md) {
@@ -26,12 +25,6 @@ struct ModerationInboxMessage: View {
         .appFont(AppTextRole.subheadline)
         .foregroundStyle(theme.text(.secondary))
         .multilineTextAlignment(.center)
-      if let retry {
-        Button(action: retry) {
-          Text("Try Again", comment: "Moderation inbox retry button")
-        }
-        .buttonStyle(.catbird(.tonal, size: .md))
-      }
     }
     .padding(Space.screenMargin)
     .frame(maxWidth: .infinity, maxHeight: .infinity)

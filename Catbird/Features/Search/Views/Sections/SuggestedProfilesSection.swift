@@ -174,8 +174,13 @@ public struct SuggestedProfilesSection: View {
       Button { onSelectProfile(profile) } label: {
         HStack(alignment: .top, spacing: Space.md) {
           AsyncProfileImage(
-            url: URL(string: profile.avatar?.uriString() ?? ""), size: 48, did: profile.did.didString(),
-            labels: profile.labels)
+            url: URL(string: profile.avatar?.uriString() ?? ""),
+            displayName: profile.displayName,
+            handle: profile.handle.description,
+            size: 48,
+            did: profile.did.didString(),
+            labels: profile.labels
+          )
           VStack(alignment: .leading, spacing: Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
               Text(profile.displayName ?? profile.handle.description)

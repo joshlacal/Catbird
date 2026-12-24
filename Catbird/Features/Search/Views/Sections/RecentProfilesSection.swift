@@ -43,8 +43,14 @@ struct RecentProfilesSection: View {
             onSelect(profile)
         } label: {
             VStack(spacing: 6) {
-                AsyncProfileImage(url: URL(string: profile.avatarURL ?? ""), size: avatarSize,
-                                  did: profile.did.didString(), labels: profile.labels)
+        AsyncProfileImage(
+          url: URL(string: profile.avatarURL ?? ""),
+          displayName: profile.displayName,
+          handle: profile.handle.description,
+          size: avatarSize,
+          did: profile.did.didString(),
+          labels: profile.labels
+        )
                 // Two lines, top-aligned, so names keep their meaning without uneven rows.
                 Text(name)
                     .appFont(AppTextRole.caption)

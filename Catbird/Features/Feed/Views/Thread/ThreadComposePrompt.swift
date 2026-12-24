@@ -75,6 +75,8 @@ struct ThreadComposePrompt: View {
         AvatarView(
           did: appState.userDID,
           client: appState.atProtoClient,
+          displayName: appState.currentUserProfile?.displayName,
+          handle: appState.currentUserProfile?.handle.description,
           size: 28,
           avatarURL: appState.currentUserProfile?.finalAvatarURL()
         )

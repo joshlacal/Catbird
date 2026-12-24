@@ -25,6 +25,7 @@ struct SearchTabReselectionFixture: View {
   static let hashtagArgument = "--search-visual-hashtag"
   static let moderatedHashtagArgument = "--search-visual-hashtag-moderated-page"
   static let profileArgument = "--search-visual-profile"
+    static let darkArgument = "--search-visual-dark"
   /// Seeds a `trending.bsky.app` topic, `getFeedGenerator(s)` responses, and local feed posts
   /// so `FeedScreen` mounts `FeedScreenMetadataHeader` above rendered posts without auth.
   static let feedScreensArgument = "--search-visual-feed-screens"
@@ -78,7 +79,7 @@ struct SearchTabReselectionFixture: View {
           .accessibilityIdentifier("search-tabs.preparing")
       }
     }
-    .preferredColorScheme(.light)
+      .preferredColorScheme(ProcessInfo.processInfo.arguments.contains(Self.darkArgument) ? .dark : .light)
     .task { await prepare() }
     .onDisappear { context?.invalidate() }
   }

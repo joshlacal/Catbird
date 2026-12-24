@@ -158,6 +158,7 @@ struct SelectableTextViewLineHeightTests {
         letterSpacing: "normal",
         dynamicTypeEnabled: true,
         maxDynamicTypeSize: "accessibility1",
+        effectiveBoldText: false,
         notify: false
       )
       let baseFont = SelectableTextView.resolvedFont(

@@ -849,10 +849,12 @@ struct ListDetailView: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       } else if let error = viewModel.errorMessage, viewModel.members.isEmpty {
-        ContentUnavailableView(
-          "Could Not Load Members",
-          systemImage: "exclamationmark.triangle",
-          description: Text(error)
+        ErrorStateView(
+          message: error,
+          title: String(
+            localized: "Couldn’t Load Members", comment: "Error state title when list members fail to load."),
+          style: .overlay,
+          retryAction: { Task { await viewModel.loadInitialMembers() } }
         )
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -920,7 +922,14 @@ struct ListDetailView: View {
 
   private func memberRowContent(member: AppBskyActorDefs.ProfileView, showChevron: Bool) -> some View {
     HStack(alignment: .center, spacing: Space.md) {
-      AsyncProfileImage(url: member.finalAvatarURL(), size: ControlHeight.minHitTarget, did: member.did.didString(), labels: member.labels)
+      AsyncProfileImage(
+        url: member.finalAvatarURL(),
+        displayName: member.displayName,
+        handle: member.handle.description,
+        size: ControlHeight.minHitTarget,
+        did: member.did.didString(),
+        labels: member.labels
+      )
         .accessibilityHidden(true)
       
       VStack(alignment: .leading, spacing: Space.hairline) {

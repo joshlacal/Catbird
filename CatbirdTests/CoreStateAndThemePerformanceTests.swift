@@ -63,7 +63,8 @@ struct CoreStateAndThemePerformanceTests {
       lineSpacing: "tight",
       letterSpacing: "normal",
       dynamicTypeEnabled: true,
-      maxDynamicTypeSize: "accessibility1"
+        maxDynamicTypeSize: "accessibility1",
+        effectiveBoldText: false
     )
 
     var uiFontSink: CGFloat = 0
