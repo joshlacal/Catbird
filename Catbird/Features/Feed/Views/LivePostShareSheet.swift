@@ -23,6 +23,7 @@
     @State private var people: ShareRecipientSelectionModel
     @State private var encryptedChats = MLSShareConversationLoader()
     @State private var encryptedAttempt = 0
+    @State private var blueskyAttempt = 0
 
     init(
       postBox: EquatableBox<AppBskyFeedDefs.PostView>,
@@ -51,6 +52,7 @@
         people: people,
         quickActions: quickActions,
         showEncryptedChats: openEncryptedChats,
+        reloadBlueskyChats: { blueskyAttempt += 1 },
         onQuickAction: choose,
         onDone: onDone
       )
@@ -58,7 +60,12 @@
         directory.setBluesky(
           conversations.map { PostShareTarget(conversation: $0, currentUserDID: sceneContext.accountDID) })
       }
-      .task { await loadBlueskyChats() }
+      .onChange(of: appState.chatManager.messageRequests, initial: true) { _, requests in
+        directory.requestDIDs = Set(
+          requests.filter { PostSharePolicy.isUnansweredRequest($0, account: sceneContext.accountDID) }
+            .compactMap { $0.directDisplayMember(currentUserDID: sceneContext.accountDID)?.did.didString() })
+      }
+      .task(id: blueskyAttempt) { await loadBlueskyChats() }
       .task(id: EncryptedLoad(session: openSession.map(ObjectIdentifier.init), attempt: encryptedAttempt)) {
         await loadEncryptedChats()
       }
@@ -73,7 +80,7 @@
         switch action {
         case .copyLink: PostSharePolicy.publicLink(for: postBox.value) != nil
         case .image: PostImagePolicy.canShare(postBox.value, appState: appState)
-        case .more: true
+        case .more: PostSharePolicy.publicLink(for: postBox.value) != nil
         }
       }
     }
@@ -96,8 +103,11 @@
     private func loadBlueskyChats() async {
       guard appState.chatManager.acceptedConversations.isEmpty, services.isOriginValid else { return }
       directory.isLoadingBluesky = true
+      directory.didFailBluesky = false
       await appState.chatManager.loadConversations(refresh: true)
       directory.isLoadingBluesky = false
+      directory.didFailBluesky =
+        appState.chatManager.acceptedConversations.isEmpty && appState.chatManager.lastConversationsLoadFailed
     }
 
     /// The encrypted session, if one is already open.
@@ -130,7 +140,7 @@
         encryptedChats.conversations.map {
           PostShareTarget(
             encrypted: $0,
-            participants: encryptedChats.participants[$0.conversationID] ?? [],
+            participants: encryptedChats.participants[$0.conversationID],
             currentUserDID: sceneContext.accountDID
           )
         })

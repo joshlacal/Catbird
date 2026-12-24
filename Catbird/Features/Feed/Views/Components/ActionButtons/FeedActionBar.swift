@@ -416,25 +416,25 @@ final class FeedActionBarView: UIView {
     }
 
     private func shareMenuItems() -> [UIMenuElement] {
-      guard let state else { return [] }
+      guard let state, let actions else { return [] }  // Kept by the menu: the row can move to another post.
       var items: [UIMenuElement] = [
         UIAction(
           title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
           systemImage: "link",
           isEnabled: state.canCopyLink,
           identifier: "copyPostLink"
-        ) { [weak self] in
-          self?.actions?.copyLink()
+        ) {
+          actions.copyLink()
         }
       ]
-      if actions?.canShareImage() == true {
+      if actions.canShareImage() {
         items.append(
           UIAction(
             title: String(localized: "Share as Image"),
             systemImage: "photo",
             identifier: "sharePostImage"
-          ) { [weak self] in
-            self?.actions?.shareImage()
+          ) {
+            actions.shareImage()
           })
       }
       items.append(
@@ -442,8 +442,8 @@ final class FeedActionBarView: UIView {
           title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
           systemImage: "square.and.arrow.up",
           identifier: "morePostSharing"
-        ) { [weak self] in
-          self?.actions?.moreSharing()
+        ) {
+          actions.moreSharing()
         })
       return items
     }

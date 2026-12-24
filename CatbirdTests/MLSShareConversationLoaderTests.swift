@@ -321,6 +321,24 @@ extension MLSShareConversationLoaderTests {
     #expect(memberFetchRowIDs == [convoID1])
   }
 
+  @Test("Offers no chats when the requests can't be read")
+  func unreadableRequests() async {
+    let row = makeRow(id: convoID1, groupByte: 0x01)
+    let loader = MLSShareConversationLoader(initiallyLoading: true)
+    var dependencies = makeDependencies(listConversations: { _ in [row] })
+    dependencies.pendingRequestConversationIDs = { throw URLError(.cannotConnectToHost) }
+
+    await loader.load(
+      expectedUserDID: accountA,
+      currentUserDID: { self.accountA },
+      isValidOrigin: { true },
+      dependencies: dependencies
+    )
+
+    #expect(loader.conversations.isEmpty)
+    #expect(loader.didFail)
+  }
+
   @Test(
     "Only unanswered, declined and closed requests keep a chat out",
     arguments: [

@@ -4,7 +4,7 @@
   import Petrel
 
   enum ShareRecipientError: LocalizedError {
-    case unavailable, lookupFailed, accountChanged
+    case unavailable, requestUnanswered, lookupFailed, accountChanged
 
     var errorDescription: String? {
       switch self {
@@ -12,6 +12,10 @@
         String(
           localized: "This person can’t receive a Bluesky message from this account.",
           comment: "Error when the selected recipient cannot receive Bluesky chat messages")
+      case .requestUnanswered:
+        String(
+          localized: "This person sent you a chat request. Accept it in Chats first.",
+          comment: "Error when sharing a post to someone whose Bluesky chat request hasn’t been answered")
       case .lookupFailed:
         String(
           localized: "Couldn’t load this chat. Please try again.",
@@ -200,14 +204,14 @@
       guard case .performed(let response) = availability else { throw ShareRecipientError.accountChanged }
       let data = try Self.value(response.data, code: response.responseCode)
       guard data.canChat else { throw ShareRecipientError.unavailable }
-      if let existing = data.convo { return try Self.sendable(existing) }
+      if let existing = data.convo { return try sendable(existing) }
 
       let creation = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
         try await client.chat.bsky.convo.getConvoForMembers(input: .init(members: members))
       }
       try checkOrigin()
       guard case .performed(let created) = creation else { throw ShareRecipientError.accountChanged }
-      return try Self.sendable(Self.value(created.data, code: created.responseCode).convo)
+      return try sendable(Self.value(created.data, code: created.responseCode).convo)
     }
 
     private func signedInClient() async throws -> (ATProtoClient, AuthContinuitySnapshot) {
@@ -227,7 +231,10 @@
       return value
     }
 
-    private static func sendable(_ conversation: ChatBskyConvoDefs.ConvoView) throws -> ChatBskyConvoDefs.ConvoView {
+    private func sendable(_ conversation: ChatBskyConvoDefs.ConvoView) throws -> ChatBskyConvoDefs.ConvoView {
+      guard !PostSharePolicy.isUnansweredRequest(conversation, account: accountDID) else {
+        throw ShareRecipientError.requestUnanswered
+      }
       guard !conversation.isLockedForSending else { throw ShareRecipientError.unavailable }
       return conversation
     }

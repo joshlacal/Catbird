@@ -6,7 +6,8 @@
   /// The share sheet with fixed chats and no network. Sends only report what they would have done.
   ///
   /// `--share-no-chats` lists nothing, `--share-encrypted-closed` leaves the encrypted session
-  /// closed, a message containing "fail" fails to send, and a search containing "fail" fails.
+  /// closed, and `--share-chats-failed` starts with Bluesky chats that didn't load. A message
+  /// containing "fail" fails to send, and a search containing "fail" fails.
   @MainActor
   struct PostShareUIFixture: View {
     @State private var model: PostShareModel
@@ -26,9 +27,13 @@
       let targets =
         arguments.contains("--share-no-chats")
         ? [] : Self.targets.filter { !isEncryptedClosed || !$0.isEncrypted }
+      let directory = PostShareDirectory(targets: targets, encrypted: isEncryptedClosed ? .closed : .ready)
+      if arguments.contains("--share-chats-failed") {
+        directory.setBluesky([])
+        directory.didFailBluesky = true
+      }
       _model = State(initialValue: Self.makeModel(report: report))
-      _directory = State(
-        initialValue: PostShareDirectory(targets: targets, encrypted: isEncryptedClosed ? .closed : .ready))
+      _directory = State(initialValue: directory)
       _people = State(
         initialValue: ShareRecipientSelectionModel(
           accountDID: SocialActionsFixtureData.viewerDID,
@@ -53,6 +58,10 @@
         showEncryptedChats: {
           directory.setEncrypted(Self.targets.filter(\.isEncrypted))
           directory.setEncryptedState(.ready)
+        },
+        reloadBlueskyChats: {
+          directory.setBluesky(Self.targets.filter { !$0.isEncrypted })
+          directory.didFailBluesky = false
         },
         onQuickAction: onQuickAction,
         onDone: onDone

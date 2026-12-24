@@ -47,22 +47,34 @@
               message: people.errorMessage ?? ShareRecipientError.message(for: ShareRecipientError.lookupFailed))
           },
           failureMessage: { Self.failureMessage(for: $0) },
-          announce: { announce($0) }
-        ))
+          announce: { announce($0) },
+          refreshEncrypted: { conversationID in
+            _ = try? await appState.mlsCoordinator?.syncConversation(conversationId: conversationID)
+          }
+        ),
+        attempts: .shared,
+        attemptScope: "\(accountDID) \(postBox.value.uri.uriString())"
+      )
     }
 
     // MARK: - Sending
 
     private func sendBluesky(to conversationID: String, note: String) async throws {
       let post = postBox.value
+      try Self.checkShareable(post)
       let chats = appState.chatManager
+      // Any older error isn't about this send, and must not be given as its reason.
+      chats.errorState = nil
+      var wasDelivered = false
       let sent = await chats.sendMessage(
         convoId: conversationID,
         text: note,
         embed: .appBskyEmbedRecord(
-          AppBskyEmbedRecord(record: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)))
+          AppBskyEmbedRecord(record: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid))),
+        onConfirmedMessage: { _ in wasDelivered = true }
       )
-      guard !sent else { return }
+      // The server can accept a message and the send still be cut short, and trying again would send it twice.
+      guard !sent, !wasDelivered else { return }
       let message = chats.errorState?.errorDescription
       // The sheet shows this failure, so the chat list shouldn't raise it again later.
       chats.errorState = nil
@@ -70,12 +82,26 @@
     }
 
     private func sendEncrypted(to conversationID: String, messageID: String, note: String) async throws {
+      try Self.checkShareable(postBox.value)
       guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
         throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
       }
       guard isOriginValid else { throw ShareRecipientError.accountChanged }
+      // The list can be minutes old, and removal is the one change that makes a send pointless.
+      let members = try? await coordinator.listMembers(conversationId: conversationID)
+      guard !MLSConversationDataSource.isLocalAccountRemoved(members: members, currentUserDID: accountDID) else {
+        throw PostShareSendError(message: PostShareTarget.removedReason)
+      }
+      guard isOriginValid else { throw ShareRecipientError.accountChanged }
       _ = try await coordinator.sendMessage(
         conversationId: conversationID, messageId: messageID, text: Self.encryptedBody(for: postBox.value, note: note))
+    }
+
+    /// A post in a private space stays there. Its share controls are hidden, so this is only a backstop.
+    static func checkShareable(_ post: AppBskyFeedDefs.PostView) throws {
+      guard post.uri.spaceRef == nil else {
+        throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
+      }
     }
 
     /// The encrypted message for a shared post. Falls back to its address if the preview can't be encoded.

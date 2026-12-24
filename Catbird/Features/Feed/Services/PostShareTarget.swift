@@ -109,12 +109,13 @@
       }
     }
 
+    /// - Parameter participants: Everyone in the chat, this account included, or nil when they couldn't be read.
     init(
       encrypted conversation: MLSConversationModel,
-      participants: [MLSParticipantViewModel],
+      participants: [MLSParticipantViewModel]?,
       currentUserDID: String
     ) {
-      let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: currentUserDID) }
+      let others = (participants ?? []).filter { !MLSCredentialBinding.isSameAccount($0.id, as: currentUserDID) }
       let names = others.map(Self.name)
       route = .encrypted(conversationID: conversation.conversationID)
       title = Self.encryptedTitle(conversation.title, names: names)
@@ -135,7 +136,11 @@
       }
       lastActivity = conversation.lastMessageAt ?? conversation.updatedAt
       searchTerms = others.flatMap { [$0.displayName, $0.handle].compactMap(\.self) }
-      if others.isEmpty {
+      if MLSConversationDataSource.isLocalAccountRemoved(
+        members: participants?.map(\.id), currentUserDID: currentUserDID)
+      {
+        unavailableReason = Self.removedReason
+      } else if participants != nil, others.isEmpty {
         unavailableReason = String(
           localized: "Nobody else has joined yet",
           comment: "Share sheet: reason an encrypted chat with no other members can’t receive a post")
@@ -159,6 +164,18 @@
       searchTerms = [handle]
       directRecipientDID = profile.did.didString()
       if !ShareRecipientSelectionModel.canMessage(profile) { unavailableReason = Self.cannotMessageReason }
+    }
+
+    static var removedReason: String {
+      String(
+        localized: "You’re no longer in this chat",
+        comment: "Share sheet: reason an encrypted chat this account was removed from can’t receive a post")
+    }
+
+    static var requestReason: String {
+      String(
+        localized: "Sent you a chat request",
+        comment: "Share sheet: reason someone whose chat request hasn’t been answered can’t receive a post")
     }
 
     private static var cannotMessageReason: String {

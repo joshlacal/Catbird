@@ -63,6 +63,14 @@
       #expect(PostShareDirectory(targets: [existing]).newPeople(from: [river]).isEmpty)
     }
 
+    @Test("Someone whose request hasn't been answered is listed but can't be picked")
+    func unansweredRequest() {
+      let river = SocialActionsFixtureData.post.author
+      let directory = PostShareDirectory(targets: [])
+      directory.requestDIDs = [river.did.didString()]
+      #expect(directory.newPeople(from: [river]).map(\.isAvailable) == [false])
+    }
+
     @Test("The first list waits briefly for encrypted chats, then shows what it has")
     func placeholders() async {
       let directory = PostShareDirectory()
@@ -117,6 +125,12 @@
       #expect(group.title == "Maya, @theo.test +1")
       let alone = PostShareTarget(encrypted: conversation, participants: [viewerMember], currentUserDID: viewer)
       #expect(!alone.isAvailable)
+      let removed = PostShareTarget(
+        encrypted: conversation, participants: [member("did:plc:maya", "Maya"), member("did:plc:theo", nil)],
+        currentUserDID: viewer)
+      #expect(removed.unavailableReason == PostShareTarget.removedReason)
+      let unknown = PostShareTarget(encrypted: conversation, participants: nil, currentUserDID: viewer)
+      #expect(unknown.isAvailable, "Not knowing who is in a chat is no reason to refuse it")
     }
   }
 #endif

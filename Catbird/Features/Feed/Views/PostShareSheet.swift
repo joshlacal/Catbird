@@ -12,6 +12,7 @@
     let quickActions: [PostShareQuickAction]
     /// Opens the encrypted session and lists its chats. Only ever called from a tap.
     let showEncryptedChats: () -> Void
+    var reloadBlueskyChats: () -> Void = {}
     let onQuickAction: (PostShareQuickAction) -> Void
     let onDone: () -> Void
 
@@ -54,7 +55,11 @@
       .catbirdAnimation(MotionIntent.enter, value: directory.showsPlaceholders)
       .task(id: query) { await people.searchRecipients(PostShareTarget.searchTerm(query)) }
       .onChange(of: model.phase) { _, phase in
-        if phase == .sent { onDone() }
+        switch phase {
+        case .sent: onDone()
+        case .failed(let message): AccessibilityNotification.Announcement(message).post()
+        case .idle, .sending: break
+        }
       }
       .onDisappear {
         model.sheetClosed()
@@ -99,7 +104,7 @@
     private var recents: some View {
       let targets = directory.recents
       let offersEncrypted = [.closed, .loading, .failed].contains(directory.encrypted)
-      if targets.isEmpty, !offersEncrypted {
+      if targets.isEmpty, !offersEncrypted, !directory.didFailBluesky {
         empty
       } else if usesRows {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -108,6 +113,7 @@
           }
           rows(targets)
         }
+        if directory.didFailBluesky { loadFailure }
       } else {
         LazyVGrid(columns: Self.columns, spacing: Space.lg) {
           if offersEncrypted {
@@ -118,7 +124,7 @@
           }
         }
         .disabled(model.isSending)
-        if targets.isEmpty { hint }
+        if directory.didFailBluesky { loadFailure } else if targets.isEmpty { hint }
       }
     }
 
@@ -127,7 +133,7 @@
         ForEach(0..<8, id: \.self) { _ in PostSharePlaceholderTile() }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Loading chats")
+      .accessibilityLabel("Loading chats…")
     }
 
     private var empty: some View {
@@ -141,6 +147,17 @@
       .padding(.vertical, Space.x3l)
       .accessibilityElement(children: .combine)
       .accessibilityIdentifier("postShareEmpty")
+    }
+
+    /// Bluesky chats couldn't be fetched. Not the same as having none.
+    private var loadFailure: some View {
+      VStack(spacing: Space.xs) {
+        message(Text("Couldn’t load your chats.", comment: "Share sheet: fetching Bluesky chats failed"))
+        Button("Try Again", action: reloadBlueskyChats)
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityIdentifier("postShareReload")
+      }
+      .frame(maxWidth: .infinity)
     }
 
     private var hint: some View {
@@ -171,11 +188,14 @@
           ProgressView()
             .frame(maxWidth: .infinity)
             .padding(.vertical, Space.lg)
-            .accessibilityLabel("Searching")
+            .accessibilityLabel("Searching…")
         } else if let error = people.errorMessage {
           message(Text(verbatim: error))
         } else if chats.isEmpty, newPeople.isEmpty {
-          message(Text("No matches", comment: "Share sheet: search found no chats or people"))
+          message(
+            Text(
+              "No matches for “\(PostShareTarget.searchTerm(query))”",
+              comment: "Share sheet: search found no chats or people"))
         }
       }
     }

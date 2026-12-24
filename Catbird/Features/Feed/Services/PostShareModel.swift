@@ -15,6 +15,35 @@
     var errorDescription: String? { message }
   }
 
+  /// The message IDs of encrypted shares that haven't been confirmed. A failed send may still have
+  /// arrived, so sharing the same thing again reuses its ID, even from a new sheet, and can't arrive twice.
+  @MainActor
+  final class EncryptedShareAttempts {
+    struct Key: Hashable {
+      let scope: String
+      let conversationID: String
+      let note: String
+    }
+
+    static let shared = EncryptedShareAttempts()
+
+    private var messageIDs: [Key: String] = [:]
+
+    init() {}
+
+    func begin(_ key: Key) -> (messageID: String, isRetry: Bool) {
+      if let id = messageIDs[key] { return (id, true) }
+      let id = UUID().uuidString.lowercased()
+      messageIDs[key] = id
+      return (id, false)
+    }
+
+    /// The send was confirmed, so sharing the same thing again is a new message.
+    func finish(_ key: Key) {
+      messageIDs[key] = nil
+    }
+  }
+
   /// Picks one chat and sends the post there, without leaving the feed.
   ///
   /// The send belongs to this model, not to the sheet, so swiping the sheet away doesn't stop it.
@@ -33,6 +62,8 @@
       var resolvePerson: @MainActor (_ did: String) async throws -> String
       var failureMessage: @MainActor (Error) -> String
       var announce: @MainActor (PostShareAnnouncement) -> Void
+      /// Catches an encrypted chat up before a retry, in case the first try failed because it was behind.
+      var refreshEncrypted: @MainActor (_ conversationID: String) async -> Void = { _ in }
     }
 
     enum Phase: Equatable {
@@ -40,25 +71,28 @@
       case failed(String)
     }
 
-    private struct EncryptedAttempt: Hashable {
-      let conversationID: String
-      let note: String
-    }
-
     static let maxNoteLength = ChatManager.maxMessageGraphemes
 
+    /// A failure this close to the sheet closing can't have been read, so it is said again afterwards.
+    private static let unreadFailure: Duration = .seconds(1)
+
     private let services: Services
+    private let attempts: EncryptedShareAttempts
+    /// The account and post being shared, which tell its attempts from others.
+    private let attemptScope: String
     @ObservationIgnored private var sendTask: Task<Void, Never>?
     @ObservationIgnored private var resolvedChats: [String: String] = [:]
-    @ObservationIgnored private var messageIDs: [EncryptedAttempt: String] = [:]
     @ObservationIgnored private var isSheetOpen = true
+    @ObservationIgnored private var unreadFailure: (at: ContinuousClock.Instant, announcement: PostShareAnnouncement)?
 
     private(set) var selected: PostShareTarget?
     private(set) var phase: Phase = .idle
     var note = ""
 
-    init(services: Services) {
+    init(services: Services, attempts: EncryptedShareAttempts = EncryptedShareAttempts(), attemptScope: String = "") {
       self.services = services
+      self.attempts = attempts
+      self.attemptScope = attemptScope
     }
 
     var isSending: Bool { phase == .sending }
@@ -93,7 +127,12 @@
     }
 
     func sheetClosed() {
+      guard isSheetOpen else { return }
       isSheetOpen = false
+      guard let unread = unreadFailure, case .failed = phase, unread.at.duration(to: .now) < Self.unreadFailure,
+        services.isOriginValid()
+      else { return }
+      services.announce(unread.announcement)
     }
 
     /// Waits for a send in progress. For tests.
@@ -115,8 +154,13 @@
       } catch {
         let message = services.failureMessage(error)
         phase = .failed(message)
-        guard !isSheetOpen, services.isOriginValid() else { return }
-        services.announce(.failed(target: target, message: message) { self.send() })
+        let announcement = PostShareAnnouncement.failed(target: target, message: message) { self.send() }
+        guard !isSheetOpen else {
+          unreadFailure = (.now, announcement)
+          return
+        }
+        guard services.isOriginValid() else { return }
+        services.announce(announcement)
       }
     }
 
@@ -126,8 +170,14 @@
         try await services.sendBluesky(conversationID, note)
         return route
       case .encrypted(let conversationID):
-        let messageID = self.messageID(for: EncryptedAttempt(conversationID: conversationID, note: note))
-        try await services.sendEncrypted(conversationID, messageID, note)
+        let key = EncryptedShareAttempts.Key(scope: attemptScope, conversationID: conversationID, note: note)
+        let attempt = attempts.begin(key)
+        if attempt.isRetry {
+          await services.refreshEncrypted(conversationID)
+          guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
+        }
+        try await services.sendEncrypted(conversationID, attempt.messageID, note)
+        attempts.finish(key)
         return route
       case .person(let did):
         let conversationID: String
@@ -141,13 +191,6 @@
         try await services.sendBluesky(conversationID, note)
         return .bluesky(conversationID: conversationID)
       }
-    }
-
-    private func messageID(for attempt: EncryptedAttempt) -> String {
-      if let id = messageIDs[attempt] { return id }
-      let id = UUID().uuidString.lowercased()
-      messageIDs[attempt] = id
-      return id
     }
 
     private static var offlineError: PostShareSendError {

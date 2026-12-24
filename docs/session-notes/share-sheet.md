@@ -16,11 +16,15 @@ Tapping share on a post opens one sheet that lists chats first and sends in plac
 - Opening the sheet never opens an encrypted session. It lists encrypted chats from a session that is already open. Otherwise one "Encrypted chats" tile opens the session when it is tapped.
 - Every step checks that the window and account that opened the sheet are still current before it looks up, creates or sends anything.
 - A Bluesky chat with someone new is looked up or created on Send, never on selection.
-- Retrying an encrypted send with the same message reuses its message ID, so a send that did arrive isn't repeated. Editing the message makes a new ID.
-- Locked, blocked and unanswered chats stay out of the grid. Search shows locked and blocked Bluesky chats, disabled, with the reason.
+- Retrying an encrypted send with the same message reuses its message ID, so a send that did arrive isn't repeated. That holds even from a new sheet, until the app quits. Editing the message makes a new ID. A retry catches the chat up first.
+- Locked, blocked and unanswered chats, and encrypted chats this account was removed from, stay out of the grid. Search shows most of them, disabled, with the reason.
+- Never send into a chat request the other person made: that would accept it. The person has to answer it in Chats first.
+- If encrypted requests can't be read, list no encrypted chats. Any of them could be a pending one.
+- "Couldn't load" and "no chats" are different states, and the sheet says which.
+- `PostSharePolicy.publicLink` is the only source of a post's link here. It gives none for a post in a private space.
 
 ## Checking it
 
-`--social-actions-ui-fixture` opens a page with a share button and no network. Add `--share-no-chats` or `--share-encrypted-closed` for those states; a message containing "fail" fails to send. `ShareSheetUITests` covers these paths.
+`--social-actions-ui-fixture` opens a page with a share button and no network. Add `--share-no-chats`, `--share-encrypted-closed` or `--share-chats-failed` for those states; a message containing "fail" fails to send. `ShareSheetUITests` covers these paths.
 
 The time from tap to first list is logged in the `PostShareSheet` category.

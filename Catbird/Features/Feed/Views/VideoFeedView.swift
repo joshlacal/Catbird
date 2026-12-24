@@ -740,7 +740,7 @@ private struct VideoFeedItemView: View {
 
   private func actionControls(horizontal: Bool) -> some View {
     let canAct = isActive && actions?.accountDID == appState.userDID && actions?.canAct == true
-    let shareURL = ActionButtonViewModel.shareURL(for: item.post)
+    let shareURL = PostSharePolicy.publicLink(for: item.post)
     let isBookmarked = actions?.state.isBookmarked ?? (item.post.viewer?.bookmarked ?? false)
     let isPostHidden = contextMenuViewModel?.isPostHidden ?? false
     return VideoFeedReactionControls(

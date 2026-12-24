@@ -45,5 +45,37 @@
       #expect(!allowed(.request, account: viewer))
       #expect(!allowed(nil, account: viewer))
     }
+
+    @Test("Only a request from the other person counts as unanswered")
+    func unansweredRequests() throws {
+      let peer = "did:plc:peer"
+      func isUnanswered(_ status: ChatBskyConvoDefs.ConvoStatus, from sender: String?) throws -> Bool {
+        let message = try sender.map { sender in
+          ChatBskyConvoDefs.ConvoViewLastMessageUnion.chatBskyConvoDefsMessageView(
+            .init(
+              id: "m", rev: "1", text: "Hi", facets: nil, embed: nil, reactions: nil, replyTo: nil,
+              sender: .init(did: try DID(didString: sender)), sentAt: ATProtocolDate(date: Date())))
+        }
+        let chat = ChatBskyConvoDefs.ConvoView(
+          id: "chat", rev: "1", members: [], lastMessage: message, muted: false, status: status, unreadCount: 0,
+          kind: nil)
+        return PostSharePolicy.isUnansweredRequest(chat, account: viewer)
+      }
+      #expect(try isUnanswered(.request, from: peer))
+      #expect(try !isUnanswered(.request, from: viewer))
+      #expect(try !isUnanswered(.request, from: nil), "A chat that was only just created has no messages")
+      #expect(try !isUnanswered(.accepted, from: peer))
+    }
+
+    @Test("A post in a private space is refused at send too")
+    func spacePostsAreRefused() throws {
+      let author = try DID(didString: "did:plc:author")
+      func post(_ uri: String) throws -> AppBskyFeedDefs.PostView {
+        PublicPostTestFixtures.makePostView(uri: try ATProtocolURI(uriString: uri), authorDID: author)
+      }
+      try PostShareLiveServices.checkShareable(post("at://did:plc:author/app.bsky.feed.post/abc"))
+      let hidden = try post("at:space/did:plc:author/blue.catbird.circle/abc/did:plc:author/app.bsky.feed.post/abc")
+      #expect(throws: PostShareSendError.self) { try PostShareLiveServices.checkShareable(hidden) }
+    }
   }
 #endif

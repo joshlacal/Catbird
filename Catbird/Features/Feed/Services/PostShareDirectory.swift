@@ -30,6 +30,10 @@
     private(set) var isWaiting = true
     /// Bluesky chats are being fetched and none are known yet.
     var isLoadingBluesky = false
+    /// The last try to fetch Bluesky chats failed, as opposed to finding none.
+    var didFailBluesky = false
+    /// People whose chat request hasn't been answered. Sending to them would accept it.
+    var requestDIDs: Set<String> = []
 
     @ObservationIgnored private var bluesky: [PostShareTarget] = []
     @ObservationIgnored private var encryptedTargets: [PostShareTarget] = []
@@ -68,7 +72,11 @@
     /// People found by search who don't already have a Bluesky chat in the list.
     func newPeople(from profiles: [AppBskyActorDefs.ProfileViewBasic]) -> [PostShareTarget] {
       let known = Set(targets.compactMap(\.directRecipientDID))
-      return profiles.filter { !known.contains($0.did.didString()) }.map(PostShareTarget.init(person:))
+      return profiles.filter { !known.contains($0.did.didString()) }.map { profile in
+        var target = PostShareTarget(person: profile)
+        if requestDIDs.contains(profile.did.didString()) { target.unavailableReason = PostShareTarget.requestReason }
+        return target
+      }
     }
 
     func setBluesky(_ targets: [PostShareTarget]) {

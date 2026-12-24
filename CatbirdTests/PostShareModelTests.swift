@@ -20,6 +20,8 @@
       var resolved: [String] = []
       var prepared: [PostShareTarget.Route] = []
       var announcements: [PostShareAnnouncement] = []
+      var refreshed: [String] = []
+      var attempts = EncryptedShareAttempts()
       var onSend: () -> Void = {}
 
       func attempt() throws {
@@ -49,8 +51,11 @@
               return "new-chat"
             },
             failureMessage: { ($0 as? PostShareSendError)?.message ?? "Not sent." },
-            announce: { self.announcements.append($0) }
-          ))
+            announce: { self.announcements.append($0) },
+            refreshEncrypted: { self.refreshed.append($0) }
+          ),
+          attempts: attempts
+        )
       }
 
       var sentRoutes: [PostShareTarget.Route] {
@@ -143,6 +148,41 @@
       #expect(ids[0] == ids[1])
       #expect(ids[1] != ids[2])
       #expect(ids.allSatisfy { UUID(uuidString: $0) != nil && $0 == $0.lowercased() })
+    }
+
+    @Test("A failed encrypted send keeps its message ID in a new sheet, until it goes through")
+    func encryptedRetryFromNewSheet() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      for _ in 0..<3 {
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.send()
+        await model.waitForSend()
+      }
+      let ids = recorder.messageIDs
+      #expect(ids.count == 3)
+      #expect(ids[0] == ids[1], "The first try may have arrived, so the second must not add another message")
+      #expect(ids[1] != ids[2], "Sharing again after it went through is a new message")
+      #expect(recorder.refreshed == ["a"], "Only a retry catches the chat up first")
+    }
+
+    @Test("A failure that lands as the sheet closes is said again")
+    func failureWhileClosing() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      let model = recorder.makeModel()
+      model.toggle(target(.bluesky(conversationID: "a")))
+      model.send()
+      await model.waitForSend()
+      #expect(recorder.announcements.isEmpty)
+      model.sheetClosed()
+      model.sheetClosed()
+      #expect(recorder.announcements.count == 1)
+      guard case .failed? = recorder.announcements.first else {
+        Issue.record("Expected a failure announcement")
+        return
+      }
     }
 
     @Test("Someone new gets one chat, looked up only on Send")

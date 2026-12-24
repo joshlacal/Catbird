@@ -19,7 +19,7 @@ final class MLSShareConversationLoader {
     var ensureProfiles: @MainActor @Sendable ([String], String) async -> [String: MLSProfileEnricher.ProfileData]
     var makeDeletedForMe: @MainActor @Sendable (String) -> MLSDeletedForMe
     /// Chats still waiting on a request, in either direction. Nothing can be sent there yet.
-    var pendingRequestConversationIDs: @MainActor @Sendable () async -> Set<String> = { [] }
+    var pendingRequestConversationIDs: @MainActor @Sendable () async throws -> Set<String> = { [] }
   }
 
   private struct LoadContext {
@@ -166,11 +166,12 @@ final class MLSShareConversationLoader {
     }
   }
 
-  /// Leaves out chats still waiting on a request, which can't receive a post yet.
+  /// Leaves out chats still waiting on a request, which can't receive a post yet. When the requests
+  /// can't be read the load fails, because any chat could then be one of them.
   private static func acceptedRows(_ dependencies: Dependencies) async throws -> [MLSConversationRow] {
     async let pendingRequests = dependencies.pendingRequestConversationIDs()
     let listed = try await dependencies.listConversations(conversationLimit)
-    let pending = await pendingRequests
+    let pending = try await pendingRequests
     return listed.filter { !pending.contains($0.conversationId) }
   }
 
@@ -278,8 +279,10 @@ extension MLSShareConversationLoader {
         return MLSDeletedForMe(accountDID: userDID, defaults: defaults)
       },
       pendingRequestConversationIDs: {
-        let requests = (try? await coordinator.listRequests()) ?? []
-        return Set(requests.filter { MLSShareConversationLoader.blocksSending($0.consent) }.map(\.conversationId))
+        let requests = try await coordinator.listRequests()
+        return Set(
+          requests.filter { MLSShareConversationLoader.blocksSending($0.consent) }
+            .flatMap { [$0.requestId, $0.conversationId] })
       }
     )
   }

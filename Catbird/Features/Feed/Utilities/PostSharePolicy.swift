@@ -16,6 +16,16 @@ enum PostSharePolicy {
       && peer.viewer?.blocking == nil && peer.viewer?.blockingByList == nil
   }
 
+  /// Whether this chat is a request from the other person that hasn't been answered. Sending there would accept it.
+  static func isUnansweredRequest(_ conversation: ChatBskyConvoDefs.ConvoView, account: String) -> Bool {
+    guard conversation.status == .request else { return false }
+    switch conversation.lastMessage {
+    case .chatBskyConvoDefsMessageView(let message): return message.sender.did.didString() != account
+    case .chatBskyConvoDefsDeletedMessageView(let message): return message.sender.did.didString() != account
+    default: return false
+    }
+  }
+
   /// The post's link on bsky.app. A post in a private space has none.
   static func publicLink(for post: AppBskyFeedDefs.PostView) -> URL? {
     guard post.uri.spaceRef == nil, post.uri.collectionNSID == AppBskyFeedPost.typeNSID else { return nil }

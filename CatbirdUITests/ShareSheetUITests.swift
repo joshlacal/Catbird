@@ -76,6 +76,18 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     attach(app, name: "share-sheet-empty")
   }
 
+  func testBlueskyChatsThatFailedToLoadCanBeReloaded() {
+    let app = launch(extraArguments: ["--share-chats-failed"])
+    app.buttons["shareButton"].tap()
+    let reload = app.buttons["postShareReload"]
+    XCTAssertTrue(reload.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Maya Okafor, encrypted chat"].exists)
+    attach(app, name: "share-sheet-chats-failed")
+    reload.tap()
+    XCTAssertTrue(app.buttons["Theo Lindqvist"].waitForExistence(timeout: 5))
+    XCTAssertFalse(reload.exists)
+  }
+
   func testCopyLinkFromTheSheetAndFromTouchAndHold() {
     let app = launch()
     let link = app.staticTexts["https://bsky.app/profile/river.test/post/3socialfixture"]
