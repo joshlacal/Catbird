@@ -41,8 +41,9 @@ struct ChatComposerHitTestingTests {
       func check(input: Bool, recording: Bool, preview: Bool) {
         #expect(composer.inputRow.accessibilityElementsHidden == !input)
         #expect(panel.accessibilityElementsHidden == input)
-        #expect(panel.recordingStack.accessibilityElementsHidden == !recording)
-        #expect(panel.previewStack.accessibilityElementsHidden == !preview)
+        #expect((panel.recordingStack.window === window) == recording)
+        #expect((panel.previewStack.window === window) == preview)
+        #expect(panel.subviews.count == (input ? 0 : 1))
       }
 
       check(input: true, recording: false, preview: false)
@@ -52,6 +53,10 @@ struct ChatComposerHitTestingTests {
       check(input: false, recording: true, preview: false)
       composer.setMode(.preview(duration: 1, waveform: []), animated: false)
       check(input: false, recording: false, preview: true)
+      composer.setMode(.compose, animated: false)
+      check(input: true, recording: false, preview: false)
+      composer.setMode(.recording(locked: true), animated: false)
+      check(input: false, recording: true, preview: false)
       composer.setMode(.compose, animated: false)
       check(input: true, recording: false, preview: false)
     }

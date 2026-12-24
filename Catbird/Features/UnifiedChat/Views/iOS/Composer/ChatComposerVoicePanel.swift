@@ -11,6 +11,7 @@ final class ChatComposerVoicePanel: UIView {
   var onSendPreview: (() -> Void)?
 
   private let fontManager: FontManager
+    private lazy var idleHeight = heightAnchor.constraint(equalToConstant: 0)
 
   // Recording
   let recordingStack = UIStackView()
@@ -54,15 +55,7 @@ final class ChatComposerVoicePanel: UIView {
       stack.translatesAutoresizingMaskIntoConstraints = false
       stack.axis = .horizontal
       stack.alignment = .center
-      stack.isHidden = true
-      addSubview(stack)
-      NSLayoutConstraint.activate([
-        stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-        stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-        stack.topAnchor.constraint(equalTo: topAnchor),
-        stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-      ])
-    }
+      }
       show(.compose)
       ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     waveformView.onSeek = { [weak self] progress in
@@ -196,7 +189,6 @@ final class ChatComposerVoicePanel: UIView {
 
   // MARK: - State
 
-  /// Shows the panel for `mode`; `.compose` hides both stacks.
   /// The panel overlays the input row; only its controls take touches, so the
   /// text view underneath stays reachable whenever the panel is not in use.
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -207,13 +199,11 @@ final class ChatComposerVoicePanel: UIView {
   func show(_ mode: ComposerMode) {
     switch mode {
     case .compose:
-      recordingStack.isHidden = true
-      previewStack.isHidden = true
+        mount(nil)
       stopPlayback()
       stopPulse()
     case .recording(let locked):
-      recordingStack.isHidden = false
-      previewStack.isHidden = true
+        mount(recordingStack)
       stopButton.isHidden = !locked
         stopButton.isAccessibilityElement = locked
       slideHint.isHidden = locked
@@ -221,19 +211,31 @@ final class ChatComposerVoicePanel: UIView {
       updateCancelHint(offset: 0, progress: 0)
       startPulse()
     case .preview(let duration, let waveform):
-      recordingStack.isHidden = true
-      previewStack.isHidden = false
+        mount(previewStack)
       previewDurationLabel.text = Self.format(duration)
       waveformView.setWaveform(waveform, progress: 0)
       updatePlayButton(playing: false)
       stopPulse()
     }
-
-      // Both stacks stay mounted to keep the input row's height stable.
-      accessibilityElementsHidden = mode == .compose
-      recordingStack.accessibilityElementsHidden = recordingStack.isHidden
-      previewStack.accessibilityElementsHidden = previewStack.isHidden
   }
+
+    // Hidden stacks can still expose their buttons through the glass effect view.
+    // The input row owns the composer's height, so detach inactive controls entirely.
+    private func mount(_ stack: UIStackView?) {
+      if stack !== recordingStack { recordingStack.removeFromSuperview() }
+      if stack !== previewStack { previewStack.removeFromSuperview() }
+      accessibilityElementsHidden = stack == nil
+      idleHeight.isActive = stack == nil
+      guard let stack, stack.superview !== self else { return }
+
+      addSubview(stack)
+      NSLayoutConstraint.activate([
+        stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+        stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        stack.topAnchor.constraint(equalTo: topAnchor),
+        stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+      ])
+    }
 
   func updateDuration(_ duration: TimeInterval) {
     durationLabel.text = Self.format(duration)
