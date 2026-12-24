@@ -166,7 +166,7 @@ struct RepositoryDetailView: View {
             ProgressView()
                 .progressViewStyle(CircularProgressViewStyle())
 
-            Text("Loading Repository...")
+      Text("Loading Repository…")
                 .appFont(AppTextRole.headline)
                 .foregroundStyle(.secondary)
         }
@@ -372,7 +372,7 @@ private struct RepositoryOverviewView: View {
                     HStack {
                         ProgressView()
                             .scaleEffect(0.8)
-                        Text("Loading detailed statistics...")
+            Text("Loading detailed statistics…")
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(.secondary)
                     }

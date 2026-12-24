@@ -22,32 +22,32 @@ struct MessageRequestsUIFixture: View {
     return [.detail(String(argument.dropFirst(prefix.count)))]
   }
 
-  var body: some View {
-    Group {
-      if let appState {
-        Text(verbatim: "Inbox")
-          .appFont(AppTextRole.largeTitle).bold()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .sheet(isPresented: $isPresented) {
-            MessageRequestsScreen(
-              store: store,
-              initialRoutes: initialRoutes,
-              onAccepted: { _ in },
-              onClose: { isPresented = false }
-            )
-            .presentationDetents([.large])
-            .interactiveDismissDisabled()
-            .environment(appState)
-          }
-      } else {
-        ProgressView()
+    var body: some View {
+      Group {
+        if let appState {
+          Text(verbatim: "Inbox")
+            .appFont(AppTextRole.largeTitle).bold()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .sheet(isPresented: $isPresented) {
+              MessageRequestsScreen(
+                store: store,
+                initialRoutes: initialRoutes,
+                onAccepted: { _ in },
+                onClose: { isPresented = false }
+              )
+              .presentationDetents([.large])
+              .interactiveDismissDisabled()
+              .applyAppStateEnvironment(appState)
+            }
+        } else {
+          ProgressView()
+        }
+      }
+      .task {
+        let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+        appState = AppState(userDID: FixtureMessageRequestsStore.accountDID, client: client)
       }
     }
-    .task {
-      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      appState = AppState(userDID: FixtureMessageRequestsStore.accountDID, client: client)
-    }
-  }
 }
 
 /// Canned requests covering every row shape: Bluesky direct with social

@@ -113,22 +113,14 @@ struct AutomationLabelSettingsView: View {
     @ViewBuilder
     private var profilePreview: some View {
         HStack(spacing: 12) {
-            if let avatarURL = profileDetailed?.avatar?.url {
-                AsyncImage(url: avatarURL) { image in
-                    image
-                        .resizable()
-                        .scaledToFill()
-                } placeholder: {
-                    Circle().fill(Color.gray.opacity(0.3))
-                }
-                .frame(width: 50, height: 50)
-                .clipShape(Circle())
-            } else {
-                Image(systemName: "person.circle.fill")
-                    .resizable()
-                    .frame(width: 50, height: 50)
-                    .foregroundStyle(.secondary)
-            }
+      CatbirdAvatar(
+        url: profileDetailed?.finalAvatarURL(),
+        displayName: profileDetailed?.displayName,
+        handle: profileDetailed?.handle.description,
+        size: AvatarSize.lg,
+        did: profileDetailed?.did.didString(),
+        labels: profileDetailed?.labels
+      )
             
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

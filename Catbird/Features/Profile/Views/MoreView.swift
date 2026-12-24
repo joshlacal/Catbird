@@ -9,9 +9,7 @@ import SwiftUI
 
 // MARK: - More View
 struct MoreView: View {
-    @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
     /// The view model of the profile whose sections these rows open; the sections reuse it.
     let viewModel: ProfileViewModel
   @Binding var path: CatbirdNavigationPath
@@ -35,10 +33,7 @@ struct MoreView: View {
     private func itemCount(for tab: ProfileTab) -> Int? {
         switch tab {
         case .lists:
-            if let associated = viewModel.profile?.associated?.lists {
-                return associated
-            }
-            return viewModel.lists.isEmpty ? nil : viewModel.lists.count
+      return viewModel.visibleListCount
         case .starterPacks:
             if let associated = viewModel.profile?.associated?.starterPacks {
                 return associated

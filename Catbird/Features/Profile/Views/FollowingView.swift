@@ -60,7 +60,10 @@ struct FollowingView: View {
             } else if let error = viewModel.error {
                 ErrorStateView(
                     error: error,
-                    context: String(localized: "Failed to load following", comment: "Error context shown when loading the accounts a user follows fails."),
+          title: String(
+            localized: "Couldn’t Load Following",
+            comment: "Error state title when the accounts a user follows fail to load."),
+          style: .overlay,
                     retryAction: { Task { await retryLoadFollowing() } }
                 )
                 .listRowSeparator(.hidden)

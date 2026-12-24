@@ -309,8 +309,8 @@
 
         HStack(alignment: .center, spacing: Space.sm) {
           AsyncProfileImage(
-            url: profile?.finalAvatarURL(),
-            size: AvatarSize.xl,
+            url: profile?.finalAvatarURL(), displayName: profile?.displayName,
+            handle: profile?.handle.description, size: AvatarSize.xl,
             did: profile?.did.didString() ?? PreviewContainer.fixtureUserDID
           )
           Spacer(minLength: Space.sm)

@@ -81,12 +81,12 @@ struct SettingsView: View {
                         }
                         ForEach(results) { entry in
                             NavigationLink(value: entry.target) {
-                                SettingsNavigationRow(
-                                    title: entry.title,
-                                    summary: SettingsSearchSummaryFormatter.summary(for: entry, appState: appState),
-                                    systemImage: symbol(for: entry.target.screen),
-                                    family: family(for: entry.target.screen)
-                                )
+                SettingsNavigationRow(
+                  localizedTitle: entry.title,
+                  summary: SettingsSearchSummaryFormatter.summary(for: entry, appState: appState),
+                  systemImage: symbol(for: entry.target.screen),
+                  family: family(for: entry.target.screen)
+                )
                             }
                             .accessibilityIdentifier("settings.result." + (entry.target.control?.rawValue ?? entry.target.screen.rawValue))
                         }
@@ -265,7 +265,9 @@ struct SettingsView: View {
         if screen == .moderation {
             NavigationLink(value: SettingsTarget(screen: screen)) {
                 HStack {
-                    SettingsNavigationRow(title: screen.title, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+          SettingsNavigationRow(
+            localizedTitle: screen.title, summary: summary(for: screen),
+            systemImage: symbol(for: screen), family: family(for: screen))
                     Spacer(minLength: 0)
                     ModerationInboxUnreadBadge()
                 }
