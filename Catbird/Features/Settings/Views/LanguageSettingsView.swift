@@ -10,9 +10,6 @@ struct Language: Identifiable, Hashable, Codable {
     let flag: String
     let rtl: Bool // Right-to-left language
     
-    // Logger is not included in Codable/Hashable
-    private static let logger = Logger(subsystem: "blue.catbird", category: "LanguageSettings")
-    
     var displayName: String {
         localizedDisplayName(in: .current)
     }
