@@ -934,8 +934,7 @@
     "Catbird/Features/Moderation/Views/LabelsOnMeView.swift" : {
       "off_grid_spacing" : 1,
       "raw_animation" : 1,
-      "raw_color" : 2,
-      "raw_spacing" : 2
+      "raw_color" : 2
     },
     "Catbird/Features/Notifications/Views/ActivitySubscriptionsView.swift" : {
       "raw_color" : 4,
@@ -1360,7 +1359,7 @@
     "raw_color" : 717,
     "raw_corner_radius" : 114,
     "raw_font" : 300,
-    "raw_spacing" : 1195,
+    "raw_spacing" : 1193,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
@@ -1372,5 +1371,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3248
+  "totalViolations" : 3246
 }
