@@ -169,7 +169,7 @@ struct ListAvatarView: View {
         endPoint: .bottomTrailing
       )
       Image(systemName: list.purpose.symbolName)
-        .appFont(size: size * 0.4, weight: .semibold)
+        .appFont(fixedSize: size * 0.4, weight: .semibold)
         .foregroundStyle(.white)
     }
   }

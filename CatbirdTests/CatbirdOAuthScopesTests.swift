@@ -263,4 +263,15 @@ struct CatbirdOAuthScopesTests {
     )
     #expect(!GatewayPermission.webTiles.isGranted(by: ["transition:generic"]))
   }
+
+  @Test("The chat service token audience is the one the sign-in permission names")
+  func chatServiceAuthAudienceMatchesGranularScope() {
+    let audience = MLSEnvironment.production.chatServiceAuthAudience
+    #expect(audience == "did:web:chat.catbird.blue#atproto_mls")
+    let encoded = audience.replacingOccurrences(of: "#", with: "%23")
+    #expect(CatbirdOAuthScopes.granularSignInScopes.contains("rpc:*?aud=\(encoded)"))
+    #expect(
+      MLSEnvironment.chatAudience(for: "did:web:ds.example.com#atproto_mls")
+        == "did:web:ds.example.com#atproto_mls")
+  }
 }

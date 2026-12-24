@@ -145,8 +145,9 @@ struct StarterPackProfilesStep: View {
         
         return HStack(spacing: 12) {
             AsyncProfileImage(
-                url: URL(string: profile.avatar?.uriString() ?? ""), size: 40,
-                did: profile.did.didString(), labels: profile.labels)
+        url: URL(string: profile.avatar?.uriString() ?? ""),
+        displayName: profile.displayName, handle: profile.handle.description,
+        size: 40, did: profile.did.didString(), labels: profile.labels)
             
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: profile.displayName ?? "@\(profile.handle)")
@@ -204,8 +205,9 @@ struct StarterPackProfilesStep: View {
                     ForEach(draft.profiles, id: \.did) { profile in
                         HStack(spacing: Space.md) {
                             AsyncProfileImage(
-                                url: URL(string: profile.avatar?.uriString() ?? ""), size: AvatarSize.md,
-                                did: profile.did.didString(), labels: profile.labels)
+                url: URL(string: profile.avatar?.uriString() ?? ""),
+                displayName: profile.displayName, handle: profile.handle.description,
+                size: AvatarSize.md, did: profile.did.didString(), labels: profile.labels)
                             
                             VStack(alignment: .leading, spacing: Space.hairline) {
                                 Text(verbatim: profile.displayName ?? "@\(profile.handle)")

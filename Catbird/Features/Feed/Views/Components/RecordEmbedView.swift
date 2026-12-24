@@ -1,7 +1,5 @@
 import SwiftUI
 import Petrel
-import NukeUI
-import Nuke
 
 /// A quoted record. A quoted post decides its own moderation (`decide(quotedPost:)`):
 /// its `contentList` blur covers the quote body, its `contentMedia` blur gates
@@ -16,7 +14,6 @@ struct RecordEmbedView: View {
     @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
     @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.displayScale) private var displayScale
     @Environment(\.embedCornerRadius) private var embedCornerRadius
     // When true, render full post styling for quoted posts (used in thread main post view)
     var useFullPostStyle: Bool = false
@@ -285,28 +282,14 @@ struct RecordEmbedView: View {
     private func quotedAvatar(_ post: AppBskyEmbedRecord.ViewRecord, size: CGFloat, concealed: Bool) -> some View {
         if concealed {
             ModeratedAvatarPlaceholder(size: size)
-        } else if let avatarURL = post.author.finalAvatarURL(),
-                  let request = ImageRequestFactory.avatar(avatarURL, pointSize: size, scale: displayScale) {
-            if let cached = ImageLoadingManager.cachedImage(for: request) {
-                Image(platformImage: cached)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipShape(Circle())
-            } else {
-                LazyImage(request: request) { state in
-                    if let image = state.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        avatarPlaceholder(size: size)
-                    }
-                }
-                .pipeline(ImageLoadingManager.shared.pipeline)
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-            }
         } else {
-            avatarPlaceholder(size: size)
+      CatbirdAvatar(
+        url: post.author.finalAvatarURL(),
+        displayName: post.author.displayName,
+        handle: post.author.handle.description,
+        size: size,
+        did: post.author.did.didString()
+      )
         }
     }
 
@@ -735,17 +718,6 @@ struct RecordEmbedView: View {
         .feedEmbedCardStyle()
         // Use fixed sizing to prevent layout jumps
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: - Helper Methods
-
-    /// Matches the feed cell's no-avatar glyph.
-    private func avatarPlaceholder(size: CGFloat) -> some View {
-        Image(systemName: "person.crop.circle")
-            .resizable()
-            .scaledToFit()
-            .foregroundStyle(.gray)
-            .frame(width: size, height: size)
     }
 }
 

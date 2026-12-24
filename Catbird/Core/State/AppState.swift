@@ -2644,7 +2644,7 @@ final class AppState {
         guard try await activeClient.getDid() == account else { return nil }
         let (code, output) = try await activeClient.com.atproto.server.getServiceAuth(
           input: .init(
-            aud: environment.bareServiceDID, exp: nil, lxm: try NSID(nsidString: method)
+            aud: environment.chatServiceAuthAudience, exp: nil, lxm: try NSID(nsidString: method)
           ))
         return code == 200 ? output?.token : nil
       }
@@ -2653,7 +2653,7 @@ final class AppState {
         mlsCoordinator === coordinator, client === activeClient
       else { return }
       let keyStore = try MLSPushReadKeyStore(storageRoot: MLSAppGroupStorage.defaultStorageRoot())
-      try keyStore.reserve(token, accountDid: account, audience: environment.bareServiceDID)
+      try keyStore.reserve(token, accountDid: account, audience: environment.chatServiceAuthAudience)
     } catch {
       logger.debug("MLS notification read credential unavailable")
     }
@@ -4039,7 +4039,7 @@ final class AppState {
               resolvingAgainstBaseURL: false
             )
             components?.queryItems = [
-              URLQueryItem(name: "aud", value: strippedHomeDid),
+              URLQueryItem(name: "aud", value: MLSEnvironment.chatAudience(for: strippedHomeDid)),
               URLQueryItem(name: "lxm", value: nsid)
             ]
             guard let authURL = components?.url else {
@@ -4637,7 +4637,8 @@ final class AppState {
       lineSpacing: appSettings.lineSpacing,
       letterSpacing: appSettings.letterSpacing,
       dynamicTypeEnabled: appSettings.dynamicTypeEnabled,
-      maxDynamicTypeSize: appSettings.maxDynamicTypeSize
+      maxDynamicTypeSize: appSettings.maxDynamicTypeSize,
+      effectiveBoldText: appSettings.effectiveBoldText
     )
     if appliedFontSignature == nil { appliedFontSignature = currentFontSignature }
     if appliedThemeSignature == nil { appliedThemeSignature = currentThemeSignature }
@@ -4762,7 +4763,8 @@ final class AppState {
           lineSpacing: self.appSettings.lineSpacing,
           letterSpacing: self.appSettings.letterSpacing,
           dynamicTypeEnabled: self.appSettings.dynamicTypeEnabled,
-          maxDynamicTypeSize: self.appSettings.maxDynamicTypeSize
+          maxDynamicTypeSize: self.appSettings.maxDynamicTypeSize,
+          effectiveBoldText: self.appSettings.effectiveBoldText
         )
 
         // Trigger SwiftUI updates only when theme or font settings actually moved.

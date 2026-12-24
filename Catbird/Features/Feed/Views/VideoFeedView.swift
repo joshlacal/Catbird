@@ -690,6 +690,8 @@ private struct VideoFeedItemView: View {
         // the neutral placeholder and no image is requested.
         AsyncProfileImage(
           url: item.post.author.finalAvatarURL(),
+          displayName: item.post.author.displayName,
+          handle: item.post.author.handle.description,
           size: 38,
           did: item.post.author.did.didString(),
           labels: item.post.author.labels

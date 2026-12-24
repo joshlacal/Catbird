@@ -327,7 +327,7 @@ private enum NotificationPreferenceCategory: String, Identifiable {
   }
 }
 
-private struct NotificationPreferenceEditorView: View {
+private struct NotificationPreferenceEditorView: SettingsFormContent {
   let category: NotificationPreferenceCategory
   let manager: NotificationManager
   let accountDID: String
@@ -432,7 +432,7 @@ private struct NotificationPreferenceEditorView: View {
   }
 }
 
-private struct NotificationPreferencesStatusSection: View {
+private struct NotificationPreferencesStatusSection: SettingsFormContent {
   let manager: NotificationManager
   let accountDID: String
   var body: some View {

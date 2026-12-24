@@ -124,7 +124,7 @@ struct RepositoryConnectionsView: View {
                     HStack {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
-                        Text("Loading connections...")
+            Text("Loading connections…")
                             .foregroundStyle(.secondary)
                     }
                     .padding()
