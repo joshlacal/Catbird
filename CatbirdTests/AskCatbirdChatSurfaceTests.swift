@@ -83,7 +83,7 @@ struct AskCatbirdChatSurfaceTests {
       submittedPrompt: "Summarize this",
       attemptedRoute: .privateCloudCompute,
       error: CopilotCloudTurnError.networkFailure,
-      selectedImageID: nil
+      selectedImageIDs: []
     )
     #expect(pccNetworkRecovery.canRetry)
     #expect(pccNetworkRecovery.canRetryOnDevice)
@@ -92,7 +92,7 @@ struct AskCatbirdChatSurfaceTests {
       submittedPrompt: "Summarize this",
       attemptedRoute: .privateCloudCompute,
       error: CopilotCloudTurnError.quotaReached(resetDate: nil),
-      selectedImageID: nil
+      selectedImageIDs: []
     )
     #expect(pccQuotaRecovery.canRetry)
     #expect(pccQuotaRecovery.canRetryOnDevice)
@@ -101,7 +101,7 @@ struct AskCatbirdChatSurfaceTests {
       submittedPrompt: "Summarize this",
       attemptedRoute: .onDevice,
       error: CopilotCloudTurnError.networkFailure,
-      selectedImageID: nil
+      selectedImageIDs: []
     )
     #expect(onDeviceRecovery.canRetry)
     #expect(!onDeviceRecovery.canRetryOnDevice)
