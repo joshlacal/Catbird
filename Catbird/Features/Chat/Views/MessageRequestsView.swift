@@ -782,7 +782,12 @@ struct MessageRequestDetailView: View {
   @ViewBuilder
   private func participantRow(_ participant: RequestParticipant) -> some View {
     let label = HStack(spacing: Space.md) {
-      AsyncProfileImage(url: participant.avatarURL, size: AvatarSize.md)
+      AsyncProfileImage(
+        url: participant.avatarURL,
+        displayName: participant.name,
+        size: AvatarSize.md,
+        did: participant.did
+      )
       VStack(alignment: .leading, spacing: 2) {
         Group {
           if let name = participant.name {

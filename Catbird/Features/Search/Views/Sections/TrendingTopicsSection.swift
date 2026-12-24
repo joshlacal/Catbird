@@ -112,7 +112,8 @@ struct TrendingTopicsSection: View {
             Image(systemName: "ellipsis")
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(catbirdTheme.text(.secondary))
-              .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+              // Trailing, so the dots line up with the arrows of the rows below.
+              .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget, alignment: .trailing)
               .contentShape(Rectangle())
           }
           .accessibilityLabel("Trending topic options")

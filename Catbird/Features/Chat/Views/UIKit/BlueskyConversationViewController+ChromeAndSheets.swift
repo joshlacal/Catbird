@@ -340,25 +340,25 @@
         )
         .fixedSize(horizontal: false, vertical: true)
       case .interrupted:
-        ContentUnavailableView {
-          Label("Messages Not Loaded", systemImage: "bubble.left")
-        } description: {
-          Text("Try again to load this conversation.")
-        } actions: {
-          Button("Try Again", action: self.onRetry)
-            .buttonStyle(.catbird(.primary, size: .md))
-        }
+        ErrorStateView(
+          message: String(
+            localized: "Try again to load this conversation.",
+            comment: "Error state message when a conversation stopped loading before it finished."),
+          title: String(
+            localized: "Messages Not Loaded",
+            comment: "Error state title when a conversation stopped loading before it finished."),
+          style: .overlay,
+          retryAction: self.onRetry
+        )
         .fixedSize(horizontal: false, vertical: true)
       case .failed(let message):
-        ContentUnavailableView {
-          Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
-        } description: {
-          Text(verbatim: message)
-            .appFont(AppTextRole.body)
-        } actions: {
-          Button("Try Again", action: self.onRetry)
-            .buttonStyle(.catbird(.primary, size: .md))
-        }
+        ErrorStateView(
+          message: message,
+          title: String(localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
+          systemImage: "wifi.exclamationmark",
+          style: .overlay,
+          retryAction: self.onRetry
+        )
         .fixedSize(horizontal: false, vertical: true)
       }
     }

@@ -670,6 +670,7 @@
                     localized: "Not available for messages",
                     comment: "Subtitle when a search result cannot receive Bluesky chat messages"),
                 avatarURL: profile.avatar?.uriString(),
+                did: profile.did.didString(),
                 isSelected: false,
                 showDivider: profile.did != model.searchResults.last?.did,
                 isEnabled: ShareRecipientSelectionModel.canMessage(profile)
@@ -756,6 +757,7 @@
     private func conversationRow(_ conversation: ChatBskyConvoDefs.ConvoView, showDivider: Bool) -> some View {
       let userDID = appState.userDID
       let isLocked = conversation.isLockedForSending
+      let directMember = conversation.directDisplayMember(currentUserDID: userDID)
       let participants: [MLSParticipantViewModel]? =
         conversation.isGroupConversation
         ? conversation.displayMembersExcludingCurrentUser(currentUserDID: userDID).map { member in
@@ -773,8 +775,8 @@
         subtitle: isLocked
           ? String(localized: "Locked", comment: "Subtitle when a chat conversation is locked for sending")
           : (conversation.displaySubtitle(currentUserDID: userDID) ?? ""),
-        avatarURL: conversation.directDisplayMember(currentUserDID: userDID)?
-          .avatar?.uriString(),
+        avatarURL: directMember?.avatar?.uriString(),
+        did: directMember?.did.didString(),
         isSelected: false,
         showDivider: showDivider,
         groupParticipants: participants,
@@ -799,12 +801,13 @@
         }
         return String(localized: "Encrypted chat", comment: "Subtitle for an encrypted conversation in Share to Chat")
       }()
-      let directAvatarURL = others.count == 1 ? others.first?.avatarURL?.absoluteString : nil
+      let directPeer = others.count == 1 ? others.first : nil
 
       ModernRecipientRow(
         title: target.displayTitle(currentUserDID: userDID),
         subtitle: subtitle,
-        avatarURL: directAvatarURL,
+        avatarURL: directPeer?.avatarURL?.absoluteString,
+        did: directPeer?.id,
         isSelected: false,
         showDivider: showDivider,
         groupParticipants: others.count == 1 ? nil : (others.isEmpty ? participants : others),
@@ -1038,6 +1041,8 @@
     let title: String
     let subtitle: String
     let avatarURL: String?
+    /// Keeps the fallback color the same as on other screens.
+    var did: String?
     let isSelected: Bool
     let showDivider: Bool
     var groupParticipants: [MLSParticipantViewModel]?
@@ -1061,28 +1066,9 @@
           Group {
             if let groupParticipants, !groupParticipants.isEmpty {
               MLSGroupAvatarView(participants: groupParticipants, size: 48)
-            } else if let avatarURL = avatarURL,
-              let url = URL(string: avatarURL)
-            {
-              AsyncImage(url: url) { image in
-                image
-                  .resizable()
-                  .scaledToFill()
-              } placeholder: {
-                Circle()
-                  .fill(.quaternary)
-              }
-              .frame(width: 48, height: 48)
-              .clipShape(Circle())
             } else {
-              Circle()
-                .fill(.quaternary)
-                .overlay {
-                  Text(title.prefix(1))
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                }
-                .frame(width: 48, height: 48)
+              CatbirdAvatar(
+                url: avatarURL.flatMap { URL(string: $0) }, displayName: title, size: AvatarSize.lg, did: did)
             }
           }
           .frame(width: 48, height: 48)

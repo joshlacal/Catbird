@@ -304,22 +304,15 @@ struct GroupChatJoinIntentView: View {
                 } else if let preview {
                     groupPreviewContent(preview)
                 } else if let errorMessage {
-                    ContentUnavailableView {
-                        Label {
-                            Text("Couldn’t Load Invite", comment: "Error title when loading a group chat invite fails.")
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle")
-                        }
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button {
-                            Task { await loadPreview() }
-                        } label: {
-                            Text("Try Again", comment: "Button retrying loading a group chat invite.")
-                        }
-                        .buttonStyle(.catbird(.primary, size: .md))
-                    }
+          ErrorStateView(
+            message: errorMessage,
+            title: String(
+              localized: "Couldn’t Load Invite",
+              comment: "Error title when loading a group chat invite fails."
+            ),
+            style: .overlay,
+            retryAction: { Task { await loadPreview() } }
+          )
                 }
             }
             .padding(24)

@@ -1031,7 +1031,7 @@
       return configuration
     }
 
-    private func makeLoadErrorUnavailableConfiguration(error: Error?) -> UIContentUnavailableConfiguration {
+    private func makeLoadErrorUnavailableConfiguration(error: Error?) -> any UIContentConfiguration {
       var configuration = UIContentUnavailableConfiguration.empty()
       if let error {
         controllerLogger.error("Thread unavailable after load error: \(String(describing: error), privacy: .public)")
@@ -1051,17 +1051,18 @@
         configuration.secondaryText = String(
           localized: "This post isn’t available.", comment: "Empty state message when access to a post is restricted")
       case let kind:
-        configuration.image = UIImage(
-          systemName: kind == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
-        configuration.text = String(
-          localized: "Couldn’t Load Post", comment: "Empty state title when loading a thread fails")
-        configuration.secondaryText = LoadFailureCopy.suggestion(for: kind)
-        var button = UIButton.Configuration.filled()
-        button.title = String(localized: "Try Again", comment: "Button to retry loading a failed thread")
-        configuration.button = button
-        configuration.buttonProperties.primaryAction = UIAction { [weak self] _ in
-          self?.retryAfterLoadFailure()
+        return UIHostingConfiguration {
+          ErrorStateView(
+            message: LoadFailureCopy.suggestion(for: kind),
+            title: String(
+              localized: "Couldn’t Load Post", comment: "Empty state title when loading a thread fails"),
+            systemImage: kind == .offline ? "wifi.exclamationmark" : nil,
+            style: .overlay,
+            retryAction: { [weak self] in self?.retryAfterLoadFailure() }
+          )
+          .applyAppStateEnvironment(appState)
         }
+        .margins(.all, .zero)
       }
       return configuration
     }

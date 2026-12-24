@@ -160,7 +160,9 @@ struct ModeratedAccountsSettingsView: View {
               sceneContext?.navigationManager.navigate(to: .profile(entry.did))
             } label: {
               HStack(spacing: Space.md) {
-                CatbirdAvatar(url: entry.avatar, displayName: entry.displayName, handle: entry.handle, size: AvatarSize.md)
+                CatbirdAvatar(
+                  url: entry.avatar, displayName: entry.displayName, handle: entry.handle, size: AvatarSize.md,
+                  did: entry.did)
                 VStack(alignment: .leading) {
                   if let displayName = entry.displayName, !displayName.isEmpty {
                     Text(displayName)

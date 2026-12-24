@@ -104,32 +104,13 @@ import SwiftUI
     private func reactorRow(reactor: ReactorInfo, emoji: String) -> some View {
       HStack(spacing: 12) {
         // Avatar
-        AsyncImage(url: reactor.avatarURL) { phase in
-          switch phase {
-          case .empty:
-            Circle()
-              .fill(Color.gray.opacity(0.2))
-              .frame(width: 40, height: 40)
-          case .success(let image):
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-              .frame(width: 40, height: 40)
-              .clipShape(Circle())
-          case .failure:
-            Circle()
-              .fill(Color.gray.opacity(0.2))
-              .overlay {
-                Image(systemName: "person.fill")
-                  .foregroundColor(.gray)
-              }
-              .frame(width: 40, height: 40)
-          @unknown default:
-            Circle()
-              .fill(Color.gray.opacity(0.2))
-              .frame(width: 40, height: 40)
-          }
-        }
+      CatbirdAvatar(
+        url: reactor.avatarURL,
+        displayName: reactor.displayName,
+        handle: reactor.handle,
+        size: AvatarSize.md,
+        did: MLSProfileEnricher.canonicalDID(reactor.did)
+      )
 
         // Name/Handle
         VStack(alignment: .leading, spacing: 2) {
