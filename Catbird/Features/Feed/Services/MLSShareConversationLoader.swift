@@ -117,12 +117,11 @@ final class MLSShareConversationLoader {
       let rows = try await Self.acceptedRows(dependencies)
       guard isValid(context) else { return }
 
-      let deletedForMe = dependencies.makeDeletedForMe(context.expectedUserDID)
       guard
         let filtered = filterCanonicalRows(
           rows,
           userDID: context.expectedUserDID,
-          deletedForMe: deletedForMe
+          deletedForMe: dependencies.makeDeletedForMe(context.expectedUserDID)
         )
       else {
         conversations = []

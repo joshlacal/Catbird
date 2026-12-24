@@ -39,7 +39,7 @@
               self.bluesky.append((chat, note))
               try self.attempt()
             },
-            sendEncrypted: { chat, messageID, note in
+            sendEncrypted: { chat, messageID, _ in
               self.encrypted.append(.encrypted(conversationID: chat))
               self.messageIDs.append(messageID)
               try self.attempt()
