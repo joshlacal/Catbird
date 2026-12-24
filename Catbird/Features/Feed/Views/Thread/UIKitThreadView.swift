@@ -18,7 +18,6 @@
 
     private var threadManager: ThreadManager?
     private var isLoading = true
-    private var hasInitialized = false
     private var isLoadingMoreParents = false
     private var hasScrolledToMainPost = false
     private var lastParentLoadTime: Date?
@@ -83,12 +82,19 @@
     }
 
     private struct ComposePromptSignature: Equatable {
+      // periphery:ignore - used by synthesized Equatable conformance.
       let postURI: String
+      // periphery:ignore - used by synthesized Equatable conformance.
       let postCID: String
+      // periphery:ignore - used by synthesized Equatable conformance.
       let replyDisabled: Bool
+      // periphery:ignore - used by synthesized Equatable conformance.
       let authorHandle: String
+      // periphery:ignore - used by synthesized Equatable conformance.
       let authorDisplayName: String?
+      // periphery:ignore - used by synthesized Equatable conformance.
       let authorAvatar: String?
+      // periphery:ignore - used by synthesized Equatable conformance.
       let sceneContextID: ObjectIdentifier
     }
 
@@ -96,22 +102,21 @@
     private let composePromptContainer = UIView()
     private var composePromptHostingController: UIHostingController<AnyView>?
     private var renderedComposePromptSignature: ComposePromptSignature?
-    private var composePromptBottomConstraint: NSLayoutConstraint?
     private var themeObserver: UIKitStateObserver<ThemeManager>?
     private var circleObservers: [NSObjectProtocol] = []
     private var isCircleUnavailable = false
     private var isTornDown = false
     private var threadOptionsBarButtonItem: UIBarButtonItem?
 
+    // periphery:ignore - used by ThreadComposePromptLayoutTests.
     var threadCollectionView: UICollectionView { self.collectionView }
+    // periphery:ignore - used by ThreadComposePromptLayoutTests.
     var threadComposePromptContainer: UIView { self.composePromptContainer }
     // MARK: - Snapshot Serialization
     // Prevent overlapping diffable snapshot applications which can cause
     // UICollectionView invalid item count crashes under rapid updates.
     private var isApplyingSnapshot = false
     private var pendingSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
-
-    private static let mainPostID = "main-post-id"
 
     // Estimated height for parent posts (used for scroll position preservation)
     private let estimatedParentPostHeight: CGFloat = 120.0
@@ -151,6 +156,7 @@
       return collectionView
     }()
 
+    private let loadingLabel = UILabel()
     private lazy var loadingView: UIView = {
       let container = UIView()
       container.translatesAutoresizingMaskIntoConstraints = false
@@ -160,24 +166,24 @@
       activityIndicator.translatesAutoresizingMaskIntoConstraints = false
       activityIndicator.startAnimating()
 
-      let label = UILabel()
-      label.translatesAutoresizingMaskIntoConstraints = false
-      label.text = String(
+      loadingLabel.translatesAutoresizingMaskIntoConstraints = false
+      loadingLabel.text = String(
         localized: "Loading thread…", comment: "Status message shown while loading a conversation thread")
-      label.textAlignment = .center
-      label.font = UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+      loadingLabel.textAlignment = .center
+      loadingLabel.numberOfLines = 0
 
-      let stackView = UIStackView(arrangedSubviews: [activityIndicator, label])
+      let stackView = UIStackView(arrangedSubviews: [activityIndicator, loadingLabel])
       stackView.translatesAutoresizingMaskIntoConstraints = false
       stackView.axis = .vertical
-      stackView.spacing = 8
+      stackView.spacing = Space.sm
       stackView.alignment = .center
 
       container.addSubview(stackView)
 
       NSLayoutConstraint.activate([
         stackView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-        stackView.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        stackView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        stackView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Space.screenMargin)
       ])
 
       return container
@@ -209,8 +215,7 @@
     // Centralized, serialized snapshot application to avoid race conditions
     @MainActor
     private func applySnapshot(
-      _ snapshot: NSDiffableDataSourceSnapshot<Section, Item>,
-      animatingDifferences: Bool
+      _ snapshot: NSDiffableDataSourceSnapshot<Section, Item>
     ) {
       // If an apply is in-flight, coalesce to the latest snapshot
       if isApplyingSnapshot {
@@ -229,7 +234,7 @@
           // If another snapshot arrived while applying, apply the latest now
           if let next = self.pendingSnapshot {
             self.pendingSnapshot = nil
-            self.applySnapshot(next, animatingDifferences: false)
+            self.applySnapshot(next)
           }
         }
       }
@@ -320,20 +325,29 @@
       // Apply initial themed colors and start observing theme changes
       updateThemeColors()
       setupThemeObserver()
+      updateLoadingFonts()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(updateLoadingFonts), name: Notification.Name("FontChanged"), object: nil)
 
       collectionView.registerForTraitChanges([
         UITraitPreferredContentSizeCategory.self,
+        UITraitLegibilityWeight.self,
         UITraitHorizontalSizeClass.self,
         UITraitUserInterfaceStyle.self,
         UITraitAccessibilityContrast.self
       ]) { [weak self] (collectionView: UICollectionView, previousTraits: UITraitCollection) in
         guard let self else { return }
         let currentTraits = collectionView.traitCollection
+        if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory
+          || previousTraits.legibilityWeight != currentTraits.legibilityWeight
+        {
+          self.applyLoadingFonts(using: currentTraits)
+        }
         if previousTraits.horizontalSizeClass != currentTraits.horizontalSizeClass {
           self.updateInspectorOffer()
           if self.threadManager?.threadData != nil {
             self.rebuildRows()
-            self.updateDataSnapshot(animatingDifferences: false)
+            self.updateDataSnapshot()
           }
         } else if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory {
           collectionView.collectionViewLayout.invalidateLayout()
@@ -451,12 +465,22 @@
         loadingView.backgroundColor = bgColor
       }
 
-      // Update loading label color if present
-      if let stack = loadingView.subviews.first(where: { $0 is UIStackView }) as? UIStackView,
-        let lbl = stack.arrangedSubviews.compactMap({ $0 as? UILabel }).first,
-        lbl.textColor != textSecondary
-      {
-        lbl.textColor = textSecondary
+      loadingLabel.textColor = textSecondary
+    }
+
+    @objc private func updateLoadingFonts() {
+      applyLoadingFonts(using: collectionView.traitCollection)
+    }
+
+    private func applyLoadingFonts(using traits: UITraitCollection) {
+      let fonts = appState.fontManager
+      let boldText = traits.legibilityWeight == .bold || fonts.effectiveBoldText
+      traits.performAsCurrent {
+        loadingLabel.font = AppUIFont.font(
+          fonts, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
+      }
+      for case let cell as LoadMoreCell in collectionView.visibleCells {
+        cell.configure(isLoading: isLoadingMoreParents, fontManager: fonts, traits: traits)
       }
     }
 
@@ -488,7 +512,6 @@
 
       let composePromptBottom = Self.makeComposePromptBottomConstraint(
         container: composePromptContainer, in: view)
-      composePromptBottomConstraint = composePromptBottom
 
       #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
@@ -650,7 +673,7 @@
           let cell =
             collectionView.dequeueReusableCell(withReuseIdentifier: "LoadMoreCell", for: indexPath)
             as! LoadMoreCell
-          cell.configure(isLoading: self.isLoadingMoreParents)
+          cell.configure(isLoading: self.isLoadingMoreParents, fontManager: self.appState.fontManager)
           return cell
 
         case .parentPost(let row), .reply(let row):
@@ -748,7 +771,7 @@
     private func toggleAutomatedFunnelReplies() {
       isAutomatedFunnelRepliesExpanded.toggle()
       rebuildRows()
-      updateDataSnapshot(animatingDifferences: true)
+      updateDataSnapshot()
     }
 
     /// Called when user taps the "Show More Replies" button
@@ -777,7 +800,7 @@
 
         // Rebuild so the hidden replies replace the button
         rebuildRows()
-        updateDataSnapshot(animatingDifferences: true)
+        updateDataSnapshot()
       }
     }
 
@@ -790,7 +813,7 @@
       }
       guard !showMoreItems.isEmpty else { return }
       snapshot.reconfigureItems(showMoreItems)
-      applySnapshot(snapshot, animatingDifferences: false)
+      applySnapshot(snapshot)
     }
 
     // MARK: - Thread Loading Logic
@@ -886,7 +909,7 @@
 
       // Apply snapshot synchronously without animations. The loading view stays up
       // until revealContent() swaps it for the positioned thread.
-      updateDataSnapshot(animatingDifferences: false)
+      updateDataSnapshot()
       updateUnavailableState()
 
       isLoading = false
@@ -1478,10 +1501,10 @@
       composePromptContainer.isHidden = true
     }
 
-    private func updateDataSnapshot(animatingDifferences: Bool = false) {
+    private func updateDataSnapshot() {
       seedThreadEntityCache()
       updateComposePrompt()
-      applySnapshot(makeSnapshot(), animatingDifferences: animatingDifferences)
+      applySnapshot(makeSnapshot())
     }
 
     /// A snapshot of the current rows. Rows whose thread item changed since the
@@ -1542,7 +1565,7 @@
       }
 
       snapshot.reconfigureItems([loadMoreItem])
-      applySnapshot(snapshot, animatingDifferences: false)
+      applySnapshot(snapshot)
       controllerLogger.debug("⬆️ LOAD MORE PARENTS: Updated loading cell, isLoading = \(isLoading)")
     }
 
@@ -1560,7 +1583,7 @@
       anchorRow = anchor
       rows = [anchor]
       anchorIsPrefilled = true
-      updateDataSnapshot(animatingDifferences: false)
+      updateDataSnapshot()
 
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -1889,7 +1912,7 @@
       var snapshot = dataSource.snapshot()
       if let loadMoreItem = snapshot.itemIdentifiers(inSection: .loadMoreParents).first {
         snapshot.deleteItems([loadMoreItem])
-        applySnapshot(snapshot, animatingDifferences: false)
+        applySnapshot(snapshot)
       }
     }
 
@@ -1911,7 +1934,6 @@
       let preUpdatePreciseAnchor: PreciseScrollAnchor? = captureThreadPreciseAnchor(from: collectionView)
 
       // Update model data
-      let oldParentCount = parentPosts.count
       parentPosts = newParents
 
       // Check if we now have the root post (topmost parent has moreParents = false)
@@ -1932,13 +1954,12 @@
       seedThreadEntityCache()
 
       // Apply snapshot immediately for layout calculation
-      applySnapshot(makeSnapshot(), animatingDifferences: false)
+      applySnapshot(makeSnapshot())
 
       // Use sophisticated position preservation like feed view
       Task { @MainActor in
         await applyParentPostsWithPrecisePreservation(
           newParentsCount: newParentsCount,
-          oldParentCount: oldParentCount,
           preciseAnchor: preUpdatePreciseAnchor,
           coarseAnchor: scrollAnchor
         )
@@ -1959,7 +1980,6 @@
     @MainActor
     private func applyParentPostsWithPrecisePreservation(
       newParentsCount: Int,
-      oldParentCount: Int,
       preciseAnchor: PreciseScrollAnchor?,
       coarseAnchor: ThreadScrollPositionTracker.ScrollAnchor?
     ) async {
@@ -1970,8 +1990,7 @@
         // If precise anchor capture fails, try coarse restoration using pre-captured thread anchor
         if let coarseAnchor {
           controllerLogger.debug("⚠️ Precise anchor unavailable, using coarse restoration with retry")
-          await restoreScrollPositionWithRetry(
-            anchor: coarseAnchor, newParentsCount: newParentsCount, oldParentCount: oldParentCount)
+          await restoreScrollPositionWithRetry(anchor: coarseAnchor)
         } else {
           // As a last resort, apply simple height-based preservation
           controllerLogger.debug("⚠️ No anchors available, falling back to simple preservation")
@@ -2010,8 +2029,7 @@
         let safeTop = collectionView.adjustedContentInset.top
         if abs(collectionView.contentOffset.y - (-safeTop)) < 1.0, let coarseAnchor {
           controllerLogger.debug("⚠️ Ended at top unexpectedly; applying coarse restoration retry")
-          await restoreScrollPositionWithRetry(
-            anchor: coarseAnchor, newParentsCount: newParentsCount, oldParentCount: oldParentCount)
+          await restoreScrollPositionWithRetry(anchor: coarseAnchor)
         }
       }
 
@@ -2076,7 +2094,6 @@
       if !anchorIsUnknown,
         let finalTargetOffset = calculateThreadTargetOffset(
           for: anchor,
-          newPostIds: currentPostIds,
           in: collectionView
         )
       {
@@ -2126,7 +2143,6 @@
         if !anchorIsUnknown,
           let verifyOffset = self.calculateThreadTargetOffset(
             for: anchor,
-            newPostIds: currentPostIds,
             in: self.collectionView
           )
         {
@@ -2276,7 +2292,6 @@
     @MainActor
     private func calculateThreadTargetOffset(
       for anchor: PreciseScrollAnchor,
-      newPostIds: [String],
       in collectionView: UICollectionView
     ) -> CGPoint? {
       // Create a mapping from thread content to collection view indices
@@ -2340,9 +2355,7 @@
     // MARK: - Scroll Position Restoration with Retry Logic
 
     @MainActor
-    private func restoreScrollPositionWithRetry(
-      anchor: ThreadScrollPositionTracker.ScrollAnchor?, newParentsCount: Int, oldParentCount: Int
-    ) async {
+    private func restoreScrollPositionWithRetry(anchor: ThreadScrollPositionTracker.ScrollAnchor?) async {
       guard let anchor = anchor else {
         controllerLogger.warning("⬆️ RESTORE: No anchor available - position may jump")
         return
@@ -2577,7 +2590,7 @@
         ))
       rebuildRows()
       // Apply without animation for optimistic updates to avoid fly-in
-      updateDataSnapshot(animatingDifferences: false)
+      updateDataSnapshot()
 
       hasOptimisticUpdates = true
       optimisticReplyUris.insert(replyUriString)
@@ -2623,7 +2636,7 @@
                 self.threadItemsByID[replyUriString] = hydratedItem
               }
               self.rebuildRows()
-              self.updateDataSnapshot(animatingDifferences: false)
+              self.updateDataSnapshot()
               self.optimisticRetryTasks.removeValue(forKey: replyUriString)
             }
             return
