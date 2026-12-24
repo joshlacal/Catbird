@@ -64,12 +64,15 @@ final class LoadMoreCell: UICollectionViewCell {
     ])
   }
 
-    func configure(isLoading: Bool, fontManager: FontManager) {
+    func configure(isLoading: Bool, fontManager: FontManager, traits: UITraitCollection? = nil) {
       // The reader can change their text settings during the same request.
       if isLoading {
-        traitCollection.performAsCurrent {
+        let activeTraits = traits ?? traitCollection
+        let boldText = activeTraits.legibilityWeight == .bold || fontManager.effectiveBoldText
+        activeTraits.performAsCurrent {
           label.font = AppUIFont.font(
-            fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline)
+            fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline,
+            boldText: boldText)
         }
       }
     guard isLoading != isCurrentlyLoading else { return }

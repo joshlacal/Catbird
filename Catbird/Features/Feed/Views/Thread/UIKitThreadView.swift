@@ -331,14 +331,17 @@
 
       collectionView.registerForTraitChanges([
         UITraitPreferredContentSizeCategory.self,
+        UITraitLegibilityWeight.self,
         UITraitHorizontalSizeClass.self,
         UITraitUserInterfaceStyle.self,
         UITraitAccessibilityContrast.self
       ]) { [weak self] (collectionView: UICollectionView, previousTraits: UITraitCollection) in
         guard let self else { return }
         let currentTraits = collectionView.traitCollection
-        if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory {
-          self.updateLoadingFonts()
+        if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory
+          || previousTraits.legibilityWeight != currentTraits.legibilityWeight
+        {
+          self.updateLoadingFonts(using: currentTraits)
         }
         if previousTraits.horizontalSizeClass != currentTraits.horizontalSizeClass {
           self.updateInspectorOffer()
@@ -466,12 +469,18 @@
     }
 
     @objc private func updateLoadingFonts() {
+      updateLoadingFonts(using: collectionView.traitCollection)
+    }
+
+    private func updateLoadingFonts(using traits: UITraitCollection) {
       let fonts = appState.fontManager
-      loadingLabel.traitCollection.performAsCurrent {
-        loadingLabel.font = AppUIFont.font(fonts, size: Typography.Size.body, weight: .regular, textStyle: .body)
+      let boldText = traits.legibilityWeight == .bold || fonts.effectiveBoldText
+      traits.performAsCurrent {
+        loadingLabel.font = AppUIFont.font(
+          fonts, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
       }
       for case let cell as LoadMoreCell in collectionView.visibleCells {
-        cell.configure(isLoading: isLoadingMoreParents, fontManager: fonts)
+        cell.configure(isLoading: isLoadingMoreParents, fontManager: fonts, traits: traits)
       }
     }
 
