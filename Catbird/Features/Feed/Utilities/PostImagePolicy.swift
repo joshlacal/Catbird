@@ -100,6 +100,21 @@
       }
     }
 
+    /// Export at a fixed system text size while keeping Catbird's typography choices.
+    /// The shared manager uses UIFontMetrics independently of SwiftUI's Dynamic Type environment.
+    @MainActor
+    static func exportFonts(from source: FontManager) -> FontManager {
+      guard source.dynamicTypeEnabled else { return source }
+      let fonts = FontManager()
+      fonts.dynamicTypeEnabled = false
+      fonts.fontStyle = source.fontStyle
+      fonts.fontSize = source.fontSize
+      fonts.lineSpacing = source.lineSpacing
+      fonts.letterSpacing = source.letterSpacing
+      fonts.effectiveBoldText = source.effectiveBoldText
+      return fonts
+    }
+
     var pixels: CGSize {
       switch self {
       case .square: CGSize(width: 1080, height: 1080)
