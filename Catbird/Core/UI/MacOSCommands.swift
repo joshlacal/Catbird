@@ -183,7 +183,12 @@
 
     /// Signed in and not behind App Lock: account windows and actions are available.
     private var isAuthenticated: Bool {
-      appStateManager.lifecycle.isAuthenticated
+      #if DEBUG
+        if MacOSShellQAActivation.isEnabled {
+          return true
+        }
+      #endif
+      return appStateManager.lifecycle.isAuthenticated
         && !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
     }
 

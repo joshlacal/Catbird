@@ -241,4 +241,58 @@
       }
     }
   }
+
+  extension MacOSFeedTests {
+    @Test("Shared Mac QA windows share AppState while keeping scene navigation and scroll anchors isolated")
+    func sharedQASessionMultiWindowIsolation() async throws {
+      let qaStore = MacOSShellQASharedSessionStore()
+      let config = CatbirdCatalogLaunchConfig()
+      var configureCalls = 0
+
+      let first = try await qaStore.acquireWindowLease(for: config) { _ in
+        configureCalls += 1
+      }
+      let second = try await qaStore.acquireWindowLease(for: config) { _ in
+        configureCalls += 1
+      }
+
+      #expect(configureCalls == 1)
+      #expect(first.isPrimaryWindow)
+      #expect(!second.isPrimaryWindow)
+      #expect(first.session.appState === second.session.appState)
+      #expect(first.sceneContext.sceneID != second.sceneContext.sceneID)
+      #expect(qaStore.activeWindowCount == 2)
+      #expect(qaStore.hasSharedSession)
+
+      let feedStore = FeedStateStore.makeIsolatedMacTestStore()
+      defer { feedStore.clearAllStateManagers() }
+      let manager1 = feedStore.stateManager(for: .timeline, appState: first.session.appState)
+      let manager2 = feedStore.stateManager(for: .timeline, appState: second.session.appState)
+      #expect(manager1 === manager2)
+      #expect(!manager1.isCleanedUp)
+
+      // Independent per-window reading anchors.
+      let viewport1 = first.sceneContext.feedViewportStore.state(
+        accountDID: first.sceneContext.accountDID, feedType: .timeline)
+      let viewport2 = second.sceneContext.feedViewportStore.state(
+        accountDID: second.sceneContext.accountDID, feedType: .timeline)
+      viewport1.setScrollAnchor(.init(postID: "post-a", offsetFromTop: 0, timestamp: Date()))
+      viewport2.setScrollAnchor(.init(postID: "post-b", offsetFromTop: 0, timestamp: Date()))
+      #expect(viewport1.getScrollAnchor()?.postID == "post-a")
+      #expect(viewport2.getScrollAnchor()?.postID == "post-b")
+
+      // Closing Window 2 must leave Window 1 and the shared offline session alive.
+      qaStore.releaseWindowLease(second)
+      #expect(second.sceneContext.isInvalidated)
+      #expect(!first.sceneContext.isInvalidated)
+      #expect(qaStore.activeWindowCount == 1)
+      #expect(qaStore.hasSharedSession)
+
+      // Closing the final window cleans up the shared session.
+      qaStore.releaseWindowLease(first)
+      #expect(first.sceneContext.isInvalidated)
+      #expect(qaStore.activeWindowCount == 0)
+      #expect(!qaStore.hasSharedSession)
+    }
+  }
 #endif
