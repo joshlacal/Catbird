@@ -1443,6 +1443,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
+					JoinedConversationFixture.swift,
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
@@ -1470,6 +1471,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
+					JoinedConversationFixture.swift,
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
