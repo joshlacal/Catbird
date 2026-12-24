@@ -14,29 +14,13 @@
     var isLoading = false
     var errorMessage: String?
 
-    enum StarterPackTab: Int, CaseIterable {
-      case people
-      case feeds
-      case posts
-
-      var title: String {
-        switch self {
-        case .people:
-          return String(localized: "People", comment: "People tab in starter pack")
-        case .feeds:
-          return String(localized: "Feeds", comment: "Feeds tab in starter pack")
-        case .posts:
-          return String(localized: "Posts", comment: "Posts tab in starter pack")
-        }
-      }
-    }
+    typealias StarterPackTab = StarterPackView.StarterPackTab
   }
 
   /// Direct UIKit starter pack controller handling both full AT URIs and `go.bsky.app` short codes,
   /// mounting `FeedCollectionViewControllerIntegrated` directly when viewing the Posts tab.
   @MainActor
   final class StarterPackViewController: UIViewController, CatbirdShellChildController {
-    let initialURI: ATProtocolURI?
     let shortCode: String?
     let appState: AppState
     let appStateManager: AppStateManager
@@ -63,7 +47,6 @@
       shellEnvironment: CatbirdShellEnvironment,
       pathBinding: Binding<CatbirdNavigationPath>
     ) {
-      self.initialURI = uri
       self.shortCode = nil
       self.appState = appState
       self.appStateManager = appStateManager
@@ -82,7 +65,6 @@
       shellEnvironment: CatbirdShellEnvironment,
       pathBinding: Binding<CatbirdNavigationPath>
     ) {
-      self.initialURI = nil
       self.shortCode = shortCode
       self.appState = appState
       self.appStateManager = appStateManager
@@ -124,7 +106,16 @@
         comment: "Navigation title for starter pack screen"
       )
       navigationItem.largeTitleDisplayMode = .inline
-      if self.state.starterPack != nil {
+      if let pack = self.state.starterPack {
+        let postsIndex = StarterPackScreenUIState.StarterPackTab.posts.rawValue
+        if let control = self.segmentedControl {
+          if pack.list == nil, control.numberOfSegments > postsIndex {
+            control.removeSegment(at: postsIndex, animated: false)
+          } else if pack.list != nil, control.numberOfSegments == postsIndex {
+            let title = StarterPackScreenUIState.StarterPackTab.posts.title
+            control.insertSegment(withTitle: title, at: postsIndex, animated: false)
+          }
+        }
         navigationItem.titleView = self.segmentedControl
         if self.segmentedControl?.selectedSegmentIndex != self.state.selectedTab.rawValue {
           self.segmentedControl?.selectedSegmentIndex = self.state.selectedTab.rawValue
@@ -192,19 +183,6 @@
           }
         }
       )
-    }
-
-    func selectTabForTesting(_ index: Int) {
-      guard let tab = StarterPackScreenUIState.StarterPackTab(rawValue: index) else { return }
-      self.state.selectedTab = tab
-      self.reconcileContent()
-    }
-
-    func setStarterPackForTesting(_ pack: AppBskyGraphDefs.StarterPackView) {
-      self.state.resolvedURI = pack.uri
-      self.state.starterPack = pack
-      self.updateNavigationChrome()
-      self.reconcileContent()
     }
   }
 #endif
