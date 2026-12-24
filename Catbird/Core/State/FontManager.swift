@@ -565,6 +565,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     private var currentLetterSpacing: String = ""
     private var currentDynamicTypeEnabled: Bool = true
     private var currentMaxDynamicTypeSize: String = ""
+  private var currentEffectiveBoldText = false
 
     /// Whether `applyFontSettings` has noted that this system draws a stored "tight" as Normal.
     @ObservationIgnored private var loggedTightUnavailable = false
@@ -671,27 +672,29 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     // MARK: - Methods
     
-    /// Apply font settings from AppSettings.
-    /// Pass `notify: false` during initial `AppState.init` bootstrap before views mount so a
-    /// delayed `FontChanged` notification does not wipe feed row-height caches or trigger a
-    /// redundant 20-item `FeedSnapshot` reconfigure and second `NavFontApply` right after launch.
-    func applyFontSettings(
-        fontStyle: String,
-        fontSize: String,
-        lineSpacing: String,
-        letterSpacing: String,
-        dynamicTypeEnabled: Bool,
-        maxDynamicTypeSize: String,
-        effectiveBoldText: Bool = false,
-        notify: Bool = true
-    ) {
-        // Skip if settings haven't changed to prevent infinite loops
-        if fontStyle == currentFontStyle &&
-           fontSize == currentFontSize &&
-           lineSpacing == currentLineSpacing &&
-           letterSpacing == currentLetterSpacing &&
-           dynamicTypeEnabled == currentDynamicTypeEnabled &&
-           maxDynamicTypeSize == currentMaxDynamicTypeSize {
+  /// Apply font settings from AppSettings.
+  /// Pass `notify: false` during initial `AppState.init` bootstrap before views mount so a
+  /// delayed `FontChanged` notification does not wipe feed row-height caches or trigger a
+  /// redundant 20-item `FeedSnapshot` reconfigure and second `NavFontApply` right after launch.
+  func applyFontSettings(
+    fontStyle: String,
+    fontSize: String,
+    lineSpacing: String,
+    letterSpacing: String,
+    dynamicTypeEnabled: Bool,
+    maxDynamicTypeSize: String,
+    effectiveBoldText: Bool,
+    notify: Bool = true
+  ) {
+    // Skip if settings haven't changed to prevent infinite loops
+    if fontStyle == currentFontStyle
+      && fontSize == currentFontSize
+      && lineSpacing == currentLineSpacing
+      && letterSpacing == currentLetterSpacing
+      && dynamicTypeEnabled == currentDynamicTypeEnabled
+      && maxDynamicTypeSize == currentMaxDynamicTypeSize
+      && effectiveBoldText == currentEffectiveBoldText
+    {
             logger.debug("Font settings unchanged, skipping update")
             return
         }
@@ -726,6 +729,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         currentLetterSpacing = letterSpacing
         currentDynamicTypeEnabled = dynamicTypeEnabled
         currentMaxDynamicTypeSize = maxDynamicTypeSize
+    currentEffectiveBoldText = effectiveBoldText
         
         // Update actual settings immediately on main actor
         // Since FontManager is @Observable, changes should trigger UI updates
@@ -1438,47 +1442,47 @@ struct AppFontModifier: ViewModifier {
 }
 
 struct CustomAppFontModifier: ViewModifier {
-    @Environment(\.fontManager) private var fontManager
-    @Environment(\.legibilityWeight) private var legibilityWeight
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.legibilityWeight) private var legibilityWeight
 
-    let size: CGFloat
-    let weight: Font.Weight
-    let textStyle: Font.TextStyle?
+  let size: CGFloat
+  let weight: Font.Weight
+  let textStyle: Font.TextStyle?
+  var isFixedSize = false
 
-    func body(content: Content) -> some View {
-        let snap = fontManager.activeTypographySnapshot
-        let bold = legibilityWeight == .bold || snap.effectiveBoldText
-        let adjustedWeight = adjustFontWeight(baseWeight: weight, boldText: bold)
-        let sizeLineSpacing = max(0, size * (snap.lineSpacingMultiplier - 1.0))
-        
-        content
-            .font(fontManager.scaledFont(
-                size: size,
-                weight: adjustedWeight,
-                relativeTo: textStyle ?? .body
-            ))
-            .lineSpacing(sizeLineSpacing)
-            .tracking(snap.letterSpacingValue)
-            .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
+  func body(content: Content) -> some View {
+    let snap = fontManager.activeTypographySnapshot
+    let bold = legibilityWeight == .bold || snap.effectiveBoldText
+    let adjustedWeight = adjustFontWeight(baseWeight: weight, boldText: bold)
+    let sizeLineSpacing = max(0, size * (snap.lineSpacingMultiplier - 1.0))
+
+    content
+      .font(
+        isFixedSize
+          ? Font.system(size: size, weight: adjustedWeight, design: snap.design)
+          : fontManager.scaledFont(size: size, weight: adjustedWeight, relativeTo: textStyle ?? .body)
+      )
+      .lineSpacing(sizeLineSpacing)
+      .tracking(snap.letterSpacingValue)
+      .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
+  }
+
+  private func adjustFontWeight(baseWeight: Font.Weight, boldText: Bool) -> Font.Weight {
+    guard boldText else { return baseWeight }
+
+    // Increase font weight for accessibility
+    switch baseWeight {
+    case .ultraLight: return .light
+    case .thin: return .regular
+    case .light: return .medium
+    case .regular: return .semibold
+    case .medium: return .semibold
+    case .semibold: return .bold
+    case .bold: return .heavy
+    case .heavy: return .black
+    default: return .semibold
     }
-    
-    
-    private func adjustFontWeight(baseWeight: Font.Weight, boldText: Bool) -> Font.Weight {
-        guard boldText else { return baseWeight }
-        
-        // Increase font weight for accessibility
-        switch baseWeight {
-        case .ultraLight: return .light
-        case .thin: return .regular
-        case .light: return .medium
-        case .regular: return .semibold
-        case .medium: return .semibold
-        case .semibold: return .bold
-        case .bold: return .heavy
-        case .heavy: return .black
-        default: return .semibold
-        }
-    }
+  }
 }
 
 struct DirectFontModifier: ViewModifier {
@@ -1525,6 +1529,13 @@ extension View {
     ) -> some View {
         self.modifier(CustomAppFontModifier(size: size, weight: weight, textStyle: textStyle))
     }
+
+  /// Apply the user's font at exactly `fixedSize`, for a letter or symbol inside artwork that sets
+  /// its own size, such as an avatar or an icon tile. Neither Dynamic Type nor the app's text size
+  /// setting changes it.
+  func appFont(fixedSize: CGFloat, weight: Font.Weight = .regular) -> some View {
+    self.modifier(CustomAppFontModifier(size: fixedSize, weight: weight, textStyle: nil, isFixedSize: true))
+  }
     
     /// Apply app font with a Font object (compatibility layer)
     func appFont(_ font: Font) -> some View {
@@ -1715,32 +1726,5 @@ struct SystemFontBuilder {
         case .size(let size, let weight, let design):
             return .systemSize(size, weight: weight, design: design)
         }
-    }
-}
-
-// MARK: - Accessibility Helpers
-
-extension FontManager {
-    /// Check if current settings are accessibility-friendly
-    var isAccessibilityOptimized: Bool {
-        return dynamicTypeEnabled && fontSize != "small"
-    }
-    
-    /// Get recommended settings for accessibility
-    static func accessibilityRecommendedSettings() -> (fontSize: String, lineSpacing: String, dynamicTypeEnabled: Bool) {
-        return (fontSize: "large", lineSpacing: "relaxed", dynamicTypeEnabled: true)
-    }
-    
-    /// Apply accessibility-optimized settings
-    func applyAccessibilityOptimizations() {
-        let recommended = Self.accessibilityRecommendedSettings()
-        applyFontSettings(
-            fontStyle: fontStyle, // Keep current style
-            fontSize: recommended.fontSize,
-            lineSpacing: recommended.lineSpacing,
-            letterSpacing: letterSpacing, // Keep current letter spacing
-            dynamicTypeEnabled: recommended.dynamicTypeEnabled,
-            maxDynamicTypeSize: "accessibility3" // Allow higher accessibility sizes
-        )
     }
 }

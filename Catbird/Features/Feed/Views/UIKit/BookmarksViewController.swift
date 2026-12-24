@@ -184,14 +184,14 @@
 
     private func syncPostList() {
       let entries = self.viewModel.filteredBookmarks.map { PostListEntry.bookmark(EquatableBox($0)) }
-      let headerView: AnyView? =
+      let filterHeader: AnyView? =
         self.viewModel.bookmarks.isEmpty
         ? nil
         : AnyView(BookmarksFilterHeaderView(viewModel: self.viewModel))
 
       self.postListController.apply(
         entries: entries,
-        headerView: headerView,
+        pinnedHeaderView: filterHeader,
         emptyView: entries.isEmpty ? self.makeEmptyStateView() : nil,
         hasMore: self.viewModel.hasMoreContent && !self.viewModel.isFiltering,
         isLoadingMore: self.viewModel.isLoadingMore,

@@ -894,14 +894,14 @@ struct LoginView: View {
             .accessibilityIdentifier("login.signIn")
             
             // Sign Up Button
-            Button {
-                guard authMode == .selection, !isLoggingIn else { return }
-                enterAuthModeAfterAgreement(.signup)
-            } label: {
-                Text("Create Account")
-            }
-            .modifier(PrimaryButtonModifier())
-            .accessibilityIdentifier("login.createAccount")
+      Button {
+        guard authMode == .selection, !isLoggingIn else { return }
+        enterAuthModeAfterAgreement(.signup)
+      } label: {
+        Text("Create Account")
+      }
+      .modifier(SecondaryAuthButtonModifier(size: .lg, fullWidth: true))
+      .accessibilityIdentifier("login.createAccount")
 
       // Sign In with Another Device (P2 QR Rendezvous)
       Button {
@@ -947,7 +947,7 @@ struct LoginView: View {
                     .accessibilityIdentifier("login.policiesCaption")
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: Space.lg) { legalLinks }
+        HStack(spacing: 0) { legalLinks }
                 VStack(spacing: 0) { legalLinks }
             }
       Text(
@@ -991,17 +991,14 @@ struct LoginView: View {
     @ViewBuilder
     private var legalLinks: some View {
         let policies = PolicyLinks.forSignIn(provider: footerProvider)
-        Link("Terms of Service", destination: policies.termsOfService)
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .accessibilityIdentifier("login.terms")
-        if let privacyURL = policies.privacyPolicy {
-            Link("Privacy Policy", destination: privacyURL)
-                .frame(minHeight: ControlHeight.minHitTarget)
-                .accessibilityIdentifier("login.privacy")
-        }
-        if let guidelinesURL = policies.communityGuidelines {
-            Link("Community Guidelines", destination: guidelinesURL)
-                .frame(minHeight: ControlHeight.minHitTarget)
+    legalLink("Terms of Service", destination: policies.termsOfService)
+      .accessibilityIdentifier("login.terms")
+    if let privacyURL = policies.privacyPolicy {
+      legalLink("Privacy Policy", destination: privacyURL)
+        .accessibilityIdentifier("login.privacy")
+    }
+    if let guidelinesURL = policies.communityGuidelines {
+      legalLink("Community Guidelines", destination: guidelinesURL)
                 .accessibilityIdentifier("login.communityGuidelines")
         }
     helpFooterButton(errorContext: error)

@@ -7,7 +7,6 @@ struct TextReadabilitySettingsView: View {
 
   private var canEdit: Bool { appState.appSettings.canEditPersistedSettings }
   private var palette: AccentColorOption { AccentColorOption(rawValue: appState.appSettings.accentColor) ?? .catbird }
-  private var accent: Color { colorScheme == .dark ? palette.darkColor : palette.color }
   private var linkAccent: Color { colorScheme == .dark ? palette.textDarkColor : palette.textColor }
 
   private func string(_ path: ReferenceWritableKeyPath<AppSettings, String>) -> Binding<String> {
@@ -83,7 +82,6 @@ struct TextReadabilitySettingsView: View {
       .disabled(!canEdit)
     }
     .navigationTitle("Text & Readability")
-    .tint(accent)
     .contrastAwareBackground(appState: appState, defaultColor: Color.systemBackground)
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
@@ -124,14 +122,13 @@ struct TextReadabilitySettingsView: View {
     } label: {
       HStack(spacing: Space.md) {
         VStack(alignment: .leading, spacing: Space.xs) {
-          Text("Largest Allowed Size").foregroundStyle(.primary)
+          Text("Largest Allowed Size").foregroundStyle(Color.primary)
           sizeLimitTitle(appState.appSettings.maxDynamicTypeSize)
-            .foregroundStyle(.secondary)
         }
         .appFont(AppTextRole.body)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
+        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
       }
     }
     .menuIndicator(.hidden)

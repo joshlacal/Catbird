@@ -6,6 +6,7 @@ import SwiftUI
 /// you show them again. The list is saved on this device.
 struct OriginalsOnlyAccountsView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @State private var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
   @State private var isLoading = false
   @State private var confirmingClearAll = false
@@ -71,6 +72,7 @@ struct OriginalsOnlyAccountsView: View {
             confirmingClearAll = true
           } label: {
             Label("Restore All Reposts", systemImage: "arrow.uturn.backward")
+              .foregroundStyle(theme.semantic(.danger))
           }
           .accessibilityIdentifier("settings.originalsOnly.clearAll")
         } footer: {
@@ -188,7 +190,7 @@ struct OriginalsOnlyAccountsView: View {
   }
 }
 
-private struct AddOriginalsOnlyAccountSheet: View {
+private struct AddOriginalsOnlyAccountSheet: SettingsFormContent {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss

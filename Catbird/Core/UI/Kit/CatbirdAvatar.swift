@@ -4,8 +4,8 @@
 //
 //  Unified avatar primitive aligned with docs/brand/08-components/avatar.md.
 //  Supports circular and continuous-squircle shapes, AvatarSize tokens, moderation
-//  concealment before any network fetch, synchronous Nuke memory-cache hits, and
-//  deterministic initial-on-accent fallbacks.
+//  concealment before any network fetch, synchronous Nuke memory-cache hits, a plain
+//  disc while a photo loads, and deterministic initial-on-accent fallbacks.
 //
 
 import Nuke
@@ -90,29 +90,34 @@ struct CatbirdAvatar: View {
 
   // MARK: - Deterministic Fallback
 
-  /// First visible initial from `displayName`, else `handle`, or nil when anonymous.
+  /// First letter or number of `displayName`, else of `handle`; a name made only of symbols
+  /// gives its first visible one. Nil when anonymous.
   static func fallbackInitial(displayName: String?, handle: String?) -> String? {
-    if let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
-      let first = trimmed.first
-    {
-      return String(first).uppercased()
-    }
-    if let trimmedHandle = handle?.trimmingCharacters(in: .whitespacesAndNewlines)
-      .trimmingCharacters(in: CharacterSet(charactersIn: "@")),
-      let first = trimmedHandle.first
-    {
-      return String(first).uppercased()
+    for case let name? in [displayName, handle] {
+      let initial = name.first { $0.isLetter || $0.isNumber } ?? name.first(where: isVisible)
+      if let initial { return String(initial).uppercased() }
     }
     return nil
+  }
+
+  /// Names can start with invisible direction marks, which would leave the disc blank.
+  private static func isVisible(_ character: Character) -> Bool {
+    !character.isWhitespace
+      && character.unicodeScalars.contains { !$0.properties.isDefaultIgnorableCodePoint }
+  }
+
+  /// What the fallback color is tied to. The DID comes first because names and handles change.
+  static func fallbackSeed(did: String?, displayName: String?, handle: String?) -> String? {
+    did ?? handle ?? displayName
   }
 
   /// Deterministic accent option keyed by stable user identity so missing avatars stay recognizable.
   static func fallbackPalette(seed: String?) -> AccentColorOption {
     guard let seed, !seed.isEmpty else { return .catbird }
-    var hash: UInt64 = 14695981039346656037
+    var hash: UInt64 = 14_695_981_039_346_656_037
     for byte in seed.utf8 {
       hash ^= UInt64(byte)
-      hash &*= 1099511628211
+      hash &*= 1_099_511_628_211
     }
     let all = AccentColorOption.allCases
     return all[Int(hash % UInt64(all.count))]
@@ -137,7 +142,7 @@ struct CatbirdAvatar: View {
       case .image(let request):
         avatarImage(request)
       case .placeholder:
-        placeholder
+        fallback
       }
     }
     .frame(width: size, height: size)
@@ -157,8 +162,10 @@ struct CatbirdAvatar: View {
             .resizable()
             .aspectRatio(contentMode: .fill)
             .transition(.opacity.animation(.easeOut(duration: 0.18)))
+        } else if state.error != nil {
+          fallback
         } else {
-          placeholder
+          CatbirdAvatarLoadingFill()
         }
       }
       .pipeline(ImageLoadingManager.shared.pipeline)
@@ -178,10 +185,36 @@ struct CatbirdAvatar: View {
       }
   }
 
-  @ViewBuilder
-  private var placeholder: some View {
-    if let initial = Self.fallbackInitial(displayName: displayName, handle: handle) {
-      let palette = Self.fallbackPalette(seed: did ?? handle ?? displayName)
+  private var fallback: some View {
+    CatbirdAvatarFallback(did: did, displayName: displayName, handle: handle, size: size)
+  }
+}
+
+/// What an avatar shows until its photo arrives. Deliberately plain: a letter here would flash
+/// before every photo.
+struct CatbirdAvatarLoadingFill: View {
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    Rectangle().fill(theme.border(.subtle))
+  }
+}
+
+/// Stands in for an account without a photo, or whose photo failed to load: the first letter of
+/// its name on a color tied to the account, or a person symbol when the name is unknown.
+/// Fills its frame. Callers that draw their own avatar clip it to their shape.
+struct CatbirdAvatarFallback: View {
+  let did: String?
+  let displayName: String?
+  let handle: String?
+  let size: CGFloat
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    if let initial = CatbirdAvatar.fallbackInitial(displayName: displayName, handle: handle) {
+      let palette = CatbirdAvatar.fallbackPalette(
+        seed: CatbirdAvatar.fallbackSeed(did: did, displayName: displayName, handle: handle))
       let paletteTheme = CatbirdThemeColors.resolve(
         colorScheme: theme.colorScheme,
         darkThemeMode: theme.darkThemeMode,
@@ -192,7 +225,8 @@ struct CatbirdAvatar: View {
         .fill(paletteTheme.accentChrome)
         .overlay {
           Text(verbatim: initial)
-            .appFont(size: max(11, size * 0.44), weight: .semibold, relativeTo: .body)
+            // The disc keeps its size at large text sizes, so the letter does too.
+            .appFont(fixedSize: max(11, size * 0.44), weight: .semibold)
             .foregroundStyle(paletteTheme.onAccent)
             .minimumScaleFactor(0.7)
             .lineLimit(1)
@@ -210,6 +244,42 @@ struct CatbirdAvatar: View {
     }
   }
 }
+
+#if os(iOS)
+  extension CatbirdAvatar {
+    /// `CatbirdAvatarFallback`'s disc and letter colors for UIKit rows. They follow light, dark
+    /// and increased contrast by themselves.
+    static func fallbackUIColors(seed: String?) -> (disc: UIColor, letter: UIColor) {
+      uiPalettes[fallbackPalette(seed: seed)] ?? (.systemGray, .label)
+    }
+
+    private static let uiPalettes: [AccentColorOption: (disc: UIColor, letter: UIColor)] =
+      Dictionary(
+        uniqueKeysWithValues: AccentColorOption.allCases.map { accent in
+          (accent, (disc: uiColor(\.accentChrome, accent), letter: uiColor(\.onAccent, accent)))
+        })
+
+    private static func uiColor(
+      _ role: KeyPath<CatbirdThemeColors, Color>, _ accent: AccentColorOption
+    ) -> UIColor {
+      func resolved(_ scheme: ColorScheme, _ isHighContrast: Bool) -> UIColor {
+        UIColor(
+          CatbirdThemeColors.resolve(colorScheme: scheme, accent: accent, isHighContrast: isHighContrast)[keyPath: role]
+        )
+      }
+      let light = resolved(.light, false)
+      let lightHighContrast = resolved(.light, true)
+      let dark = resolved(.dark, false)
+      let darkHighContrast = resolved(.dark, true)
+      return UIColor { traits in
+        let isHighContrast = traits.accessibilityContrast == .high
+        return traits.userInterfaceStyle == .dark
+          ? (isHighContrast ? darkHighContrast : dark)
+          : (isHighContrast ? lightHighContrast : light)
+      }
+    }
+  }
+#endif
 
 private struct AvatarClipModifier: ViewModifier {
   let shape: CatbirdAvatarShape

@@ -31,8 +31,8 @@ public struct ExploreInterestsCard: View {
   public var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .top) {
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          HStack(spacing: Space.sm) {
             Image(systemName: "sparkles")
               .foregroundColor(.accentColor)
               .appFont(AppTextRole.subheadline)
@@ -56,16 +56,18 @@ public struct ExploreInterestsCard: View {
           size: .sm,
           action: onDismiss
         )
+        // The button is taller than its symbol, so without this the X hangs below the title.
+        .padding([.top, .trailing], -Space.md)
       }
 
       if !userInterests.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 6) {
+          HStack(spacing: Space.sm) {
             ForEach(userInterests, id: \.self) { interest in
               CatbirdChip(title: Text(BlueskyInterest.displayName(for: interest)), size: .sm)
             }
           }
-          .padding(.vertical, 2)
+          .padding(.vertical, Space.hairline)
         }
       }
 
@@ -80,7 +82,7 @@ public struct ExploreInterestsCard: View {
         }
       }
       .buttonStyle(.catbird(.primary, size: .sm))
-      .padding(.top, 4)
+      .padding(.top, Space.xs)
     }
     .padding(Space.md)
     .background(

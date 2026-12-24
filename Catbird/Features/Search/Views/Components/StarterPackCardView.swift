@@ -30,8 +30,13 @@ struct StarterPackCardView: View {
                             .frame(width: 44, height: 44)
                         
                         AsyncProfileImage(
-                            url: starterPack.creator.finalAvatarURL(), size: 44,
-                            did: starterPack.creator.did.didString(), labels: starterPack.creator.labels)
+              url: starterPack.creator.finalAvatarURL(),
+              displayName: starterPack.creator.displayName,
+              handle: starterPack.creator.handle.description,
+              size: 44,
+              did: starterPack.creator.did.didString(),
+              labels: starterPack.creator.labels
+            )
                     }
                     
                     VStack(alignment: .leading, spacing: 2) {
