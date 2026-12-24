@@ -2060,7 +2060,11 @@ struct AskCatbirdComposer: View {
         Text("Review the proposed action above, or send a message to dismiss it.")
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
-          .padding(.horizontal, Space.sm)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, Space.md)
+          .padding(.vertical, Space.xs)
+          .catbirdGlass(.regular, in: Radius.md.shape)
+          .accessibilityIdentifier("ask-catbird-proposal-hint")
       }
 
       VStack(alignment: .leading, spacing: Space.xs) {
