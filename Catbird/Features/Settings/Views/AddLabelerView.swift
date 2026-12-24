@@ -6,6 +6,7 @@ struct AddLabelerView: View {
   @State private var isAdding = false
   @State private var errorMessage: String?
   @State private var successMessage: String?
+  @Environment(\.locale) private var locale
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
 
@@ -18,7 +19,10 @@ struct AddLabelerView: View {
           .autocorrectionDisabled(true)
           .accessibilityLabel("Handle")
       } header: {
-        Text("Handle (e.g. moderation.example.com)")
+        let hint = String(localized: "Handle (e.g. moderation.example.com)", locale: locale)
+        // Break the example at a domain boundary on narrow screens. Keep the spoken label intact.
+        Text(verbatim: hint.replacingOccurrences(of: "moderation.example.com", with: "moderation.\u{200B}example.com"))
+          .accessibilityLabel(Text(verbatim: hint))
           .appFont(AppTextRole.body.weight(.semibold))
           .textCase(nil)
           .fixedSize(horizontal: false, vertical: true)
