@@ -114,11 +114,8 @@ final class MLSShareConversationLoader {
     }
 
     do {
-      async let pendingRequests = dependencies.pendingRequestConversationIDs()
-      let listed = try await dependencies.listConversations(Self.conversationLimit)
-      let pending = await pendingRequests
+      let rows = try await Self.acceptedRows(dependencies)
       guard isValid(context) else { return }
-      let rows = listed.filter { !pending.contains($0.conversationId) }
 
       let deletedForMe = dependencies.makeDeletedForMe(context.expectedUserDID)
       guard
@@ -168,6 +165,14 @@ final class MLSShareConversationLoader {
       participants = [:]
       didFail = true
     }
+  }
+
+  /// Leaves out chats still waiting on a request, which can't receive a post yet.
+  private static func acceptedRows(_ dependencies: Dependencies) async throws -> [MLSConversationRow] {
+    async let pendingRequests = dependencies.pendingRequestConversationIDs()
+    let listed = try await dependencies.listConversations(conversationLimit)
+    let pending = await pendingRequests
+    return listed.filter { !pending.contains($0.conversationId) }
   }
 
   private func startBackgroundEnrichment(

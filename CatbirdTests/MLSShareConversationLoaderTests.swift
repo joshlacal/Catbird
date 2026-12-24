@@ -290,7 +290,11 @@ struct MLSShareConversationLoaderTests {
     )
     #expect(!loader.didFail, "Finding no chats isn't a failure")
   }
+}
 
+// MARK: - Chats Waiting on a Request
+
+extension MLSShareConversationLoaderTests {
   @Test("Leaves out chats still waiting on a request")
   func excludesPendingRequests() async {
     let accepted = makeRow(id: convoID1, groupByte: 0x01)
@@ -321,7 +325,7 @@ struct MLSShareConversationLoaderTests {
     "Only unanswered, declined and closed requests keep a chat out",
     arguments: [
       ("incoming_pending", true), ("incomingPending", true), ("outgoing_pending", true),
-      ("declined", true), ("closed", true), ("accepted", false), ("", false),
+      ("declined", true), ("closed", true), ("accepted", false), ("", false)
     ])
   func requestConsent(_ consent: String, blocks: Bool) {
     #expect(MLSShareConversationLoader.blocksSending(consent) == blocks)

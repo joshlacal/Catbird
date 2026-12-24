@@ -154,64 +154,82 @@
 
     static func live(appState: AppState, sceneContext: SceneNavigationContext) -> ShareRecipientSelectionModel {
       let accountDID = appState.userDID
-      let client = appState.atProtoClient
       // Capture this context, not a proxy for whichever window becomes active.
       let isOriginValid = {
         !sceneContext.isInvalidated && sceneContext.accountDID == accountDID
       }
+      let lookup = LiveLookup(accountDID: accountDID, client: appState.atProtoClient, isOriginValid: isOriginValid)
       return ShareRecipientSelectionModel(
         accountDID: accountDID,
         originSceneID: sceneContext.sceneID,
         isOriginValid: isOriginValid,
-        search: { query in
-          guard let client, isOriginValid() else { throw ShareRecipientError.accountChanged }
-          let continuity = await client.authContinuitySnapshot()
-          guard continuity.did == accountDID else { throw ShareRecipientError.accountChanged }
-          let result = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
-            try await client.app.bsky.actor.searchActorsTypeahead(input: .init(q: query, limit: 10))
-          }
-          guard case .performed(let response) = result else { throw ShareRecipientError.accountChanged }
-          guard (200...299).contains(response.responseCode), let data = response.data else {
-            throw ShareRecipientError.lookupFailed
-          }
-          return data.actors
-        },
+        search: { try await lookup.people(matching: $0) },
         resolve: { recipientDID in
-          guard let client, isOriginValid() else { throw ShareRecipientError.accountChanged }
-          let continuity = await client.authContinuitySnapshot()
-          guard continuity.did == accountDID else { throw ShareRecipientError.accountChanged }
-          let members = try [DID(didString: accountDID), DID(didString: recipientDID)]
-          let availability = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
-            try await client.chat.bsky.convo.getConvoAvailability(input: .init(members: members))
-          }
-          try Task.checkCancellation()
-          guard isOriginValid(),
-            case .performed(let response) = availability
-          else { throw ShareRecipientError.accountChanged }
-          guard (200...299).contains(response.responseCode), let data = response.data else {
-            throw ShareRecipientError.lookupFailed
-          }
-          guard data.canChat else { throw ShareRecipientError.unavailable }
-          if let convo = data.convo {
-            guard !convo.isLockedForSending else { throw ShareRecipientError.unavailable }
-            cache(convo, in: appState)
-            return convo.id
-          }
-          let creation = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
-            try await client.chat.bsky.convo.getConvoForMembers(input: .init(members: members))
-          }
-          try Task.checkCancellation()
-          guard isOriginValid(),
-            case .performed(let created) = creation
-          else { throw ShareRecipientError.accountChanged }
-          guard (200...299).contains(created.responseCode), let convo = created.data?.convo else {
-            throw ShareRecipientError.lookupFailed
-          }
-          guard !convo.isLockedForSending else { throw ShareRecipientError.unavailable }
-          cache(convo, in: appState)
-          return convo.id
+          let conversation = try await lookup.conversation(with: recipientDID)
+          cache(conversation, in: appState)
+          return conversation.id
         }
       )
+    }
+  }
+
+  /// Finds people and their Bluesky chats, only ever as the account the share started from.
+  @MainActor
+  private struct LiveLookup {
+    let accountDID: String
+    let client: ATProtoClient?
+    let isOriginValid: () -> Bool
+
+    func people(matching query: String) async throws -> [AppBskyActorDefs.ProfileViewBasic] {
+      let (client, continuity) = try await signedInClient()
+      let result = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
+        try await client.app.bsky.actor.searchActorsTypeahead(input: .init(q: query, limit: 10))
+      }
+      guard case .performed(let response) = result else { throw ShareRecipientError.accountChanged }
+      return try Self.value(response.data, code: response.responseCode).actors
+    }
+
+    /// The existing chat with this person, or a new one if they accept messages.
+    func conversation(with recipientDID: String) async throws -> ChatBskyConvoDefs.ConvoView {
+      let (client, continuity) = try await signedInClient()
+      let members = try [DID(didString: accountDID), DID(didString: recipientDID)]
+      let availability = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
+        try await client.chat.bsky.convo.getConvoAvailability(input: .init(members: members))
+      }
+      try checkOrigin()
+      guard case .performed(let response) = availability else { throw ShareRecipientError.accountChanged }
+      let data = try Self.value(response.data, code: response.responseCode)
+      guard data.canChat else { throw ShareRecipientError.unavailable }
+      if let existing = data.convo { return try Self.sendable(existing) }
+
+      let creation = try await client.performGeneratedRequestWithExactAuthContinuity(matching: continuity) {
+        try await client.chat.bsky.convo.getConvoForMembers(input: .init(members: members))
+      }
+      try checkOrigin()
+      guard case .performed(let created) = creation else { throw ShareRecipientError.accountChanged }
+      return try Self.sendable(Self.value(created.data, code: created.responseCode).convo)
+    }
+
+    private func signedInClient() async throws -> (ATProtoClient, AuthContinuitySnapshot) {
+      guard let client, isOriginValid() else { throw ShareRecipientError.accountChanged }
+      let continuity = await client.authContinuitySnapshot()
+      guard continuity.did == accountDID else { throw ShareRecipientError.accountChanged }
+      return (client, continuity)
+    }
+
+    private func checkOrigin() throws {
+      try Task.checkCancellation()
+      guard isOriginValid() else { throw ShareRecipientError.accountChanged }
+    }
+
+    private static func value<Value>(_ value: Value?, code: Int) throws -> Value {
+      guard (200...299).contains(code), let value else { throw ShareRecipientError.lookupFailed }
+      return value
+    }
+
+    private static func sendable(_ conversation: ChatBskyConvoDefs.ConvoView) throws -> ChatBskyConvoDefs.ConvoView {
+      guard !conversation.isLockedForSending else { throw ShareRecipientError.unavailable }
+      return conversation
     }
   }
 #endif

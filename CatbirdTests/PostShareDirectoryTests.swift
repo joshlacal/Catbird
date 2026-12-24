@@ -98,19 +98,21 @@
           generation: 1, epoch: 1, lastSeq: 1, sequencerDid: viewer, spaceUri: nil, title: nil, unreadCount: 0,
           updatedAtMs: 1_000_000),
         currentUserDID: viewer)
-      let me = member(viewer, "Me")
+      let viewerMember = member(viewer, "Me")
       let pair = PostShareTarget(
-        encrypted: conversation, participants: [me, member("did:plc:maya", "Maya")], currentUserDID: viewer)
+        encrypted: conversation, participants: [viewerMember, member("did:plc:maya", "Maya")], currentUserDID: viewer)
       #expect(pair.title == "Maya")
       #expect(pair.isEncrypted)
       #expect(pair.isAvailable)
       #expect(pair.accessibilityLabel == "Maya, encrypted chat")
       let group = PostShareTarget(
         encrypted: conversation,
-        participants: [me, member("did:plc:maya", "Maya"), member("did:plc:theo", nil), member("did:plc:inez", "Inez")],
+        participants: [
+          viewerMember, member("did:plc:maya", "Maya"), member("did:plc:theo", nil), member("did:plc:inez", "Inez")
+        ],
         currentUserDID: viewer)
       #expect(group.title == "Maya, @theo.test +1")
-      let alone = PostShareTarget(encrypted: conversation, participants: [me], currentUserDID: viewer)
+      let alone = PostShareTarget(encrypted: conversation, participants: [viewerMember], currentUserDID: viewer)
       #expect(!alone.isAvailable)
     }
   }

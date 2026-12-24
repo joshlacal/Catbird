@@ -4,9 +4,9 @@
 
   /// What the share sheet tells the person after it has closed.
   enum PostShareAnnouncement {
-    case sent(to: PostShareTarget, conversation: PostShareTarget.Route)
+    case sent(target: PostShareTarget, conversation: PostShareTarget.Route)
     /// Sending failed after the sheet was closed, so nothing on screen shows it.
-    case failed(to: PostShareTarget, message: String, retry: @MainActor () -> Void)
+    case failed(target: PostShareTarget, message: String, retry: @MainActor () -> Void)
   }
 
   /// A send that failed for a reason worth showing as written.
@@ -111,12 +111,12 @@
         phase = .sent
         // The account or window that sent it is gone, so there is nowhere right to say so.
         guard services.isOriginValid() else { return }
-        services.announce(.sent(to: target, conversation: conversation))
+        services.announce(.sent(target: target, conversation: conversation))
       } catch {
         let message = services.failureMessage(error)
         phase = .failed(message)
         guard !isSheetOpen, services.isOriginValid() else { return }
-        services.announce(.failed(to: target, message: message) { self.send() })
+        services.announce(.failed(target: target, message: message) { self.send() })
       }
     }
 

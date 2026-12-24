@@ -4,6 +4,8 @@
 
   @testable import Catbird
 
+  private struct PostShareStubError: Error {}
+
   @Suite("Post share sending")
   @MainActor
   struct PostShareModelTests {
@@ -13,19 +15,18 @@
       var isOnline = true
       var failuresLeft = 0
       var bluesky: [(chat: String, note: String)] = []
-      var encrypted: [(chat: String, messageID: String, note: String)] = []
+      var encrypted: [PostShareTarget.Route] = []
+      var messageIDs: [String] = []
       var resolved: [String] = []
       var prepared: [PostShareTarget.Route] = []
       var announcements: [PostShareAnnouncement] = []
       var onSend: () -> Void = {}
 
-      struct StubError: Error {}
-
       func attempt() throws {
         onSend()
         guard failuresLeft > 0 else { return }
         failuresLeft -= 1
-        throw StubError()
+        throw PostShareStubError()
       }
 
       func makeModel() -> PostShareModel {
@@ -39,7 +40,8 @@
               try self.attempt()
             },
             sendEncrypted: { chat, messageID, note in
-              self.encrypted.append((chat, messageID, note))
+              self.encrypted.append(.encrypted(conversationID: chat))
+              self.messageIDs.append(messageID)
               try self.attempt()
             },
             resolvePerson: { did in
@@ -136,7 +138,7 @@
       model.note = "second"
       model.send()
       await model.waitForSend()
-      let ids = recorder.encrypted.map(\.messageID)
+      let ids = recorder.messageIDs
       #expect(ids.count == 3)
       #expect(ids[0] == ids[1])
       #expect(ids[1] != ids[2])
