@@ -161,7 +161,8 @@
       announceFailure(to: unread.target, message: unread.message)
     }
 
-    /// Waits for a send in progress. For tests.
+    /// Waits for a send in progress.
+    // periphery:ignore - PostShareModelTests waits for sends with it.
     func waitForSend() async {
       await sendTask?.value
     }
