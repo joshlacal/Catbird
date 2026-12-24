@@ -1,7 +1,6 @@
 #if os(iOS)
   import CatbirdMLSCore
   import Observation
-  import OSLog
   import Petrel
   import SwiftUI
   import UIKit
@@ -22,7 +21,6 @@
     let sceneContext: SceneNavigationContext
     let shellEnvironment: CatbirdShellEnvironment
     let controller: BlueskyConversationDetailController
-    let vcLogger = Logger(subsystem: "blue.catbird", category: "BlueskyConversationVC")
 
     var collectionViewController: ChatCollectionViewController<BlueskyConversationDataSource>?
     var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?

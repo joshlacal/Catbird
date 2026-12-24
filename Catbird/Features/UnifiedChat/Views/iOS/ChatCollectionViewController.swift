@@ -1118,10 +1118,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   /// The mounted composer, if any (state bar and pending requests have none).
   var composerView: ChatComposerView? { composerHost?.composer }
-    /// The mounted composer or state bar container view.
+    // periphery:ignore - mounted container inspected by ChatViewportIntegrationTests.
     var composerContainerView: UIView? { composerHost?.mountedView }
-  /// The composer's delegate, for tests that replay late UIKit callbacks.
-  var composerHostForTesting: ChatComposerHost? { composerHost }
+    // periphery:ignore - ChatViewportIntegrationTests and MLSSendBlockingTests replay late delegate callbacks.
+    var composerHostForTesting: ChatComposerHost? { composerHost }
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)
