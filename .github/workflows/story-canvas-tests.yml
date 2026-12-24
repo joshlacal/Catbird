@@ -53,8 +53,8 @@ jobs:
           passed_count="$(
             sed -nE 's/.*Test run with ([0-9]+) tests?( in [0-9]+ suites?)? passed.*/\1/p' "$clean_log" | tail -n 1
           )"
-          if [[ -z "$passed_count" || "$passed_count" -lt 34 ]]; then
-            echo "Expected at least 34 passing Swift Testing cases (got '${passed_count:-0}')" >&2
+          if [[ -z "$passed_count" || "$passed_count" -lt 37 ]]; then
+            echo "Expected at least 37 passing Swift Testing cases (got '${passed_count:-0}')" >&2
             exit 1
           fi
           if ! grep -Eq 'Suite "?Rendering"? passed' "$clean_log"; then

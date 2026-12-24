@@ -111,24 +111,4 @@ enum Fixture {
     }
     return try BrushStroke(samples, brush: brush)
   }
-
-  /// A picture whose size can be read although its pixels are missing.
-  static func brokenPhoto() throws -> StoryPhoto {
-    let context = try #require(
-      CGContext(
-        data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
-        space: Bitmap.colorSpace, bitmapInfo: Bitmap.bitmapInfo))
-    let data = NSMutableData()
-    let destination = try #require(
-      CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
-    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
-    try #require(CGImageDestinationFinalize(destination))
-    let whole = data as Data
-    let broken = (20..<whole.count).lazy.compactMap { length -> StoryPhoto? in
-      let part = Data(whole.prefix(length))
-      guard let photo = StoryPhoto(data: part), ImageDecoder.decode(part) == nil else { return nil }
-      return photo
-    }
-    return try #require(broken.first)
-  }
 }

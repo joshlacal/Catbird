@@ -249,9 +249,9 @@ struct RenderingTests {
   }
 
   @Test("A layer that can't be drawn stops the export")
-  func brokenPhoto() throws {
+  func brokenPhoto() {
     var document = StoryDocument()
-    document.add(StoryLayer(photo: try Fixture.brokenPhoto()))
+    document.add(StoryLayer(photo: StoryPhoto(data: Data("damaged".utf8), pixelSize: [400, 300])))
     #expect(throws: StoryCanvasError.layerUnavailable) { try renderer.export(document) }
   }
 }

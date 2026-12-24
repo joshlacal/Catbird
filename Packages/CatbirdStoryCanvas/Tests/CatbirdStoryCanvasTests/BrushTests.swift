@@ -19,6 +19,24 @@ struct BrushTests {
     #expect(samples.allSatisfy { line.contains(CGPoint(x: $0.point.x, y: $0.point.y)) })
   }
 
+  @Test("The sides of a sharp corner stay straight", arguments: Brush.Preset.allCases)
+  func sharpCorners(preset: Brush.Preset) throws {
+    let corners: [SIMD2<Double>] = [[0, 0], [300, 0], [150, 260], [0, 0]]
+    let stroke = try Fixture.stroke(through: corners, brush: Brush(preset, color: .white))
+    let line = stroke.path.flattened()
+    for (start, end) in zip(corners, corners.dropFirst()) {
+      for part in [0.25, 0.5, 0.75] {
+        let point = start + (end - start) * part
+        let distances = zip(line, line.dropFirst()).map { first, last in
+          let span = last - first
+          let along = simd_dot(point - first, span) / max(1e-12, simd_length_squared(span))
+          return simd_distance(point, first + span * min(1, max(0, along)))
+        }
+        #expect((distances.min() ?? .infinity) < 2.5)
+      }
+    }
+  }
+
   @Test("Pressure follows distance, not the number of events")
   func pressure() throws {
     // Three quarters of the events happen in the first tenth of the line.

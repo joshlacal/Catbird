@@ -11,8 +11,11 @@ struct StrokePath: Equatable, Sendable {
 
   let knots: [Knot]
 
-  /// Keeps the few points that matter within `tolerance` and rounds the rest
-  /// of the line through them.
+  /// Keeps the few points that matter within `tolerance` and draws a smooth
+  /// line through them. Every point that's left out is within `tolerance` of
+  /// the straight line between its neighbors, so the curve may leave that line
+  /// only about as far. That rounds a real curve fully and keeps the sides of
+  /// a sharp corner straight.
   init(fitting points: [SIMD2<Double>], tolerance: Double, smoothing: Double) {
     let kept = Self.simplified(points, tolerance: tolerance).map { points[$0] }
     knots = kept.indices.map { index in
@@ -25,9 +28,15 @@ struct StrokePath: Equatable, Sendable {
       let forward = before / lengths.x + after / lengths.y
       // The line turns straight back here, so there is no direction to round.
       guard simd_length_squared(forward) > 1e-10 else { return Knot(anchor: anchor) }
-      let handle = simd_normalize(forward) * (smoothing / 3)
+      let direction = simd_normalize(forward)
+      func reach(_ side: SIMD2<Double>, _ length: Double) -> Double {
+        let sideways = abs(simd_cross(direction, side / length).z)
+        return min(length * smoothing / 3, 2 * tolerance / max(1e-12, sideways))
+      }
       return Knot(
-        anchor: anchor, handleIn: anchor - handle * lengths.x, handleOut: anchor + handle * lengths.y)
+        anchor: anchor,
+        handleIn: anchor - direction * reach(before, lengths.x),
+        handleOut: anchor + direction * reach(after, lengths.y))
     }
   }
 

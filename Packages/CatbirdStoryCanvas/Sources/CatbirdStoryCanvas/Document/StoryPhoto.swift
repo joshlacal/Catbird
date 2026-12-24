@@ -10,11 +10,15 @@ public final class StoryPhoto: Sendable {
   public let pixelSize: SIMD2<Double>
 
   /// Returns nil when the data isn't a picture that ImageIO can read.
-  public init?(data: Data) {
+  public convenience init?(data: Data) {
     guard let size = ImageDecoder.orientedSize(of: data) else { return nil }
+    self.init(data: data, pixelSize: size)
+  }
+
+  init(data: Data, pixelSize: SIMD2<Double>) {
     id = UUID()
     self.data = data
-    pixelSize = size
+    self.pixelSize = pixelSize
   }
 }
 
