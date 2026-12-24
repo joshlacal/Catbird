@@ -14,6 +14,8 @@ struct RequestParticipant: Hashable, Sendable, Identifiable {
   var badge: VerificationBadgeKind?
   /// Deleted Bluesky accounts keep a placeholder handle and have no profile.
   var isDeletedAccount = false
+  /// Active ATProto moderation / anti-spam labels observed on this participant's profile.
+  var labels: [ComAtprotoLabelDefs.Label] = []
 
   var id: String { did }
 
@@ -88,15 +90,42 @@ enum MessageRequestPreview: Hashable, Sendable {
   }
 }
 
+/// Structured moderation or anti-spam warning surfaced on a message request
+/// before the recipient accepts or replies.
+struct MessageRequestModerationWarning: Hashable, Sendable {
+  enum Severity: Int, Comparable, Hashable, Sendable {
+    case caution = 1
+    case highRisk = 2
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+      lhs.rawValue < rhs.rawValue
+    }
+  }
+
+  let labelValue: String
+  let severity: Severity
+  let badgeTitle: String
+  let bannerTitle: String
+  let bannerMessage: String
+  let additionalCount: Int
+
+  var tone: CatbirdTone {
+    switch severity {
+    case .highRisk: .danger
+    case .caution: .warning
+    }
+  }
+}
+
 /// One pending request, provider-neutral. Rows, the detail screen, and the
 /// UI fixture all render from this value.
 struct MessageRequestItem: Identifiable, Hashable, Sendable {
   let id: String
   let origin: MessageRequestOrigin
   /// The person who sent the request or invitation, when known.
-  let sender: RequestParticipant?
+  var sender: RequestParticipant?
   /// Everyone in the chat except the current user.
-  let participants: [RequestParticipant]
+  var participants: [RequestParticipant]
   /// Set for group chats: the group's display title.
   let groupTitle: String?
   let memberCount: Int?
@@ -104,6 +133,7 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
   let context: String?
   let preview: MessageRequestPreview
   let isUnread: Bool
+  var moderationWarning: MessageRequestModerationWarning? = nil
 
   var source: MessageRequestSource { origin.source }
   var isGroup: Bool { groupTitle != nil }
@@ -121,6 +151,25 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
   var canModerateSender: Bool {
     guard let sender else { return false }
     return sender.canOpenProfile
+  }
+
+  /// Merges freshly hydrated Catbird Intel / AppView labels onto the sender and recomputes `moderationWarning`.
+  func applyingAdditionalSenderLabels(
+    _ additional: [ComAtprotoLabelDefs.Label],
+    now: Date = Date()
+  ) -> MessageRequestItem {
+    guard !additional.isEmpty, var updatedSender = sender else { return self }
+    let combined = updatedSender.labels + additional
+    updatedSender.labels = combined
+    var copy = self
+    copy.sender = updatedSender
+    copy.participants = participants.map { $0.did == updatedSender.did ? updatedSender : $0 }
+    copy.moderationWarning = MessageRequestPresentation.moderationWarning(
+      for: combined,
+      senderDID: updatedSender.did,
+      now: now
+    )
+    return copy
   }
 }
 
@@ -281,6 +330,240 @@ enum MessageRequestPresentation {
     plain.formatOptions = [.withInternetDateTime]
     return plain.date(from: value)
   }
+
+  /// Evaluates non-self, unexpired, non-negated moderation & Catbird anti-spam labels on a request sender.
+  static func moderationWarning(
+    for labels: [ComAtprotoLabelDefs.Label],
+    senderDID: String?,
+    now: Date = Date()
+  ) -> MessageRequestModerationWarning? {
+    guard !labels.isEmpty else { return nil }
+    let canonicalSender = canonicalDID(senderDID)
+
+    struct NegKey: Hashable {
+      let src: String
+      let val: String
+    }
+
+    var negated = Set<NegKey>()
+    for label in labels where label.neg == true {
+      if let exp = label.exp?.date, exp <= now { continue }
+      guard let src = canonicalDID(label.src.didString()) else { continue }
+      let val = label.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !val.isEmpty {
+        negated.insert(NegKey(src: src, val: val))
+      }
+    }
+
+    var activeValues = Set<String>()
+    for label in labels where label.neg != true {
+      if let exp = label.exp?.date, exp <= now { continue }
+      guard let src = canonicalDID(label.src.didString()) else { continue }
+      if let canonicalSender, src == canonicalSender { continue }
+      let val = label.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard !val.isEmpty, val != "!no-unauthenticated" else { continue }
+      if negated.contains(NegKey(src: src, val: val)) { continue }
+      if warningSpec(for: val) != nil {
+        activeValues.insert(val)
+      }
+    }
+
+    guard !activeValues.isEmpty else { return nil }
+    for candidate in orderedWarningLabelValues where activeValues.contains(candidate) {
+      if let spec = warningSpec(for: candidate) {
+        return MessageRequestModerationWarning(
+          labelValue: candidate,
+          severity: spec.severity,
+          badgeTitle: spec.badgeTitle,
+          bannerTitle: spec.bannerTitle,
+          bannerMessage: spec.bannerMessage,
+          additionalCount: max(0, activeValues.count - 1)
+        )
+      }
+    }
+    return nil
+  }
+
+  private static let orderedWarningLabelValues: [String] = [
+    "impostor-staff",
+    "scam",
+    "phishing",
+    "unsafe-link",
+    "security",
+    "impersonation",
+    "inauthentic",
+    "solicitation-funnel",
+    "cloaked-reply",
+    "mention-spam",
+    "compromised-account",
+    "automated-funnel",
+    "follow-spam",
+    "spam",
+    "catbird-spam",
+    "engagement-farming",
+    "misleading",
+    "misinformation",
+    "illicit",
+    "threat",
+    "!hide",
+    "!warn"
+  ]
+
+  private struct WarningSpec {
+    let severity: MessageRequestModerationWarning.Severity
+    let badgeTitle: String
+    let bannerTitle: String
+    let bannerMessage: String
+  }
+
+  private static func warningSpec(for val: String) -> WarningSpec? {
+    switch val {
+    case "impostor-staff":
+      WarningSpec(
+        severity: .highRisk,
+        badgeTitle: String(
+          localized: "Unverified Staff Claim",
+          comment: "Warning badge on a message request when the sender carries the impostor-staff label"
+        ),
+        bannerTitle: String(
+          localized: "Unverified public-figure staff claim",
+          comment: "Warning banner title on message request detail for impostor-staff label"
+        ),
+        bannerMessage: String(
+          localized:
+            "This account claims a management, PR, or assistant role for a public figure without mutual follow-back or a verified domain. Be cautious with unsolicited requests.",
+          comment: "Warning banner message on message request detail for impostor-staff label"
+        )
+      )
+    case "scam", "phishing", "unsafe-link", "security":
+      WarningSpec(
+        severity: .highRisk,
+        badgeTitle: String(
+          localized: "Scam Warning",
+          comment: "Warning badge on a message request when the sender is flagged for scam or phishing"
+        ),
+        bannerTitle: String(
+          localized: "Flagged for scam or deceptive activity",
+          comment: "Warning banner title on message request detail for scam/phishing labels"
+        ),
+        bannerMessage: String(
+          localized:
+            "A moderation service flagged this account for scam, phishing, or unsafe link activity. Do not share personal information or move off-platform.",
+          comment: "Warning banner message on message request detail for scam/phishing labels"
+        )
+      )
+    case "impersonation":
+      WarningSpec(
+        severity: .highRisk,
+        badgeTitle: String(
+          localized: "Impersonation Warning",
+          comment: "Warning badge on a message request when the sender is flagged for impersonation"
+        ),
+        bannerTitle: String(
+          localized: "Flagged for impersonation",
+          comment: "Warning banner title on message request detail for impersonation label"
+        ),
+        bannerMessage: String(
+          localized:
+            "A moderation service flagged this account for pretending to be another person or organization.",
+          comment: "Warning banner message on message request detail for impersonation label"
+        )
+      )
+    case "inauthentic":
+      WarningSpec(
+        severity: .highRisk,
+        badgeTitle: String(
+          localized: "Inauthentic Account",
+          comment: "Warning badge on a message request when the sender is flagged as inauthentic"
+        ),
+        bannerTitle: String(
+          localized: "Flagged as inauthentic",
+          comment: "Warning banner title on message request detail for inauthentic label"
+        ),
+        bannerMessage: String(
+          localized:
+            "A moderation service flagged this account as a bot or person pretending to be someone else.",
+          comment: "Warning banner message on message request detail for inauthentic label"
+        )
+      )
+    case "solicitation-funnel", "cloaked-reply", "mention-spam":
+      WarningSpec(
+        severity: .caution,
+        badgeTitle: String(
+          localized: "Solicitation Spam",
+          comment: "Warning badge on a message request when the sender is flagged for solicitation spam"
+        ),
+        bannerTitle: String(
+          localized: "Flagged for unsolicited spam outreach",
+          comment: "Warning banner title on message request detail for solicitation spam labels"
+        ),
+        bannerMessage: String(
+          localized:
+            "Catbird flagged this account for mass solicitation or spam outreach across unrelated threads.",
+          comment: "Warning banner message on message request detail for solicitation spam labels"
+        )
+      )
+    case "compromised-account":
+      WarningSpec(
+        severity: .caution,
+        badgeTitle: String(
+          localized: "Possibly Compromised",
+          comment: "Warning badge on a message request when the sender account may be compromised"
+        ),
+        bannerTitle: String(
+          localized: "Account may be compromised",
+          comment: "Warning banner title on message request detail for compromised-account label"
+        ),
+        bannerMessage: String(
+          localized:
+            "This account recently showed signs of automated takeover activity. Verify their identity before replying.",
+          comment: "Warning banner message on message request detail for compromised-account label"
+        )
+      )
+    case "automated-funnel", "follow-spam", "spam", "catbird-spam", "engagement-farming":
+      WarningSpec(
+        severity: .caution,
+        badgeTitle: String(
+          localized: "Spam Warning",
+          comment: "Warning badge on a message request when the sender is flagged for automated or spam behavior"
+        ),
+        bannerTitle: String(
+          localized: "Flagged for automated or spam activity",
+          comment: "Warning banner title on message request detail for automated/spam labels"
+        ),
+        bannerMessage: String(
+          localized: "This account exhibits automated mass-outreach or spam patterns.",
+          comment: "Warning banner message on message request detail for automated/spam labels"
+        )
+      )
+    case "misleading", "misinformation", "illicit", "threat", "!hide", "!warn":
+      WarningSpec(
+        severity: .caution,
+        badgeTitle: String(
+          localized: "Moderation Warning",
+          comment: "Generic moderation warning badge on a message request"
+        ),
+        bannerTitle: String(
+          localized: "Moderation warning on this account",
+          comment: "Generic moderation warning banner title on message request detail"
+        ),
+        bannerMessage: String(
+          localized: "A moderation service applied a warning label to this sender’s account.",
+          comment: "Generic moderation warning banner message on message request detail"
+        )
+      )
+    default:
+      nil
+    }
+  }
+
+  private static func canonicalDID(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: true).first
+      .map { String($0).lowercased() }
+  }
 }
 
 // MARK: - Bluesky Mapping
@@ -293,7 +576,8 @@ extension RequestParticipant {
       displayName: profile.displayName,
       avatarURL: profile.finalAvatarURL(),
       badge: VerificationBadge.kind(for: profile.verification, did: profile.did),
-      isDeletedAccount: profile.isDeletedBlueskyChatAccount
+      isDeletedAccount: profile.isDeletedBlueskyChatAccount,
+      labels: profile.labels ?? []
     )
   }
 }
@@ -304,6 +588,7 @@ extension MessageRequestItem {
     let senderProfile = Self.blueskySender(of: convo, currentUserDID: currentUserDID)
     let isGroup = convo.isGroupConversation
     let viewer = senderProfile?.viewer
+    let senderLabels = senderProfile?.labels ?? []
     self.init(
       id: "bsky:\(convo.id)",
       origin: .bluesky(convoID: convo.id),
@@ -322,7 +607,12 @@ extension MessageRequestItem {
         now: now
       ),
       preview: Self.blueskyPreview(convo, isGroup: isGroup),
-      isUnread: convo.unreadCount > 0
+      isUnread: convo.unreadCount > 0,
+      moderationWarning: MessageRequestPresentation.moderationWarning(
+        for: senderLabels,
+        senderDID: senderProfile?.did.didString(),
+        now: now
+      )
     )
   }
 
@@ -401,6 +691,14 @@ struct RequestRow: View {
 
       Button(action: onOpenDetail) {
         VStack(alignment: .leading, spacing: Space.xs) {
+          if let warning = item.moderationWarning {
+            CatbirdBadge(
+              Text(warning.badgeTitle),
+              systemImage: "exclamationmark.triangle.fill",
+              tone: warning.tone
+            )
+            .accessibilityIdentifier("messageRequests.warningBadge.\(item.id)")
+          }
           if let context = item.context {
             Label(context, systemImage: "person.2")
               .labelStyle(RequestContextLabelStyle())
@@ -562,7 +860,9 @@ struct RequestRow: View {
   }
 
   private var detailAccessibilityLabel: String {
-    [item.context, item.preview.text].compactMap { $0 }.joined(separator: ". ")
+    [item.moderationWarning?.badgeTitle, item.context, item.preview.text]
+      .compactMap { $0 }
+      .joined(separator: ". ")
   }
 }
 

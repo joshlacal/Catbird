@@ -87,6 +87,12 @@ final class FixtureMessageRequestsStore: MessageRequestsStore {
       }
     let now = Date()
     let maya = RequestParticipant(did: "did:plc:fixturemaya", handle: "maya.bsky.social", displayName: "Maya Chen", avatarURL: nil, badge: .regular)
+    let impostor = RequestParticipant(
+      did: "did:plc:fixtureimpostor",
+      handle: "morgangrant-team.bsky.social",
+      displayName: "Morgan Grant",
+      avatarURL: nil
+    )
     let newcomer = RequestParticipant(did: "did:plc:fixturenew", handle: "quietfern.bsky.social", displayName: nil, avatarURL: nil)
     let sam = RequestParticipant(did: "did:plc:fixturesam", handle: "samortiz.dev", displayName: "Sam Ortiz", avatarURL: nil)
     let lee = RequestParticipant(did: "did:plc:fixturelee", handle: "lee.bsky.social", displayName: "Lee Park", avatarURL: nil)
@@ -94,7 +100,24 @@ final class FixtureMessageRequestsStore: MessageRequestsStore {
     let alex = RequestParticipant(did: "did:plc:fixturealex", handle: "alexkim.art", displayName: "Alex Kim", avatarURL: nil)
     let jo = RequestParticipant(did: "did:plc:fixturejo", handle: "jo.bsky.social", displayName: "Jo Rivera", avatarURL: nil)
 
+    let impostorWarning = MessageRequestModerationWarning(
+      labelValue: "impostor-staff",
+      severity: .highRisk,
+      badgeTitle: "Unverified Staff Claim",
+      bannerTitle: "Unverified public-figure staff claim",
+      bannerMessage:
+        "This account claims a management, PR, or assistant role for a public figure without mutual follow-back or a verified domain. Be cautious with unsolicited requests.",
+      additionalCount: 0
+    )
+
     blueskyRequests = [
+      MessageRequestItem(
+        id: "bsky:impostor", origin: .bluesky(convoID: "impostor"), sender: impostor, participants: [impostor],
+        groupTitle: nil, memberCount: nil, date: now.addingTimeInterval(-4 * 60),
+        context: nil,
+        preview: .message("Hey! I hope you’re doing well? I’m from Mark Cuban’s management team, reaching out to receive feedback from active followers here. Hope you don’t mind?"),
+        isUnread: true,
+        moderationWarning: impostorWarning),
       MessageRequestItem(
         id: "bsky:maya", origin: .bluesky(convoID: "maya"), sender: maya, participants: [maya],
         groupTitle: nil, memberCount: nil, date: now.addingTimeInterval(-12 * 60),
