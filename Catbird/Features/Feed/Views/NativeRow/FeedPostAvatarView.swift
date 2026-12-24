@@ -54,11 +54,15 @@
       }
     }
 
-    /// The loaded avatar; `nil` while loading, after a failed load, and for authors without one.
+    // The loaded avatar; `nil` while loading, after a failed load, and for authors without one.
+    // periphery:ignore - verified by FeedPostAvatarViewTests.
     var displayedImage: UIImage? { imageView.image }
+    // periphery:ignore - verified by FeedPostAvatarViewTests.
     var isShowingPlaceholderGlyph: Bool { placeholderGlyph?.isHidden == false }
-    /// The initial standing in for a photo; `nil` while one is shown or loading.
+    // The initial standing in for a photo; `nil` while one is shown or loading.
+    // periphery:ignore - verified by FeedPostAvatarViewTests.
     var displayedInitial: String? { initialLabel?.isHidden == false ? initialLabel?.text : nil }
+    // periphery:ignore - verified by FeedPostAvatarViewTests.
     var discColor: UIColor? { imageView.backgroundColor }
 
     private static let loadingBackground = UIColor.systemGray.withAlphaComponent(0.2)
