@@ -187,6 +187,7 @@ jobs:
             -scheme Catbird \
             -configuration Release \
             -destination 'generic/platform=iOS' \
+            -xcconfig ReleaseDeadStrip.xcconfig \
             -archivePath "$archive_path" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
@@ -194,7 +195,9 @@ jobs:
             -authenticationKeyPath "$asc_key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            -allowProvisioningUpdates
+            -allowProvisioningUpdates \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO
 
           app_path="$archive_path/Products/Applications/Catbird.app"
           catbird_dwarf="$archive_path/dSYMs/Catbird.app.dSYM/Contents/Resources/DWARF/Catbird"
@@ -428,6 +431,7 @@ jobs:
             -scheme Catbird \
             -configuration Release \
             -destination 'generic/platform=macOS' \
+            -xcconfig ReleaseDeadStrip.xcconfig \
             -archivePath "$archive_path" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
@@ -435,7 +439,9 @@ jobs:
             -authenticationKeyPath "$asc_key_path" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            -allowProvisioningUpdates
+            -allowProvisioningUpdates \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO
 
           app_path="$archive_path/Products/Applications/Catbird.app"
           catbird_dwarf="$archive_path/dSYMs/Catbird.app.dSYM/Contents/Resources/DWARF/Catbird"

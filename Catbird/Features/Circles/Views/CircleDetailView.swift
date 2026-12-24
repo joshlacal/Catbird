@@ -48,7 +48,7 @@ struct CircleDetailView: View {
           needsAuthorizationView(model: model)
         }
       } else {
-        ProgressView("Loading \(circle.name)...")
+        ProgressView("Loading \(circle.name)…")
       }
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)

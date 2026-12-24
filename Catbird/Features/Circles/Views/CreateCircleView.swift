@@ -40,7 +40,13 @@ struct NewCircleFields: View {
         let targetName = profile.displayName ?? "@\(profile.handle)"
         HStack(spacing: Space.md) {
           AsyncProfileImage(
-            url: profile.finalAvatarURL(), size: AvatarSize.md, did: profile.did.didString(), labels: profile.labels)
+            url: profile.finalAvatarURL(),
+            displayName: profile.displayName,
+            handle: profile.handle.description,
+            size: AvatarSize.md,
+            did: profile.did.didString(),
+            labels: profile.labels
+          )
           VStack(alignment: .leading, spacing: Space.hairline) {
             Text(verbatim: profile.displayName ?? "@\(profile.handle)")
               .appFont(AppTextRole.subheadline).fontWeight(.medium)

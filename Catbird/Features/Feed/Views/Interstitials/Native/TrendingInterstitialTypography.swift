@@ -79,8 +79,8 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
     let key = hasher.finalize()
     if let cached = cache, cached.generationKey == key { return cached }
 
-    func role(_ size: CGFloat, _ weight: UIFont.Weight, _ style: UIFont.TextStyle) -> UIFont {
-      AppUIFont.font(fontManager, size: size, weight: bolder(weight, boldText), textStyle: style)
+      func role(_ size: CGFloat, _ weight: UIFont.Weight, _ style: UIFont.TextStyle) -> UIFont {
+        AppUIFont.font(fontManager, size: size, weight: weight, textStyle: style, boldText: boldText)
     }
     func wide(_ size: CGFloat, _ style: UIFont.TextStyle) -> UIFont {
       // `FontManager.resolvedFont` for width != 100: the size preference applies, Dynamic Type
@@ -126,21 +126,6 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
       generationKey: key)
     cache = resolved
     return resolved
-  }
-
-  /// `AppFontModifier.adjustFontWeight`: bold text moves every weight one step heavier.
-  private static func bolder(_ weight: UIFont.Weight, _ boldText: Bool) -> UIFont.Weight {
-    guard boldText else { return weight }
-    switch weight {
-    case .ultraLight: return .light
-    case .thin: return .regular
-    case .light: return .medium
-    case .regular, .medium: return .semibold
-    case .semibold: return .bold
-    case .bold: return .heavy
-    case .heavy: return .black
-    default: return .semibold
-    }
   }
 
   @MainActor private static var cache: TrendingInterstitialTypography?

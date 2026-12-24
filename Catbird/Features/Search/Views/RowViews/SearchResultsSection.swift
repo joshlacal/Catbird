@@ -158,74 +158,31 @@ struct NoResultsView: View {
     }
 }
 
-/// SRCH-011: Enhanced error state view for search failures
+/// SRCH-011: the failure screen for a search, with its own wording for server problems.
 struct SearchErrorView: View {
-    let error: Error
-    let query: String
-    let retryAction: () -> Void
-    
-    @Environment(AppState.self) private var appState
-    
-    var body: some View {
-        VStack(spacing: 24) {
-            // Error icon
-            ZStack {
-                Circle()
-                    .fill(Color.red.opacity(0.1))
-                    .frame(width: 96, height: 96)
-                
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .appFont(size: 48)
-                    .foregroundColor(.red)
-          .catbirdSymbolBounce(value: errorMessage)
-            }
-            
-            VStack(spacing: 8) {
-                Text("Search Failed")
-                    .appFont(AppTextRole.title3.weight(.semibold))
-                    .foregroundColor(.primary)
-                
-                Text(errorMessage)
-                    .appFont(AppTextRole.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-            
-            // Action buttons
-            VStack(spacing: 12) {
-                Button(action: retryAction) {
-                    HStack(spacing: Space.sm) {
-                        Image(systemName: "arrow.counterclockwise")
-                        Text("Try Again")
-                    }
-                }
-                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-            }
-            .padding(.horizontal, 32)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 60)
+  let error: Error
+  let retryAction: () -> Void
+
+  var body: some View {
+    switch UserFacingError.kind(of: error) {
+    case .notFound, .server:
+      ErrorStateView(
+        message: String(
+          localized: "Search is temporarily unavailable. Try again later.",
+          comment: "Error message shown when the search service returns a server error"
+        ),
+        title: title,
+        style: .overlay,
+        retryAction: retryAction
+      )
+    default:
+      ErrorStateView(error: error, title: title, style: .overlay, retryAction: retryAction)
     }
-    
-    /// Friendly copy only; the raw error is logged where the search failed.
-    private var errorMessage: String {
-        switch UserFacingError.kind(of: error) {
-        case .notFound, .server:
-            return String(
-                localized: "Search is temporarily unavailable. Try again later.",
-                comment: "Error message shown when the search service returns a server error"
-            )
-        default:
-            return UserFacingError.message(
-                for: error,
-                action: String(localized: "search right now", comment: "Action phrase for search error fallback")
-            ) ?? String(
-                localized: "Couldn’t search right now. Try again.",
-                comment: "Generic error message when a search request fails"
-            )
-        }
-    }
+  }
+
+  private var title: String {
+    String(localized: "Search Failed", comment: "Error state title when a search request fails.")
+  }
 }
 
 #Preview("Results Section") {
