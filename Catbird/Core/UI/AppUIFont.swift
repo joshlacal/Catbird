@@ -24,23 +24,20 @@ enum AppUIFont {
     maxPointSizeCache.removeAll(keepingCapacity: true)
   }
 
-    /// A configuration can replace title attributes on a state change. Keep UIKit's
-    /// disabled and highlighted colors while applying the same type on each update.
+    /// Apply in the owning view’s trait environment. UIKit can replace title
+    /// attributes on a state change, so preserve its disabled and highlighted colors.
     @MainActor
     static func applySubheadline(
       to button: UIButton, using fonts: FontManager, weight: UIFont.Weight, boldText: Bool? = nil
     ) {
-      button.traitCollection.performAsCurrent {
-        let titleFont = font(
-          fonts, size: Typography.Size.subheadline, weight: weight, textStyle: .subheadline, boldText: boldText)
-        let kerning = fonts.letterSpacingValue
-        let transformer = UIConfigurationTextAttributesTransformer { attributes in
-          var styled = attributes
-          styled.font = titleFont
-          styled.kern = kerning
-          return styled
-        }
-        button.configuration?.titleTextAttributesTransformer = transformer
+      let titleFont = font(
+        fonts, size: Typography.Size.subheadline, weight: weight, textStyle: .subheadline, boldText: boldText)
+      let kerning = fonts.letterSpacingValue
+      button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        var styled = attributes
+        styled.font = titleFont
+        styled.kern = kerning
+        return styled
       }
     }
 

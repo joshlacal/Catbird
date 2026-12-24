@@ -188,36 +188,40 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   /// Restyles the current state's text when a font setting, the content size category or bold
   /// text changed since it was last styled, and returns whether it did.
   @discardableResult
-  private func updateText() -> Bool {
-    guard let fontManager, let state, state != .loading else { return false }
-    let boldLegibility: Bool = traitCollection.legibilityWeight == UILegibilityWeight.bold
-    let boldText: Bool = boldLegibility || fontManager.effectiveBoldText
-    let key: Int = Self.textKey(fontManager: fontManager, boldText: boldText, traits: traitCollection)
-    // `AppFontModifier`: one weight heavier with bold text, per-role line spacing (matching
-    // `fontManager.lineSpacing(for:)`), and the app's tracking.
-    let role: AppTextRole = state == .failed ? .subheadline : .footnote
-    let lineSpacing: CGFloat = max(0, fontManager.lineSpacing(for: role))
-    let kerning: CGFloat = fontManager.letterSpacingValue
-    if state == .failed, let failureLabel, failureTextKey != key {
-      failureTextKey = key
-        AppUIFont.applySubheadline(to: retryButton, using: fontManager, weight: .semibold, boldText: boldText)
-        let font = AppUIFont.font(
-          fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
-        failureLabel.attributedText = Self.styled(
-          Self.failureMessage, font: font, kerning: kerning, lineSpacing: lineSpacing,
-          lineHeightFactor: fontManager.lineHeightFactor, alignment: .center)
-        return true
-      }
-      if state == .end, let endLabel, endTextKey != key {
+    private func updateText() -> Bool {
+      guard let fontManager, let state, state != .loading else { return false }
+      let boldLegibility: Bool = traitCollection.legibilityWeight == UILegibilityWeight.bold
+      let boldText: Bool = boldLegibility || fontManager.effectiveBoldText
+      let key: Int = Self.textKey(fontManager: fontManager, boldText: boldText, traits: traitCollection)
+      let label: UILabel
+      if state == .failed, let failureLabel, failureTextKey != key {
+        failureTextKey = key
+        label = failureLabel
+      } else if state == .end, let endLabel, endTextKey != key {
         endTextKey = key
+        label = endLabel
+      } else {
+        return false
+      }
+
+      // During the cell’s trait callback its subviews can still have the previous
+      // content size. Measure the message and button with the same updated traits.
+      let failed = state == .failed
+      let role: AppTextRole = failed ? .subheadline : .footnote
+      traitCollection.performAsCurrent {
+        if failed {
+          AppUIFont.applySubheadline(to: retryButton, using: fontManager, weight: .semibold, boldText: boldText)
+        }
         let font = AppUIFont.font(
-          fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
-      endLabel.attributedText = Self.styled(
-        Self.endMessage, font: font, kerning: kerning, lineSpacing: lineSpacing, lineHeightFactor: fontManager.lineHeightFactor, alignment: .natural)
+          fontManager, size: role.baseSize, weight: failed ? .medium : .regular,
+          textStyle: failed ? .subheadline : .footnote, boldText: boldText)
+        label.attributedText = Self.styled(
+          failed ? Self.failureMessage : Self.endMessage, font: font, kerning: fontManager.letterSpacingValue,
+          lineSpacing: max(0, fontManager.lineSpacing(for: role)), lineHeightFactor: fontManager.lineHeightFactor,
+          alignment: failed ? .center : .natural)
+      }
       return true
     }
-    return false
-  }
 
   private static func styled(
     _ string: String, font: UIFont, kerning: CGFloat, lineSpacing: CGFloat,

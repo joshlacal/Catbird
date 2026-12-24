@@ -507,7 +507,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
     @objc private func updateNewMessagesFont() {
       let fonts = appState?.fontManager ?? FontManager.environmentDefault
-      AppUIFont.applySubheadline(to: newMessagesPillButton, using: fonts, weight: .medium)
+      newMessagesPillButton.traitCollection.performAsCurrent {
+        AppUIFont.applySubheadline(to: newMessagesPillButton, using: fonts, weight: .medium)
+      }
     }
 
   private func createLayout() -> UICollectionViewLayout {

@@ -91,6 +91,13 @@ struct FeedPaginationFooterCellTests {
   private func hostedFooter(
     _ state: FeedPaginationFooterState, size: Size, fontManager: FontManager, in window: UIWindow
   ) async throws -> (height: CGFloat, selfSizedHeight: CGFloat, frames: [String: CGRect]) {
+      #if DEBUG
+        // The hosted appFont uses the application-wide category. Give it the
+        // same category as this cell, then restore it before sizing the native cell.
+        let previous = FontManager.overrideContentSizeCategory
+        FontManager.overrideContentSizeCategory = size.contentSize
+        defer { FontManager.overrideContentSizeCategory = previous }
+      #endif
     let cell = UICollectionViewListCell(frame: CGRect(x: 0, y: Self.cellY, width: size.width, height: 44))
     window.addSubview(cell)
     defer { cell.removeFromSuperview() }
@@ -503,6 +510,9 @@ struct FeedPaginationFooterCellTests {
           #expect(largeFrame.height >= ControlHeight.minHitTarget)
           #expect(ax3Frame.height >= largeFrame.height)
           #expect(ax3Frame.width > largeFrame.width)
+          let fresh = nativeFooter(.failed, size: Self.sizes[2], fontManager: fontManager)
+          #expect(ax3Frame == fresh.retryButton.frame)
+          #expect(ax3Height == fresh.frame.height)
         } else {
           #expect(ax3Frame.height > largeFrame.height, "\(state): \(largeFrame) -> \(ax3Frame)")
         }
