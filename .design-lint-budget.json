@@ -515,11 +515,11 @@
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Metadata.swift" : {
-      "deprecated_foreground_color" : 3,
+      "deprecated_foreground_color" : 1,
       "off_grid_spacing" : 2,
-      "raw_color" : 5,
-      "raw_corner_radius" : 3,
-      "swiftlint.no_raw_corner_radius" : 3
+      "raw_color" : 3,
+      "raw_corner_radius" : 1,
+      "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift" : {
       "raw_spacing" : 1
@@ -1354,23 +1354,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 354,
+    "deprecated_foreground_color" : 352,
     "off_grid_spacing" : 180,
     "raw_animation" : 58,
-    "raw_color" : 717,
-    "raw_corner_radius" : 114,
+    "raw_color" : 715,
+    "raw_corner_radius" : 112,
     "raw_font" : 300,
     "raw_spacing" : 1195,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 8,
-    "swiftlint.no_raw_corner_radius" : 90,
+    "swiftlint.no_raw_corner_radius" : 88,
     "swiftlint.no_raw_system_font_size" : 53,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 137,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3248
+  "totalViolations" : 3240
 }
