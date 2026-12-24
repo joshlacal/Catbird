@@ -325,9 +325,7 @@ final class SocialComponentLayoutTests: XCTestCase {
 
     func testShareSheetSearchRetainsQueryAndResultsAcrossSizes() async throws {
       try await withFixture { state, _ in
-        var queries: [String] = []
-        var announcements: [String] = []
-        var doneCount = 0
+        var (queries, announcements, doneCount) = ([String](), [String](), 0)
         let people = ShareRecipientSelectionModel(
           accountDID: state.userDID, originSceneID: UUID(), isOriginValid: { true },
           search: { query in
@@ -346,8 +344,7 @@ final class SocialComponentLayoutTests: XCTestCase {
           onDone: { doneCount += 1 }
         )
         try await self.captureSizes(
-          component: "share-sheet", state: state, content: sheet,
-          expectedText: { _ in ["River"] },
+          component: "share-sheet", state: state, content: sheet, expectedText: { _ in ["River"] },
           prepare: { hostView in
             let searchField = try XCTUnwrap(self.descendants(of: hostView).compactMap { $0 as? UITextField }.first)
             searchField.text = "river"
