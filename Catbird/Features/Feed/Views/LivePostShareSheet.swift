@@ -1,4 +1,5 @@
 #if os(iOS)
+  import CatbirdMLSCore
   import Petrel
   import SwiftUI
 
