@@ -110,6 +110,7 @@ private struct ChatMentionSuggestionRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .focusable(false)
     .accessibilityLabel(accessibilityLabelText)
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     .accessibilityIdentifier("chat.composer.mentionSuggestion.\(candidate.handle)")

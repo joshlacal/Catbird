@@ -324,14 +324,17 @@ struct ChatMentionSuggestionsTests {
 
   // MARK: - Facet Resolution (Custom Domains + UTF-8 Byte Indices)
 
-  @Test("ChatManager caches selected handle -> DID and resolves custom-domain mention facets with exact UTF-8 byte offsets")
+  @Test("ChatManager caches selected handle -> DID and resolves custom-domain mention facets without overlapping links")
   @MainActor
   func facetResolutionUsesCachedCustomDomainDID() async throws {
     let manager = ChatManager(client: nil)
-    manager.cacheMentionResolution(handle: "josh.uno", didString: "did:plc:joshuno1234567890")
+    manager.cacheMentionResolution(handle: "alice.com", didString: "did:plc:alicecom1234567890")
 
-    let text = "👋 Hey @Josh.Uno welcome!"
+    let text = "👋 Hey @Alice.Com welcome!"
     let facets = await manager.buildChatFacets(for: text)
+
+    // Must emit strictly 1 Mention facet and 0 overlapping NSDataDetector Link facets.
+    #expect(facets.count == 1)
 
     let mentionFacets = facets.compactMap { facet -> (Int, Int, String)? in
       for feature in facet.features {
@@ -341,14 +344,26 @@ struct ChatMentionSuggestionsTests {
       }
       return nil
     }
+    let linkFacets = facets.filter { facet in
+      facet.features.contains { feature in
+        if case .appBskyRichtextFacetLink = feature { return true }
+        return false
+      }
+    }
 
+    #expect(linkFacets.isEmpty)
     #expect(mentionFacets.count == 1)
     let resolved = try #require(mentionFacets.first)
     let expectedStart = "👋 Hey ".utf8.count
-    let expectedEnd = expectedStart + "@Josh.Uno".utf8.count
+    let expectedEnd = expectedStart + "@Alice.Com".utf8.count
     #expect(resolved.0 == expectedStart)
     #expect(resolved.1 == expectedEnd)
-    #expect(resolved.2 == "did:plc:joshuno1234567890")
+    #expect(resolved.2 == "did:plc:alicecom1234567890")
+
+    // A separate real URL alongside the custom-domain mention still produces both non-overlapping facets.
+    let mixedText = "👋 Hey @alice.com see https://catbird.blue"
+    let mixedFacets = await manager.buildChatFacets(for: mixedText)
+    #expect(mixedFacets.count == 2)
   }
 
   // MARK: - iOS Composer Integration

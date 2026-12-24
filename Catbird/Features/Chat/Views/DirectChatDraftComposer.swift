@@ -12,6 +12,13 @@ extension ChatComposerCapabilities {
   }
 }
 
+/// Bridges SwiftUI mention-row taps to the mounted UIKit `ChatComposerView` without
+/// mutating SwiftUI state inside `updateUIView`.
+@MainActor
+private final class DirectChatDraftComposerBridge {
+  weak var composer: ChatComposerView?
+}
+
 /// The shared chat composer on the new one-to-one chat screen, so writing the first message
 /// looks and behaves exactly like writing in the conversation it creates — including
 /// `@handle` mention suggestions directly above the bar.
@@ -24,7 +31,7 @@ struct DirectChatDraftComposer: View {
   var onSend: (String) -> Void
 
   @State private var mentionSuggester: ChatMentionSuggester?
-  @State private var pendingSelection: ChatMentionCandidate?
+  @State private var composerBridge = DirectChatDraftComposerBridge()
 
   var body: some View {
     VStack(spacing: Space.xs) {
@@ -34,7 +41,7 @@ struct DirectChatDraftComposer: View {
           selectedIndex: suggester.selectedIndex,
           showsInChatBadge: suggester.showsInChatBadge,
           onSelect: { candidate in
-            pendingSelection = candidate
+            composerBridge.composer?.selectMentionCandidate(candidate)
           }
         )
         .padding(.horizontal, Space.md)
@@ -46,7 +53,7 @@ struct DirectChatDraftComposer: View {
         kind: kind,
         isSendBlocked: isSendBlocked,
         mentionSuggester: mentionSuggester,
-        pendingSelection: $pendingSelection,
+        bridge: composerBridge,
         onSend: onSend
       )
     }
@@ -91,7 +98,7 @@ private struct DirectChatDraftComposerRepresentable: UIViewRepresentable {
   let kind: ChatConversationKind
   let isSendBlocked: Bool
   let mentionSuggester: ChatMentionSuggester?
-  @Binding var pendingSelection: ChatMentionCandidate?
+  let bridge: DirectChatDraftComposerBridge
   var onSend: (String) -> Void
   @Environment(\.fontManager) private var fontManager
 
@@ -107,11 +114,13 @@ private struct DirectChatDraftComposerRepresentable: UIViewRepresentable {
     composer.textView.accessibilityIdentifier = "directChatDraft.composer.text"
     composer.sendButton.accessibilityIdentifier = "directChatDraft.send"
     composer.attachExternalMentionSuggester(mentionSuggester)
+    bridge.composer = composer
     return composer
   }
 
   func updateUIView(_ composer: ChatComposerView, context: Context) {
     context.coordinator.parent = self
+    bridge.composer = composer
     composer.attachExternalMentionSuggester(mentionSuggester)
     let capabilities = ChatComposerCapabilities.firstMessage(kind)
     if composer.capabilities != capabilities { composer.capabilities = capabilities }
@@ -119,10 +128,6 @@ private struct DirectChatDraftComposerRepresentable: UIViewRepresentable {
     if composer.isSendBlocked != isSendBlocked { composer.isSendBlocked = isSendBlocked }
     let placeholder = DirectChatDraftComposer.placeholder(for: kind)
     if composer.placeholderText != placeholder { composer.placeholderText = placeholder }
-    if let candidate = pendingSelection {
-      pendingSelection = nil
-      composer.selectMentionCandidate(candidate)
-    }
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatComposerView, context: Context) -> CGSize? {

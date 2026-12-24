@@ -1871,32 +1871,10 @@ final class ChatManager: StateInvalidationSubscriber {
 
     var facets: [AppBskyRichtextFacet] = MLSInviteLinkDefaults.linkFacets(in: text)
 
-    // --- Link facets (via NSDataDetector) ---
-    if let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-      let nsText = text as NSString
-      let linkMatches = linkDetector.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
-      for match in linkMatches {
-        guard let url = match.url,
-              let swiftRange = Range(match.range, in: text) else { continue }
-        let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
-        let byteEnd = byteStart + text[swiftRange].utf8.count
-        let overlapsExistingLink = facets.contains { existing in
-          !(byteEnd <= existing.index.byteStart || byteStart >= existing.index.byteEnd)
-        }
-        guard !overlapsExistingLink else { continue }
-        // Ensure the URI has a scheme
-        var uriString = url.absoluteString
-        if url.scheme == nil {
-          uriString = "https://\(uriString)"
-        }
-        let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
-        let link = AppBskyRichtextFacet.Link(uri: URI(uriString: uriString))
-        let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetLink(link)
-        facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
-      }
-    }
-
     // --- Mention facets (@handle) ---
+    // Resolve mentions BEFORE NSDataDetector link detection so custom-domain handles
+    // (e.g. `@alice.com`, `@bob.dev`) are emitted strictly as Mention facets rather than
+    // producing overlapping Link + Mention facets on the same byte range.
     let mentionPattern = #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#
     if let regex = try? NSRegularExpression(pattern: mentionPattern, options: []) {
       let ns = text as NSString
@@ -1907,6 +1885,13 @@ final class ChatManager: StateInvalidationSubscriber {
         let handleRange = m.range(at: 1)
         guard let swiftRange = Range(handleRange, in: text),
               let fullSwiftRange = Range(fullRange, in: text) else { continue }
+        let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
+        let byteEnd = byteStart + text[fullSwiftRange].utf8.count
+        let overlapsExistingFacet = facets.contains { existing in
+          !(byteEnd <= existing.index.byteStart || byteStart >= existing.index.byteEnd)
+        }
+        guard !overlapsExistingFacet else { continue }
+
         let handle = String(text[swiftRange])
 
         var resolvedDID: DID? = cachedMentionDID(for: handle, convoId: convoId)
@@ -1944,13 +1929,36 @@ final class ChatManager: StateInvalidationSubscriber {
         }
 
         if let resolvedDID {
-          let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
-          let byteEnd = byteStart + text[fullSwiftRange].utf8.count
           let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
           let mention = AppBskyRichtextFacet.Mention(did: resolvedDID)
           let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
           facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
         }
+      }
+    }
+
+    // --- Link facets (via NSDataDetector) ---
+    if let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+      let nsText = text as NSString
+      let linkMatches = linkDetector.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+      for match in linkMatches {
+        guard let url = match.url,
+              let swiftRange = Range(match.range, in: text) else { continue }
+        let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
+        let byteEnd = byteStart + text[swiftRange].utf8.count
+        let overlapsExistingFacet = facets.contains { existing in
+          !(byteEnd <= existing.index.byteStart || byteStart >= existing.index.byteEnd)
+        }
+        guard !overlapsExistingFacet else { continue }
+        // Ensure the URI has a scheme
+        var uriString = url.absoluteString
+        if url.scheme == nil {
+          uriString = "https://\(uriString)"
+        }
+        let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
+        let link = AppBskyRichtextFacet.Link(uri: URI(uriString: uriString))
+        let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetLink(link)
+        facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
       }
     }
 

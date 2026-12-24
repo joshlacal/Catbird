@@ -29,6 +29,7 @@ struct UnifiedInputBar: View {
   @State private var mentionSuggester: ChatMentionSuggester?
   @State private var textSelection: TextSelection?
   @State private var isApplyingMentionSelection = false
+  @State private var blurDismissTask: Task<Void, Never>?
 
   private var canSend: Bool {
     !isDisabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil)
@@ -99,6 +100,10 @@ struct UnifiedInputBar: View {
       guard !isApplyingMentionSelection, isFocused else { return }
       updateMentionQuery(for: text)
     }
+    .onDisappear {
+      blurDismissTask?.cancel()
+      blurDismissTask = nil
+    }
   }
 
   // MARK: - Input Row
@@ -124,10 +129,20 @@ struct UnifiedInputBar: View {
         .focused($isFocused)
         .onChange(of: isFocused) { _, focused in
           if focused {
+            blurDismissTask?.cancel()
+            blurDismissTask = nil
             onFocus?()
             updateMentionQuery(for: text)
           } else {
-            mentionSuggester?.dismiss(rememberCurrentQuery: false)
+            // Defer blur dismissal briefly so clicking a suggestion row on macOS
+            // (especially with Full Keyboard Access) never tears down the button
+            // between mouse-down and mouse-up.
+            blurDismissTask?.cancel()
+            blurDismissTask = Task { @MainActor in
+              try? await Task.sleep(for: .milliseconds(150))
+              guard !Task.isCancelled, !isFocused else { return }
+              mentionSuggester?.dismiss(rememberCurrentQuery: false)
+            }
           }
         }
         .disabled(isDisabled)
@@ -348,6 +363,8 @@ struct UnifiedInputBar: View {
   }
 
   private func acceptSelectedMention() {
+    blurDismissTask?.cancel()
+    blurDismissTask = nil
     guard let suggester = mentionSuggester,
       let result = suggester.acceptSelected(in: text)
     else { return }
@@ -355,6 +372,8 @@ struct UnifiedInputBar: View {
   }
 
   private func applyMentionCandidate(_ candidate: ChatMentionCandidate) {
+    blurDismissTask?.cancel()
+    blurDismissTask = nil
     guard let suggester = mentionSuggester,
       let result = suggester.selectCandidate(candidate, in: text)
     else { return }
