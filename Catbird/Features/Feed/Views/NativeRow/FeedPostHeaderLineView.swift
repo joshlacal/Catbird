@@ -201,6 +201,10 @@ final class FeedPostHeaderLineView: UIView {
       if badgeView.isHidden { badgeView.isHidden = false }
         hasBadge = true
       } else {
+        if badgeView.image != nil {
+          badgeView.image = nil
+          badgeKind = nil
+        }
         if badgeView.accessibilityLabel != nil { badgeView.accessibilityLabel = nil }
         if badgeView.isAccessibilityElement { badgeView.isAccessibilityElement = false }
         if !badgeView.isHidden { badgeView.isHidden = true }
