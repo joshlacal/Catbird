@@ -1441,6 +1441,7 @@
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
+					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
 					TestRequirements.swift,
@@ -1467,6 +1468,7 @@
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
+					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
 					NativeArchiveMockNetwork.swift,
 					TestRequirements.swift,
