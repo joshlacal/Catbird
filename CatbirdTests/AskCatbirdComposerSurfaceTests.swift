@@ -5,23 +5,28 @@
   @testable import Catbird
 
   @MainActor
-  @Suite("Ask Catbird composer surface")
+  @Suite("Ask Catbird composer surface", .serialized)
   struct AskCatbirdComposerSurfaceTests {
     @Test("Proposal hint renders on a backed surface only when an unresolved proposal exists")
     func proposalHintSurfaceVisibility() async throws {
+      let restore = AppAccessibility.enable()
+      defer { restore() }
       let windowScene = try await activeWindowScene()
-      let shown = try await proposalHintView(hasUnresolvedProposal: true, in: windowScene)
-      #expect(shown != nil)
-      #expect((shown?.bounds.height ?? 0) > 0)
 
-      let hidden = try await proposalHintView(hasUnresolvedProposal: false, in: windowScene)
-      #expect(hidden == nil)
+      let shownElements = try await composerElements(hasUnresolvedProposal: true, in: windowScene)
+      let shownHint = try #require(shownElements.first { $0.identifier == "ask-catbird-proposal-hint" })
+      #expect(shownHint.frame.height > 0)
+      #expect(shownHint.frame.width > 0)
+
+      let hiddenElements = try await composerElements(hasUnresolvedProposal: false, in: windowScene)
+      #expect(hiddenElements.contains { $0.identifier == "ask-catbird-input" })
+      #expect(!hiddenElements.contains { $0.identifier == "ask-catbird-proposal-hint" })
     }
 
-    private func proposalHintView(
+    private func composerElements(
       hasUnresolvedProposal: Bool,
       in windowScene: UIWindowScene
-    ) async throws -> UIView? {
+    ) async throws -> [AppAccessibility.Element] {
       let composer = AskCatbirdComposer(
         text: .constant(""),
         attachedCandidates: [],
@@ -41,22 +46,14 @@
         window.rootViewController = nil
       }
 
-      for _ in 0..<20 {
-        window.layoutIfNeeded()
-        if let match = descendants(of: host.view).first(where: {
-          $0.accessibilityIdentifier == "ask-catbird-proposal-hint"
-        }) {
-          return match
-        }
-        if !hasUnresolvedProposal {
-          let composerFound = descendants(of: host.view).contains {
-            $0.accessibilityIdentifier == "ask-catbird-composer"
-          }
-          if composerFound { return nil }
-        }
-        try await Task.sleep(for: .milliseconds(50))
-      }
-      return nil
+      let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+      var elements: [AppAccessibility.Element] = []
+      repeat {
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(25))
+        elements = AppAccessibility.elements(in: host.view)
+      } while !elements.contains(where: { $0.identifier == "ask-catbird-input" }) && ContinuousClock.now < deadline
+      return elements
     }
 
     private func activeWindowScene() async throws -> UIWindowScene {
@@ -66,10 +63,6 @@
         if scene == nil { try await Task.sleep(for: .milliseconds(100)) }
       }
       return try #require(scene)
-    }
-
-    private func descendants(of view: UIView) -> [UIView] {
-      view.subviews + view.subviews.flatMap(descendants(of:))
     }
   }
 #endif
