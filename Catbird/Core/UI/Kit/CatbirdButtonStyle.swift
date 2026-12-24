@@ -176,6 +176,29 @@ extension ButtonStyle where Self == CatbirdButtonStyle {
   }
 }
 
+/// Sets a symbol beside a title that wraps. Inside a list, a `Label` takes on the list's own
+/// layout, which draws a wrapped title too narrow and drops the end of the line.
+private struct CatbirdWrappingLabel: ViewModifier {
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    if isActive {
+      content.labelStyle(SymbolBesideTitle())
+    } else {
+      content
+    }
+  }
+
+  private struct SymbolBesideTitle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: Space.sm) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+}
+
 private struct CatbirdButtonBody: View {
   let configuration: ButtonStyleConfiguration
   let kind: CatbirdButtonKind
@@ -189,8 +212,15 @@ private struct CatbirdButtonBody: View {
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   private var increased: Bool { theme.isHighContrast || contrast == .increased }
+
+  /// A full-width label wraps once text is larger than the default size: one line would
+  /// cut long labels off, and the button already has the whole width to itself.
+  private var wrapsLabel: Bool {
+    kind == .onAccent || (fullWidth && dynamicTypeSize > .large)
+  }
 
   private var showsBorder: Bool {
     kind == .outline || (kind == .muted && (theme.isTrueBlack || increased))
@@ -209,8 +239,10 @@ private struct CatbirdButtonBody: View {
     let pressed = configuration.isPressed && !suppressPress
     configuration.label
       .appFont(size.textRole)
-      .lineLimit(kind == .onAccent ? nil : 1)
-      .minimumScaleFactor(kind == .onAccent ? 1 : 0.85)
+      .lineLimit(wrapsLabel ? nil : 1)
+      .minimumScaleFactor(wrapsLabel ? 1 : 0.85)
+      .multilineTextAlignment(.center)
+      .modifier(CatbirdWrappingLabel(isActive: wrapsLabel))
       .opacity(isLoading ? 0 : 1)
       .overlay {
         if isLoading {
@@ -220,7 +252,7 @@ private struct CatbirdButtonBody: View {
       .foregroundStyle(foreground)
       .padding(.leading, leadingAccessoryInset ? Space.sm : size.horizontalPadding)
       .padding(.trailing, size.horizontalPadding)
-      .padding(.vertical, kind == .onAccent ? Space.sm : .zero)
+      .padding(.vertical, wrapsLabel ? Space.sm : .zero)
       .frame(minHeight: size.height)
       .frame(maxWidth: fullWidth ? .infinity : nil)
       .background { background }

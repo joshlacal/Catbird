@@ -241,6 +241,8 @@ public struct TrendingVideosSection: View {
     HStack(alignment: .top, spacing: Space.sm) {
       AsyncProfileImage(
         url: post.author.finalAvatarURL(),
+        displayName: post.author.displayName,
+        handle: post.author.handle.description,
         size: authorAvatarSize,
         did: post.author.did.didString(),
         labels: post.author.labels

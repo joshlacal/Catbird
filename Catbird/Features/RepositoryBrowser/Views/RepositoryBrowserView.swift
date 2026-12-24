@@ -89,7 +89,7 @@ struct RepositoryBrowserView: View {
             if let viewModel = viewModel {
                 contentView(for: viewModel)
             } else {
-                ProgressView("Loading...")
+        ProgressView("Loading…")
                     .onAppear {
                         initializeViewModel()
                     }
@@ -288,7 +288,7 @@ struct RepositoryBrowserView: View {
                     HStack {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
-                        Text("Loading repositories...")
+            Text("Loading repositories…")
                             .foregroundStyle(.secondary)
                     }
                     .padding()

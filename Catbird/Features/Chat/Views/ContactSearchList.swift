@@ -336,7 +336,9 @@ struct ContactSearchList: View {
       retryMLSAvailabilityCheck(for: participant.id)
     } label: {
       HStack(spacing: Space.md) {
-        AsyncProfileImage(url: participant.avatarURL, size: AvatarSize.md)
+        AsyncProfileImage(
+          url: participant.avatarURL, displayName: participant.displayName, handle: participant.handle,
+          size: AvatarSize.md, did: participant.id)
         VStack(alignment: .leading, spacing: 4) {
           if let displayName = participant.displayName {
             Text(verbatim: displayName)

@@ -106,7 +106,7 @@ struct StorefrontFeedIcon: View {
         endPoint: .bottomTrailing
       )
       Text(String(feed.displayName.prefix(1)).uppercased())
-        .appFont(size: size * 0.42, weight: .bold, relativeTo: .headline)
+        .appFont(fixedSize: size * 0.42, weight: .bold)
         .foregroundStyle(.white)
     }
   }

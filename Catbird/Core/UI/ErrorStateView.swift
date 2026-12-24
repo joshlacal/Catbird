@@ -20,10 +20,15 @@ enum ErrorRecoveryActionMode: Equatable {
   }
 }
 
-/// Standardized error state view for consistent error handling across the app.
+/// The app's one failure screen: what went wrong, in a sentence, and the way to recover.
+/// It shares its text sizes and spacing with `CatbirdEmptyState`, without the bird.
 struct ErrorStateView: View {
   enum Style: Equatable {
+    /// Owns the whole screen, background included.
     case fullScreen
+    /// The full-screen layout without a background, for use over a list or a chat.
+    case overlay
+    /// An inline notice between other content.
     case compact
   }
 
@@ -33,9 +38,9 @@ struct ErrorStateView: View {
   @State private var isSigningIn = false
   let error: Error?
   let title: String?
-  let context: String
   let action: String?
   let messageOverride: String?
+  let systemImage: String?
   let style: Style
   let retryAction: (() -> Void)?
   let signInAction: (() -> Void)?
@@ -43,7 +48,6 @@ struct ErrorStateView: View {
   init(
     error: Error,
     title: String? = nil,
-    context: String = "",
     action: String? = nil,
     style: Style = .fullScreen,
     retryAction: (() -> Void)? = nil,
@@ -51,9 +55,9 @@ struct ErrorStateView: View {
   ) {
     self.error = error
     self.title = title
-    self.context = context
     self.action = action
     self.messageOverride = nil
+    self.systemImage = nil
     self.style = style
     self.retryAction = retryAction
     self.signInAction = signInAction
@@ -62,15 +66,16 @@ struct ErrorStateView: View {
   init(
     message: String,
     title: String? = nil,
+    systemImage: String? = nil,
     style: Style = .compact,
     retryAction: (() -> Void)? = nil,
     signInAction: (() -> Void)? = nil
   ) {
     self.error = nil
     self.title = title
-    self.context = ""
     self.action = nil
     self.messageOverride = message
+    self.systemImage = systemImage
     self.style = style
     self.retryAction = retryAction
     self.signInAction = signInAction
@@ -79,46 +84,45 @@ struct ErrorStateView: View {
   var body: some View {
     switch style {
     case .fullScreen:
-      fullScreenBody
+      screenBody
+        .background(theme.surface(.canvas))
+        .accessibilityElement(children: .contain)
+    case .overlay:
+      screenBody
+        .accessibilityElement(children: .contain)
     case .compact:
       compactBody
     }
   }
 
-  private var fullScreenBody: some View {
+  private var screenBody: some View {
     VStack(spacing: Space.lg) {
-      Image(systemName: "exclamationmark.triangle.fill")
-        .catbirdSymbol(.hero)
-        .foregroundStyle(theme.semantic(.warning))
-        .accessibilityHidden(true)
+      // Only the buttons take touches, so the view can sit over a scrolling surface
+      // without swallowing its gestures.
+      VStack(spacing: Space.lg) {
+        Image(systemName: resolvedSymbol)
+          .catbirdSymbol(.hero)
+          .foregroundStyle(theme.semantic(.warning))
+          .accessibilityHidden(true)
 
-      Text(resolvedTitle)
-        .appFont(AppTextRole.title2)
-        .foregroundStyle(theme.text(.primary))
-        .multilineTextAlignment(.center)
-        .accessibilityAddTraits(.isHeader)
+        VStack(spacing: Space.sm) {
+          Text(resolvedTitle)
+            .appFont(AppTextRole.title3.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+            .accessibilityAddTraits(.isHeader)
 
-      VStack(spacing: Space.sm) {
-        if !context.isEmpty {
-          Text(context)
+          Text(resolvedDescription)
             .appFont(AppTextRole.body)
             .foregroundStyle(theme.text(.secondary))
-            .multilineTextAlignment(.center)
         }
-
-        Text(resolvedDescription)
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
-          .multilineTextAlignment(.center)
-          .padding(.horizontal, Space.lg)
+        .multilineTextAlignment(.center)
       }
+      .allowsHitTesting(false)
 
       actionButtons
     }
-    .padding(Space.xxl)
+    .padding(Space.x3l)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(theme.surface(.canvas))
-    .accessibilityElement(children: .contain)
   }
 
   private var compactBody: some View {
@@ -187,14 +191,14 @@ struct ErrorStateView: View {
           performSignIn()
         }
         .disabled(isSigningIn)
-        .buttonStyle(.catbird(.primary, size: .lg, isLoading: isSigningIn))
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
 
         if let retryAction {
           Button("Try Again") {
             retryAction()
           }
           .disabled(isSigningIn)
-          .buttonStyle(.catbird(.tonal, size: .lg))
+          .buttonStyle(.catbird(.tonal, size: .md))
         }
       }
     case .signInOnly:
@@ -202,13 +206,13 @@ struct ErrorStateView: View {
         performSignIn()
       }
       .disabled(isSigningIn)
-      .buttonStyle(.catbird(.primary, size: .lg, isLoading: isSigningIn))
+      .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
     case .retryOnly:
       if let retryAction {
         Button("Try Again") {
           retryAction()
         }
-        .buttonStyle(.catbird(.primary, size: .lg))
+        .buttonStyle(.catbird(.primary, size: .md))
       }
     case .none:
       EmptyView()
@@ -236,6 +240,17 @@ struct ErrorStateView: View {
 
   // MARK: - Computed Properties
 
+  /// A connection problem looks like one; everything else shares the warning triangle.
+  var resolvedSymbol: String {
+    if let systemImage {
+      return systemImage
+    }
+    if let error, UserFacingError.kind(of: error) == .offline {
+      return "wifi.exclamationmark"
+    }
+    return "exclamationmark.triangle.fill"
+  }
+
   var resolvedTitle: String {
     if let title, !title.isEmpty {
       return title
@@ -258,6 +273,10 @@ struct ErrorStateView: View {
           localized: "Couldn’t \(action). Try again.",
           comment: "Fallback error state explanation when error maps to nil."
         )
+    }
+    // Errors that carry copy written for people keep it, as they do when an action is named.
+    if let description = (error as? any UserFacingLocalizedError)?.errorDescription, !description.isEmpty {
+      return description
     }
     switch UserFacingError.kind(of: error) {
     case .offline:
@@ -374,8 +393,10 @@ extension ErrorStateView {
   /// Create an error view for network errors
   static func networkError(retryAction: @escaping () -> Void) -> ErrorStateView {
     ErrorStateView(
-      error: NetworkError.connectionFailed,
-      context: String(localized: "Please check your internet connection and try again.", comment: "Network error context message."),
+      message: String(
+        localized: "Please check your internet connection and try again.", comment: "Network error context message."),
+      systemImage: "wifi.exclamationmark",
+      style: .fullScreen,
       retryAction: retryAction
     )
   }
@@ -387,7 +408,6 @@ extension ErrorStateView {
   ) -> ErrorStateView {
     ErrorStateView(
       error: AuthenticationError.sessionExpired,
-      context: String(localized: "Your session has expired. Please log in again.", comment: "Authentication error context message."),
       retryAction: retryAction,
       signInAction: signInAction
     )
@@ -458,5 +478,5 @@ enum AuthenticationError: LocalizedError {
 }
 
 #Preview("Loading State") {
-  LoadingStateView(message: "Loading your timeline...")
+  LoadingStateView(message: "Loading your timeline…")
 }

@@ -1,4 +1,3 @@
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -667,23 +666,14 @@ private struct ThreadMainPostHeader: View {
           ModeratedAvatarPlaceholder(size: ThreadViewMainPostView.avatarSize)
             .contentShape(Circle())
         } else {
-          LazyImage(url: post.value.author.finalAvatarURL()) { state in
-            if let image = state.image {
-              image
-                .resizable()
-                .aspectRatio(1, contentMode: .fill)
-                .frame(width: ThreadViewMainPostView.avatarSize, height: ThreadViewMainPostView.avatarSize)
-                .clipShape(Circle())
-                .contentShape(Circle())
-            } else {
-              Image(systemName: "person.circle.fill")
-                .resizable()
-                .scaledToFit()
-                .frame(width: ThreadViewMainPostView.avatarSize, height: ThreadViewMainPostView.avatarSize)
-                .foregroundColor(.gray)
-                .contentShape(Circle())
-            }
-          }
+          CatbirdAvatar(
+            url: post.value.author.finalAvatarURL(),
+            displayName: post.value.author.displayName,
+            handle: post.value.author.handle.description,
+            size: ThreadViewMainPostView.avatarSize,
+            did: post.value.author.did.didString()
+          )
+          .contentShape(Circle())
         }
       }
       .onTapGesture {

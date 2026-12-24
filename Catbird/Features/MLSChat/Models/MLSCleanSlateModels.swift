@@ -1915,7 +1915,10 @@ struct ParticipantRow: View {
         ZStack(alignment: .bottomTrailing) {
           AsyncProfileImage(
             url: participant.avatarURL,
-            size: AvatarSize.md
+            displayName: participant.displayName,
+            handle: participant.handle,
+            size: AvatarSize.md,
+            did: participant.id
           )
 
           if showsEncryptionBadge && isMLSAvailable {
@@ -1985,7 +1988,10 @@ struct ParticipantChip: View {
     HStack(spacing: Space.xs) {
       AsyncProfileImage(
         url: participant.avatarURL,
-        size: AvatarSize.xs
+        displayName: participant.displayName,
+        handle: participant.handle,
+        size: AvatarSize.xs,
+        did: participant.id
       )
 
       Text(participant.displayName ?? participant.handle)
@@ -2024,7 +2030,10 @@ struct SelectedParticipantsSummaryList: View {
           HStack(spacing: Space.md) {
             AsyncProfileImage(
               url: participant.avatarURL,
-              size: AvatarSize.sm
+              displayName: participant.displayName,
+              handle: participant.handle,
+              size: AvatarSize.sm,
+              did: participant.id
             )
 
             VStack(alignment: .leading, spacing: 2) {

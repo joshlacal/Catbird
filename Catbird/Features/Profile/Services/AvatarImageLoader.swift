@@ -53,7 +53,7 @@ final class AvatarImageLoader: Sendable {
   private static let defaultDisplayScale: CGFloat = 2.0
   private let taskStore = AvatarTaskStore()
   private let maxRetryAttempts = 3
-  private let baseBackoffNanoseconds: UInt64 = 200_000_000 // 0.2s
+  private let baseBackoffNanoseconds: UInt64 = 200_000_000  // 0.2s
   private let logger = Logger(subsystem: "blue.catbird", category: "AvatarImageLoader")
 
   func clearCache() {
@@ -75,11 +75,13 @@ final class AvatarImageLoader: Sendable {
   }
 
   private func fetchImage(from url: URL, size: CGFloat) async throws -> PlatformImage? {
-    guard let request = CatbirdAvatar.resizedRequest(
-      for: url,
-      sizeInPoints: size,
-      displayScale: Self.defaultDisplayScale
-    ) else {
+    guard
+      let request = CatbirdAvatar.resizedRequest(
+        for: url,
+        sizeInPoints: size,
+        displayScale: Self.defaultDisplayScale
+      )
+    else {
       return nil
     }
     let image = try await ImageLoadingManager.shared.pipeline.image(for: request)
@@ -103,12 +105,12 @@ final class AvatarImageLoader: Sendable {
   /// memory cache without starting a network load.
   func cachedAvatar(did: String?, avatarURL: URL?, size: CGFloat = 24) -> PlatformImage? {
     guard let avatarURL,
-          let request = CatbirdAvatar.resizedRequest(
-            for: avatarURL,
-            sizeInPoints: size,
-            displayScale: Self.defaultDisplayScale
-          ),
-          let cached = ImageLoadingManager.cachedImage(for: request)
+      let request = CatbirdAvatar.resizedRequest(
+        for: avatarURL,
+        sizeInPoints: size,
+        displayScale: Self.defaultDisplayScale
+      ),
+      let cached = ImageLoadingManager.cachedImage(for: request)
     else {
       return nil
     }
@@ -196,40 +198,67 @@ final class AvatarImageLoader: Sendable {
 public struct AvatarView: View {
   let did: String?
   let client: ATProtoClient?
+  let displayName: String?
+  let handle: String?
   let size: CGFloat
   let avatarURL: URL?
   let labels: [ComAtprotoLabelDefs.Label]?
 
   @State private var resolvedURL: URL?
+  /// The account `resolvedURL` belongs to, set once its lookup finished with or without a photo.
+  @State private var lookedUpDID: String?
 
   public init(
     did: String?,
     client: ATProtoClient?,
+    displayName: String? = nil,
+    handle: String? = nil,
     size: CGFloat = 24,
     avatarURL: URL? = nil,
     labels: [ComAtprotoLabelDefs.Label]? = nil
   ) {
     self.did = did
     self.client = client
+    self.displayName = displayName
+    self.handle = handle
     self.size = size
     self.avatarURL = avatarURL
     self.labels = labels
   }
 
   public var body: some View {
-    CatbirdAvatar(
-      url: avatarURL ?? resolvedURL,
-      size: size,
-      shape: .circle,
-      did: did,
-      labels: labels
-    )
+    Group {
+      if isLookingUpURL {
+        CatbirdAvatarLoadingFill()
+          .frame(width: size, height: size)
+          .clipShape(Circle())
+      } else {
+        CatbirdAvatar(
+          url: avatarURL ?? resolvedURL,
+          displayName: displayName,
+          handle: handle,
+          size: size,
+          shape: .circle,
+          did: did,
+          labels: labels
+        )
+      }
+    }
     .task(id: "\(did ?? ""):\(avatarURL?.absoluteString ?? "")") {
       guard avatarURL == nil, let did, let client else {
         resolvedURL = nil
         return
       }
-      resolvedURL = await AvatarImageLoader.shared.resolveAvatarURL(for: did, client: client)
+      if lookedUpDID != did { resolvedURL = nil }
+      let url = await AvatarImageLoader.shared.resolveAvatarURL(for: did, client: client)
+      guard !Task.isCancelled else { return }
+      resolvedURL = url
+      lookedUpDID = did
     }
+  }
+
+  /// Whether there may still be a photo, so the initial would only flash before it.
+  private var isLookingUpURL: Bool {
+    avatarURL == nil && resolvedURL == nil && did != nil && client != nil && lookedUpDID != did
   }
 }
