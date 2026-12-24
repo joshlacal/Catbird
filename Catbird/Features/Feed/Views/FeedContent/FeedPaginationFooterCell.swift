@@ -12,9 +12,8 @@ import UIKit
 /// cell, and all are kept: a later state change only shows and hides them. Frames are set by hand
 /// from measured sizes, without Auto Layout, and the self-sizing height is the computed layout's.
 ///
-/// The text follows the app's font settings through `AppUIFont`, as `appFont` styled the hosted
-/// footer's text. The button and the spinner follow the content size category the way the hosted
-/// `Button` and `ProgressView` did.
+  /// The labels and the retry action use the reader's Catbird font. Only the spinner
+  /// follows the system content size category directly, as the hosted ProgressView did.
 final class FeedPaginationFooterCell: UICollectionViewCell {
   /// The feed registers this cell by reuse identifier rather than with a `CellRegistration`: a
   /// registration bridges its item to Objective-C on every dequeue, and the first bridge of a
@@ -68,6 +67,9 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   override init(frame: CGRect) {
     var configuration = UIButton.Configuration.bordered()
     configuration.title = Self.retryTitle
+      configuration.cornerStyle = .capsule
+      let inset = CatbirdButtonSize.md.horizontalPadding
+      configuration.contentInsets = NSDirectionalEdgeInsets(top: .zero, leading: inset, bottom: .zero, trailing: inset)
     retryButton = RetryButton(configuration: configuration)
     super.init(frame: frame)
     // A container: VoiceOver reads only the current state's elements (`accessibilityElements`).
@@ -198,6 +200,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     let kerning: CGFloat = fontManager.letterSpacingValue
     if state == .failed, let failureLabel, failureTextKey != key {
       failureTextKey = key
+        styleRetry(using: fontManager, boldText: boldText, kerning: kerning)
         let font = AppUIFont.font(
           fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
         failureLabel.attributedText = Self.styled(
@@ -215,6 +218,21 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     }
     return false
   }
+
+    // Keep the native cell in step with the medium Catbird button in post lists.
+    private func styleRetry(using fonts: FontManager, boldText: Bool, kerning: CGFloat) {
+      traitCollection.performAsCurrent {
+        let font = AppUIFont.font(
+          fonts, size: Typography.Size.subheadline, weight: .semibold, textStyle: .subheadline, boldText: boldText)
+        let transformer = UIConfigurationTextAttributesTransformer { attributes in
+          var styled = attributes
+          styled.font = font
+          styled.kern = kerning
+          return styled
+        }
+        retryButton.configuration?.titleTextAttributesTransformer = transformer
+      }
+    }
 
   private static func styled(
     _ string: String, font: UIFont, kerning: CGFloat, lineSpacing: CGFloat,
@@ -336,7 +354,8 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       let text = textSize(failureLabel, width: width, scale: scale)
       let fitted = retryButton.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
       let button = CGSize(
-        width: min(width, Self.pixelCeil(fitted.width, scale: scale)), height: Self.pixelCeil(fitted.height, scale: scale))
+          width: min(width, max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.width, scale: scale))),
+          height: max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.height, scale: scale)))
       let buttonY = top + text.height + Self.failureSpacing
       layout.failureFrame = centered(text, y: top)
       layout.retryFrame = centered(button, y: buttonY)

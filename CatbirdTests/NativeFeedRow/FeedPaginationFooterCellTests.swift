@@ -8,8 +8,8 @@ import UIKit
 
 // MARK: - Hosted Reference
 
-/// The SwiftUI footer the feed hosted before `FeedPaginationFooterCell` replaced it, copied
-/// unchanged as the reference the native cell must match.
+  /// The former hosted footer with today's post-list retry style. Check the same
+  /// message placement and sizing against the button used in PostListPaginationFooterView.
 private struct HostedFooterReference: View {
   let state: FeedPaginationFooterState
   let onRetry: () -> Void
@@ -27,7 +27,7 @@ private struct HostedFooterReference: View {
             .foregroundStyle(Color.secondary)
             .multilineTextAlignment(.center)
           Button("Try Again", action: onRetry)
-            .buttonStyle(.bordered)
+              .buttonStyle(.catbird(.tonal))
         }
       case .end:
         Text("You’re all caught up")
@@ -498,14 +498,50 @@ struct FeedPaginationFooterCellTests {
       cell.layoutIfNeeded()
       let ax3Frame = try #require(Self.nativeFrames(cell)[state == .loading ? "spinner" : "retry"])
       #expect(ax3Height > largeHeight, "\(state): \(largeHeight) -> \(ax3Height)")
-      #expect(ax3Frame.height > largeFrame.height, "\(state): \(largeFrame) -> \(ax3Frame)")
+        if state == .failed {
+          // The minimum touch height can be taller than the text in both sizes.
+          #expect(largeFrame.height >= ControlHeight.minHitTarget)
+          #expect(ax3Frame.height >= largeFrame.height)
+          #expect(ax3Frame.width > largeFrame.width)
+        } else {
+          #expect(ax3Frame.height > largeFrame.height, "\(state): \(largeFrame) -> \(ax3Frame)")
+        }
       #expect(abs(ax3Height - (ax3Frame.maxY + FeedPaginationFooterCell.verticalPadding)) < 0.001)
     }
   }
 
   // MARK: Retry
 
-  @MainActor
+    @Test("A reused retry button follows the reader's design, weight and size")
+    func retryTypography() throws {
+      let fonts = FontManager()
+      let size = Self.sizes[0]
+      let cell = nativeFooter(.failed, size: size, fontManager: fonts)
+      let retry = cell.retryButton
+      func displayedFont() -> UIFont? {
+        retry.titleLabel?.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+          ?? retry.titleLabel?.font
+      }
+      let original = try #require(displayedFont())
+      let initialWidth = retry.frame.width
+      fonts.fontStyle = "serif"
+      fonts.fontSize = "extraLarge"
+      fonts.effectiveBoldText = true
+      cell.configure(state: .failed, fontManager: fonts, onRetry: {})
+      cell.frame.size.height = cell.preferredLayoutAttributesFitting(attributes(width: size.width)).size.height
+      cell.layoutIfNeeded()
+
+      let expected = AppUIFont.font(
+        fonts, size: Typography.Size.subheadline, weight: .semibold, textStyle: .subheadline)
+      #expect(retry === cell.retryButton)
+      #expect(displayedFont() == expected)
+      #expect(expected.pointSize > original.pointSize)
+      #expect(retry.frame.width > initialWidth)
+      #expect(retry.frame.height >= ControlHeight.minHitTarget)
+      #expect(cell.bounds.contains(retry.frame))
+    }
+
+    @MainActor
   private final class Counter {
     var count = 0
   }
