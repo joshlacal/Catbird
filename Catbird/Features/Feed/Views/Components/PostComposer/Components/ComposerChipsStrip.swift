@@ -122,7 +122,7 @@ struct ComposerChipsStrip: View {
       hasLanguageSuggestion: showsLanguageSuggestion
     ) {
       ScrollView(.horizontal) {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
           ForEach(outlineTags, id: \.self) { tag in
             removableChip(
               text: "#\(tag)",
@@ -176,7 +176,7 @@ struct ComposerChipsStrip: View {
             .accessibilityLabel(Text("Set language to \(suggestedDisplayName)", comment: "Accessibility label for suggested post language chip"))
           }
         }
-        .padding(.horizontal, 1)
+        .padding(.horizontal, Space.xs)
       }
       .scrollIndicators(.hidden)
     }
@@ -187,24 +187,14 @@ struct ComposerChipsStrip: View {
     accessibilityLabel: String,
     onRemove: @escaping () -> Void
   ) -> some View {
-    HStack(spacing: 4) {
-      Text(text)
-        .appFont(AppTextRole.caption)
-        .fontWeight(.medium)
-      Button(action: onRemove) {
-        Image(systemName: "xmark.circle.fill")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
-          .contentShape(Rectangle().inset(by: -6))
-      }
-      .accessibilityLabel(Text("Remove \(accessibilityLabel)", comment: "Accessibility label for button that removes a composer chip"))
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 5)
-    .catbirdGlass(.regular)
-    .foregroundStyle(.secondary)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(accessibilityLabel)
+    CatbirdChip(
+      title: Text(verbatim: text),
+      systemImage: "xmark.circle.fill",
+      size: .sm,
+      action: onRemove
+    )
+    .accessibilityLabel(
+      Text("Remove \(accessibilityLabel)", comment: "Accessibility label for button that removes a composer chip"))
   }
 
   private func tappableChip(
