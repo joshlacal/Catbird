@@ -274,9 +274,8 @@ struct ActionButtonsView: View {
         shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
       },
       copyLink: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare,
-          let url = PostSharePolicy.publicLink(for: postBox.value)
-        else { return }
+        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+        guard let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
         PostShareDestination.copyLink(url, appState: appState)
       },
         canShareImage: {
