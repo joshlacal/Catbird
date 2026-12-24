@@ -300,7 +300,7 @@ struct NotificationsView: View {
           }
         }
       } label: {
-        Image(systemName: "gearshape").imageScale(.medium).platformToolbarHitTarget()
+        Image(systemName: "gearshape").imageScale(.medium).macOSHitTarget()
       }
       .platformToolbarMenu()
       .accessibilityLabel("Notification Options")

@@ -193,10 +193,9 @@ extension View {
   }
 
   @ViewBuilder
-  func platformToolbarHitTarget() -> some View {
+  func macOSHitTarget() -> some View {
     #if os(macOS)
-      frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-        .contentShape(Rectangle())
+      catbirdMinHitTarget()
     #else
       self
     #endif

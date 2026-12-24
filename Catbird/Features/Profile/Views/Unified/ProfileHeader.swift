@@ -905,20 +905,20 @@ struct ProfileHeader: View {
         }
     }
 
-    private func profileStatistic(count: Int, title: LocalizedStringResource) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                profileStatisticText(count: count, title: title)
-            }
-            .fixedSize(horizontal: true, vertical: true)
+  private func profileStatistic(count: Int, title: LocalizedStringResource) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        profileStatisticText(count: count, title: title)
+      }
+      .fixedSize(horizontal: true, vertical: true)
 
-            VStack(alignment: .leading, spacing: 4) {
-                profileStatisticText(count: count, title: title)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
+      VStack(alignment: .leading, spacing: 4) {
+        profileStatisticText(count: count, title: title)
+      }
+      .fixedSize(horizontal: false, vertical: true)
     }
+    .macOSHitTarget().accessibilityElement(children: .combine)
+  }
 
     @ViewBuilder
     private func profileStatisticText(count: Int, title: LocalizedStringResource) -> some View {

@@ -848,7 +848,7 @@ struct RefinedSearchView: View {
         Label("Reset Search", systemImage: "arrow.counterclockwise")
       }
     } label: {
-      Image(systemName: "ellipsis").platformToolbarHitTarget()
+      Image(systemName: "ellipsis").macOSHitTarget()
     }
     .accessibilityLabel("Search options")
   }

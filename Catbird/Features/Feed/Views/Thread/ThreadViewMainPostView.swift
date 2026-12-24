@@ -639,7 +639,12 @@ private struct ThreadMainPostHeader: View {
     HStack(alignment: .center, spacing: 0) {
       authorAvatarColumn
 
-      authorNameAndHandle
+      #if os(macOS)
+        Button(action: openProfile) { authorNameAndHandle.catbirdMinHitTarget() }
+          .buttonStyle(.plain)
+      #else
+        authorNameAndHandle.onTapGesture(perform: openProfile)
+      #endif
       Spacer()
 
       if let opThreadPostIndex, let opThreadPostCount {
@@ -658,6 +663,10 @@ private struct ThreadMainPostHeader: View {
     }
     .frame(minHeight: 60, alignment: .center)
     .padding(.bottom, 3)
+  }
+
+  private func openProfile() {
+    path.append(NavigationDestination.profile(post.value.author.did.didString()))
   }
 
   private var authorAvatarColumn: some View {
@@ -686,12 +695,9 @@ private struct ThreadMainPostHeader: View {
           }
         }
       }
-      .onTapGesture {
-        path.append(NavigationDestination.profile(post.value.author.did.didString()))
-      }
-      // The name and handle beside it already open the profile for VoiceOver
+      .onTapGesture(perform: openProfile)
+      // The name and handle beside it already open the profile for VoiceOver.
       .accessibilityHidden(true)
-
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .frame(width: ThreadViewMainPostView.avatarContainerWidth)
@@ -745,7 +751,6 @@ private struct ThreadMainPostHeader: View {
           .lineLimit(1)
           .truncationMode(.tail)
           .allowsTightening(true)
-
       }
       .padding(.bottom, 1)
       .transaction { $0.animation = nil }
@@ -754,11 +759,6 @@ private struct ThreadMainPostHeader: View {
     .padding(.leading, 3)
     .padding(.bottom, 4)
     .contentShape(Rectangle())
-    .onTapGesture {
-
-      path.append(NavigationDestination.profile(post.value.author.did.didString()))
-
-    }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
       isSelfDeclaredAutomated

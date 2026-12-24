@@ -984,7 +984,7 @@ struct UnifiedProfileView: View {
       }
       .disabled(signOutPreflight.isBusy)
     } label: {
-      Image(systemName: "ellipsis").platformToolbarHitTarget()
+      Image(systemName: "ellipsis").macOSHitTarget()
         .accessibilityLabel("More Options")
     }
   }
@@ -1156,7 +1156,7 @@ struct UnifiedProfileView: View {
         }
       }
     } label: {
-      Image(systemName: "ellipsis").platformToolbarHitTarget()
+      Image(systemName: "ellipsis").macOSHitTarget()
         .accessibilityLabel("More Options")
     }
   }

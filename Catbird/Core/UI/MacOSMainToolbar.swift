@@ -11,7 +11,7 @@
       ToolbarItem(placement: .primaryAction) {
         Button(action: actions.refreshActiveView) {
           Label("Refresh", systemImage: "arrow.clockwise")
-            .platformToolbarHitTarget()
+            .macOSHitTarget()
         }
         .help(Text("Refresh (⌘R)", comment: "Tooltip for the macOS toolbar refresh button."))
       }
@@ -20,7 +20,7 @@
           openWindow(id: "compose")
         } label: {
           Label("New Post", systemImage: "square.and.pencil")
-            .platformToolbarHitTarget()
+            .macOSHitTarget()
         }
         .help(Text("New Post (⌥⌘N)", comment: "Tooltip for the macOS toolbar compose button."))
       }
@@ -28,7 +28,7 @@
         ToolbarItem(placement: .primaryAction) {
           Button(action: actions.toggleAskCatbird) {
             Label("Ask Catbird", systemImage: "sparkles")
-              .platformToolbarHitTarget()
+              .macOSHitTarget()
           }
           .help(Text("Ask Catbird (⌘K)", comment: "Tooltip for the macOS toolbar Ask Catbird button."))
           .accessibilityIdentifier("macos.toolbar.askCatbird")

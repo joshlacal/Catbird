@@ -117,7 +117,7 @@ struct ThreadView: View {
           }
           .pickerStyle(.inline)
         } label: {
-          Image(systemName: "line.3.horizontal.decrease").platformToolbarHitTarget()
+          Image(systemName: "line.3.horizontal.decrease").macOSHitTarget()
         }
         .platformToolbarMenu().accessibilityLabel("Thread options")
       }
