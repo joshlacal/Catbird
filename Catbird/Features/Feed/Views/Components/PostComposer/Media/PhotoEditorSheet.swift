@@ -10,80 +10,80 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 
-/// Full-screen crop editor: the photo, a row of shapes to crop it to, and the actions.
-///
-/// The controls sit below the photo rather than over it, so they never cover a frame edge.
+  /// Full-screen crop editor: the photo, a row of shapes to crop it to, and the actions.
+  ///
+  /// The controls sit below the photo rather than over it, so they never cover a frame edge.
 struct PhotoEditorSheet: View {
   let image: UIImage
   let onComplete: (UIImage) -> Void
 
-  @Environment(\.dismiss) private var dismiss
-  @State private var model: PhotoCropModel
-  @State private var cropFailed = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: PhotoCropModel
+    @State private var cropFailed = false
 
-  init(image: UIImage, onComplete: @escaping (UIImage) -> Void) {
-    self.image = image
-    self.onComplete = onComplete
-    _model = State(initialValue: PhotoCropModel(imageSize: image.size))
-  }
-
-  var body: some View {
-    PhotoEditorContent(image: image, model: model) { cropped in
-      onComplete(cropped)
-      dismiss()
-    } onFailure: {
-      cropFailed = true
-    } onCancel: {
-      dismiss()
+    init(image: UIImage, onComplete: @escaping (UIImage) -> Void) {
+      self.image = image
+      self.onComplete = onComplete
+      _model = State(initialValue: PhotoCropModel(imageSize: image.size))
     }
-    .catbirdForcedDarkTheme()
-    .interactiveDismissDisabled(true)
-    // The status bar follows the app's appearance, so in light mode it is black on black here.
-    .statusBarHidden()
-    .alert("Couldn't Crop Photo", isPresented: $cropFailed) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text("Your photo hasn't changed. Try again, or tap Cancel to keep it as it is.")
+
+    var body: some View {
+      PhotoEditorContent(image: image, model: model) { cropped in
+        onComplete(cropped)
+        dismiss()
+      } onFailure: {
+        cropFailed = true
+      } onCancel: {
+        dismiss()
+      }
+      .catbirdForcedDarkTheme()
+      .interactiveDismissDisabled(true)
+      // The status bar follows the app's appearance, so in light mode it is black on black here.
+      .statusBarHidden()
+      .alert("Couldn't Crop Photo", isPresented: $cropFailed) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text("Your photo hasn't changed. Try again, or tap Cancel to keep it as it is.")
     }
   }
 }
 
-private struct PhotoEditorContent: View {
+  private struct PhotoEditorContent: View {
   let image: UIImage
-  let model: PhotoCropModel
+    let model: PhotoCropModel
   let onCrop: (UIImage) -> Void
-  let onFailure: () -> Void
+    let onFailure: () -> Void
   let onCancel: () -> Void
 
-  @Environment(\.catbirdTheme) private var theme
+    @Environment(\.catbirdTheme) private var theme
 
-  var body: some View {
-    VStack(spacing: Space.sm) {
-      PhotoCropCanvas(image: image, model: model, onCrop: onCrop, onFailure: onFailure)
-      PhotoCropShapeStrip(image: image, model: model)
-      actions
+    var body: some View {
+      VStack(spacing: Space.sm) {
+        PhotoCropCanvas(image: image, model: model, onCrop: onCrop, onFailure: onFailure)
+        PhotoCropShapeStrip(image: image, model: model)
+        actions
     }
-    .padding(.bottom, Space.sm)
-    .background { theme.surface(.canvas).ignoresSafeArea() }
-  }
+      .padding(.bottom, Space.sm)
+      .background { theme.surface(.canvas).ignoresSafeArea() }
+    }
 
-  private var actions: some View {
-    HStack(spacing: Space.sm) {
-      Button("Cancel", action: onCancel)
-        .buttonStyle(.catbird(.glass, size: .md))
-      Spacer(minLength: 0)
-      CatbirdIconButton(systemImage: "rotate.left", label: "Rotate Left", style: .glass) {
-        model.rotate()
-      }
-      CatbirdIconButton(systemImage: "arrow.counterclockwise", label: "Reset Crop", style: .glass) {
-        model.reset()
-      }
-      .disabled(!model.canReset)
-      Spacer(minLength: 0)
-      Button("Done") { model.crop() }
-        .buttonStyle(.catbird(.primary, size: .md))
+    private var actions: some View {
+      HStack(spacing: Space.sm) {
+        Button("Cancel", action: onCancel)
+          .buttonStyle(.catbird(.glass, size: .md))
+        Spacer(minLength: 0)
+        CatbirdIconButton(systemImage: "rotate.left", label: "Rotate Left", style: .glass) {
+          model.rotate()
+        }
+        CatbirdIconButton(systemImage: "arrow.counterclockwise", label: "Reset Crop", style: .glass) {
+          model.reset()
+        }
+        .disabled(!model.canReset)
+        Spacer(minLength: 0)
+        Button("Done") { model.crop() }
+          .buttonStyle(.catbird(.primary, size: .md))
     }
-    .padding(.horizontal, Space.screenMargin)
+      .padding(.horizontal, Space.screenMargin)
   }
 }
 

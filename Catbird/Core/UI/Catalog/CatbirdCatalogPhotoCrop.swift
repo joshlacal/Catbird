@@ -48,13 +48,15 @@
           context.cgContext.setFillColor(red: 0.3, green: 0.7, blue: 0.85, alpha: 1)
           context.fill(picture)
           context.cgContext.setFillColor(red: 1, green: 0.8, blue: 0.2, alpha: 1)
-          context.cgContext.fillEllipse(in: CGRect(
-            x: picture.midX - 180, y: picture.midY - 260, width: 360, height: 360
-          ))
+          context.cgContext.fillEllipse(
+            in: CGRect(
+              x: picture.midX - 180, y: picture.midY - 260, width: 360, height: 360
+            ))
           context.cgContext.setFillColor(red: 0.3, green: 0.65, blue: 0.35, alpha: 1)
-          context.fill(CGRect(
-            x: picture.minX, y: picture.maxY - 220, width: picture.width, height: 220
-          ))
+          context.fill(
+            CGRect(
+              x: picture.minX, y: picture.maxY - 220, width: picture.width, height: 220
+            ))
         }
       }()
     #else
