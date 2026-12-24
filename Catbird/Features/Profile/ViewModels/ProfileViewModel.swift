@@ -89,6 +89,14 @@ import AppKit
   var likes: [AppBskyFeedDefs.FeedViewPost] { _likes }
   var otherUserLikes: [AppBskyFeedDefs.PostView] { _otherUserLikes }
   var lists: [AppBskyGraphDefs.ListView] { _lists }
+
+  /// The profile aggregate can include lists that getLists never returns. Only show a
+  /// positive count after reaching the last page of the lists the reader can open.
+  var visibleListCount: Int? {
+    if !hasMoreLists { return lists.count }
+    return lists.isEmpty && profile?.associated?.lists == 0 ? 0 : nil
+  }
+
   var starterPacks: [AppBskyGraphDefs.StarterPackViewBasic] { _starterPacks }
   var feeds: [AppBskyFeedDefs.GeneratorView] { _feeds }
   var knownFollowers: [AppBskyActorDefs.ProfileView] { _knownFollowers }
@@ -168,9 +176,6 @@ import AppKit
   // Unique instance identifier to prevent metadata cache conflicts
   private let instanceId = UUID().uuidString
   
-  // Serial queue for synchronized property access to prevent metadata cache corruption
-  private let propertyQueue = DispatchQueue(label: "ProfileViewModel.properties", qos: .userInitiated)
-
   /// The ProfileOpen interval, open from the first load until the first post row appears or
   /// the screen shows that none will. Only the first load of a view model is measured.
   @ObservationIgnored private var openSignpost: OSSignpostID?
@@ -1400,6 +1405,7 @@ import AppKit
       _likes = []
       _otherUserLikes = []
       _lists = []
+      hasMoreLists = true
       _starterPacks = []
       _feeds = []
       _knownFollowers = []

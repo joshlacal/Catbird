@@ -11,6 +11,35 @@
   @MainActor
   @Suite("List and starter pack navigation", .serialized)
   struct ListAndStarterPackNavigationTests {
+    @Test("The More badge counts available lists only after the last page")
+    func listCount() async throws {
+      try await withScreen { app, _, window, server in
+        defer { server.releaseHeldPages() }
+        let model = ProfileViewModel(
+          client: try #require(app.atProtoClient), userDID: ProfileSectionStubServer.ownerDID,
+          currentUserDID: app.userDID
+        )
+        await model.loadProfile()
+        try #require(model.profile?.associated?.lists == 26)
+        #expect(model.visibleListCount == nil)
+        try await model.refreshLists()
+        #expect(model.lists.count == 1)
+        #expect(model.visibleListCount == nil)
+
+        let next = Task { await model.loadMoreLists() }
+        try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+          server.heldRequestCount == 1
+        }
+        server.releaseHeldPages()
+        await next.value
+        #expect(model.lists.count == 2)
+        #expect(model.visibleListCount == 2)
+
+        await model.handleStateInvalidation(.accountSwitched)
+        #expect(model.visibleListCount == nil)
+      }
+    }
+
     @Test("One tap on People replaces the list feed with members and Posts brings the feed back")
     func curatedList() async throws {
       try await withScreen { app, scene, window, _ in

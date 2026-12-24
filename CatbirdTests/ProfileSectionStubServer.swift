@@ -98,7 +98,8 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let body: String
     switch url.path {
     case "/xrpc/app.bsky.actor.getProfile":
-      return Reply(status: 200, body: Data(Self.creator.utf8), isHeld: false)
+      let profile = #"{"did":"\#(Self.ownerDID)","handle":"owner.section.test","associated":{"lists":26}}"#
+      return Reply(status: 200, body: Data(profile.utf8), isHeld: false)
     case "/xrpc/app.bsky.feed.getActorLikes":
       section = .likes
       body = #"{"feed":[{"post":{"uri":"at://\#(Self.ownerDID)/app.bsky.feed.post/p\#(item)","cid":"\#(Self.cid)","author":\#(Self.creator),"record":{"$type":"app.bsky.feed.post","text":"Post \#(item)","createdAt":"\#(Self.indexedAt)"},"indexedAt":"\#(Self.indexedAt)"}}]\#(cursor)}"#
