@@ -19,7 +19,30 @@ import GeoToolbox
 
 @available(anyAppleOS 27.0, *)
 enum MessagesSchemaRuntime {
+    /// How a request reaches encrypted chat: the App Lock check, then the account's chat service.
+    struct Access: Sendable {
+      var requireUnlocked: @Sendable () async throws -> Void
+      var openCoordinator: @Sendable () async throws -> MLSClientCoordinator
+
+      static let live = Access(
+        requireUnlocked: { try await AppLockIntentGuard.requireUnlockedForEncryptedChat() },
+        openCoordinator: { try await MessagesSchemaRuntime.openLiveCoordinator() }
+      )
+    }
+
+    /// Tests bind their own access for a task (`$access.withValue`), so no real account or
+    /// device prompt is involved.
+    @TaskLocal static var access = Access.live
+
+    /// The only way an intent or entity query reaches encrypted chat. Every conversation, member
+    /// and message these types return comes through it, so App Lock is checked here, before any
+    /// account, storage or network work.
   static func coordinator() async throws -> MLSClientCoordinator {
+      try await access.requireUnlocked()
+      return try await access.openCoordinator()
+    }
+
+    private static func openLiveCoordinator() async throws -> MLSClientCoordinator {
     // Background intent launches run the app's init path, but lifecycle.appState
     // is populated asynchronously — poll briefly instead of failing the intent
     // the instant it's still nil.
