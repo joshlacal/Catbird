@@ -235,12 +235,32 @@ class CloudCheckoutTests(unittest.TestCase):
     def test_hook_rejects_environment_overrides_before_checkout(self):
         script = verifier.ROOT / "ci_scripts/ci_post_clone.sh"
         for override in ({"CATBIRD_MLS_FFI_PATH": ""}, {"CATBIRD_MLS_FFI_PATH": "/stale"},
-                         {"CATBIRD_MLS_LOCAL_INTEGRATION": "0"}, {"PETREL_LOCAL_INTEGRATION": "0"}):
+                         {"CATBIRD_MLS_LOCAL_INTEGRATION": "0"}, {"PETREL_LOCAL_INTEGRATION": "0"},
+                         {"XCODE_XCCONFIG_FILE": ""}, {"XCODE_XCCONFIG_FILE": "/stale/Other.xcconfig"}):
             environment = {"PATH": os.environ["PATH"], "CI_PRIMARY_REPOSITORY_PATH": str(verifier.ROOT),
                            "HOME": os.devnull, **override}
             result = subprocess.run(["bash", str(script)], env=environment, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Xcode Cloud must use", result.stderr)
+
+    def test_hook_reports_whether_release_linker_settings_apply(self):
+        xcconfig = verifier.ROOT / "ReleaseDeadStrip.xcconfig"
+        for override, expected in (({}, "warning: XCODE_XCCONFIG_FILE is not set"),
+                                   ({"XCODE_XCCONFIG_FILE": str(xcconfig)},
+                                    f"Release linker settings: {xcconfig}")):
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as td:
+                # A python3 that fails stops the hook right after its environment
+                # checks, before it writes macro trust or fetches the siblings.
+                stub = Path(td) / "python3"
+                stub.write_text("#!/bin/sh\nexit 1\n")
+                stub.chmod(0o755)
+                environment = {"PATH": f"{td}:{os.environ['PATH']}", "HOME": td,
+                               "CI_PRIMARY_REPOSITORY_PATH": str(verifier.ROOT), **override}
+                result = subprocess.run(["bash", str(verifier.ROOT / "ci_scripts/ci_post_clone.sh")],
+                                        env=environment, capture_output=True, text=True)
+                self.assertIn(expected, result.stdout + result.stderr)
+                self.assertIn("dependency manifest failed validation", result.stderr)
+                self.assertNotIn("Xcode Cloud must use", result.stderr)
 
     def test_hook_invokes_shared_verifier_after_checkout(self):
         source = (verifier.ROOT / "ci_scripts/ci_post_clone.sh").read_text()
