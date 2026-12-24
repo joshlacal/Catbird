@@ -307,10 +307,6 @@ struct LanguageSettingsView: View {
         .onChange(of: appState.userDID) { _, _ in
             languageManager = LanguageManager(preferencesManager: appState.preferencesManager)
             confirmsShowingAllLanguages = false
-            interfaceLanguage = interfacePreferences.selectedLanguage
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AppLanguageDidChange"))) { _ in
-            interfaceLanguage = interfacePreferences.selectedLanguage
         }
         #if os(iOS)
         .toolbarTitleDisplayMode(.inline)
@@ -350,10 +346,10 @@ struct LanguageSettingsView: View {
 }
 
 struct InterfaceLanguageSelectionView: View {
-    @Environment(\.locale) private var locale
-    @Binding var selectedLanguage: String
-    let preferences: InterfaceLanguagePreferences
-    private var available: [String] { InterfaceLanguagePreferences.availableLanguages() }
+  @Environment(\.locale) private var locale
+  @Binding var selectedLanguage: String
+  let preferences: InterfaceLanguagePreferences
+  private var available: [String] { InterfaceLanguagePreferences.availableLanguages(orderedFor: locale) }
 
     var body: some View {
         Form {
@@ -387,7 +383,12 @@ struct InterfaceLanguageSelectionView: View {
       selectedLanguage = code
     } label: {
       HStack {
-        Text(title)
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(title)
+          if selectedLanguage == code, preferences.needsRestart {
+            Text("Restart Required").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
+          }
+        }
         Spacer()
         if selectedLanguage == code { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
       }

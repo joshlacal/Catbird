@@ -42,9 +42,6 @@
       "raw_spacing" : 2,
       "swiftlint.no_raw_text_style_font" : 2
     },
-    "Catbird/Core/Extensions/Bundle+Language.swift" : {
-      "raw_animation" : 1
-    },
     "Catbird/Core/Extensions/PlatformColors.swift" : {
       "swiftlint.no_hardcoded_blue" : 1
     },
@@ -1336,7 +1333,7 @@
   "ruleTotals" : {
     "deprecated_foreground_color" : 343,
     "off_grid_spacing" : 178,
-    "raw_animation" : 58,
+    "raw_animation" : 57,
     "raw_color" : 691,
     "raw_corner_radius" : 114,
     "raw_font" : 293,
@@ -1352,5 +1349,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3182
+  "totalViolations" : 3181
 }
