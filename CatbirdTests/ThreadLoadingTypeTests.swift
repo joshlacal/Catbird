@@ -49,11 +49,13 @@
       cell.configure(isLoading: true, fontManager: fonts, traits: updatedTraits)
       let updatedFont = try #require(label.font)
 
-      let expected = updatedTraits.performAsCurrent {
-        AppUIFont.font(
+      var expected: UIFont?
+      updatedTraits.performAsCurrent {
+        expected = AppUIFont.font(
           fonts, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: true)
       }
-      #expect(updatedFont == expected)
+      let expectedFont = try #require(expected)
+      #expect(updatedFont == expectedFont)
       #expect(updatedFont.pointSize > baseFont.pointSize)
     }
   }

@@ -341,7 +341,7 @@
         if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory
           || previousTraits.legibilityWeight != currentTraits.legibilityWeight
         {
-          self.updateLoadingFonts(using: currentTraits)
+          self.applyLoadingFonts(using: currentTraits)
         }
         if previousTraits.horizontalSizeClass != currentTraits.horizontalSizeClass {
           self.updateInspectorOffer()
@@ -469,10 +469,10 @@
     }
 
     @objc private func updateLoadingFonts() {
-      updateLoadingFonts(using: collectionView.traitCollection)
+      applyLoadingFonts(using: collectionView.traitCollection)
     }
 
-    private func updateLoadingFonts(using traits: UITraitCollection) {
+    private func applyLoadingFonts(using traits: UITraitCollection) {
       let fonts = appState.fontManager
       let boldText = traits.legibilityWeight == .bold || fonts.effectiveBoldText
       traits.performAsCurrent {
