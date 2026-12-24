@@ -105,6 +105,9 @@
       #expect(pair.isEncrypted)
       #expect(pair.isAvailable)
       #expect(pair.accessibilityLabel == "Maya, encrypted chat")
+      #expect(
+        pair.avatar
+          == .person(url: nil, displayName: "Maya", handle: "maya.test", did: "did:plc:maya", labels: nil))
       let group = PostShareTarget(
         encrypted: conversation,
         participants: [

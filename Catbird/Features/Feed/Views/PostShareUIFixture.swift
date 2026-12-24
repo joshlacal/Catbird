@@ -84,17 +84,17 @@
     }
 
     static let targets: [PostShareTarget] = [
-      encrypted("maya", "Maya Okafor", members: ["Maya Okafor"]),
+      encrypted("maya", "Maya Okafor"),
       bluesky("theo", "Theo Lindqvist"),
-      encrypted("birders", "Saturday Birders", members: ["Ines Duarte", "Sam Whitlock", "Priya Nair"]),
+      encryptedGroup("birders", "Saturday Birders", members: ["Ines Duarte", "Sam Whitlock", "Priya Nair"]),
       bluesky("ines", "Ines Duarte"),
       blueskyGroup("zine", "Zine Table", members: ["Theo Lindqvist", "Lou Becker"]),
       bluesky("lou", "Lou Becker"),
-      encrypted("sam", "Sam Whitlock", members: ["Sam Whitlock"]),
+      encrypted("sam", "Sam Whitlock"),
       bluesky("priya", "Priya Nair"),
       bluesky("wren", "Wren Castellanos-Abernathy"),
       bluesky("jun", "Jun Mori"),
-      encrypted("printshop", "Print Shop", members: ["Lou Becker", "Jun Mori"]),
+      encryptedGroup("printshop", "Print Shop", members: ["Lou Becker", "Jun Mori"]),
       bluesky("ada", "Ada Voss")
     ]
 
@@ -121,10 +121,17 @@
         avatar: .group(members.map(member), imageData: nil), lastActivity: nil, searchTerms: members)
     }
 
-    private static func encrypted(_ id: String, _ title: String, members: [String]) -> PostShareTarget {
+    private static func encrypted(_ id: String, _ name: String) -> PostShareTarget {
+      let member = Self.member(name)
+      return PostShareTarget(
+        route: .encrypted(conversationID: id), title: name, subtitle: "Encrypted chat",
+        avatar: .person(url: nil, displayName: name, handle: member.handle, did: member.id, labels: nil),
+        lastActivity: nil, searchTerms: [member.handle])
+    }
+
+    private static func encryptedGroup(_ id: String, _ title: String, members: [String]) -> PostShareTarget {
       PostShareTarget(
-        route: .encrypted(conversationID: id), title: title,
-        subtitle: members.count > 1 ? "Encrypted group" : "Encrypted chat",
+        route: .encrypted(conversationID: id), title: title, subtitle: "Encrypted group",
         avatar: .group(members.map(member), imageData: nil), lastActivity: nil, searchTerms: members)
     }
   }

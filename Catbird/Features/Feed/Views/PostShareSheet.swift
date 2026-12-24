@@ -65,10 +65,14 @@
     // MARK: - Bars
 
     private var searchField: some View {
-      CatbirdSearchField(
+      CatbirdTextField(
         text: $query,
         prompt: String(localized: "Search chats and people", comment: "Share sheet: search field placeholder"),
-        isDisabled: model.isSending
+        leadingSystemImage: "magnifyingglass",
+        isDisabled: model.isSending,
+        autocorrectionDisabled: true,
+        shape: .capsule,
+        submitLabel: .search
       )
       .accessibilityIdentifier("postShareSearch")
       .padding(.horizontal, Space.screenMargin)
@@ -194,7 +198,8 @@
   }
 
   /// Pins the search field and the bottom bar over the scrolling chats. On iOS 26 the system
-  /// softens what scrolls under them; earlier versions get the sheet's own background.
+  /// softens what scrolls under the search field, and cuts chats off cleanly at the bottom bar
+  /// so its labels stay readable. Earlier versions get the sheet's own background.
   private struct PostShareBars<Top: View, Bottom: View>: ViewModifier {
     @ViewBuilder let top: Top
     @ViewBuilder let bottom: Bottom
@@ -204,7 +209,8 @@
     func body(content: Content) -> some View {
       if #available(iOS 26.0, *) {
         content
-          .scrollEdgeEffectStyle(.soft, for: .all)
+          .scrollEdgeEffectStyle(.soft, for: .top)
+          .scrollEdgeEffectStyle(.hard, for: .bottom)
           .safeAreaBar(edge: .top, spacing: 0) { top }
           .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
       } else {

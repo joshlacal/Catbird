@@ -122,7 +122,17 @@
         others.count > 1
         ? String(localized: "Encrypted group", comment: "Share sheet: under the name of an encrypted group")
         : String(localized: "Encrypted chat", comment: "Share sheet: under the name of a one-to-one encrypted chat")
-      avatar = .group(others, imageData: conversation.avatarImageData)
+      if others.count == 1, let other = others.first, conversation.avatarImageData == nil {
+        avatar = .person(
+          url: other.avatarURL,
+          displayName: other.displayName,
+          handle: other.handle,
+          did: MLSCredentialBinding.credentialRootDID(other.id),
+          labels: nil
+        )
+      } else {
+        avatar = .group(others, imageData: conversation.avatarImageData)
+      }
       lastActivity = conversation.lastMessageAt ?? conversation.updatedAt
       searchTerms = others.flatMap { [$0.displayName, $0.handle].compactMap(\.self) }
       if others.isEmpty {

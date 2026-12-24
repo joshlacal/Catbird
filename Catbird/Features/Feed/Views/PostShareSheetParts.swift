@@ -39,6 +39,7 @@
         CatbirdAvatar(url: url, displayName: displayName, handle: handle, size: size, did: did, labels: labels)
       case .group(let participants, let imageData):
         MLSGroupAvatarView(participants: participants, size: size, groupAvatarData: imageData)
+          .background(theme.surface(.elevated), in: .circle)
       }
     }
   }
