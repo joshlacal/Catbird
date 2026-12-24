@@ -728,7 +728,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     switch embed {
     case .link(let link):
       guard let url = URL(string: link.url) else { return nil }
-      let thumbURL = link.thumbnailURL.flatMap { URL(string: $0) }
+      let thumbURL = ChatEmbedMediaPolicy.loadableURL(from: link.thumbnailURL)
       return .link(
         LinkEmbedData(
           url: url,
@@ -739,7 +739,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       )
     case .gif(let gif):
       guard let url = URL(string: gif.mp4URL) else { return nil }
-      let previewURL = gif.thumbnailURL.flatMap { URL(string: $0) }
+      let previewURL = ChatEmbedMediaPolicy.loadableURL(from: gif.thumbnailURL)
       return .gif(
         GIFEmbedData(
           url: url,
