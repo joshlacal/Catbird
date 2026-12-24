@@ -90,6 +90,12 @@
       case failed(String)
     }
 
+    private struct UnreadFailure {
+      let time: ContinuousClock.Instant
+      let target: PostShareTarget
+      let message: String
+    }
+
     static let maxNoteLength = ChatManager.maxMessageGraphemes
 
     /// A failure this close to the sheet closing can't have been read, so it is said again afterwards.
@@ -102,8 +108,7 @@
     @ObservationIgnored private var sendTask: Task<Void, Never>?
     @ObservationIgnored private var resolvedChats: [String: String] = [:]
     @ObservationIgnored private var isSheetOpen = true
-    @ObservationIgnored
-    private var unreadFailure: (at: ContinuousClock.Instant, target: PostShareTarget, message: String)?
+    @ObservationIgnored private var unreadFailure: UnreadFailure?
 
     private(set) var selected: PostShareTarget?
     private(set) var phase: Phase = .idle
@@ -150,7 +155,7 @@
     func sheetClosed() {
       guard isSheetOpen else { return }
       isSheetOpen = false
-      guard let unread = unreadFailure, case .failed = phase, unread.at.duration(to: .now) < Self.unreadWindow,
+      guard let unread = unreadFailure, case .failed = phase, unread.time.duration(to: .now) < Self.unreadWindow,
         services.isOriginValid()
       else { return }
       announceFailure(to: unread.target, message: unread.message)
@@ -176,7 +181,7 @@
         let message = services.failureMessage(error)
         phase = .failed(message)
         guard !isSheetOpen else {
-          unreadFailure = (.now, target, message)
+          unreadFailure = UnreadFailure(time: .now, target: target, message: message)
           return
         }
         guard services.isOriginValid() else { return }

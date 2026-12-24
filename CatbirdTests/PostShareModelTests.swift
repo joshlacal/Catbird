@@ -133,81 +133,6 @@
       #expect(model.phase == .sent)
     }
 
-    @Test("Retrying an encrypted send reuses its message ID unless the message changed")
-    func encryptedRetryIdentity() async {
-      let recorder = Recorder()
-      recorder.failuresLeft = 2
-      let model = recorder.makeModel()
-      model.toggle(target(.encrypted(conversationID: "a")))
-      model.note = "first"
-      for _ in 0..<2 {
-        model.send()
-        await model.waitForSend()
-      }
-      model.note = "second"
-      model.send()
-      await model.waitForSend()
-      let ids = recorder.messageIDs
-      #expect(ids.count == 3)
-      #expect(ids[0] == ids[1])
-      #expect(ids[1] != ids[2])
-      #expect(ids.allSatisfy { UUID(uuidString: $0) != nil && $0 == $0.lowercased() })
-    }
-
-    @Test("A failed encrypted send keeps its message ID in a new sheet, until it goes through")
-    func encryptedRetryFromNewSheet() async {
-      let recorder = Recorder()
-      recorder.failuresLeft = 1
-      for _ in 0..<3 {
-        let model = recorder.makeModel()
-        model.toggle(target(.encrypted(conversationID: "a")))
-        model.send()
-        await model.waitForSend()
-      }
-      let ids = recorder.messageIDs
-      #expect(ids.count == 3)
-      #expect(ids[0] == ids[1], "The first try may have arrived, so the second must not add another message")
-      #expect(ids[1] != ids[2], "Sharing again after it went through is a new message")
-      #expect(recorder.refreshed == ["a"], "Only a retry catches the chat up first")
-    }
-
-    @Test("A retry repeats the first try exactly, even when the post's counts have changed")
-    func encryptedRetryKeepsItsBody() async {
-      let recorder = Recorder()
-      recorder.failuresLeft = 1
-      for likes in 1...3 {
-        recorder.likes = likes
-        let model = recorder.makeModel()
-        model.toggle(target(.encrypted(conversationID: "a")))
-        model.note = "look"
-        model.send()
-        await model.waitForSend()
-      }
-      #expect(recorder.bodies == ["look 1 likes", "look 1 likes", "look 3 likes"])
-      #expect(recorder.messageIDs[0] == recorder.messageIDs[1])
-    }
-
-    @Test("An old failed send is forgotten, so sharing again later sends a new message")
-    func encryptedAttemptExpires() async {
-      let recorder = Recorder()
-      let start = ContinuousClock.now
-      var elapsed = Duration.zero
-      recorder.attempts = EncryptedShareAttempts(now: { start + elapsed })
-      recorder.failuresLeft = 2
-      let waits: [Duration] = [.zero, .seconds(599), .seconds(600)]
-      for wait in waits {
-        elapsed = wait
-        let model = recorder.makeModel()
-        model.toggle(target(.encrypted(conversationID: "a")))
-        model.send()
-        await model.waitForSend()
-      }
-      let ids = recorder.messageIDs
-      #expect(ids.count == 3)
-      #expect(ids[0] == ids[1])
-      #expect(ids[1] != ids[2])
-    }
-
     @Test("A failed send doesn't keep the closed sheet's model in memory")
     func failureReleasesModel() async {
       let recorder = Recorder()
@@ -333,6 +258,85 @@
       model.note += "bc"
       #expect(model.excessCharacters == 2)
       #expect(!model.canSend)
+    }
+  }
+
+  // MARK: - Encrypted retries
+
+  extension PostShareModelTests {
+    @Test("Retrying an encrypted send reuses its message ID unless the message changed")
+    func encryptedRetryIdentity() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 2
+      let model = recorder.makeModel()
+      model.toggle(target(.encrypted(conversationID: "a")))
+      model.note = "first"
+      for _ in 0..<2 {
+        model.send()
+        await model.waitForSend()
+      }
+      model.note = "second"
+      model.send()
+      await model.waitForSend()
+      let ids = recorder.messageIDs
+      #expect(ids.count == 3)
+      #expect(ids[0] == ids[1])
+      #expect(ids[1] != ids[2])
+      #expect(ids.allSatisfy { UUID(uuidString: $0) != nil && $0 == $0.lowercased() })
+    }
+
+    @Test("A failed encrypted send keeps its message ID in a new sheet, until it goes through")
+    func encryptedRetryFromNewSheet() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      for _ in 0..<3 {
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.send()
+        await model.waitForSend()
+      }
+      let ids = recorder.messageIDs
+      #expect(ids.count == 3)
+      #expect(ids[0] == ids[1], "The first try may have arrived, so the second must not add another message")
+      #expect(ids[1] != ids[2], "Sharing again after it went through is a new message")
+      #expect(recorder.refreshed == ["a"], "Only a retry catches the chat up first")
+    }
+
+    @Test("A retry repeats the first try exactly, even when the post's counts have changed")
+    func encryptedRetryKeepsItsBody() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      for likes in 1...3 {
+        recorder.likes = likes
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.note = "look"
+        model.send()
+        await model.waitForSend()
+      }
+      #expect(recorder.bodies == ["look 1 likes", "look 1 likes", "look 3 likes"])
+      #expect(recorder.messageIDs[0] == recorder.messageIDs[1])
+    }
+
+    @Test("An old failed send is forgotten, so sharing again later sends a new message")
+    func encryptedAttemptExpires() async {
+      let recorder = Recorder()
+      let start = ContinuousClock.now
+      var elapsed = Duration.zero
+      recorder.attempts = EncryptedShareAttempts(now: { start + elapsed })
+      recorder.failuresLeft = 2
+      let waits: [Duration] = [.zero, .seconds(599), .seconds(600)]
+      for wait in waits {
+        elapsed = wait
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.send()
+        await model.waitForSend()
+      }
+      let ids = recorder.messageIDs
+      #expect(ids.count == 3)
+      #expect(ids[0] == ids[1])
+      #expect(ids[1] != ids[2])
     }
   }
 #endif
