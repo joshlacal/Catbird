@@ -3,7 +3,6 @@
 //  Catbird
 //
 
-import NukeUI
 import Petrel
 import PetrelCatbird
 import SwiftUI
@@ -150,30 +149,14 @@ struct CircleNotificationRow: View {
           .padding(.top, 2)
 
         Button(action: onAvatarTap) {
-          if let avatarURLString = notification.actor.avatar?.uriString(),
-             let avatarURL = URL(string: avatarURLString) {
-            LazyImage(url: avatarURL) { state in
-              if let image = state.image {
-                image
-                  .resizable()
-                  .scaledToFill()
-              } else {
-                Circle()
-                  .fill(Color.secondary.opacity(0.2))
-              }
-            }
-            .frame(width: 36, height: 36)
-            .clipShape(Circle())
-          } else {
-            Circle()
-              .fill(Color.secondary.opacity(0.2))
-              .frame(width: 36, height: 36)
-              .overlay {
-                Image(systemName: "person.fill")
-                  .foregroundColor(.secondary)
-                  .appFont(AppTextRole.caption)
-              }
-          }
+          CatbirdAvatar(
+            url: notification.actor.finalAvatarURL(),
+            displayName: notification.actor.displayName,
+            handle: notification.actor.handle.description,
+            size: 36,
+            did: notification.actor.did.didString(),
+            labels: notification.actor.labels
+          )
         }
         .buttonStyle(.plain)
 

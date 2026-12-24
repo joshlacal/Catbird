@@ -622,7 +622,13 @@ struct UnifiedFocusPreviewBeatView: View {
                   let didStr = rec.did.didString()
                   let profile = viewModel.lineupProfilesByDID[didStr]
                   HStack(spacing: Space.md) {
-                    AsyncProfileImage(url: profile?.avatarURL, size: 32, did: didStr)
+                    AsyncProfileImage(
+                      url: profile?.avatarURL,
+                      displayName: profile?.displayName,
+                      handle: profile?.handle,
+                      size: 32,
+                      did: didStr
+                    )
                     VStack(alignment: .leading, spacing: Space.hairline) {
                       Text(profile?.displayName ?? "@\(profile?.handle ?? "voice")")
                         .appFont(AppTextRole.caption.weight(.semibold))

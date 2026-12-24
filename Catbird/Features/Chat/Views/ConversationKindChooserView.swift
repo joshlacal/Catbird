@@ -11,7 +11,13 @@ struct ConversationKindChooserView: View {
     List {
       Section {
         HStack(spacing: 12) {
-          AsyncProfileImage(url: model.recipient.avatarURL, size: 44)
+          AsyncProfileImage(
+            url: model.recipient.avatarURL,
+            displayName: model.recipient.displayName,
+            handle: model.recipient.handle,
+            size: 44,
+            did: model.recipient.did
+          )
           VStack(alignment: .leading, spacing: 2) {
             if let displayName = model.recipient.displayName, !displayName.isEmpty {
               Text(verbatim: displayName).appFont(AppTextRole.headline).lineLimit(1)

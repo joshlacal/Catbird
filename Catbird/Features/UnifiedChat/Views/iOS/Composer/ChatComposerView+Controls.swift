@@ -125,13 +125,31 @@ extension ChatComposerView {
     }
   }
 
-  @objc func attachTapped() {
-    guard hasAttachmentMenu, !isEditMode else { return }
-    let theme = CatbirdThemeColors.resolve(
-      themeManager: themeManager,
-      colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
-      contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
-    )
+    private var composerTheme: CatbirdThemeColors {
+      CatbirdThemeColors.resolve(
+        themeManager: themeManager,
+        colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
+        contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
+      )
+    }
+
+    func observePromptColor() {
+      updatePromptColor()
+      let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
+      registerForTraitChanges(traits) { (view: ChatComposerView, _) in
+        view.updatePromptColor()
+      }
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(updatePromptColor), name: Notification.Name("ThemeChanged"), object: nil)
+    }
+
+    @objc func updatePromptColor() {
+      placeholderLabel.textColor = UIColor(composerTheme.text(.secondary))
+    }
+
+    @objc func attachTapped() {
+      guard hasAttachmentMenu, !isEditMode else { return }
+      let theme = composerTheme
     keyboardMenu.toggle(
       sections: keyboardMenuSections,
       glyph: Image(systemName: "plus")
@@ -261,7 +279,8 @@ extension ChatComposerView {
     ChatComposerGlass.applyEffect(to: glassView, tint: tint)
 
     if isCompose { inputRow.isHidden = false }
-    voicePanel.show(newMode)
+      inputRow.accessibilityElementsHidden = !isCompose
+      voicePanel.show(newMode)
     if !wasCompose || !isCompose {
       voicePanel.alpha = isCompose ? 1 : 0
     }
@@ -278,9 +297,6 @@ extension ChatComposerView {
       guard let self else { return }
       self.inputRowContentAlpha = isCompose ? 1 : 0
       self.voicePanel.alpha = isCompose ? 0 : 1
-    } completion: { [weak self] in
-      guard let self, self.mode == newMode else { return }
-      if isCompose { self.voicePanel.show(.compose) }
     }
   }
 

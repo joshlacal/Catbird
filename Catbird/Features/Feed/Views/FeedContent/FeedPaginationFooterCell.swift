@@ -12,9 +12,8 @@ import UIKit
 /// cell, and all are kept: a later state change only shows and hides them. Frames are set by hand
 /// from measured sizes, without Auto Layout, and the self-sizing height is the computed layout's.
 ///
-/// The text follows the app's font settings through `AppUIFont`, as `appFont` styled the hosted
-/// footer's text. The button and the spinner follow the content size category the way the hosted
-/// `Button` and `ProgressView` did.
+  /// The labels and the retry action use the reader's Catbird font. Only the spinner
+  /// follows the system content size category directly, as the hosted ProgressView did.
 final class FeedPaginationFooterCell: UICollectionViewCell {
   /// The feed registers this cell by reuse identifier rather than with a `CellRegistration`: a
   /// registration bridges its item to Objective-C on every dequeue, and the first bridge of a
@@ -43,15 +42,15 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
 
   // MARK: - Views
 
-  private var spinner: UIActivityIndicatorView?
+    private(set) var spinner: UIActivityIndicatorView?
   /// The medium spinner's own size, which `ProgressView` scales with the body text style.
   private var mediumSpinnerSide: CGFloat = 0
-  private var failureLabel: UILabel?
+    private(set) var failureLabel: UILabel?
   /// Created with the cell, so it has the cell's traits when it measures itself: a button added
   /// while the cell was being configured still measured itself at the previous content size
   /// category.
-  private let retryButton: UIButton
-  private var endLabel: UILabel?
+    let retryButton: UIButton
+    private(set) var endLabel: UILabel?
 
   // MARK: - State
 
@@ -63,16 +62,14 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   private var endTextKey: Int?
   private var cachedLayout: Layout?
 
-  var spinnerForTesting: UIActivityIndicatorView? { spinner }
-  var failureLabelForTesting: UILabel? { failureLabel }
-  var retryButtonForTesting: UIButton { retryButton }
-  var endLabelForTesting: UILabel? { endLabel }
-
   // MARK: - Init
 
   override init(frame: CGRect) {
     var configuration = UIButton.Configuration.bordered()
     configuration.title = Self.retryTitle
+      configuration.cornerStyle = .capsule
+      let inset = CatbirdButtonSize.md.horizontalPadding
+      configuration.contentInsets = NSDirectionalEdgeInsets(top: .zero, leading: inset, bottom: .zero, trailing: inset)
     retryButton = RetryButton(configuration: configuration)
     super.init(frame: frame)
     // A container: VoiceOver reads only the current state's elements (`accessibilityElements`).
@@ -191,34 +188,40 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   /// Restyles the current state's text when a font setting, the content size category or bold
   /// text changed since it was last styled, and returns whether it did.
   @discardableResult
-  private func updateText() -> Bool {
-    guard let fontManager, let state, state != .loading else { return false }
-    let boldLegibility: Bool = traitCollection.legibilityWeight == UILegibilityWeight.bold
-    let boldText: Bool = boldLegibility || fontManager.effectiveBoldText
-    let key: Int = Self.textKey(fontManager: fontManager, boldText: boldText, traits: traitCollection)
-    // `AppFontModifier`: one weight heavier with bold text, per-role line spacing (matching
-    // `fontManager.lineSpacing(for:)`), and the app's tracking.
-    let role: AppTextRole = state == .failed ? .subheadline : .footnote
-    let lineSpacing: CGFloat = max(0, fontManager.lineSpacing(for: role))
-    let kerning: CGFloat = fontManager.letterSpacingValue
-    if state == .failed, let failureLabel, failureTextKey != key {
-      failureTextKey = key
-      let weight: UIFont.Weight = boldText ? .semibold : .medium
-      let font = AppUIFont.font(fontManager, size: Typography.Size.subheadline, weight: weight, textStyle: .subheadline)
-      failureLabel.attributedText = Self.styled(
-        Self.failureMessage, font: font, kerning: kerning, lineSpacing: lineSpacing, lineHeightFactor: fontManager.lineHeightFactor, alignment: .center)
+    private func updateText() -> Bool {
+      guard let fontManager, let state, state != .loading else { return false }
+      let boldLegibility: Bool = traitCollection.legibilityWeight == UILegibilityWeight.bold
+      let boldText: Bool = boldLegibility || fontManager.effectiveBoldText
+      let key: Int = Self.textKey(fontManager: fontManager, boldText: boldText, traits: traitCollection)
+      let label: UILabel
+      if state == .failed, let failureLabel, failureTextKey != key {
+        failureTextKey = key
+        label = failureLabel
+      } else if state == .end, let endLabel, endTextKey != key {
+        endTextKey = key
+        label = endLabel
+      } else {
+        return false
+      }
+
+      // During the cell’s trait callback its subviews can still have the previous
+      // content size. Measure the message and button with the same updated traits.
+      let failed = state == .failed
+      let role: AppTextRole = failed ? .subheadline : .footnote
+      traitCollection.performAsCurrent {
+        if failed {
+          AppUIFont.applySubheadline(to: retryButton, using: fontManager, weight: .semibold, boldText: boldText)
+        }
+        let font = AppUIFont.font(
+          fontManager, size: role.baseSize, weight: failed ? .medium : .regular,
+          textStyle: failed ? .subheadline : .footnote, boldText: boldText)
+        label.attributedText = Self.styled(
+          failed ? Self.failureMessage : Self.endMessage, font: font, kerning: fontManager.letterSpacingValue,
+          lineSpacing: max(0, fontManager.lineSpacing(for: role)), lineHeightFactor: fontManager.lineHeightFactor,
+          alignment: failed ? .center : .natural)
+      }
       return true
     }
-    if state == .end, let endLabel, endTextKey != key {
-      endTextKey = key
-      let weight: UIFont.Weight = boldText ? .semibold : .regular
-      let font = AppUIFont.font(fontManager, size: Typography.Size.footnote, weight: weight, textStyle: .footnote)
-      endLabel.attributedText = Self.styled(
-        Self.endMessage, font: font, kerning: kerning, lineSpacing: lineSpacing, lineHeightFactor: fontManager.lineHeightFactor, alignment: .natural)
-      return true
-    }
-    return false
-  }
 
   private static func styled(
     _ string: String, font: UIFont, kerning: CGFloat, lineSpacing: CGFloat,
@@ -340,7 +343,8 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       let text = textSize(failureLabel, width: width, scale: scale)
       let fitted = retryButton.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
       let button = CGSize(
-        width: min(width, Self.pixelCeil(fitted.width, scale: scale)), height: Self.pixelCeil(fitted.height, scale: scale))
+          width: min(width, max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.width, scale: scale))),
+          height: max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.height, scale: scale)))
       let buttonY = top + text.height + Self.failureSpacing
       layout.failureFrame = centered(text, y: top)
       layout.retryFrame = centered(button, y: buttonY)

@@ -64,6 +64,9 @@
       avatarView.configure(
         url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
         scale: context.displayScale, accessibilityName: fallbackAvatarName,
+        identity: FeedPostAvatarView.Identity(
+          did: currentAuthorDID, displayName: content.displayName, handle: content.handle,
+          font: context.typography.name),
         precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel,
         precomputedRequest: content.presentation?.avatarRequest,
         precomputedScale: content.presentation?.avatarRequestScale ?? 0)

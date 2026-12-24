@@ -41,7 +41,6 @@ struct LikesView: View {
         ErrorStateView(
           error: initialError,
           title: String(localized: "Couldn’t Load Likes", comment: "Error state title when likes fail to load"),
-          action: String(localized: "load likes", comment: "Action phrase for error message when likes fail to load"),
           retryAction: {
             Task { await loadLikes() }
           }

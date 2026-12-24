@@ -56,11 +56,14 @@ struct PostRevisionHistory: View {
     NavigationStack {
       Group {
         if failed {
-          ContentUnavailableView {
-            Label("Couldn’t Load Edit History", systemImage: "clock.arrow.circlepath")
-          } actions: {
-            Button("Try Again") { attempt += 1 }
-          }
+          ErrorStateView(
+            message: LoadFailureCopy.suggestion(for: .other),
+            title: String(
+              localized: "Couldn’t Load Edit History",
+              comment: "Error state title when a post's edit history fails to load."),
+            style: .overlay,
+            retryAction: { attempt += 1 }
+          )
         } else if versions.isEmpty {
           ProgressView("Loading edit history…")
         } else {
