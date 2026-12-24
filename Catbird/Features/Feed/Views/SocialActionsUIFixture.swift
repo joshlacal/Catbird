@@ -133,7 +133,7 @@ struct SocialActionsUIFixture: View {
               },
               onDone: { showingRecipients = false }
             )
-            .environment(appState)
+            .applyAppStateEnvironment(appState)
             .environment(sceneContext)
           }
           .sheet(
