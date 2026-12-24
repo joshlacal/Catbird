@@ -147,12 +147,12 @@ struct FeedPaginationFooterCellTests {
     var frames: [String: CGRect] = [:]
     switch cell.state {
     case .loading:
-      frames["spinner"] = cell.spinnerForTesting?.frame
+        frames["spinner"] = cell.spinner?.frame
     case .failed:
-      frames["failure"] = cell.failureLabelForTesting?.frame
-      frames["retry"] = cell.retryButtonForTesting.frame
+        frames["failure"] = cell.failureLabel?.frame
+        frames["retry"] = cell.retryButton.frame
     case .end:
-      frames["end"] = cell.endLabelForTesting?.frame
+        frames["end"] = cell.endLabel?.frame
     case nil:
       break
     }
@@ -175,16 +175,16 @@ struct FeedPaginationFooterCellTests {
     let size = Self.sizes[0]
 
     let loading = nativeFooter(.loading, size: size, fontManager: fontManager)
-    let spinner = try #require(loading.spinnerForTesting)
+      let spinner = try #require(loading.spinner)
     #expect(visibleViews(loading) == [spinner])
-    #expect(loading.failureLabelForTesting == nil && loading.endLabelForTesting == nil)
+      #expect(loading.failureLabel == nil && loading.endLabel == nil)
     #expect(spinner.isAnimating)
 
     let failed = nativeFooter(.failed, size: size, fontManager: fontManager)
-    let failure = try #require(failed.failureLabelForTesting)
-    let retry = failed.retryButtonForTesting
+      let failure = try #require(failed.failureLabel)
+      let retry = failed.retryButton
     #expect(Set(visibleViews(failed).map(ObjectIdentifier.init)) == [ObjectIdentifier(failure), ObjectIdentifier(retry)])
-    #expect(failed.spinnerForTesting == nil && failed.endLabelForTesting == nil)
+      #expect(failed.spinner == nil && failed.endLabel == nil)
     #expect(failure.attributedText?.string == "Couldn’t load more posts.")
     #expect(failure.numberOfLines == 0)
     #expect(failure.textColor == .secondaryLabel)
@@ -199,9 +199,9 @@ struct FeedPaginationFooterCellTests {
     #expect(abs(gap - 8) < 0.001)
 
     let end = nativeFooter(.end, size: size, fontManager: fontManager)
-    let endLabel = try #require(end.endLabelForTesting)
+      let endLabel = try #require(end.endLabel)
     #expect(visibleViews(end) == [endLabel])
-    #expect(end.spinnerForTesting == nil && end.failureLabelForTesting == nil)
+      #expect(end.spinner == nil && end.failureLabel == nil)
     #expect(endLabel.attributedText?.string == "You’re all caught up")
     #expect(endLabel.textColor == .secondaryLabel)
     let endFont = try #require(endLabel.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
@@ -215,7 +215,7 @@ struct FeedPaginationFooterCellTests {
   func semanticColours() throws {
     let failed = nativeFooter(.failed, size: Self.sizes[0], fontManager: FontManager())
     let end = nativeFooter(.end, size: Self.sizes[0], fontManager: FontManager())
-    let labels = [try #require(failed.failureLabelForTesting), try #require(end.endLabelForTesting)]
+      let labels = [try #require(failed.failureLabel), try #require(end.endLabel)]
     for style in [UIUserInterfaceStyle.light, .dark] {
       let traits = UITraitCollection(userInterfaceStyle: style)
       let hosted = UIColor(Color.secondary).resolvedColor(with: traits)
@@ -266,7 +266,7 @@ struct FeedPaginationFooterCellTests {
       let retry = try #require(elements.last)
       #expect(retry.traits.contains(.button))
       #expect(!retry.traits.contains(.notEnabled))
-      #expect(retry.object === native.retryButtonForTesting)
+        #expect(retry.object === native.retryButton)
     case .end:
       #expect(elements.map(\.label) == ["You’re all caught up"])
       #expect(elements.first?.traits == .staticText)
@@ -314,7 +314,7 @@ struct FeedPaginationFooterCellTests {
       let labels = state == .failed ? ["Couldn’t load more posts.", "Try Again"] : ["You’re all caught up"]
       #expect(elements.map(\.label) == labels)
       if state == .failed {
-        let retry = cell.retryButtonForTesting
+          let retry = cell.retryButton
         #expect(cell.hitTest(CGPoint(x: retry.frame.midX, y: retry.frame.midY), with: nil) === retry)
         #expect(retry.accessibilityActivate())
         #expect(count.count == 1)
@@ -361,7 +361,7 @@ struct FeedPaginationFooterCellTests {
       if text.fullTypeRange { $0.maxDynamicTypeSize = AppTextSizeLimit.fullSystemRange }
     }
     // The case must actually wrap, or it pins nothing.
-    let label = try #require(text.state == .failed ? native.failureLabelForTesting : native.endLabelForTesting)
+      let label = try #require(text.state == .failed ? native.failureLabel : native.endLabel)
     let font = try #require(label.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
     #expect(label.frame.height > font.lineHeight * 1.5, "\(label.frame) for a \(font.lineHeight) pt line")
   }
@@ -423,7 +423,7 @@ struct FeedPaginationFooterCellTests {
       native.frame.origin.y = Self.cellY
       native.layoutIfNeeded()
       defer { native.removeFromSuperview() }
-      let label = try #require(state == .failed ? native.failureLabelForTesting : native.endLabelForTesting)
+        let label = try #require(state == .failed ? native.failureLabel : native.endLabel)
       let text = state == .failed ? "Couldn’t load more posts." : "You’re all caught up"
       let role: AppTextRole = state == .failed ? .subheadline : .footnote
       let renderer = ImageRenderer(content:
@@ -445,7 +445,7 @@ struct FeedPaginationFooterCellTests {
         native.layer.render(in: context.cgContext)
       }
       let drawn = try RenderedPixels(image: try #require(nativeImage.cgImage), scale: scale)
-      let limit = state == .failed ? native.retryButtonForTesting.frame.minY : native.bounds.height
+        let limit = state == .failed ? native.retryButton.frame.minY : native.bounds.height
       let actual = drawn.inkRows(threshold: 230).filter { CGFloat($0.lowerBound) < limit * scale }
       let expected = hosted.inkRows(threshold: 230)
       #expect(actual.count == expected.count, "\(state) \(lineSpacing): native \(actual), hosted \(expected)")
@@ -519,7 +519,7 @@ struct FeedPaginationFooterCellTests {
     // Reconfiguring replaces the closure; it never adds a second action.
     cell.configure(state: .failed, fontManager: fontManager) { first.count += 1 }
     cell.configure(state: .failed, fontManager: fontManager) { first.count += 1 }
-    let retry = cell.retryButtonForTesting
+      let retry = cell.retryButton
     retry.sendActions(for: .primaryActionTriggered)
     #expect(first.count == 1)
 

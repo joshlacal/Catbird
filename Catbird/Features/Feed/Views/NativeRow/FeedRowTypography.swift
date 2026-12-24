@@ -9,15 +9,19 @@ import UIKit
 /// of per dequeued cell.
 @MainActor
 enum NativeRowSymbolCache {
-  private struct PointSizeKey: Hashable {
-    let name: String
-    let pointSize: CGFloat
-  }
+    private struct PointSizeKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let pointSize: CGFloat
+    }
 
-  private struct FontKey: Hashable {
-    let name: String
-    let font: UIFont
-  }
+    private struct FontKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let font: UIFont
+    }
 
   private static var byPointSize: [PointSizeKey: UIImage] = [:]
   private static var byFont: [FontKey: UIImage] = [:]
@@ -257,14 +261,12 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let linkTitleParagraphStyle: NSParagraphStyle
   let linkDescriptionParagraphStyle: NSParagraphStyle
   let captionParagraphStyle: NSParagraphStyle
-  let nameParagraphStyle: NSParagraphStyle?
   let handleParagraphStyle: NSParagraphStyle?
   let timeParagraphStyle: NSParagraphStyle?
   let quoteNameParagraphStyle: NSParagraphStyle?
   let quoteHandleParagraphStyle: NSParagraphStyle?
   let quoteTimeParagraphStyle: NSParagraphStyle?
   let nameHeaderAttributes: [NSAttributedString.Key: Any]
-  let quoteNameHeaderAttributes: [NSAttributedString.Key: Any]
   private let nameMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataKernMeasureAttributes: [NSAttributedString.Key: Any]
@@ -404,10 +406,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       nameLine.apply(to: p)
       p.lineBreakMode = .byTruncatingTail
       let copied = p.copy() as? NSParagraphStyle ?? p
-      self.nameParagraphStyle = copied
       self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label, .paragraphStyle: copied]
     } else {
-      self.nameParagraphStyle = nil
       self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label]
     }
 
@@ -430,21 +430,9 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       let qp = NSMutableParagraphStyle()
       resolvedQuoteNameLine.apply(to: qp)
       qp.lineBreakMode = .byTruncatingTail
-      let copied = qp.copy() as? NSParagraphStyle ?? qp
-      self.quoteNameParagraphStyle = copied
-      self.quoteNameHeaderAttributes = [
-        .font: resolvedQuoteName.font,
-        .kern: resolvedQuoteName.extraTracking,
-        .foregroundColor: UIColor.label,
-        .paragraphStyle: copied,
-      ]
+        self.quoteNameParagraphStyle = qp.copy() as? NSParagraphStyle ?? qp
     } else {
       self.quoteNameParagraphStyle = nil
-      self.quoteNameHeaderAttributes = [
-        .font: resolvedQuoteName.font,
-        .kern: resolvedQuoteName.extraTracking,
-        .foregroundColor: UIColor.label,
-      ]
     }
 
     if let resolvedQuoteMetaLine {
@@ -567,19 +555,19 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     if let cached = cache, cached.generationKey == key { return cached }
 
     let body = AppUIFont.font(
-      fontManager, size: Typography.Size.body, weight: boldText ? .semibold : .regular, textStyle: .body)
-    let name = AppUIFont.font(
-      fontManager, size: Typography.Size.headline, weight: boldText ? .bold : .semibold, textStyle: .headline)
-    let metadata = AppUIFont.font(
-      fontManager, size: Typography.Size.body, weight: boldText ? .semibold : .regular, textStyle: .body)
-    let subheadline = AppUIFont.font(
-      fontManager, size: Typography.Size.subheadline, weight: boldText ? .semibold : .medium, textStyle: .subheadline)
-    let caption = AppUIFont.font(
-      fontManager, size: Typography.Size.caption, weight: boldText ? .semibold : .medium, textStyle: .caption1)
-    let altBadgeRegular = AppUIFont.font(
-      fontManager, size: Typography.Size.micro, weight: boldText ? .bold : .semibold, textStyle: .caption2)
-    let altBadgeLarge = AppUIFont.font(
-      fontManager, size: Typography.Size.subheadline, weight: boldText ? .bold : .semibold, textStyle: .subheadline)
+        fontManager, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
+      let name = AppUIFont.font(
+        fontManager, size: Typography.Size.headline, weight: .semibold, textStyle: .headline, boldText: boldText)
+      let metadata = AppUIFont.font(
+        fontManager, size: Typography.Size.body, weight: .regular, textStyle: .body, boldText: boldText)
+      let subheadline = AppUIFont.font(
+        fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
+      let caption = AppUIFont.font(
+        fontManager, size: Typography.Size.caption, weight: .medium, textStyle: .caption1, boldText: boldText)
+      let altBadgeRegular = AppUIFont.font(
+        fontManager, size: Typography.Size.micro, weight: .semibold, textStyle: .caption2, boldText: boldText)
+      let altBadgeLarge = AppUIFont.font(
+        fontManager, size: Typography.Size.subheadline, weight: .semibold, textStyle: .subheadline, boldText: boldText)
     let lineMult = fontManager.lineSpacingMultiplier
     let lineHeightFactor = fontManager.lineHeightFactor
     let resolved = FeedRowTypography(
@@ -657,36 +645,5 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   }
 
   @MainActor private static var cache: FeedRowTypography?
-}
-
-extension FeedRowTypography {
-  /// The typography of rows drawn in these fonts under `fontManager`'s spacing settings: the hosted
-  /// row's line spacing and tracking, and at "Tight" the constant line height of every line.
-  /// `generationKey` must change whenever the fonts or settings do.
-  @MainActor
-  init(
-    body: UIFont, name: UIFont, metadata: UIFont, fontManager: FontManager, contentSize: UIContentSizeCategory,
-    generationKey: Int
-  ) {
-    let lineHeightFactor = fontManager.lineHeightFactor
-    let lineMult = fontManager.lineSpacingMultiplier
-    self.init(
-      body: body, name: name, metadata: metadata,
-      bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
-      subheadlineLineSpacing: max(0, Typography.Size.subheadline * (lineMult - 1.0)) * lineMult,
-      captionLineSpacing: max(0, Typography.Size.caption * (lineMult - 1.0)) * lineMult,
-      bodyLine: lineHeightFactor.map { .resolve(font: body, factor: $0) },
-      nameLine: lineHeightFactor.map { .resolve(font: name, factor: $0) },
-      metadataLine: lineHeightFactor.map { .resolve(font: metadata, factor: $0) },
-      lineHeightFactor: lineHeightFactor,
-      kerning: fontManager.letterSpacingValue,
-      optionsGlyphSize: Self.optionsGlyphSize(contentSize: contentSize),
-      separatorLineHeight: Self.separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      quoteSeparatorLineHeight: Self.quoteSeparatorLineHeight(
-        contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      automationBadgeSide: Self.automationBadgeSide(contentSize: contentSize),
-      generationKey: generationKey,
-      fontManager: fontManager)
-  }
 }
 #endif

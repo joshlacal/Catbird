@@ -43,15 +43,15 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
 
   // MARK: - Views
 
-  private var spinner: UIActivityIndicatorView?
+    private(set) var spinner: UIActivityIndicatorView?
   /// The medium spinner's own size, which `ProgressView` scales with the body text style.
   private var mediumSpinnerSide: CGFloat = 0
-  private var failureLabel: UILabel?
+    private(set) var failureLabel: UILabel?
   /// Created with the cell, so it has the cell's traits when it measures itself: a button added
   /// while the cell was being configured still measured itself at the previous content size
   /// category.
-  private let retryButton: UIButton
-  private var endLabel: UILabel?
+    let retryButton: UIButton
+    private(set) var endLabel: UILabel?
 
   // MARK: - State
 
@@ -62,11 +62,6 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   private var failureTextKey: Int?
   private var endTextKey: Int?
   private var cachedLayout: Layout?
-
-  var spinnerForTesting: UIActivityIndicatorView? { spinner }
-  var failureLabelForTesting: UILabel? { failureLabel }
-  var retryButtonForTesting: UIButton { retryButton }
-  var endLabelForTesting: UILabel? { endLabel }
 
   // MARK: - Init
 
@@ -203,16 +198,17 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     let kerning: CGFloat = fontManager.letterSpacingValue
     if state == .failed, let failureLabel, failureTextKey != key {
       failureTextKey = key
-      let weight: UIFont.Weight = boldText ? .semibold : .medium
-      let font = AppUIFont.font(fontManager, size: Typography.Size.subheadline, weight: weight, textStyle: .subheadline)
-      failureLabel.attributedText = Self.styled(
-        Self.failureMessage, font: font, kerning: kerning, lineSpacing: lineSpacing, lineHeightFactor: fontManager.lineHeightFactor, alignment: .center)
-      return true
-    }
-    if state == .end, let endLabel, endTextKey != key {
-      endTextKey = key
-      let weight: UIFont.Weight = boldText ? .semibold : .regular
-      let font = AppUIFont.font(fontManager, size: Typography.Size.footnote, weight: weight, textStyle: .footnote)
+        let font = AppUIFont.font(
+          fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
+        failureLabel.attributedText = Self.styled(
+          Self.failureMessage, font: font, kerning: kerning, lineSpacing: lineSpacing,
+          lineHeightFactor: fontManager.lineHeightFactor, alignment: .center)
+        return true
+      }
+      if state == .end, let endLabel, endTextKey != key {
+        endTextKey = key
+        let font = AppUIFont.font(
+          fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
       endLabel.attributedText = Self.styled(
         Self.endMessage, font: font, kerning: kerning, lineSpacing: lineSpacing, lineHeightFactor: fontManager.lineHeightFactor, alignment: .natural)
       return true

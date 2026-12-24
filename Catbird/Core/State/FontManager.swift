@@ -565,6 +565,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     private var currentLetterSpacing: String = ""
     private var currentDynamicTypeEnabled: Bool = true
     private var currentMaxDynamicTypeSize: String = ""
+  private var currentEffectiveBoldText = false
 
     /// Whether `applyFontSettings` has noted that this system draws a stored "tight" as Normal.
     @ObservationIgnored private var loggedTightUnavailable = false
@@ -671,27 +672,29 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     // MARK: - Methods
     
-    /// Apply font settings from AppSettings.
-    /// Pass `notify: false` during initial `AppState.init` bootstrap before views mount so a
-    /// delayed `FontChanged` notification does not wipe feed row-height caches or trigger a
-    /// redundant 20-item `FeedSnapshot` reconfigure and second `NavFontApply` right after launch.
-    func applyFontSettings(
-        fontStyle: String,
-        fontSize: String,
-        lineSpacing: String,
-        letterSpacing: String,
-        dynamicTypeEnabled: Bool,
-        maxDynamicTypeSize: String,
-        effectiveBoldText: Bool = false,
-        notify: Bool = true
-    ) {
-        // Skip if settings haven't changed to prevent infinite loops
-        if fontStyle == currentFontStyle &&
-           fontSize == currentFontSize &&
-           lineSpacing == currentLineSpacing &&
-           letterSpacing == currentLetterSpacing &&
-           dynamicTypeEnabled == currentDynamicTypeEnabled &&
-           maxDynamicTypeSize == currentMaxDynamicTypeSize {
+  /// Apply font settings from AppSettings.
+  /// Pass `notify: false` during initial `AppState.init` bootstrap before views mount so a
+  /// delayed `FontChanged` notification does not wipe feed row-height caches or trigger a
+  /// redundant 20-item `FeedSnapshot` reconfigure and second `NavFontApply` right after launch.
+  func applyFontSettings(
+    fontStyle: String,
+    fontSize: String,
+    lineSpacing: String,
+    letterSpacing: String,
+    dynamicTypeEnabled: Bool,
+    maxDynamicTypeSize: String,
+    effectiveBoldText: Bool,
+    notify: Bool = true
+  ) {
+    // Skip if settings haven't changed to prevent infinite loops
+    if fontStyle == currentFontStyle
+      && fontSize == currentFontSize
+      && lineSpacing == currentLineSpacing
+      && letterSpacing == currentLetterSpacing
+      && dynamicTypeEnabled == currentDynamicTypeEnabled
+      && maxDynamicTypeSize == currentMaxDynamicTypeSize
+      && effectiveBoldText == currentEffectiveBoldText
+    {
             logger.debug("Font settings unchanged, skipping update")
             return
         }
@@ -726,6 +729,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         currentLetterSpacing = letterSpacing
         currentDynamicTypeEnabled = dynamicTypeEnabled
         currentMaxDynamicTypeSize = maxDynamicTypeSize
+    currentEffectiveBoldText = effectiveBoldText
         
         // Update actual settings immediately on main actor
         // Since FontManager is @Observable, changes should trigger UI updates
@@ -1722,32 +1726,5 @@ struct SystemFontBuilder {
         case .size(let size, let weight, let design):
             return .systemSize(size, weight: weight, design: design)
         }
-    }
-}
-
-// MARK: - Accessibility Helpers
-
-extension FontManager {
-    /// Check if current settings are accessibility-friendly
-    var isAccessibilityOptimized: Bool {
-        return dynamicTypeEnabled && fontSize != "small"
-    }
-    
-    /// Get recommended settings for accessibility
-    static func accessibilityRecommendedSettings() -> (fontSize: String, lineSpacing: String, dynamicTypeEnabled: Bool) {
-        return (fontSize: "large", lineSpacing: "relaxed", dynamicTypeEnabled: true)
-    }
-    
-    /// Apply accessibility-optimized settings
-    func applyAccessibilityOptimizations() {
-        let recommended = Self.accessibilityRecommendedSettings()
-        applyFontSettings(
-            fontStyle: fontStyle, // Keep current style
-            fontSize: recommended.fontSize,
-            lineSpacing: recommended.lineSpacing,
-            letterSpacing: letterSpacing, // Keep current letter spacing
-            dynamicTypeEnabled: recommended.dynamicTypeEnabled,
-            maxDynamicTypeSize: "accessibility3" // Allow higher accessibility sizes
-        )
     }
 }
