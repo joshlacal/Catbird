@@ -26,12 +26,15 @@ final class FeedPostHeaderLineView: UIView {
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
   private struct HeaderAccessibilityShape: Equatable {
+      let hasBadge: Bool
+      let hasHandle: Bool
     let hasPronouns: Bool
     let hasLeadingAutomation: Bool
     let hasTrailingAutomation: Bool
   }
   private var lastHeaderAccessibilityShape = HeaderAccessibilityShape(
-    hasPronouns: false, hasLeadingAutomation: false, hasTrailingAutomation: false)
+      hasBadge: false, hasHandle: false, hasPronouns: false,
+      hasLeadingAutomation: false, hasTrailingAutomation: false)
   private var appliedNameText: NSAttributedString?
   private var appliedHandleText: NSAttributedString?
   private var appliedTimeText: NSAttributedString?
@@ -63,13 +66,14 @@ final class FeedPostHeaderLineView: UIView {
     timeLabel.lineBreakMode = .byClipping
     badgeView.contentMode = .scaleAspectFit
     badgeView.tintColor = .systemBlue
-    badgeView.isAccessibilityElement = true
+      badgeView.isAccessibilityElement = false
     badgeView.isHidden = true
+      handleLabel.isAccessibilityElement = false
     handleLabel.isHidden = true
     addSubview(badgeView)
     isUserInteractionEnabled = false
-    // `PostHeaderView` reads the badge right after the name. Hidden elements are skipped.
-    accessibilityElements = [nameLabel, badgeView, handleLabel, timeLabel]
+      // `PostHeaderView` reads the badge right after the name. Only visible elements are included.
+      accessibilityElements = [nameLabel, timeLabel]
   }
 
   @available(*, unavailable)
@@ -132,6 +136,7 @@ final class FeedPostHeaderLineView: UIView {
       nameLabel.attributedText = resolvedName
     }
 
+      let hasHandle: Bool
     if let handleFrame {
         let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
         if handleLabel.frame != resolvedHandleFrame {
@@ -146,10 +151,18 @@ final class FeedPostHeaderLineView: UIView {
         appliedHandleText = resolvedHandle
         handleLabel.attributedText = resolvedHandle
       }
+        if !handleLabel.isAccessibilityElement { handleLabel.isAccessibilityElement = true }
       if handleLabel.isHidden { handleLabel.isHidden = false }
-    } else if !handleLabel.isHidden {
-      handleLabel.isHidden = true
-    }
+        hasHandle = true
+      } else {
+        if appliedHandleText != nil {
+          appliedHandleText = nil
+          handleLabel.attributedText = nil
+        }
+        if handleLabel.isAccessibilityElement { handleLabel.isAccessibilityElement = false }
+        if !handleLabel.isHidden { handleLabel.isHidden = true }
+        hasHandle = false
+      }
 
       let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
       if timeLabel.frame != resolvedTimeFrame {
@@ -169,22 +182,30 @@ final class FeedPostHeaderLineView: UIView {
       timeLabel.accessibilityLabel = timeAccessibilityLabel
     }
 
+      let hasBadge: Bool
     if let badgeFrame, let verification, !hideVerificationBadges {
       if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
         badgeKind = verification
         badgeSymbolSide = badgeFrame.height
         badgeView.image = NativeRowSymbolCache.image(
           systemName: verification.symbolName, pointSize: badgeFrame.height)
-        badgeView.accessibilityLabel = verification.accessibilityLabel
       }
+        if badgeView.accessibilityLabel != verification.accessibilityLabel {
+          badgeView.accessibilityLabel = verification.accessibilityLabel
+        }
+        if !badgeView.isAccessibilityElement { badgeView.isAccessibilityElement = true }
       let resolvedBadgeFrame = local(badgeFrame, nil)
       if badgeView.frame != resolvedBadgeFrame {
         badgeView.frame = resolvedBadgeFrame
       }
       if badgeView.isHidden { badgeView.isHidden = false }
-    } else if !badgeView.isHidden {
-      badgeView.isHidden = true
-    }
+        hasBadge = true
+      } else {
+        if badgeView.accessibilityLabel != nil { badgeView.accessibilityLabel = nil }
+        if badgeView.isAccessibilityElement { badgeView.isAccessibilityElement = false }
+        if !badgeView.isHidden { badgeView.isHidden = true }
+        hasBadge = false
+      }
 
     let hasAutomation: Bool
     if let automationBadgeFrame, isAutomated {
@@ -244,19 +265,26 @@ final class FeedPostHeaderLineView: UIView {
     }
 
     let a11yShape = HeaderAccessibilityShape(
+        hasBadge: hasBadge,
+        hasHandle: hasHandle,
       hasPronouns: hasPronouns,
       hasLeadingAutomation: hasAutomation && !displayName.isEmpty,
       hasTrailingAutomation: hasAutomation && displayName.isEmpty)
     if a11yShape != lastHeaderAccessibilityShape {
       lastHeaderAccessibilityShape = a11yShape
-      var elements: [UIView] = [nameLabel, badgeView]
+        var elements: [UIView] = [nameLabel]
+        if a11yShape.hasBadge {
+          elements.append(badgeView)
+        }
       if a11yShape.hasLeadingAutomation, let automationBadgeView {
         elements.append(automationBadgeView)
       }
       if a11yShape.hasPronouns, let pronounsLabel {
         elements.append(pronounsLabel)
       }
-      elements.append(handleLabel)
+        if a11yShape.hasHandle {
+          elements.append(handleLabel)
+        }
       if a11yShape.hasTrailingAutomation, let automationBadgeView {
         elements.append(automationBadgeView)
       }
