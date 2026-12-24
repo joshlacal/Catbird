@@ -57,7 +57,7 @@
       let footer = FeedPaginationFooterCell()
       footer.configure(state: .end, fontManager: bold, onRetry: {})
       #expect(
-        footer.endLabelForTesting?.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        footer.endLabel?.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
           == AppUIFont.font(plain, size: Typography.Size.footnote, weight: .semibold, textStyle: .footnote))
     }
 

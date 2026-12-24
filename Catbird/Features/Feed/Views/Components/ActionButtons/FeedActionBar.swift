@@ -532,7 +532,7 @@ final class FeedActionBarButton: UIButton {
   private var cachedAccessibilityLabel: String?
   private var explicitAccessibilityLabel: String?
   private let icon = UIImageView()
-  private var countLabel: UILabel?
+    private(set) var countLabel: UILabel?
   private var appliedCountAttributedText: NSAttributedString?
   private var iconName: String
   private var iconFont: UIFont?
@@ -541,7 +541,6 @@ final class FeedActionBarButton: UIButton {
   /// measuring the label's text.
   private var countText: FeedActionBarCountText?
   private var hasCount: Bool { countText != nil }
-  var countLabelForTesting: UILabel { ensureCountLabel() }
 
   override var accessibilityLabel: String? {
     get {
