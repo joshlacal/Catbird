@@ -18,8 +18,10 @@ included:
   - CatbirdUITests
   - Packages/CatbirdShared
   - Packages/CatbirdMacros
+  - Packages/CatbirdStoryCanvas
 
 excluded:
+  - Packages/CatbirdStoryCanvas/.build
   - .git
   - Pods
   - build

@@ -190,7 +190,7 @@ jobs:
                 _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*)
                   continue
                   ;;
-                Catbird/*|CatbirdFeedWidget/*|CatbirdNotificationWidget/*|NotificationServiceExtension/*|SharedDraftImporter/*|CatbirdTests/*|CatbirdUITests/*|Packages/CatbirdShared/*|Packages/CatbirdMacros/*)
+                Catbird/*|CatbirdFeedWidget/*|CatbirdNotificationWidget/*|NotificationServiceExtension/*|SharedDraftImporter/*|CatbirdTests/*|CatbirdUITests/*|Packages/CatbirdShared/*|Packages/CatbirdMacros/*|Packages/CatbirdStoryCanvas/*)
                   if [[ -f "$file" ]]; then
                     LINT_SWIFT_FILES+=("$file")
                   fi
