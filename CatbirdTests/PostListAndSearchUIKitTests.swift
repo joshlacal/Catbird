@@ -146,6 +146,55 @@
       try self.assertProfileListAndStarterPackRoutes(factory: factory, pathBinding: pathBinding)
     }
 
+    @Test func bookmarkFiltersStayAccessibleAfterScrollingAndWithNoMatches() async throws {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "pinnedbookmarks")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let screen = BookmarksViewController(
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        pathBinding: .constant(CatbirdNavigationPath())
+      )
+      let model = screen.viewModel
+      model.hasLoaded = true
+      model.hasMoreContent = false
+      model.bookmarks = try (0..<20).map { index in
+        let post = try self.makeSamplePost(rkey: "saved\(index)")
+        return AppBskyBookmarkDefs.BookmarkView(
+          subject: .init(uri: post.uri, cid: post.cid),
+          item: .appBskyFeedDefsPostView(post)
+        )
+      }
+      let window = self.makeHostWindow(
+        for: UINavigationController(rootViewController: screen), size: CGSize(width: 390, height: 640)
+      )
+      defer { window.isHidden = true }
+      let list = screen.postListController
+      let collection = try #require(list.collectionView)
+      try await PostListTestSupport.waitUntil(window: window) {
+        collection.contentSize.height > collection.bounds.height + 400
+      }
+      try await PostListTestSupport.scrollAndLayout(collection, to: 400)
+      try await PostListTestSupport.expectOffset(400, in: list)
+      let pinLine = max(collection.adjustedContentInset.top, collection.safeAreaInsets.top)
+      #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - pinLine) < 1)
+
+      // A filter with no results must still let the reader switch back to All.
+      model.selectedFilter = .media
+      try await PostListTestSupport.waitUntil(window: window) { list.entries.isEmpty && list.emptyView != nil }
+      #expect(list.pinnedHeaderView != nil)
+      model.selectedFilter = .all
+      try await PostListTestSupport.waitUntil(window: window) { list.entries.count == 20 }
+      #expect(list.pinnedHeaderView != nil)
+      model.bookmarks = []
+      try await PostListTestSupport.waitUntil(window: window) { list.entries.isEmpty && list.pinnedHeaderView == nil }
+    }
+
     @Test func bookmarksSidebarRootWrapsBookmarksViewController() async throws {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "bookmarkssidebar")
       let manager = AppStateManager.isolatedForTesting()
