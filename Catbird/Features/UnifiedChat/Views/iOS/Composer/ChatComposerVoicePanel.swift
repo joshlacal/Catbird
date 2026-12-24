@@ -63,10 +63,8 @@ final class ChatComposerVoicePanel: UIView {
         stack.bottomAnchor.constraint(equalTo: bottomAnchor)
       ])
     }
-    applyFonts()
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (panel: Self, _) in
-      panel.applyFonts()
-    }
+      show(.compose)
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     waveformView.onSeek = { [weak self] progress in
       guard let self, let player = self.player else { return }
       player.currentTime = Double(progress) * player.duration
@@ -217,6 +215,7 @@ final class ChatComposerVoicePanel: UIView {
       recordingStack.isHidden = false
       previewStack.isHidden = true
       stopButton.isHidden = !locked
+        stopButton.isAccessibilityElement = locked
       slideHint.isHidden = locked
       lockIcon.alpha = locked ? 1 : 0
       updateCancelHint(offset: 0, progress: 0)
@@ -229,6 +228,11 @@ final class ChatComposerVoicePanel: UIView {
       updatePlayButton(playing: false)
       stopPulse()
     }
+
+      // Both stacks stay mounted to keep the input row's height stable.
+      accessibilityElementsHidden = mode == .compose
+      recordingStack.accessibilityElementsHidden = recordingStack.isHidden
+      previewStack.accessibilityElementsHidden = previewStack.isHidden
   }
 
   func updateDuration(_ duration: TimeInterval) {

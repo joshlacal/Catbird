@@ -63,10 +63,7 @@ final class ChatComposerStateBar: UIView {
       stack.topAnchor.constraint(equalTo: glassView.contentView.topAnchor, constant: Space.sm),
       stack.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor, constant: -Space.sm)
     ])
-    applyFonts()
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: Self, _) in
-      bar.applyFonts()
-    }
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
   }
 
   override func layoutSubviews() {
