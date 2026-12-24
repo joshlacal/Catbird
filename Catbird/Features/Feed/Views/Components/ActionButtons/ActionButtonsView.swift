@@ -263,21 +263,21 @@ struct ActionButtonsView: View {
     )
   }
 
-  private var actionBarActions: FeedActionBarActions {
-    FeedActionBarActions(
-      reply: { handleReplyTap() },
-      toggleRepost: { handleRepostToggle() },
-      quote: { handleQuotePost() },
-      toggleLike: { handleLikeTap() },
-      sendViaChat: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
-      },
-      copyLink: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        guard let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
-        PostShareDestination.copyLink(url, appState: appState)
-      },
+    private var actionBarActions: FeedActionBarActions {
+      FeedActionBarActions(
+        reply: { handleReplyTap() },
+        toggleRepost: { handleRepostToggle() },
+        quote: { handleQuotePost() },
+        toggleLike: { handleLikeTap() },
+        sendViaChat: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
+        },
+        copyLink: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          guard let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
+          PostShareDestination.copyLink(url, appState: appState)
+        },
         canShareImage: {
           isValidShareOrigin && viewModel.capabilities.canPublicShare
             && PostImagePolicy.canShare(postBox.value, appState: appState)
@@ -286,12 +286,12 @@ struct ActionButtonsView: View {
           guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
           shareDestination = PostShareDestination(kind: .image, sceneContext: sceneContext)
         },
-      moreSharing: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-      }
-    )
-  }
+        moreSharing: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
+        }
+      )
+    }
 
   private var isValidShareOrigin: Bool {
     !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
