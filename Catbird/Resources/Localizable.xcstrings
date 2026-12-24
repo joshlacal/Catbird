@@ -681276,7 +681276,7 @@
         }
       }
     },
-    "Loading Circles..." : {
+    "Loading Circles…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -681317,19 +681317,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Circles..."
+            "value" : "Loading Circles…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Circles..."
+            "value" : "Loading Circles…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Circles..."
+            "value" : "Loading Circles…"
           }
         },
         "es" : {
@@ -681514,7 +681514,7 @@
         }
       }
     },
-    "Loading connections..." : {
+    "Loading connections…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -681555,19 +681555,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading connections..."
+            "value" : "Loading connections…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading connections..."
+            "value" : "Loading connections…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading connections..."
+            "value" : "Loading connections…"
           }
         },
         "es" : {
@@ -682467,7 +682467,7 @@
         }
       }
     },
-    "Loading detailed statistics..." : {
+    "Loading detailed statistics…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -682508,19 +682508,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading detailed statistics..."
+            "value" : "Loading detailed statistics…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading detailed statistics..."
+            "value" : "Loading detailed statistics…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading detailed statistics..."
+            "value" : "Loading detailed statistics…"
           }
         },
         "es" : {
@@ -689150,7 +689150,7 @@
         }
       }
     },
-    "Loading posts..." : {
+    "Loading posts…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -689191,19 +689191,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading posts..."
+            "value" : "Loading posts…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading posts..."
+            "value" : "Loading posts…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading posts..."
+            "value" : "Loading posts…"
           }
         },
         "es" : {
@@ -690578,7 +690578,7 @@
         }
       }
     },
-    "Loading repositories..." : {
+    "Loading repositories…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -690619,19 +690619,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading repositories..."
+            "value" : "Loading repositories…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading repositories..."
+            "value" : "Loading repositories…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading repositories..."
+            "value" : "Loading repositories…"
           }
         },
         "es" : {
@@ -690816,7 +690816,7 @@
         }
       }
     },
-    "Loading Repository..." : {
+    "Loading Repository…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -690857,19 +690857,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Repository..."
+            "value" : "Loading Repository…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Repository..."
+            "value" : "Loading Repository…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading Repository..."
+            "value" : "Loading Repository…"
           }
         },
         "es" : {
@@ -691768,7 +691768,7 @@
         }
       }
     },
-    "Loading secure conversations..." : {
+    "Loading secure conversations…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -691809,19 +691809,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading secure conversations..."
+            "value" : "Loading secure conversations…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading secure conversations..."
+            "value" : "Loading secure conversations…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading secure conversations..."
+            "value" : "Loading secure conversations…"
           }
         },
         "es" : {
@@ -696056,7 +696056,7 @@
         }
       }
     },
-    "Loading your posts..." : {
+    "Loading your posts…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -696097,19 +696097,19 @@
         "en-AU" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading your posts..."
+            "value" : "Loading your posts…"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading your posts..."
+            "value" : "Loading your posts…"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Loading your posts..."
+            "value" : "Loading your posts…"
           }
         },
         "es" : {
