@@ -1,4 +1,3 @@
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -92,16 +91,13 @@ struct ReplySourcePostView: View {
       if concealed {
         ModeratedAvatarPlaceholder(size: avatarSize)
       } else {
-        LazyImage(url: post.author.finalAvatarURL()) { state in
-          if let image = state.image {
-            image.resizable().scaledToFill()
-          } else {
-            Image(systemName: "person.circle.fill")
-              .resizable()
-              .scaledToFit()
-              .foregroundStyle(.secondary)
-          }
-        }
+        CatbirdAvatar(
+          url: post.author.finalAvatarURL(),
+          displayName: post.author.displayName,
+          handle: post.author.handle.description,
+          size: avatarSize,
+          did: post.author.did.didString()
+        )
       }
     }
     .frame(width: avatarSize, height: avatarSize)

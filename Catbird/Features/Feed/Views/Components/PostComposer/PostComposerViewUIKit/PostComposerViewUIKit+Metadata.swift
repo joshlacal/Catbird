@@ -5,7 +5,6 @@
 
 import SwiftUI
 import Petrel
-import NukeUI
 import os
 
 private let pcMetadataLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerMetadata")
@@ -98,24 +97,14 @@ extension PostComposerViewUIKit {
   func quotedPostView(quoted: AppBskyFeedDefs.PostView, vm: PostComposerViewModel) -> some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.sm) {
-        if let avatarURL = quoted.author.finalAvatarURL() {
-          LazyImage(request: ImageLoadingManager.imageRequest(
-            for: avatarURL,
-            targetSize: CGSize(width: 20, height: 20)
-          )) { state in
-            if let image = state.image {
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            } else {
-              Image(systemName: "person.circle.fill")
-                .foregroundStyle(.secondary)
-            }
-          }
-          .pipeline(ImageLoadingManager.shared.pipeline)
-          .frame(width: 20, height: 20)
-          .clipShape(Circle())
-        }
+        CatbirdAvatar(
+          url: quoted.author.finalAvatarURL(),
+          displayName: quoted.author.displayName,
+          handle: quoted.author.handle.description,
+          size: 20,
+          did: quoted.author.did.didString(),
+          labels: quoted.author.labels
+        )
 
         EmbeddedAuthorNameView(
           name: quoted.author.displayName ?? quoted.author.handle.description,

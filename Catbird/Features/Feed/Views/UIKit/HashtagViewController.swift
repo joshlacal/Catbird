@@ -135,7 +135,7 @@
         }
       }
       let menuButton = UIBarButtonItem(
-        image: UIImage(systemName: "ellipsis.circle"),
+        image: UIImage(systemName: "ellipsis"),
         menu: UIMenu(children: [openInSearchAction])
       )
       return [menuButton, filterButton]

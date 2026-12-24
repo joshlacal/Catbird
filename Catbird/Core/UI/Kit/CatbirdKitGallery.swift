@@ -83,7 +83,8 @@ struct CatbirdKitGallery: View {
         lineSpacing: "normal",
         letterSpacing: "normal",
         dynamicTypeEnabled: true,
-        maxDynamicTypeSize: "accessibility3"
+          maxDynamicTypeSize: "accessibility3",
+          effectiveBoldText: false
       )
     }
     let tm = themeManager ?? ThemeManager(fontManager: fm)
@@ -154,7 +155,8 @@ struct CatbirdKitGallery: View {
       lineSpacing: "normal",
       letterSpacing: "normal",
       dynamicTypeEnabled: true,
-      maxDynamicTypeSize: "accessibility3"
+        maxDynamicTypeSize: "accessibility3",
+        effectiveBoldText: false
     )
   }
 }

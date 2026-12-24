@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// Lane-local empty/error state without its own background, for screens that
-/// already paint a themed grouped background. Mirrors ErrorStateView.
+/// Lane-local empty state without its own background, for screens that already
+/// paint a themed grouped background. Failures use `ErrorStateView(style: .overlay)`.
 struct ListsStateView: View {
   let title: String
   let description: String?
   let systemImage: String
-  var iconTint: Color = .secondary
   var actionTitle: String?
   var action: (() -> Void)?
 
@@ -14,7 +13,7 @@ struct ListsStateView: View {
     VStack(spacing: Space.lg) {
       Image(systemName: systemImage)
         .appFont(size: 64)
-        .foregroundStyle(iconTint)
+        .foregroundStyle(.secondary)
         .accessibilityHidden(true)
 
       VStack(spacing: Space.sm) {

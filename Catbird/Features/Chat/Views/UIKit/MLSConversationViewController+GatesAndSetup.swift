@@ -222,12 +222,7 @@
         self.collectionViewController = nil
         self.setShellContentScrollView(nil, for: .all)
       }
-      if let emptyHost = self.emptyHostController {
-        emptyHost.willMove(toParent: nil)
-        emptyHost.view.removeFromSuperview()
-        emptyHost.removeFromParent()
-        self.emptyHostController = nil
-      }
+      self.emptyHostController = nil
       if let bannersHost = self.topBannersHostController {
         bannersHost.willMove(toParent: nil)
         bannersHost.view.removeFromSuperview()
@@ -244,7 +239,7 @@
     }
 
     private func setupEmptyCompanionHostIfNeeded() {
-      guard self.emptyHostController == nil else { return }
+      guard self.emptyHostController == nil, let chatVC = self.collectionViewController else { return }
       let host = CatbirdHostingController(
         appState: self.appState,
         appStateManager: self.appStateManager,
@@ -254,17 +249,8 @@
         rootView: MLSEmptyCompanionOverlayView(state: self.emptyState)
       )
       self.emptyHostController = host
-      self.addChild(host)
-      host.view.translatesAutoresizingMaskIntoConstraints = false
       host.view.isUserInteractionEnabled = false
-      self.view.addSubview(host.view)
-      NSLayoutConstraint.activate([
-        host.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
-        host.view.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
-        host.view.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: Space.lg),
-        host.view.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -Space.lg)
-      ])
-      host.didMove(toParent: self)
+      chatVC.embedPlaceholder(host)
     }
 
     private func setupTopBannersHostIfNeeded() {
