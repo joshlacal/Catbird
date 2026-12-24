@@ -59,6 +59,10 @@
           BackupCatalogPreviewSurface(showsControls: !config.hideChrome)
         case .devices:
           CatalogDevicesSurface()
+        #if os(iOS)
+          case .storyEditor:
+            CatalogStoryEditorSurface()
+        #endif
         case .encryptedGroupInvite:
           MLSEncryptedGroupInviteSheet(
             debugFixture: .preview(
