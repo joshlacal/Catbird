@@ -223,7 +223,7 @@
   }
 
   extension PostListAndSearchUIKitTests {
-    private func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
+    func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
       let appState = AppState(userDID: did, client: client)
@@ -241,7 +241,7 @@
       return window
     }
 
-    private func makeSamplePost(rkey: String = "sample") throws -> AppBskyFeedDefs.PostView {
+    func makeSamplePost(rkey: String = "sample") throws -> AppBskyFeedDefs.PostView {
       let uri = try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.feed.post/\(rkey)")
       let cid = try CIDString(CID.fromDAGCBOR(Data("post-\(rkey)".utf8)))
       let author = AppBskyActorDefs.ProfileViewBasic(
