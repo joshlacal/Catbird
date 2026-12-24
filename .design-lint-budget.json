@@ -1305,9 +1305,6 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageReactions.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 4,
-      "raw_spacing" : 3,
       "raw_transition" : 1
     },
     "Catbird/Features/UnifiedChat/Views/Components/UnifiedSystemMessageView.swift" : {
@@ -1332,12 +1329,12 @@
   },
   "ruleTotals" : {
     "deprecated_foreground_color" : 343,
-    "off_grid_spacing" : 178,
+    "off_grid_spacing" : 177,
     "raw_animation" : 57,
-    "raw_color" : 691,
+    "raw_color" : 687,
     "raw_corner_radius" : 114,
     "raw_font" : 293,
-    "raw_spacing" : 1179,
+    "raw_spacing" : 1176,
     "raw_symbol_effect" : 4,
     "raw_transition" : 33,
     "small_tap_target" : 1,
@@ -1349,5 +1346,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3181
+  "totalViolations" : 3173
 }

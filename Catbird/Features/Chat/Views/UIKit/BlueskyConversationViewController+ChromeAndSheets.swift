@@ -330,6 +330,7 @@
         EmptyView()
       case .loading:
         ProgressView()
+          .accessibilityLabel("Loading…")
           .allowsHitTesting(false)
           .fixedSize(horizontal: false, vertical: true)
       case .empty:

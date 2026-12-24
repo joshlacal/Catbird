@@ -1579,12 +1579,18 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     dismissMessageMenus()
     guard let message = dataSource.message(for: messageID),
           !message.isSystemMessage, !message.reactions.isEmpty, let appState else { return }
-    let host = UIHostingController(rootView: UnifiedReactionDetailsSheet(
+      let details = UnifiedReactionDetailsSheet(
       dataSource: dataSource, messageID: messageID, appState: appState, accountDID: appState.userDID
-    ))
+      )
+      .applyAppStateEnvironment(appState)
+      .environment(\.fontManager, appState.fontManager)
+      .environment(sceneContext)
+      let host = UIHostingController(rootView: details)
     host.modalPresentationStyle = .pageSheet
+      host.sheetPresentationController?.detents = [.medium(), .large()]
+      host.sheetPresentationController?.prefersGrabberVisible = true
     reactionDetailsController = host
-    present(host, animated: true)
+      present(host, animated: !CatbirdUIMotion.isReduceMotionEnabled)
   }
 
   /// Opens a tapped chat image in the full-screen viewer, over the whole chat.
