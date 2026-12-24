@@ -112,21 +112,30 @@ final class SocialComponentLayoutTests: XCTestCase {
         labelers: labelers
       )
       try await self.captureSizes(
-        component: "profile-label-details", state: state, content: details,
-        // At accessibility sizes the sheet scrolls: the issuer line is on screen at the tall size, and
-        // every size that has room lists exactly the selected label.
-        expectedText: { name in
-          switch name {
-          case "tall": ["Active Labels (1)", "Community membership verified", "Issued by", "Independent Labels"]
-          case "short": ["Applied Labels"]
-          default: ["Active Labels (1)"]
+          component: "profile-label-details", state: state, content: details,
+          // Verify the title at every width. The count can wrap onto its own line, where
+          // Vision can drop its punctuation. Check the exact heading in the accessibility tree.
+          expectedText: { name in
+            switch name {
+            case "tall":
+              ["Applied Labels", "Active Labels", "Community membership verified", "Issued by", "Independent Labels"]
+            case "short": ["Applied Labels"]
+            default: ["Applied Labels", "Active Labels"]
+            }
+          },
+          validateState: { view in
+            XCTAssertEqual(selections, [independentLabel.id], "Showing details must not select another label")
+            guard view.bounds.height > 350 else { return }
+            let heading = try XCTUnwrap(
+              AppAccessibility.elements(in: view).first {
+                $0.label == "Active Labels (1)" && $0.traits.contains(.header)
+              }
+            )
+            XCTAssertTrue(view.bounds.contains(heading.frame), "The active label count must be fully visible")
           }
-        }
-      ) { _ in
-        XCTAssertEqual(selections, [independentLabel.id], "Showing details must not select another label")
+        )
       }
     }
-  }
 
   func testLabelInspectorResizesAtLargeText() async throws {
     try await withFixture { state, client in

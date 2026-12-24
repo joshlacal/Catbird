@@ -12,7 +12,7 @@ struct LabelsOnMeView: View {
   let viewerDID: String
   let reportingService: ReportingService
   /// Inject published definitions for previews/fixtures; nil loads from the current client.
-  var labelers: [AppBskyLabelerDefs.LabelerViewDetailed]? = nil
+  var labelers: [AppBskyLabelerDefs.LabelerViewDetailed]?
 
   @State private var loadedLabelers: [String: AppBskyLabelerDefs.LabelerViewDetailed] = [:]
   @State private var metadataError: String?
@@ -40,7 +40,7 @@ struct LabelsOnMeView: View {
     NavigationStack {
       List {
         Section {
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: Space.xs) {
             Text("Labels Applied To").appFont(AppTextRole.caption).foregroundStyle(.secondary)
             Text(targetDescription).appFont(AppTextRole.headline)
           }
@@ -59,7 +59,13 @@ struct LabelsOnMeView: View {
           Section {
             ForEach(activeLabels) { label in labelRow(for: label) }
           } header: {
-            Text("Active Labels (\(activeLabels.count))", comment: "Section header showing count of active moderation labels.")
+            CatbirdSectionHeader(
+              title: Text(
+                "Active Labels (\(activeLabels.count))",
+                comment: "Section header showing count of active moderation labels."
+              )
+            )
+            .textCase(nil)
           }
         }
         if sceneContext != nil, isCurrentViewer {
@@ -82,6 +88,7 @@ struct LabelsOnMeView: View {
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("Applied Labels")
+      .platformInlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
       }
@@ -104,7 +111,7 @@ struct LabelsOnMeView: View {
 
   private func labelRow(for label: ComAtprotoLabelDefs.Label) -> some View {
     let info = presentation(for: label)
-    return VStack(alignment: .leading, spacing: 8) {
+    return VStack(alignment: .leading, spacing: Space.sm) {
       Label(info.name, systemImage: info.severity == .warning ? "exclamationmark.triangle" : "info.circle")
         .appFont(AppTextRole.headline)
         .foregroundStyle(info.severity == .warning ? Color.orange : Color.primary)
