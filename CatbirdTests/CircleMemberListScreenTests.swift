@@ -96,6 +96,28 @@ struct CircleMemberListScreenTests {
     #expect(entries.allSatisfy { $0.standing == .nothingToCompare && $0.startsIncluded })
   }
 
+  @Test("Nothing is said about the members before the list was read and confirmed")
+  func membersAreKnownOnlyAfterConfirmation() async throws {
+    let harness = EncryptedManagementHarness()
+    await harness.transport.setRoster(
+      EncryptedManagementHarness.encryptedCircle.uri, [EncryptedManagementHarness.bob])
+
+    let model = harness.model()
+    #expect(model.isLoadingMembers)
+    #expect(!model.membersAreKnown)
+
+    await model.loadMembers()
+    #expect(!model.isLoadingMembers)
+    #expect(model.members.isEmpty)
+    #expect(!model.membersAreKnown)
+
+    #expect(
+      await model.confirmMembers(
+        including: [EncryptedManagementHarness.bob.didString()], newMembersSeeHistory: false))
+    #expect(model.membersAreKnown)
+    #expect(model.members == [EncryptedManagementHarness.bob])
+  }
+
   @Test("The owner is asked to re-key only once the wait is over")
   func rekeyPrompt() async throws {
     let harness = EncryptedManagementHarness()

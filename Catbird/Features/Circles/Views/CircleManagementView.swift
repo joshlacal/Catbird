@@ -331,9 +331,7 @@ struct CircleManagementView: View {
   private func membersSection(vm: CircleManagementViewModel) -> some View {
     Section {
       if vm.members.isEmpty {
-        Text("No additional members yet.")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+        CircleNoMembersRow(viewModel: vm)
       } else {
         ForEach(vm.members, id: \.self) { did in
           let memberDisplay = memberProfiles[did.didString()].map { $0.displayName ?? "@\($0.handle)" } ?? did.didString()
@@ -436,10 +434,7 @@ struct CircleManagementView: View {
         .accessibilityLabel(CircleManagementCopy.retryNow)
       }
     } header: {
-      Text(
-        "Members (\(vm.members.count)/150)",
-        comment: "Section header showing current Circle member count out of maximum 150 — %1$lld is the current member count."
-      )
+      CircleMembersHeader(viewModel: vm)
     }
   }
 

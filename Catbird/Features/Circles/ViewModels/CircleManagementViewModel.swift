@@ -221,6 +221,8 @@ final class CircleManagementViewModel {
   var name: String = ""
   var members: [DID] = []
   private(set) var memberPermissions: [CircleMember] = []
+  /// Whether the members were asked for at least once, also when that failed.
+  private(set) var hasLoadedMembers = false
   var validationError: String?
 
   // Encrypted Circles
@@ -333,6 +335,7 @@ final class CircleManagementViewModel {
     }
     // Encrypted: the rows come from the owner's own list, never the server's.
     await loadMemberList()
+    hasLoadedMembers = true
   }
 
   /// Shows a freshly read list. Someone whose removal has not reached the

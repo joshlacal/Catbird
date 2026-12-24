@@ -16,17 +16,33 @@ struct CircleMemberListNotices: View {
   let onRestore: (DID) -> Void
   let onRemove: (DID) -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   private var isBusy: Bool { viewModel.state == .submitting }
 
   var body: some View {
     Group {
       if viewModel.rosterToConfirm != nil {
-        CatbirdNotice(
-          tone: .warning, title: Text(CircleMemberListCopy.confirmNeededTitle),
-          message: Text(CircleMemberListCopy.confirmNeeded),
-          actionTitle: Text(CircleMemberListCopy.checkList), action: onCheckList
-        )
-        .accessibilityIdentifier("circleManagement.confirmNeeded")
+        if isBusy {
+          // Storing the answer takes many requests; the state row is off screen.
+          HStack(spacing: Space.md) {
+            ProgressView()
+            Text("Updating Circle...")
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+          }
+          .padding(Space.md)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .catbirdCard(.notice(.info))
+          .accessibilityElement(children: .combine)
+        } else {
+          CatbirdNotice(
+            tone: .warning, title: Text(CircleMemberListCopy.confirmNeededTitle),
+            message: Text(CircleMemberListCopy.confirmNeeded),
+            actionTitle: Text(CircleMemberListCopy.checkList), action: onCheckList
+          )
+          .accessibilityIdentifier("circleManagement.confirmNeeded")
+        }
       }
       if viewModel.isMemberListUnverifiable {
         CatbirdNotice(
@@ -88,6 +104,42 @@ struct CircleMemberListNotices: View {
     else { return CircleMemberListCopy.removedEarlier(name: name) }
     return CircleMemberListCopy.removedEarlier(
       name: name, date: date.formatted(.dateTime.day().month(.wide)))
+  }
+}
+
+/// What stands in for the member rows while there are none.
+struct CircleNoMembersRow: View {
+  let viewModel: CircleManagementViewModel
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    if viewModel.isLoadingMembers {
+      ProgressView()
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Loading")
+    } else if viewModel.membersAreKnown {
+      Text("No additional members yet.")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
+    }
+  }
+}
+
+/// The member count, left out while nobody can say how many there are.
+struct CircleMembersHeader: View {
+  let viewModel: CircleManagementViewModel
+
+  var body: some View {
+    if viewModel.membersAreKnown || !viewModel.members.isEmpty {
+      Text(
+        "Members (\(viewModel.members.count)/150)",
+        comment:
+          "Section header showing current Circle member count out of maximum 150 — %1$lld is the current member count."
+      )
+    } else {
+      Text("Members")
+    }
   }
 }
 

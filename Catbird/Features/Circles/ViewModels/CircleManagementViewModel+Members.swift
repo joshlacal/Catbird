@@ -217,6 +217,13 @@ extension CircleManagementViewModel {
   /// one only from a verified list.
   var canChangeMembers: Bool { !circle.isEncrypted || verifiedRoster != nil }
 
+  /// The first read is still running, so nothing may be said about the members.
+  var isLoadingMembers: Bool { canManageMembers && !isCreating && !hasLoadedMembers }
+
+  /// `members` is the whole answer: read, and not waiting for the owner to
+  /// confirm it or for a list that cannot be verified.
+  var membersAreKnown: Bool { !isLoadingMembers && rosterToConfirm == nil && !isMemberListUnverifiable }
+
   var accountsNotAdded: [CircleUnapprovedAccount] { verifiedRoster?.accountsNotAddedByOwner ?? [] }
 
   var missingMembers: [DID] {
