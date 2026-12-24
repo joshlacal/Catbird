@@ -33,7 +33,6 @@ struct TileQAGalleryView: View {
   @State private var themeManager: ThemeManager
   @State private var themeOption: ThemeOption
   @State private var activeTileCoordinator = ActiveTileCoordinator()
-  @State private var quoteTapCount = 0
 
   private let localFixture = TileLocalQAFixture.make()
 
@@ -65,7 +64,6 @@ struct TileQAGalleryView: View {
   var body: some View {
     TileQAGalleryContent(
       themeOption: $themeOption,
-      quoteTapCount: $quoteTapCount,
       localFixture: localFixture
     )
     .environment(\.fontManager, fontManager)
@@ -85,10 +83,10 @@ struct TileQAGalleryView: View {
 
 private struct TileQAGalleryContent: View {
   @Binding var themeOption: TileQAGalleryView.ThemeOption
-  @Binding var quoteTapCount: Int
   let localFixture: TileLocalQAFixture
 
-  @Environment(\.catbirdTheme) private var catbirdTheme
+    @Environment(\.catbirdTheme) private var catbirdTheme
+    @State private var quoteTapCount = 0
 
   var body: some View {
     NavigationStack {

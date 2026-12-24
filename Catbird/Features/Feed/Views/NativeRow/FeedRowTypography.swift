@@ -9,15 +9,19 @@ import UIKit
 /// of per dequeued cell.
 @MainActor
 enum NativeRowSymbolCache {
-  private struct PointSizeKey: Hashable {
-    let name: String
-    let pointSize: CGFloat
-  }
+    private struct PointSizeKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let pointSize: CGFloat
+    }
 
-  private struct FontKey: Hashable {
-    let name: String
-    let font: UIFont
-  }
+    private struct FontKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let font: UIFont
+    }
 
   private static var byPointSize: [PointSizeKey: UIImage] = [:]
   private static var byFont: [FontKey: UIImage] = [:]
@@ -257,14 +261,12 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let linkTitleParagraphStyle: NSParagraphStyle
   let linkDescriptionParagraphStyle: NSParagraphStyle
   let captionParagraphStyle: NSParagraphStyle
-  let nameParagraphStyle: NSParagraphStyle?
   let handleParagraphStyle: NSParagraphStyle?
   let timeParagraphStyle: NSParagraphStyle?
   let quoteNameParagraphStyle: NSParagraphStyle?
   let quoteHandleParagraphStyle: NSParagraphStyle?
   let quoteTimeParagraphStyle: NSParagraphStyle?
   let nameHeaderAttributes: [NSAttributedString.Key: Any]
-  let quoteNameHeaderAttributes: [NSAttributedString.Key: Any]
   private let nameMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataKernMeasureAttributes: [NSAttributedString.Key: Any]
@@ -404,10 +406,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       nameLine.apply(to: p)
       p.lineBreakMode = .byTruncatingTail
       let copied = p.copy() as? NSParagraphStyle ?? p
-      self.nameParagraphStyle = copied
       self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label, .paragraphStyle: copied]
     } else {
-      self.nameParagraphStyle = nil
       self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label]
     }
 
@@ -430,21 +430,9 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       let qp = NSMutableParagraphStyle()
       resolvedQuoteNameLine.apply(to: qp)
       qp.lineBreakMode = .byTruncatingTail
-      let copied = qp.copy() as? NSParagraphStyle ?? qp
-      self.quoteNameParagraphStyle = copied
-      self.quoteNameHeaderAttributes = [
-        .font: resolvedQuoteName.font,
-        .kern: resolvedQuoteName.extraTracking,
-        .foregroundColor: UIColor.label,
-        .paragraphStyle: copied,
-      ]
+        self.quoteNameParagraphStyle = qp.copy() as? NSParagraphStyle ?? qp
     } else {
       self.quoteNameParagraphStyle = nil
-      self.quoteNameHeaderAttributes = [
-        .font: resolvedQuoteName.font,
-        .kern: resolvedQuoteName.extraTracking,
-        .foregroundColor: UIColor.label,
-      ]
     }
 
     if let resolvedQuoteMetaLine {

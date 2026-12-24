@@ -63,13 +63,9 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   private var endTextKey: Int?
   private var cachedLayout: Layout?
 
-    // periphery:ignore - read by FeedPaginationFooterCellTests
-    var spinnerForTesting: UIActivityIndicatorView? { spinner }
-    // periphery:ignore - read by FeedPaginationFooterCellTests
-    var failureLabelForTesting: UILabel? { failureLabel }
-    // periphery:ignore - read by FeedPaginationFooterCellTests
-    var retryButtonForTesting: UIButton { retryButton }
-    // periphery:ignore - read by FeedPaginationFooterCellTests
+  var spinnerForTesting: UIActivityIndicatorView? { spinner }
+  var failureLabelForTesting: UILabel? { failureLabel }
+  var retryButtonForTesting: UIButton { retryButton }
   var endLabelForTesting: UILabel? { endLabel }
 
   // MARK: - Init

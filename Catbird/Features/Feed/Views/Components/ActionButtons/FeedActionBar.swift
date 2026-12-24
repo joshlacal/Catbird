@@ -57,15 +57,22 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
     return fonts
   }
 
-  private struct CacheKey: Equatable {
-    let sizeScale: CGFloat
-    let design: String
-    let dynamicType: Bool
-    let limit: String?
-    let contentSize: String
-    let kerning: CGFloat
-    let boldText: Bool
-  }
+    private struct CacheKey: Equatable {
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let sizeScale: CGFloat
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let design: String
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let dynamicType: Bool
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let limit: String?
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let contentSize: String
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let kerning: CGFloat
+      // periphery:ignore - used by synthesized Equatable conformance.
+      let boldText: Bool
+    }
 
   @MainActor private static var cache: (key: CacheKey, fonts: FeedActionBarFonts)?
 
@@ -84,12 +91,16 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
 /// `@unchecked Sendable`: an immutable value; the attributed string and its font are never
 /// mutated after `init` builds them.
 struct FeedActionBarCountText: @unchecked Sendable {
-  private struct MeasurementKey: Hashable {
-    let text: String
-    let fontName: String
-    let fontSize: CGFloat
-    let kerning: CGFloat
-  }
+    private struct MeasurementKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let text: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let fontName: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let fontSize: CGFloat
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let kerning: CGFloat
+    }
 
   private static let cache = Mutex<[MeasurementKey: (text: NSAttributedString, size: CGSize)]>([:])
   private static let cacheLimit = 512
@@ -530,7 +541,6 @@ final class FeedActionBarButton: UIButton {
   /// measuring the label's text.
   private var countText: FeedActionBarCountText?
   private var hasCount: Bool { countText != nil }
-    // periphery:ignore - read by FeedActionBarCountTests
   var countLabelForTesting: UILabel { ensureCountLabel() }
 
   override var accessibilityLabel: String? {
@@ -671,10 +681,12 @@ final class FeedActionBarButton: UIButton {
     return layoutChanged
   }
 
-  private struct SymbolKey: Hashable {
-    let name: String
-    let font: UIFont
-  }
+    private struct SymbolKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let font: UIFont
+    }
 
   /// Every row shows the same handful of symbols at one font, so resolve each once.
   @MainActor private static var symbolImages: [SymbolKey: UIImage] = [:]
