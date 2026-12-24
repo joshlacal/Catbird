@@ -8,6 +8,7 @@ struct SystemLogView: View {
   @State private var logService: SystemLogService?
   @State private var error: Error?
   @State private var showingFilters = false
+  // periphery:ignore - selected by the log list and presented through the sheet binding.
   @State private var showingLogDetail: LogEntry?
   @State private var showingExportSheet = false
   @State private var exportText = ""
