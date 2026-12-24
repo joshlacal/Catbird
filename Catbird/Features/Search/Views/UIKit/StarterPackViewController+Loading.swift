@@ -108,6 +108,9 @@
           )
           return
         }
+        if pack.list == nil, self.state.selectedTab == .posts {
+          self.state.selectedTab = .people
+        }
         self.state.starterPack = pack
       } catch {
         guard !Task.isCancelled else { return }
@@ -166,12 +169,14 @@
     private func mountHostedView() {
       self.removeDirectFeedController()
       let rootView: AnyView
-      if let resolvedURI = self.state.resolvedURI {
-        rootView = AnyView(StarterPackView(uri: resolvedURI, path: self.pathBinding))
+      if let pack = self.state.starterPack {
+        let section = StarterPackView.HostedSection(tab: self.state.selectedTab, pack: pack) { [weak self] in
+          self?.startLoad()
+        }
+        rootView = AnyView(StarterPackView(uri: pack.uri, path: self.pathBinding, hostedSection: section))
       } else {
         rootView = AnyView(
           StarterPackShortStatusView(
-            isLoading: self.state.isLoading,
             errorMessage: self.state.errorMessage,
             onRetry: { [weak self] in self?.startLoad() }
           )
@@ -226,7 +231,6 @@
   }
 
   private struct StarterPackShortStatusView: View {
-    let isLoading: Bool
     let errorMessage: String?
     let onRetry: @MainActor () -> Void
     @Environment(\.catbirdTheme) private var theme
