@@ -1018,7 +1018,7 @@ struct ComposerPostToolbarButton: View {
 
   private var canSubmitPost: Bool {
     guard vm.canPostToDestination else { return false }
-    return vm.submitValidationState.canSubmit && !isSubmitting && !hasPendingMediaIntent
+    return vm.canSubmitPost && !isSubmitting && !hasPendingMediaIntent
   }
 
   var body: some View {

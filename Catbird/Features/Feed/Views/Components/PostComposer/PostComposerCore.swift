@@ -30,6 +30,7 @@ extension PostComposerViewModel {
 
     // MARK: - Post Management
 
+  // periphery:ignore - exercised by PostComposerFixesTests and CatbirdPollTests.
     func resetPost() {
     poll = nil
         isUpdatingText = true
@@ -1259,11 +1260,13 @@ extension PostComposerViewModel {
         return task
     }
 
+  // periphery:ignore - CircleDestinationTests checks that private thumbnails are never uploaded.
     /// Get thumbnail blob for a URL
     func getThumbnail(for url: String) -> Blob? {
         return urlCards[url]?.thumbnailBlob ?? thumbnailCache[url]
     }
 
+  // periphery:ignore - CircleDestinationTests also exercises the retry path.
     /// Retry thumbnail upload for a specific URL
     @MainActor
     func retryThumbnailUpload(for url: String) async {
