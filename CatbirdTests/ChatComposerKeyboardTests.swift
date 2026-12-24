@@ -12,59 +12,6 @@
   struct ChatComposerKeyboardTests {
     private let keyboardHeight: CGFloat = 336
 
-    private struct Mounted {
-      let window: UIWindow
-      let root: UIViewController
-      let container: UIView
-      let host: ChatComposerHost
-      let center: NotificationCenter
-      let screen: UIScreen
-    }
-
-    /// A composer in a full-screen window with a private notification center
-    /// driving width morphing on keyboard frame changes.
-    private func mountComposer() throws -> Mounted {
-      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-      let window = UIWindow(windowScene: scene)
-      window.frame = scene.screen.bounds
-      let root = UIViewController()
-      window.rootViewController = root
-      window.makeKeyAndVisible()
-      let center = NotificationCenter()
-      let host = ChatComposerHost(
-        containerView: root.view, draftStore: ChatComposerDraftStore(), notificationCenter: center)
-      host.update(config: InlineComposerConfig(onSend: { _ in }, onAttachTapped: {}), fontManager: FontManager())
-      window.layoutIfNeeded()
-      return Mounted(window: window, root: root, container: root.view, host: host, center: center, screen: scene.screen)
-    }
-
-    /// A keyboard frame in screen coordinates, as UIKit's notifications carry it.
-    private func dockedKeyboard(height: CGFloat, on screen: UIScreen) -> CGRect {
-      let bounds = screen.bounds
-      return CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
-    }
-
-    private func post(_ name: Notification.Name, frame: CGRect, in mounted: Mounted) {
-      mounted.center.post(
-        name: name, object: nil,
-        userInfo: [
-          UIResponder.keyboardFrameEndUserInfoKey: frame,
-          UIResponder.keyboardAnimationDurationUserInfoKey: 0.25
-        ])
-      mounted.container.layoutIfNeeded()
-    }
-
-    private func keyboardTop(_ frame: CGRect, in mounted: Mounted) -> CGFloat {
-      mounted.container.convert(frame, from: mounted.screen.coordinateSpace).minY
-    }
-
-    private func withoutAnimations(_ body: () throws -> Void) rethrows {
-      let wereEnabled = UIView.areAnimationsEnabled
-      UIView.setAnimationsEnabled(false)
-      defer { UIView.setAnimationsEnabled(wereEnabled) }
-      try body()
-    }
-
     @Test("At rest the composer sits on keyboardLayoutGuide.topAnchor with usesBottomSafeArea = true")
     func pinsDirectlyToKeyboardLayoutGuideWithBottomSafeArea() throws {
       let mounted = try mountComposer()
@@ -325,6 +272,61 @@
         post(UIResponder.keyboardWillChangeFrameNotification, frame: floating, in: mounted)
         #expect(abs(try glassFrame(in: mounted).width - resting.width) < 0.5)
       }
+    }
+  }
+
+  extension ChatComposerKeyboardTests {
+    private struct Mounted {
+      let window: UIWindow
+      let root: UIViewController
+      let container: UIView
+      let host: ChatComposerHost
+      let center: NotificationCenter
+      let screen: UIScreen
+    }
+
+    /// A composer in a full-screen window with a private notification center
+    /// driving width morphing on keyboard frame changes.
+    private func mountComposer() throws -> Mounted {
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      window.frame = scene.screen.bounds
+      let root = UIViewController()
+      window.rootViewController = root
+      window.makeKeyAndVisible()
+      let center = NotificationCenter()
+      let host = ChatComposerHost(
+        containerView: root.view, draftStore: ChatComposerDraftStore(), notificationCenter: center)
+      host.update(config: InlineComposerConfig(onSend: { _ in }, onAttachTapped: {}), fontManager: FontManager())
+      window.layoutIfNeeded()
+      return Mounted(window: window, root: root, container: root.view, host: host, center: center, screen: scene.screen)
+    }
+
+    /// A keyboard frame in screen coordinates, as UIKit's notifications carry it.
+    private func dockedKeyboard(height: CGFloat, on screen: UIScreen) -> CGRect {
+      let bounds = screen.bounds
+      return CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
+    }
+
+    private func post(_ name: Notification.Name, frame: CGRect, in mounted: Mounted) {
+      mounted.center.post(
+        name: name, object: nil,
+        userInfo: [
+          UIResponder.keyboardFrameEndUserInfoKey: frame,
+          UIResponder.keyboardAnimationDurationUserInfoKey: 0.25
+        ])
+      mounted.container.layoutIfNeeded()
+    }
+
+    private func keyboardTop(_ frame: CGRect, in mounted: Mounted) -> CGFloat {
+      mounted.container.convert(frame, from: mounted.screen.coordinateSpace).minY
+    }
+
+    private func withoutAnimations(_ body: () throws -> Void) rethrows {
+      let wereEnabled = UIView.areAnimationsEnabled
+      UIView.setAnimationsEnabled(false)
+      defer { UIView.setAnimationsEnabled(wereEnabled) }
+      try body()
     }
   }
 #endif
