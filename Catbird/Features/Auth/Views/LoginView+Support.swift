@@ -88,10 +88,23 @@ extension LoginView {
     Button {
       presentSupportSheet(initialContext: errorContext)
     } label: {
-      Text("Help")
+      footerLinkLabel("Help")
     }
     .buttonStyle(.plain)
-    .frame(minHeight: ControlHeight.minHitTarget)
     .accessibilityIdentifier("login.help")
+  }
+
+  /// A policy link in the sign-in footer.
+  func legalLink(_ title: LocalizedStringKey, destination: URL) -> some View {
+    Link(destination: destination) {
+      footerLinkLabel(title)
+    }
+  }
+
+  /// The padding stands in for row spacing, so neighbouring links' tap areas meet.
+  private func footerLinkLabel(_ title: LocalizedStringKey) -> some View {
+    Text(title)
+      .padding(.horizontal, Space.sm)
+      .catbirdMinHitTarget()
   }
 }

@@ -24,19 +24,20 @@ enum SettingsIconFamily {
 
 /// A solid category tile with an on-accent glyph in every theme.
 struct SettingsCategoryIcon: View {
-    let systemImage: String
-    let family: SettingsIconFamily
-    @Environment(\.catbirdTheme) private var theme
-    @ScaledMetric(relativeTo: .body) private var side = IconSize.xl
-    var body: some View {
-        Image(systemName: systemImage)
-            .symbolVariant(.fill)
-            .appFont(size: side * 0.56, weight: .semibold)
-            .foregroundStyle(theme.onAccent)
-            .frame(width: side, height: side)
-            .background(family.tint, in: Radius.sm.shape)
-            .accessibilityHidden(true)
-    }
+  let systemImage: String
+  let family: SettingsIconFamily
+  @Environment(\.catbirdTheme) private var theme
+  @ScaledMetric(relativeTo: .body) private var side = IconSize.xl
+  var body: some View {
+    Image(systemName: systemImage)
+      .symbolVariant(.fill)
+      // `side` already follows the text size.
+      .appFont(fixedSize: side * 0.56, weight: .semibold)
+      .foregroundStyle(theme.onAccent)
+      .frame(width: side, height: side)
+      .background(family.tint, in: Radius.sm.shape)
+      .accessibilityHidden(true)
+  }
 }
 
 struct SettingsNavigationRow: View {

@@ -111,8 +111,13 @@ public struct StarterPackQRCodeCard: View {
                         .clipShape(Circle())
                 } else {
                     AsyncProfileImage(
-                        url: URL(string: starterPack.creator.avatar?.uriString() ?? ""), size: 48,
-                        did: starterPack.creator.did.didString(), labels: starterPack.creator.labels)
+            url: URL(string: starterPack.creator.avatar?.uriString() ?? ""),
+            displayName: starterPack.creator.displayName,
+            handle: starterPack.creator.handle.description,
+            size: 48,
+            did: starterPack.creator.did.didString(),
+            labels: starterPack.creator.labels
+          )
                 }
                 
                 VStack(alignment: .leading, spacing: 2) {

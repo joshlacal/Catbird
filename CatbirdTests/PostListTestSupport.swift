@@ -47,14 +47,16 @@ enum PostListTestSupport {
   /// A profile-shaped list in a window, drawing under at least 100 pt of transparent bars:
   /// a 300 pt header, a 44 pt pinned header and 60 rows of 100 pt.
   static func makePinnedProfileList(
-    header: AnyView = AnyView(Color.clear.frame(height: 300))
+      header: AnyView = AnyView(Color.clear.frame(height: 300)),
+      pinnedHeader: AnyView = AnyView(Color.clear.frame(height: 44)),
+      row: AnyView = AnyView(Color.clear.frame(height: 100))
   ) async throws -> PinnedList {
     let controller = PostListCollectionController()
     controller.extendsUnderTopBar = true
     controller.additionalSafeAreaInsets = UIEdgeInsets(top: 100, left: 0, bottom: 0, right: 0)
     controller.headerView = header
-    controller.pinnedHeaderView = AnyView(Color.clear.frame(height: 44))
-    controller.rowViewBuilder = { _ in AnyView(Color.clear.frame(height: 100)) }
+      controller.pinnedHeaderView = pinnedHeader
+      controller.rowViewBuilder = { _ in row }
     // Safe-area insets only reach a view in a window.
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 640))
     window.rootViewController = controller

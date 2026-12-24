@@ -88,7 +88,7 @@ struct CommunityStandardsAgreementView: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Space.xl) {
           Text("Catbird has zero tolerance for objectionable content and abusive users.")
             .appFont(AppTextRole.headline)
 
@@ -104,27 +104,32 @@ struct CommunityStandardsAgreementView: View {
           Text("You can report any post, account or message, and block or mute anyone, from its menu. Blocking someone also stops them from starting an encrypted chat with you.")
             .appFont(AppTextRole.body)
 
-          VStack(alignment: .leading, spacing: 12) {
+          VStack(alignment: .leading, spacing: Space.md) {
             Link("Terms of Service", destination: CommunityStandards.termsOfServiceURL)
               .accessibilityIdentifier("agreement.terms")
             Link("Community Guidelines", destination: CommunityStandards.communityGuidelinesURL)
               .accessibilityIdentifier("agreement.communityGuidelines")
           }
           .appFont(AppTextRole.body)
-
-          Text("By tapping Agree, you accept the Terms of Service and Community Guidelines.")
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        Button(action: onAgree) {
-          Text("Agree")
+        VStack(spacing: Space.md) {
+          // Pinned with the button, so what tapping it means is never scrolled out of sight.
+          Text("By tapping Agree, you accept the Terms of Service and Community Guidelines.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("agreement.consentNotice")
+          Button(action: onAgree) {
+            Text("Agree")
+          }
+          .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+          .accessibilityIdentifier("agreement.agree")
         }
-        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-        .accessibilityIdentifier("agreement.agree")
         .padding()
         .frame(maxWidth: .infinity)
         .background(catbirdTheme.surface(.canvas))

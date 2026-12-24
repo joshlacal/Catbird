@@ -144,16 +144,15 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     config.baseForegroundColor = .label
     config.image = UIImage(systemName: "chevron.down")
     config.imagePlacement = .trailing
-    config.imagePadding = 6
+      config.imagePadding = Space.sm
     config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(scale: .small)
-    config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+      config.contentInsets = NSDirectionalEdgeInsets(
+        top: Space.sm, leading: Space.lg, bottom: Space.sm, trailing: Space.lg)
 
     let newMessagesTitle = String(localized: "New messages", comment: "Floating pill button in chat to jump down to new messages")
-    var titleAttr = AttributedString(newMessagesTitle)
-    let baseFont = UIFont.preferredFont(forTextStyle: UIFont.TextStyle.subheadline)
-    let descriptor = baseFont.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium]])
-    titleAttr.font = UIFont(descriptor: descriptor, size: 0)
-    config.attributedTitle = titleAttr
+      config.title = newMessagesTitle
+      config.titleLineBreakMode = .byWordWrapping
+      config.titleAlignment = .center
 
     let button = UIButton(configuration: config)
     button.translatesAutoresizingMaskIntoConstraints = false
@@ -169,6 +168,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }()
 
   private var pillBottomConstraint: NSLayoutConstraint?
+    weak var placeholderView: ChatTranscriptPlaceholderView?
 
   // MARK: - Inline Composer
 
@@ -477,6 +477,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
   private func setupNewMessagesPill() {
     view.addSubview(newMessagesPillButton)
+      updateNewMessagesFont()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(updateNewMessagesFont), name: Notification.Name("FontChanged"), object: nil)
+      let contentSize = UITraitPreferredContentSizeCategory.self
+      newMessagesPillButton.registerForTraitChanges([contentSize]) { [weak self] (_: UIButton, _) in
+        self?.updateNewMessagesFont()
+      }
     newMessagesPillButton.addTarget(self, action: #selector(didTapNewMessagesPill), for: .touchUpInside)
 
     let constraint: NSLayoutConstraint
@@ -491,10 +498,21 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     pillBottomConstraint = constraint
 
     NSLayoutConstraint.activate([
-      newMessagesPillButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        newMessagesPillButton.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+        newMessagesPillButton.leadingAnchor.constraint(
+          greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Space.screenMargin),
+        newMessagesPillButton.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlHeight.minHitTarget),
       constraint
     ])
   }
+
+    @objc private func updateNewMessagesFont() {
+      let fonts = appState?.fontManager ?? FontManager.environmentDefault
+      newMessagesPillButton.traitCollection.performAsCurrent {
+        AppUIFont.applySubheadline(to: newMessagesPillButton, using: fonts, weight: .medium)
+      }
+    }
+
   private func createLayout() -> UICollectionViewLayout {
     ChatAnchoredLayout()
   }
@@ -1050,9 +1068,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         collectionView.contentOffset.y = -top
       }
     }
-    pillBottomConstraint?.constant = composerTopAnchor == nil
-      ? -(effectiveBottomSafeAreaInset() + transcriptBottomInset + 12)
-      : -12
+      placeholderView?.contentInset = insets
+      pillBottomConstraint?.constant = composerTopAnchor == nil ? -(bottom + 12) : -12
   }
 
     /// Bottom safe area clearance from the view's native safe area insets.
@@ -1096,6 +1113,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     messageMenuAccountID = newAppState.userDID
     if didChangeAppState, isViewLoaded {
       bindThemeObserver()
+        updateNewMessagesFont()
     }
   }
 
@@ -1118,10 +1136,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   /// The mounted composer, if any (state bar and pending requests have none).
   var composerView: ChatComposerView? { composerHost?.composer }
-    /// The mounted composer or state bar container view.
+    // periphery:ignore - mounted container inspected by ChatViewportIntegrationTests.
     var composerContainerView: UIView? { composerHost?.mountedView }
-  /// The composer's delegate, for tests that replay late UIKit callbacks.
-  var composerHostForTesting: ChatComposerHost? { composerHost }
+    // periphery:ignore - ChatViewportIntegrationTests and MLSSendBlockingTests replay late delegate callbacks.
+    var composerHostForTesting: ChatComposerHost? { composerHost }
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)

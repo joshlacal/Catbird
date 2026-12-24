@@ -166,8 +166,6 @@ struct FeedCollectionViewWrapper: View {
           ErrorStateView(
             error: stateManager.feedLoadError ?? NetworkError.connectionFailed,
             title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
-            action: String(
-              localized: "load this feed", comment: "Action phrase for error message when loading a feed fails"),
             retryAction: {
               Task { await stateManager.retry() }
             }
