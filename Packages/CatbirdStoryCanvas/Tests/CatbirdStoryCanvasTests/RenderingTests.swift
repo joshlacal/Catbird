@@ -86,10 +86,10 @@ struct RenderingTests {
 
   @Test("A marker is see-through and doesn't darken where it crosses itself")
   func marker() throws {
-    let points: [SIMD2<Double>] = [[200, 600], [800, 1200], [800, 600], [200, 1200]]
-    let samples = points.enumerated().map { BrushSample($1, time: Double($0)) }
+    let stroke = try Fixture.stroke(
+      through: [[200, 600], [800, 1200], [800, 600], [200, 1200]], brush: Brush(.marker, color: .black))
     var document = StoryDocument(background: .solid(.white))
-    document.add(try BrushStroke(samples, brush: Brush(.marker, color: .black)))
+    document.add(stroke)
     let pixels = try render(document)
     let gray = Pixel(red: 128, green: 128, blue: 128)
     #expect(pixels[500, 900].isNear(gray))
@@ -103,12 +103,12 @@ struct RenderingTests {
     var document = StoryDocument(background: .solid(StoryColor(red: 0, green: 0, blue: 1)))
     let layer = StoryLayer(text: text, center: [540, 600])
     document.add(layer)
-    let pixels = try render(document)
+    let pixels = try render(document, width: 540, height: 960)
     let ink = pixels.count { $0.isNear(.black, within: 20) }
     let paper = pixels.count { $0.isNear(.white, within: 20) }
-    #expect(ink > 10_000)
+    #expect(ink > 2500)
     #expect(paper > ink)
-    #expect(pixels[540, Int(layer.bounds.maxY) + 20].isNear(.blue))
+    #expect(pixels[270, Int(layer.bounds.maxY) / 2 + 10].isNear(.blue))
   }
 
   @Test("Every typeface makes different letters", arguments: StoryText.Typeface.allCases)
@@ -250,11 +250,8 @@ struct RenderingTests {
 
   @Test("A layer that can't be drawn stops the export")
   func brokenPhoto() throws {
-    let data = try Fixture.photo(width: 2000, height: 2000)
-    // The header is intact, so the size reads, but the picture is missing.
-    let photo = try #require(StoryPhoto(data: data.prefix(700)))
     var document = StoryDocument()
-    document.add(StoryLayer(photo: photo))
+    document.add(StoryLayer(photo: try Fixture.brokenPhoto()))
     #expect(throws: StoryCanvasError.layerUnavailable) { try renderer.export(document) }
   }
 }

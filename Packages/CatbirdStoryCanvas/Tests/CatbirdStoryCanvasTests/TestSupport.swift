@@ -96,10 +96,39 @@ enum Fixture {
   static func stroke(
     from start: SIMD2<Double>, to end: SIMD2<Double>, brush: Brush, steps: Int = 40
   ) throws -> BrushStroke {
-    let samples = (0...steps).map { step in
-      let part = Double(step) / Double(steps)
-      return BrushSample(start + (end - start) * part, time: part, pressure: 1)
+    try stroke(through: [start, end], brush: brush, steps: steps)
+  }
+
+  /// Sends events along each side, the way a finger does.
+  static func stroke(through corners: [SIMD2<Double>], brush: Brush, steps: Int = 40) throws -> BrushStroke {
+    var samples = [BrushSample(corners[0], time: 0, pressure: 1)]
+    for (start, end) in zip(corners, corners.dropFirst()) {
+      let time = samples[samples.count - 1].time
+      samples += (1...steps).map { step in
+        let part = Double(step) / Double(steps)
+        return BrushSample(start + (end - start) * part, time: time + part, pressure: 1)
+      }
     }
     return try BrushStroke(samples, brush: brush)
+  }
+
+  /// A picture whose size can be read although its pixels are missing.
+  static func brokenPhoto() throws -> StoryPhoto {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+        space: Bitmap.colorSpace, bitmapInfo: Bitmap.bitmapInfo))
+    let data = NSMutableData()
+    let destination = try #require(
+      CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+    let whole = data as Data
+    let broken = (20..<whole.count).lazy.compactMap { length -> StoryPhoto? in
+      let part = Data(whole.prefix(length))
+      guard let photo = StoryPhoto(data: part), ImageDecoder.decode(part) == nil else { return nil }
+      return photo
+    }
+    return try #require(broken.first)
   }
 }

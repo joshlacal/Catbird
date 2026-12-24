@@ -15,11 +15,8 @@ struct BrushTests {
     let stroke = try BrushStroke(samples, brush: Brush(.fineliner, color: .white))
     #expect(stroke.path.knots.count < 80)
     #expect(stroke.path.knots.contains { $0.handleOut != nil })
-    let line = stroke.path.flattened()
-    for sample in samples {
-      let nearest = line.map { simd_distance($0, sample.point) }.min() ?? .infinity
-      #expect(nearest < 6)
-    }
+    let line = stroke.path.cgPath.copy(strokingWithWidth: 3, lineCap: .round, lineJoin: .round, miterLimit: 4)
+    #expect(samples.allSatisfy { line.contains(CGPoint(x: $0.point.x, y: $0.point.y)) })
   }
 
   @Test("Pressure follows distance, not the number of events")
@@ -70,9 +67,8 @@ struct BrushTests {
 
   @Test("A line that crosses itself has no hole")
   func crossing() throws {
-    let points: [SIMD2<Double>] = [[0, 0], [200, 200], [200, 0], [0, 200]]
-    let samples = points.enumerated().map { BrushSample($1, time: Double($0) / 4, pressure: 1) }
-    let stroke = try BrushStroke(samples, brush: Brush(.ink, color: .white))
+    let stroke = try Fixture.stroke(
+      through: [[0, 0], [200, 200], [200, 0], [0, 200]], brush: Brush(.ink, color: .white))
     #expect(stroke.contains([100, 100], tolerance: 0))
     #expect(!stroke.contains([100, 20], tolerance: 0))
   }
