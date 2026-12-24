@@ -18,6 +18,7 @@ included:
   - CatbirdUITests
   - Packages/CatbirdShared
   - Packages/CatbirdMacros
+  - Packages/CatbirdStoryCanvas
 
 excluded:
   - .git

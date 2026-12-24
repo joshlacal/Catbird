@@ -1,0 +1,63 @@
+name: Story Canvas Tests
+
+# Runs the CatbirdStoryCanvas package's own tests. They draw real pictures with
+# Metal and compare pixels, so they need a Mac but no simulator and no sibling
+# checkouts. The Catbird scheme doesn't include them.
+
+on:
+  pull_request:
+    paths:
+      - "Packages/CatbirdStoryCanvas/**"
+      - ".github/workflows/story-canvas-tests.yml"
+  push:
+    branches: [main, staging]
+    paths:
+      - "Packages/CatbirdStoryCanvas/**"
+      - ".github/workflows/story-canvas-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: story-canvas-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  story-canvas-tests:
+    # Same standard GitHub-hosted arm64 image as the other Catbird workflows.
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: Packages/CatbirdStoryCanvas
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run CatbirdStoryCanvas tests
+        run: |
+          set -euo pipefail
+          xcrun swift --version
+          xcrun swift test 2>&1 | tee "$RUNNER_TEMP/story-canvas-tests.log"
+          # Guard against a run that silently discovers fewer cases or skips
+          # the rendering suite because the machine has no Metal device.
+          clean_log="$RUNNER_TEMP/story-canvas-tests-clean.log"
+          sed -E $'s/\x1b\\[[0-9;]*m//g' "$RUNNER_TEMP/story-canvas-tests.log" > "$clean_log"
+          passed_count="$(
+            sed -nE 's/.*Test run with ([0-9]+) tests?( in [0-9]+ suites?)? passed.*/\1/p' "$clean_log" | tail -n 1
+          )"
+          if [[ -z "$passed_count" || "$passed_count" -lt 34 ]]; then
+            echo "Expected at least 34 passing Swift Testing cases (got '${passed_count:-0}')" >&2
+            exit 1
+          fi
+          if ! grep -Eq 'Suite "?Rendering"? passed' "$clean_log"; then
+            echo "The rendering suite did not run" >&2
+            exit 1
+          fi
