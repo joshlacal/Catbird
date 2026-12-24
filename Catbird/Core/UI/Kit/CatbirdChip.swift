@@ -74,7 +74,7 @@ struct CatbirdChip: View {
       } label: {
         // The hit target must live inside the label: a Button only hit-tests its label.
         chip
-          .frame(minHeight: ControlHeight.minHitTarget)
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
