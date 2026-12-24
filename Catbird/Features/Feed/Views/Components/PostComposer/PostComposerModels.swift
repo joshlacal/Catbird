@@ -107,6 +107,7 @@ struct PostComposerSubmitValidationState: Equatable {
     case circleImagesUnavailable
     case circleUnsupportedMedia
     case circleEncryptionKeysUnavailable
+    case circleMembersUnconfirmed
     case circleAudienceUnresolved(CircleDraftAudienceIssue)
   }
 
@@ -160,6 +161,8 @@ struct PostComposerSubmitValidationState: Equatable {
         comment: "Validation message when images are not supported for the selected Circle")
     case .circleEncryptionKeysUnavailable:
       return CircleAudienceRowState.keysUnavailable.message
+    case .circleMembersUnconfirmed:
+      return CircleAudienceRowState.memberListNeedsConfirmation.message
     case .circleAudienceUnresolved(let issue):
       return issue.message
     case .missingAltText:
@@ -198,6 +201,7 @@ struct PostComposerSubmitValidationState: Equatable {
     case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
       .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable,
       .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable,
+      .circleMembersUnconfirmed,
       .circleAudienceUnresolved:
       return true
     case .emptyContent, .pollDraftOnly, .posting, nil:

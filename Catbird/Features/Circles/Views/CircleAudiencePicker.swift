@@ -7,6 +7,8 @@ enum CircleAudienceRowState: Equatable {
   case selectable
   /// An encrypted Circle without service support or a locally held key.
   case keysUnavailable
+  /// The owner has not confirmed who is in this encrypted Circle yet.
+  case memberListNeedsConfirmation
 
   /// The disabled row's one-line title: the Circle's name and the reason.
   func disabledTitle(circleName: String) -> String {
@@ -25,6 +27,11 @@ enum CircleAudienceRowState: Equatable {
       return String(
         localized: "Encryption keys not available yet",
         comment: "Reason shown when an encrypted Circle cannot be selected in the composer audience picker."
+      )
+    case .memberListNeedsConfirmation:
+      return String(
+        localized: "Check its members first",
+        comment: "Reason shown when the owner cannot post to an encrypted Circle before confirming its member list."
       )
     }
   }
@@ -86,10 +93,12 @@ struct CircleAudiencePicker: View {
                 }
                 .disabled(true)
                 .accessibilityLabel(state.disabledTitle(circleName: circle.name))
-                Button {
-                  Task { await refresh(circle) }
-                } label: {
-                  Label("Refresh", systemImage: "arrow.clockwise")
+                if state == .keysUnavailable {
+                  Button {
+                    Task { await refresh(circle) }
+                  } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                  }
                 }
               }
             }

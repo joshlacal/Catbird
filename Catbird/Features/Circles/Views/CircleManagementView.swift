@@ -28,7 +28,9 @@ struct CircleManagementView: View {
   @State private var showingRotateConfirmation = false
   @State private var showingUpgradeSheet = false
   @State private var showingBackupSetup = false
-  @State private var showingHistoryOffAddConfirmation = false
+  /// People waiting for the owner's yes before they join an encrypted Circle.
+  @State private var pendingAdd: CirclePendingAdd?
+  @State private var showingConfirmMembers = false
   @State private var ineligibleAddMessages: [String] = []
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
@@ -44,6 +46,19 @@ struct CircleManagementView: View {
         circleInfoSection
 
         if let vm = activeViewModel, vm.canManageMembers {
+          CircleMemberListNotices(
+            viewModel: vm, profiles: memberProfiles,
+            onCheckList: { showingConfirmMembers = true },
+            onReload: { Task { await reloadMemberList(for: vm) } },
+            onReplaceKey: { changeMembers(for: vm) { await $0.replaceKeyNow() } },
+            onAdd: { pendingAdd = CirclePendingAdd(dids: [$0]) },
+            onRemoveFromServerList: { did in changeMembers(for: vm) { await $0.removeFromServerList(did: did) } },
+            onRestore: { did in changeMembers(for: vm) { await $0.restoreMember(did: did) } },
+            onRemove: { did in
+              memberToRemove = did
+              showingRemoveConfirmation = true
+            }
+          )
           encryptionSection(vm: vm)
           membersSection(vm: vm)
           disclosuresSection(vm: vm)
@@ -80,6 +95,8 @@ struct CircleManagementView: View {
           ineligibleAddMessages = []
           encryptedGroupPrefill = nil
           pendingOverflowPrefill = nil
+          pendingAdd = nil
+          showingConfirmMembers = false
         }
         guard !currentDID.isEmpty else { return }
         if viewModel == nil {
@@ -95,6 +112,7 @@ struct CircleManagementView: View {
           guard vm.userDID == appState.userDID else { return }
           vm.reconcileOnAppear()
           await hydrateMemberProfiles()
+          showingConfirmMembers = vm.rosterToConfirm != nil
         }
         await resolveOwnerHandle()
       }
@@ -104,6 +122,36 @@ struct CircleManagementView: View {
           excludedDIDs: Set((activeViewModel?.members ?? []).map { $0.didString() }),
           disclosure: addMemberDisclosure(vm: activeViewModel)
         )
+      }
+      .sheet(
+        item: $pendingAdd, onDismiss: { membersToAdd = [] },
+        content: { pending in
+          if let model = activeViewModel {
+            CircleAddMembersSheet(
+              dids: pending.dids, profiles: memberProfiles, seesEarlierPosts: model.historyForNewMembers,
+              includesRemovedMember: pending.dids.contains(where: model.wasRemoved),
+              onCancel: { pendingAdd = nil },
+              onAdd: { includeMissedPosts in
+                pendingAdd = nil
+                addMembers(pending.dids, includeMissedPosts: includeMissedPosts)
+              }
+            )
+          }
+        }
+      )
+      .sheet(isPresented: $showingConfirmMembers) {
+        if let model = activeViewModel, let roster = model.rosterToConfirm {
+          CircleConfirmMembersSheet(
+            circleName: model.circle.name, roster: roster, profiles: memberProfiles,
+            onCancel: { showingConfirmMembers = false },
+            onConfirm: { included, newMembersSeeHistory in
+              showingConfirmMembers = false
+              changeMembers(for: model) {
+                await $0.confirmMembers(including: included, newMembersSeeHistory: newMembersSeeHistory)
+              }
+            }
+          )
+        }
       }
       .sheet(isPresented: $showingUpgradeSheet) {
         if let vm = activeViewModel {
@@ -159,19 +207,6 @@ struct CircleManagementView: View {
           )
         }
       }
-      .confirmationDialog(
-        "Add Members",
-        isPresented: $showingHistoryOffAddConfirmation
-      ) {
-        Button("Add Members") {
-          commitPendingMembers()
-        }
-        Button("Cancel", role: .cancel) {
-          membersToAdd = []
-        }
-      } message: {
-        Text(CircleManagementCopy.historyOffAddConfirmation)
-      }
       .alert(CircleManagementCopy.rotateKeyNow, isPresented: $showingRotateConfirmation) {
         Button(CircleManagementCopy.rotateKeyNow) {
           Task {
@@ -193,6 +228,7 @@ struct CircleManagementView: View {
             guard let model = activeViewModel else { return }
             if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
             _ = try? await model.removeMember(did: did)
+            await noteAttention(for: model)
           }
         }
         Button("Cancel", role: .cancel) {}
@@ -360,6 +396,7 @@ struct CircleManagementView: View {
               memberToRemove = did
               showingRemoveConfirmation = true
             }
+            .disabled(!vm.canChangeMembers)
             .accessibilityHint("Removes member from this Circle")
           }
         }
@@ -371,7 +408,7 @@ struct CircleManagementView: View {
       } label: {
         Label("Add Members", systemImage: "person.badge.plus")
       }
-      .disabled(vm.members.count >= 150)
+      .disabled(vm.members.count >= 150 || !vm.canChangeMembers)
       .accessibilityLabel("Add Members")
       .accessibilityHint("Search for people to add to this Circle")
 
@@ -388,7 +425,7 @@ struct CircleManagementView: View {
           .foregroundStyle(.secondary)
       }
 
-      if vm.circle.isEncrypted && !vm.pendingRewraps.isEmpty {
+      if vm.circle.isEncrypted && vm.hasOpenChanges {
         Button(CircleManagementCopy.retryNow) {
           Task {
             guard await authorizeEncryption(for: vm) else { return }
@@ -425,7 +462,7 @@ struct CircleManagementView: View {
               .foregroundStyle(.secondary)
           }
         }
-        .disabled(vm.isWritingHistorySetting)
+        .disabled(vm.isWritingHistorySetting || vm.verifiedRoster == nil)
         .accessibilityLabel(CircleManagementCopy.historyToggleLabel)
 
         Button(CircleManagementCopy.rotateKeyNow) {
@@ -685,36 +722,40 @@ struct CircleManagementView: View {
 
   // MARK: - Add Members
 
-  /// With history hidden on an encrypted Circle, asks first ("They will only
-  /// see new posts."); otherwise commits straight away.
+  /// Encrypted: says first what the people picked will see. Plaintext: adds
+  /// them straight away.
   private func confirmPendingMembers() {
-    guard let vm = viewModel, !membersToAdd.isEmpty else { return }
-    if vm.circle.isEncrypted && !vm.historyForNewMembers {
-      showingHistoryOffAddConfirmation = true
-    } else {
-      commitPendingMembers()
-    }
-  }
-
-  /// Adds everyone picked in the member sheet once it is dismissed. Failures
-  /// surface through `viewModel.state` in `operationStateSection`. On an
-  /// encrypted Circle, members who cannot be wrapped are listed and skipped.
-  private func commitPendingMembers() {
     guard let vm = viewModel, !membersToAdd.isEmpty else { return }
     for profile in membersToAdd {
       vm.knownHandles[profile.did.didString()] = "\(profile.handle)"
     }
     let dids = membersToAdd.map(\.did)
+    membersToAdd = []
+    guard vm.circle.isEncrypted else {
+      addMembers(dids, includeMissedPosts: false)
+      return
+    }
+    Task {
+      await hydrateProfiles(of: dids)
+      guard activeViewModel === vm else { return }
+      pendingAdd = CirclePendingAdd(dids: dids)
+    }
+  }
+
+  /// Adds everyone in `dids`. Failures surface through `viewModel.state` in
+  /// `operationStateSection`. On an encrypted Circle, people without keys to
+  /// wrap to are listed and skipped.
+  private func addMembers(_ dids: [DID], includeMissedPosts: Bool) {
+    guard let model = viewModel, !dids.isEmpty else { return }
     ineligibleAddMessages = []
     Task {
-      guard activeViewModel === vm else { return }
-      if vm.circle.isEncrypted, !(await authorizeEncryption(for: vm)) { return }
-      membersToAdd = []
+      guard activeViewModel === model else { return }
+      if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
       var skipped: [String] = []
       for did in dids {
-        guard activeViewModel === vm, appStateManager.lifecycle.userDID == vm.userDID else { return }
+        guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
         do {
-          try await vm.addMember(did: did)
+          try await model.addMember(did: did, includeMissedPosts: includeMissedPosts)
         } catch CircleError.ineligibleMember(let reason) {
           skipped.append(reason)
           continue
@@ -724,9 +765,35 @@ struct CircleManagementView: View {
         }
       }
       ineligibleAddMessages = skipped
-      await vm.loadMembers()
-      await hydrateMemberProfiles()
+      await reloadMemberList(for: model)
     }
+  }
+
+  // MARK: - Member list
+
+  /// One owner decision about the member list, after the mailbox permission.
+  private func changeMembers(
+    for model: CircleManagementViewModel, _ change: @escaping (CircleManagementViewModel) async -> Void
+  ) {
+    Task {
+      guard await authorizeEncryption(for: model) else { return }
+      await change(model)
+      await noteAttention(for: model)
+    }
+  }
+
+  private func reloadMemberList(for model: CircleManagementViewModel) async {
+    await model.loadMembers()
+    await noteAttention(for: model)
+  }
+
+  /// Keeps the Circle's row badge in step with what this screen shows.
+  private func noteAttention(for model: CircleManagementViewModel) async {
+    guard activeViewModel === model else { return }
+    if let roster = model.verifiedRoster ?? model.rosterToConfirm {
+      appState.noteCircleAttention(CircleAttention(circle: model.circle, roster: roster))
+    }
+    await hydrateMemberProfiles()
   }
 
   // MARK: - Upgrade
@@ -804,11 +871,13 @@ struct CircleManagementView: View {
   /// (25 per request, the endpoint's cap). Unresolvable DIDs keep their raw
   /// DID row; a failed batch never clears profiles already loaded.
   private func hydrateMemberProfiles() async {
-    guard let vm = viewModel, !vm.members.isEmpty,
-          let client = appState.atProtoClient
-    else { return }
+    guard let vm = viewModel else { return }
+    await hydrateProfiles(of: vm.displayedDIDs)
+  }
 
-    let missing = vm.members.filter { memberProfiles[$0.didString()] == nil }
+  private func hydrateProfiles(of dids: [DID]) async {
+    guard let vm = viewModel, let client = appState.atProtoClient else { return }
+    let missing = dids.filter { memberProfiles[$0.didString()] == nil }
     guard !missing.isEmpty else { return }
 
     for chunkStart in stride(from: 0, to: missing.count, by: 25) {
