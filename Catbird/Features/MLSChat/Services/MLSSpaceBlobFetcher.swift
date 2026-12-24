@@ -192,14 +192,14 @@ actor MLSSpaceBlobFetcher {
       let capturedGeneration = cacheGeneration
       let mintStartedAt = nowProvider()
       let nowProvider = self.nowProvider
-      let bareServiceDID = environment.bareServiceDID
+      let audience = environment.chatServiceAuthAudience
       let task = Task<Void, Never> {
         guard !Task.isCancelled else {
           self.clearInFlightReadAuthWarmIfCurrent(slotKey: slotKey, generation: capturedGeneration)
           return
         }
         do {
-          let token = try await transport.mintServiceAuth(bareServiceDID, Self.relaySpaceReadNSID)
+          let token = try await transport.mintServiceAuth(audience, Self.relaySpaceReadNSID)
           guard !Task.isCancelled else {
             self.clearInFlightReadAuthWarmIfCurrent(slotKey: slotKey, generation: capturedGeneration)
             return
@@ -385,7 +385,7 @@ actor MLSSpaceBlobFetcher {
     // Overlap the caller's single-use relaySpaceRead token mint with the cold credential exchange.
     async let credentialTask = Self.awaitSharedTask(sharedTask)
     async let readAuthTask = transport.mintServiceAuth(
-      environment.bareServiceDID,
+      environment.chatServiceAuthAudience,
       Self.relaySpaceReadNSID
     )
     let fresh = try await credentialTask
@@ -431,7 +431,7 @@ actor MLSSpaceBlobFetcher {
 
     async let credentialTask = Self.awaitSharedTask(sharedTask)
     async let readAuthTask = transport.mintServiceAuth(
-      environment.bareServiceDID,
+      environment.chatServiceAuthAudience,
       Self.relaySpaceReadNSID
     )
     let fresh = try await credentialTask
@@ -513,7 +513,7 @@ actor MLSSpaceBlobFetcher {
     // Launch independent PDS calls concurrently while generating the ephemeral PoP keypair.
     async let delegationTokenTask = transport.getDelegationToken(space)
     async let serviceAuthTask = transport.mintServiceAuth(
-      environment.bareServiceDID,
+      environment.chatServiceAuthAudience,
       Self.relaySpaceCredentialNSID
     )
 
@@ -596,7 +596,7 @@ actor MLSSpaceBlobFetcher {
       return prewarmed
     }
     return try await transport.mintServiceAuth(
-      environment.bareServiceDID,
+      environment.chatServiceAuthAudience,
       Self.relaySpaceReadNSID
     )
   }

@@ -269,9 +269,9 @@ struct MLSImageAttachmentPipelineTests {
     )
     #expect(secondStatus == 200)
     #expect(secondCiphertext == encrypted.ciphertext)
-    #expect(recorder.delegationCalls == 1)
-    #expect(recorder.credentialRelayCalls == 1)
+    #expect((recorder.delegationCalls, recorder.credentialRelayCalls) == (1, 1))
     #expect(recorder.readRelayCalls == 2)
+    #expect(Set(recorder.serviceAuthCalls.map(\.aud)) == ["did:web:chat.catbird.blue#atproto_mls"])
   }
 
   @Test("Cached Space credential rejected with HTTP 401 is evicted and retried once")

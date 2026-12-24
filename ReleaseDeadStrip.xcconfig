@@ -1,0 +1,67 @@
+// ReleaseDeadStrip.xcconfig
+//
+// Enables Swift 6.4 dead-stripping across the Petrel and SIMDSerialization
+// SwiftPM module stack in Release builds without adding `.unsafeFlags` to any
+// Package.swift manifest.
+//
+// Why these settings work together:
+// 1. `MACH_O_TYPE = staticlib` packages each opted-in SwiftPM module with
+//    `libtool -static` rather than Xcode's default `clang -r` (`mh_object`), so
+//    `ld` only extracts archive members that are actually referenced by `Catbird`
+//    and preserves raw bitcode until final link time.
+// 2. `SWIFT_LTO = YES_THIN` performs cross-module LLVM ThinLTO optimization and
+//    inlining across all extracted bitcode modules at final link time.
+// 3. `-Xfrontend -conditional-runtime-records -Xfrontend -internalize-at-link`
+//    emits `!llvm.used.conditional` metadata in LLVM IR and allows ThinLTO
+//    GlobalDCE to internalize and eliminate unreferenced public types and
+//    protocol witness tables.
+// 4. On `PetrelOzone` (whose `SWIFT_OPTIMIZATION_LEVEL` SwiftPM defaults to
+//    `-Owholemodule`), overriding `SWIFT_OPTIMIZATION_LEVEL = -O` and
+//    `SWIFT_COMPILATION_MODE = singlefile` emits one self-contained `.bc`
+//    archive member per generated `ToolsOzone*.swift` file instead of WMO
+//    `-num-threads` shards (which otherwise tangle closures from unused
+//    `ToolsOzoneSafelink*` / `ToolsOzoneModeration*` files into used
+//    `ToolsOzoneInbox*.bc` shards), while `Petrel`, `PetrelCore`, and
+//    `SIMDSerialization` retain full `-Owholemodule` + ThinLTO speed.
+// 5. `LD_EXPORT_SYMBOLS = NO` on the `Catbird` main app executable prevents `ld`
+//    from preserving 76k+ default-visibility Swift symbols as exported executable
+//    roots during ThinLTO internalization while keeping `.appex` extension and
+//    host macro plugin link exports untouched.
+
+DEAD_CODE_STRIPPING = YES
+
+PETREL_DEADSTRIP_SIMDSerialization = YES
+PETREL_DEADSTRIP_PetrelCore = YES
+PETREL_DEADSTRIP_PetrelCrypto = YES
+PETREL_DEADSTRIP_Petrel = YES
+PETREL_DEADSTRIP_PetrelOzone = YES
+PETREL_DEADSTRIP_PetrelCatbird = YES
+PETREL_DEADSTRIP_PetrelBluemoji = YES
+
+PETREL_IS_DEADSTRIP_MODULE = $(PETREL_DEADSTRIP_$(PRODUCT_MODULE_NAME):default=NO)
+
+PETREL_PER_FILE_ARCHIVE_PetrelOzone = YES
+PETREL_IS_PER_FILE_ARCHIVE = $(PETREL_PER_FILE_ARCHIVE_$(PRODUCT_MODULE_NAME):default=NO)
+
+PETREL_OPT_LEVEL_NO = $(SWIFT_OPTIMIZATION_LEVEL)
+PETREL_OPT_LEVEL_YES = -O
+SWIFT_OPTIMIZATION_LEVEL = $(PETREL_OPT_LEVEL_$(PETREL_IS_PER_FILE_ARCHIVE))
+
+PETREL_COMP_MODE_NO = $(SWIFT_COMPILATION_MODE)
+PETREL_COMP_MODE_YES = singlefile
+SWIFT_COMPILATION_MODE = $(PETREL_COMP_MODE_$(PETREL_IS_PER_FILE_ARCHIVE))
+
+PETREL_MACH_O_NO = $(MACH_O_TYPE)
+PETREL_MACH_O_YES = staticlib
+MACH_O_TYPE = $(PETREL_MACH_O_$(PETREL_IS_DEADSTRIP_MODULE))
+
+PETREL_LTO_NO = $(SWIFT_LTO)
+PETREL_LTO_YES = YES_THIN
+SWIFT_LTO = $(PETREL_LTO_$(PETREL_IS_DEADSTRIP_MODULE))
+
+PETREL_COND_FLAGS_NO =
+PETREL_COND_FLAGS_YES = -Xfrontend -conditional-runtime-records -Xfrontend -internalize-at-link
+OTHER_SWIFT_FLAGS = $(inherited) $(PETREL_COND_FLAGS_$(PETREL_IS_DEADSTRIP_MODULE))
+
+PETREL_EXPORT_SYMS_Catbird = NO
+LD_EXPORT_SYMBOLS = $(PETREL_EXPORT_SYMS_$(PRODUCT_MODULE_NAME):default=YES)

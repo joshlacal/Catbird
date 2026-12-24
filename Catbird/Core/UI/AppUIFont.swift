@@ -24,12 +24,47 @@ enum AppUIFont {
     maxPointSizeCache.removeAll(keepingCapacity: true)
   }
 
-  @MainActor
-  static func font(
-    _ fontManager: FontManager, size: CGFloat, weight: UIFont.Weight,
-    textStyle: UIFont.TextStyle, monospacedDigits: Bool = false
-  ) -> UIFont {
-    let snapshot = fontManager.activeTypographySnapshot
+    /// Apply in the owning view’s trait environment. UIKit can replace title
+    /// attributes on a state change, so preserve its disabled and highlighted colors.
+    @MainActor
+    static func applySubheadline(
+      to button: UIButton, using fonts: FontManager, weight: UIFont.Weight, boldText: Bool? = nil
+    ) {
+      let titleFont = font(
+        fonts, size: Typography.Size.subheadline, weight: weight, textStyle: .subheadline, boldText: boldText)
+      let kerning = fonts.letterSpacingValue
+      button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        var styled = attributes
+        styled.font = titleFont
+        styled.kern = kerning
+        return styled
+      }
+    }
+
+    /// Bold Text draws every weight one step heavier, by the steps `AppFontModifier` takes.
+    private static func adjustFontWeight(_ weight: UIFont.Weight, boldText: Bool) -> UIFont.Weight {
+      guard boldText else { return weight }
+      return switch weight {
+      case .ultraLight: .light
+      case .thin: .regular
+      case .light: .medium
+      case .semibold: .bold
+      case .bold: .heavy
+      case .heavy, .black: .black
+      default: .semibold
+      }
+    }
+
+    /// `weight` is the weight without Bold Text, which draws it one step heavier. `fontManager` says
+    /// whether Bold Text is on unless `boldText` does: a view that also reads it from its traits passes
+    /// whether either is on, and one whose `weight` already includes the step passes false.
+    @MainActor
+    static func font(
+      _ fontManager: FontManager, size: CGFloat, weight: UIFont.Weight,
+      textStyle: UIFont.TextStyle, monospacedDigits: Bool = false, boldText: Bool? = nil
+    ) -> UIFont {
+      let snapshot = fontManager.activeTypographySnapshot
+      let weight = adjustFontWeight(weight, boldText: boldText ?? snapshot.effectiveBoldText)
     let baseSize = size * snapshot.sizeScale
 
     let appCategory = UIApplication.shared.preferredContentSizeCategory

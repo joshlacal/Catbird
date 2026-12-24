@@ -204,7 +204,14 @@ struct CircleMemberPickerView: View {
 
   private func profileCell(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
     HStack(spacing: 12) {
-      AsyncProfileImage(url: URL(string: profile.avatar?.uriString() ?? ""), size: 40)
+      AsyncProfileImage(
+        url: URL(string: profile.avatar?.uriString() ?? ""),
+        displayName: profile.displayName,
+        handle: profile.handle.description,
+        size: 40,
+        did: profile.did.didString(),
+        labels: profile.labels
+      )
       VStack(alignment: .leading, spacing: 2) {
         Text(verbatim: profile.displayName ?? "@\(profile.handle)")
           .appFont(AppTextRole.subheadline).fontWeight(.medium)

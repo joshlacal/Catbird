@@ -56,21 +56,14 @@ extension PostComposerViewUIKit {
   @ViewBuilder
   private func inlineMentionSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
     HStack(spacing: 12) {
-      AsyncImage(url: profile.finalAvatarURL()) { image in
-        image
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-      } placeholder: {
-        Circle()
-          .fill(Color.systemGray4)
-          .overlay(
-            Image(systemName: "person.fill")
-              .foregroundColor(.systemGray2)
-              .font(.system(size: 16))
-          )
-      }
-      .frame(width: 44, height: 44)
-      .clipShape(Circle())
+      CatbirdAvatar(
+        url: profile.finalAvatarURL(),
+        displayName: profile.displayName,
+        handle: profile.handle.description,
+        size: ControlHeight.minHitTarget,
+        did: profile.did.didString(),
+        labels: profile.labels
+      )
 
       VStack(alignment: .leading, spacing: 2) {
         Text(profile.displayName?.isEmpty == false ? profile.displayName! : profile.handle.description)

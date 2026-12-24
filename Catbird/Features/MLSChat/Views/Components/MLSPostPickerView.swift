@@ -55,7 +55,7 @@ struct MLSPostPickerView: View {
       ProgressView()
         .scaleEffect(1.2)
 
-      Text("Loading your posts...")
+      Text("Loading your posts…")
         .appFont(AppTextRole.body)
         .foregroundColor(.secondary)
     }

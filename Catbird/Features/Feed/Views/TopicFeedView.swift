@@ -123,24 +123,12 @@ private struct TopicTabContentView: View {
           Spacer()
         }
       } else if let error = state.errorMessage, state.posts.isEmpty {
-        VStack(spacing: 16) {
-          Spacer()
-          Image(systemName: "exclamationmark.triangle")
-            .font(.system(size: 44))
-            .foregroundStyle(.secondary)
-          Text(error)
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
-          Button("Try Again") {
-            Task {
-              await state.refresh(topic: topic, appState: appState)
-            }
-          }
-          .buttonStyle(.catbird(.primary))
-          Spacer()
-        }
+        ErrorStateView(
+          message: error,
+          title: String(localized: "Couldn’t Load Posts", comment: "Error state title when topic posts fail to load."),
+          style: .overlay,
+          retryAction: { Task { await state.refresh(topic: topic, appState: appState) } }
+        )
       } else if state.posts.isEmpty && state.hasLoadedInitial {
         VStack(spacing: 12) {
           Spacer()

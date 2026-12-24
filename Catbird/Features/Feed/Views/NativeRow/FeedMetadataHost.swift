@@ -23,11 +23,14 @@ enum SecondaryTextScaleFont {
     let extraTracking: CGFloat
   }
 
-  private struct CacheKey: Hashable {
-    let fontName: String
-    let pointSizeBits: UInt64
-    let descriptorHash: Int
-  }
+    private struct CacheKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let fontName: String
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let pointSizeBits: UInt64
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let descriptorHash: Int
+    }
 
   private struct PersistedMeasurement: Codable {
     let targetSize: Double
@@ -170,8 +173,9 @@ enum SecondaryTextScaleFont {
         fontManager ?? .environmentDefault,
         size: baseRoleSize,
         weight: UIFont.Weight(rawValue: CGFloat(suffixWeightRaw)),
-        textStyle: textStyle
-      )
+          textStyle: textStyle,
+          boldText: false  // The measured weight already includes Bold Text.
+        )
       resolvedFont = weighted.withSize(targetSize)
     } else {
       resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, nil) as UIFont
@@ -382,16 +386,12 @@ enum SecondaryTextScaleFont {
 /// Replaces the previous main-actor `ImageRenderer` measurer so pronouns and metadata
 /// lines are measured off the main actor with pure UIKit/CoreText metrics.
 final class FeedMetadataTypography: @unchecked Sendable {
-  let font: UIFont
-  let kerning: CGFloat
   let lineHeight: CGFloat
   private let measureAttributes: [NSAttributedString.Key: Any]
   private let pronounWidths = Mutex<[String: CGFloat]>([:])
   private static let cacheCapacity = 256
 
   init(font: UIFont, kerning: CGFloat) {
-    self.font = font
-    self.kerning = kerning
     self.lineHeight = ceil(font.lineHeight)
     self.measureAttributes = [.font: font, .kern: kerning]
   }
