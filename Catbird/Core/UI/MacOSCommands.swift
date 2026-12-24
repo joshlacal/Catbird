@@ -56,30 +56,80 @@
     }
   }
 
+  /// Coalesces macOS refresh triggers and drops notifications while a view is obscured
+  /// (for example a root tab or parent thread covered by a pushed destination).
+  struct MacOSRefreshGate: Sendable {
+    private(set) var isVisible = false
+    private(set) var isRefreshing = false
+
+    mutating func setVisible(_ visible: Bool) {
+      isVisible = visible
+    }
+
+    mutating func beginNotificationRefresh(_ notification: Notification, sceneID: UUID?) -> Bool {
+      guard isVisible, !isRefreshing, MacOSRefreshScope.matches(notification, sceneID: sceneID) else {
+        return false
+      }
+      isRefreshing = true
+      return true
+    }
+
+    mutating func beginManualRefresh() -> Bool {
+      guard !isRefreshing else { return false }
+      isRefreshing = true
+      return true
+    }
+
+    mutating func endRefresh() {
+      isRefreshing = false
+    }
+  }
+
   /// Share the same operation between native refresh and the focused window's toolbar.
   /// NavigationStack can retain an obscured root while a thread is visible.
   struct MacOSRefreshAction: ViewModifier {
-    @Environment(SceneNavigationContext.self) private var scene
-    @State private var isVisible = false
-    @State private var isRefreshing = false
+    @Environment(SceneNavigationContext.self) private var scene: SceneNavigationContext?
+    @State private var gate = MacOSRefreshGate()
+    let includeRefreshable: Bool
     let refresh: @MainActor () async -> Void
+
+    init(includeRefreshable: Bool = true, refresh: @escaping @MainActor () async -> Void) {
+      self.includeRefreshable = includeRefreshable
+      self.refresh = refresh
+    }
 
     func body(content: Content) -> some View {
       content
-        .onAppear { isVisible = true }
-        .onDisappear { isVisible = false }
-        .refreshable { await refreshOnce() }
+        .onAppear { gate.setVisible(true) }
+        .onDisappear { gate.setVisible(false) }
+        .modifier(MacOSConditionalRefreshable(enabled: includeRefreshable, action: refreshManual))
         .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { note in
-          guard isVisible, MacOSRefreshScope.matches(note, sceneID: scene.sceneID) else { return }
-          Task { await refreshOnce() }
+          guard gate.beginNotificationRefresh(note, sceneID: scene?.sceneID) else { return }
+          Task {
+            defer { gate.endRefresh() }
+            await refresh()
+          }
         }
     }
 
-    private func refreshOnce() async {
-      guard !isRefreshing else { return }
-      isRefreshing = true
-      defer { isRefreshing = false }
+    private func refreshManual() async {
+      guard gate.beginManualRefresh() else { return }
+      defer { gate.endRefresh() }
       await refresh()
+    }
+  }
+
+  private struct MacOSConditionalRefreshable: ViewModifier {
+    let enabled: Bool
+    let action: @MainActor () async -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+      if enabled {
+        content.refreshable { await action() }
+      } else {
+        content
+      }
     }
   }
 

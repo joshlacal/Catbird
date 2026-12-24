@@ -151,6 +151,51 @@
       }
     }
 
+    @Test("AppearanceSettingsView omits iOS-only App Icon and haptics wording on macOS and stays localized")
+    func macOSAppearanceCopyOmitsIOSOnlyFeatures() throws {
+      let resources = [
+        AppearanceSettingsView.accessibilitySummaryResource,
+        AppearanceSettingsView.appearanceScopeFooterResource,
+        AppearanceSettingsView.resetAppearanceFooterResource
+      ]
+      for resource in resources {
+        #expect(!resource.key.localizedCaseInsensitiveContains("app icon"))
+        #expect(!resource.key.localizedCaseInsensitiveContains("haptic"))
+
+        var arabic = resource
+        arabic.locale = Locale(identifier: "ar")
+        let localizedArabic = String(localized: arabic)
+        #expect(!localizedArabic.isEmpty)
+        #expect(localizedArabic != resource.key)
+      }
+
+      let catalogURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Catbird/Resources/Localizable.xcstrings")
+      let data = try Data(contentsOf: catalogURL)
+      let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+      let strings = try #require(json["strings"] as? [String: Any])
+      let referenceEntry = try #require(strings["Motion, contrast, alt text and haptics"] as? [String: Any])
+      let referenceLocales = Set(
+        try #require(referenceEntry["localizations"] as? [String: Any]).keys
+      )
+      #expect(referenceLocales.count == 39)
+
+      for resource in resources {
+        let entry = try #require(strings[resource.key] as? [String: Any])
+        let localizations = try #require(entry["localizations"] as? [String: Any])
+        #expect(Set(localizations.keys) == referenceLocales)
+        for locale in referenceLocales {
+          let locDict = try #require(localizations[locale] as? [String: Any])
+          let unit = try #require(locDict["stringUnit"] as? [String: Any])
+          #expect(unit["state"] as? String == "translated")
+          let value = try #require(unit["value"] as? String)
+          #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+    }
+
     private func withTimeline(
       emptyPage: Bool = false, _ body: (FeedStateManager, [CachedFeedViewPost]) async throws -> Void
     ) async throws {

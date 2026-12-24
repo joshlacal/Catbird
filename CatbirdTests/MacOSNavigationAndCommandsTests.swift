@@ -313,5 +313,57 @@ struct MacOSNavigationAndCommandsTests {
         }
       }
     }
+
+    @Test("Sidebar shortcut hints isolate LTR order so RTL windows never reverse ⌘ and digits")
+    func shortcutHintLTRIsolation() {
+      for shortcut in MacOSNavigationShortcut.allCases {
+        #expect(shortcut.hintText == "\u{2066}⌘\(shortcut.rawValue)\u{2069}")
+      }
+    }
+
+    @Test("MacOSRefreshGate ignores obscured views and coalesces concurrent refreshes per window")
+    func refreshGateVisibilityAndCoalescing() {
+      let windowA = UUID()
+      let windowB = UUID()
+      let noteA = Notification(
+        name: .macOSRefreshActiveContent,
+        object: nil,
+        userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowA]
+      )
+      let noteB = Notification(
+        name: .macOSRefreshActiveContent,
+        object: nil,
+        userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowB]
+      )
+
+      var gate = MacOSRefreshGate()
+      // Obscured / off-screen view must ignore refresh broadcasts.
+      let hiddenAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      #expect(!hiddenAttempt)
+
+      gate.setVisible(true)
+      // Other windows are ignored.
+      let wrongWindowAttempt = gate.beginNotificationRefresh(noteB, sceneID: windowA)
+      let missingSceneAttempt = gate.beginNotificationRefresh(noteA, sceneID: nil)
+      #expect(!wrongWindowAttempt)
+      #expect(!missingSceneAttempt)
+
+      // Visible matching window starts refresh and coalesces concurrent triggers.
+      let visibleAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let duplicateBroadcastAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let concurrentManualAttempt = gate.beginManualRefresh()
+      #expect(visibleAttempt)
+      #expect(!duplicateBroadcastAttempt)
+      #expect(!concurrentManualAttempt)
+
+      gate.endRefresh()
+      // After completion, hiding the view blocks subsequent broadcasts again.
+      gate.setVisible(false)
+      let rehiddenAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let manualAfterEndAttempt = gate.beginManualRefresh()
+      #expect(!rehiddenAttempt)
+      #expect(manualAfterEndAttempt)
+      gate.endRefresh()
+    }
   }
 #endif

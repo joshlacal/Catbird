@@ -241,7 +241,6 @@ private struct UIKitThreadViewWrapper: View {
 /// Uses the V2 thread API (flat array of ThreadItem with depth values)
 private struct SwiftUIThreadView: View {
     @Environment(AppState.self) private var appState: AppState
-    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let postURI: ATProtocolURI
@@ -333,10 +332,7 @@ private struct SwiftUIThreadView: View {
         .background(theme.surface(.canvas))
         .navigationTitle(Text("Thread", comment: "Navigation bar title for a conversation thread"))
         .modifier(NavigationTitleDisplayModeModifier())
-        .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
-            guard MacOSRefreshScope.matches(notification, sceneID: sceneContext?.sceneID) else { return }
-            Task { await loadInitialThread() }
-        }
+        .modifier(MacOSRefreshAction(refresh: loadInitialThread))
         .task {
             guard !hasInitialized else { return }
             hasInitialized = true

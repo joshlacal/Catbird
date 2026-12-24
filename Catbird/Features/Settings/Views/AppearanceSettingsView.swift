@@ -33,6 +33,22 @@ struct AppearanceSettingsView: View {
 
   private var usesDarkTheme: Bool { theme.wrappedValue == "dark" || (theme.wrappedValue == "system" && colorScheme == .dark) }
 
+  #if os(macOS)
+    private static let accessibilitySummaryKey: LocalizedStringKey = "Motion, contrast and alt text"
+    static let accessibilitySummaryResource: LocalizedStringResource = "Motion, contrast and alt text"
+    static let appearanceScopeFooterResource: LocalizedStringResource =
+      "Appearance and text choices apply to this account in Catbird on this device."
+    static let resetAppearanceFooterResource: LocalizedStringResource =
+      "Resets the theme, accent color, and custom typography for this account. Your accessibility settings are kept."
+  #else
+    private static let accessibilitySummaryKey: LocalizedStringKey = "Motion, contrast, alt text and haptics"
+    static let accessibilitySummaryResource: LocalizedStringResource = "Motion, contrast, alt text and haptics"
+    static let appearanceScopeFooterResource: LocalizedStringResource =
+      "Appearance and text choices apply to this account in Catbird on this device. The app icon applies to this device."
+    static let resetAppearanceFooterResource: LocalizedStringResource =
+      "Resets the theme, accent color, and custom typography for this account. Your app icon and accessibility settings are kept."
+  #endif
+
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: appState.appSettings.persistenceState != .unavailable) {
       SettingsPersistenceStatusSection(settings: appState.appSettings)
@@ -89,9 +105,9 @@ struct AppearanceSettingsView: View {
         } label: {
           SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, text size and reading aids", systemImage: "textformat.size", family: .accessibility)
         }
-        SettingsLink(screen: .accessibility, summary: "Motion, contrast, alt text and haptics", systemImage: "accessibility", family: .accessibility)
+        SettingsLink(screen: .accessibility, summary: Self.accessibilitySummaryKey, systemImage: "accessibility", family: .accessibility)
       } footer: {
-        Text("Appearance and text choices apply to this account in Catbird on this device. The app icon applies to this device.")
+        Text(Self.appearanceScopeFooterResource)
       }
 
       // Colors Section
@@ -111,7 +127,7 @@ struct AppearanceSettingsView: View {
         .disabled(!appState.appSettings.canEditPersistedSettings)
         .settingsControl(.init(rawValue: "appearance.reset"))
       } footer: {
-        Text("Resets the theme, accent color, and custom typography for this account. Your app icon and accessibility settings are kept.")
+        Text(Self.resetAppearanceFooterResource)
       }
     }
     .navigationTitle("Appearance")

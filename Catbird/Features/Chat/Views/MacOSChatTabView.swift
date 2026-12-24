@@ -84,12 +84,11 @@ struct MacOSChatContentView: View {
     .onDisappear {
       session.handleOnDisappear(appState: appState)
     }
-    .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
-      guard MacOSRefreshScope.matches(notification, sceneID: sceneContext.sceneID) else { return }
-      Task {
+    .modifier(
+      MacOSRefreshAction(includeRefreshable: false) {
         await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
       }
-    }
+    )
     .onChange(of: session.selectedConvoId) { _, _ in
       session.publishOpenConversation(appState: appState)
     }

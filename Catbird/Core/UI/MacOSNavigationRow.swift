@@ -23,6 +23,11 @@
       }
     }
 
+    var hintText: String {
+      // Isolate LTR direction so RTL macOS windows render ⌘1 instead of 1⌘.
+      "\u{2066}⌘\(rawValue)\u{2069}"
+    }
+
     static let sidebarRows = allCases.filter { $0 != .profile }
   }
 
@@ -70,12 +75,13 @@
 
     var body: some View {
       ViewThatFits(in: .horizontal) {
-        Text(verbatim: "⌘\(shortcut.rawValue)")
+        Text(verbatim: shortcut.hintText)
           .appFont(AppTextRole.callout.monospaced())
           .foregroundStyle(theme.text(.secondary))
           .fixedSize()
         Color.clear.frame(width: 0, height: 0)
       }
+      .environment(\.layoutDirection, .leftToRight)
       .accessibilityHidden(true)
     }
   }

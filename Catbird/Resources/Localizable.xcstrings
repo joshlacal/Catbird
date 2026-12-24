@@ -170757,6 +170757,244 @@
         }
       }
     },
+    "Appearance and text choices apply to this account in Catbird on this device." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنطبق خيارات المظهر والنص على هذا الحساب في Catbird على هذا الجهاز."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les opcions d'aparença i de text s'apliquen a aquest compte a Catbird en aquest dispositiu."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volby vzhledu a textu platí pro tento účet v aplikaci Catbird v tomto zařízení."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valg af udseende og tekst gælder for denne konto i Catbird på denne enhed."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darstellungs- und Texteinstellungen gelten für diesen Account in Catbird auf diesem Gerät."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Οι επιλογές εμφάνισης και κειμένου ισχύουν για αυτόν τον λογαριασμό στο Catbird σε αυτή τη συσκευή."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance and text choices apply to this account in Catbird on this device."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance and text choices apply to this account in Catbird on this device."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance and text choices apply to this account in Catbird on this device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las opciones de apariencia y texto se aplican a esta cuenta en Catbird en este dispositivo."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las opciones de apariencia y texto se aplican a esta cuenta en Catbird en este dispositivo."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ulkoasu- ja tekstivalinnat koskevat tätä tiliä Catbirdissa tällä laitteella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les choix d’apparence et de texte s’appliquent à ce compte dans Catbird sur cet appareil."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les choix d’apparence et de texte s’appliquent à ce compte dans Catbird sur cet appareil."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "העדפות המראה והטקסט חלות על חשבון זה ב-Catbird במכשיר זה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "प्रकटन और टेक्स्ट के विकल्प इस डिवाइस पर Catbird में इस अकाउंट पर लागू होते हैं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odabir izgleda i teksta primjenjuje se na ovaj račun u aplikaciji Catbird na ovom uređaju."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A megjelenési és szövegbeállítások erre a fiókra érvényesek a Catbirdben ezen az eszközön."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilihan tampilan dan teks berlaku untuk akun ini di Catbird pada perangkat ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le scelte relative ad aspetto e testo si applicano a questo account in Catbird su questo dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外観とテキストの設定は、このデバイス上のCatbirdにおける現在のアカウントに適用されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 표시 및 텍스트 설정은 이 기기의 Catbird에서 현재 계정에 적용됩니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilihan penampilan dan teks terpakai pada akaun ini dalam Catbird pada peranti ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valg for utseende og tekst gjelder denne kontoen i Catbird på denne enheten."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keuzes voor weergave en tekst gelden voor dit account in Catbird op dit apparaat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ustawienia wyglądu i tekstu dotyczą tego konta w aplikacji Catbird na tym urządzeniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As opções de aparência e texto se aplicam a esta conta no Catbird neste dispositivo."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As opções de aparência e texto se aplicam a esta conta no Catbird neste dispositivo."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opțiunile de aspect și text se aplică acestui cont în Catbird pe acest dispozitiv."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки оформления и текста применяются к этому аккаунту в Catbird на этом устройстве."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voľby vzhľadu a textu platia pre tento účet v aplikácii Catbird na tomto zariadení."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Val för utseende och text gäller det här kontot i Catbird på den här enheten."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตัวเลือกลักษณะที่ปรากฏและข้อความจะมีผลกับบัญชีนี้ใน Catbird บนอุปกรณ์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görünüm ve metin tercihleri bu cihazda Catbird içindeki bu hesaba uygulanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Параметри вигляду й тексту застосовуються до цього облікового запису в Catbird на цьому пристрої."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các lựa chọn về giao diện và văn bản được áp dụng cho tài khoản này trong Catbird trên thiết bị này."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外觀與文字設定會套用至此裝置上 Catbird 中的這個帳戶。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外观与文字设置适用于此设备上 Catbird 中的当前账号。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外觀與文字設定會套用至此裝置上 Catbird 中的這個帳號。"
+          }
+        }
+      }
+    },
     "Appearance and text choices apply to this account in Catbird on this device. The app icon applies to this device." : {
       "localizations" : {
         "ar" : {
@@ -746649,6 +746887,244 @@
         }
       }
     },
+    "Motion, contrast and alt text" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الحركة والتباين والنص البديل"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moviment, contrast i text alternatiu"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pohyb, kontrast a alternativní text"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bevægelse, kontrast og alt-tekst"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bewegung, Kontrast und Alternativtext"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Κίνηση, αντίθεση και εναλλακτικό κείμενο"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motion, contrast and alt text"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motion, contrast and alt text"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motion, contrast and alt text"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimiento, contraste y texto alternativo"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimiento, contraste y texto alternativo"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liike, kontrasti ja vaihtoehtoinen teksti"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animations, contraste et texte alternatif"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animations, contraste et texte alternatif"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "תנועה, ניגודיות וטקסט חלופי"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "गति, कंट्रास्ट और ऑल्ट टेक्स्ट"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokret, kontrast i zamjenski tekst"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mozgás, kontraszt és alt szöveg"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerakan, kontras, dan teks alt"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimento, contrasto e testo alternativo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "視差効果・コントラスト・代替テキスト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동작, 대비 및 대체 텍스트"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergerakan, kontras dan teks alt"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bevegelse, kontrast og alt-tekst"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beweging, contrast en alt-tekst"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruch, kontrast i tekst alternatywny"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimento, contraste e texto alternativo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimento, contraste e texto alternativo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mișcare, contrast și text alternativ"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движение, контраст и ALT-текст"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pohyb, kontrast a alternatívny text"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rörelse, kontrast och alt-text"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การเคลื่อนไหว ความต่างระดับสี และคำอธิบายภาพ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hareket, kontrast ve alternatif metin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рух, контрастність і альтернативний текст"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển động, độ tương phản và văn bản thay thế"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動態效果、對比與替代文字"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动态效果、对比度与替代文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動態效果、對比與替代文字"
+          }
+        }
+      }
+    },
     "Motion, contrast, alt text and haptics" : {
       "localizations" : {
         "ar" : {
@@ -1004493,6 +1004969,244 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要重設提示與導覽嗎？"
+          }
+        }
+      }
+    },
+    "Resets the theme, accent color, and custom typography for this account. Your accessibility settings are kept." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعيد تعيين السمة ولون التمييز وتنسيق الخط المخصّص لهذا الحساب، مع الاحتفاظ بإعدادات تسهيلات الاستخدام."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restableix el tema, el color d'accent i la tipografia personalitzada d'aquest compte. Es manté la configuració d'accessibilitat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obnoví výchozí motiv, barvu zvýraznění a vlastní typografii pro tento účet. Nastavení zpřístupnění zůstane zachováno."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nulstiller tema, accentfarve og brugerdefineret typografi for denne konto. Dine tilgængelighedsindstillinger bevares."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setzt Design, Akzentfarbe und eigene Typografie für diesen Account zurück. Bedienungshilfen bleiben erhalten."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επαναφέρει το θέμα, το χρώμα έμφασης και την προσαρμοσμένη τυπογραφία για αυτόν τον λογαριασμό. Οι ρυθμίσεις προσβασιμότητας διατηρούνται."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets the theme, accent colour, and custom typography for this account. Your accessibility settings are kept."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets the theme, accent colour, and custom typography for this account. Your accessibility settings are kept."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets the theme, accent colour, and custom typography for this account. Your accessibility settings are kept."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablece el tema, el color de acento y la tipografía personalizada de esta cuenta. Se conservan tus ajustes de accesibilidad."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablece el tema, el color de acento y la tipografía personalizada de esta cuenta. Se conserva tu configuración de accesibilidad."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Palauttaa tämän tilin teeman, korostusvärin ja mukautetun typografian oletuksiin. Käyttöapuasetukset säilytetään."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialise le thème, la couleur d’accentuation et la typographie personnalisée pour ce compte. Vos réglages d’accessibilité sont conservés."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialise le thème, la couleur d’accentuation et la typographie personnalisée pour ce compte. Vos réglages d’accessibilité sont conservés."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מאפס את ערכת הנושא, צבע ההדגשה והטיפוגרפיה המותאמת אישית עבור חשבון זה. הגדרות הנגישות שלך נשמרות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस अकाउंट के लिए थीम, एक्सेंट रंग और कस्टम टाइपोग्राफ़ी रीसेट करता है। आपकी एक्सेसिबिलिटी सेटिंग्ज़ सुरक्षित रहती हैं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponovno postavlja temu, naglašenu boju i prilagođenu tipografiju za ovaj račun. Postavke pristupačnosti zadržavaju se."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visszaállítja ennek a fióknak a témáját, kiemelőszínét és egyéni tipográfiáját. A kisegítő lehetőségek beállításai megmaradnak."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mengatur ulang tema, warna aksen, dan tipografi kustom untuk akun ini. Pengaturan aksesibilitas Anda tetap disimpan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reimposta tema, colore di accento e tipografia personalizzata per questo account. Le impostazioni di accessibilità vengono mantenute."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアカウントのテーマ、アクセントカラー、カスタムタイポグラフィをリセットします。アクセシビリティ設定は維持されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 계정의 테마, 강조 색상 및 맞춤 서체 설정을 재설정합니다. 손쉬운 사용 설정은 그대로 유지됩니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menetapkan semula tema, warna aksen dan tipografi tersuai untuk akaun ini. Tetapan kebolehcapaian anda dikekalkan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbakestiller tema, kontrastfarge og egendefinert typografi for denne kontoen. Tilgjengelighetsinnstillingene dine beholdes."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stelt het thema, de accentkleur en de aangepaste typografie voor dit account opnieuw in. Je toegankelijkheidsinstellingen blijven behouden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przywraca domyślny motyw, kolor akcentu i typografię dla tego konta. Ustawienia dostępności zostają zachowane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefine o tema, a cor de destaque e a tipografia personalizada desta conta. Os ajustes de acessibilidade são mantidos."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefine o tema, a cor de destaque e a tipografia personalizada desta conta. As definições de acessibilidade são mantidas."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetează tema, culoarea de accent și tipografia personalizată pentru acest cont. Configurările de accesibilitate sunt păstrate."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбрасывает тему, акцентный цвет и настройки шрифта для этого аккаунта. Настройки универсального доступа сохраняются."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obnoví motív, farbu zvýraznenia a vlastnú typografiu pre tento účet. Nastavenia prístupnosti zostanú zachované."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återställer tema, accentfärg och anpassad typografi för det här kontot. Dina hjälpmedelsinställningar behålls."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รีเซ็ตธีม สีเน้น และแบบอักษรกำหนดเองสำหรับบัญชีนี้ โดยยังคงการตั้งค่าการช่วยการเข้าถึงไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu hesabın temasını, vurgu rengini ve özel tipografisini sıfırlar. Erişilebilirlik ayarların korunur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скидає тему, колір акценту та власну типографіку для цього облікового запису. Параметри доступності зберігаються."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại chủ đề, màu nhấn và kiểu chữ tùy chỉnh cho tài khoản này. Cài đặt trợ năng của bạn vẫn được giữ nguyên."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設此帳戶的主題、強調色與自訂字體排版。你的輔助使用設定將會保留。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置此账号的主题、强调色和自定义排版。你的辅助功能设置将予以保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設此帳號的主題、強調色與自訂字體排版。你的輔助使用設定將會保留。"
           }
         }
       }
