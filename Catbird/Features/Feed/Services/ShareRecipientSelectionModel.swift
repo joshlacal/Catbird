@@ -129,7 +129,7 @@
       }
     }
 
-    static func canMessage(_ profile: AppBskyActorDefs.ProfileViewBasic) -> Bool {
+    nonisolated static func canMessage(_ profile: AppBskyActorDefs.ProfileViewBasic) -> Bool {
       guard profile.viewer?.blockedBy != true, profile.viewer?.blocking == nil,
         profile.viewer?.blockingByList == nil
       else { return false }
