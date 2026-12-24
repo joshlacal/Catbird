@@ -202,10 +202,9 @@
       }
       .buttonStyle(.plain)
       .disabled(!target.isAvailable)
-      .accessibilityElement(children: .ignore)
       .accessibilityLabel(target.accessibilityLabel)
       .accessibilityValue(target.unavailableReason ?? "")
-      .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
       .accessibilityIdentifier("postShareTarget")
     }
   }
