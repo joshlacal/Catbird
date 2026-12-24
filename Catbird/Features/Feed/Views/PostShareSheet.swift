@@ -109,7 +109,7 @@
       } else if usesRows {
         LazyVStack(alignment: .leading, spacing: 0) {
           if offersEncrypted {
-            PostShareEncryptedTile(state: directory.encrypted, action: showEncryptedChats)
+            PostShareEncryptedTile(state: directory.encrypted, isRow: true, action: showEncryptedChats)
           }
           rows(targets)
         }

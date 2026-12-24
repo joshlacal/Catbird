@@ -90,30 +90,39 @@
   /// Stands in for encrypted chats until they are open. Opening them is always the person's own tap.
   struct PostShareEncryptedTile: View {
     let state: PostShareDirectory.EncryptedState
+    /// Matches the rows it sits above at large text sizes.
+    var isRow = false
     let action: () -> Void
 
     @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
       Button(action: action) {
-        PostShareTileLayout(title: title) {
-          ZStack {
-            Circle().fill(theme.border(.subtle))
-            if state == .loading {
-              ProgressView()
-            } else {
-              Image(systemName: state == .failed ? "arrow.clockwise" : "lock.fill")
-                .catbirdSymbol(.prominent, weight: .semibold)
-                .foregroundStyle(theme.accentText)
-            }
-          }
-          .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+        if isRow {
+          PostShareRowLayout(title: title) { picture(size: AvatarSize.lg) }
+        } else {
+          PostShareTileLayout(title: title) { picture(size: AvatarSize.xl) }
         }
       }
       .buttonStyle(.plain)
       .disabled(state == .loading)
       .accessibilityLabel(accessibilityLabel)
       .accessibilityIdentifier("postShareShowEncrypted")
+    }
+
+    private func picture(size: CGFloat) -> some View {
+      ZStack {
+        Circle().fill(theme.border(.subtle))
+        if state == .loading {
+          ProgressView()
+        } else {
+          Image(systemName: state == .failed ? "arrow.clockwise" : "lock.fill")
+            .catbirdSymbol(.prominent, weight: .semibold)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+            .foregroundStyle(theme.accentText)
+        }
+      }
+      .frame(width: size, height: size)
     }
 
     private var title: String {
@@ -182,28 +191,15 @@
     let isSelected: Bool
     let action: () -> Void
 
-    @Environment(\.catbirdTheme) private var theme
-
     var body: some View {
       Button(action: action) {
-        HStack(spacing: Space.md) {
+        PostShareRowLayout(
+          title: target.title,
+          detail: target.unavailableReason ?? target.subtitle,
+          isAvailable: target.isAvailable
+        ) {
           PostShareAvatar(target: target, size: AvatarSize.lg, isSelected: isSelected)
-          VStack(alignment: .leading, spacing: Space.hairline) {
-            Text(verbatim: target.title)
-              .appFont(AppTextRole.body)
-              .foregroundStyle(theme.text(target.isAvailable ? .primary : .secondary))
-              .lineLimit(2)
-            if let detail = target.unavailableReason ?? target.subtitle {
-              Text(verbatim: detail)
-                .appFont(AppTextRole.footnote)
-                .foregroundStyle(theme.text(.secondary))
-                .lineLimit(2)
-            }
-          }
-          Spacer(minLength: 0)
         }
-        .padding(.vertical, Space.sm)
-        .contentShape(.rect)
       }
       .buttonStyle(.plain)
       .disabled(!target.isAvailable)
@@ -211,6 +207,36 @@
       .accessibilityValue(target.unavailableReason ?? target.subtitle ?? "")
       .accessibilityAddTraits(isSelected ? .isSelected : [])
       .accessibilityIdentifier("postShareTarget")
+    }
+  }
+
+  private struct PostShareRowLayout<Picture: View>: View {
+    let title: String
+    var detail: String?
+    var isAvailable = true
+    @ViewBuilder let picture: Picture
+
+    @Environment(\.catbirdTheme) private var theme
+
+    var body: some View {
+      HStack(spacing: Space.md) {
+        picture
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(verbatim: title)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(theme.text(isAvailable ? .primary : .secondary))
+            .lineLimit(2)
+          if let detail {
+            Text(verbatim: detail)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+              .lineLimit(2)
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.vertical, Space.sm)
+      .contentShape(.rect)
     }
   }
 
