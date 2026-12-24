@@ -61,6 +61,10 @@
           CatalogDevicesSurface()
         case .photoCrop:
           CatalogPhotoCropSurface()
+        #if os(iOS)
+          case .storyEditor:
+            CatalogStoryEditorSurface()
+        #endif
         case .encryptedGroupInvite:
           MLSEncryptedGroupInviteSheet(
             debugFixture: .preview(

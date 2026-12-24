@@ -40,6 +40,9 @@
     case encryptedGroupInvite = "encrypted-group-invite"
     case devices
     case photoCrop = "photo-crop"
+    #if os(iOS)
+      case storyEditor = "story-editor"
+    #endif
 
     var id: String { rawValue }
 
@@ -61,6 +64,9 @@
       case .encryptedGroupInvite: return "Encrypted Group Invite"
       case .devices: return "Encrypted Chat Devices"
       case .photoCrop: return "Photo Crop"
+      #if os(iOS)
+        case .storyEditor: return "Story Editor"
+      #endif
       }
     }
 

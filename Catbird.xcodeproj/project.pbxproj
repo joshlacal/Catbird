@@ -17,6 +17,7 @@
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000002 /* CatbirdNetGuard */; };
 		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
+		21A0C1AA300D000600000001 /* CatbirdStoryCanvas in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000600000002 /* CatbirdStoryCanvas */; };
 		21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000002 /* CatbirdShared */; };
 		21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000004 /* CatbirdSharedIntents */; };
 		21A0C1AA300D000300000005 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000006 /* CatbirdShared */; };
@@ -364,6 +365,7 @@
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
 				21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */,
 				21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */,
+				21A0C1AA300D000600000001 /* CatbirdStoryCanvas in Frameworks */,
 				21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */,
 				21A0C1AA300D000300000003 /* CatbirdSharedIntents in Frameworks */,
 				21A0C1AA300D000400000001 /* CatbirdDependencies in Frameworks */,
@@ -523,6 +525,7 @@
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
 				21A0C1AA300D000500000002 /* CatbirdNetGuard */,
 				21A0C1AA300D000200000002 /* CatbirdMacros */,
+				21A0C1AA300D000600000002 /* CatbirdStoryCanvas */,
 				21A0C1AA300D000300000002 /* CatbirdShared */,
 				21A0C1AA300D000300000004 /* CatbirdSharedIntents */,
 				21A0C1AA300D000400000002 /* CatbirdDependencies */,
@@ -711,6 +714,7 @@
 				21A0C1AA300D0001000000A4 /* XCLocalSwiftPackageReference "Packages/CatbirdMacros" */,
 				21A0C1AA300D0001000000A5 /* XCLocalSwiftPackageReference "Packages/CatbirdShared" */,
 				21A0C1AA300D0001000000A6 /* XCLocalSwiftPackageReference "Packages/CatbirdDependencies" */,
+				21A0C1AA300D0001000000A7 /* XCLocalSwiftPackageReference "Packages/CatbirdStoryCanvas" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 212E93F42D60132700D3E1DD;
@@ -1788,6 +1792,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/CatbirdDependencies;
 		};
+		21A0C1AA300D0001000000A7 /* XCLocalSwiftPackageReference "Packages/CatbirdStoryCanvas" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CatbirdStoryCanvas;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1814,6 +1822,10 @@
 		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdMacros;
+		};
+		21A0C1AA300D000600000002 /* CatbirdStoryCanvas */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdStoryCanvas;
 		};
 		21A0C1AA300D000300000002 /* CatbirdShared */ = {
 			isa = XCSwiftPackageProductDependency;
