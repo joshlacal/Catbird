@@ -73,19 +73,20 @@ struct AppIntentSecurityTests {
   }
 
   #if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
-  @Test("All 4 background MLS Messages Schema intents require local device authentication")
-  func messagesSchemaBackgroundIntentsRequireLocalDeviceAuthentication() {
+    @Test("All 5 MLS Messages Schema intents require local device authentication")
+    func messagesSchemaIntentsRequireLocalDeviceAuthentication() {
     guard #available(iOS 27.0, *) else { return }
 
-    let mlsBackgroundIntents: [any AppIntent.Type] = [
+      let mlsIntents: [any AppIntent.Type] = [
+        CatbirdDraftMessageSchemaIntent.self,
       CatbirdSendMessageSchemaIntent.self,
       CatbirdEditSentMessageSchemaIntent.self,
       CatbirdUnsendMessageSchemaIntent.self,
       CatbirdSetMessageReadStatusSchemaIntent.self
     ]
 
-    #expect(mlsBackgroundIntents.count == 4)
-    for intentType in mlsBackgroundIntents {
+      #expect(mlsIntents.count == 5)
+      for intentType in mlsIntents {
       #expect(
         intentType.authenticationPolicy == .requiresLocalDeviceAuthentication,
         "Expected \(intentType) to require local device authentication"

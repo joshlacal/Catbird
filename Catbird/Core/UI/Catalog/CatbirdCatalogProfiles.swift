@@ -39,6 +39,7 @@
     case encryptedBackups = "encrypted-backups"
     case encryptedGroupInvite = "encrypted-group-invite"
     case devices
+    case photoCrop = "photo-crop"
 
     var id: String { rawValue }
 
@@ -59,6 +60,7 @@
       case .encryptedBackups: return "Encrypted Chat Backups"
       case .encryptedGroupInvite: return "Encrypted Group Invite"
       case .devices: return "Encrypted Chat Devices"
+      case .photoCrop: return "Photo Crop"
       }
     }
 

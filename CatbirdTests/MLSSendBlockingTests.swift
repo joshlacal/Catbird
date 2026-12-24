@@ -93,7 +93,7 @@ struct MLSSendBlockingTests {
       #expect(state.allowsRecoveryAttempt == false)
       let notice = SendBlockedNotice.notice(for: state)
       #expect(notice?.showsProgress == false)
-      #expect(notice?.offersReset == false)
+      #expect(notice?.isError == false)
       #expect(notice?.detail.contains("saved messages") == true)
     }
   }
@@ -109,7 +109,7 @@ struct MLSSendBlockingTests {
   @Test func verifiedDepartureUsesLeftCopyAndRetainsSendBlock() {
     #expect(ConversationRecoveryState.deviceRemoved.blocksSending)
     #expect(SendBlockedNotice.notice(for: .deviceRemoved, leave: .left)?.title == "You left this conversation")
-    #expect(SendBlockedNotice.notice(for: .deviceRemoved, leave: .left)?.offersReset == false)
+    #expect(SendBlockedNotice.notice(for: .deviceRemoved, leave: .left)?.isError == false)
     #expect(SendBlockedNotice.composerPlaceholder(for: .deviceRemoved, leave: .left) == "You left this conversation")
     #expect(SendBlockedNotice.composerPlaceholder(for: .deviceRemoved, leave: .none) == "No access on this device")
     #expect(SendBlockedNotice.composerPlaceholder(for: .closed, leave: .none) == "Conversation closed")
@@ -151,17 +151,25 @@ struct MLSSendBlockingTests {
     #expect(notice?.showsProgress == true)
   }
 
-  @Test func resetIsOfferedOnlyWhereWaitingCannotHelp() {
-    #expect(SendBlockedNotice.notice(for: .unrecoverableLocal)?.offersReset == true)
-    #expect(SendBlockedNotice.notice(for: .needsRejoin)?.offersReset == true)
-    #expect(SendBlockedNotice.notice(for: .recovering)?.offersReset == false)
-    #expect(SendBlockedNotice.notice(for: .resetPending)?.offersReset == false)
+  /// The app has no reset control, so no notice may tell anyone to reset.
+  @Test func noNoticeAsksForAReset() {
+    for state in ConversationRecoveryState.allCases {
+      let detail = SendBlockedNotice.notice(for: state)?.detail ?? ""
+      #expect(!detail.localizedCaseInsensitiveContains("reset to"), "\(state.rawValue): \(detail)")
+    }
+  }
+
+  @Test func errorToneIsKeptForStatesThatNeedARejoin() {
+    #expect(SendBlockedNotice.notice(for: .unrecoverableLocal)?.isError == true)
+    #expect(SendBlockedNotice.notice(for: .needsRejoin)?.isError == true)
+    #expect(SendBlockedNotice.notice(for: .recovering)?.isError == false)
+    #expect(SendBlockedNotice.notice(for: .resetPending)?.isError == false)
   }
 
   @Test func pendingDeviceAccessPresentationWaitsForVerifiedReadinessAndRetiresOnTerminalState() {
     let notice = SendBlockedNotice.pendingDeviceAccess
     #expect(notice.title == "Waiting for secure access")
-    #expect(!notice.offersReset)
+    #expect(!notice.isError)
     #expect(!notice.detail.contains("failed"))
     for state in [ConversationRecoveryState.deviceRemoved, .closed, .resetPending, .unrecoverableLocal] {
       #expect(!SendBlockedNotice.keepsWaitingForDeviceAccess(state))

@@ -743,7 +743,7 @@ struct CatbirdApp: App {
         BGTaskSchedulerManager.schedule()
         ChatBackgroundRefreshManager.schedule()
         BackgroundCacheRefreshManager.schedule()
-        guard AppStateManager.shared.lifecycle.appState != nil else { return }
+          guard !UnitTestHost.isActive(), AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
       }
@@ -2020,7 +2020,7 @@ private extension CatbirdApp {
       .background(Color.systemBackground)
       .task {
         try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !UnitTestHost.isActive() else { return }
         showLiveBird = true
       }
     }
