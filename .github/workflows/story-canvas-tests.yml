@@ -42,6 +42,8 @@ jobs:
           persist-credentials: false
 
       - name: Run CatbirdStoryCanvas tests
+        env:
+          STORY_CANVAS_SAMPLE: ${{ runner.temp }}/story-canvas-sample.jpg
         run: |
           set -euo pipefail
           xcrun swift --version
@@ -53,11 +55,19 @@ jobs:
           passed_count="$(
             sed -nE 's/.*Test run with ([0-9]+) tests?( in [0-9]+ suites?)? passed.*/\1/p' "$clean_log" | tail -n 1
           )"
-          if [[ -z "$passed_count" || "$passed_count" -lt 37 ]]; then
-            echo "Expected at least 37 passing Swift Testing cases (got '${passed_count:-0}')" >&2
+          if [[ -z "$passed_count" || "$passed_count" -lt 38 ]]; then
+            echo "Expected at least 38 passing Swift Testing cases (got '${passed_count:-0}')" >&2
             exit 1
           fi
           if ! grep -Eq 'Suite "?Rendering"? passed' "$clean_log"; then
             echo "The rendering suite did not run" >&2
             exit 1
           fi
+
+      - name: Attach the sample story
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: story-canvas-sample
+          path: ${{ runner.temp }}/story-canvas-sample.jpg
+          if-no-files-found: error
+          retention-days: 14
