@@ -244,39 +244,39 @@ final class FeedActionBarView: UIView {
   private var state: FeedActionBarState?
   private var lastLaidOutBounds: CGSize = .zero
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    addSubview(replyButton)
-    addSubview(repostButton)
-    addSubview(likeButton)
-    addSubview(shareButton)
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      addSubview(replyButton)
+      addSubview(repostButton)
+      addSubview(likeButton)
+      addSubview(shareButton)
 
-    replyButton.accessibilityIdentifier = "replyButton"
-    replyButton.addAction(UIAction { [weak self] _ in self?.actions?.reply() }, for: .primaryActionTriggered)
+      replyButton.accessibilityIdentifier = "replyButton"
+      replyButton.addAction(UIAction { [weak self] _ in self?.actions?.reply() }, for: .primaryActionTriggered)
 
-    repostButton.accessibilityIdentifier = "repostButton"
-    repostButton.showsMenuAsPrimaryAction = true
-    repostButton.menu = UIMenu(children: [
-      UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.repostMenuItems() ?? [])
-      }
-    ])
+      repostButton.accessibilityIdentifier = "repostButton"
+      repostButton.showsMenuAsPrimaryAction = true
+      repostButton.menu = UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          completion(self?.repostMenuItems() ?? [])
+        }
+      ])
 
-    likeButton.accessibilityIdentifier = "likeButton"
-    likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
+      likeButton.accessibilityIdentifier = "likeButton"
+      likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
 
-    shareButton.accessibilityIdentifier = "shareButton"
-    shareButton.accessibilityLabel = String(localized: "Share post", comment: "Accessibility label for the Share post button")
-    shareButton.contentAlignment = .trailing
-    // A tap opens the share sheet. Touch and hold offers the quick actions, Copy Link first.
-    shareButton.showsMenuAsPrimaryAction = false
-    shareButton.addAction(UIAction { [weak self] _ in self?.openShareSheet() }, for: .primaryActionTriggered)
-    shareButton.menu = UIMenu(children: [
-      UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.shareMenuItems() ?? [])
-      }
-    ])
-  }
+      shareButton.accessibilityIdentifier = "shareButton"
+      shareButton.accessibilityLabel = String(localized: "Share post", comment: "Accessibility label for the Share post button")
+      shareButton.contentAlignment = .trailing
+      // A tap opens the share sheet. Touch and hold offers the quick actions, Copy Link first.
+      shareButton.showsMenuAsPrimaryAction = false
+      shareButton.addAction(UIAction { [weak self] _ in self?.openShareSheet() }, for: .primaryActionTriggered)
+      shareButton.menu = UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          completion(self?.shareMenuItems() ?? [])
+        }
+      ])
+    }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
