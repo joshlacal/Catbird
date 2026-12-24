@@ -288,6 +288,7 @@
             prompt: String(
               localized: "Message \(target.title)",
               comment: "Share sheet: optional message sent with a post (%@ = person or group name)"),
+            leadingSystemImage: target.isEncrypted ? "lock.fill" : nil,
             validationError: lengthError,
             isDisabled: model.isSending,
             shape: .capsule,
