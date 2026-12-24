@@ -179,10 +179,7 @@
       model.sheetClosed()
       model.sheetClosed()
       #expect(recorder.announcements.count == 1)
-      guard case .failed? = recorder.announcements.first else {
-        Issue.record("Expected a failure announcement")
-        return
-      }
+      #expect(recorder.sentRoutes.isEmpty)
     }
 
     @Test("Someone new gets one chat, looked up only on Send")

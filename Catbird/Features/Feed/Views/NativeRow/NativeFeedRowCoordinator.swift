@@ -76,7 +76,7 @@ final class NativeFeedRowCoordinator {
     let signature: FeedPostContentSignature
     /// The post's reply, repost and like counts as the action bar draws them.
     let counts: FeedActionBarCounts
-    /// Whether the post has a share link (`PostSharePolicy.publicLink`); its author and URI
+      /// Whether the post has a share link (`PostSharePolicy.publicLink`); its author and URI
     /// do not change with live counts.
     let canCopyLink: Bool
     /// The author's avatar (`finalAvatarURL()`).
@@ -1818,7 +1818,7 @@ final class NativeFeedRowCoordinator {
       counts: FeedActionBarCounts(
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
         fonts: settings.actionBarFonts),
-      canCopyLink: PostSharePolicy.publicLink(for: post) != nil,
+        canCopyLink: PostSharePolicy.publicLink(for: post) != nil,
       avatarURL: avatarURL,
       avatarRequest: avatarRequest,
       embed: preparedEmbed)

@@ -275,7 +275,7 @@ struct ActionButtonsView: View {
       },
       copyLink: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare,
-              let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
+              let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
         PostShareDestination.copyLink(url, appState: appState)
       },
         canShareImage: {

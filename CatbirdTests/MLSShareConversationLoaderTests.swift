@@ -327,16 +327,10 @@ extension MLSShareConversationLoaderTests {
     let loader = MLSShareConversationLoader(initiallyLoading: true)
     var dependencies = makeDependencies(listConversations: { _ in [row] })
     dependencies.pendingRequestConversationIDs = { throw URLError(.cannotConnectToHost) }
-
     await loader.load(
-      expectedUserDID: accountA,
-      currentUserDID: { self.accountA },
-      isValidOrigin: { true },
-      dependencies: dependencies
-    )
-
-    #expect(loader.conversations.isEmpty)
-    #expect(loader.didFail)
+      expectedUserDID: accountA, currentUserDID: { self.accountA }, isValidOrigin: { true },
+      dependencies: dependencies)
+    #expect(loader.conversations.isEmpty && loader.didFail)
   }
 
   @Test(

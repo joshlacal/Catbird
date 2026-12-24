@@ -21,7 +21,7 @@ Tapping share on a post opens one sheet that lists chats first and sends in plac
 - Never send into a chat request the other person made: that would accept it. The person has to answer it in Chats first.
 - If encrypted requests can't be read, list no encrypted chats. Any of them could be a pending one.
 - "Couldn't load" and "no chats" are different states, and the sheet says which.
-- `PostSharePolicy.publicLink` is the only source of a post's link here. It gives none for a post in a private space.
+- A post in a private space has no public link (`PostSharePolicy.publicLink`), and sending one to a chat is refused.
 
 ## Checking it
 
