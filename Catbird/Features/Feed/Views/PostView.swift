@@ -435,15 +435,15 @@ struct PostView: View, Identifiable {
       state.showingAddToListSheet = true  // Use consolidated state
     }
     
-    // Set up bookmark callback
-    menuVm.onToggleBookmark = {
+    // The menu lives in this view's state. Capturing the view would keep the row alive.
+    menuVm.onToggleBookmark = { [toastManager = appState.toastManager] in
       Task {
         do {
           try await vm.toggleBookmark()
         } catch {
           logger.error("Failed to toggle bookmark: \(error)")
           if let message = UserFacingError.message(for: error, action: "update your bookmarks") {
-            appState.toastManager.show(
+            toastManager.show(
               ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
           }
         }
@@ -892,7 +892,9 @@ private struct PostContentLayout: View {
         }
       }
     #else
-    swiftUIPostOptionsMenu
+      swiftUIPostOptionsMenu
+        .padding(.top, -Space.md)
+        .padding(.bottom, -Space.sm)
     #endif
   }
 
@@ -1154,9 +1156,7 @@ private struct PostContentLayout: View {
         }
       }
     } label: {
-      postOptionsGlyph
-        .accessibilityLabel("Post Options")
-        .accessibilityAddTraits(.isButton)
+      postOptionsGlyph.postOptionsMenuLabel()
     }
     .platformBorderlessIconMenu()
   }

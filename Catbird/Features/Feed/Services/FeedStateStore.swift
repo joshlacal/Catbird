@@ -127,20 +127,10 @@ final class FeedStateStore: StateInvalidationSubscriber {
 
     logger.debug("🔨 Creating new state manager for \(cacheKey)")
 
-    let feedManager = FeedManager(
-      client: appState.atProtoClient,
-      fetchType: feedType
-    )
-
-    let feedModel = FeedModel(
-      feedManager: feedManager,
-      appState: appState
-    )
-
+    let feedManager = FeedManager(client: appState.atProtoClient, fetchType: feedType)
+    let feedModel = FeedModel(feedManager: feedManager, appState: appState)
     let stateManager = FeedStateManager(
-      appState: appState,
-      feedModel: feedModel,
-      feedType: feedType,
+      appState: appState, feedModel: feedModel, feedType: feedType,
       initialScenePhase: sceneLifecycle.phase
     )
 
@@ -158,10 +148,20 @@ final class FeedStateStore: StateInvalidationSubscriber {
     return stateManager
   }
   
+  #if DEBUG && os(macOS)
+    /// Exercise feed activation without clearing the running app’s shared store.
+    static func makeIsolatedMacTestStore() -> FeedStateStore {
+      FeedStateStore()
+    }
+  #endif
+
   /// Feeds the user has moved away from keep their posts for a quick return but
   /// stop auto-refreshing, so only the feed on screen polls the network.
   private func makeActive(_ active: FeedStateManager) {
     for manager in stateManagers.values {
+      #if DEBUG && os(macOS)
+        if manager === MacOSFeedFixture.fixedTimeline { continue }
+      #endif
       manager.setAutomaticRefreshEligible(manager === active)
     }
   }

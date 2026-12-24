@@ -223,8 +223,8 @@ struct MacOSChatSidebar: View {
 
         Spacer(minLength: Space.xs)
 
-        MessageRequestsButton()
-          .help(Text("Message Requests", comment: "Tooltip for Message Requests button in macOS chat sidebar."))
+          MessageRequestsButton().buttonStyle(.catbirdIcon(.quiet, size: .sm))
+            .help(Text("Message Requests", comment: "Tooltip for Message Requests button in macOS chat sidebar."))
 
         CatbirdIconButton(
           systemImage: "arrow.clockwise",

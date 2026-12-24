@@ -77,7 +77,7 @@ private struct StubPushWakeKeys: PushWakeKeyLookup {
 
 @Suite("MLS Clean-Slate DataSource, Spaces Gate, & Labyrinth Tests", .serialized)
 struct MLSCleanSlateDataSourceAndGateTests {
-  private func makeMockTransport(
+  func makeMockTransport(
     network: NativeArchiveMockNetwork,
     accountDid: String,
     deviceId: String
@@ -91,14 +91,14 @@ struct MLSCleanSlateDataSourceAndGateTests {
     )
   }
 
-  private func makeTempStorageRoot() throws -> URL {
+  func makeTempStorageRoot() throws -> URL {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("CatbirdAppCleanSlate-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
 
-  private func archiveTempStorageRoot(_ dir: URL) {
+  func archiveTempStorageRoot(_ dir: URL) {
     let trash = FileManager.default.temporaryDirectory
       .appendingPathComponent("_trash-CatbirdAppCleanSlate", isDirectory: true)
     try? FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
@@ -136,11 +136,11 @@ struct MLSCleanSlateDataSourceAndGateTests {
     _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
 
     let conversationId = UUID().uuidString.lowercased()
-    let created = try await coordinator.createGroup(
+    let created = try await createGroupWithPeer(
+      owner: coordinator,
+      peerStore: InMemoryKeyStore(),
       conversationId: conversationId,
-      sequencerDid: NativeArchiveMockNetwork.dsDid,
-      title: "Spaces Team",
-      description: "Clean-slate group"
+      title: "Spaces Team", description: "Clean-slate group"
     )
     #expect(created.conversationId == conversationId)
 
@@ -562,11 +562,11 @@ struct MLSCleanSlateDataSourceAndGateTests {
     _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
 
     let conversationId = UUID().uuidString.lowercased()
-    _ = try await coordinator.createGroup(
+    _ = try await createGroupWithPeer(
+      owner: coordinator,
+      peerStore: InMemoryKeyStore(),
       conversationId: conversationId,
-      sequencerDid: NativeArchiveMockNetwork.dsDid,
-      title: "Retry Idempotency",
-      description: nil
+      title: "Retry Idempotency", description: nil
     )
 
     let dataSource = MLSConversationDataSource(

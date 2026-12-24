@@ -408,8 +408,8 @@ struct ActionButtonsView: View {
       minHeight: ControlHeight.minHitTarget,
       alignment: .leading
     )
-    .contentShape(Rectangle())
     .compositingGroup()
+    .accessibilityElement(children: .ignore)
     .accessibilityLabel(repostAccessibilityLabel)
     .accessibilityAddTraits(.isButton)
   }

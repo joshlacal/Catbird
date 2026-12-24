@@ -73,9 +73,13 @@ struct CatbirdChip: View {
         action()
       } label: {
         // The hit target must live inside the label: a Button only hit-tests its label.
-        chip
-          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
+        #if os(macOS)
+          chip.catbirdMinHitTarget()
+        #else
+          chip
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        #endif
       }
       .buttonStyle(.plain)
       .accessibilityAddTraits(isSelected ? .isSelected : [])

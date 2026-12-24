@@ -183,3 +183,17 @@ Use the standalone PerchedLaunch PNGs for UILaunchScreen and keep the matching L
 ### Frame 69 app icons
 
 Josh selected the +21° orbit, 6° elevation and 135 mm perspective view at 115% crop. Use that camera for the default icon, five character alternates and their Settings previews. Preserve the original crop anchor so both eyes and the wing stay in frame. Chirp and Sleepy keep their expression controls. The Classic pair and full-body launch artwork are independent of this crop.
+
+## 2026-12-23 · Mac timeline · Keep the visible post in its window
+
+The Mac timeline lost the reader’s place when a sidebar selection recreated the detail view. The provisional fix keeps the first substantially visible post in the existing feed viewport for that window and account. On return, Catbird aligns the post with the top of the reading area. Returning to the beginning clears the anchor. There is no new disk storage or change to the mobile reading preference.
+
+The timeline and other feeds without generator feedback use a lazy stack. The native table reported reentrant delegate operations while scrolling, including with plain text rows. A generator feed keeps its native list so swipe feedback remains available and loading feed metadata cannot replace the scrolling surface.
+
+This choice is reversible before merge. To change the policy, adjust the scrolling surface and reading position modifier in `MacOSFeedList.swift`, then repeat the [Mac timeline comparison](../scripts/perf/mac-feed.md) and the sidebar round trip.
+
+## 2026-12-23 · Mac window · Keep the sidebar and window controls on the same side
+
+Catbird can use a different language from macOS. When the sidebar and the system window buttons were on opposite sides, closing the sidebar moved Search outside the window. The provisional choice is to align the split view with the system title bar and keep the app’s reading direction inside each pane. The toolbar stays on the detail side at all window widths.
+
+Switching direction as the sidebar closed caused a layout exception partway down a timeline. The split direction is now fixed for the session. This choice is reversible before merge by changing the split direction in `MacOSMainView.swift` and repeating [the mirrored window checks](../scripts/perf/mac-feed.md#check-a-mirrored-window).
