@@ -516,7 +516,6 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Thread.swift" : {
       "off_grid_spacing" : 1,
-      "raw_animation" : 2,
       "raw_spacing" : 6
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift" : {
@@ -1329,7 +1328,7 @@
   "ruleTotals" : {
     "deprecated_foreground_color" : 341,
     "off_grid_spacing" : 177,
-    "raw_animation" : 57,
+    "raw_animation" : 55,
     "raw_color" : 685,
     "raw_corner_radius" : 112,
     "raw_font" : 293,
@@ -1345,5 +1344,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 3163
+  "totalViolations" : 3161
 }
