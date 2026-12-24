@@ -206,7 +206,7 @@
       .buttonStyle(.plain)
       .disabled(!target.isAvailable)
       .accessibilityLabel(target.accessibilityLabel)
-      .accessibilityValue(target.unavailableReason ?? "")
+      .accessibilityValue(target.unavailableReason ?? target.subtitle ?? "")
       .accessibilityAddTraits(isSelected ? .isSelected : [])
       .accessibilityIdentifier("postShareTarget")
     }
@@ -299,7 +299,7 @@
           CatbirdIconButton(
             systemImage: "arrow.up",
             label: Text(
-              "Send to \(target.title)",
+              "Send to \(target.accessibilityLabel)",
               comment: "VoiceOver label for Send in the share sheet (%@ = person or group name)"
             ),
             size: .lg,

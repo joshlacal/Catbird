@@ -80,7 +80,8 @@
           isOriginValid: { true },
           isOnline: { true },
           sendBluesky: { _, note in try await attempt(note) },
-          sendEncrypted: { _, _, note in try await attempt(note) },
+          encryptedBody: { $0 },
+          sendEncrypted: { _, _, body in try await attempt(body) },
           resolvePerson: { _ in "fixture-new-chat" },
           failureMessage: { $0.localizedDescription },
           announce: { announcement in

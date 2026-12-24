@@ -16,7 +16,7 @@ Tapping share on a post opens one sheet that lists chats first and sends in plac
 - Opening the sheet never opens an encrypted session. It lists encrypted chats from a session that is already open. Otherwise one "Encrypted chats" tile opens the session when it is tapped.
 - Every step checks that the window and account that opened the sheet are still current before it looks up, creates or sends anything.
 - A Bluesky chat with someone new is looked up or created on Send, never on selection.
-- Retrying an encrypted send with the same message reuses its message ID, so a send that did arrive isn't repeated. That holds even from a new sheet, until the app quits. Editing the message makes a new ID. A retry catches the chat up first.
+- Retrying an encrypted send with the same message repeats the first try exactly, ID and encoded body, so a send that did arrive isn't repeated. The chat library refuses an ID it has seen with a different body, and encoding the post again would change its like and reply counts. That holds even from a new sheet, for ten minutes. Editing the message makes a new ID. A retry catches the chat up first.
 - Locked, blocked and unanswered chats, and encrypted chats this account was removed from, stay out of the grid. Search shows most of them, disabled, with the reason.
 - Never send into a chat request the other person made: that would accept it. The person has to answer it in Chats first.
 - If encrypted requests can't be read, list no encrypted chats. Any of them could be a pending one.

@@ -337,7 +337,7 @@ extension MLSShareConversationLoaderTests {
     "Only unanswered, declined and closed requests keep a chat out",
     arguments: [
       ("incoming_pending", true), ("incomingPending", true), ("outgoing_pending", true),
-      ("declined", true), ("closed", true), ("accepted", false), ("", false)
+      ("pending", true), ("declined", true), ("closed", true), ("accepted", false), ("", false)
     ])
   func requestConsent(_ consent: String, blocks: Bool) {
     #expect(MLSShareConversationLoader.blocksSending(consent) == blocks)

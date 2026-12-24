@@ -38,8 +38,9 @@
             appState.mlsCoordinator?.warmSendServiceAuthIfNeeded(conversationId: conversationID)
           },
           sendBluesky: { conversationID, note in try await sendBluesky(to: conversationID, note: note) },
-          sendEncrypted: { conversationID, messageID, note in
-            try await sendEncrypted(to: conversationID, messageID: messageID, note: note)
+          encryptedBody: { note in Self.encryptedBody(for: postBox.value, note: note) },
+          sendEncrypted: { conversationID, messageID, body in
+            try await sendEncrypted(to: conversationID, messageID: messageID, body: body)
           },
           resolvePerson: { did in
             if let conversationID = await people.select(recipientDID: did) { return conversationID }
@@ -81,20 +82,22 @@
       throw PostShareSendError(message: message ?? ChatFailureMessage.genericText(for: .sendMessage))
     }
 
-    private func sendEncrypted(to conversationID: String, messageID: String, note: String) async throws {
+    private func sendEncrypted(to conversationID: String, messageID: String, body: String) async throws {
       try Self.checkShareable(postBox.value)
       guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
         throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
       }
       guard isOriginValid else { throw ShareRecipientError.accountChanged }
-      // The list can be minutes old, and removal is the one change that makes a send pointless.
+      // The list can be minutes old, so check again for what would make a send wrong or pointless.
+      guard try await !MLSShareConversationLoader.pendingRequestIDs(coordinator).contains(conversationID) else {
+        throw PostShareSendError(message: PostShareTarget.cannotMessageReason)
+      }
       let members = try? await coordinator.listMembers(conversationId: conversationID)
       guard !MLSConversationDataSource.isLocalAccountRemoved(members: members, currentUserDID: accountDID) else {
         throw PostShareSendError(message: PostShareTarget.removedReason)
       }
       guard isOriginValid else { throw ShareRecipientError.accountChanged }
-      _ = try await coordinator.sendMessage(
-        conversationId: conversationID, messageId: messageID, text: Self.encryptedBody(for: postBox.value, note: note))
+      _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
     }
 
     /// A post in a private space stays there. Its share controls are hidden, so this is only a backstop.

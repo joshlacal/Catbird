@@ -169,9 +169,9 @@ final class MLSShareConversationLoader {
   /// Leaves out chats still waiting on a request, which can't receive a post yet. When the requests
   /// can't be read the load fails, because any chat could then be one of them.
   private static func acceptedRows(_ dependencies: Dependencies) async throws -> [MLSConversationRow] {
-    async let pendingRequests = dependencies.pendingRequestConversationIDs()
+    // In this order, a request that arrives in between is still seen as one.
     let listed = try await dependencies.listConversations(conversationLimit)
-    let pending = try await pendingRequests
+    let pending = try await dependencies.pendingRequestConversationIDs()
     return listed.filter { !pending.contains($0.conversationId) }
   }
 
@@ -278,19 +278,20 @@ extension MLSShareConversationLoader {
         let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
         return MLSDeletedForMe(accountDID: userDID, defaults: defaults)
       },
-      pendingRequestConversationIDs: {
-        let requests = try await coordinator.listRequests()
-        return Set(
-          requests.filter { MLSShareConversationLoader.blocksSending($0.consent) }
-            .flatMap { [$0.requestId, $0.conversationId] })
-      }
+      pendingRequestConversationIDs: { try await pendingRequestIDs(coordinator) }
     )
+  }
+
+  /// The chats that are still waiting on a request, or whose request was turned down.
+  static func pendingRequestIDs(_ coordinator: MLSClientCoordinator) async throws -> Set<String> {
+    let requests = try await coordinator.listRequests()
+    return Set(requests.filter { blocksSending($0.consent) }.flatMap { [$0.requestId, $0.conversationId] })
   }
 
   /// Whether a message request in this state keeps messages from being sent.
   static func blocksSending(_ consent: String) -> Bool {
     switch consent.replacingOccurrences(of: "_", with: "").lowercased() {
-    case "incomingpending", "outgoingpending", "declined", "closed": true
+    case "pending", "incomingpending", "outgoingpending", "declined", "closed": true
     default: false
     }
   }

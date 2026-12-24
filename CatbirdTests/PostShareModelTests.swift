@@ -17,6 +17,8 @@
       var bluesky: [(chat: String, note: String)] = []
       var encrypted: [PostShareTarget.Route] = []
       var messageIDs: [String] = []
+      var bodies: [String] = []
+      var likes = 0
       var resolved: [String] = []
       var prepared: [PostShareTarget.Route] = []
       var announcements: [PostShareAnnouncement] = []
@@ -41,9 +43,11 @@
               self.bluesky.append((chat, note))
               try self.attempt()
             },
-            sendEncrypted: { chat, messageID, _ in
+            encryptedBody: { "\($0) \(self.likes) likes" },
+            sendEncrypted: { chat, messageID, body in
               self.encrypted.append(.encrypted(conversationID: chat))
               self.messageIDs.append(messageID)
+              self.bodies.append(body)
               try self.attempt()
             },
             resolvePerson: { did in
@@ -167,6 +171,60 @@
       #expect(recorder.refreshed == ["a"], "Only a retry catches the chat up first")
     }
 
+    @Test("A retry repeats the first try exactly, even when the post's counts have changed")
+    func encryptedRetryKeepsItsBody() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      for likes in 1...3 {
+        recorder.likes = likes
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.note = "look"
+        model.send()
+        await model.waitForSend()
+      }
+      #expect(recorder.bodies == ["look 1 likes", "look 1 likes", "look 3 likes"])
+      #expect(recorder.messageIDs[0] == recorder.messageIDs[1])
+    }
+
+    @Test("An old failed send is forgotten, so sharing again later sends a new message")
+    func encryptedAttemptExpires() async {
+      let recorder = Recorder()
+      let start = ContinuousClock.now
+      var elapsed = Duration.zero
+      recorder.attempts = EncryptedShareAttempts(now: { start + elapsed })
+      recorder.failuresLeft = 2
+      let waits: [Duration] = [.zero, .seconds(599), .seconds(600)]
+      for wait in waits {
+        elapsed = wait
+        let model = recorder.makeModel()
+        model.toggle(target(.encrypted(conversationID: "a")))
+        model.send()
+        await model.waitForSend()
+      }
+      let ids = recorder.messageIDs
+      #expect(ids.count == 3)
+      #expect(ids[0] == ids[1])
+      #expect(ids[1] != ids[2])
+    }
+
+    @Test("A failed send doesn't keep the closed sheet's model in memory")
+    func failureReleasesModel() async {
+      let recorder = Recorder()
+      recorder.failuresLeft = 1
+      weak var released: PostShareModel?
+      do {
+        let model = recorder.makeModel()
+        released = model
+        model.toggle(target(.bluesky(conversationID: "a")))
+        model.send()
+        await model.waitForSend()
+      }
+      // The finished send lets go of the model a moment after it reports back.
+      for _ in 0..<100 where released != nil { await Task.yield() }
+      #expect(released == nil)
+    }
+
     @Test("A failure that lands as the sheet closes is said again")
     func failureWhileClosing() async {
       let recorder = Recorder()
@@ -233,7 +291,7 @@
       var services = PostShareModel.Services(
         isOriginValid: { recorder.isOriginValid }, isOnline: { true },
         sendBluesky: { chat, note in recorder.bluesky.append((chat, note)) },
-        sendEncrypted: { _, _, _ in }, resolvePerson: { _ in "" },
+        encryptedBody: { $0 }, sendEncrypted: { _, _, _ in }, resolvePerson: { _ in "" },
         failureMessage: { _ in "Not sent." }, announce: { recorder.announcements.append($0) })
       services.resolvePerson = { _ in
         recorder.isOriginValid = false

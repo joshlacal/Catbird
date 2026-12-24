@@ -178,7 +178,7 @@
         comment: "Share sheet: reason someone whose chat request hasn’t been answered can’t receive a post")
     }
 
-    private static var cannotMessageReason: String {
+    static var cannotMessageReason: String {
       String(
         localized: "Can’t be messaged",
         comment: "Share sheet: reason a person can’t receive a Bluesky message from this account")

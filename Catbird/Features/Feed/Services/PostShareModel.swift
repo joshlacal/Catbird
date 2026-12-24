@@ -15,8 +15,11 @@
     var errorDescription: String? { message }
   }
 
-  /// The message IDs of encrypted shares that haven't been confirmed. A failed send may still have
-  /// arrived, so sharing the same thing again reuses its ID, even from a new sheet, and can't arrive twice.
+  /// Encrypted shares that haven't been confirmed. A failed send may still have arrived, so sharing the
+  /// same thing again soon repeats it exactly, even from a new sheet, and can't arrive twice.
+  ///
+  /// The chat library only recognizes a repeat when its text matches too, so the encoded message is kept with
+  /// its ID. Encoding it again would pick up new like and reply counts, and the repeat would be refused.
   @MainActor
   final class EncryptedShareAttempts {
     struct Key: Hashable {
@@ -25,22 +28,35 @@
       let note: String
     }
 
+    struct Attempt {
+      let messageID: String
+      let body: String
+      fileprivate let startedAt: ContinuousClock.Instant
+    }
+
+    /// Sharing the same thing again after this long is meant as a new message, not a retry.
+    static let lifetime: Duration = .seconds(600)
     static let shared = EncryptedShareAttempts()
 
-    private var messageIDs: [Key: String] = [:]
+    private let now: () -> ContinuousClock.Instant
+    private var attempts: [Key: Attempt] = [:]
 
-    init() {}
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
+      self.now = now
+    }
 
-    func begin(_ key: Key) -> (messageID: String, isRetry: Bool) {
-      if let id = messageIDs[key] { return (id, true) }
-      let id = UUID().uuidString.lowercased()
-      messageIDs[key] = id
-      return (id, false)
+    func begin(_ key: Key, body: () -> String) -> (attempt: Attempt, isRetry: Bool) {
+      let time = now()
+      attempts = attempts.filter { $0.value.startedAt.duration(to: time) < Self.lifetime }
+      if let attempt = attempts[key] { return (attempt, true) }
+      let attempt = Attempt(messageID: UUID().uuidString.lowercased(), body: body(), startedAt: time)
+      attempts[key] = attempt
+      return (attempt, false)
     }
 
     /// The send was confirmed, so sharing the same thing again is a new message.
     func finish(_ key: Key) {
-      messageIDs[key] = nil
+      attempts[key] = nil
     }
   }
 
@@ -56,8 +72,11 @@
       /// Warms up a chat that was just picked, so Send is quick.
       var prepare: @MainActor (PostShareTarget) -> Void = { _ in }
       var sendBluesky: @MainActor (_ conversationID: String, _ note: String) async throws -> Void
-      /// The same message ID on a retry lets the chat library resend the first attempt instead of adding a second.
-      var sendEncrypted: @MainActor (_ conversationID: String, _ messageID: String, _ note: String) async throws -> Void
+      /// The post and note as an encrypted message.
+      var encryptedBody: @MainActor (_ note: String) -> String
+      /// On a retry, the same message ID and body let the chat library resend the first attempt instead of
+      /// adding a second.
+      var sendEncrypted: @MainActor (_ conversationID: String, _ messageID: String, _ body: String) async throws -> Void
       /// Finds or creates the Bluesky chat with someone.
       var resolvePerson: @MainActor (_ did: String) async throws -> String
       var failureMessage: @MainActor (Error) -> String
@@ -83,7 +102,8 @@
     @ObservationIgnored private var sendTask: Task<Void, Never>?
     @ObservationIgnored private var resolvedChats: [String: String] = [:]
     @ObservationIgnored private var isSheetOpen = true
-    @ObservationIgnored private var unreadFailure: (at: ContinuousClock.Instant, announcement: PostShareAnnouncement)?
+    @ObservationIgnored
+    private var unreadFailure: (at: ContinuousClock.Instant, target: PostShareTarget, message: String)?
 
     private(set) var selected: PostShareTarget?
     private(set) var phase: Phase = .idle
@@ -119,6 +139,7 @@
     func send() {
       guard canSend, let target = selected else { return }
       phase = .sending
+      unreadFailure = nil
       let note = trimmedNote
       sendTask = Task {
         await deliver(to: target, note: note)
@@ -132,7 +153,7 @@
       guard let unread = unreadFailure, case .failed = phase, unread.at.duration(to: .now) < Self.unreadWindow,
         services.isOriginValid()
       else { return }
-      services.announce(unread.announcement)
+      announceFailure(to: unread.target, message: unread.message)
     }
 
     /// Waits for a send in progress. For tests.
@@ -154,14 +175,18 @@
       } catch {
         let message = services.failureMessage(error)
         phase = .failed(message)
-        let announcement = PostShareAnnouncement.failed(target: target, message: message) { self.send() }
         guard !isSheetOpen else {
-          unreadFailure = (.now, announcement)
+          unreadFailure = (.now, target, message)
           return
         }
         guard services.isOriginValid() else { return }
-        services.announce(announcement)
+        announceFailure(to: target, message: message)
       }
+    }
+
+    /// The message on screen keeps this model alive until it goes away, so Try Again still works without the sheet.
+    private func announceFailure(to target: PostShareTarget, message: String) {
+      services.announce(.failed(target: target, message: message) { self.send() })
     }
 
     private func deliver(_ route: PostShareTarget.Route, note: String) async throws -> PostShareTarget.Route {
@@ -171,12 +196,12 @@
         return route
       case .encrypted(let conversationID):
         let key = EncryptedShareAttempts.Key(scope: attemptScope, conversationID: conversationID, note: note)
-        let attempt = attempts.begin(key)
-        if attempt.isRetry {
+        let (attempt, isRetry) = attempts.begin(key) { services.encryptedBody(note) }
+        if isRetry {
           await services.refreshEncrypted(conversationID)
           guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
         }
-        try await services.sendEncrypted(conversationID, attempt.messageID, note)
+        try await services.sendEncrypted(conversationID, attempt.messageID, attempt.body)
         attempts.finish(key)
         return route
       case .person(let did):

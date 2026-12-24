@@ -65,6 +65,7 @@
           requests.filter { PostSharePolicy.isUnansweredRequest($0, account: sceneContext.accountDID) }
             .compactMap { $0.directDisplayMember(currentUserDID: sceneContext.accountDID)?.did.didString() })
       }
+      .onChange(of: appState.chatManager.loadingConversations) { noteBlueskyLoad() }
       .task(id: blueskyAttempt) { await loadBlueskyChats() }
       .task(id: EncryptedLoad(session: openSession.map(ObjectIdentifier.init), attempt: encryptedAttempt)) {
         await loadEncryptedChats()
@@ -105,9 +106,15 @@
       directory.isLoadingBluesky = true
       directory.didFailBluesky = false
       await appState.chatManager.loadConversations(refresh: true)
-      directory.isLoadingBluesky = false
-      directory.didFailBluesky =
-        appState.chatManager.acceptedConversations.isEmpty && appState.chatManager.lastConversationsLoadFailed
+      noteBlueskyLoad()
+    }
+
+    /// Reads the state from the chat list itself, since a load it had already started may still be running.
+    private func noteBlueskyLoad() {
+      let chats = appState.chatManager
+      let isEmpty = chats.acceptedConversations.isEmpty
+      directory.isLoadingBluesky = isEmpty && chats.loadingConversations
+      directory.didFailBluesky = isEmpty && !chats.loadingConversations && chats.lastConversationsLoadFailed
     }
 
     /// The encrypted session, if one is already open.
