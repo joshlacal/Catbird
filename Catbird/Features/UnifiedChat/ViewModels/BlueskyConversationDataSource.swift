@@ -106,6 +106,43 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     chatManager.conversations.first { $0.id == convoID }?.isGroupConversation ?? false
   }
 
+  /// Other members of this Bluesky conversation formatted as local mention candidates.
+  var localMentionCandidates: [ChatMentionCandidate] {
+    let members = chatManager.conversations.first { $0.id == convoID }?.members ?? []
+    let selfRoot = ChatMentionDetector.canonicalRootDID(currentUserDID)
+    return members.compactMap { member in
+      let didString = member.did.didString()
+      guard ChatMentionDetector.canonicalRootDID(didString) != selfRoot else { return nil }
+      return ChatMentionCandidate.validated(
+        did: didString,
+        handle: member.handle.description,
+        displayName: member.displayName,
+        avatarURL: member.avatar.flatMap { URL(string: $0.uriString()) },
+        isLocalMember: true
+      )
+    }
+  }
+
+  /// Builds the Bluesky DM mention source: local members first, plus debounced remote
+  /// `searchActorsTypeahead` and handle -> DID caching on selection for reliable facets.
+  func makeMentionSource() -> ChatMentionSource {
+    let manager = chatManager
+    let selfDID = currentUserDID
+    return .bluesky(
+      currentUserDID: selfDID,
+      localMembers: { [weak self] in
+        self?.localMentionCandidates ?? []
+      },
+      remoteSearch: { [weak manager] query in
+        guard let manager else { return [] }
+        return await manager.searchMentionCandidates(query: query, currentUserDID: selfDID)
+      },
+      onDidSelectCandidate: { [weak manager] candidate in
+        manager?.cacheMentionResolution(handle: candidate.handle, didString: candidate.did)
+      }
+    )
+  }
+
   let draft = MessageDraft(BlueskyConversationDraft())
   var draftText: String {
     get { draft.value.text }

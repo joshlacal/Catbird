@@ -78,7 +78,9 @@
               controller.cancelReply()
             },
             isOtherMemberDeleted: isOtherMemberDeleted,
-            unavailableComposerReason: unavailableComposerReason
+            unavailableComposerReason: unavailableComposerReason,
+            mentionSource: dataSource.makeMentionSource(),
+            mentionSourceID: "bluesky:\(appState.userDID):\(convoId)"
           )
           .overlay {
             transcriptStateOverlay

@@ -199,6 +199,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private(set) var directRequestCapabilities: RequestCapabilities?
   private(set) var hasLoadedMemberRoster = false
   private(set) var otherActiveMemberCount = 0
+  private(set) var activeMemberDIDs: [String] = []
 
   /// True once the member roster has loaded and no other active member is in the
   /// conversation yet (e.g., a newly created solo group or a group whose invitees
@@ -302,6 +303,54 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     profileCache
   }
 
+  /// Local-only mention candidates for this encrypted MLS conversation.
+  /// Strictly reads the in-memory member roster and cached profiles — zero network calls.
+  func localMentionCandidates(additionalMemberDIDs: [String] = []) -> [ChatMentionCandidate] {
+    var seenRoots = Set<String>()
+    var candidates: [ChatMentionCandidate] = []
+    let rawDIDs = activeMemberDIDs + additionalMemberDIDs + participantDIDs
+
+    for rawDID in rawDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(rawDID)
+      let candidateDID = root.isEmpty ? rawDID : root
+      let canonical = MLSProfileEnricher.canonicalDID(candidateDID)
+      let normalizedRoot = ChatMentionDetector.canonicalRootDID(canonical)
+      guard !normalizedRoot.isEmpty,
+        !MLSCredentialBinding.isSameAccount(candidateDID, as: currentUserDID),
+        seenRoots.insert(normalizedRoot).inserted
+      else {
+        continue
+      }
+
+      guard let profile = profileCache[canonical],
+        let candidate = ChatMentionCandidate.validated(
+          did: canonical,
+          handle: profile.handle,
+          displayName: profile.displayName,
+          avatarURL: profile.avatarURL,
+          isLocalMember: true
+        )
+      else {
+        continue
+      }
+      candidates.append(candidate)
+    }
+
+    return candidates
+  }
+
+  /// Builds the strictly local encrypted-chat mention source (no network hooks by construction).
+  func makeEncryptedMentionSource(
+    additionalMemberDIDs: @escaping @MainActor @Sendable () -> [String] = { [] }
+  ) -> ChatMentionSource {
+    .encryptedLocalOnly(
+      currentUserDID: currentUserDID,
+      members: { [weak self] in
+        self?.localMentionCandidates(additionalMemberDIDs: additionalMemberDIDs()) ?? []
+      }
+    )
+  }
+
   /// Canonical DIDs of non-self participants observed in the conversation.
   var participantDIDs: [String] {
     _ = messages.count
@@ -396,6 +445,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if !memberDIDs.isEmpty {
       hasLoadedMemberRoster = true
       otherActiveMemberCount = others.count
+      activeMemberDIDs = Array(others)
     }
     let isGroup = others.count > 1
     if isGroupConversation != isGroup { isGroupConversation = isGroup }

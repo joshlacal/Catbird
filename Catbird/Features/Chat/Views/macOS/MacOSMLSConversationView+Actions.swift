@@ -57,7 +57,11 @@
           composerPlaceholder: dataSource.composerPlaceholder,
           isComposerDisabled: isComposerDisabled,
           onRestoreFromBackup: { showingLabyrinthSettings = true },
-          unavailableComposerReason: controller.showsComposer ? nil : dataSource.composerPlaceholder
+          unavailableComposerReason: controller.showsComposer ? nil : dataSource.composerPlaceholder,
+          mentionSource: dataSource.makeEncryptedMentionSource(
+            additionalMemberDIDs: { [weak controller] in controller?.memberDIDs ?? [] }
+          ),
+          mentionSourceID: "mls:\(appState.userDID):\(conversationId)"
         )
         .overlay(alignment: .top) { topStatusOverlay }
       } else {

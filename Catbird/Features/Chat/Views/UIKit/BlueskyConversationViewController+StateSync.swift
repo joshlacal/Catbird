@@ -143,8 +143,12 @@
         chatVC.updateComposer(config: nil)
         return
       }
+      chatVC.updateComposer(config: self.makeInlineComposerConfig(for: dataSource))
+    }
+
+    private func makeInlineComposerConfig(for dataSource: BlueskyConversationDataSource) -> InlineComposerConfig {
       let draft = dataSource.draft.value
-      let config = InlineComposerConfig(
+      return InlineComposerConfig(
         capabilities: .bluesky(characterLimit: ChatManager.maxMessageGraphemes),
         onSend: { [weak self, weak dataSource] _ in
           dataSource?.submitDraft()
@@ -179,9 +183,9 @@
         smartReply: ChatSmartReplyConversation(
           threadID: self.convoId,
           selfIDs: [self.sceneContext.accountDID]
-        )
+        ),
+        mentionSource: dataSource.makeMentionSource()
       )
-      chatVC.updateComposer(config: config)
     }
 
     private func updateUnavailableFooter() {

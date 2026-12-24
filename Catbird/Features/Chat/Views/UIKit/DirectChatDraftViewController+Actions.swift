@@ -107,6 +107,7 @@
       self.viewState.recipient = loaded
       MLSDirectDraftRoute.rememberRecipient(loaded, accountDID: accountDID)
       self.configureShellNavigationItem(self.shellNavigationItem)
+      self.composerView.refreshMentionsIfActive()
     }
 
     private func handleModelChanged(_ model: DirectChatDraftModel) {
@@ -135,6 +136,44 @@
       let placeholder = DirectChatDraftComposer.placeholder(for: model.selectedKind)
       if self.composerView.placeholderText != placeholder {
         self.composerView.placeholderText = placeholder
+      }
+      self.composerView.configureMentionSource(self.makeMentionSource(for: model.selectedKind))
+    }
+
+    private func makeMentionSource(for kind: ChatConversationKind) -> ChatMentionSource {
+      let selfDID = self.appState.userDID
+      let localProvider: @MainActor @Sendable () -> [ChatMentionCandidate] = { [weak self] in
+        guard let recipient = self?.viewState.recipient,
+          let candidate = ChatMentionCandidate.validated(
+            did: recipient.did,
+            handle: recipient.handle,
+            displayName: recipient.displayName,
+            avatarURL: recipient.avatarURL,
+            isLocalMember: true
+          )
+        else { return [] }
+        return [candidate]
+      }
+
+      switch kind {
+      case .encrypted:
+        return .encryptedLocalOnly(
+          currentUserDID: selfDID,
+          members: localProvider
+        )
+      case .bluesky:
+        let manager = self.appState.chatManager
+        return .bluesky(
+          currentUserDID: selfDID,
+          localMembers: localProvider,
+          remoteSearch: { [weak manager] query in
+            guard let manager else { return [] }
+            return await manager.searchMentionCandidates(query: query, currentUserDID: selfDID)
+          },
+          onDidSelectCandidate: { [weak manager] candidate in
+            manager?.cacheMentionResolution(handle: candidate.handle, didString: candidate.did)
+          }
+        )
       }
     }
 

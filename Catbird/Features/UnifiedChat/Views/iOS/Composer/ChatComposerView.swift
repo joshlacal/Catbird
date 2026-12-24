@@ -1,4 +1,5 @@
 #if os(iOS)
+  import SwiftUI
 import UIKit
 
 /// The one iOS chat composer, used by Bluesky DMs and encrypted chats alike.
@@ -87,6 +88,14 @@ final class ChatComposerView: UIView {
   /// meanwhile, since the menu grows out of it.
   var isKeyboardMenuOpen = false
 
+    // MARK: - Mention State
+
+    var internalMentionSuggester: ChatMentionSuggester?
+    weak var externalMentionSuggester: ChatMentionSuggester?
+    var presentsMentionsInternally = true
+    var mentionOverlayHost: UIHostingController<AnyView>?
+    var isApplyingMentionSelection = false
+
   // MARK: - Subviews
 
   let glassView = ChatComposerGlass.makeView()
@@ -147,6 +156,10 @@ final class ChatComposerView: UIView {
     applyCapabilities()
     updateRows(animated: false)
     updateControls(animated: false)
+      let mentionTraits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
+      registerForTraitChanges(mentionTraits) { (composer: Self, _) in
+        composer.syncMentionOverlay()
+      }
   }
 
   @available(*, unavailable)
@@ -377,6 +390,11 @@ final class ChatComposerView: UIView {
     updatePlaceholder()
     updateControls(animated: true)
     updateTextHeight(animated: fromUser)
+      if fromUser {
+        updateMentionQueryIfNeeded()
+      } else if text.isEmpty {
+        dismissMentions(rememberCurrentQuery: false)
+      }
     guard fromUser else { return }
     delegate?.composerDidChangeText(self, text: text)
     let isTyping = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -412,6 +430,7 @@ final class ChatComposerView: UIView {
 
   @objc func sendTapped() {
     guard canSend else { return }
+      dismissMentions(rememberCurrentQuery: false)
     let message = text
     if !isEditMode {
       textView.text = ""
@@ -430,7 +449,25 @@ final class ChatComposerView: UIView {
   /// `ControlHeight.minHitTarget`. Their ancestors are no larger than the
   /// controls, so UIKit would drop a touch in the widened margin before it
   /// reached them. Such a touch is handed to the control here.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      if let overlay = visibleMentionOverlayView {
+        let overlayPoint = convert(point, to: overlay)
+        if overlay.point(inside: overlayPoint, with: event) {
+          return true
+        }
+      }
+      return super.point(inside: point, with: event)
+    }
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+      if let overlay = visibleMentionOverlayView {
+        let overlayPoint = convert(point, to: overlay)
+        if overlay.point(inside: overlayPoint, with: event),
+          let overlayHit = overlay.hitTest(overlayPoint, with: event)
+        {
+          return overlayHit
+        }
+      }
     guard let hit = super.hitTest(point, with: event) else { return nil }
     if hit is UIControl || hit.isDescendant(of: textView) { return hit }
     return ChatComposerHitButton.widenedTarget(at: point, in: self, with: event) ?? hit
@@ -442,10 +479,20 @@ final class ChatComposerView: UIView {
 extension ChatComposerView: UITextViewDelegate {
   func textViewDidBeginEditing(_ textView: UITextView) {
     delegate?.composerDidFocus(self)
+      updateMentionQueryIfNeeded()
   }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      dismissMentions(rememberCurrentQuery: false)
+    }
 
   func textViewDidChange(_ textView: UITextView) {
     textDidChange(fromUser: true)
   }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      guard textView.isFirstResponder else { return }
+      updateMentionQueryIfNeeded()
+    }
 }
 #endif

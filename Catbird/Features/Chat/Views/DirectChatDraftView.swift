@@ -126,6 +126,8 @@ struct DirectChatDraftView: View {
           text: Binding(get: { model.text }, set: { model.text = $0 }),
           kind: model.selectedKind,
           isSendBlocked: model.isSendBlocked,
+            mentionSource: mentionSource(for: model.selectedKind),
+            mentionRefreshToken: recipient?.handle,
           onSend: { message in Task { await model.send(message) } }
         )
         .frame(maxWidth: .infinity)
@@ -230,6 +232,41 @@ struct DirectChatDraftView: View {
     .catbirdCard(isError ? .notice(.danger) : .embed)
     .accessibilityIdentifier("directChatDraft.notice")
   }
+
+    private func mentionSource(for kind: ChatConversationKind) -> ChatMentionSource {
+      let selfDID = appState.userDID
+      let localCandidate = recipient.flatMap { rec in
+        ChatMentionCandidate.validated(
+          did: rec.did,
+          handle: rec.handle,
+          displayName: rec.displayName,
+          avatarURL: rec.avatarURL,
+          isLocalMember: true
+        )
+      }
+      let localList: [ChatMentionCandidate] = localCandidate.map { [$0] } ?? []
+
+      switch kind {
+      case .encrypted:
+        return .encryptedLocalOnly(
+          currentUserDID: selfDID,
+          members: { localList }
+        )
+      case .bluesky:
+        let manager = appState.chatManager
+        return .bluesky(
+          currentUserDID: selfDID,
+          localMembers: { localList },
+          remoteSearch: { [weak manager] query in
+            guard let manager else { return [] }
+            return await manager.searchMentionCandidates(query: query, currentUserDID: selfDID)
+          },
+          onDidSelectCandidate: { [weak manager] candidate in
+            manager?.cacheMentionResolution(handle: candidate.handle, didString: candidate.did)
+          }
+        )
+      }
+    }
 
   // MARK: - Actions
 

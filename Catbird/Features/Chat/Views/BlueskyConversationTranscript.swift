@@ -65,7 +65,8 @@ struct BlueskyConversationTranscript: View {
         }
       },
       draftKey: ChatComposerDraftKey(accountDID: accountDID, conversationID: convoId),
-      smartReply: ChatSmartReplyConversation(threadID: convoId, selfIDs: [accountDID])
+        smartReply: ChatSmartReplyConversation(threadID: convoId, selfIDs: [accountDID]),
+        mentionSource: dataSource.makeMentionSource()
     )
   }
 
