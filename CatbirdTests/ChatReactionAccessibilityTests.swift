@@ -27,7 +27,10 @@
       #expect(buttons.contains { $0.label == String(localized: "Show reactors") })
       let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       for (index, button) in buttons.enumerated() {
-        #expect(min(button.frame.width, button.frame.height) >= ControlHeight.minHitTarget)
+        // Converting a trailing-aligned screen frame back to local coordinates
+        // can return 43.99999999999999 for a 44-point side.
+        let shortestSide = min(button.frame.width, button.frame.height)
+        #expect(shortestSide >= ControlHeight.minHitTarget - 0.0001, "Reaction target: \(button.frame)")
         #expect(bounds.contains(button.frame))
         for other in buttons.dropFirst(index + 1) {
           #expect(!button.frame.insetBy(dx: 0.5, dy: 0.5).intersects(other.frame))
