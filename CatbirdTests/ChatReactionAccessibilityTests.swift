@@ -9,7 +9,7 @@
   @Suite("Message reactions", .serialized)
   struct ChatReactionAccessibilityTests {
     @Test("Reaction groups and Show reactors wrap without giving up their touch targets", arguments: [false, true])
-    func reactionTargets(outgoing: Bool) throws {
+    func reactionTargets(outgoing: Bool) async throws {
       let reactions = ["👍", "❤️", "👍", "🙂", "🎉", "✨", "🦉"].enumerated().map { index, emoji in
         UnifiedReaction(
           messageID: "local", emoji: emoji, senderDID: "test-\(index)",
@@ -21,20 +21,11 @@
       )
       .dynamicTypeSize(.accessibility3)
 
-      let restore = AppAccessibility.enable()
-      defer { restore() }
-      let host = UIHostingController(rootView: content)
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 230, height: 280))
-      defer { window.isHidden = true }
-      window.rootViewController = host
-      window.isHidden = false
-      host.view.frame = window.bounds
-      host.view.layoutIfNeeded()
-
-      let buttons = AppAccessibility.elements(in: host.view).filter { $0.traits.contains(.button) }
+      let size = CGSize(width: 230, height: 280)
+      let buttons = try await elements(in: content, size: size).filter { $0.traits.contains(.button) }
       #expect(buttons.count == Set(reactions.map(\.emoji)).count + 1)
       #expect(buttons.contains { $0.label == String(localized: "Show reactors") })
-      let bounds = window.bounds.insetBy(dx: -0.5, dy: -0.5)
+      let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
       for (index, button) in buttons.enumerated() {
         #expect(min(button.frame.width, button.frame.height) >= ControlHeight.minHitTarget)
         #expect(bounds.contains(button.frame))
@@ -45,19 +36,39 @@
     }
 
     @Test("The transcript's loading indicator has a spoken label")
-    func loadingLabel() {
-      let restore = AppAccessibility.enable()
-      defer { restore() }
+    func loadingLabel() async throws {
       let state = BlueskyOverlayUIState()
       state.overlay = .loading
-      let host = UIHostingController(rootView: BlueskyTranscriptStateOverlayView(state: state, onRetry: {}))
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 160))
-      defer { window.isHidden = true }
-      window.rootViewController = host
+      let overlay = BlueskyTranscriptStateOverlayView(state: state, onRetry: {})
+      let labels = try await elements(in: overlay, size: CGSize(width: 320, height: 160))
+      #expect(labels.contains { $0.label == String(localized: "Loading…") })
+    }
+
+    private func elements(in content: some View, size: CGSize) async throws -> [AppAccessibility.Element] {
+      let restore = AppAccessibility.enable()
+      defer { restore() }
+      // The accessibility walk converts screen coordinates through the window's scene.
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      let parent = UIViewController()
+      window.rootViewController = parent
+      let host = UIHostingController(rootView: content)
+      parent.addChild(host)
+      parent.view.addSubview(host.view)
+      host.view.frame = CGRect(origin: .zero, size: size)
+      host.didMove(toParent: parent)
       window.isHidden = false
-      host.view.layoutIfNeeded()
-      let elements = AppAccessibility.elements(in: host.view)
-      #expect(elements.contains { $0.label == String(localized: "Loading…") })
+      defer { window.isHidden = true }
+
+      let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+      var result: [AppAccessibility.Element]
+      repeat {
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(25))
+        result = AppAccessibility.elements(in: host.view)
+      } while result.isEmpty && ContinuousClock.now < deadline
+      #expect(host.view.bounds.size == size)
+      return result
     }
   }
 #endif
