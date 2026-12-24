@@ -49,6 +49,7 @@
     private weak var scrollView: NSScrollView?
     private var link: CADisplayLink?
     private var started: TimeInterval?
+    private var layoutRetries = 0
     private var previous: TimeInterval = 0
     private var intervals: [Double] = []
     private var top: CGFloat = 0
@@ -60,8 +61,8 @@
       guard ProcessInfo.processInfo.arguments.contains("--feed-perf-autoscroll") else { return }
       do {
         try await Task.sleep(for: .seconds(2))
-        guard let root = (NSApp.mainWindow ?? NSApp.keyWindow)?.contentView, let feed = findFeed(in: root) else {
-          print("MAC_FEED_FAILED no scrollable timeline")
+        guard let feed = try await waitForFeed() else {
+          print("MAC_FEED_FAILED no visible scrollable timeline")
           fflush(stdout)
           return
         }
@@ -81,8 +82,25 @@
       }
     }
 
+    // The seed can finish before AppKit has a main window or SwiftUI has sized its
+    // document. Keep the two-second settle common to both builds and time only the scroll.
+    private func waitForFeed() async throws -> NSScrollView? {
+      let deadline = ContinuousClock.now + .seconds(8)
+      repeat {
+        try Task.checkCancellation()
+        if let window = NSApp.mainWindow ?? NSApp.keyWindow, window.occlusionState.contains(.visible),
+          let root = window.contentView, let feed = findFeed(in: root)
+        {
+          return feed
+        }
+        layoutRetries += 1
+        try await Task.sleep(for: .milliseconds(100))
+      } while ContinuousClock.now < deadline
+      return nil
+    }
+
     private func findFeed(in view: NSView) -> NSScrollView? {
-      if let scroll = view as? NSScrollView, scroll.bounds.width > 400,
+      if let scroll = view as? NSScrollView, scroll.bounds.width > 400, scroll.bounds.height > 0,
         let document = scroll.documentView, document.bounds.height > scroll.bounds.height + distance
       {
         return scroll
@@ -99,7 +117,12 @@
     }
 
     @objc private func tick(_ sender: CADisplayLink) {
-      guard let scrollView else { return stop() }
+      guard let scrollView, scrollView.window?.occlusionState.contains(.visible) == true else {
+        stop()
+        print("MAC_FEED_FAILED timeline closed or obscured")
+        fflush(stdout)
+        return
+      }
       let now = CACurrentMediaTime()
       if started == nil {
         started = now
@@ -123,7 +146,7 @@
         "median_ms": sorted[sorted.count / 2], "p95_ms": sorted[Int(Double(sorted.count) * 0.95)],
         "worst_ms": sorted[sorted.count - 1], "over_25_ms": Double(sorted.filter { $0 > 25 }.count),
         "max_offset": furthest, "end_offset": clip.bounds.minY - top, "viewport_width": clip.bounds.width,
-        "viewport_height": clip.bounds.height
+        "viewport_height": clip.bounds.height, "layout_retries": Double(layoutRetries)
       ]
       if let data = try? JSONSerialization.data(withJSONObject: summary, options: .sortedKeys),
         let json = String(data: data, encoding: .utf8)

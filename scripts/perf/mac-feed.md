@@ -26,7 +26,9 @@ open -n --stdout "$run/scroll.log" --stderr "$run/scroll.stderr" \
   --macos-shell-qa --feed-perf-count=400 --feed-perf-autoscroll
 ```
 
-After the window settles and the scroll finishes, read the two lines with `grep '^MAC_FEED_' "$run/scroll.log"`. The first gives the number of posts left after normal filtering. The second is a JSON summary of a four-second downward pass over 9,600 points and a four-second return. A `MAC_FEED_FAILED` line, a short trip, or a missing result makes that run invalid.
+The sample waits two seconds for the window to settle. If the timeline is still being laid out or the window is fully obscured, it checks again every 100 milliseconds for up to eight more seconds. The result includes the number of extra checks in `layout_retries`. The scroll timer starts on the first display callback. Closing or completely covering the window during the scroll invalidates the run.
+
+After the scroll finishes, read the two lines with `grep '^MAC_FEED_' "$run/scroll.log"`. The first gives the number of posts left after normal filtering. The second is a JSON summary of a four-second downward pass over 9,600 points and a four-second return. A `MAC_FEED_FAILED` line, a short trip, or a missing result makes that run invalid.
 
 - Use 1 to 5,000 input posts. Each repetition has a unique post URI. A small count can leave the document too short to scroll. Autoscroll defaults to 400 posts.
 - Omit `--feed-perf-autoscroll` to scroll manually. Try opening Search and returning to the timeline, then resizing the window. Use `--macos-shell-tab=notifications` by itself with `--macos-shell-qa` for a like and a follow.
