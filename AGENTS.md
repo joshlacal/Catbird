@@ -147,7 +147,8 @@ Catbird/
 │   ├── Profile/            # User profiles & actor details (UIKit ProfileViewController on iOS)
 │   ├── RepositoryBrowser/  # CAR file parsing and browsing (experimental)
 │   ├── Search/             # Search & discover (UIKit SearchViewController on iOS)
-│   └── Settings/           # App settings & preferences
+│   ├── Settings/           # App settings & preferences
+│   └── Stories/            # Story editor on top of Packages/CatbirdStoryCanvas (no posting yet)
 └── Resources/              # Assets, 3D USDZ models (Catbird.usdz, Perch.usdz), and string catalogs
 ```
 

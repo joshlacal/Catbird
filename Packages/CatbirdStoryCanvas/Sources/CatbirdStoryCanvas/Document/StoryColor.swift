@@ -21,7 +21,8 @@ public struct StoryColor: Equatable, Hashable, Sendable {
     StoryColor(red: components.x, green: components.y, blue: components.z, alpha: alpha)
   }
 
-  var cgColor: CGColor {
+  /// For drawing swatches in the color that the canvas will use.
+  public var cgColor: CGColor {
     CGColor(
       srgbRed: CGFloat(components.x), green: CGFloat(components.y),
       blue: CGFloat(components.z), alpha: CGFloat(components.w))
