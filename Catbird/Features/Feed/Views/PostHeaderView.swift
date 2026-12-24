@@ -207,10 +207,17 @@ struct PostTopicBreadcrumb: View {
         Text(verbatim: topic)
           .appFont(AppTextRole.caption.weight(.medium))
           .foregroundStyle(theme.text(.secondary))
-          .lineLimit(1)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
           .truncationMode(.tail)
       }
       .padding(.vertical, Space.hairline)
+      .frame(
+        minWidth: isInteractive ? ControlHeight.minHitTarget : nil,
+        minHeight: isInteractive ? ControlHeight.minHitTarget : nil,
+        alignment: .leading
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

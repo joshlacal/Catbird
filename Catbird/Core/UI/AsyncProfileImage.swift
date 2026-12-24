@@ -8,15 +8,27 @@ import SwiftUI
 ///
 /// Pass the account's DID and labels (account and profile-record labels) when
 /// the model has them. An avatar the moderation engine blurs renders a neutral
-/// placeholder and is never downloaded.
+/// placeholder and is never downloaded. Pass its name and handle too: an account
+/// without a photo shows its initial on its own color, the same on every screen.
 struct AsyncProfileImage: View {
   let url: URL?
+  let displayName: String?
+  let handle: String?
   let size: CGFloat
   let did: String?
   let labels: [ComAtprotoLabelDefs.Label]?
 
-  init(url: URL?, size: CGFloat, did: String? = nil, labels: [ComAtprotoLabelDefs.Label]? = nil) {
+  init(
+    url: URL?,
+    displayName: String? = nil,
+    handle: String? = nil,
+    size: CGFloat,
+    did: String? = nil,
+    labels: [ComAtprotoLabelDefs.Label]? = nil
+  ) {
     self.url = url
+    self.displayName = displayName
+    self.handle = handle
     self.size = size
     self.did = did
     self.labels = labels
@@ -58,6 +70,8 @@ struct AsyncProfileImage: View {
   var body: some View {
     CatbirdAvatar(
       url: url,
+      displayName: displayName,
+      handle: handle,
       size: size,
       shape: .circle,
       did: did,
@@ -67,14 +81,14 @@ struct AsyncProfileImage: View {
 }
 
 #if DEBUG
-#Preview {
-  AsyncPreviewContent { _ in
-    VStack(spacing: Space.xl) {
-      AsyncProfileImage(url: URL(string: "https://example.com/missing.jpg"), size: AvatarSize.md)
-      AsyncProfileImage(url: URL(string: "https://avatars.githubusercontent.com/u/1?v=4"), size: AvatarSize.xl)
-      AsyncProfileImage(url: nil, size: AvatarSize.xxl)
+  #Preview {
+    AsyncPreviewContent { _ in
+      VStack(spacing: Space.xl) {
+        AsyncProfileImage(url: URL(string: "https://example.com/missing.jpg"), size: AvatarSize.md)
+        AsyncProfileImage(url: URL(string: "https://avatars.githubusercontent.com/u/1?v=4"), size: AvatarSize.xl)
+        AsyncProfileImage(url: nil, size: AvatarSize.xxl)
+      }
+      .padding(Space.screenMargin)
     }
-    .padding(Space.screenMargin)
   }
-}
 #endif

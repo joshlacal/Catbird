@@ -77,9 +77,10 @@ final class ChatComposerView: UIView {
   /// Change through `setMode(_:animated:)`, which also swaps the visible panel.
   internal(set) var mode: ComposerMode = .compose
 
-  /// Colours the attachment menu drawn over the keyboard, which lives outside the app's
-  /// views and inherits no theme.
-  weak var themeManager: ThemeManager?
+    /// Use the same palette for the input prompt and the menu above the keyboard.
+    weak var themeManager: ThemeManager? {
+      didSet { updatePromptColor() }
+    }
 
   let keyboardMenu = KeyboardMenuController()
   /// Whether the glass menu over the keyboard is open. The plus button steps aside
@@ -142,13 +143,10 @@ final class ChatComposerView: UIView {
     setUpConstraints()
     setUpControls()
     setUpVoice()
-    applyFonts()
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     applyCapabilities()
     updateRows(animated: false)
     updateControls(animated: false)
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (composer: Self, _) in
-      composer.applyFonts()
-    }
   }
 
   @available(*, unavailable)
@@ -194,7 +192,7 @@ final class ChatComposerView: UIView {
     textView.accessibilityIdentifier = "chat.composer.textInput"
     textView.delegate = self
 
-    placeholderLabel.textColor = .placeholderText
+      observePromptColor()
     placeholderLabel.numberOfLines = 1
     placeholderLabel.adjustsFontForContentSizeCategory = true
     placeholderLabel.isAccessibilityElement = false
@@ -436,16 +434,6 @@ final class ChatComposerView: UIView {
     guard let hit = super.hitTest(point, with: event) else { return nil }
     if hit is UIControl || hit.isDescendant(of: textView) { return hit }
     return ChatComposerHitButton.widenedTarget(at: point, in: self, with: event) ?? hit
-  }
-
-  // MARK: - Public API
-
-  func dismissKeyboard() {
-    textView.resignFirstResponder()
-  }
-
-  func becomeFirstResponderForTextView() {
-    textView.becomeFirstResponder()
   }
 }
 

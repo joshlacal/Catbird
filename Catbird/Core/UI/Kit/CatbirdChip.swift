@@ -77,7 +77,7 @@ struct CatbirdChip: View {
           chip.catbirdMinHitTarget()
         #else
           chip
-            .frame(minHeight: ControlHeight.minHitTarget)
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         #endif
       }

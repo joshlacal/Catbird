@@ -1,7 +1,6 @@
 #if os(iOS)
   import CatbirdMLSCore
   import Observation
-  import OSLog
   import Petrel
   import SwiftUI
   import UIKit
@@ -22,7 +21,6 @@
     let sceneContext: SceneNavigationContext
     let shellEnvironment: CatbirdShellEnvironment
     let controller: BlueskyConversationDetailController
-    let vcLogger = Logger(subsystem: "blue.catbird", category: "BlueskyConversationVC")
 
     var collectionViewController: ChatCollectionViewController<BlueskyConversationDataSource>?
     var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
@@ -86,7 +84,6 @@
       self.applyThemeBackground(self.shellEnvironment.catbirdTheme)
       self.ensureUnifiedDataSource()
       self.setupCollectionViewControllerIfNeeded()
-      self.setupStateOverlayHost()
       self.setupOverhangTapTarget()
       self.configureShellNavigationItem(self.shellNavigationItem)
       self.startObserving()
@@ -211,10 +208,13 @@
       ])
       chatVC.didMove(toParent: self)
       self.setShellContentScrollView(chatVC.collectionView, for: .all)
+      self.setupStateOverlayHost(in: chatVC)
       self.observeDataSource(dataSource)
     }
 
-    private func setupStateOverlayHost() {
+    private func setupStateOverlayHost(
+      in chatVC: ChatCollectionViewController<BlueskyConversationDataSource>
+    ) {
       let overlayView = BlueskyTranscriptStateOverlayView(
         state: self.overlayState,
         onRetry: { [weak self] in
@@ -233,17 +233,8 @@
         rootView: overlayView
       )
       self.stateOverlayHostController = host
-      self.addChild(host)
-      host.view.translatesAutoresizingMaskIntoConstraints = false
       host.view.isUserInteractionEnabled = false
-      self.view.addSubview(host.view)
-      NSLayoutConstraint.activate([
-        host.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
-        host.view.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
-        host.view.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: Space.lg),
-        host.view.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -Space.lg)
-      ])
-      host.didMove(toParent: self)
+      chatVC.embedPlaceholder(host)
     }
 
     private func setupOverhangTapTarget() {

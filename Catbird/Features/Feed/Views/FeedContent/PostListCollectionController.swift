@@ -1538,7 +1538,7 @@ private struct MacOSPostListBody: View {
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
       .background(theme.surface(.canvas))
-      .modifier(MacOSRefreshAction { await list.onRefresh?() })
+        .modifier(MacOSRefreshAction { await list.onRefresh?() })
       .accessibilityIdentifier(list.accessibilityIdentifier ?? "post-list")
       .onChange(of: list.scrollToTopRequestID) { _, _ in
         proxy.scrollTo("post-list-top", anchor: .top)

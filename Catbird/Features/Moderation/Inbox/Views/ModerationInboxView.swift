@@ -63,11 +63,12 @@ struct ModerationInboxView: View {
             "The Moderation Inbox is not available for your account yet. When it is, reports, actions and appeals will show up here.",
           comment: "Moderation inbox"))
     case .failed where !model.activity.hasLoaded:
-      ModerationInboxMessage(
-        systemImage: "wifi.exclamationmark",
-        title: String(localized: "Could not load your inbox", comment: "Moderation inbox"),
+      ErrorStateView(
         message: model.availabilityMessage ?? "",
-        retry: { Task { await model.refresh() } })
+        title: String(localized: "Couldn’t Load Your Inbox", comment: "Moderation inbox"),
+        systemImage: "wifi.exclamationmark",
+        style: .overlay,
+        retryAction: { Task { await model.refresh() } })
     case .unknown:
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     default:

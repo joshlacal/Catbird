@@ -82,7 +82,7 @@ struct PostKnownLikersView: View {
       HStack(spacing: Space.sm) {
         HStack(spacing: -Space.sm) {
           ForEach(likers.actors) { actor in
-            CatbirdAvatar(url: actor.avatarURL, size: AvatarSize.xs)
+            CatbirdAvatar(url: actor.avatarURL, displayName: actor.name, size: AvatarSize.xs, did: actor.id)
               .background {
                 Circle().padding(-Space.hairline).blendMode(.destinationOut)
               }

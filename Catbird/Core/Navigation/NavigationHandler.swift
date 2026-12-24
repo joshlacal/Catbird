@@ -511,21 +511,15 @@ struct StarterPackShortResolverView: View {
       if let resolvedURI {
         StarterPackView(uri: resolvedURI, path: $path)
       } else if let errorMessage {
-        ContentUnavailableView {
-          Label {
-            Text("Couldn’t Open Starter Pack", comment: "Error title when a short starter pack link cannot be resolved.")
-          } icon: {
-            Image(systemName: "exclamationmark.triangle")
-          }
-        } description: {
-          Text(errorMessage)
-        } actions: {
-          Button {
-            Task { await resolveCode() }
-          } label: {
-            Text("Try Again", comment: "Button retrying opening a starter pack link.")
-          }
-        }
+        ErrorStateView(
+          message: errorMessage,
+          title: String(
+            localized: "Couldn’t Open Starter Pack",
+            comment: "Error title when a short starter pack link cannot be resolved."
+          ),
+          style: .fullScreen,
+          retryAction: { Task { await resolveCode() } }
+        )
       } else {
         ProgressView {
           Text("Opening starter pack…", comment: "Progress message while resolving a starter pack link.")

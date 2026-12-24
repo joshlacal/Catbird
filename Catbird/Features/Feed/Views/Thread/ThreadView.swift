@@ -332,7 +332,7 @@ private struct SwiftUIThreadView: View {
         .background(theme.surface(.canvas))
         .navigationTitle(Text("Thread", comment: "Navigation bar title for a conversation thread"))
         .modifier(NavigationTitleDisplayModeModifier())
-        .modifier(MacOSRefreshAction(refresh: loadInitialThread))
+      .modifier(MacOSRefreshAction(refresh: loadInitialThread))
         .task {
             guard !hasInitialized else { return }
             hasInitialized = true

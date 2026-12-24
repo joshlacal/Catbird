@@ -105,7 +105,12 @@ struct AppearanceSettingsView: View {
         } label: {
           SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, text size and reading aids", systemImage: "textformat.size", family: .accessibility)
         }
-        SettingsLink(screen: .accessibility, summary: Self.accessibilitySummaryKey, systemImage: "accessibility", family: .accessibility)
+        SettingsLink(
+          screen: .accessibility,
+          summary: Self.accessibilitySummaryKey,
+          systemImage: "accessibility",
+          family: .accessibility
+        )
       } footer: {
         Text(Self.appearanceScopeFooterResource)
       }

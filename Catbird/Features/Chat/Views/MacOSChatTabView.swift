@@ -84,11 +84,11 @@ struct MacOSChatContentView: View {
     .onDisappear {
       session.handleOnDisappear(appState: appState)
     }
-    .modifier(
-      MacOSRefreshAction(includeRefreshable: false) {
-        await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
-      }
-    )
+      .modifier(
+        MacOSRefreshAction(includeRefreshable: false) {
+          await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
+        }
+      )
     .onChange(of: session.selectedConvoId) { _, _ in
       session.publishOpenConversation(appState: appState)
     }

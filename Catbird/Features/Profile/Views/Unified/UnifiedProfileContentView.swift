@@ -997,6 +997,8 @@ struct InlineSuggestedFollowsCard: View {
         VStack(spacing: Space.sm) {
           AsyncProfileImage(
             url: URL(string: suggestion.avatar?.uriString() ?? ""),
+            displayName: suggestion.displayName,
+            handle: suggestion.handle.description,
             size: AvatarSize.lg,
             did: suggestion.did.didString(),
             labels: suggestion.labels

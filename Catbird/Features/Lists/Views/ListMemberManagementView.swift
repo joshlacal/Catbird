@@ -415,13 +415,11 @@ struct ListMemberManagementView: View {
   }
   
   private var errorView: some View {
-    ListsStateView(
-      title: String(localized: "Couldn’t Load Members"),
-      description: errorMessage,
-      systemImage: "exclamationmark.triangle",
-      iconTint: .red,
-      actionTitle: String(localized: "Try Again"),
-      action: {
+    ErrorStateView(
+      message: errorMessage ?? "",
+      title: String(localized: "Couldn’t Load Members", comment: "Error state title when list members fail to load."),
+      style: .overlay,
+      retryAction: {
         Task { @MainActor in
           await initializeView()
         }

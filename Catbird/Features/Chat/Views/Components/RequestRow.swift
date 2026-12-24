@@ -591,7 +591,7 @@ struct RequestAvatar: View {
 
   var body: some View {
     if let sender = item.sender {
-      AsyncProfileImage(url: sender.avatarURL, size: size)
+      AsyncProfileImage(url: sender.avatarURL, displayName: sender.name, size: size, did: sender.did)
         .overlay(alignment: .bottomTrailing) { encryptedBadge }
         .accessibilityHidden(true)
     } else if !item.participants.isEmpty {
@@ -605,7 +605,7 @@ struct RequestAvatar: View {
       .accessibilityHidden(true)
     } else {
       Image(systemName: item.isGroup ? "person.2.fill" : "lock.fill")
-        .appFont(size: size * 0.4, weight: .regular, relativeTo: .body)
+        .appFont(fixedSize: size * 0.4)
         .foregroundStyle(.secondary)
         .frame(width: size, height: size)
         .background(theme.surface(.card), in: Circle())
@@ -617,7 +617,7 @@ struct RequestAvatar: View {
   private var encryptedBadge: some View {
     if item.source == .encrypted {
       Image(systemName: "lock.fill")
-        .appFont(size: size * 0.2, weight: .bold, relativeTo: .caption2)
+        .appFont(fixedSize: size * 0.2, weight: .bold)
         .foregroundStyle(theme.onAccent)
         .frame(width: size * 0.38, height: size * 0.38)
         .background(theme.accentChrome, in: Circle())

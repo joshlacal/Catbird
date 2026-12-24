@@ -218,14 +218,15 @@ private struct AccountMenuAvatarLabel: View {
     let profile = appState.currentUserProfile.flatMap {
       $0.did.description == appState.userDID ? $0 : nil
     }
-    let avatarURL =
-      profile?.finalAvatarURL()
-      ?? appStateManager.authentication.availableAccounts
-      .first(where: { $0.did == appState.userDID })?.cachedAvatarURL
+    let account = appStateManager.authentication.availableAccounts
+      .first { $0.did == appState.userDID }
+    let avatarURL = profile?.finalAvatarURL() ?? account?.cachedAvatarURL
 
     AvatarView(
       did: appState.userDID,
       client: appState.atProtoClient,
+      displayName: profile?.displayName ?? account?.cachedDisplayName,
+      handle: profile?.handle.description ?? account?.loginHandle,
       size: AvatarSize.sm,
       avatarURL: avatarURL
     )

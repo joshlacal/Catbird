@@ -188,24 +188,24 @@ final class CatbirdSegmentedControlView: UIView {
 
     // Unselected titles are medium and the selected title semibold, matching the previous
     // profile tab bar. Bold Text steps both up once more.
-    let normalWeight: UIFont.Weight = boldText ? .semibold : .medium
-    let selectedWeight: UIFont.Weight = boldText ? .bold : .semibold
     var normalFont: UIFont?
     var selectedFont: UIFont?
-    resolvedTraits.performAsCurrent {
-      normalFont = AppUIFont.font(
-        fontManager,
-        size: Typography.Size.subheadline,
-        weight: normalWeight,
-        textStyle: .subheadline
-      )
-      selectedFont = AppUIFont.font(
-        fontManager,
-        size: Typography.Size.subheadline,
-        weight: selectedWeight,
-        textStyle: .subheadline
-      )
-    }
+      resolvedTraits.performAsCurrent {
+        normalFont = AppUIFont.font(
+          fontManager,
+          size: Typography.Size.subheadline,
+          weight: .medium,
+          textStyle: .subheadline,
+          boldText: boldText
+        )
+        selectedFont = AppUIFont.font(
+          fontManager,
+          size: Typography.Size.subheadline,
+          weight: .semibold,
+          textStyle: .subheadline,
+          boldText: boldText
+        )
+      }
     guard let normalFont, let selectedFont else { return }
 
     titleFont = selectedFont

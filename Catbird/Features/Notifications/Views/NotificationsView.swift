@@ -357,8 +357,8 @@ struct NotificationsView: View {
       if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
         ErrorStateView(
           error: error,
-          context: String(
-            localized: "Couldn’t load notifications",
+          title: String(
+            localized: "Couldn’t Load Notifications",
             comment: "Error state title when notifications fail to load"
           ),
           retryAction: { Task { await retryLoadNotifications() } }
@@ -472,10 +472,11 @@ struct NotificationsView: View {
         if let error = viewModel.error, viewModel.groupedNotifications.isEmpty, appState.circlesEnabled {
           ErrorStateView(
             error: error,
-            context: String(
-              localized: "Couldn’t load public notifications",
+            title: String(
+              localized: "Couldn’t Load Public Notifications",
               comment: "Error state title when public Bluesky notifications fail to load"
             ),
+            style: .overlay,
             retryAction: { Task { await retryLoadNotifications() } }
           )
           .listRowSeparator(.hidden)
@@ -1694,7 +1695,7 @@ struct NotificationIcon: View {
   var body: some View {
     Image(systemName: type.icon)
       .foregroundColor(type.color)
-      .appFont(size: 28)
+      .appFont(fixedSize: 28)
       .frame(width: 44, height: 44, alignment: .trailing)
       .contentShape(Rectangle())
   }
@@ -1801,27 +1802,18 @@ struct NotificationAuthorAvatar: View {
   let author: AppBskyActorDefs.ProfileView
   let size: CGFloat
   @Environment(\.moderationPolicy) private var moderationPolicy
-  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
     if NotificationModeration.concealsAvatar(of: author, policy: moderationPolicy) {
       ModeratedAvatarPlaceholder(size: size)
     } else {
-      let request = ImageRequestFactory.avatar(author.finalAvatarURL(), pointSize: size, scale: displayScale)
-      LazyImage(request: request) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          Image(systemName: "person.crop.circle")
-            .resizable()
-            .scaledToFit()
-            .foregroundStyle(.gray)
-        }
-      }
-      .frame(width: size, height: size)
-      .clipShape(Circle())
+      CatbirdAvatar(
+        url: author.finalAvatarURL(),
+        displayName: author.displayName,
+        handle: author.handle.description,
+        size: size,
+        did: author.did.didString()
+      )
     }
   }
 }
