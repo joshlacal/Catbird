@@ -45,6 +45,8 @@ final class PostShareDirectory {
     openedAt = .now
     self.targets = targets
     self.encrypted = encrypted
+    bluesky = targets.filter { !$0.isEncrypted }
+    encryptedTargets = targets.filter(\.isEncrypted)
     isWaiting = false
   }
 

@@ -43,13 +43,13 @@ struct PostShareSheet: View {
       .padding(.vertical, Space.sm)
     }
     .scrollDismissesKeyboard(.interactively)
+    .accessibilityIdentifier("postShareSheet")
     .modifier(PostShareBars { searchField } bottom: { bottomBar })
     .catbirdSheetChrome(
       detents: usesRows ? [.large] : [Self.compactDetent, .large], prefersLiquidGlass: true)
     .catbirdAnimation(MotionIntent.enter, value: model.selected?.id)
     .catbirdAnimation(MotionIntent.enter, value: model.phase)
     .catbirdAnimation(MotionIntent.enter, value: directory.showsPlaceholders)
-    .accessibilityIdentifier("postShareSheet")
     .task(id: query) { await people.searchRecipients(PostShareTarget.searchTerm(query)) }
     .onChange(of: model.phase) { _, phase in
       if phase == .sent { onDone() }

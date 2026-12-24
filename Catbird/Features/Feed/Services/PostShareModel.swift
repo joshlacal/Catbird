@@ -127,7 +127,7 @@ final class PostShareModel {
       try await services.sendBluesky(conversationID, note)
       return route
     case .encrypted(let conversationID):
-      let messageID = messageID(for: EncryptedAttempt(conversationID: conversationID, note: note))
+      let messageID = self.messageID(for: EncryptedAttempt(conversationID: conversationID, note: note))
       try await services.sendEncrypted(conversationID, messageID, note)
       return route
     case .person(let did):

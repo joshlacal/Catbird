@@ -108,7 +108,7 @@ struct PostShareUIFixture: View {
   }
 
   private static func bluesky(_ id: String, _ name: String) -> PostShareTarget {
-    let member = member(name)
+    let member = Self.member(name)
     return PostShareTarget(
       route: .bluesky(conversationID: id), title: name, subtitle: "@\(member.handle)",
       avatar: .person(url: nil, displayName: name, handle: member.handle, did: member.id, labels: nil),
