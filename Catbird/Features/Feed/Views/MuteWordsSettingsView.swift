@@ -50,7 +50,6 @@ struct MuteWordsSettingsView: View {
   }
 
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var theme
   @State private var newMuteWord: String = ""
   @State private var newDuration: MuteDuration = .forever
   @State private var newScope: MuteScope = .contentAndTags
@@ -72,7 +71,9 @@ struct MuteWordsSettingsView: View {
 
   private struct AccountReadIdentity: Hashable {
     let accountDID: String
+    // periphery:ignore - synthesized equality invalidates a read after an account change.
     let state: ObjectIdentifier
+    // periphery:ignore - replacing the preferences manager must also invalidate the read.
     let manager: ObjectIdentifier
   }
 
