@@ -151,6 +151,7 @@
       return collectionView
     }()
 
+    private let loadingLabel = UILabel()
     private lazy var loadingView: UIView = {
       let container = UIView()
       container.translatesAutoresizingMaskIntoConstraints = false
@@ -160,24 +161,24 @@
       activityIndicator.translatesAutoresizingMaskIntoConstraints = false
       activityIndicator.startAnimating()
 
-      let label = UILabel()
-      label.translatesAutoresizingMaskIntoConstraints = false
-      label.text = String(
+      loadingLabel.translatesAutoresizingMaskIntoConstraints = false
+      loadingLabel.text = String(
         localized: "Loading thread…", comment: "Status message shown while loading a conversation thread")
-      label.textAlignment = .center
-      label.font = UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+      loadingLabel.textAlignment = .center
+      loadingLabel.numberOfLines = 0
 
-      let stackView = UIStackView(arrangedSubviews: [activityIndicator, label])
+      let stackView = UIStackView(arrangedSubviews: [activityIndicator, loadingLabel])
       stackView.translatesAutoresizingMaskIntoConstraints = false
       stackView.axis = .vertical
-      stackView.spacing = 8
+      stackView.spacing = Space.sm
       stackView.alignment = .center
 
       container.addSubview(stackView)
 
       NSLayoutConstraint.activate([
         stackView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-        stackView.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        stackView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        stackView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Space.screenMargin)
       ])
 
       return container
@@ -320,6 +321,9 @@
       // Apply initial themed colors and start observing theme changes
       updateThemeColors()
       setupThemeObserver()
+      updateLoadingFonts()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(updateLoadingFonts), name: Notification.Name("FontChanged"), object: nil)
 
       collectionView.registerForTraitChanges([
         UITraitPreferredContentSizeCategory.self,
@@ -329,6 +333,9 @@
       ]) { [weak self] (collectionView: UICollectionView, previousTraits: UITraitCollection) in
         guard let self else { return }
         let currentTraits = collectionView.traitCollection
+        if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory {
+          self.updateLoadingFonts()
+        }
         if previousTraits.horizontalSizeClass != currentTraits.horizontalSizeClass {
           self.updateInspectorOffer()
           if self.threadManager?.threadData != nil {
@@ -451,12 +458,16 @@
         loadingView.backgroundColor = bgColor
       }
 
-      // Update loading label color if present
-      if let stack = loadingView.subviews.first(where: { $0 is UIStackView }) as? UIStackView,
-        let lbl = stack.arrangedSubviews.compactMap({ $0 as? UILabel }).first,
-        lbl.textColor != textSecondary
-      {
-        lbl.textColor = textSecondary
+      loadingLabel.textColor = textSecondary
+    }
+
+    @objc private func updateLoadingFonts() {
+      let fonts = appState.fontManager
+      loadingLabel.traitCollection.performAsCurrent {
+        loadingLabel.font = AppUIFont.font(fonts, size: Typography.Size.body, weight: .regular, textStyle: .body)
+      }
+      for case let cell as LoadMoreCell in collectionView.visibleCells {
+        cell.configure(isLoading: isLoadingMoreParents, fontManager: fonts)
       }
     }
 
@@ -650,7 +661,7 @@
           let cell =
             collectionView.dequeueReusableCell(withReuseIdentifier: "LoadMoreCell", for: indexPath)
             as! LoadMoreCell
-          cell.configure(isLoading: self.isLoadingMoreParents)
+          cell.configure(isLoading: self.isLoadingMoreParents, fontManager: self.appState.fontManager)
           return cell
 
         case .parentPost(let row), .reply(let row):

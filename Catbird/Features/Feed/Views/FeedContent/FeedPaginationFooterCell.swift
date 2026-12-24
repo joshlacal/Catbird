@@ -200,7 +200,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     let kerning: CGFloat = fontManager.letterSpacingValue
     if state == .failed, let failureLabel, failureTextKey != key {
       failureTextKey = key
-        styleRetry(using: fontManager, boldText: boldText, kerning: kerning)
+        AppUIFont.applySubheadline(to: retryButton, using: fontManager, weight: .semibold, boldText: boldText)
         let font = AppUIFont.font(
           fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
         failureLabel.attributedText = Self.styled(
@@ -218,21 +218,6 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     }
     return false
   }
-
-    // Keep the native cell in step with the medium Catbird button in post lists.
-    private func styleRetry(using fonts: FontManager, boldText: Bool, kerning: CGFloat) {
-      traitCollection.performAsCurrent {
-        let font = AppUIFont.font(
-          fonts, size: Typography.Size.subheadline, weight: .semibold, textStyle: .subheadline, boldText: boldText)
-        let transformer = UIConfigurationTextAttributesTransformer { attributes in
-          var styled = attributes
-          styled.font = font
-          styled.kern = kerning
-          return styled
-        }
-        retryButton.configuration?.titleTextAttributesTransformer = transformer
-      }
-    }
 
   private static func styled(
     _ string: String, font: UIFont, kerning: CGFloat, lineSpacing: CGFloat,
