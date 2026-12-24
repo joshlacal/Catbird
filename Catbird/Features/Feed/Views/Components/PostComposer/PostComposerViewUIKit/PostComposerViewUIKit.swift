@@ -778,18 +778,7 @@ struct PostComposerViewUIKit: View {
           onLanguage: { showingLanguagePicker = true },
           onTags: { showingOutlineTagsEditor = true },
           onLabels: { showingLabelSelector = true },
-          onAddToThread: {
-            guard vm.allowsThreads else { return }
-            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-              if vm.isThreadMode {
-                vm.addNewThreadEntry()
-              } else {
-                vm.enterThreadMode()
-                vm.addNewThreadEntry()
-              }
-              activeEditorFocusID = UUID()
-            }
-          }
+          onAddToThread: { addToThread(vm) }
         )
       )
       .disabled(hasPendingMediaIntent)
@@ -968,26 +957,8 @@ struct PostComposerViewUIKit: View {
           pcUIKitLogger.info("PostComposerViewUIKit: Language action triggered")
           showingLanguagePicker = true 
         },
-        onThreadAction: { 
-          guard !hasPendingMediaIntent else { return }
-          pcUIKitLogger.info("PostComposerViewUIKit: Thread action triggered - isThreadMode: \(viewModel?.isThreadMode ?? false)")
-          guard let vm = viewModel, vm.allowsThreads else { return }
-          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-            // Properly enter thread mode and add a new entry,
-            // mirroring the legacy behavior.
-            if vm.isThreadMode {
-              pcUIKitLogger.debug("PostComposerViewUIKit: Adding new thread entry to existing thread")
-              vm.addNewThreadEntry()
-              activeEditorFocusID = UUID()
-            } else {
-              pcUIKitLogger.debug("PostComposerViewUIKit: Entering thread mode and adding first entry")
-              vm.enterThreadMode()
-              if vm.isThreadMode {
-                vm.addNewThreadEntry()
-                activeEditorFocusID = UUID()
-              }
-            }
-          }
+        onThreadAction: {
+          if let vm = viewModel { addToThread(vm) }
         },
         onLinkAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Link action triggered")

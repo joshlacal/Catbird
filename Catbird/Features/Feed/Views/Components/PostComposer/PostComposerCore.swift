@@ -81,8 +81,10 @@ extension PostComposerViewModel {
     }
 
     private func clearComposerState() {
+    // loadEntryState still has a quote and text to restore after this reset.
+    let wasUpdatingText = isUpdatingText
         isUpdatingText = true
-        defer { isUpdatingText = false }
+    defer { isUpdatingText = wasUpdatingText }
 
         postText = ""
         mediaItems = []
@@ -116,8 +118,10 @@ extension PostComposerViewModel {
     }
 
     func switchToThreadPost(at index: Int) {
-        guard threadEntries.indices.contains(index) else { return }
+    guard isThreadMode, threadEntries.indices.contains(index), index != currentThreadIndex else { return }
+    updateCurrentThreadEntry()
         currentThreadIndex = index
+    loadEntryState()
     }
 
     // MARK: - Character Count
