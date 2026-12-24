@@ -12,14 +12,16 @@ struct AddLabelerView: View {
   var body: some View {
     Form {
       Section {
-        TextField("Handle (e.g. moderation.example.com)", text: $serviceInput)
-          #if os(iOS)
-          .textInputAutocapitalization(.never)
-          .keyboardType(.URL)
-          #endif
+        TextField("Handle", text: $serviceInput)
+          .appFont(AppTextRole.body)
+          .platformURLInput()
           .autocorrectionDisabled(true)
+          .accessibilityLabel("Handle")
       } header: {
-        Text("Moderation Service")
+        Text("Handle (e.g. moderation.example.com)")
+          .appFont(AppTextRole.body.weight(.semibold))
+          .textCase(nil)
+          .fixedSize(horizontal: false, vertical: true)
       } footer: {
         Text("Enter the moderation service’s handle. You can also subscribe from its profile.")
       }
@@ -43,14 +45,12 @@ struct AddLabelerView: View {
           Text(isAdding ? "Adding…" : "Add Moderation Service")
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.catbird(.primary, isLoading: isAdding))
+        .buttonStyle(.catbird(.primary, fullWidth: true, isLoading: isAdding))
         .disabled(isAdding || serviceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
     .navigationTitle("Add Moderation Service")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .platformInlineNavigationTitle()
   }
 
   private func addLabeler() {
