@@ -40,6 +40,23 @@
       }
     }
 
+    @Test("The offline measurement stays fixed when the timeline becomes active again")
+    func fixedMacSample() async throws {
+      let session = try await CatbirdCatalogEnvironment.makeSession(
+        for: CatbirdCatalogLaunchConfig(), strictOffline: true)
+      defer { session.cleanup() }
+      let store = FeedStateStore.makeIsolatedMacTestStore()
+      defer { store.clearAllStateManagers() }
+      let manager = store.stateManager(for: .timeline, appState: session.appState)
+      #expect(manager.reconnectRetryKey.isEligible)
+
+      MacOSFeedFixture.preserveMacSample(manager)
+      #expect(!manager.reconnectRetryKey.isEligible)
+      let restored = store.stateManager(for: .timeline, appState: session.appState)
+      #expect(restored === manager)
+      #expect(!restored.reconnectRetryKey.isEligible)
+    }
+
     @Test("Only the last five live rows request the next page")
     func paginationThreshold() async throws {
       try await withTimeline { manager, rows in

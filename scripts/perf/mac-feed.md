@@ -31,9 +31,10 @@ The sample waits two seconds for the window to settle. If the timeline is still 
 After the scroll finishes, read the two lines with `grep '^MAC_FEED_' "$run/scroll.log"`. The first gives the number of posts left after normal filtering. The second is a JSON summary of a four-second downward pass over 9,600 points and a four-second return. A `MAC_FEED_FAILED` line, a short trip, or a missing result makes that run invalid.
 
 - Use 1 to 5,000 input posts. Each repetition has a unique post URI. A small count can leave the document too short to scroll. Autoscroll defaults to 400 posts.
+- The seeded timeline pauses automatic refresh so the normal one-minute check cannot replace it with the short catalog page. An explicit Refresh still requests the catalog page. Start a new process to restore the long sample.
 - Omit `--feed-perf-autoscroll` to scroll manually. Try opening Search and returning to the timeline, then resizing the window. Use `--macos-shell-tab=notifications` by itself with `--macos-shell-qa` for a like and a follow.
 - `median_ms`, `p95_ms`, `worst_ms`, and `over_25_ms` describe main-loop display-link callbacks. They cannot establish presented frame rates. Check `elapsed_s`, `samples`, `max_offset`, `end_offset`, and the viewport dimensions before comparing runs.
-- For a baseline, keep the same two Swift files under `Catbird/Core/UI/Catalog/` that implement the Mac QA host and feed sample. Match build flags and packages. Alternate which build goes first, collect multiple pairs, and report the medians. Run Time Profiler and Animation Hitches separately from timing trials.
+- For a baseline, copy `MacOSShellQASurface.swift` and `MacOSFeedFixture.swift` from `Catbird/Core/UI/Catalog/`. Also include the Debug-only check for `MacOSFeedFixture.fixedTimeline` in `FeedStateStore.swift`. Leave the original row caching and pagination intact. Match build flags and packages. Alternate which build goes first, collect multiple pairs, and report the medians. Run Time Profiler and Animation Hitches separately from timing trials.
 - This fixture excludes account startup, production network traffic, live paging, and remote media performance. Verify those separately on an authorized test account.
 
 ## Check memory when changing destinations

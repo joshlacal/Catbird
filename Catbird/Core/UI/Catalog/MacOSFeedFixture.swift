@@ -7,6 +7,14 @@
 
   @MainActor
   enum MacOSFeedFixture {
+    /// Keep the one-minute background check from replacing the sample with the short catalog page.
+    private(set) static weak var fixedTimeline: FeedStateManager?
+
+    static func preserveMacSample(_ manager: FeedStateManager) {
+      fixedTimeline = manager
+      manager.setAutomaticRefreshEligible(false)
+    }
+
     static func seedIfRequested(in appState: AppState) async throws {
       let prefix = "--feed-perf-count="
       let arguments = ProcessInfo.processInfo.arguments
@@ -38,6 +46,7 @@
       let manager = FeedStateStore.shared.stateManager(for: .timeline, appState: appState)
       await manager.restorePersistedPosts(rows, cursor: nil)
       manager.hasReachedEnd = true
+      preserveMacSample(manager)
       print("MAC_FEED_READY posts=\(manager.posts.count)")
       fflush(stdout)
     }
