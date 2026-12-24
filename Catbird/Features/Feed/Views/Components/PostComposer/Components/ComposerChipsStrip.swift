@@ -53,33 +53,6 @@ struct ComposerChipsStrip: View {
     self.canEditThreadgate = canEditThreadgate
   }
 
-  init(
-    outlineTags: [String],
-    selectedLanguages: [LanguageCodeContainer],
-    selectedLabels: Set<ComAtprotoLabelDefs.LabelValue>,
-    threadgateSettings: ThreadgateSettings,
-    suggestedLanguage: LanguageCodeContainer?,
-    hasText: Bool,
-    onRemoveTag: @escaping (String) -> Void,
-    onToggleLanguage: @escaping (LanguageCodeContainer) -> Void,
-    onApplySuggestedLanguage: @escaping () -> Void,
-    onEditThreadgate: @escaping () -> Void,
-    onEditLabels: @escaping () -> Void
-  ) {
-    self.init(
-      outlineTags: outlineTags,
-      selectedLanguages: selectedLanguages,
-      selectedLabels: selectedLabels,
-      interactionSettings: PostInteractionSettingsState(threadgate: threadgateSettings, allowQuotes: true),
-      suggestedLanguage: suggestedLanguage,
-      hasText: hasText,
-      onRemoveTag: onRemoveTag,
-      onToggleLanguage: onToggleLanguage,
-      onApplySuggestedLanguage: onApplySuggestedLanguage,
-      onEditInteractionSettings: onEditThreadgate,
-      onEditLabels: onEditLabels
-    )
-  }
   static func isVisible(
     tagCount: Int,
     explicitLanguageCount: Int,
