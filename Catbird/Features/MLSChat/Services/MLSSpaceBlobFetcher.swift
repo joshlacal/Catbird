@@ -166,7 +166,6 @@ actor MLSSpaceBlobFetcher {
     )
   }
 
-  // periphery:ignore - called by MLSImageAttachmentPipelineTests and the live-client overload.
   /// Pre-warms a single-use `relaySpaceRead` service-auth token using an injectable transport.
   /// Coalesces concurrent warm calls for the same `(accountDID, bareServiceDID)` and
   /// respects `invalidateAllCredentials()` generation fencing.
