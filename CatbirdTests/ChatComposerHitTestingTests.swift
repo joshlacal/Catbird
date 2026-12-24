@@ -1,4 +1,5 @@
 #if os(iOS)
+  import SwiftUI
 import Testing
 import UIKit
 @testable import Catbird
@@ -59,6 +60,25 @@ struct ChatComposerHitTestingTests {
       check(input: false, recording: true, preview: false)
       composer.setMode(.compose, animated: false)
       check(input: true, recording: false, preview: false)
+    }
+
+    @Test("A mounted message prompt follows the current palette and contrast")
+    func promptContrast() throws {
+      let (window, composer) = try mountedComposer(capabilities: .bluesky(characterLimit: 1000))
+      defer { window.isHidden = true }
+      for dark in [false, true] {
+        for increased in [false, true] {
+          composer.traitOverrides.userInterfaceStyle = dark ? .dark : .light
+          composer.traitOverrides.accessibilityContrast = increased ? .high : .normal
+          composer.updateTraitsIfNeeded()
+          let theme = CatbirdThemeColors.resolve(
+            colorScheme: dark ? .dark : .light, isHighContrast: increased)
+          #expect(composer.placeholderLabel.textColor == UIColor(theme.text(.secondary)))
+          #expect(theme.textSRGB(.secondary).contrastRatio(with: theme.surfaceSRGB(.canvas)) >= 4.5)
+          #expect(!composer.placeholderLabel.isAccessibilityElement)
+          #expect(composer.textView.accessibilityLabel == composer.placeholderLabel.text)
+        }
+      }
     }
 
     @Test("An open composer follows font changes without losing the draft or cursor")

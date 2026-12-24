@@ -260,8 +260,6 @@ struct CopilotTurnRecoveryState: Equatable, Sendable {
   let isQuotaReached: Bool
   let selectedImageIDs: [String]
 
-  var selectedImageID: String? { selectedImageIDs.first }
-
   init(
     submittedPrompt: String,
     canRetry: Bool,
@@ -274,22 +272,6 @@ struct CopilotTurnRecoveryState: Equatable, Sendable {
     self.canRetryOnDevice = canRetryOnDevice
     self.isQuotaReached = isQuotaReached
     self.selectedImageIDs = selectedImageIDs
-  }
-
-  init(
-    submittedPrompt: String,
-    canRetry: Bool,
-    canRetryOnDevice: Bool,
-    isQuotaReached: Bool = false,
-    selectedImageID: String?
-  ) {
-    self.init(
-      submittedPrompt: submittedPrompt,
-      canRetry: canRetry,
-      canRetryOnDevice: canRetryOnDevice,
-      isQuotaReached: isQuotaReached,
-      selectedImageIDs: selectedImageID.map { [$0] } ?? []
-    )
   }
 }
 
@@ -321,20 +303,6 @@ enum CopilotTurnRecoveryHelper {
       isQuotaReached: attemptedRoute == .privateCloudCompute
         && (error as? CopilotCloudTurnError)?.isQuota == true,
       selectedImageIDs: selectedImageIDs
-    )
-  }
-
-  static func recoveryState(
-    submittedPrompt: String,
-    attemptedRoute: CopilotModelRoute,
-    error: Error?,
-    selectedImageID: String?
-  ) -> CopilotTurnRecoveryState {
-    recoveryState(
-      submittedPrompt: submittedPrompt,
-      attemptedRoute: attemptedRoute,
-      error: error,
-      selectedImageIDs: selectedImageID.map { [$0] } ?? []
     )
   }
 
@@ -1479,7 +1447,6 @@ struct AskCatbirdResearchProgressView: View {
 // MARK: - Turn View (Chat-Native User Bubble + No-Bubble Editorial Assistant)
 
 struct AskCatbirdTurnView: View {
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2004,6 +1971,7 @@ struct AskCatbirdSourcesView: View {
     .accessibilityIdentifier("ask-catbird-sources")
   }
 
+  // periphery:ignore - AskCatbirdPresentationActionTests exercises source routing.
   func openSource(_ source: CopilotSource) {
     guard source.uri?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
     onSource(source)
@@ -2105,7 +2073,10 @@ struct AskCatbirdComposer: View {
             leadingAttachButton
           }
 
-          TextField("Ask Catbird…", text: $text, axis: .vertical)
+          TextField(
+            "Ask Catbird…", text: $text,
+            prompt: Text("Ask Catbird…").foregroundStyle(theme.text(.secondary)), axis: .vertical
+          )
             .appFont(AppTextRole.body)
             .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 3 : 6))
             .focused($isFocused)

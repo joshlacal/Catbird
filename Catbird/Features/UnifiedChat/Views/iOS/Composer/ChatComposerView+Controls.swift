@@ -125,13 +125,31 @@ extension ChatComposerView {
     }
   }
 
-  @objc func attachTapped() {
-    guard hasAttachmentMenu, !isEditMode else { return }
-    let theme = CatbirdThemeColors.resolve(
-      themeManager: themeManager,
-      colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
-      contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
-    )
+    private var composerTheme: CatbirdThemeColors {
+      CatbirdThemeColors.resolve(
+        themeManager: themeManager,
+        colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
+        contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
+      )
+    }
+
+    func observePromptColor() {
+      updatePromptColor()
+      let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
+      registerForTraitChanges(traits) { (view: ChatComposerView, _) in
+        view.updatePromptColor()
+      }
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(updatePromptColor), name: Notification.Name("ThemeChanged"), object: nil)
+    }
+
+    @objc func updatePromptColor() {
+      placeholderLabel.textColor = UIColor(composerTheme.text(.secondary))
+    }
+
+    @objc func attachTapped() {
+      guard hasAttachmentMenu, !isEditMode else { return }
+      let theme = composerTheme
     keyboardMenu.toggle(
       sections: keyboardMenuSections,
       glyph: Image(systemName: "plus")
