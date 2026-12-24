@@ -8,6 +8,29 @@
   @MainActor
   @Suite("Hosted post options")
   struct PostOptionsMenuButtonTests {
+    @Test("A native row does not inherit the accessibility frame of a dismantled SwiftUI menu")
+    func switchingFromProfileToNativeFeed() throws {
+      let hosted = PostOptionsMenuButtonView.dequeueReusable()
+      hosted.accessibilityIdentifier = "threadMainPost.options"
+      hosted.accessibilityFrame = .zero
+      PostOptionsMenuButton.dismantleUIView(hosted, coordinator: ())
+
+      let (cell, _) = try NativeFeedRowTestFactory.configuredCell(text: "A post")
+      let menu = cell.optionsButtonForTesting
+      // Withdraw the test button if it is still in the hosting pool.
+      if hosted !== menu { _ = PostOptionsMenuButtonView.dequeueReusable() }
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      defer { window.isHidden = true }
+      window.addSubview(cell)
+      window.isHidden = false
+      window.layoutIfNeeded()
+
+      #expect(menu.accessibilityIdentifier != "threadMainPost.options")
+      #expect(menu.accessibilityFrame.size == menu.bounds.size)
+      #expect(menu.accessibilityFrame.height >= ControlHeight.minHitTarget)
+    }
+
     @Test("Taps near the edge of a compact header open its menu")
     func hostedOptionsTarget() throws {
       let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

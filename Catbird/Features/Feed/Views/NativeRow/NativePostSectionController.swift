@@ -20,26 +20,17 @@
     static let textAccessibilityIdentifier = "feedRow.native.text"
 
     struct AccessibilityShape: Equatable {
+      // periphery:ignore - compared by synthesized equality when updating VoiceOver order.
       let hasParent: Bool
+      // periphery:ignore - compared by synthesized equality when updating VoiceOver order.
       let hasRepost: Bool
+      // periphery:ignore - compared by synthesized equality when updating VoiceOver order.
       let hasKnownLikers: Bool
-      let hasReplyIndicator: Bool
-      let hasImageGrid: Bool
-      let hasExternalEmbed: Bool
-      let hasQuoteCard: Bool
-      let hasVideoEmbed: Bool
-      let hasGalleryCarousel: Bool
+      // periphery:ignore - compared by synthesized equality when updating VoiceOver order.
+      let post: PostAccessibilityFlags
 
       static let plain = AccessibilityShape(
-        hasParent: false,
-        hasRepost: false,
-        hasKnownLikers: false,
-        hasReplyIndicator: false,
-        hasImageGrid: false,
-        hasExternalEmbed: false,
-        hasQuoteCard: false,
-        hasVideoEmbed: false,
-        hasGalleryCarousel: false
+        hasParent: false, hasRepost: false, hasKnownLikers: false, post: .plain
       )
     }
 
@@ -68,7 +59,9 @@
     let textView = FeedPostTextView()
     let actionBar = FeedActionBarView.dequeueReusable()
     var knownLikersControl: FeedKnownLikersControl?
-    let optionsButton = PostOptionsMenuButtonView.dequeueReusable()
+    // A dismantled SwiftUI button can retain its host's accessibility frame.
+    // Native rows already reuse this button for the lifetime of the cell.
+    let optionsButton = PostOptionsMenuButtonView()
     let optionsGlyph = UIImageView(image: UIImage(systemName: "ellipsis"))
 
     var replyIndicatorView: FeedPostReplyIndicatorView?
@@ -254,12 +247,7 @@
         hasParent: hasParent,
         hasRepost: hasRepost,
         hasKnownLikers: knownLikersControl?.isHidden == false,
-        hasReplyIndicator: currentPostFlags.hasReplyIndicator,
-        hasImageGrid: currentPostFlags.hasImageGrid,
-        hasExternalEmbed: currentPostFlags.hasExternalEmbed,
-        hasQuoteCard: currentPostFlags.hasQuoteCard,
-        hasVideoEmbed: currentPostFlags.hasVideoEmbed,
-        hasGalleryCarousel: currentPostFlags.hasGalleryCarousel
+        post: currentPostFlags
       )
       guard shape != lastAccessibilityShape else { return false }
       lastAccessibilityShape = shape
