@@ -123,7 +123,10 @@ private struct ChatMentionSuggestionRow: View {
     }
     parts.append("@\(candidate.handle)")
     if showsInChatBadge {
-      parts.append(String(localized: "In chat", comment: "Accessibility suffix indicating a mention suggestion is a member of this chat"))
+      parts.append(
+        String(
+          localized: "In chat", comment: "Accessibility suffix indicating a mention suggestion is a member of this chat"
+        ))
     }
     return parts.joined(separator: ", ")
   }

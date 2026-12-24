@@ -283,3 +283,87 @@ struct MacOSNavigationAndCommandsTests {
   }
   #endif
 }
+
+#if os(macOS)
+  extension MacOSNavigationAndCommandsTests {
+    @Test("Sidebar hints and the Navigate menu share one shortcut map, with Profile in the header")
+    func navigationShortcuts() {
+      let destinations: [SidebarItem] = [.feed(.timeline), .search, .notifications, .chat, .profile, .bookmarks]
+      #expect(MacOSNavigationShortcut.allCases.map(\.item) == destinations)
+      #expect(MacOSNavigationShortcut.allCases.map(\.rawValue) == Array("123456"))
+      #expect(MacOSNavigationShortcut.sidebarRows.map(\.item) == destinations.filter { $0 != .profile })
+    }
+
+    @Test("Custom feed and list links keep their destinations, even with timeline-like names")
+    func sidebarDestinations() throws {
+      let generator = try ATProtocolURI(uriString: "at://did:plc:one/app.bsky.feed.generator/following-plus")
+      let list = try ATProtocolURI(uriString: "at://did:plc:one/app.bsky.graph.list/timeline")
+      #expect(MacOSUnifiedSidebar.feedType(for: generator) == .feed(generator))
+      #expect(MacOSUnifiedSidebar.feedType(for: list) == .list(list))
+    }
+
+    @Test("Refresh reaches one visible destination, including a thread opened from a root tab")
+    func refreshRouting() {
+      #expect(MacOSRefreshScope.route(for: .search, hasDetail: false) == .search)
+      #expect(MacOSRefreshScope.route(for: .notifications, hasDetail: false) == .notifications)
+      for item in MacOSNavigationShortcut.allCases.map(\.item) {
+        #expect(MacOSRefreshScope.route(for: item, hasDetail: true) == .activeContent)
+        if item != .search && item != .notifications {
+          #expect(MacOSRefreshScope.route(for: item, hasDetail: false) == .activeContent)
+        }
+      }
+    }
+
+    @Test("Sidebar shortcut hints isolate LTR order so RTL windows never reverse ⌘ and digits")
+    func shortcutHintLTRIsolation() {
+      for shortcut in MacOSNavigationShortcut.allCases {
+        #expect(shortcut.hintText == "\u{2066}⌘\(shortcut.rawValue)\u{2069}")
+      }
+    }
+
+    @Test("MacOSRefreshGate ignores obscured views and coalesces concurrent refreshes per window")
+    func refreshGateVisibilityAndCoalescing() {
+      let windowA = UUID()
+      let windowB = UUID()
+      let noteA = Notification(
+        name: .macOSRefreshActiveContent,
+        object: nil,
+        userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowA]
+      )
+      let noteB = Notification(
+        name: .macOSRefreshActiveContent,
+        object: nil,
+        userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowB]
+      )
+
+      var gate = MacOSRefreshGate()
+      // Obscured / off-screen view must ignore refresh broadcasts.
+      let hiddenAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      #expect(!hiddenAttempt)
+
+      gate.setVisible(true)
+      // Other windows are ignored.
+      let wrongWindowAttempt = gate.beginNotificationRefresh(noteB, sceneID: windowA)
+      let missingSceneAttempt = gate.beginNotificationRefresh(noteA, sceneID: nil)
+      #expect(!wrongWindowAttempt)
+      #expect(!missingSceneAttempt)
+
+      // Visible matching window starts refresh and coalesces concurrent triggers.
+      let visibleAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let duplicateBroadcastAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let concurrentManualAttempt = gate.beginManualRefresh()
+      #expect(visibleAttempt)
+      #expect(!duplicateBroadcastAttempt)
+      #expect(!concurrentManualAttempt)
+
+      gate.endRefresh()
+      // After completion, hiding the view blocks subsequent broadcasts again.
+      gate.setVisible(false)
+      let rehiddenAttempt = gate.beginNotificationRefresh(noteA, sceneID: windowA)
+      let manualAfterEndAttempt = gate.beginManualRefresh()
+      #expect(!rehiddenAttempt)
+      #expect(manualAfterEndAttempt)
+      gate.endRefresh()
+    }
+  }
+#endif

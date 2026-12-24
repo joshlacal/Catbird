@@ -21,19 +21,28 @@ private struct PlatformBorderlessIconMenuModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     #if os(macOS)
-    content
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .tint(theme.semantic(tone))
-      .fixedSize()
+      // The borderless AppKit pop-up otherwise shrinks each menu to its symbol.
+      content
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .tint(theme.semantic(tone))
+        .fixedSize()
     #else
-    content
+      content
     #endif
   }
 }
 
 extension View {
-  /// Styles an icon-only `Menu` as a clean borderless macOS control with no dropdown chevron.
+  /// Give the post and the thread's anchor the same accessible options control.
+  func postOptionsMenuLabel() -> some View {
+    catbirdMinHitTarget()
+      .accessibilityLabel("Post Options")
+      .accessibilityAddTraits(.isButton)
+  }
+
+  /// Use the full SwiftUI label for icon menu hit testing without a dropdown chevron.
   /// Defaults to `.neutral` semantic tint on macOS so borderless menu labels do not inherit
   /// the window accent color on secondary post action icons.
   func platformBorderlessIconMenu(tone: CatbirdSemanticTone = .neutral) -> some View {
@@ -150,3 +159,45 @@ extension Optional where Wrapped == String {
   }
 }
 #endif
+
+extension View {
+  /// UIKit feed controllers own their insets. The Mac detail pane needs its
+  /// safe area so the timeline, thread and reply bar stay beside the sidebar.
+  @ViewBuilder
+  func platformFeedDestination() -> some View {
+    #if os(iOS)
+      ignoresSafeArea()
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  func macOSFeedColumn(inset: CGFloat = 0) -> some View {
+    #if os(macOS)
+      padding(.horizontal, inset).catbirdMeasure(.feed)
+    #else
+      self
+    #endif
+  }
+
+  /// Keep icon menus as full-size toolbar buttons on Mac. A native pop-up button
+  /// sizes its hit area to the glyph, regardless of the label's content shape.
+  @ViewBuilder
+  func platformToolbarMenu() -> some View {
+    #if os(macOS)
+      menuStyle(.button)
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder
+  func macOSHitTarget() -> some View {
+    #if os(macOS)
+      catbirdMinHitTarget()
+    #else
+      self
+    #endif
+  }
+}

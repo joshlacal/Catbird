@@ -409,11 +409,11 @@ struct RefinedSearchView: View {
       } else {
         mainContentContainer(navigationPath: navigationPath)
         }
-        #else
-        NavigationStack(path: navigationPath) {
-            mainContentContainer(navigationPath: navigationPath)
-          .modifier(CatbirdRouteDestinationModifier(appState: appState, path: navigationPath))
-        }
+    #else
+      NavigationStack(path: navigationPath) {
+        mainContentContainer(navigationPath: navigationPath)
+          .modifier(MacOSSearchActions(viewModel: viewModel, focus: $isSearchFieldFocused))
+      }
         #endif
     }
 
@@ -485,6 +485,7 @@ struct RefinedSearchView: View {
         }
         #if !targetEnvironment(macCatalyst)
         .toolbar {
+        #if os(iOS)
             if canSaveCurrentSearch {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -519,14 +520,13 @@ struct RefinedSearchView: View {
                     )
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                searchMenuButton
-            }
-            ToolbarItem(placement: .primaryAction) {
-                SettingsAvatarToolbarButton {
-                    sceneContext.presentSettings(.home)
-                }
-            }
+        #endif
+        ToolbarItem(placement: .primaryAction) { searchMenuButton.platformToolbarMenu() }
+        #if os(iOS)
+          ToolbarItem(placement: .primaryAction) {
+            SettingsAvatarToolbarButton { sceneContext.presentSettings(.home) }
+          }
+        #endif
         }
         #endif
         .sheet(isPresented: $isShowingSuggestedProfiles) {
@@ -794,64 +794,64 @@ struct RefinedSearchView: View {
         )
     }
 
-    private var searchMenuButton: some View {
-        Menu {
-            if canUseAskCatbird {
-                Button {
-                    presentAskCatbirdFromSearch()
-                } label: {
-                    Label("Ask Catbird", systemImage: "sparkles")
-                }
-
-                Divider()
-            }
-
-            if canAccessFilters {
-                Button {
-                    isShowingFiltersSheet = true
-                } label: {
-                    if viewModel.filterState.activeFilterCount > 0 {
-                        Label {
-                            Text(
-                                "Filters (\(viewModel.filterState.activeFilterCount))",
-                                comment: "Search menu item to open post filters showing active filter count"
-                            )
-                        } icon: {
-                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                        }
-                    } else {
-                        Label {
-                            Text("Filters", comment: "Search menu item to open post filters")
-                        } icon: {
-                            Image(systemName: "line.3.horizontal.decrease.circle")
-                        }
-                    }
-                }
-
-                Divider()
-            }
-
-            // SRCH-015: Save Search option
-            if viewModel.isCommittedSearch && !viewModel.searchQuery.isEmpty {
-                Button {
-                    isShowingSaveSearchSheet = true
-                } label: {
-                    Label("Save Search", systemImage: "bookmark")
-                }
-                
-                Divider()
-            }
-            
-            Button {
-                reset()
-            } label: {
-                Label("Reset Search", systemImage: "arrow.counterclockwise")
-            }
+  private var searchMenuButton: some View {
+    Menu {
+      if canUseAskCatbird {
+        Button {
+          presentAskCatbirdFromSearch()
         } label: {
-            Image(systemName: "ellipsis")
+          Label("Ask Catbird", systemImage: "sparkles")
         }
-        .accessibilityLabel("Search options")
+
+        Divider()
+      }
+
+      if canAccessFilters {
+        Button {
+          isShowingFiltersSheet = true
+        } label: {
+          if viewModel.filterState.activeFilterCount > 0 {
+            Label {
+              Text(
+                "Filters (\(viewModel.filterState.activeFilterCount))",
+                comment: "Search menu item to open post filters showing active filter count"
+              )
+            } icon: {
+              Image(systemName: "line.3.horizontal.decrease.circle.fill")
+            }
+          } else {
+            Label {
+              Text("Filters", comment: "Search menu item to open post filters")
+            } icon: {
+              Image(systemName: "line.3.horizontal.decrease.circle")
+            }
+          }
+        }
+
+        Divider()
+      }
+
+      // SRCH-015: Save Search option
+      if viewModel.isCommittedSearch && !viewModel.searchQuery.isEmpty {
+        Button {
+          isShowingSaveSearchSheet = true
+        } label: {
+          Label("Save Search", systemImage: "bookmark")
+        }
+
+        Divider()
+      }
+
+      Button {
+        reset()
+      } label: {
+        Label("Reset Search", systemImage: "arrow.counterclockwise")
+      }
+    } label: {
+      Image(systemName: "ellipsis").macOSHitTarget()
     }
+    .accessibilityLabel("Search options")
+  }
     
     // MARK: - Search Suggestions
     
@@ -1195,10 +1195,12 @@ struct RefinedSearchView: View {
     private func profileSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
         HStack(spacing: 12) {
             AsyncProfileImage(
-                url: URL(string: profile.avatar?.uriString() ?? ""),
-                size: 44,
-                did: profile.did.didString(),
-                labels: profile.labels
+        url: URL(string: profile.avatar?.uriString() ?? ""),
+        displayName: profile.displayName,
+        handle: profile.handle.description,
+        size: 44,
+        did: profile.did.didString(),
+        labels: profile.labels
             )
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {

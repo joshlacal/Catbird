@@ -20,8 +20,8 @@ struct UnifiedInputBar: View {
   var isDisabled: Bool = false
   var showsInputBackground: Bool = true
   var clearsDraftOnSend: Bool = true
-  var mentionSource: ChatMentionSource? = nil
-  var mentionSourceID: String? = nil
+  var mentionSource: ChatMentionSource?
+  var mentionSourceID: String?
 
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
@@ -246,57 +246,6 @@ struct UnifiedInputBar: View {
     .catbirdCard(.embed)
   }
 
-  private func embedTitle(for embed: UnifiedEmbed) -> String {
-    switch embed {
-    case .blueskyRecord:
-      return String(localized: "Shared Post")
-    case .link(let link):
-      return link.title ?? String(localized: "Link", comment: "Fallback title for a link attachment in chat")
-    case .gif:
-      return String(localized: "GIF", comment: "Title for a GIF attachment in chat")
-    case .post(let post):
-      return post.authorHandle ?? String(localized: "Shared Post")
-    case .tile(let tile):
-      return tile.name
-    case .image:
-      return String(localized: "Image", comment: "Title for an image attachment in chat")
-    case .audio:
-      return String(localized: "Voice Message", comment: "Title for a voice message attachment in chat")
-    case .groupInvite, .groupInvitation, .encryptedGroupInviteLink:
-      return String(localized: "Group Invite", comment: "Title for a group chat invite attachment")
-    }
-  }
-
-  private func embedSubtitle(for embed: UnifiedEmbed) -> String {
-    switch embed {
-    case .blueskyRecord(let record):
-      return record.uri
-    case .link(let link):
-      return link.url.host ?? link.url.absoluteString
-    case .gif(let gif):
-      return gif.url.absoluteString
-    case .post(let post):
-      return post.text ?? post.uri
-    case .tile(let tile):
-        return tile.tileDescription ?? tile.uri
-    case .image(let imageData):
-      return "\(imageData.width)x\(imageData.height)"
-    case .audio(let data):
-      return Duration.milliseconds(data.durationMs).formatted(.units(allowed: [.minutes, .seconds], width: .narrow))
-    case .groupInvitation:
-      return String(localized: "Separate group invitation", comment: "Subtitle for an encrypted group invitation attachment")
-    case .encryptedGroupInviteLink:
-      return String(localized: "Encrypted group invite link", comment: "Subtitle for an encrypted group invite link attachment")
-    case .groupInvite(let invite):
-      switch invite {
-      case .preview(let name, _, _, _):
-        return name
-      case .unavailable:
-        return String(localized: "Invite unavailable", comment: "Subtitle when a group invite link is no longer valid")
-      }
-    }
-  }
-
   // MARK: - Actions
 
   private func sendMessage() {
@@ -309,10 +258,12 @@ struct UnifiedInputBar: View {
       textSelection = nil
     }
   }
+}
 
-  // MARK: - Mention Helpers
+// MARK: - Mention Helpers
 
-  private func syncMentionSuggester(resetExisting: Bool) {
+extension UnifiedInputBar {
+  fileprivate func syncMentionSuggester(resetExisting: Bool) {
     guard let mentionSource else {
       mentionSuggester?.dismiss(rememberCurrentQuery: false)
       mentionSuggester = nil
@@ -326,7 +277,7 @@ struct UnifiedInputBar: View {
     }
   }
 
-  private func updateMentionQuery(for value: String) {
+  fileprivate func updateMentionQuery(for value: String) {
     guard !isDisabled, let suggester = mentionSuggester else { return }
     let resolved = resolveCursor(in: value)
     if resolved.hasRangeSelection {
@@ -336,7 +287,7 @@ struct UnifiedInputBar: View {
     suggester.update(text: value, cursorIndex: resolved.cursorIndex)
   }
 
-  private func resolveCursor(in value: String) -> (hasRangeSelection: Bool, cursorIndex: String.Index) {
+  fileprivate func resolveCursor(in value: String) -> (hasRangeSelection: Bool, cursorIndex: String.Index) {
     if let selection = textSelection {
       switch selection.indices {
       case .selection(let range):
@@ -362,7 +313,7 @@ struct UnifiedInputBar: View {
     return (false, value.endIndex)
   }
 
-  private func acceptSelectedMention() {
+  fileprivate func acceptSelectedMention() {
     blurDismissTask?.cancel()
     blurDismissTask = nil
     guard let suggester = mentionSuggester,
@@ -371,7 +322,7 @@ struct UnifiedInputBar: View {
     applyMentionSelectionResult(result)
   }
 
-  private func applyMentionCandidate(_ candidate: ChatMentionCandidate) {
+  fileprivate func applyMentionCandidate(_ candidate: ChatMentionCandidate) {
     blurDismissTask?.cancel()
     blurDismissTask = nil
     guard let suggester = mentionSuggester,
@@ -380,7 +331,7 @@ struct UnifiedInputBar: View {
     applyMentionSelectionResult(result)
   }
 
-  private func applyMentionSelectionResult(_ result: ChatMentionDetector.SelectionResult) {
+  fileprivate func applyMentionSelectionResult(_ result: ChatMentionDetector.SelectionResult) {
     isApplyingMentionSelection = true
     text = result.text
     textSelection = TextSelection(insertionPoint: result.cursorIndex)
@@ -388,7 +339,7 @@ struct UnifiedInputBar: View {
     isApplyingMentionSelection = false
   }
 
-  private func insertNewlineAtCursor() {
+  fileprivate func insertNewlineAtCursor() {
     mentionSuggester?.dismiss(rememberCurrentQuery: false)
     let resolved = resolveCursor(in: text)
     if !resolved.hasRangeSelection {
@@ -401,119 +352,6 @@ struct UnifiedInputBar: View {
     } else {
       text.append("\n")
     }
-  }
-}
-
-// MARK: - macOS Keyboard Navigation
-
-private struct UnifiedInputBarKeyPressModifier: ViewModifier {
-  let isMentionPopupOpen: Bool
-  let canSend: Bool
-  let onMentionUp: () -> Void
-  let onMentionDown: () -> Void
-  let onMentionAccept: () -> Void
-  let onMentionDismiss: () -> Void
-  let onInsertNewline: () -> Void
-  let onSend: () -> Void
-
-  func body(content: Content) -> some View {
-    #if os(macOS)
-    content
-      .onKeyPress(.upArrow, phases: .down) { _ in
-        guard isMentionPopupOpen else { return .ignored }
-        onMentionUp()
-        return .handled
-      }
-      .onKeyPress(.downArrow, phases: .down) { _ in
-        guard isMentionPopupOpen else { return .ignored }
-        onMentionDown()
-        return .handled
-      }
-      .onKeyPress(.tab, phases: .down) { event in
-        guard isMentionPopupOpen, event.modifiers.isEmpty else { return .ignored }
-        onMentionAccept()
-        return .handled
-      }
-      .onKeyPress(.escape, phases: .down) { _ in
-        guard isMentionPopupOpen else { return .ignored }
-        onMentionDismiss()
-        return .handled
-      }
-      .onKeyPress(.return, phases: .down) { event in
-        if isMentionPopupOpen, event.modifiers.isEmpty {
-          onMentionAccept()
-          return .handled
-        }
-        if event.modifiers.contains(.shift) {
-          onInsertNewline()
-          return .handled
-        }
-        if canSend {
-          onSend()
-          return .handled
-        }
-        return .ignored
-      }
-    #else
-    content
-    #endif
-  }
-}
-
-// MARK: - Reply & Edit Mode Banner
-
-private struct UnifiedInputModeBanner: View {
-  @Environment(\.catbirdTheme) private var theme
-
-  let systemImage: String
-  let title: String
-  let previewText: String?
-  let cancelLabel: LocalizedStringKey
-  let onCancel: () -> Void
-
-  var body: some View {
-    HStack(spacing: Space.sm) {
-      Image(systemName: systemImage)
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.accentText)
-        .accessibilityHidden(true)
-
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(title)
-          .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
-          .foregroundStyle(theme.accentText)
-          .lineLimit(1)
-
-        if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Text(previewText)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(1)
-        }
-      }
-
-      Spacer(minLength: Space.xs)
-
-      CatbirdIconButton(
-        systemImage: "xmark.circle.fill",
-        label: cancelLabel,
-        size: .sm,
-        style: .quiet,
-        action: onCancel
-      )
-    }
-    .padding(.horizontal, Space.md)
-    .padding(.vertical, Space.sm)
-    .catbirdCard(.embed)
-  }
-}
-
-// MARK: - Liquid Glass Background
-
-private extension View {
-  func inputBarBackground() -> some View {
-    self.catbirdGlass(.regular, in: Radius.xl.shape, interactive: false, tinted: false)
   }
 }
 

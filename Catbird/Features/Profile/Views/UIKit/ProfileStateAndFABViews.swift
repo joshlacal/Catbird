@@ -36,9 +36,9 @@
         } else if let error {
           ErrorStateView(
             error: error,
-            context: String(
-              localized: "Failed to load profile",
-              comment: "Error context shown when loading a user profile fails."
+            title: String(
+              localized: "Couldn’t Load Profile",
+              comment: "Error state title when a user profile fails to load."
             ),
             retryAction: onRetry
           )

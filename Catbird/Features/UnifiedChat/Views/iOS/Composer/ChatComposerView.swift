@@ -1,5 +1,5 @@
 #if os(iOS)
-import SwiftUI
+  import SwiftUI
 import UIKit
 
 /// The one iOS chat composer, used by Bluesky DMs and encrypted chats alike.
@@ -78,22 +78,23 @@ final class ChatComposerView: UIView {
   /// Change through `setMode(_:animated:)`, which also swaps the visible panel.
   internal(set) var mode: ComposerMode = .compose
 
-  /// Colours the attachment menu drawn over the keyboard, which lives outside the app's
-  /// views and inherits no theme.
-  weak var themeManager: ThemeManager?
+    /// Use the same palette for the input prompt and the menu above the keyboard.
+    weak var themeManager: ThemeManager? {
+      didSet { updatePromptColor() }
+    }
 
   let keyboardMenu = KeyboardMenuController()
   /// Whether the glass menu over the keyboard is open. The plus button steps aside
   /// meanwhile, since the menu grows out of it.
   var isKeyboardMenuOpen = false
 
-  // MARK: - Mention State
+    // MARK: - Mention State
 
-  var internalMentionSuggester: ChatMentionSuggester?
-  weak var externalMentionSuggester: ChatMentionSuggester?
-  var presentsMentionsInternally = true
-  var mentionOverlayHost: UIHostingController<AnyView>?
-  var isApplyingMentionSelection = false
+    var internalMentionSuggester: ChatMentionSuggester?
+    weak var externalMentionSuggester: ChatMentionSuggester?
+    var presentsMentionsInternally = true
+    var mentionOverlayHost: UIHostingController<AnyView>?
+    var isApplyingMentionSelection = false
 
   // MARK: - Subviews
 
@@ -151,16 +152,14 @@ final class ChatComposerView: UIView {
     setUpConstraints()
     setUpControls()
     setUpVoice()
-    applyFonts()
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     applyCapabilities()
     updateRows(animated: false)
     updateControls(animated: false)
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (composer: Self, _) in
-      composer.applyFonts()
-    }
-    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (composer: Self, _) in
-      composer.syncMentionOverlay()
-    }
+      let mentionTraits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
+      registerForTraitChanges(mentionTraits) { (composer: Self, _) in
+        composer.syncMentionOverlay()
+      }
   }
 
   @available(*, unavailable)
@@ -206,7 +205,7 @@ final class ChatComposerView: UIView {
     textView.accessibilityIdentifier = "chat.composer.textInput"
     textView.delegate = self
 
-    placeholderLabel.textColor = .placeholderText
+      observePromptColor()
     placeholderLabel.numberOfLines = 1
     placeholderLabel.adjustsFontForContentSizeCategory = true
     placeholderLabel.isAccessibilityElement = false
@@ -391,11 +390,11 @@ final class ChatComposerView: UIView {
     updatePlaceholder()
     updateControls(animated: true)
     updateTextHeight(animated: fromUser)
-    if fromUser {
-      updateMentionQueryIfNeeded()
-    } else if text.isEmpty {
-      dismissMentions(rememberCurrentQuery: false)
-    }
+      if fromUser {
+        updateMentionQueryIfNeeded()
+      } else if text.isEmpty {
+        dismissMentions(rememberCurrentQuery: false)
+      }
     guard fromUser else { return }
     delegate?.composerDidChangeText(self, text: text)
     let isTyping = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -431,7 +430,7 @@ final class ChatComposerView: UIView {
 
   @objc func sendTapped() {
     guard canSend else { return }
-    dismissMentions(rememberCurrentQuery: false)
+      dismissMentions(rememberCurrentQuery: false)
     let message = text
     if !isEditMode {
       textView.text = ""
@@ -450,38 +449,28 @@ final class ChatComposerView: UIView {
   /// `ControlHeight.minHitTarget`. Their ancestors are no larger than the
   /// controls, so UIKit would drop a touch in the widened margin before it
   /// reached them. Such a touch is handed to the control here.
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    if let overlay = visibleMentionOverlayView {
-      let overlayPoint = convert(point, to: overlay)
-      if overlay.point(inside: overlayPoint, with: event) {
-        return true
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      if let overlay = visibleMentionOverlayView {
+        let overlayPoint = convert(point, to: overlay)
+        if overlay.point(inside: overlayPoint, with: event) {
+          return true
+        }
       }
+      return super.point(inside: point, with: event)
     }
-    return super.point(inside: point, with: event)
-  }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    if let overlay = visibleMentionOverlayView {
-      let overlayPoint = convert(point, to: overlay)
-      if overlay.point(inside: overlayPoint, with: event),
-        let overlayHit = overlay.hitTest(overlayPoint, with: event)
-      {
-        return overlayHit
+      if let overlay = visibleMentionOverlayView {
+        let overlayPoint = convert(point, to: overlay)
+        if overlay.point(inside: overlayPoint, with: event),
+          let overlayHit = overlay.hitTest(overlayPoint, with: event)
+        {
+          return overlayHit
+        }
       }
-    }
     guard let hit = super.hitTest(point, with: event) else { return nil }
     if hit is UIControl || hit.isDescendant(of: textView) { return hit }
     return ChatComposerHitButton.widenedTarget(at: point, in: self, with: event) ?? hit
-  }
-
-  // MARK: - Public API
-
-  func dismissKeyboard() {
-    textView.resignFirstResponder()
-  }
-
-  func becomeFirstResponderForTextView() {
-    textView.becomeFirstResponder()
   }
 }
 
@@ -490,20 +479,20 @@ final class ChatComposerView: UIView {
 extension ChatComposerView: UITextViewDelegate {
   func textViewDidBeginEditing(_ textView: UITextView) {
     delegate?.composerDidFocus(self)
-    updateMentionQueryIfNeeded()
+      updateMentionQueryIfNeeded()
   }
 
-  func textViewDidEndEditing(_ textView: UITextView) {
-    dismissMentions(rememberCurrentQuery: false)
-  }
+    func textViewDidEndEditing(_ textView: UITextView) {
+      dismissMentions(rememberCurrentQuery: false)
+    }
 
   func textViewDidChange(_ textView: UITextView) {
     textDidChange(fromUser: true)
   }
 
-  func textViewDidChangeSelection(_ textView: UITextView) {
-    guard textView.isFirstResponder else { return }
-    updateMentionQueryIfNeeded()
-  }
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      guard textView.isFirstResponder else { return }
+      updateMentionQueryIfNeeded()
+    }
 }
 #endif

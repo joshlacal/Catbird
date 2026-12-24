@@ -287,16 +287,6 @@ struct AccountSwitcherView: View {
       EditButton()
         .disabled(isInteractionLocked)
     }
-
-    ToolbarItem(placement: .primaryAction) {
-      Button {
-        isAddingAccount = true
-      } label: {
-        Image(systemName: "plus")
-      }
-      .accessibilityLabel("Add Account")
-      .disabled(isInteractionLocked)
-    }
     #elseif os(macOS)
     if showsDismissButton {
       ToolbarItem(placement: .cancellationAction) {
@@ -308,16 +298,6 @@ struct AccountSwitcherView: View {
           .accessibilityLabel("Close")
           .disabled(isInteractionLocked)
       }
-    }
-
-    ToolbarItem(placement: .primaryAction) {
-      Button {
-        isAddingAccount = true
-      } label: {
-        Image(systemName: "plus")
-      }
-      .accessibilityLabel("Add Account")
-      .disabled(isInteractionLocked)
     }
     #endif
   }

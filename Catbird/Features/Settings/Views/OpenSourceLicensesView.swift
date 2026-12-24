@@ -61,7 +61,7 @@ private struct LicenseRow: View {
   }
 }
 
-private struct OpenSourceLicenseDetailView: View {
+private struct OpenSourceLicenseDetailView: SettingsFormContent {
   let package: OpenSourceLicense
 
   var body: some View {

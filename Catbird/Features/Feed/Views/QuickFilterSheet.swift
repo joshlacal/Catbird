@@ -126,7 +126,7 @@ struct QuickFilterSheet: View {
           Button {
             clearAllQuickFilters()
           } label: {
-            Text("Reset", comment: "Quick Filters toolbar button that turns off every quick filter")
+            Text("Reset", comment: "Turn off every quick filter").macOSHitTarget()
           }
           .disabled(!hasAnyQuickFilterEnabled)
           .accessibilityIdentifier("quickFilters.reset")
@@ -136,7 +136,7 @@ struct QuickFilterSheet: View {
             dismiss()
           } label: {
             Text("Done", comment: "Quick Filters toolbar button that closes the sheet")
-              .appFont(AppTextRole.body.weight(.semibold))
+              .appFont(AppTextRole.body.weight(.semibold)).macOSHitTarget()
           }
         }
       }

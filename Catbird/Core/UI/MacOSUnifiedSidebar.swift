@@ -1,210 +1,146 @@
 #if os(macOS)
-import AppKit
-import NukeUI
-import OSLog
-import Petrel
-import SwiftData
-import SwiftUI
+  import AppKit
+  import NukeUI
+  import OSLog
+  import Petrel
+  import SwiftData
+  import SwiftUI
 
-/// Bridges StateInvalidationBus feed list events to an AsyncStream so the macOS sidebar
-/// stays live when feeds are pinned, unpinned, or reordered from elsewhere in the app.
-private final class MacOSFeedListObserver: StateInvalidationSubscriber {
-  let continuation: AsyncStream<Void>.Continuation
+  /// Bridges StateInvalidationBus feed list events to an AsyncStream so the macOS sidebar
+  /// stays live when feeds are pinned, unpinned, or reordered from elsewhere in the app.
+  private final class MacOSFeedListObserver: StateInvalidationSubscriber {
+    let continuation: AsyncStream<Void>.Continuation
 
-  init(continuation: AsyncStream<Void>.Continuation) {
-    self.continuation = continuation
+    init(continuation: AsyncStream<Void>.Continuation) {
+      self.continuation = continuation
+    }
+
+    func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
+      if case .feedListChanged = event { return true }
+      return false
+    }
+
+    func handleStateInvalidation(_ event: StateInvalidationEvent) async {
+      continuation.yield()
+    }
   }
 
-  func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-    if case .feedListChanged = event { return true }
-    return false
-  }
+  /// Unified macOS sidebar combining functional items (Timeline, Search, Notifications, Chat,
+  /// Bookmarks, Profile) with feed navigation (Pinned, Saved) in a single List.
+  struct MacOSUnifiedSidebar: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.catbirdTheme) private var theme
 
-  func handleStateInvalidation(_ event: StateInvalidationEvent) async {
-    continuation.yield()
-  }
-}
+    @Binding var selection: SidebarItem?
+    @Binding var resolvedFeedTitles: [String: String]
+    var onSwitchAccount: () -> Void = {}
+    var onOpenSettings: () -> Void = {}
 
-/// Unified macOS sidebar combining functional items (Timeline, Search, Notifications, Chat,
-/// Bookmarks, Profile) with feed navigation (Pinned, Saved) in a single List.
-struct MacOSUnifiedSidebar: View {
-  @Environment(AppState.self) private var appState
-  @Environment(AppStateManager.self) private var appStateManager
-  @Environment(\.modelContext) private var modelContext
-  @Environment(\.catbirdTheme) private var theme
+    // Feed state
+    @State private var viewModel: FeedsStartPageViewModel?
+    @State private var pinnedFeeds: [String] = []
+    @State private var savedFeeds: [String] = []
+    @State private var feedURIs: [String: ATProtocolURI] = [:]
 
-  @Binding var selection: SidebarItem?
-  @Binding var resolvedFeedTitles: [String: String]
-  var onSwitchAccount: () -> Void = {}
-  var onOpenSettings: () -> Void = {}
+    private let logger = Logger(subsystem: "blue.catbird", category: "MacOSUnifiedSidebar")
 
-  // Feed state
-  @State private var viewModel: FeedsStartPageViewModel?
-  @State private var pinnedFeeds: [String] = []
-  @State private var savedFeeds: [String] = []
-  @State private var isLoaded = false
+    var body: some View {
+      VStack(spacing: 0) {
+        MacOSSidebarProfile(
+          isSelected: selection == .profile,
+          onTap: { selection = .profile },
+          onSwitchAccount: onSwitchAccount,
+          onOpenSettings: onOpenSettings
+        )
+        .padding(.horizontal, Space.sm)
+        .padding(.top, Space.sm)
+        .padding(.bottom, Space.xs)
 
-  // Profile state for the pinned header
-  @State private var profile: AppBskyActorDefs.ProfileViewDetailed?
-
-  private let logger = Logger(subsystem: "blue.catbird", category: "MacOSUnifiedSidebar")
-
-  var body: some View {
-    VStack(spacing: 0) {
-      let cachedAccount = appStateManager.authentication.getCachedProfileData(for: appState.userDID)
-      MacOSSidebarProfileHeader(
-        profile: profile,
-        fallbackDisplayName: appState.currentUserProfile?.displayName ?? cachedAccount?.displayName,
-        fallbackHandle: appState.currentUserProfile?.handle.description ?? cachedAccount?.handle,
-        fallbackAvatarURL: appState.currentUserProfile?.finalAvatarURL() ?? cachedAccount?.avatarURL,
-        fallbackDID: appState.userDID,
-        isSelected: selection == .profile,
-        onTap: { selection = .profile },
-        onSwitchAccount: onSwitchAccount,
-        onOpenSettings: onOpenSettings
-      )
-      .padding(.horizontal, Space.sm)
-      .padding(.top, Space.sm)
-      .padding(.bottom, Space.xs)
-
-      List(selection: $selection) {
-        // MARK: - Primary Navigation
-        Section {
-          Label("Timeline", systemImage: "house")
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-            .tag(SidebarItem.feed(.timeline))
-
-          Label("Search", systemImage: "magnifyingglass")
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-            .tag(SidebarItem.search)
-
-          notificationsRow
-
-          chatRow
-
-          Label("Bookmarks", systemImage: "bookmark")
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-            .tag(SidebarItem.bookmarks)
-        }
-        .listItemTint(theme.accentChrome)
-
-        // MARK: - Pinned Feeds
-        if !pinnedFeedsFiltered.isEmpty {
-          Section("Pinned") {
-            ForEach(pinnedFeedsFiltered, id: \.self) { feedURI in
-              feedRow(for: feedURI, isPinned: true)
-            }
-            .onMove { source, destination in
-              movePinnedFeeds(from: source, to: destination)
+        List(selection: $selection) {
+          // MARK: - Primary Navigation
+          Section {
+            ForEach(MacOSNavigationShortcut.sidebarRows) { destination in
+              MacOSNavigationRow(shortcut: destination, isSelected: selection == destination.item)
             }
           }
           .listItemTint(theme.accentChrome)
-        }
 
-        // MARK: - Saved Feeds
-        if !savedFeedsFiltered.isEmpty {
-          Section("Saved") {
-            ForEach(savedFeedsFiltered, id: \.self) { feedURI in
-              feedRow(for: feedURI, isPinned: false)
+          // MARK: - Pinned Feeds
+          let pinned = pinnedFeedsFiltered
+          if !pinned.isEmpty {
+            Section("Pinned") {
+              ForEach(pinned, id: \.self) { feedURI in
+                feedRow(for: feedURI, isPinned: true)
+              }
+              .onMove { source, destination in
+                movePinnedFeeds(from: source, to: destination)
+              }
             }
-            .onMove { source, destination in
-              moveSavedFeeds(from: source, to: destination)
-            }
+            .listItemTint(theme.accentChrome)
           }
-          .listItemTint(theme.accentChrome)
+
+          // MARK: - Saved Feeds
+          let saved = savedFeedsFiltered
+          if !saved.isEmpty {
+            Section("Saved") {
+              ForEach(saved, id: \.self) { feedURI in
+                feedRow(for: feedURI, isPinned: false)
+              }
+              .onMove { source, destination in
+                moveSavedFeeds(from: source, to: destination)
+              }
+            }
+            .listItemTint(theme.accentChrome)
+          }
         }
+        .listStyle(.sidebar)
+        .tint(theme.accentChrome)
       }
-      .listStyle(.sidebar)
-      .tint(theme.accentChrome)
-    }
-    .task(id: appState.userDID) {
-      isLoaded = false
-      profile = nil
-      async let feeds: Void = initializeFeeds()
-      async let userProfile: Void = loadUserProfile()
-      _ = await (feeds, userProfile)
-      await observeFeedListChanges()
-    }
-  }
-
-  // MARK: - Notification Row
-
-  private var notificationsRow: some View {
-    HStack(spacing: Space.sm) {
-      Label("Notifications", systemImage: "bell")
-      Spacer(minLength: Space.xs)
-      if appState.notificationManager.unreadCount > 0 {
-        CatbirdBadge(
-          Text(appState.notificationManager.unreadCount, format: .number),
-          tone: .danger
-        )
+      .task(id: appState.userDID) {
+        feedURIs = [:]
+        pinnedFeeds = []
+        savedFeeds = []
+        resolvedFeedTitles = [:]
+        await observeFeedListChanges()
       }
     }
-    .frame(minHeight: ControlHeight.minHitTarget)
-    .contentShape(Rectangle())
-    .tag(SidebarItem.notifications)
-  }
 
-  // MARK: - Chat Row
+    // MARK: - Feed Row
 
-  private var chatRow: some View {
-    HStack(spacing: Space.sm) {
-      Label("Chat", systemImage: "bubble.left.and.bubble.right")
-      Spacer(minLength: Space.xs)
-      if appState.totalMessagesUnreadCount > 0 {
-        CatbirdBadge(
-          Text(appState.totalMessagesUnreadCount, format: .number),
-          tone: .danger
-        )
-      }
-    }
-    .frame(minHeight: ControlHeight.minHitTarget)
-    .contentShape(Rectangle())
-    .tag(SidebarItem.chat)
-  }
-
-  // MARK: - Feed Row
-
-  @ViewBuilder
-  private func feedRow(for feedURI: String, isPinned: Bool) -> some View {
-    let name = feedDisplayName(for: feedURI)
-
-    Label {
-      Text(name)
-        .lineLimit(1)
-        .truncationMode(.tail)
-    } icon: {
-      if let avatarURL = feedAvatarURL(for: feedURI) {
-        LazyImage(url: avatarURL) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
+    @ViewBuilder
+    private func feedRow(for feedURI: String, isPinned: Bool) -> some View {
+      if let uri = feedURIs[feedURI] {
+        let item = SidebarItem.feed(Self.feedType(for: uri))
+        Label {
+          Text(resolvedFeedTitles[feedURI] ?? item.label)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        } icon: {
+          if let avatarURL = feedAvatarURL(for: uri) {
+            LazyImage(url: avatarURL) { state in
+              if let image = state.image {
+                image.resizable().scaledToFill()
+              } else {
+                Image(systemName: item.systemImage)
+                  .foregroundStyle(theme.text(.secondary))
+              }
+            }
+            .frame(width: IconSize.md, height: IconSize.md)
+            .catbirdClip(.xs)
           } else {
-            Image(systemName: feedIcon(for: feedURI))
-              .foregroundStyle(theme.text(.secondary))
+            Image(systemName: item.systemImage)
           }
         }
-        .frame(width: IconSize.md, height: IconSize.md)
-        .catbirdClip(.xs)
-      } else {
-        Image(systemName: feedIcon(for: feedURI))
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+        .tag(item)
+        .contextMenu { feedContextMenu(for: uri, isPinned: isPinned) }
       }
     }
-    .frame(minHeight: ControlHeight.minHitTarget)
-    .contentShape(Rectangle())
-    .tag(feedTag(for: feedURI))
-    .contextMenu {
-      feedContextMenu(for: feedURI, isPinned: isPinned)
-    }
-  }
 
-  @ViewBuilder
-  private func feedContextMenu(for feedURI: String, isPinned: Bool) -> some View {
-    if let uri = try? ATProtocolURI(uriString: feedURI) {
+    @ViewBuilder
+    private func feedContextMenu(for uri: ATProtocolURI, isPinned: Bool) -> some View {
       if isPinned {
         Button {
           Task { await updateFeedMembership(uri, to: .unpinned) }
@@ -242,250 +178,202 @@ struct MacOSUnifiedSidebar: View {
         Label("Remove Feed", systemImage: "trash")
       }
     }
-  }
 
-  // MARK: - Feed Data
+    // MARK: - Feed Data
 
-  private var pinnedFeedsFiltered: [String] {
-    pinnedFeeds.filter { !SystemFeedTypes.isTimelineFeed($0) }
-  }
-
-  private var savedFeedsFiltered: [String] {
-    let pinnedSet = Set(pinnedFeeds)
-    return savedFeeds.filter { !pinnedSet.contains($0) && !SystemFeedTypes.isTimelineFeed($0) }
-  }
-
-  private func feedTag(for feedURI: String) -> SidebarItem {
-    if SystemFeedTypes.isTimelineFeed(feedURI) {
-      return .feed(.timeline)
+    private var pinnedFeedsFiltered: [String] {
+      pinnedFeeds.filter { feedURIs[$0] != nil }
     }
-    guard let uri = try? ATProtocolURI(uriString: feedURI) else {
-      return .feed(.timeline)
-    }
-    if feedURI.contains("/app.bsky.graph.list/") {
-      return .feed(.list(uri))
-    }
-    return .feed(.feed(uri))
-  }
 
-  private func feedDisplayName(for feedURI: String) -> String {
-    if SystemFeedTypes.isTimelineFeed(feedURI) {
-      return String(localized: "Timeline", comment: "Display name for the primary Following timeline feed.")
+    private var savedFeedsFiltered: [String] {
+      let pinnedSet = Set(pinnedFeeds)
+      return savedFeeds.filter { !pinnedSet.contains($0) && feedURIs[$0] != nil }
     }
-    if let uri = try? ATProtocolURI(uriString: feedURI) {
-      if let generator = viewModel?.feedGenerators[uri] { return generator.displayName }
-      if let list = viewModel?.listDetails[uri] { return list.name }
-      if let cached = FetchType.lookupCachedGeneratorName(for: uri), !cached.isEmpty {
-        return cached
-      }
-      if let rkey = uri.recordKey, !rkey.isEmpty {
-        return rkey
-      }
-    }
-    return String(localized: "Feed", comment: "Fallback display name for an unnamed custom feed.")
-  }
 
-  private func feedIcon(for feedURI: String) -> String {
-    if feedURI.contains("/app.bsky.graph.list/") { return "list.bullet" }
-    return "number"
-  }
-
-  private func feedAvatarURL(for feedURI: String) -> URL? {
-    guard let vm = viewModel, let uri = try? ATProtocolURI(uriString: feedURI) else { return nil }
-    if let generator = vm.feedGenerators[uri], let avatarURI = generator.avatar {
-      return URL(string: avatarURI.uriString())
+    static func feedType(for uri: ATProtocolURI) -> FetchType {
+      uri.collection == "app.bsky.graph.list" ? .list(uri) : .feed(uri)
     }
-    if let list = vm.listDetails[uri], let avatarURI = list.avatar {
-      return URL(string: avatarURI.uriString())
-    }
-    return nil
-  }
 
-  private func feedWebURL(for uri: ATProtocolURI) -> URL? {
-    guard !uri.authority.isEmpty, let rkey = uri.recordKey else { return nil }
-    let segment = uri.collection == "app.bsky.graph.list" ? "lists" : "feed"
-    return URL(string: "https://bsky.app/profile/\(uri.authority)/\(segment)/\(rkey)")
+    private func feedDisplayName(for uri: ATProtocolURI) -> String {
+      let name = viewModel?.feedGenerators[uri]?.displayName ?? viewModel?.listDetails[uri]?.name
+      return SidebarItem.resolvedFeedTitle(for: Self.feedType(for: uri), cachedTitle: name)
+    }
+
+    private func feedAvatarURL(for uri: ATProtocolURI) -> URL? {
+      let avatar = viewModel?.feedGenerators[uri]?.avatar ?? viewModel?.listDetails[uri]?.avatar
+      return avatar.flatMap { URL(string: $0.uriString()) }
+    }
+
+    private func feedWebURL(for uri: ATProtocolURI) -> URL? {
+      guard !uri.authority.isEmpty, let rkey = uri.recordKey else { return nil }
+      let segment = uri.collection == "app.bsky.graph.list" ? "lists" : "feed"
+      return URL(string: "https://bsky.app/profile/\(uri.authority)/\(segment)/\(rkey)")
+    }
   }
 
   // MARK: - Feed Reordering & Membership Persistence
 
-  /// Merges a reordered slice of visible feeds back into the full feed array while preserving
-  /// the exact index of every hidden entry (such as `following`/Timeline in pinned feeds, so
-  /// dragging custom feeds never changes the account's default first feed).
-  static func mergingReorderedVisibleFeeds(
-    _ reorderedVisible: [String],
-    into fullList: [String],
-    isHidden: (String) -> Bool
-  ) -> [String] {
-    var visibleIterator = reorderedVisible.makeIterator()
-    var merged: [String] = []
-    merged.reserveCapacity(max(fullList.count, reorderedVisible.count))
+  extension MacOSUnifiedSidebar {
 
-    for item in fullList {
-      if isHidden(item) {
-        merged.append(item)
-      } else if let nextVisible = visibleIterator.next() {
-        merged.append(nextVisible)
-      }
-    }
-    while let remaining = visibleIterator.next() {
-      merged.append(remaining)
-    }
-    return merged
-  }
+    /// Merges a reordered slice of visible feeds back into the full feed array while preserving
+    /// the exact index of every hidden entry (such as `following`/Timeline in pinned feeds, so
+    /// dragging custom feeds never changes the account's default first feed).
+    static func mergingReorderedVisibleFeeds(
+      _ reorderedVisible: [String],
+      into fullList: [String],
+      isHidden: (String) -> Bool
+    ) -> [String] {
+      var visibleIterator = reorderedVisible.makeIterator()
+      var merged: [String] = []
+      merged.reserveCapacity(max(fullList.count, reorderedVisible.count))
 
-  private func movePinnedFeeds(from source: IndexSet, to destination: Int) {
-    var filtered = pinnedFeedsFiltered
-    filtered.move(fromOffsets: source, toOffset: destination)
-    pinnedFeeds = Self.mergingReorderedVisibleFeeds(
-      filtered,
-      into: pinnedFeeds,
-      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
-    )
-    let requested = pinnedFeeds
-    Task { await persistPinnedOrder(requested) }
-  }
-
-  private func moveSavedFeeds(from source: IndexSet, to destination: Int) {
-    var filtered = savedFeedsFiltered
-    filtered.move(fromOffsets: source, toOffset: destination)
-    let pinnedSet = Set(pinnedFeeds)
-    savedFeeds = Self.mergingReorderedVisibleFeeds(
-      filtered,
-      into: savedFeeds,
-      isHidden: { pinnedSet.contains($0) || SystemFeedTypes.isTimelineFeed($0) }
-    )
-    let requested = savedFeeds
-    Task { await persistSavedOrder(requested) }
-  }
-
-  @MainActor
-  private func persistPinnedOrder(_ order: [String]) async {
-    let actions = appState.feedLibraryActions
-    do {
-      try await actions.reorderPinned(order)
-      logger.debug("Persisted macOS pinned feed order (\(order.count) items)")
-    } catch {
-      logger.error("Failed to persist pinned feed order on macOS: \(error.localizedDescription)")
-      await reloadFeeds()
-    }
-  }
-
-  @MainActor
-  private func persistSavedOrder(_ order: [String]) async {
-    let actions = appState.feedLibraryActions
-    do {
-      try await actions.reorderSaved(order)
-      logger.debug("Persisted macOS saved feed order (\(order.count) items)")
-    } catch {
-      logger.error("Failed to persist saved feed order on macOS: \(error.localizedDescription)")
-      await reloadFeeds()
-    }
-  }
-
-  @MainActor
-  private func updateFeedMembership(_ uri: ATProtocolURI, to destination: FeedLibraryDestination) async {
-    let actions = appState.feedLibraryActions
-    do {
-      _ = try await actions.add(uri, to: destination)
-      await reloadFeeds()
-    } catch {
-      logger.error("Failed to update feed membership on macOS: \(error.localizedDescription)")
-    }
-  }
-
-  @MainActor
-  private func removeFeed(_ uri: ATProtocolURI) async {
-    let actions = appState.feedLibraryActions
-    do {
-      try await actions.remove(uri)
-      if case .feed(let currentType) = selection {
-        switch currentType {
-        case .feed(let selectedURI) where selectedURI == uri,
-             .list(let selectedURI) where selectedURI == uri:
-          selection = .feed(.timeline)
-        default:
-          break
+      for item in fullList {
+        if isHidden(item) {
+          merged.append(item)
+        } else if let nextVisible = visibleIterator.next() {
+          merged.append(nextVisible)
         }
       }
-      await reloadFeeds()
-    } catch {
-      logger.error("Failed to remove feed on macOS: \(error.localizedDescription)")
-    }
-  }
-
-  // MARK: - Initialization & Live Sync
-
-  @MainActor
-  private func initializeFeeds() async {
-    guard !isLoaded else { return }
-    let vm = FeedsStartPageViewModel(appState: appState)
-    viewModel = vm
-    await vm.initializeWithModelContext(modelContext)
-    await vm.updateCaches()
-    applyLoadedFeeds(from: vm)
-    isLoaded = true
-    logger.debug("Loaded \(pinnedFeeds.count) pinned, \(savedFeeds.count) saved feeds")
-  }
-
-  @MainActor
-  private func reloadFeeds() async {
-    guard let vm = viewModel else {
-      isLoaded = false
-      await initializeFeeds()
-      return
-    }
-    await vm.updateCaches()
-    applyLoadedFeeds(from: vm)
-  }
-
-  @MainActor
-  private func applyLoadedFeeds(from vm: FeedsStartPageViewModel) {
-    pinnedFeeds = vm.cachedPinnedFeeds
-    savedFeeds = vm.cachedSavedFeeds
-    var titles = resolvedFeedTitles
-    for uriString in pinnedFeeds + savedFeeds {
-      guard !SystemFeedTypes.isTimelineFeed(uriString) else { continue }
-      let name = feedDisplayName(for: uriString)
-      if !name.isEmpty {
-        titles[uriString] = name
+      while let remaining = visibleIterator.next() {
+        merged.append(remaining)
       }
+      return merged
     }
-    resolvedFeedTitles = titles
-  }
 
-  @MainActor
-  private func observeFeedListChanges() async {
-    let bus = appState.stateInvalidationBus
-    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let observer = MacOSFeedListObserver(continuation: continuation)
-    bus.subscribe(observer)
-    defer {
-      bus.unsubscribe(observer)
-      continuation.finish()
-    }
-    for await _ in stream {
-      guard !Task.isCancelled else { break }
-      await reloadFeeds()
-    }
-  }
-
-  @MainActor
-  private func loadUserProfile() async {
-    guard let client = appState.atProtoClient else { return }
-    let did = appState.userDID
-    guard !did.isEmpty else { return }
-
-    do {
-      let (code, data) = try await client.app.bsky.actor.getProfile(
-        input: .init(actor: ATIdentifier(string: did))
+    private func movePinnedFeeds(from source: IndexSet, to destination: Int) {
+      var filtered = pinnedFeedsFiltered
+      filtered.move(fromOffsets: source, toOffset: destination)
+      pinnedFeeds = Self.mergingReorderedVisibleFeeds(
+        filtered,
+        into: pinnedFeeds,
+        isHidden: { feedURIs[$0] == nil }
       )
-      if code == 200, let data, appState.userDID == did {
-        profile = data
+      let requested = pinnedFeeds
+      Task { await persistPinnedOrder(requested) }
+    }
+
+    private func moveSavedFeeds(from source: IndexSet, to destination: Int) {
+      var filtered = savedFeedsFiltered
+      filtered.move(fromOffsets: source, toOffset: destination)
+      let pinnedSet = Set(pinnedFeeds)
+      savedFeeds = Self.mergingReorderedVisibleFeeds(
+        filtered,
+        into: savedFeeds,
+        isHidden: { pinnedSet.contains($0) || feedURIs[$0] == nil }
+      )
+      let requested = savedFeeds
+      Task { await persistSavedOrder(requested) }
+    }
+
+    @MainActor
+    private func persistPinnedOrder(_ order: [String]) async {
+      let actions = appState.feedLibraryActions
+      do {
+        try await actions.reorderPinned(order)
+        logger.debug("Persisted macOS pinned feed order (\(order.count) items)")
+      } catch {
+        logger.error("Failed to persist pinned feed order on macOS: \(error.localizedDescription)")
+        await reloadFeeds()
       }
-    } catch {
-      logger.error("Failed to load user profile: \(error)")
+    }
+
+    @MainActor
+    private func persistSavedOrder(_ order: [String]) async {
+      let actions = appState.feedLibraryActions
+      do {
+        try await actions.reorderSaved(order)
+        logger.debug("Persisted macOS saved feed order (\(order.count) items)")
+      } catch {
+        logger.error("Failed to persist saved feed order on macOS: \(error.localizedDescription)")
+        await reloadFeeds()
+      }
+    }
+
+    @MainActor
+    private func updateFeedMembership(_ uri: ATProtocolURI, to destination: FeedLibraryDestination) async {
+      let actions = appState.feedLibraryActions
+      do {
+        _ = try await actions.add(uri, to: destination)
+        await reloadFeeds()
+      } catch {
+        logger.error("Failed to update feed membership on macOS: \(error.localizedDescription)")
+      }
+    }
+
+    @MainActor
+    private func removeFeed(_ uri: ATProtocolURI) async {
+      let actions = appState.feedLibraryActions
+      do {
+        try await actions.remove(uri)
+        if case .feed(let currentType) = selection {
+          switch currentType {
+          case .feed(let selectedURI) where selectedURI == uri,
+            .list(let selectedURI) where selectedURI == uri:
+            selection = .feed(.timeline)
+          default:
+            break
+          }
+        }
+        await reloadFeeds()
+      } catch {
+        logger.error("Failed to remove feed on macOS: \(error.localizedDescription)")
+      }
+    }
+
+    // MARK: - Initialization & Live Sync
+
+    @MainActor
+    private func initializeFeeds() async {
+      let source = FeedsStartPageViewModel(appState: appState)
+      viewModel = source
+      // Initialization already updates preferences and publishes the widget feed snapshot.
+      await source.initializeWithModelContext(modelContext)
+      guard !Task.isCancelled, viewModel === source else { return }
+      applyLoadedFeeds(from: source)
+      logger.debug("Loaded \(pinnedFeeds.count) pinned, \(savedFeeds.count) saved feeds")
+    }
+
+    @MainActor
+    private func reloadFeeds() async {
+      guard let source = viewModel else {
+        await initializeFeeds()
+        return
+      }
+      await source.updateCaches()
+      guard !Task.isCancelled, viewModel === source else { return }
+      applyLoadedFeeds(from: source)
+    }
+
+    @MainActor
+    private func applyLoadedFeeds(from source: FeedsStartPageViewModel) {
+      if pinnedFeeds != source.cachedPinnedFeeds { pinnedFeeds = source.cachedPinnedFeeds }
+      if savedFeeds != source.cachedSavedFeeds { savedFeeds = source.cachedSavedFeeds }
+      // Parse each distinct destination once per preference update, not on every selection change.
+      var destinations: [String: ATProtocolURI] = [:]
+      for value in Set(pinnedFeeds + savedFeeds) where !SystemFeedTypes.isTimelineFeed(value) {
+        destinations[value] = feedURIs[value] ?? (try? ATProtocolURI(uriString: value))
+      }
+      if feedURIs != destinations { feedURIs = destinations }
+      let titles = destinations.mapValues { feedDisplayName(for: $0) }
+      if resolvedFeedTitles != titles { resolvedFeedTitles = titles }
+    }
+
+    @MainActor
+    private func observeFeedListChanges() async {
+      let bus = appState.stateInvalidationBus
+      let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      let observer = MacOSFeedListObserver(continuation: continuation)
+      bus.subscribe(observer)
+      defer {
+        bus.unsubscribe(observer)
+        continuation.finish()
+      }
+      // Buffer changes during the initial request as well as subsequent refreshes.
+      await initializeFeeds()
+      for await _ in stream {
+        guard !Task.isCancelled else { break }
+        await reloadFeeds()
+      }
     }
   }
-}
 #endif

@@ -179,13 +179,13 @@ enum ChatMentionDetector {
     var scan = cursorIndex
     while scan > text.startIndex {
       let prev = text.index(before: scan)
-      let ch = text[prev]
+      let character = text[prev]
 
-      if ch.isWhitespace || ch.isNewline {
+      if character.isWhitespace || character.isNewline {
         return nil
       }
 
-      if ch == "@" {
+      if character == "@" {
         if prev > text.startIndex {
           let beforeAt = text[text.index(before: prev)]
           guard isValidTriggerBoundary(beforeAt) else {
@@ -194,8 +194,10 @@ enum ChatMentionDetector {
         }
         let queryStart = text.index(after: prev)
         let query = String(text[queryStart..<cursorIndex])
-        let utf16Start = text.utf16.distance(from: text.utf16.startIndex, to: prev.samePosition(in: text.utf16) ?? text.utf16.startIndex)
-        let utf16End = text.utf16.distance(from: text.utf16.startIndex, to: cursorIndex.samePosition(in: text.utf16) ?? text.utf16.endIndex)
+        let utf16Start = text.utf16.distance(
+          from: text.utf16.startIndex, to: prev.samePosition(in: text.utf16) ?? text.utf16.startIndex)
+        let utf16End = text.utf16.distance(
+          from: text.utf16.startIndex, to: cursorIndex.samePosition(in: text.utf16) ?? text.utf16.endIndex)
         return ChatMentionQuery(
           query: query,
           atIndex: prev,
@@ -217,7 +219,8 @@ enum ChatMentionDetector {
     to text: String,
     query: ChatMentionQuery
   ) -> SelectionResult {
-    let cleanHandle = ChatMentionCandidate.normalizedHandle(handle)
+    let cleanHandle =
+      ChatMentionCandidate.normalizedHandle(handle)
       ?? handle.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "@"))
     let insertion = "@\(cleanHandle) "
 
@@ -292,25 +295,11 @@ enum ChatMentionDetector {
     }
 
     let ranked: [(rank: Int, candidate: ChatMentionCandidate)] = eligible.compactMap { candidate in
-      let handleLower = candidate.handle.lowercased()
-      let nameLower = candidate.displayName?.lowercased() ?? ""
-
-      if handleLower.hasPrefix(trimmedQuery) {
-        return (0, candidate)
-      }
-      if !nameLower.isEmpty, nameLower.hasPrefix(trimmedQuery) {
-        return (1, candidate)
-      }
-      if handleLower.contains(trimmedQuery) {
-        return (2, candidate)
-      }
-      if !nameLower.isEmpty, nameLower.contains(trimmedQuery) {
-        return (3, candidate)
-      }
-      return nil
+      matchRank(for: candidate, query: trimmedQuery).map { ($0, candidate) }
     }
 
-    return ranked
+    return
+      ranked
       .sorted { lhs, rhs in
         if lhs.rank != rhs.rank {
           return lhs.rank < rhs.rank
@@ -318,6 +307,17 @@ enum ChatMentionDetector {
         return lhs.candidate.handle.localizedCaseInsensitiveCompare(rhs.candidate.handle) == .orderedAscending
       }
       .map(\.candidate)
+  }
+
+  private nonisolated static func matchRank(for candidate: ChatMentionCandidate, query: String) -> Int? {
+    let handleLower = candidate.handle.lowercased()
+    let nameLower = candidate.displayName?.lowercased() ?? ""
+
+    if handleLower.hasPrefix(query) { return 0 }
+    if !nameLower.isEmpty, nameLower.hasPrefix(query) { return 1 }
+    if handleLower.contains(query) { return 2 }
+    if !nameLower.isEmpty, nameLower.contains(query) { return 3 }
+    return nil
   }
 
   /// Merges ranked local conversation members ahead of remote typeahead results,

@@ -86,10 +86,7 @@
         dismissButton.heightAnchor.constraint(equalToConstant: ControlHeight.sm),
         heightAnchor.constraint(greaterThanOrEqualToConstant: ControlHeight.md)
       ])
-      applyFonts()
-      registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (row: Self, _) in
-        row.applyFonts()
-      }
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     }
 
     func configure(_ content: Content) {

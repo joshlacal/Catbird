@@ -1884,7 +1884,8 @@ final class ChatManager: StateInvalidationSubscriber {
         let fullRange = m.range(at: 0)
         let handleRange = m.range(at: 1)
         guard let swiftRange = Range(handleRange, in: text),
-              let fullSwiftRange = Range(fullRange, in: text) else { continue }
+          let fullSwiftRange = Range(fullRange, in: text)
+        else { continue }
         let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
         let byteEnd = byteStart + text[fullSwiftRange].utf8.count
         let overlapsExistingFacet = facets.contains { existing in
@@ -1902,7 +1903,8 @@ final class ChatManager: StateInvalidationSubscriber {
             let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
             guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
             if code >= 200 && code < 300, let profile = response?.actors.first,
-               profile.handle.description.lowercased() == handle.lowercased() {
+              profile.handle.description.lowercased() == handle.lowercased()
+            {
               resolvedDID = profile.did
               resolvedMentionDIDsByHandle[handle.lowercased()] = profile.did
             }
@@ -1916,13 +1918,19 @@ final class ChatManager: StateInvalidationSubscriber {
               let (code, output) = try await client.com.atproto.identity.resolveHandle(
                 input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
               )
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
+              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
+              else {
+                return []
+              }
               if code >= 200 && code < 300, let did = output?.did {
                 resolvedDID = did
                 resolvedMentionDIDsByHandle[handle.lowercased()] = did
               }
             } catch {
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
+              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
+              else {
+                return []
+              }
               logger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
             }
           }

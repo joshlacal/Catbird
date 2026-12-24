@@ -102,6 +102,27 @@ struct PostComposerDraftRestorationTests {
     model.clearAll()
   }
 
+  @Test("Returning to the first post preserves both edits and its pending quote")
+  func switchBackBeforeQuoteLoads() async {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    model.restoreDraftState(makeDraft(quoted: true, threaded: true))
+    model.postText = "Edited first post"
+    model.switchToThreadPost(at: 1)
+    #expect(model.richAttributedText.string == "Second")
+    #expect(model.postingQuoteReference() == nil)
+
+    model.postText = "Edited second post"
+    model.switchToThreadPost(at: 0)
+    let saved = model.saveDraftState()
+    #expect(model.richAttributedText.string == "Edited first post")
+    #expect(saved.threadEntries.map(\.text) == ["Edited first post", "Edited second post"])
+    #expect(saved.threadEntries[0].quotedPostURI == quoteURI)
+    #expect(saved.threadEntries[0].quotedPostCID == quoteCID)
+    #expect(saved.threadEntries[1].quotedPostURI == nil)
+    #expect(model.postingQuoteReference()?.uri.uriString() == quoteURI)
+  }
+
   @Test("Missing and empty threadgate rules restore different reply permissions")
   func replyPermissionDistinction() {
     var draft = makeDraft()

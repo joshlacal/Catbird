@@ -93,6 +93,73 @@ struct AppStateAccentChangeTests {
     #expect(state.fontManager.fontStyle == recoveredStyle)
   }
 
+  /// An active account with saved settings, on a device whose own Bold Text is off.
+  private func makeActiveState(
+    accountDID: String, saved: (AppSettingsModel) -> Void = { _ in }
+  ) async throws -> (state: AppState, finish: () -> Void) {
+    let container = try ModelContainer(
+      for: AppSettingsModel.self, Preferences.self,
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+    )
+    let model = AppSettingsModel(accountDID: accountDID)
+    saved(model)
+    container.mainContext.insert(model)
+    try container.mainContext.save()
+    let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    let state = AppState(userDID: accountDID, client: client)
+    state.appSettings.refreshSystemAccessibility(.init())
+    let restoreLifecycle = activate(state)
+    state.initializePreferencesManager(with: container.mainContext)
+    return (
+      state,
+      {
+        state.cleanup()
+        restoreLifecycle()
+      }
+    )
+  }
+
+  private func wait(until condition: () -> Bool) async throws {
+    for _ in 0..<150 where !condition() {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  @Test("Switching Bold Text on or off changes the text without touching another setting")
+  func boldTextAloneApplies() async throws {
+    let (state, finish) = try await makeActiveState(accountDID: "did:plc:boldtextalone")
+    defer { finish() }
+    #expect(!state.fontManager.effectiveBoldText)
+
+    for isOn in [true, false] {
+      let redraws = state.fontDidChange
+      state.appSettings.boldText = isOn
+      try await wait { state.fontManager.effectiveBoldText == isOn && state.fontDidChange > redraws }
+      #expect(state.fontManager.effectiveBoldText == isOn)
+      #expect(state.fontDidChange > redraws, "The feed redraws only when this counter moves")
+    }
+  }
+
+  @Test("Bold Text saved for an account is on once its settings load")
+  func savedBoldTextAppliesOnLoad() async throws {
+    let (state, finish) = try await makeActiveState(accountDID: "did:plc:boldtextsaved") { $0.boldText = true }
+    defer { finish() }
+    #expect(state.appSettings.boldText)
+    #expect(state.fontManager.effectiveBoldText)
+  }
+
+  @Test("Changing another text setting keeps Bold Text on")
+  func otherTextSettingKeepsBoldText() async throws {
+    let (state, finish) = try await makeActiveState(accountDID: "did:plc:boldtextkept") { $0.boldText = true }
+    defer { finish() }
+    state.fontManager.effectiveBoldText = true
+
+    state.appSettings.fontSize = "large"
+    try await wait { state.fontManager.fontSize == "large" }
+    #expect(state.fontManager.fontSize == "large")
+    #expect(state.fontManager.effectiveBoldText)
+  }
+
   @Test("A saved accent change on an account that is not the active one leaves the theme alone")
   func inactiveAccountChangeLeavesTheme() async throws {
     let accountDID = "did:plc:inactiveaccentsettings"

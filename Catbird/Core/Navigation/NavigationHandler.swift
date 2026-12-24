@@ -109,7 +109,7 @@ struct NavigationHandler {
 
     case .post(let uri):
       ThreadView(postURI: uri, path: path)
-        .ignoresSafeArea()
+        .platformFeedDestination()
         #if os(iOS)
         .toolbarTitleDisplayMode(.inline)
         #endif
@@ -134,7 +134,7 @@ struct NavigationHandler {
         appState: appState,
         navigationPath: path
       )
-      .ignoresSafeArea()
+      .platformFeedDestination()
       .id("timeline")
       .navigationTitle(Text("Timeline", comment: "Navigation bar title for the Following timeline."))
       #if os(iOS)
@@ -156,7 +156,7 @@ struct NavigationHandler {
         initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
         initialDescription: cachedGenerator?.description ?? placeholder?.description
       )
-      .ignoresSafeArea()
+      .platformFeedDestination()
       .id(feedURI)
 
     case .list(let uri):
@@ -219,7 +219,7 @@ struct NavigationHandler {
     case .circlePost(let uri, let circle):
       if appState.circlesEnabled {
         ThreadView(postURI: uri, path: path, visibilityContext: .circle(circle))
-          .ignoresSafeArea()
+          .platformFeedDestination()
           #if os(iOS)
           .toolbarTitleDisplayMode(.inline)
           #endif
@@ -511,21 +511,15 @@ struct StarterPackShortResolverView: View {
       if let resolvedURI {
         StarterPackView(uri: resolvedURI, path: $path)
       } else if let errorMessage {
-        ContentUnavailableView {
-          Label {
-            Text("Couldn’t Open Starter Pack", comment: "Error title when a short starter pack link cannot be resolved.")
-          } icon: {
-            Image(systemName: "exclamationmark.triangle")
-          }
-        } description: {
-          Text(errorMessage)
-        } actions: {
-          Button {
-            Task { await resolveCode() }
-          } label: {
-            Text("Try Again", comment: "Button retrying opening a starter pack link.")
-          }
-        }
+        ErrorStateView(
+          message: errorMessage,
+          title: String(
+            localized: "Couldn’t Open Starter Pack",
+            comment: "Error title when a short starter pack link cannot be resolved."
+          ),
+          style: .fullScreen,
+          retryAction: { Task { await resolveCode() } }
+        )
       } else {
         ProgressView {
           Text("Opening starter pack…", comment: "Progress message while resolving a starter pack link.")

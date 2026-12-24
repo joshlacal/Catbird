@@ -6,20 +6,26 @@ struct AddLabelerView: View {
   @State private var isAdding = false
   @State private var errorMessage: String?
   @State private var successMessage: String?
+  @Environment(\.locale) private var locale
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     Form {
       Section {
-        TextField("Handle (e.g. moderation.example.com)", text: $serviceInput)
-          #if os(iOS)
-          .textInputAutocapitalization(.never)
-          .keyboardType(.URL)
-          #endif
+        TextField("Handle", text: $serviceInput)
+          .appFont(AppTextRole.body)
+          .platformURLInput()
           .autocorrectionDisabled(true)
+          .accessibilityLabel("Handle")
       } header: {
-        Text("Moderation Service")
+        let hint = String(localized: "Handle (e.g. moderation.example.com)", locale: locale)
+        // Break the example at a domain boundary on narrow screens. Keep the spoken label intact.
+        Text(verbatim: hint.replacingOccurrences(of: "moderation.example.com", with: "moderation.\u{200B}example.com"))
+          .accessibilityLabel(Text(verbatim: hint))
+          .appFont(AppTextRole.body.weight(.semibold))
+          .textCase(nil)
+          .fixedSize(horizontal: false, vertical: true)
       } footer: {
         Text("Enter the moderation service’s handle. You can also subscribe from its profile.")
       }
@@ -43,14 +49,12 @@ struct AddLabelerView: View {
           Text(isAdding ? "Adding…" : "Add Moderation Service")
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.catbird(.primary, isLoading: isAdding))
+        .buttonStyle(.catbird(.primary, fullWidth: true, isLoading: isAdding))
         .disabled(isAdding || serviceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
     }
     .navigationTitle("Add Moderation Service")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .platformInlineNavigationTitle()
   }
 
   private func addLabeler() {

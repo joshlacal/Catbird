@@ -160,16 +160,14 @@ struct MacOSChatSidebar: View {
           case .loading:
             ProgressView()
           case .fullFailure(let message):
-            ContentUnavailableView {
-              Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
-            } description: {
-              Text(verbatim: message)
-            } actions: {
-              Button("Try Again") {
-                onRefresh()
-              }
-              .buttonStyle(.catbird(.primary, size: .sm))
-            }
+              ErrorStateView(
+                message: message,
+                title: String(
+                  localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
+                systemImage: "wifi.exclamationmark",
+                style: .overlay,
+                retryAction: { onRefresh() }
+              )
           case .empty:
             ContentUnavailableView {
               Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
@@ -225,8 +223,8 @@ struct MacOSChatSidebar: View {
 
         Spacer(minLength: Space.xs)
 
-        MessageRequestsButton()
-          .help(Text("Message Requests", comment: "Tooltip for Message Requests button in macOS chat sidebar."))
+          MessageRequestsButton().buttonStyle(.catbirdIcon(.quiet, size: .sm))
+            .help(Text("Message Requests", comment: "Tooltip for Message Requests button in macOS chat sidebar."))
 
         CatbirdIconButton(
           systemImage: "arrow.clockwise",

@@ -218,56 +218,63 @@ final class ChatMentionSuggester {
       }
 
       applySuggestions(localResults)
-      isLoadingRemote = true
-      searchGeneration &+= 1
-      let generation = searchGeneration
-      let queryText = query.query
-      let debounce = debounceDuration
+      scheduleRemoteSearch(queryText: query.query, remoteSearch: remoteSearch)
+    }
+  }
 
-      remoteSearchTask = Task { @MainActor [weak self] in
-        if debounce > .zero {
-          do {
-            try await Task.sleep(for: debounce)
-          } catch {
-            return
-          }
-        }
-        guard !Task.isCancelled,
-          let self,
-          self.searchGeneration == generation,
-          self.activeQuery?.query == queryText
-        else {
+  private func scheduleRemoteSearch(
+    queryText: String,
+    remoteSearch: @escaping @MainActor @Sendable (_ query: String) async -> [ChatMentionCandidate]
+  ) {
+    isLoadingRemote = true
+    searchGeneration &+= 1
+    let generation = searchGeneration
+    let debounce = debounceDuration
+
+    remoteSearchTask = Task { @MainActor [weak self] in
+      if debounce > .zero {
+        do {
+          try await Task.sleep(for: debounce)
+        } catch {
           return
         }
-
-        let remoteResults = await remoteSearch(queryText)
-
-        guard !Task.isCancelled,
-          self.searchGeneration == generation,
-          self.activeQuery?.query == queryText,
-          case .bluesky(let latestSelfDID, let latestLocalProvider, _, _) = self.source
-        else {
-          return
-        }
-
-        let latestLocal = ChatMentionDetector.filterAndRankLocal(
-          latestLocalProvider(),
-          query: queryText,
-          excludingDID: latestSelfDID
-        )
-        let merged = ChatMentionDetector.merge(
-          local: latestLocal,
-          remote: remoteResults,
-          excludingDID: latestSelfDID
-        )
-        self.isLoadingRemote = false
-        self.applySuggestions(merged)
       }
+      guard !Task.isCancelled,
+        let self,
+        self.searchGeneration == generation,
+        self.activeQuery?.query == queryText
+      else {
+        return
+      }
+
+      let remoteResults = await remoteSearch(queryText)
+
+      guard !Task.isCancelled,
+        self.searchGeneration == generation,
+        self.activeQuery?.query == queryText,
+        case .bluesky(let latestSelfDID, let latestLocalProvider, _, _) = self.source
+      else {
+        return
+      }
+
+      let latestLocal = ChatMentionDetector.filterAndRankLocal(
+        latestLocalProvider(),
+        query: queryText,
+        excludingDID: latestSelfDID
+      )
+      let merged = ChatMentionDetector.merge(
+        local: latestLocal,
+        remote: remoteResults,
+        excludingDID: latestSelfDID
+      )
+      self.isLoadingRemote = false
+      self.applySuggestions(merged)
     }
   }
 
   private func applySuggestions(_ newSuggestions: [ChatMentionCandidate]) {
-    let previousSelectedID = suggestions.indices.contains(selectedIndex)
+    let previousSelectedID =
+      suggestions.indices.contains(selectedIndex)
       ? suggestions[selectedIndex].id
       : nil
 

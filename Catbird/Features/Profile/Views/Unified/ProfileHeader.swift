@@ -579,7 +579,16 @@ struct ProfileHeader: View {
         #endif
     }
 
-    private var avatarView: some View {
+  private var avatarFallback: some View {
+    CatbirdAvatarFallback(
+      did: profile.did.didString(),
+      displayName: profile.displayName,
+      handle: profile.handle.description,
+      size: avatarSize
+    )
+  }
+
+  private var avatarView: some View {
         let isConcealed = isAvatarConcealed
         let canOpenAvatarViewer = !isConcealed && profile.avatar != nil
         
@@ -603,8 +612,10 @@ struct ProfileHeader: View {
                         LazyImage(request: ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)) { state in
                             if let image = state.image {
                                 image.resizable().aspectRatio(contentMode: .fill)
-                            } else {
-                                RoundedRectangle(cornerRadius: Radius.md.value, style: .continuous).fill(Color.secondary.opacity(0.3))
+              } else if avatarURL == nil || state.error != nil {
+                avatarFallback
+              } else {
+                CatbirdAvatarLoadingFill()
                             }
                         }
                         .modifier(avatarZoomSourceModifier(isLabeler: true))
@@ -643,8 +654,10 @@ struct ProfileHeader: View {
                         LazyImage(request: ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)) { state in
                             if let image = state.image {
                                 image.resizable().aspectRatio(contentMode: .fill)
-                            } else {
-                                Circle().fill(Color.secondary.opacity(0.3))
+              } else if avatarURL == nil || state.error != nil {
+                avatarFallback
+              } else {
+                CatbirdAvatarLoadingFill()
                             }
                         }
                         .modifier(avatarZoomSourceModifier(isLabeler: false))
@@ -905,20 +918,20 @@ struct ProfileHeader: View {
         }
     }
 
-    private func profileStatistic(count: Int, title: LocalizedStringResource) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                profileStatisticText(count: count, title: title)
-            }
-            .fixedSize(horizontal: true, vertical: true)
+  private func profileStatistic(count: Int, title: LocalizedStringResource) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        profileStatisticText(count: count, title: title)
+      }
+      .fixedSize(horizontal: true, vertical: true)
 
-            VStack(alignment: .leading, spacing: 4) {
-                profileStatisticText(count: count, title: title)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
+      VStack(alignment: .leading, spacing: 4) {
+        profileStatisticText(count: count, title: title)
+      }
+      .fixedSize(horizontal: false, vertical: true)
     }
+    .macOSHitTarget().accessibilityElement(children: .combine)
+  }
 
     @ViewBuilder
     private func profileStatisticText(count: Int, title: LocalizedStringResource) -> some View {

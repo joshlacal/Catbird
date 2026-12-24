@@ -20,9 +20,16 @@ struct RepostHeaderView: View {
 
   init(reposter: AppBskyActorDefs.ProfileViewBasic, path: Binding<CatbirdNavigationPath>) {
     reposterDID = reposter.did
-    reposterName = reposter.displayName ?? reposter.handle.description
+    reposterName = Self.attributionName(displayName: reposter.displayName, handle: reposter.handle.description)
     reposterVerification = reposter.verification
     _path = path
+  }
+
+  static func attributionName(displayName: String?, handle: String) -> String {
+    guard let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+      return "@\(handle)"
+    }
+    return name
   }
 
   var body: some View {

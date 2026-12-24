@@ -79,7 +79,7 @@ struct ActivitySubscriptionsView: View {
             ActivityPrivacySettingsView()
           } label: {
             SettingsNavigationRow(
-              title: SettingsScreenID.activityPrivacy.title,
+              localizedTitle: SettingsScreenID.activityPrivacy.title,
               summary: String(
                 localized: "Choose who can get alerts when you post",
                 comment: "Summary for Activity Alert privacy cross-link"

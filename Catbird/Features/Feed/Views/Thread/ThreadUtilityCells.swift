@@ -41,14 +41,15 @@ final class LoadMoreCell: UICollectionViewCell {
     label.translatesAutoresizingMaskIntoConstraints = false
     label.text = String(localized: "Loading earlier posts…", comment: "Status indicator shown while loading older posts in a thread")
     label.isHidden = true
-      label.font = UIFont.preferredFont(forTextStyle: UIFont.TextStyle.subheadline)
-    label.textColor = UIColor.systemGray
+      label.numberOfLines = 0
+      label.textAlignment = .center
+      label.textColor = .secondaryLabel
     label.isAccessibilityElement = false
     
     let stackView = UIStackView(arrangedSubviews: [activityIndicator, label])
     stackView.translatesAutoresizingMaskIntoConstraints = false
     stackView.axis = .horizontal
-    stackView.spacing = 8
+      stackView.spacing = Space.sm
     stackView.alignment = .center
     stackView.isAccessibilityElement = false
     
@@ -57,13 +58,23 @@ final class LoadMoreCell: UICollectionViewCell {
     NSLayoutConstraint.activate([
       stackView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
       stackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-      stackView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-      stackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10)
+        stackView.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: Space.sm),
+        stackView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Space.sm),
+        stackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Space.sm)
     ])
   }
 
-  func configure(isLoading: Bool) {
-    // Only update if the state is changing to avoid unnecessary UI updates
+    func configure(isLoading: Bool, fontManager: FontManager, traits: UITraitCollection? = nil) {
+      // The reader can change their text settings during the same request.
+      if isLoading {
+        let activeTraits = traits ?? traitCollection
+        let boldText = activeTraits.legibilityWeight == .bold || fontManager.effectiveBoldText
+        activeTraits.performAsCurrent {
+          label.font = AppUIFont.font(
+            fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline,
+            boldText: boldText)
+        }
+      }
     guard isLoading != isCurrentlyLoading else { return }
 
     isCurrentlyLoading = isLoading
@@ -71,8 +82,6 @@ final class LoadMoreCell: UICollectionViewCell {
     if isLoading {
       activityIndicator.startAnimating()
       label.isHidden = false
-      label.text = String(localized: "Loading earlier posts…", comment: "Status indicator shown while loading older posts in a thread")
-      label.alpha = 1.0
     } else {
       activityIndicator.stopAnimating()
       label.isHidden = true

@@ -20,6 +20,7 @@ on:
       - "Package.resolved"
       - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
       - "Telemetry.xcconfig"
+      - "ReleaseDeadStrip.xcconfig"
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/release-build.yml"
       - ".github/ci/ios-dependencies.json"
@@ -92,11 +93,14 @@ jobs:
             -scheme Catbird \
             -configuration Release \
             -destination "${{ matrix.destination }}" \
+            -xcconfig ReleaseDeadStrip.xcconfig \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" > "$settings_file"
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO > "$settings_file"
 
           python3 - "$settings_file" <<'PY'
           import re, sys
@@ -124,12 +128,15 @@ jobs:
             -scheme Catbird \
             -configuration Release \
             -destination "${{ matrix.destination }}" \
+            -xcconfig ReleaseDeadStrip.xcconfig \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO \
             2>&1 | tee "$VALIDATION_DIR/release-${{ matrix.platform }}-build.log"
 
       - name: Verify dSYM bundles and UUID parity

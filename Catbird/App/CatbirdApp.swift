@@ -136,8 +136,7 @@ private var isCatbirdCatalog: Bool {
 
 private var isMacOSShellQA: Bool {
   #if DEBUG && os(macOS)
-  ProcessInfo.processInfo.arguments.contains("-CatbirdMacShellQA")
-    || ProcessInfo.processInfo.arguments.contains("--macos-shell-qa")
+    MacOSShellQAActivation.isEnabled
   #else
   false
   #endif
@@ -1201,25 +1200,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
         onOpenURL: { url, scene in handleSceneURL(url, in: scene) },
         onAccountReady: { scene in routePendingLaunchURLIfNeeded(in: scene) }
       ) { scene in
-        if case .authenticated(let appState) = appStateManager.lifecycle,
-           let context = scene.context, !context.isInvalidated,
-           context.accountDID == appState.userDID {
-          SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
-            MacOSSettingsView()
-          }
-          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
-          .fontManager(appState.fontManager)
-          .toastContainer(using: appState.toastManager)
-          .macOSThemedWindowSurface()
-          .id(context.activityRegistrationID)
-        } else {
-          ContentUnavailableView {
-            Label("Sign In to Manage Settings", systemImage: "gearshape")
-          } description: {
-            Text("Sign in to your account in the main Catbird window to configure preferences.")
-          }
-          .frame(minWidth: 420, minHeight: 320)
-        }
+          macOSSettingsWindowContent(in: scene)
       }
     }
     .windowStyle(.automatic)
@@ -1227,6 +1208,43 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     .defaultSize(width: 820, height: 600)
     .windowResizability(.contentMinSize)
   }
+
+    @ViewBuilder
+    private func macOSSettingsWindowContent(in scene: SceneWindowState) -> some View {
+      #if DEBUG
+        if isMacOSShellQA {
+          MacOSShellQASettingsHost()
+        } else {
+          authenticatedMacOSSettingsContent(in: scene)
+        }
+      #else
+        authenticatedMacOSSettingsContent(in: scene)
+      #endif
+    }
+
+    @ViewBuilder
+    private func authenticatedMacOSSettingsContent(in scene: SceneWindowState) -> some View {
+      if case .authenticated(let appState) = appStateManager.lifecycle,
+        let context = scene.context, !context.isInvalidated,
+        context.accountDID == appState.userDID
+      {
+        SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
+          MacOSSettingsView()
+        }
+        .applyTheme(appState.themeManager, appSettings: appState.appSettings)
+        .fontManager(appState.fontManager)
+        .toastContainer(using: appState.toastManager)
+        .macOSThemedWindowSurface()
+        .id(context.activityRegistrationID)
+      } else {
+        ContentUnavailableView {
+          Label("Sign In to Manage Settings", systemImage: "gearshape")
+        } description: {
+          Text("Sign in to your account in the main Catbird window to configure preferences.")
+        }
+        .frame(minWidth: 420, minHeight: 320)
+      }
+    }
   #endif
 
   @ViewBuilder
@@ -1941,14 +1959,6 @@ private extension CatbirdApp {
       if let container = appStateManager.modelContainerState.container {
         appState.initializePreferencesManager(with: container.mainContext)
         appState.configureDataServices(modelContainer: container)
-      }
-    }
-
-    Task { @MainActor in
-      let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
-      if let appLanguage = defaults?.string(forKey: "appLanguage") {
-        AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
-        logger.info("Applied saved language preference: \(appLanguage)")
       }
     }
 
