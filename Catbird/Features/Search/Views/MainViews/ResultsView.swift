@@ -42,7 +42,6 @@ struct ResultsView: View {
           Section {
             SearchErrorView(
               error: error,
-              query: viewModel.searchQuery,
               retryAction: {
                 Task { await retrySearch() }
               }

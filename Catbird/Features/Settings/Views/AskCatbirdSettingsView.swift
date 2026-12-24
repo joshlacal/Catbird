@@ -153,6 +153,7 @@ struct AskCatbirdSettingsView: View {
           confirmingClearAll = true
         } label: {
           Label("Clear All History", systemImage: "trash")
+            .foregroundStyle(theme.semantic(.danger))
             .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
         }
         .settingsControl(.init(rawValue: "askCatbird.clearHistory"))

@@ -32,8 +32,6 @@ struct BookmarksView: View {
         ErrorStateView(
           error: loadError,
           title: String(localized: "Couldn’t Load Bookmarks", comment: "Error state title when bookmarks fail to load"),
-          action: String(
-            localized: "load your bookmarks", comment: "Action phrase for error message when loading bookmarks fails"),
           retryAction: {
             Task { await viewModel.loadInitialBookmarks(appState: appState) }
           }

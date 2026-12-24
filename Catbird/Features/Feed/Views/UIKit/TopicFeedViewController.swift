@@ -197,7 +197,7 @@
       if let errorMessage = current.errorMessage {
         return AnyView(
           PostListErrorPlaceholderView(
-            title: LocalizedStringResource("Couldn’t Load Topic", comment: "Error title for topic feed"),
+            title: LocalizedStringResource("Couldn’t Load Posts", comment: "Error title for topic feed"),
             message: errorMessage,
             onRetry: { [weak self] in
               guard let self else { return }

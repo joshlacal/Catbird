@@ -158,28 +158,15 @@
     let title: LocalizedStringResource
     let message: String
     let onRetry: @MainActor () -> Void
-    @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
-      ContentUnavailableView {
-        Label {
-          Text(title)
-        } icon: {
-          Image(systemName: "exclamationmark.triangle")
-            .foregroundStyle(theme.text(.secondary))
-        }
-      } description: {
-        Text(message)
-      } actions: {
-        Button {
-          onRetry()
-        } label: {
-          Text("Try Again", comment: "Button retrying a failed post list fetch")
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-      }
-      .frame(maxWidth: .infinity, minHeight: 280)
-      .padding(Space.xl)
+      ErrorStateView(
+        message: message,
+        title: String(localized: title),
+        style: .overlay,
+        retryAction: onRetry
+      )
+      .frame(minHeight: 280)
     }
   }
 

@@ -2,16 +2,11 @@ import SwiftUI
 
 struct AccessibilitySettingsView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.legibilityWeight) private var legibilityWeight
   @Environment(\.colorSchemeContrast) private var accessibilityContrast
   @AppStorage(BirdVoice.preferenceKey) private var interfaceSounds = true
   var initialFocus: SettingsControlID? = nil
   private var canEdit: Bool { appState.appSettings.canEditPersistedSettings }
-  private var accent: Color {
-    let palette = AccentColorOption(rawValue: appState.appSettings.accentColor) ?? .catbird
-    return colorScheme == .dark ? palette.darkColor : palette.color
-  }
 
   private func bool(_ path: ReferenceWritableKeyPath<AppSettings, Bool>) -> Binding<Bool> {
     Binding(get: { appState.appSettings[keyPath: path] }, set: { appState.appSettings[keyPath: path] = $0 })
@@ -107,7 +102,6 @@ struct AccessibilitySettingsView: View {
       }
     }
     .navigationTitle("Accessibility")
-    .tint(accent)
     .contrastAwareBackground(appState: appState, defaultColor: Color.systemBackground)
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)

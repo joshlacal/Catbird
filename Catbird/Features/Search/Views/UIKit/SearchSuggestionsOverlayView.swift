@@ -230,6 +230,8 @@
       HStack(spacing: Space.md) {
         AsyncProfileImage(
           url: URL(string: profile.avatar?.uriString() ?? ""),
+          displayName: profile.displayName,
+          handle: profile.handle.description,
           size: ControlHeight.minHitTarget,
           did: profile.did.didString(),
           labels: profile.labels

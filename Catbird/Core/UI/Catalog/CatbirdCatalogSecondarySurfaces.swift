@@ -14,6 +14,7 @@ import SwiftUI
 struct CatalogChatSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.catbirdTheme) private var theme
   @State private var draftMessage = ""
 
   var body: some View {
@@ -87,7 +88,7 @@ struct CatalogChatSurface: View {
     HStack(spacing: Space.sm) {
       TextField(
         text: $draftMessage,
-        prompt: Text(verbatim: "Encrypted message…")
+          prompt: Text(verbatim: "Encrypted message…").foregroundStyle(theme.text(.secondary))
       ) {
         Text(verbatim: "Message")
       }
