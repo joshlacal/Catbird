@@ -53,9 +53,8 @@
 
     var body: some View {
       Image(systemName: systemImage)
-        .catbirdSymbol(.inline, weight: .bold)
         // The picture it sits on keeps its size, and the row says "Encrypted chat" in words that do grow.
-        .dynamicTypeSize(...DynamicTypeSize.large)
+        .appFont(fixedSize: IconSize.inline, weight: .bold)
         .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
         .frame(width: AvatarSize.xs, height: AvatarSize.xs)
         .background(isSelected ? theme.accentChrome : theme.surface(.elevated), in: .circle)
@@ -117,8 +116,7 @@
           ProgressView()
         } else {
           Image(systemName: state == .failed ? "arrow.clockwise" : "lock.fill")
-            .catbirdSymbol(.prominent, weight: .semibold)
-            .dynamicTypeSize(...DynamicTypeSize.large)
+            .appFont(fixedSize: size / 2, weight: .semibold)
             .foregroundStyle(theme.accentText)
         }
       }
