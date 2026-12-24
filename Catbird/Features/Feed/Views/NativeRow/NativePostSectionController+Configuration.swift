@@ -133,7 +133,7 @@
       } else {
         knownLikersControl?.clear()
       }
-      if optionsButton.makeItems == nil {
+      if !hasOptionsMenu {
         optionsButton.makeItems = optionsMenuProvider
       }
     }
@@ -185,10 +185,16 @@
       }
       let glyph = local(layout.optionsButtonFrame, origin: origin)
       if optionsGlyph.frame != glyph { optionsGlyph.frame = glyph }
-      // The hosted row overlays the padded glyph with this button, which SwiftUI sizes to the glyph's
-      // width and the button's intrinsic height: the touch area reaches a few points above and below.
-      let buttonHeight = max(glyph.height, optionsButtonIntrinsicHeight)
-      let buttonTarget = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
+      // Keep the glyph and the header text in place. A parent post starts at the
+      // edge of its own container, so keep the whole touch target inside that view.
+      let targetWidth = max(glyph.width, ControlHeight.minHitTarget)
+      let targetHeight = max(glyph.height, optionsButtonIntrinsicHeight, ControlHeight.minHitTarget)
+      let buttonTarget = CGRect(
+        x: min(glyph.midX - targetWidth / 2, hostView.bounds.maxX - targetWidth),
+        y: max(glyph.midY - targetHeight / 2, hostView.bounds.minY),
+        width: targetWidth,
+        height: targetHeight
+      )
       if optionsButton.frame != buttonTarget { optionsButton.frame = buttonTarget }
     }
 

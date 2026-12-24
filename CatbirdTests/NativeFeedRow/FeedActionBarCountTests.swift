@@ -74,6 +74,38 @@ struct FeedActionBarCountTests {
       isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: true, fonts: fonts)
   }
 
+    @Test("All four feed actions have separate, reachable targets in both writing directions")
+    func actionTargets() throws {
+      let (window, host) = try windowedHost(scale: 3)
+      defer { window.isHidden = true }
+      let fonts = try #require(fontsList().first)
+      for count in [0, 7, 1234] {
+        let state = state(reply: count, repost: count, like: count, fonts: fonts)
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+          let bar = bar(in: host, state: state, counts: nil)
+          bar.semanticContentAttribute = direction
+          for width: CGFloat in [176, 190, 200, 215, 240, 320, 390] {
+            bar.frame.size.width = width
+            bar.setNeedsLayout()
+            bar.layoutIfNeeded()
+            let targets = bar.subviews.compactMap { $0 as? FeedActionBarButton }
+            try #require(targets.count == 4)
+            for button in targets {
+              let frame = button.frame
+              try #require(frame.height >= ControlHeight.minHitTarget && frame.width >= ControlHeight.minHitTarget)
+              #expect(bar.bounds.contains(frame))
+              #expect(!targets.contains { $0 !== button && $0.frame.intersection(frame).width > 0 })
+              for ordinate in [frame.midY - 19, frame.midY + 19] {
+                let point = CGPoint(x: frame.midX, y: ordinate)
+                #expect(bar.hitTest(point, with: nil) === button)
+              }
+            }
+          }
+          bar.removeFromSuperview()
+        }
+      }
+    }
+
   @Test("Count labels sit at the frames the labels' own sizes give, with or without prepared counts")
   func countFramesAreUnchanged() throws {
     let (window, host) = try windowedHost(scale: 3)
