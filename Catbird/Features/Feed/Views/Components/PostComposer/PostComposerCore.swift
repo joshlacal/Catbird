@@ -104,19 +104,6 @@ extension PostComposerViewModel {
         mentionSuggestions = []
     }
 
-    func removeThreadPost(at index: Int) {
-    guard index != 0 || poll == nil else { return }
-        guard threadEntries.count > 1 && threadEntries.indices.contains(index) else { return }
-
-        threadEntries.remove(at: index)
-
-        if currentThreadIndex >= threadEntries.count {
-            currentThreadIndex = threadEntries.count - 1
-        }
-
-        isThread = threadEntries.count > 1
-    }
-
     func switchToThreadPost(at index: Int) {
     guard isThreadMode, threadEntries.indices.contains(index), index != currentThreadIndex else { return }
     updateCurrentThreadEntry()
@@ -126,12 +113,9 @@ extension PostComposerViewModel {
 
     // MARK: - Character Count
 
+  // periphery:ignore - exercised by PostComposerIntegrationTests.
     var characterCount: Int {
         return postText.count
-    }
-
-    var isAtCharacterLimit: Bool {
-        return characterCount >= maxCharacterCount
     }
 
     // MARK: - Validation
@@ -598,34 +582,6 @@ extension PostComposerViewModel {
                 title: String(localized: "Couldn’t Paste Video", comment: "Alert title when a pasted video cannot be read"),
                 message: String(localized: "Try adding the video from your photo library instead.", comment: "Alert message suggesting the photo picker after a failed video paste")
             )
-        }
-    }
-
-    @MainActor
-    func processDetectedGenmoji(_ genmojiData: Data) async {
-        var mediaItem = MediaItem()
-        mediaItem.rawData = genmojiData
-        let (preview, draftFile) = await Self.prepareImageAttachment(
-            genmojiData, writesDraftFile: ownsEditingDraft
-        )
-        if let preview {
-            mediaItem.applyPreview(preview)
-        }
-        mediaItem.isLoading = false
-
-        let source = MediaSource.genmojiConversion(genmojiData)
-        guard !isMediaSourceAlreadyAdded(source) else {
-            releaseUnusedDraftImageFile(draftFile)
-            return
-        }
-        trackMediaSource(source)
-        guard mediaItems.count < maxImagesAllowed else {
-            releaseUnusedDraftImageFile(draftFile)
-            return
-        }
-        mediaItems.append(mediaItem)
-        if let draftFile {
-            rememberDraftImageFile(draftFile, for: mediaItem.id, data: genmojiData, claim: editingClaim)
         }
     }
 
@@ -1303,11 +1259,6 @@ extension PostComposerViewModel {
         return task
     }
 
-    /// Check if thumbnail is available for a URL
-    func hasThumbnail(for url: String) -> Bool {
-        return thumbnailCache[url] != nil || urlCards[url]?.thumbnailBlob != nil
-    }
-
     /// Get thumbnail blob for a URL
     func getThumbnail(for url: String) -> Blob? {
         return urlCards[url]?.thumbnailBlob ?? thumbnailCache[url]
@@ -1329,11 +1280,6 @@ extension PostComposerViewModel {
 
     // MARK: - Additional Helper Methods
 
-    func insertEmoji(_ emoji: String) {
-        postText += emoji
-        updatePostContent()
-    }
-
     func selectGif(_ gif: TenorGif) {
     guard !isEditingPollPost else { return }
         selectedGif = gif
@@ -1353,19 +1299,9 @@ extension PostComposerViewModel {
         saveDraftIfNeeded()
     }
 
+  // periphery:ignore - exercised by PostComposerFixesTests and PostComposerIntegrationTests.
     var isPostButtonDisabled: Bool {
         return !submitValidationState.canSubmit
-    }
-
-    func hasClipboardMedia() -> Bool {
-        // Check if clipboard has media content
-        // For now, return false - would need to check UIPasteboard
-        return false
-    }
-
-    var currentThreadEntryIndex: Int {
-        get { currentThreadIndex }
-        set { currentThreadIndex = newValue }
     }
 
     func updateCurrentThreadEntry() {
@@ -1593,39 +1529,6 @@ extension PostComposerViewModel {
         guard let url = URL(string: urlString) else { return nil }
         let name = url.deletingPathExtension().lastPathComponent
         return name.isEmpty ? nil : name
-    }
-
-    private func createQuoteEmbed(_ quotedPost: AppBskyFeedDefs.PostView) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        let strongRef = ComAtprotoRepoStrongRef(
-            uri: quotedPost.uri,
-            cid: quotedPost.cid
-        )
-
-        return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
-    }
-
-    private func createExternalEmbed(_ urlCard: URLCardResponse) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        // Priority order for thumbnail:
-        // 1. URLCard's cached thumbnailBlob
-        // 2. Thumbnail cache by URL
-        // 3. Async upload if needed
-        let cacheKey = urlCard.resolvedURL
-        let thumbBlob = destination == .public ? (urlCard.thumbnailBlob ?? thumbnailCache[cacheKey]) : nil
-
-        let external = AppBskyEmbedExternal.External(
-            uri: URI(uriString: cacheKey),
-            title: urlCard.title,
-            description: urlCard.description,
-            thumb: thumbBlob,
-            associatedRefs: urlCard.associatedRefs
-        )
-
-        // Start async thumbnail upload if image is available and not cached
-        if destination == .public && thumbBlob == nil {
-            _ = thumbnailUploadTask(for: urlCard)
-        }
-
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
     }
 
     /// Create external embed with synchronous thumbnail if available

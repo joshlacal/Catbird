@@ -26,7 +26,6 @@ struct PostComposerViewUIKit: View {
   @Environment(\.dismiss) var dismiss
   @Environment(\.locale) var locale
   @Environment(\.undoManager) var undoManager
-  @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -77,7 +76,6 @@ struct PostComposerViewUIKit: View {
   @State var videoPickerItems: [PhotosPickerItem] = []
   @State var pendingPasteCount = 0
   @State var isImageDropTargeted = false
-  @State var showingEmojiPicker = false
   @State var showingAudioRecorder = false
   @State var showingAudioVisualizerPreview = false
   @State var showingAccountSwitcher = false
@@ -107,7 +105,9 @@ struct PostComposerViewUIKit: View {
   @State private var scrollVisibleMinY: CGFloat = 0
   @State private var scrollVisibleMaxY: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
+  // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourcePath = CatbirdNavigationPath()
+  // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourceSelectedTab = 0
   @State var mentionOverlayCooldownUntil: Date = .distantPast
   @State private var attachmentScrollRevision = 0
