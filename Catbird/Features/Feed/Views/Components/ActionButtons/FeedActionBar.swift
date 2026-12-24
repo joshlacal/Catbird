@@ -58,12 +58,19 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
   }
 
   private struct CacheKey: Equatable {
+      // periphery:ignore - used by synthesized Equatable conformance.
     let sizeScale: CGFloat
+      // periphery:ignore - used by synthesized Equatable conformance.
     let design: String
+      // periphery:ignore - used by synthesized Equatable conformance.
     let dynamicType: Bool
+      // periphery:ignore - used by synthesized Equatable conformance.
     let limit: String?
+      // periphery:ignore - used by synthesized Equatable conformance.
     let contentSize: String
+      // periphery:ignore - used by synthesized Equatable conformance.
     let kerning: CGFloat
+      // periphery:ignore - used by synthesized Equatable conformance.
     let boldText: Bool
   }
 
@@ -93,9 +100,13 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
 /// mutated after `init` builds them.
 struct FeedActionBarCountText: @unchecked Sendable {
   private struct MeasurementKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
     let text: String
+      // periphery:ignore - used by synthesized Hashable conformance.
     let fontName: String
+      // periphery:ignore - used by synthesized Hashable conformance.
     let fontSize: CGFloat
+      // periphery:ignore - used by synthesized Hashable conformance.
     let kerning: CGFloat
   }
 
@@ -243,11 +254,6 @@ final class FeedActionBarView: UIView {
   private var state: FeedActionBarState?
   private var lastLaidOutBounds: CGSize = .zero
 
-  // Matches the SwiftUI row: 3pt leading and 12pt trailing padding, 8pt spacing.
-  private static let leadingInset: CGFloat = 3
-  private static let trailingInset: CGFloat = 12
-  private static let spacing: CGFloat = 8
-
   override init(frame: CGRect) {
     super.init(frame: frame)
     addSubview(replyButton)
@@ -366,33 +372,26 @@ final class FeedActionBarView: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     lastLaidOutBounds = bounds.size
-    let height = bounds.height
-    let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
-    let shareWidth = shareButton.minimumWidth
-    let shareX = isRTL ? Self.trailingInset : bounds.width - Self.trailingInset - shareWidth
-    let shareFrame = CGRect(
-      x: shareX, y: (height - shareButton.minimumHeight) / 2,
-      width: shareWidth, height: shareButton.minimumHeight)
-    if shareButton.frame != shareFrame { shareButton.frame = shareFrame }
-
-    let trailingReservedWidth = shareWidth
-
-    // Reply, repost and like each take an equal leading-aligned slot of what is left.
-    let available = bounds.width - Self.trailingInset - trailingReservedWidth - Self.spacing - Self.leadingInset
-      - Self.spacing * 2
-    let slotWidth = max(0, available / 3)
-    func layoutSlot(_ button: FeedActionBarButton, index: CGFloat) {
-      let width = min(slotWidth, button.fittingWidth)
-      let x = isRTL
-        ? bounds.width - Self.leadingInset - index * (slotWidth + Self.spacing) - width
-        : Self.leadingInset + index * (slotWidth + Self.spacing)
-      let target = CGRect(
-        x: x, y: (height - button.minimumHeight) / 2, width: width, height: button.minimumHeight)
-      if button.frame != target { button.frame = target }
-    }
-    layoutSlot(replyButton, index: 0)
-    layoutSlot(repostButton, index: 1)
-    layoutSlot(likeButton, index: 2)
+      let layout = FeedActionBarLayout(
+        bounds: bounds,
+        isRTL: effectiveUserInterfaceLayoutDirection == .rightToLeft
+      )
+      func place(_ button: FeedActionBarButton, in frame: CGRect) {
+        if button.frame != frame { button.frame = frame }
+      }
+      place(
+        replyButton,
+        in: layout.actionFrame(at: 0, fittingWidth: replyButton.fittingWidth)
+      )
+      place(
+        repostButton,
+        in: layout.actionFrame(at: 1, fittingWidth: repostButton.fittingWidth)
+      )
+      place(
+        likeButton,
+        in: layout.actionFrame(at: 2, fittingWidth: likeButton.fittingWidth)
+      )
+      place(shareButton, in: layout.shareFrame)
   }
 
     private func repostMenuItems() -> [UIMenuElement] {
@@ -567,8 +566,7 @@ final class FeedActionBarButton: UIButton {
   }
 
   // Matches the SwiftUI labels: 36pt wide without a count, 46pt with one, 32pt tall.
-  var minimumWidth: CGFloat { hasCount ? 46 : 36 }
-  let minimumHeight: CGFloat = 32
+    var minimumWidth: CGFloat { hasCount ? 46 : ControlHeight.minHitTarget }
   private static let iconSpacing: CGFloat = 4
 
   init(iconName: String) {
@@ -679,7 +677,9 @@ final class FeedActionBarButton: UIButton {
   }
 
   private struct SymbolKey: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
     let name: String
+      // periphery:ignore - used by synthesized Hashable conformance.
     let font: UIFont
   }
 
