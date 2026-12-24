@@ -62,7 +62,7 @@ struct CirclesFeedView: View {
           needsAuthorizationView(model: model)
         }
       } else {
-        ProgressView("Loading Circles...")
+        ProgressView("Loading Circles…")
       }
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -356,7 +356,7 @@ struct CirclesFeedView: View {
         if isLoadingCircles && circles.isEmpty {
           HStack(spacing: Space.sm) {
             ProgressView()
-            Text("Loading your Circles...")
+            Text("Loading your Circles…")
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(catbirdTheme.text(.secondary))
           }

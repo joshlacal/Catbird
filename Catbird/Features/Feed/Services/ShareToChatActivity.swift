@@ -1464,7 +1464,7 @@
       ScrollView {
         LazyVStack(spacing: 0) {
           if isLoading {
-            ProgressView("Loading secure conversations...")
+            ProgressView("Loading secure conversations…")
               .padding(.vertical, 60)
           } else if filteredConversations.isEmpty {
             emptyState
